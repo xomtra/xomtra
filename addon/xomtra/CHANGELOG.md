@@ -1,5 +1,144 @@
 # Changelog
 
+## 0.11.0 - 2026-11-28
+
+**Upgrade: read this first.** This release changes how sign-in, roles and tokens work
+(ADR 096–098). After the upgrade:
+
+- **Everyone is signed out of the admin GUI once**: sessions now live in the database.
+- **Roles are xomtra's own**, given on the page *Access*. With Entra ID, a user's app
+  role is taken over **once**, at their first sign-in after the upgrade; later changes
+  of app roles in Entra have no effect.
+- **MCP tokens issued before keep their fixed role** until you revoke them; new tokens
+  follow the role of the user who issued them. `XOMTRA_HA_ALLOWED_USERS` matches HA
+  user **ids only**, no names.
+- **The MCP server no longer has the Home Assistant token**. Nothing to do: the admin
+  GUI and the ingest keep theirs. Connector access tokens now live 60 minutes; Claude
+  renews them on its own.
+- **Setup codes work once** (and for 24 hours); `xomtra-admin setup-link` prints a new
+  one each time. The first Entra admin signs in through that link.
+- **The data are bound to one Home Assistant instance**: the first connection after the
+  upgrade binds the existing data; a different instance is refused until an admin
+  decides on the page *HA instance*.
+
+### Security
+
+- The MCP server holds no Home Assistant token any more (ADR 098). It is the service
+  facing the AI clients (and the internet in the public mode), so a compromise of it
+  must not give a token that can control the house. It no longer gets
+  `XOMTRA_HA_TOKEN` or `XOMTRA_SETTINGS_KEY`, and its database role can no longer read
+  the stored (encrypted) token, only the address and version (`setup.ha_status()`).
+  The admin GUI now reads Home Assistant's user list every 5 minutes for the Claude
+  connector (`access.ha_user.is_active`); before, the MCP server did.
+- Claude connector with the Home Assistant sign-in: access tokens live 60 minutes
+  (`XOMTRA_ACCESS_TOKEN_MINUTES`, 15–60) instead of the whole session. Claude renews
+  them with its refresh token; the renewal is checked against the session and the
+  user's state and never goes to Home Assistant. The sign-in still lasts
+  `XOMTRA_SESSION_DAYS`. Upgrade note: access tokens issued before keep their lifetime;
+  *Disconnect* on the page *Access* ends such a sign-in at once, as before.
+- The OAuth consent screen is set on explicitly for both sign-ins, so a change of the
+  library default cannot turn it off.
+- Users and roles are xomtra's own (ADR 097 B). Home Assistant and Entra ID only say who
+  someone is (`ha:<user id>`, `entra:<tenant>:<object id>`); the role is given on the
+  admin page *Access*, in the add-on and the Docker edition alike. The admin GUI checks
+  the roles of every page and action on the server and refuses everything else (403,
+  written to the audit log). A user with `xomtra.Reader` signs in only for their own
+  MCP tokens: no settings, audit log, catalog, findings or entity changes.
+- MCP tokens have the role of the user who issued them, like long-lived tokens in Home
+  Assistant: when the user's role changes or they lose access, their tokens follow
+  within 30 seconds. An admin may limit a token to `xomtra.Reader`. Admins see and
+  revoke every token, everyone else only their own.
+- Admin GUI sessions live in the database (ADR 098): sign-out ends the session, every
+  request reads the current role, and *Disconnect everywhere* on the page *Access* ends
+  all sessions of a user.
+- One-time codes (ADR 098 N4): the setup link and the first Entra admin come from
+  `xomtra-admin setup-link`; a code has 160 bits, is stored only as a hash, works once
+  and for 24 hours.
+- Access lists match Home Assistant users by id only (ADR 098 N7); names are not
+  unique.
+- The page *Access* says when xomtra cannot see users removed or deactivated in Home
+  Assistant (its own HA token has no admin rights), and to disconnect them by hand
+  (ADR 098 N1.1).
+
+### Added
+
+- The data are bound to one Home Assistant instance (ADR 096). xomtra recognises the
+  instance by a fingerprint of the random ids of its devices and entities (Home
+  Assistant gives API clients no instance id) and checks it on every new connection: a
+  new URL or token in the admin GUI, and every connect of the ingest. When another
+  instance answers, nothing of it is written; the admin GUI asks whether to keep the
+  data (nothing changes) or to drop them and start over with the new instance, after a
+  backup step and a typed confirmation word. New admin page *HA instance* with the
+  instance, conflicts and the history of resets. An existing installation binds its
+  data on the first connection after the upgrade, checked against the registries in
+  its lake. See [Admin GUI](docs/setup/admin-gui.md#home-assistant-instance-of-the-data-adr-096).
+- The live stream reads the Home Assistant connection again before every reconnect: a
+  new token entered in the admin GUI no longer needs a restart of the ingest.
+- Admin: a new page *Hidden from Reader* (`/admin/reader`, cs *Co Reader nevidí*, ADR 097)
+  sets what the role `xomtra.Reader` does not see: whole domains with their numbers of
+  entities, the location patterns, exceptions for single entities (show one
+  `device_tracker`, hide one sensor), the state attributes, the views it may read and its
+  rows per call. The defaults are those of the policy file, so nothing changes until an
+  admin saves. Every change is kept in the audit database with who, when and why and is
+  written to the audit log; the MCP server applies it within 30 seconds in every tool,
+  `query_sql` included. Tools stay as in the policy file; `xomtra.Admin` is unchanged.
+  Domains added in Home Assistant since the last change are marked *new*.
+- Admin: a new token chooses its role on two cards: `xomtra.Reader` (recommended, the
+  default) lists what is hidden from it with the numbers of entities and links to the new
+  page; `xomtra.Admin` warns that a leaked Admin token reveals more.
+
+### Changed
+
+- Entra ID: app roles are no longer needed. The first admin signs in through the
+  one-time link of `xomtra-admin setup-link`, and gives everyone else their role on the
+  page *Access*. Upgrade note: a user's app role becomes their role in xomtra once, at
+  their first sign-in after the upgrade; later changes of app roles in Entra have no
+  effect.
+- Upgrade notes for ADR 097 B: MCP tokens issued before keep their fixed role until
+  revoked. `XOMTRA_HA_ALLOWED_USERS` takes HA user ids only; names no longer match.
+  Setup codes are longer (eight groups of four); `xomtra-admin setup-link` prints a new
+  one each time, and a used one does not work again. The token form has no field
+  *for whom* any more: the token is the issuer's.
+- Live stream: commits to the lake every 5 minutes instead of every 30 s (buffer up to
+  20,000 rows), about 90 % fewer DuckLake snapshots from the stream (issue #101).
+  Answers and analyses are unchanged: they read silver, rebuilt hourly. The admin card
+  *Last data state change* may now be up to 5 minutes behind. Docker: set
+  `XOMTRA_STREAM_FLUSH_SECONDS` / `XOMTRA_STREAM_MAX_BUFFER` in `.env`; the health check
+  of `ingest-stream` follows the interval (unhealthy after three missed commits).
+- `ha_overview` (Admin) counts floors, areas and devices with entities and the
+  entities per domain from the registries in the Data Lake instead of asking Home
+  Assistant live; its `home_assistant_version` is the one recorded when the connection
+  was set up (empty when it is set in `.env`).
+- Admin: the page *Retention* says at the top that its periods are those of the xomtra
+  Data Lake, not of Home Assistant (whose recorder has its own retention).
+- Admin: the page *Retention* has a new section *Data Lake* above the lake's tables,
+  opening with a highlighted panel on backups. In the add-on it is the note that Home
+  Assistant backups do not include the lake (moved from *Overview*); in the Docker
+  edition it says to back up the Data Lake and the other volumes and links the
+  [backup guide](docs/setup/backup.md).
+- Admin: the pages *Answers* and *Tokens* are called *MCP setup* and *MCP tokens*
+  (cs *MCP Setup*, *MCP Tokeny*), so it is clear they set up the MCP connection of the
+  AI assistants; their addresses `/admin/answers` and `/admin/tokens` stay.
+- Admin: the page *Analysis settings* is called *Analysis parameters* (cs *Parametry
+  Analýz*); its address `/admin/analysis` stays.
+- Admin: the page *Audit* is called *Audit log* (cs *Audit Log*); its address
+  `/admin/audit` stays.
+
+### Fixed
+
+- Local access: `https://<address>/` redirects to the admin GUI (`/admin/`) instead of
+  answering "Not found".
+- Docs: [Docker Compose](docs/setup/docker.md) names the admin GUI address
+  `https://<address>/admin/` and that `docker compose up -d` alone does not print the
+  setup link.
+- A new installation before its first catalog run: `search_catalog` and `get_findings`
+  return an empty result with a note that the catalog is not built yet, and
+  `describe_entity` says so, instead of the DuckDB error *Table with name
+  catalog_entity does not exist*.
+- `xomtra-ingest catalog` on a new installation before the first hourly ingest runs the
+  ingest sync first (registries, statistics, SQLMesh) instead of failing with *Table
+  silver.entities does not exist*.
+
 ## 0.10.0 - 2026-11-28
 
 ### Added
@@ -210,49 +349,5 @@
   page Answers; a pub-like tone can be written as a custom set (within the core rules).
 - The place for a central theme from xomtra.com (ADR 075): no text for the assistant ever
   comes from a central service.
-
-## 0.8.0 - 2026-11-27
-
-### Added
-
-- Admin page **Access** (public access with Home Assistant sign-in, ADR 081): give HA
-  users who are not administrators the role `xomtra.Reader`, and see every sign-in of
-  the Claude connector with **Disconnect**.
-- Claude connector sign-ins end after `XOMTRA_SESSION_DAYS` (default 180); in the last
-  14 days `server_info` asks the assistant to tell the user to connect again.
-- Guide [which installation to choose](docs/setup/choose-edition.md): limits of the
-  add-on and of an own machine, supported AI assistants, what the external connector
-  needs (domain, A record, port 443, certificate, sign-in).
-- Answer style option (add-on option `answer_style`, `XOMTRA_ANSWER_STYLE`): `friendly`
-  (default) or `pub`, the crude style of 0.7.x with personal humour (ADR 080).
-
-### Changed
-
-- Home Assistant sign-in is the default (`XOMTRA_AUTH_MODE=ha`); Entra ID stays an
-  option (ADR 081). **Upgrade note:** installations with Entra ID that did not set
-  `XOMTRA_AUTH_MODE` must add `XOMTRA_AUTH_MODE=entra` to `.env` (the server refuses to
-  start with Entra values and no mode, with this hint).
-- Public access with Home Assistant sign-in: only HA administrators get in by default
-  (`XOMTRA_HA_ROLE_MAP` default `admin=xomtra.Admin,user=`); other users need a role on
-  the page Access. **Upgrade note:** users who were Readers through the old default
-  need that role on the page Access.
-- Claude connector with Home Assistant sign-in requires two-factor authentication in
-  HA (`XOMTRA_HA_REQUIRE_MFA`, default `true`).
-- Default answer style is friendly with light humour; the crude pub style is an option.
-- Core rules also forbid politically or religiously tinged jokes and innuendo, in every
-  style and theme.
-- Personal tokens expire after at most a year (30, 90 or 365 days, 90 by default); the
-  option "never" is gone. Existing tokens keep their expiry.
-- Admin GUI: the note on AI assistants says plainly that claude.ai needs an installation
-  on its own virtual machine with a public address and that ChatGPT and other cloud
-  assistants are not supported yet.
-
-### Security
-
-- The Claude connector keeps no Home Assistant token of the user: it is revoked right
-  after the sign-in (as the admin GUI already did). Requests are checked against the
-  session, the access list and, with an administrator token in xomtra's HA connection,
-  HA's user directory. Audit records `connector:sign_in` (with `ha_token_revoked`) and
-  `connector:session_refused`.
 
 Older versions: https://github.com/xomtra/xomtra/blob/main/CHANGELOG.md
