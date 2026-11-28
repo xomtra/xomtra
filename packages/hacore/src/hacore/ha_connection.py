@@ -158,3 +158,18 @@ class Resolver:
         with self._lock:
             self._cached, self._at = found, time.monotonic()
         return found
+
+
+def seal(key: str, text: str) -> str:
+    """Encrypt a value for a round trip through a form (a connection not stored yet)."""
+    return str(_fernet(key).encrypt(text.encode()).decode())
+
+
+def unseal(key: str, blob: str, ttl: int) -> str | None:
+    """The sealed value, None if it was changed or is older than ``ttl`` seconds."""
+    from cryptography.fernet import InvalidToken  # noqa: PLC0415
+
+    try:
+        return str(_fernet(key).decrypt(blob.encode(), ttl=ttl).decode())
+    except (InvalidToken, ValueError):
+        return None

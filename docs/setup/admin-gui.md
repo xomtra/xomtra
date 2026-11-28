@@ -15,9 +15,47 @@ sign-ins of the Claude connector, each with **Disconnect**.
 | Retention | retention periods of states, 5-minute and hourly statistics, each with its cut-off date, a form to change it and the history of changes; size of every lake table |
 | Findings | confidence of the last correlation runs (low power, area coverage, analysed entities without an area, ADR 067), current findings with *Dismiss* (for good or for 30/90/365 days, with a reason) and the list of dismissed findings with *Undo* |
 | Analysis parameters | thresholds of correlations, anomalies and change points (target q, minimum \|r\|, z cap, windows, method, display of indirect and common-factor relations), with a preview of their effect on the current findings and the history of changes |
+| HA instance | the Home Assistant instance the data belong to (name, data ID, bound since, last check), a conflict when another instance answers at the connection, the history of instances and of resets of the data (ADR 096) |
 | Audit log | last 200 calls of MCP tools and of this GUI, with the identity provider (`entra`, `ha`, `token`) |
 | MCP tokens | local access only: issue and revoke personal tokens, connect instructions and the Claude Desktop extension ([local access](local-access.md)) |
 | Dagster | the Dagster UI (`/admin/dagster/`): runs, schedules, launching jobs |
+
+### Home Assistant instance of the data (ADR 096)
+
+The lake keys states and statistics by `entity_id` and time only, so the data of two
+Home Assistant instances would mix. xomtra therefore binds its data to one instance
+and checks every new connection against it: the page **Connect Home Assistant** before
+it stores a new URL or token, the ingest (live stream, hourly and daily jobs) after
+every connect to Home Assistant.
+
+Home Assistant gives API clients no instance id. xomtra gives the data an id of its own
+(*data ID*, a UUID) and recognises the instance by a fingerprint: salted digests of the
+random ids of its device and entity registry entries, which another instance never
+has and the same instance keeps across restarts, upgrades and backup restores. Only
+the digests are stored. An installation from before this check takes the fingerprint
+from the registries already in its lake on the first connection.
+
+When another instance answers:
+
+- **New URL or token** (Docker edition): the admin GUI asks whether to drop the stored
+  data and start over with the new instance. **No** stores nothing and nothing changes.
+- **Connection in the environment** (`XOMTRA_HA_URL`, the add-on restored into another
+  Home Assistant) or an address that now reaches another instance: the ingest writes
+  nothing new and the *Overview* and **HA instance** show the conflict. Fix the
+  connection, or choose *Start over with the new instance*.
+
+Starting over asks, in this order: whether to back up the data first (an export to a
+directory comes with ADR 093; until then the page points to the
+[backup guide](backup.md), in the add-on to a backup in Home Assistant, which does not
+include the Data Lake), then the word shown on the page (*DELETE*, cs *SMAZAT*, de
+*LÖSCHEN*, pl *USUŃ*, nl *VERWIJDEREN*). Then xomtra stops all writes, waits about 45
+seconds for the stream to notice, drops every table and file of the Data Lake (its
+catalog in Postgres and its files in S3 or on disk), stores the new connection and
+binds the new instance. Dismissed findings and Claude connector sign-ins with Home
+Assistant accounts end; personal MCP tokens, analysis parameters, retention, answer
+sets and the audit log stay. Every step is in the audit log (`admin:instance_reset`).
+Sign-ins to the admin GUI from before the reset end, so sign in with the new Home
+Assistant. The new instance's history then loads as on a new installation.
 
 ### Retention (ADR 094)
 

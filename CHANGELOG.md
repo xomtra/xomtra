@@ -11,6 +11,21 @@ Add an entry under `[Unreleased]` in every pull request with a user-visible chan
 
 ## [Unreleased]
 
+### Added
+
+- The data are bound to one Home Assistant instance (ADR 096). xomtra recognises the
+  instance by a fingerprint of the random ids of its devices and entities (Home
+  Assistant gives API clients no instance id) and checks it on every new connection: a
+  new URL or token in the admin GUI, and every connect of the ingest. When another
+  instance answers, nothing of it is written; the admin GUI asks whether to keep the
+  data (nothing changes) or to drop them and start over with the new instance, after a
+  backup step and a typed confirmation word. New admin page *HA instance* with the
+  instance, conflicts and the history of resets. An existing installation binds its
+  data on the first connection after the upgrade, checked against the registries in
+  its lake. See [Admin GUI](docs/setup/admin-gui.md#home-assistant-instance-of-the-data-adr-096).
+- The live stream reads the Home Assistant connection again before every reconnect: a
+  new token entered in the admin GUI no longer needs a restart of the ingest.
+
 ### Changed
 
 - Admin: the page *Retention* says at the top that its periods are those of the xomtra

@@ -6,6 +6,7 @@ from typing import Any
 import duckdb
 
 from hacore import bronze
+from hacore.ha_instance import Identity, InstanceGate, MemoryInstanceStore, fingerprint
 from hacore.history import StateRow, iso_to_us
 from hacore.stream import StateStream, StreamSettings
 from hacore.testing import VALID_TOKEN, FakeHA
@@ -189,6 +190,59 @@ async def test_full_disk_pauses_the_stream(
     await fake.fire("state_changed", {"new_state": state_obj("sensor.c", "2", datetime.now(UTC))})
     await wait_for(lambda: not fake.subscriptions)  # disconnected, nothing written
     assert len(stored(lake)) == 1
+
+    stream.stop()
+    await asyncio.wait_for(task, 5)
+
+
+async def test_another_instance_writes_nothing_until_reset(
+    fake_ha: tuple[FakeHA, str], lake: duckdb.DuckDBPyConnection
+) -> None:
+    """ADR 096: the stream checks the instance on connect and before every write."""
+    fake, url = fake_ha
+    fake.results.update(
+        {
+            "get_config": {"location_name": "Cabin"},
+            "config/device_registry/list": [{"id": "dev-x"}],
+            "config/entity_registry/list": [{"id": "ent-9"}],
+            "config/label_registry/list": [],
+        }
+    )
+    store = MemoryInstanceStore()
+    store.bind(Identity(fingerprint(["dev-a"]), "Home"), None, "connect", "ingest")
+    gate = InstanceGate(store, by="ingest", ttl=0)
+    settings = StreamSettings(
+        flush_interval=0.1,
+        ping_interval=0.5,
+        reconnect_min=0.05,
+        reconnect_max=0.1,
+        paused_poll=0.05,
+    )
+    resolved: list[int] = []
+
+    def resolve() -> tuple[str, str]:
+        resolved.append(1)
+        return url, VALID_TOKEN
+
+    stream = StateStream(url, VALID_TOKEN, lake.cursor, settings, gate=gate, resolve=resolve)
+    task = asyncio.create_task(stream.run())
+    await wait_for(lambda: len(store.conflicts) >= 1)
+    assert not fake.subscriptions  # refused before subscribing
+    assert stored(lake) == []
+
+    # The data were reset to this instance in the admin GUI: the stream starts writing.
+    store.bound = None
+    store.bind(Identity(fingerprint(["dev-x"]), "Cabin"), url, "connect", "admin")
+    await wait_for(lambda: bool(fake.subscriptions))
+    await fake.fire("state_changed", {"new_state": state_obj("sensor.c", "1", datetime.now(UTC))})
+    await wait_for(lambda: len(stored(lake)) == 1)
+
+    # A reset starts: nothing more is written, the stream reconnects and waits.
+    store.resetting = True
+    await fake.fire("state_changed", {"new_state": state_obj("sensor.c", "2", datetime.now(UTC))})
+    await wait_for(lambda: not fake.subscriptions)
+    assert len(stored(lake)) == 1
+    assert len(resolved) >= 2  # the connection is read again before every connect
 
     stream.stop()
     await asyncio.wait_for(task, 5)

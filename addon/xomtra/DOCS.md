@@ -62,6 +62,13 @@ and computes the findings again.
 For a robust setup with backups of the whole history, run xomtra on its own virtual
 machine (Proxmox, VMware or Docker on Linux) and back up that machine.
 
+## Restored into another Home Assistant
+
+xomtra keeps the data of one Home Assistant instance. When the add-on is restored into
+another instance, xomtra writes nothing new and the admin page *HA instance* asks
+whether to drop the old data and start over with this instance (after a backup step
+and a typed confirmation word).
+
 ## More
 
 Documentation: https://github.com/xomtra/xomtra/blob/main/docs/setup/home-assistant-addon.md
