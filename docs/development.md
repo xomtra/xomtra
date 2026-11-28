@@ -24,11 +24,12 @@ the checks independent of whoever wrote the code (ADR 103).
   reviewed automatically and the check fails: the maintainer reviews them.
   Without the secret the check passes with a notice "AI review is off" and calls
   nothing. To turn it on, add the secret (Settings → Secrets and variables → Actions);
-  optionally set the variables `XOMTRA_REVIEW_MODEL` (default `claude-opus-5-5`, ideally
-  a different model than the one that wrote the code) and `XOMTRA_REVIEW_EFFORT`
-  (default `high`).
+  optionally set the variables `XOMTRA_REVIEW_MODEL` (default `claude-haiku-5-5`: a
+  different model than the one that writes the code, cheap enough for every push) and
+  `XOMTRA_REVIEW_EFFORT` (default `high`).
 - **Security checklist.** The maintainer's review before merge: of every pull request
-  while the AI review is off, afterwards of those labelled `security`:
+  while the AI review is off, afterwards of those labelled `security`. The AI review
+  runs on a small model, so it does not replace this review for `security`:
   1. When an identity, header or role is missing, does it end in a refusal (fail-closed)?
   2. Is the role checked on the server for every new route, action and tool?
   3. Was no secret added to a service that does not need it (above all MCP)?

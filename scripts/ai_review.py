@@ -33,7 +33,9 @@ from typing import Any
 
 API = "https://api.github.com"
 MARKER = "<!-- xomtra-ai-review -->"
-DEFAULT_MODEL = "claude-opus-5-5"
+# A different model than the one that writes the code, and cheap enough to run on every
+# push; PRs labelled security are still reviewed by the maintainer (docs/development.md).
+DEFAULT_MODEL = "claude-haiku-5-5"
 # A PR above this is not reviewed (ADR 103, point 10: aim for < 400 lines without tests).
 MAX_DIFF_CHARS = 1_200_000
 OFF_NOTICE = (
@@ -202,15 +204,18 @@ def review(text: str) -> dict[str, Any]:
     client = anthropic.Anthropic()
     model = os.environ.get("XOMTRA_REVIEW_MODEL") or DEFAULT_MODEL
     effort = os.environ.get("XOMTRA_REVIEW_EFFORT") or "high"
+    extra: dict[str, Any] = {}
+    if not model.startswith("claude-haiku"):
+        # A policy decline is re-run on a fallback model chosen by the API (Haiku has no
+        # server-side fallback; a decline there fails the check).
+        extra = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
     with client.beta.messages.stream(
         model=model,
         max_tokens=64000,
         system=SYSTEM,
         messages=[{"role": "user", "content": text}],
         output_config={"effort": effort, "format": {"type": "json_schema", "schema": SCHEMA}},
-        # A policy decline is re-run on a fallback model chosen by the API.
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",
+        **extra,
     ) as stream:
         message = stream.get_final_message()
     if message.stop_reason == "refusal":
