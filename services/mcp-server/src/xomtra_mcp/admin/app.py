@@ -41,9 +41,11 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Re
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from hacore import ha_instance, lake
 from hacore.analysis_settings import BY_KEY, RETENTION_BY_KEY, RETENTION_SPECS, SPECS, Spec, Value
-from hacore.ha_connection import HAConnection, StoreError, normalize_url
+from hacore.ha_connection import HAConnection, StoreError, normalize_url, seal, unseal
 from hacore.ha_connection import save as save_connection
+from hacore.ha_instance import Identity, InstanceStoreError
 from xomtra_mcp.access import AccessStore, AccessStoreError, DirectoryEntry, PostgresAccessStore
 from xomtra_mcp.admin import i18n, setup, status, view
 from xomtra_mcp.admin.analysis import (
@@ -70,6 +72,19 @@ from xomtra_mcp.admin.html import (
     table,
     token_flow,
 )
+from xomtra_mcp.admin.instance import (
+    BACKUP_CHOICES,
+    RESET_GRACE,
+    AdminInstanceStore,
+    PostgresAdminInstanceStore,
+    ResetFlow,
+    ResetRunningError,
+    Target,
+    confirmed,
+)
+from xomtra_mcp.admin.instance import PATH as INSTANCE_PATH
+from xomtra_mcp.admin.instance import RESET_PATH as INSTANCE_RESET_PATH
+from xomtra_mcp.admin.instance import TITLE as INSTANCE_TITLE
 from xomtra_mcp.admin.oidc import EntraOIDC, LoginError, LoginTransaction
 from xomtra_mcp.admin.session import Signer
 from xomtra_mcp.admin.view import View, prefix
@@ -207,6 +222,29 @@ CLIENTS_NOTE = (
     "</span></p>"
 )
 
+# A connection offered on the setup page waits this long for the answer (ADR 096).
+PENDING_TTL = 1800
+
+
+def _wipe_lake() -> dict[str, Any]:
+    """Drop the whole lake and create its meta schema again (ADR 096)."""
+    con = lake.connect(lake.LakeSettings.from_env())
+    try:
+        result = lake.wipe(con)
+        lake.ensure_meta(con)
+        return result
+    finally:
+        con.close()
+
+
+def _lake_fingerprint() -> frozenset[str]:
+    con = lake.connect(lake.LakeSettings.from_env(), read_only=True)
+    try:
+        return ha_instance.lake_fingerprint(con)
+    finally:
+        con.close()
+
+
 # Opening tag of a POST form in the GUI's HTML (the CSRF field goes right after it).
 _POST_FORM = re.compile(rb"<form\b[^>]*\bmethod=[\"']?post\b[^>]*>", re.IGNORECASE)
 
@@ -224,6 +262,10 @@ class AdminApp:
         analysis: SettingsStore | None = None,
         access: AccessStore | None = None,
         answer_sets: AnswerSetStore | None = None,
+        instances: AdminInstanceStore | None = None,
+        wipe: Callable[[], dict[str, Any]] | None = None,
+        lake_fp: Callable[[], frozenset[str]] | None = None,
+        reset_grace: float = RESET_GRACE,
     ) -> None:
         self.settings = settings
         self.data = data
@@ -263,6 +305,13 @@ class AdminApp:
             answer_sets = PostgresAnswerSetStore(dsn)
         self.answers = AnswersPage(answer_sets, self._audit, self._form)
         self.ingress = settings.auth_mode == "ingress"
+        # The Home Assistant instance the data belong to (ADR 096).
+        if instances is None and dsn:
+            instances = PostgresAdminInstanceStore(dsn)
+        self._lake_fp = lake_fp or (_lake_fingerprint if data is not None else None)
+        self.reset = ResetFlow(
+            instances, self._audit, wipe=wipe or _wipe_lake, grace=reset_grace, addon=self.ingress
+        )
         self.headers = dict(HEADERS)
         if self.ingress:
             # Home Assistant shows the GUI in an iframe of its own origin.
@@ -311,6 +360,10 @@ class AdminApp:
             return self._ingress_user(request)
         data = self.sessions.loads(request.cookies.get(SESSION_COOKIE))
         if data is None or self.settings.admin_role not in data.get("roles", []):
+            return None
+        reset_at = self.reset.finished_at
+        if reset_at is not None and float(data.get("iat", 0)) < reset_at.timestamp():
+            # Signed in before the data were reset to another instance: sign in again.
             return None
         return data
 
@@ -548,7 +601,8 @@ class AdminApp:
         await self._audit("login", user)
         hours = self.settings.admin_session_hours
         resp = RedirectResponse(f"{prefix()}/", status_code=303)
-        self._cookie(resp, SESSION_COOKIE, self.sessions.dumps(user, hours * 3600), hours * 3600)
+        issued = dict(user, iat=datetime.now(UTC).timestamp())
+        self._cookie(resp, SESSION_COOKIE, self.sessions.dumps(issued, hours * 3600), hours * 3600)
         resp.delete_cookie(TX_COOKIE, path=prefix())
         return resp
 
@@ -609,6 +663,7 @@ class AdminApp:
         )
         if ha.get("error"):
             body += connection_error(ha)
+        body = self._instance_banner(await self.reset.state()) + body
         if self.ha.storable:
             body += (
                 f"<p class=muted><a href='{prefix()}{setup.PATH}'>Change the Home Assistant "
@@ -1909,25 +1964,15 @@ class AdminApp:
             body = connection_error(ha) + self._setup_form(code, current, None)
             return HTMLResponse(page(title, body, who), 400, headers=self.headers)
         actor = self._setup_actor(user)
-        dsn, key = self.settings.audit_dsn, self._settings_key()
+        refused = await self._setup_instance(url, token, ha, actor, code=code, current=current)
+        if refused is not None:
+            return refused
         try:
-            await self._audit("setup", actor, arguments={"url": url, "ha_version": ha["version"]})
-            await asyncio.to_thread(
-                functools.partial(
-                    save_connection,
-                    str(dsn),
-                    str(key),
-                    url,
-                    token,
-                    ha_version=ha["version"],
-                    by=str(actor["username"]),
-                )
-            )
+            await self._store_connection(url, token, ha["version"], actor)
         except (AuditError, StoreError) as err:
             logger.warning("Setup not saved: %s", err)
             body = self._setup_form(code, current, "Not saved: the database is unavailable.")
             return HTMLResponse(page(title, body, who), 503, headers=self.headers)
-        self.ha.invalidate()
         logger.info(
             "Home Assistant %s connected at %s by %s", ha["version"], url, actor["username"]
         )
@@ -1950,9 +1995,254 @@ class AdminApp:
         )
         return HTMLResponse(page(title, body, who), headers=self.headers)
 
+    async def _store_connection(
+        self, url: str, token: str, ha_version: str | None, actor: dict[str, Any]
+    ) -> None:
+        await self._audit("setup", actor, arguments={"url": url, "ha_version": ha_version})
+        await asyncio.to_thread(
+            functools.partial(
+                save_connection,
+                str(self.settings.audit_dsn),
+                str(self._settings_key()),
+                url,
+                token,
+                ha_version=ha_version,
+                by=str(actor["username"]),
+            )
+        )
+        self.ha.invalidate()
+
     def _settings_key(self) -> str | None:
         key = self.settings.settings_key
         return key.get_secret_value() if key else None
+
+    # ---- the Home Assistant instance of the data (ADR 096) ----------------------------
+
+    async def _setup_instance(  # noqa: PLR0911 - one exit per case
+        self,
+        url: str,
+        token: str,
+        ha: dict[str, Any],
+        actor: dict[str, Any],
+        *,
+        code: str,
+        current: HAConnection | None,
+    ) -> Response | None:
+        """None if the new connection may be stored; else the page that asks or refuses."""
+        store = self.reset.store
+        if store is None:
+            return None
+        title = "Connect Home Assistant"
+        who = actor.get("username") if actor.get("idp") != "setup" else None
+        identity = await status.ha_identity(url, token)
+        if identity is None:
+            body = (
+                "<p class=bad>Home Assistant answered, but its devices and entities could not "
+                "be read to recognise the instance. Try again.</p>"
+            ) + self._setup_form(code, current, None)
+            return HTMLResponse(page(title, body, who), 502, headers=self.headers)
+        try:
+            verdict = await asyncio.to_thread(
+                functools.partial(
+                    ha_instance.check,
+                    store,
+                    identity,
+                    url,
+                    by=str(actor.get("username") or "admin"),
+                    lake_fp=self._lake_fp,
+                    record_conflict=False,
+                )
+            )
+        except InstanceStoreError as err:
+            logger.warning("%s", err)
+            body = self._setup_form(code, current, "Not saved: the database is unavailable.")
+            return HTMLResponse(page(title, body, who), 503, headers=self.headers)
+        if verdict.status == "resetting":
+            body = (
+                "<p class=warn>The data are being dropped right now. Connect Home Assistant "
+                "again when the reset has finished.</p>"
+            )
+            return HTMLResponse(page(title, body, who), 409, headers=self.headers)
+        if verdict.ok:
+            return None
+        state = await self.reset.state()
+        key = self._settings_key()
+        if state is None or not key:
+            body = self._setup_form(code, current, "Not saved: the database is unavailable.")
+            return HTMLResponse(page(title, body, who), 503, headers=self.headers)
+        pending = seal(key, json.dumps({"url": url, "token": token, "v": ha.get("version")}))
+        await self._audit(
+            "instance_reset",
+            actor,
+            arguments={
+                "step": "other_instance",
+                "url": url,
+                "location_name": identity.location_name,
+                "data_instance": state.id,
+            },
+        )
+        body = self.reset.ask(state, Target(identity, url, pending, code), from_setup=True)
+        return HTMLResponse(page(title, body, who), 409, headers=self.headers)
+
+    def _instance_banner(self, state: ha_instance.Binding | None) -> str:
+        if state is None:
+            return ""
+        link = f"<a href='{prefix()}{INSTANCE_PATH}'>HA instance</a>"
+        if state.resetting or self.reset.running:
+            return (
+                "<p class=warn>The data are being dropped; nothing is written meanwhile. "
+                f"{link}</p>"
+            )
+        if state.conflict_at:
+            return (
+                "<p class='bad loud'>Another Home Assistant instance answers at the connection."
+                "<span class=more>xomtra writes nothing new until the connection points to the "
+                f"instance of the data again, or until you start over: {link}</span></p>"
+            )
+        return ""
+
+    def _after_reset(self) -> None:
+        self.ha.invalidate()
+        self._ha_login_built = None
+
+    async def instance_page(self, request: Request, user: dict[str, Any]) -> Response:
+        state = await self.reset.state()
+        try:
+            body = await self.reset.page_body(state, conflict_link=True)
+        except InstanceStoreError as err:
+            logger.warning("%s", err)
+            body = "<p class=bad>The instance binding is unavailable.</p>"
+        return HTMLResponse(page(INSTANCE_TITLE, body, user.get("username")))
+
+    async def _reset_target(
+        self, form: dict[str, str], current: HAConnection | None
+    ) -> tuple[str, str, str | None, str] | Response:
+        """URL, token and version of the instance to start over with, and the sealed
+        pending connection; or the page that says why there is none."""
+        blob = form.get("pending", "")
+        if blob:
+            key = self._settings_key()
+            raw = unseal(key, blob, PENDING_TTL) if key else None
+            if raw is None:
+                body = (
+                    "<p class=bad>This question has expired. Enter the Home Assistant "
+                    f"connection again: <a href='{prefix()}{setup.PATH}'>Connect Home "
+                    "Assistant</a></p>"
+                )
+                return HTMLResponse(page(INSTANCE_TITLE, body, None), 400, headers=self.headers)
+            pending = json.loads(raw)
+            return str(pending["url"]), str(pending["token"]), pending.get("v"), blob
+        if current is None:
+            body = "<p class=bad>xomtra is not connected to Home Assistant.</p>"
+            return HTMLResponse(page(INSTANCE_TITLE, body, None), 400, headers=self.headers)
+        return current.url, current.token, None, ""
+
+    async def instance_reset(self, request: Request) -> Response:  # noqa: PLR0911, PLR0912
+        """The question and the steps of a reset (ADR 096); admins, or the setup code
+        while no connection is stored (data copied from another installation)."""
+        user = self.user(request)
+        if user is None and self.ingress:
+            return self._ingress_refused()
+        form = await self._form(request)
+        current = await asyncio.to_thread(self.ha.get)
+        code = form.get("code", "")
+        by_code = bool(
+            user is None
+            and current is None
+            and code
+            and self._session_key
+            and setup.code_matches(self._session_key, code)
+        )
+        if user is None and not by_code:
+            return RedirectResponse(f"{prefix()}/login", status_code=303)
+        allowed = await self._post_allowed(request, user) if user else self._same_origin(request)
+        if not allowed:
+            return Response("Cross-site request refused", status_code=403)
+        if self.reset.store is None:
+            return Response("Not found", status_code=404)
+        actor = user or self._setup_actor(None)
+        who = user.get("username") if user else None
+
+        def show(body: str, status_code: int = 200) -> Response:
+            return HTMLResponse(page(INSTANCE_TITLE, body, who), status_code, headers=self.headers)
+
+        found = await self._reset_target(form, current)
+        if isinstance(found, Response):
+            return found
+        url, token, version, pending = found
+        identity: Identity | None = await status.ha_identity(url, token)
+        state = await self.reset.state()
+        if identity is None or state is None:
+            return show(
+                "<p class=bad>Home Assistant or the database cannot be reached now; nothing "
+                "changed. Try again.</p>",
+                502,
+            )
+        back = (
+            f"<p><a href='{prefix()}/'>Back to the overview</a></p>"
+            if user
+            else f"<p><a href='{prefix()}{setup.PATH}'>Connect Home Assistant</a></p>"
+        )
+        if self.reset.running or state.resetting:
+            return show(
+                "<p class=warn>A reset of the data is running.</p>"
+                f"<p><a href='{prefix()}{INSTANCE_PATH}'>HA instance</a></p>",
+                409,
+            )
+        target = Target(identity, url, pending, code if by_code else "")
+        if not self.reset.differs(state, identity):
+            if pending:
+                await self._store_connection(url, token, version, actor)
+            return show(
+                "<p class=ok>This is the Home Assistant instance of the data; nothing was "
+                f"dropped.<span class=more><code>{e(url)}</code></span></p>" + back
+            )
+        step = form.get("step", "ask")
+        backup = form.get("backup", "")
+        audit_args = {"step": step, "url": url, "location_name": identity.location_name}
+        if step == "ask":
+            return show(self.reset.ask(state, target, from_setup=bool(pending)))
+        if step == "keep":
+            await self._audit("instance_reset", actor, decision="denied", arguments=audit_args)
+            note = (
+                "The new connection was not stored."
+                if pending
+                else "xomtra keeps the data and writes nothing new until the connection "
+                "points to the instance of the data again."
+            )
+            return show(f"<p class=ok>Nothing changed. {note}</p>" + back)
+        if step == "backup":
+            await self._audit("instance_reset", actor, arguments=audit_args)
+            return show(self.reset.backup(target))
+        if backup not in BACKUP_CHOICES:
+            return show(self.reset.backup(target), 400)
+        lang = view.current.get().lang
+        if step == "final":
+            await self._audit("instance_reset", actor, arguments={**audit_args, "backup": backup})
+            return show(self.reset.final(target, backup, lang))
+        if step != "run":
+            return Response("Unknown step", status_code=400)
+        if not confirmed(form.get("word", "")):
+            return show(self.reset.final(target, backup, lang, "The word does not match."), 400)
+        save = (
+            functools.partial(self._store_connection, url, token, version, actor)
+            if pending
+            else None
+        )
+        try:
+            await self.reset.start(state, target, backup, actor, save=save, done=self._after_reset)
+        except ResetRunningError:
+            return show("<p class=warn>A reset of the data is running.</p>", 409)
+        except (InstanceStoreError, AuditError) as err:
+            logger.warning("Reset not started: %s", err)
+            return show("<p class=bad>Not started: the database is unavailable.</p>", 503)
+        if user:
+            return RedirectResponse(f"{prefix()}{INSTANCE_PATH}", status_code=303)
+        return show(
+            "<p class=warn>The data are being dropped; this takes about a minute.</p>"
+            "<p>Now sign in with your Home Assistant administrator account: "
+            f"<a href='{prefix()}/login'>Sign in</a></p>"
+        )
 
     def build(self) -> ASGIApp:
         async def css(_: Request) -> Response:
@@ -1988,6 +2278,8 @@ class AdminApp:
                 methods=["POST"],
             ),
             Route(f"{PREFIX}/audit", p("audit", self.audit_page)),
+            Route(f"{PREFIX}{INSTANCE_PATH}", p("instance", self.instance_page)),
+            Route(f"{PREFIX}{INSTANCE_RESET_PATH}", self.instance_reset, methods=["POST"]),
             Route(f"{PREFIX}/analysis", p("analysis", self.analysis_page)),
             Route(
                 f"{PREFIX}/analysis",

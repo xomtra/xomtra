@@ -81,6 +81,10 @@ def _make_stream(settings: IngestSettings) -> StateStream:
             labels=settings.labels,
             can_write=worker.disk_gate(lake_settings.local_data_path, settings),
         ),
+        # ADR 096: only data of the bound Home Assistant instance; the connection is
+        # read again before every connect, so a new token needs no restart.
+        gate=tasks.instance_gate(settings),
+        resolve=lambda: wait_for_ha(settings),
     )
 
 

@@ -29,13 +29,33 @@ Add an entry under `[Unreleased]` in every pull request with a user-visible chan
 - The OAuth consent screen is set on explicitly for both sign-ins, so a change of the
   library default cannot turn it off.
 
+### Added
+
+- The data are bound to one Home Assistant instance (ADR 096). xomtra recognises the
+  instance by a fingerprint of the random ids of its devices and entities (Home
+  Assistant gives API clients no instance id) and checks it on every new connection: a
+  new URL or token in the admin GUI, and every connect of the ingest. When another
+  instance answers, nothing of it is written; the admin GUI asks whether to keep the
+  data (nothing changes) or to drop them and start over with the new instance, after a
+  backup step and a typed confirmation word. New admin page *HA instance* with the
+  instance, conflicts and the history of resets. An existing installation binds its
+  data on the first connection after the upgrade, checked against the registries in
+  its lake. See [Admin GUI](docs/setup/admin-gui.md#home-assistant-instance-of-the-data-adr-096).
+- The live stream reads the Home Assistant connection again before every reconnect: a
+  new token entered in the admin GUI no longer needs a restart of the ingest.
+
 ### Changed
 
+- Live stream: commits to the lake every 5 minutes instead of every 30 s (buffer up to
+  20,000 rows), about 90 % fewer DuckLake snapshots from the stream (issue #101).
+  Answers and analyses are unchanged: they read silver, rebuilt hourly. The admin card
+  *Last data state change* may now be up to 5 minutes behind. Docker: set
+  `XOMTRA_STREAM_FLUSH_SECONDS` / `XOMTRA_STREAM_MAX_BUFFER` in `.env`; the health check
+  of `ingest-stream` follows the interval (unhealthy after three missed commits).
 - `ha_overview` (Admin) counts floors, areas and devices with entities and the
   entities per domain from the registries in the Data Lake instead of asking Home
   Assistant live; its `home_assistant_version` is the one recorded when the connection
   was set up (empty when it is set in `.env`).
-
 - Admin: the page *Retention* says at the top that its periods are those of the xomtra
   Data Lake, not of Home Assistant (whose recorder has its own retention).
 - Admin: the page *Retention* has a new section *Data Lake* above the lake's tables,

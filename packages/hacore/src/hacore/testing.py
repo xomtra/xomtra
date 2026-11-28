@@ -27,6 +27,14 @@ class FakeHA:
 
     async def handler(self, ws: ServerConnection) -> None:
         self.connections.append(ws)
+        try:
+            await self._serve(ws)
+        finally:
+            # A closed connection gets no more events (fire).
+            if ws in self.connections:
+                self.connections.remove(ws)
+
+    async def _serve(self, ws: ServerConnection) -> None:
         await ws.send(json.dumps({"type": "auth_required", "ha_version": "2026.11.0"}))
         auth = json.loads(await ws.recv())
         if auth.get("access_token") != VALID_TOKEN:

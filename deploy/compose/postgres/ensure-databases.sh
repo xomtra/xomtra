@@ -337,6 +337,132 @@ $f$;
 REVOKE ALL ON FUNCTION setup.ha_status() FROM PUBLIC;
 SELECT format('GRANT EXECUTE ON FUNCTION setup.ha_status() TO %I, %I', :'adm', :'usr') \gexec
 
+-- Home Assistant instance the data belongs to (ADR 096). Home Assistant gives API
+-- clients no instance id, so xomtra gives the data its own UUID and recognises the
+-- instance by a fingerprint: salted digests of random registry ids (devices, entities)
+-- that only this instance has. One row is bound (released_at IS NULL); a reset of the
+-- data releases it and binds the new instance. ha_instance_conflict: another instance
+-- seen at the connection (the ingest stops writing). data_reset: requested resets of the
+-- data; while one is unfinished nothing writes to the lake. The ingest (ops) may only
+-- call the functions; the admin GUI reads, resets and binds.
+CREATE TABLE IF NOT EXISTS setup.ha_instance (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  fingerprint   text[] NOT NULL,
+  location_name text,
+  ha_version    text,
+  url           text,
+  origin        text NOT NULL CHECK (origin IN ('connect', 'migration', 'lake', 'reset')),
+  bound_at      timestamptz NOT NULL DEFAULT now(),
+  bound_by      text,
+  checked_at    timestamptz,
+  released_at   timestamptz,
+  released_by   text
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ha_instance_one_bound ON setup.ha_instance ((true))
+  WHERE released_at IS NULL;
+CREATE TABLE IF NOT EXISTS setup.ha_instance_conflict (
+  id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  instance_id   uuid NOT NULL,
+  url           text,
+  location_name text,
+  ha_version    text,
+  fingerprint   text[] NOT NULL,
+  seen_at       timestamptz NOT NULL DEFAULT now(),
+  seen_by       text
+);
+CREATE INDEX IF NOT EXISTS ha_instance_conflict_seen ON setup.ha_instance_conflict (instance_id, seen_at);
+CREATE TABLE IF NOT EXISTS setup.data_reset (
+  id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  old_instance uuid,
+  new_instance uuid,
+  backup       text NOT NULL CHECK (backup IN ('backed_up', 'exported', 'none')),
+  requested_at timestamptz NOT NULL DEFAULT now(),
+  requested_by text,
+  finished_at  timestamptz,
+  outcome      text CHECK (outcome IN ('ok', 'error')),
+  error        text,
+  result       jsonb
+);
+CREATE UNIQUE INDEX IF NOT EXISTS data_reset_one_running ON setup.data_reset ((true))
+  WHERE finished_at IS NULL;
+-- The bound instance (id NULL: none yet), whether a reset runs, and the latest conflict
+-- seen after the last successful check.
+CREATE OR REPLACE FUNCTION setup.ha_instance_state()
+RETURNS TABLE (id uuid, fingerprint text[], location_name text, bound_at timestamptz,
+  checked_at timestamptz, resetting boolean, conflict_at timestamptz)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
+  SELECT i.id, i.fingerprint, i.location_name, i.bound_at, i.checked_at,
+    EXISTS (SELECT FROM setup.data_reset r WHERE r.finished_at IS NULL),
+    (SELECT max(c.seen_at) FROM setup.ha_instance_conflict c
+     WHERE c.instance_id = i.id AND c.seen_at > coalesce(i.checked_at, i.bound_at))
+  FROM (SELECT 1) one
+  LEFT JOIN setup.ha_instance i ON i.released_at IS NULL
+$f$;
+-- Binds the data to an instance if none is bound and no reset runs; returns the bound
+-- instance (the existing one if another process was first), NULL while a reset runs.
+CREATE OR REPLACE FUNCTION setup.ha_instance_bind(fp text[], loc text, ver text, link text,
+  how text, by_whom text)
+RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
+DECLARE
+  found uuid;
+BEGIN
+  IF how NOT IN ('connect', 'migration', 'lake') THEN
+    RAISE EXCEPTION 'origin % is not allowed here', how;
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtext('xomtra:ha_instance'));
+  IF EXISTS (SELECT FROM setup.data_reset r WHERE r.finished_at IS NULL) THEN
+    RETURN NULL;
+  END IF;
+  SELECT i.id INTO found FROM setup.ha_instance i WHERE i.released_at IS NULL;
+  IF found IS NULL THEN
+    INSERT INTO setup.ha_instance (fingerprint, location_name, ha_version, url, origin,
+      bound_by, checked_at)
+    VALUES (fp[1:256], left(loc, 200), left(ver, 40), left(link, 300), how,
+      left(by_whom, 200), CASE WHEN how = 'lake' THEN NULL ELSE now() END)
+    RETURNING id INTO found;
+  END IF;
+  RETURN found;
+END
+$f$;
+-- A successful check of the bound instance: refreshes the fingerprint (entities come and
+-- go) at most every 10 minutes, or right away after a conflict.
+CREATE OR REPLACE FUNCTION setup.ha_instance_checked(inst uuid, fp text[], loc text, ver text)
+RETURNS boolean
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
+  WITH done AS (
+    UPDATE setup.ha_instance i SET fingerprint = fp[1:256],
+      location_name = coalesce(left(loc, 200), i.location_name),
+      ha_version = coalesce(left(ver, 40), i.ha_version), checked_at = now()
+    WHERE i.id = inst AND i.released_at IS NULL AND (
+      i.checked_at IS NULL OR i.checked_at < now() - interval '10 minutes'
+      OR i.location_name IS DISTINCT FROM coalesce(left(loc, 200), i.location_name)
+      OR EXISTS (SELECT FROM setup.ha_instance_conflict c
+                 WHERE c.instance_id = i.id AND c.seen_at > i.checked_at))
+    RETURNING 1)
+  SELECT EXISTS (SELECT FROM done)
+$f$;
+-- Another instance at the connection; recorded at most every 10 minutes per instance.
+CREATE OR REPLACE FUNCTION setup.ha_instance_conflict_seen(inst uuid, link text, loc text,
+  ver text, fp text[], by_whom text)
+RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
+  INSERT INTO setup.ha_instance_conflict (instance_id, url, location_name, ha_version,
+    fingerprint, seen_by)
+  SELECT inst, left(link, 300), left(loc, 200), left(ver, 40), fp[1:256], left(by_whom, 200)
+  WHERE NOT EXISTS (SELECT FROM setup.ha_instance_conflict c
+    WHERE c.instance_id = inst AND c.seen_at > now() - interval '10 minutes')
+$f$;
+REVOKE ALL ON FUNCTION setup.ha_instance_state() FROM PUBLIC;
+REVOKE ALL ON FUNCTION setup.ha_instance_bind(text[], text, text, text, text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION setup.ha_instance_checked(uuid, text[], text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION setup.ha_instance_conflict_seen(uuid, text, text, text, text[], text) FROM PUBLIC;
+SELECT format('GRANT EXECUTE ON FUNCTION setup.ha_instance_state(), setup.ha_instance_bind(text[], text, text, text, text, text), setup.ha_instance_checked(uuid, text[], text, text), setup.ha_instance_conflict_seen(uuid, text, text, text, text[], text) TO %I, %I', :'adm', :'ops') \gexec
+SELECT format('GRANT SELECT, INSERT ON setup.ha_instance, setup.data_reset TO %I', :'adm') \gexec
+SELECT format('GRANT SELECT ON setup.ha_instance_conflict TO %I', :'adm') \gexec
+SELECT format('GRANT UPDATE (released_at, released_by) ON setup.ha_instance TO %I', :'adm') \gexec
+SELECT format('GRANT UPDATE (new_instance, finished_at, outcome, error, result) ON setup.data_reset TO %I', :'adm') \gexec
+
 -- Answer guidelines sets of the admin page Answers (ADR 090). Factory sets live in the
 -- code; custom sets here. answer_set: one row per custom set (no DELETE, deleted_at
 -- hides it); answer_set_version: append-only history of name, description and text,

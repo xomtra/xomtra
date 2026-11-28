@@ -33,6 +33,13 @@ from hacore import bronze
 from hacore.client import HAClient
 from hacore.errors import HAAuthError, HAError
 from hacore.exclusions import DEFAULT_LABELS, ExclusionLabels, fetch_no_ingest
+from hacore.ha_instance import (
+    DataResetError,
+    InstanceGate,
+    InstanceMismatchError,
+    InstanceStoreError,
+    verify_connection,
+)
 from hacore.history import StateRow, us_to_datetime
 from hacore.ingest import backfill_history
 from hacore.lake import LAKE_ALIAS
@@ -77,7 +84,14 @@ class StateStream:
         settings: StreamSettings | None = None,
         *,
         alias: str = LAKE_ALIAS,
+        gate: InstanceGate | None = None,
+        resolve: Callable[[], tuple[str, str]] | None = None,
     ) -> None:
+        # gate: the data's Home Assistant instance (ADR 096), checked after every
+        # connect and before every write. resolve: the current URL and token, read
+        # again before every connect (a new token entered in the admin GUI).
+        self._gate = gate
+        self._resolve = resolve
         self._url = ha_url
         self._token = ha_token
         self._lake_factory = lake_factory
@@ -108,6 +122,14 @@ class StateStream:
             except DiskLowError:
                 logger.warning("Stream paused: the lake's disk is too full")
                 continue
+            except (InstanceMismatchError, DataResetError, InstanceStoreError) as err:
+                # Nothing is written until the connection is fixed or the data reset.
+                logger.warning("Stream paused: %s", err)
+                self._buffer.clear()
+                self._heartbeat()
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self._stop.wait(), timeout=self._settings.paused_poll)
+                continue
             except HAAuthError:
                 # A wrong token does not heal by retrying quickly.
                 logger.exception("Home Assistant rejected the token")
@@ -123,7 +145,7 @@ class StateStream:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._stop.wait(), timeout=sleep)
             delay = min(delay * 2, self._settings.reconnect_max)
-        with contextlib.suppress(DiskLowError):
+        with contextlib.suppress(DiskLowError, DataResetError, InstanceStoreError):
             await self._flush()
         self._close_lake()
 
@@ -142,7 +164,11 @@ class StateStream:
 
     async def run_once(self) -> None:
         """One connection lifetime: subscribe, catch up, flush until disconnect/stop."""
+        if self._resolve is not None:
+            self._url, self._token = await asyncio.to_thread(self._resolve)
         async with HAClient(self._url, self._token) as ha:
+            if self._gate is not None:
+                await verify_connection(self._gate, ha, self._url)
             unsubscribe = await ha.subscribe_events(self._on_event, "state_changed")
             try:
                 await self._refresh_exclusions(ha)
@@ -243,6 +269,11 @@ class StateStream:
             # Dropped: the catch-up after the pause reads them from Home Assistant.
             self._buffer.clear()
             raise DiskLowError("the lake's disk is too full")
+        if self._gate is not None and not await asyncio.to_thread(self._gate.may_write):
+            # The data's instance changed or a reset started (ADR 096): reconnect and
+            # verify again; the catch-up re-reads what was buffered.
+            self._buffer.clear()
+            raise DataResetError("the Home Assistant instance of the data changed")
         rows, self._buffer = self._buffer, []
         async with self._lake_lock:
             try:

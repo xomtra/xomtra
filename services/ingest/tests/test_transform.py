@@ -9,7 +9,7 @@ from sqlmesh.utils import CompletionStatus
 from hacore import bronze
 from hacore import catalog as entity_catalog
 from hacore.history import StateRow, StatisticRow, iso_to_us
-from hacore.lake import LAKE_ALIAS, LakeSettings, connect_local, install_extensions
+from hacore.lake import LAKE_ALIAS, LakeSettings, connect_local, install_extensions, wipe
 from xomtra_ingest import transform
 
 EXT = os.environ.get("XOMTRA_DUCKDB_EXTENSION_DIR") or None
@@ -112,6 +112,28 @@ def test_silver_models_build_on_ducklake(lake_paths: tuple[str, str, str]) -> No
             "SELECT kind, area_name, statistics_unit FROM lake.catalog.entity"
         ).fetchone()
         assert kind == ("measurement", "Kitchen", None)
+    finally:
+        con.close()
+
+
+def test_transform_recovers_after_the_lake_was_wiped(lake_paths: tuple[str, str, str]) -> None:
+    """ADR 096: a reset drops the lake but not SQLMesh's state (Postgres); the next run
+    starts the state anew instead of failing on tables that are gone."""
+    catalog, data, state = lake_paths
+    seed(catalog, data)
+    config = transform.local_config(catalog, data, state, EXT)
+    transform.apply_and_run(config)
+    con = connect_local(catalog, data, extension_dir=EXT)
+    try:
+        wipe(con)
+    finally:
+        con.close()
+    seed(catalog, data)
+    result = transform.apply_and_run(config)
+    assert result.applied
+    con = connect_local(catalog, data, extension_dir=EXT)
+    try:
+        assert con.execute("SELECT count(*) FROM lake.silver.statistics").fetchone() == (1,)
     finally:
         con.close()
 
