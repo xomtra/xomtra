@@ -150,6 +150,8 @@ ADMIN_ONLY = frozenset({ADMIN})
 EVERY_ROLE = frozenset({ADMIN, READER})
 # Ingress users whose HA user was recorded lately (no database write per request).
 INGRESS_SEEN_SECONDS = 300
+# HA's user directory behind Ingress: an administrator demoted in HA loses Admin within this.
+INGRESS_DIRECTORY_SECONDS = 60
 # No token without expiry: at most a year, 90 days by default.
 TOKEN_DAYS = (30, 90, 365)
 DISMISS_DAYS = (0, 30, 90, 365)
@@ -308,6 +310,7 @@ class AdminApp:
         wipe: Callable[[], dict[str, Any]] | None = None,
         lake_fp: Callable[[], frozenset[str]] | None = None,
         reset_grace: float = RESET_GRACE,
+        ingress_directory: HAUserDirectory | None = None,
     ) -> None:
         self.settings = settings
         self.data = data
@@ -348,6 +351,10 @@ class AdminApp:
         self.codes = codes
         self._ingress_seen: dict[str, tuple[float, str | None]] = {}
         self._directory = HAUserDirectory(self._ha_connection, cache_seconds=0)
+        # Behind Ingress: who is an HA administrator, when the Supervisor does not say.
+        self._ingress_directory = ingress_directory or HAUserDirectory(
+            self._ha_connection, cache_seconds=INGRESS_DIRECTORY_SECONDS
+        )
         if answer_sets is None and dsn:
             answer_sets = PostgresAnswerSetStore(dsn)
         self.answers = AnswersPage(answer_sets, self._audit, self._form)
@@ -456,20 +463,24 @@ class AdminApp:
 
         Only requests from the proxy reach this (see :class:`RequestView`), and the
         Supervisor drops these headers from the browser's request before it sets them.
-        The add-on panel is for HA administrators only (``panel_admin``): they are
-        xomtra.Admin. When the Supervisor sends the user's groups and the user is not an
-        administrator, the role an admin gave that HA user applies (ADR 097 B).
+        Fail-closed: xomtra.Admin only for a proven HA administrator, from the groups
+        the Supervisor sends or else from HA's user directory (``config/auth/list``,
+        which the Supervisor's token may read). Other users get the role an admin gave
+        that HA user (ADR 097 B); without one, or with the directory unavailable and no
+        role, access is refused. ``panel_admin`` only hides the sidebar entry.
         """
         headers = request.headers
         user_id = headers.get("x-remote-user-id", "").strip()
         if not user_id:
             return None
-        groups = headers.get("x-remote-user-groups")
-        is_admin = groups is None or ADMIN_GROUP in {g.strip() for g in groups.split(",")}
-        username = headers.get("x-remote-user-name", "").strip() or user_id
         allowed = set(self.settings.ha_allowed_users)
         if allowed and user_id not in allowed:  # by id only: names are not unique (N7)
             return None
+        verdict = await self._ingress_is_admin(user_id, headers.get("x-remote-user-groups"))
+        if verdict is None:  # HA no longer lists the user, or the user is deactivated
+            return None
+        is_admin = verdict is True
+        username = headers.get("x-remote-user-name", "").strip() or user_id
         name = headers.get("x-remote-user-display-name", "").strip() or username
         listed = await self._ingress_seen_role(user_id, name, is_admin)
         role = ADMIN if is_admin else listed
@@ -483,6 +494,22 @@ class AdminApp:
             "idp": "ha-ingress",
             "principal": principal("ha-ingress", user_id),
         }
+
+    async def _ingress_is_admin(self, user_id: str, groups: str | None) -> bool | None:
+        """True for an HA administrator, False otherwise or when unknown (fail-closed),
+        None when HA's directory lists the user as deactivated or not at all."""
+        if groups is not None:
+            return ADMIN_GROUP in {g.strip() for g in groups.split(",")}
+        users = await self._ingress_directory.users()
+        if users is None:
+            logger.warning(
+                "Home Assistant users could not be listed: Ingress users are not xomtra.Admin"
+            )
+            return False
+        entry = users.get(user_id)
+        if entry is None or not entry.is_active:
+            return None
+        return entry.is_admin
 
     async def _ingress_seen_role(self, user_id: str, name: str, is_admin: bool) -> str | None:
         """Records the Ingress user (for their tokens' role) at most every 5 minutes."""
@@ -2764,8 +2791,10 @@ class AdminApp:
     # ---- HA's user directory (ADR 098) ---------------------------------------------
 
     def syncs_directory(self) -> bool:
-        """Sign-in with HA: sessions and tokens follow HA's user states (ADR 098)."""
-        return self.settings.auth_mode == "ha"
+        """Sign-in with HA or Ingress: sessions and tokens follow HA's user states
+        (ADR 098); behind Ingress it also corrects administrators recorded before by the
+        old fail-open check."""
+        return self.settings.auth_mode in {"ha", "ingress"}
 
     async def sync_directory(self) -> int | None:
         """Record HA's users for the MCP server, which holds no HA token (ADR 098).
