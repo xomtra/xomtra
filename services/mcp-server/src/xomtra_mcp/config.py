@@ -13,9 +13,8 @@ from typing import Annotated, Literal, Self
 from pydantic import AnyHttpUrl, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-from hacore.ha_connection import Resolver
 from xomtra_mcp.access import DEFAULT_SESSION_DAYS
-from xomtra_mcp.ha_auth import DEFAULT_ROLE_MAP, RoleMap
+from xomtra_mcp.ha_auth import DEFAULT_ACCESS_TOKEN_MINUTES, DEFAULT_ROLE_MAP, RoleMap
 
 # Redirect URIs used by Claude (claude.ai / Claude Desktop) for remote MCP connectors.
 CLAUDE_REDIRECT_URIS = [
@@ -57,9 +56,9 @@ class Settings(BaseSettings):
     jwt_signing_key: SecretStr | None = None
     allowed_client_redirect_uris: Annotated[list[str], NoDecode] = CLAUDE_REDIRECT_URIS
 
-    # Optional Home Assistant connection (read-only use in the PoC). Without it in the
-    # environment, the one entered in the admin GUI (ADR 077), decrypted with
-    # settings_key.
+    # Home Assistant for the sign-in (XOMTRA_AUTH_MODE=ha). The MCP server holds no HA
+    # token (ADR 098): XOMTRA_HA_TOKEN and XOMTRA_SETTINGS_KEY are ignored here; HA's
+    # state comes from the audit database (setup.ha_status(), entered in the admin GUI).
     ha_url: str | None = None
     ha_token: SecretStr | None = None
     settings_key: SecretStr | None = None
@@ -74,6 +73,9 @@ class Settings(BaseSettings):
     ha_require_mfa: bool = True
     # Claude connector: a sign-in ends this many days after it started (ADR 081).
     session_days: int = Field(default=DEFAULT_SESSION_DAYS, ge=7, le=365)
+    # Claude connector with HA sign-in: lifetime of an access token; it is refreshed
+    # against the session (ADR 098).
+    access_token_minutes: int = Field(default=DEFAULT_ACCESS_TOKEN_MINUTES, ge=15, le=60)
 
     # Access policy (ADR 038); default: the packaged policy.yaml.
     policy_file: Path | None = None
@@ -167,19 +169,6 @@ class Settings(BaseSettings):
     @property
     def browser_ha_url(self) -> str | None:
         return self.ha_auth_url or self.ha_url
-
-    @property
-    def ha_configured(self) -> bool:
-        return bool(self.ha_url and self.ha_token)
-
-    def ha_resolver(self) -> Resolver:
-        key = self.settings_key.get_secret_value() if self.settings_key else None
-        return Resolver(
-            self.ha_url,
-            self.ha_token.get_secret_value() if self.ha_token else None,
-            self.audit_dsn if key else None,
-            key,
-        )
 
     @property
     def audit_dsn(self) -> str | None:

@@ -334,6 +334,30 @@ class DataAccess:
 
     # ---- tools ---------------------------------------------------------------------
 
+    def ha_overview(self, access: Access) -> Row:
+        """Counts of floors, areas and devices with entities, and entities per domain,
+        from the registries in the Data Lake (the MCP server does not call HA, ADR 098)."""
+        with self._cursor(access) as cur:
+            if not self._has_view(cur, "entities"):
+                return {"floors": 0, "areas": 0, "devices": 0, "entities_by_domain": {}}
+
+            def query() -> Row:
+                floors, areas, devices = cur.execute(
+                    "SELECT count(DISTINCT floor_id), count(DISTINCT area_id), "
+                    "count(DISTINCT device_id) FROM entities"
+                ).fetchone() or (0, 0, 0)
+                domains = cur.execute(
+                    "SELECT domain, count(*) FROM entities GROUP BY domain ORDER BY domain"
+                ).fetchall()
+                return {
+                    "floors": floors,
+                    "areas": areas,
+                    "devices": devices,
+                    "entities_by_domain": dict(domains),
+                }
+
+            return self._timed(cur, query)
+
     def list_views(self, access: Access) -> list[Row]:
         out = []
         with self._cursor(access) as cur:

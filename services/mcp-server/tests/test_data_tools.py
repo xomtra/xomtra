@@ -89,6 +89,14 @@ async def test_denied_entity_is_refused_and_audited(data: DataAccess) -> None:
     assert all(r.subject == "dev" and r.roles == READER for r in audit.records)
 
 
+async def test_ha_overview_from_the_lake(data: DataAccess) -> None:
+    result = await call(server(data, ADMIN), "ha_overview")
+    domains = result["entities_by_domain"]
+    assert domains["sensor"] >= 1
+    assert "person" in domains
+    assert result["home_assistant_version"] is None
+
+
 async def test_timeseries_raw_states_and_statistics(data: DataAccess) -> None:
     srv = server(data, READER)
     raw = await call(srv, "get_timeseries", entity_id="sensor.temp", start="1d")

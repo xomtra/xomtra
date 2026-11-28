@@ -24,7 +24,7 @@ from pydantic import SecretStr, ValidationError
 
 from hacore.testing import VALID_TOKEN, FakeHA, running_fake_ha
 from xomtra_mcp import desktop, ha_auth
-from xomtra_mcp.access import MemoryAccessStore, expiry_warning
+from xomtra_mcp.access import DirectoryEntry, MemoryAccessStore, expiry_warning
 from xomtra_mcp.audit import MemoryAuditSink
 from xomtra_mcp.config import Settings
 from xomtra_mcp.ha_auth import (
@@ -632,17 +632,6 @@ async def test_session_needs_no_ha_token_after_sign_in(
     store = MemoryAccessStore()
     store.ha_user_seen("u2", "Petr", False)
     store.set_ha_user_role("u2", "xomtra.Reader", "admin")
-    users: dict[str, ha_auth.DirectoryUser] | None = None
-
-    async def connection() -> tuple[str, str] | None:
-        return None
-
-    directory = ha_auth.HAUserDirectory(connection, cache_seconds=0)
-
-    async def listed() -> dict[str, ha_auth.DirectoryUser] | None:
-        return users
-
-    monkeypatch.setattr(directory, "users", listed)
     provider = HomeAssistantProvider(
         base_url=BASE,
         ha_url=url,
@@ -650,10 +639,12 @@ async def test_session_needs_no_ha_token_after_sign_in(
         jwt_signing_key="k" * 40,
         role_map=RoleMap.parse(ha_auth.DEFAULT_ROLE_MAP),
         store=store,
-        directory=directory,
         audit=(audit := MemoryAuditSink()),
     )
-    assert provider._fastmcp_access_token_expiry_seconds == 180 * 86400
+    # ADR 098: Claude's access tokens are short, its refresh token lasts the session.
+    assert provider._fastmcp_access_token_expiry_seconds == 60 * 60
+    assert provider._fallback_refresh_token_expiry_seconds == 180 * 86400
+    assert provider._require_authorization_consent is True
     claims = await provider._extract_upstream_claims(
         {"access_token": VALID_TOKEN, "refresh_token": "ha-refresh"}
     )
@@ -671,20 +662,22 @@ async def test_session_needs_no_ha_token_after_sign_in(
     store.set_ha_user_role("u2", None, "admin")
     assert await verifier.verify_token("revoked-ha-token") is None
     store.set_ha_user_role("u2", "xomtra.Reader", "admin")
-    # Deactivated in HA (seen through xomtra's own HA connection): refused.
-    users = {"u2": ha_auth.DirectoryUser("u2", "Petr", is_active=False, is_admin=False)}
+    # Deactivated in HA (recorded by the admin GUI from HA's user directory): refused.
+    store.ha_directory_sync([DirectoryEntry("u2", is_active=False, is_admin=False)])
     assert await verifier.verify_token("revoked-ha-token") is None
-    users = {"u2": ha_auth.DirectoryUser("u2", "Petr", is_active=True, is_admin=True)}
+    store.ha_directory_sync([DirectoryEntry("u2", is_active=True, is_admin=True)])
     admin = await verifier.verify_token("revoked-ha-token")
     assert admin is not None
     assert admin.claims["roles"] == ["xomtra.Admin"]
-    # Refused sign-in: the HA token is revoked too.
+    # Refused sign-in (a new sign-in has a new HA session): the HA token is revoked too.
+    monkeypatch.setattr(ha_auth, "session_id", lambda _token: "rt-10")
     fake.results["auth/current_user"] = PLAIN_USER  # no two-factor authentication
     with pytest.raises(TokenError):
         await provider._extract_upstream_claims(
             {"access_token": VALID_TOKEN, "refresh_token": "ha-refresh-2"}
         )
     assert revoked == ["ha-refresh", "ha-refresh-2"]
+    monkeypatch.setattr(ha_auth, "session_id", lambda _token: "rt-9")
     # Audit: sign-ins with the revocation of the HA token, refused sessions once per reason.
     signs = [r for r in audit.records if r.tool == "connector:sign_in"]
     assert [(r.decision, r.arguments["ha_token_revoked"]) for r in signs] == [
@@ -850,3 +843,74 @@ def test_desktop_bridge_trusts_the_bundled_ca(
         url, "xmt_x", [INIT], wait_for=1, script=stale, env={"XOMTRA_CA_FILE": str(ca_file)}
     )
     assert "refused the token" in chosen[0]["error"]["message"]
+
+
+async def test_refresh_is_checked_against_the_session(
+    fake_ha: tuple[FakeHA, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR 098: short access tokens; a refresh never goes to HA, the session decides."""
+    from fastmcp.server.auth.oauth_proxy.upstream import OAuthError
+
+    fake, url = fake_ha
+    fake.results["auth/current_user"] = {**ADMIN_USER, **MFA}
+    monkeypatch.setattr(ha_auth, "session_id", lambda _token: "rt-1")
+
+    async def revoke(_url: str, _token: str) -> bool:
+        return True
+
+    monkeypatch.setattr(ha_auth, "revoke_ha_refresh_token", revoke)
+    store = MemoryAccessStore()
+    provider = HomeAssistantProvider(
+        base_url=BASE,
+        ha_url=url,
+        ha_auth_url=url,
+        jwt_signing_key="k" * 40,
+        role_map=RoleMap.parse(ha_auth.DEFAULT_ROLE_MAP),
+        store=store,
+        access_token_minutes=15,
+        audit=(audit := MemoryAuditSink()),
+    )
+    assert provider._fastmcp_access_token_expiry_seconds == 15 * 60
+    signed = await provider._extract_upstream_claims(
+        {"access_token": VALID_TOKEN, "refresh_token": "ha-refresh"}
+    )
+    assert signed["sid"] == "rt-1"
+    # The upstream client "refreshes" without HA: it returns the stored token again.
+    client = provider._create_upstream_oauth_client()
+    with pytest.raises(OAuthError):
+        await client.refresh_token(url, refresh_token="ha-refresh")
+    reset = ha_auth._REFRESHING.set("stored-ha-access")
+    try:
+        reply = await client.refresh_token(url, refresh_token="ha-refresh")
+    finally:
+        ha_auth._REFRESHING.reset(reset)
+    assert reply == {"access_token": "stored-ha-access", "token_type": "Bearer"}
+    # The refreshed claims come from the session, HA is not asked (its token is revoked).
+    fake.results["auth/current_user"] = None
+    refreshed = await provider._extract_upstream_claims(reply)
+    assert refreshed is not None
+    assert refreshed["roles"] == ["xomtra.Admin"]
+    assert [r.tool for r in audit.records] == ["connector:sign_in"]  # no second sign-in
+    # Disconnected: the refresh fails, the connector asks to connect again.
+    store.revoke_session("rt-1", "admin")
+    with pytest.raises(TokenError):
+        await provider._extract_upstream_claims(reply)
+    assert audit.records[-1].tool == "connector:session_refused"
+    # A refresh token FastMCP does not know has no stored HA token.
+    assert await provider._stored_ha_access_token("not-a-token") is None
+
+
+def test_entra_consent_stays_on() -> None:
+    s = Settings(
+        auth_mode="entra",
+        base_url=BASE,  # type: ignore[arg-type]
+        entra_tenant_id="00000000-0000-0000-0000-000000000001",
+        entra_client_id="00000000-0000-0000-0000-000000000002",
+        entra_client_secret=SecretStr("secret"),
+        jwt_signing_key=SecretStr("k" * 48),
+        **AUDIT,  # type: ignore[arg-type]
+    )
+    auth = build_auth(s)
+    assert auth._require_authorization_consent is True  # type: ignore[union-attr]
+    with pytest.raises(ValidationError):
+        Settings(auth_mode="ha", access_token_minutes=5, **AUDIT)  # type: ignore[arg-type]

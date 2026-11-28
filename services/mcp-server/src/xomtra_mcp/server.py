@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from datetime import date, datetime
 from typing import Annotated, Any, Literal
@@ -23,7 +24,6 @@ from pydantic import Field
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from hacore import HAClient, fetch_registries
 from xomtra_mcp import __version__
 from xomtra_mcp.access import AccessStore, PostgresAccessStore, expiry_warning
 from xomtra_mcp.answer_sets import PostgresActiveSource
@@ -32,7 +32,7 @@ from xomtra_mcp.config import Settings
 from xomtra_mcp.data import DataAccess, parse_time
 from xomtra_mcp.guard import PolicyMiddleware
 from xomtra_mcp.guidelines import CORE_GUIDELINES, ActiveSource, Guidelines
-from xomtra_mcp.ha_auth import HAUserDirectory, HomeAssistantProvider
+from xomtra_mcp.ha_auth import HomeAssistantProvider
 from xomtra_mcp.identity import Identity, current_identity
 from xomtra_mcp.policy import Policy, current_access
 from xomtra_mcp.tokens import PersonalTokenVerifier, PostgresTokenStore, TokenStore
@@ -134,12 +134,6 @@ def build_auth(
         if not (ha_url and auth_url and signing_key and base_url):
             raise RuntimeError("Home Assistant auth configuration is incomplete")
         dsn = settings.audit_dsn
-        resolver = settings.ha_resolver()
-
-        async def connection() -> tuple[str, str] | None:
-            conn = await asyncio.to_thread(resolver.get)
-            return (conn.url, conn.token) if conn is not None else None
-
         return HomeAssistantProvider(
             base_url=str(base_url),
             ha_url=ha_url,
@@ -151,7 +145,7 @@ def build_auth(
             store=access or (PostgresAccessStore(dsn) if dsn else None),
             require_mfa=settings.ha_require_mfa,
             session_days=settings.session_days,
-            directory=HAUserDirectory(connection),
+            access_token_minutes=settings.access_token_minutes,
             audit=audit or build_audit(settings),
         )
     client_id, tenant_id = settings.entra_client_id, settings.entra_tenant_id
@@ -168,6 +162,8 @@ def build_auth(
         allowed_client_redirect_uris=settings.allowed_client_redirect_uris,
         # Used when Entra sends no refresh token lifetime (ADR 081).
         fallback_refresh_token_expiry_seconds=settings.session_days * 86400,
+        # The consent screen stays on (ADR 098).
+        require_authorization_consent=True,
     )
 
 
@@ -176,6 +172,50 @@ def build_identity(settings: Settings) -> Any:
         dev = Identity(authenticated=True, subject="dev", roles=tuple(settings.dev_roles))
         return lambda: dev
     return current_identity
+
+
+class HAStatusSource:
+    """Which Home Assistant xomtra reads, without its token (ADR 098).
+
+    The MCP server is the service exposed to the internet, so it holds no HA token: the
+    admin GUI stores the connection, and this reads only its address and version
+    (``setup.ha_status()``, SECURITY DEFINER), cached for 30 s. With XOMTRA_HA_URL in
+    the environment that address counts.
+    """
+
+    def __init__(self, settings: Settings, ttl: float = 30.0) -> None:
+        self._env = settings.ha_url
+        self._dsn = settings.audit_dsn
+        self._ttl = ttl
+        self._cached: tuple[float, dict[str, Any] | None] | None = None
+
+    def get(self) -> dict[str, Any] | None:
+        now = time.monotonic()
+        if self._cached and self._cached[0] > now:
+            return self._cached[1]
+        result: dict[str, Any] | None = None
+        if self._dsn:
+            result = self._stored()
+        if result is None and self._env:
+            result = {"url": self._env, "version": None}
+        self._cached = (now + self._ttl, result)
+        return result
+
+    def _stored(self) -> dict[str, Any] | None:
+        import psycopg2  # noqa: PLC0415 - only needed with the database
+
+        try:
+            conn = psycopg2.connect(self._dsn, connect_timeout=5)
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT url, ha_version FROM setup.ha_status()")
+                    row = cur.fetchone()
+            finally:
+                conn.close()
+        except psycopg2.Error:
+            logger.info("The Home Assistant connection could not be read")
+            return None
+        return {"url": row[0], "version": row[1]} if row else None
 
 
 def build_audit(settings: Settings) -> AuditSink:
@@ -209,7 +249,7 @@ def create_server(
         )
     )
 
-    resolver = settings.ha_resolver()
+    ha_status = HAStatusSource(settings)
 
     @mcp.custom_route("/healthz", methods=["GET"], include_in_schema=False)
     async def healthz(_: Request) -> JSONResponse:
@@ -234,37 +274,31 @@ def create_server(
         """Return xomtra server version and which back-ends are configured. Call it once
         before answering about the house: it carries the guidelines for answering with
         xomtra data (answer_guidelines)."""
+        status = await asyncio.to_thread(ha_status.get)
         info: dict[str, Any] = {
             "name": "xomtra",
             "version": __version__,
             "auth_mode": settings.auth_mode,
             "access_mode": settings.access_mode,
-            "home_assistant_configured": await asyncio.to_thread(resolver.get) is not None,
+            "home_assistant_configured": status is not None,
         }
         ends = current_identity().session_expires_at
         if ends and (warning := expiry_warning(datetime.fromisoformat(ends))):
             info["sign_in_notice"] = warning
         return await with_guidelines(info)
 
-    if resolver.from_env or resolver.storable:
+    if data is not None:
 
         @mcp.tool(annotations=READ_ONLY)
         async def ha_overview() -> dict[str, Any]:
-            """Summarise the Home Assistant installation: counts of floors, areas, devices
-            and entities per domain (from the registries, no state history)."""
-            ha_conn = await asyncio.to_thread(resolver.get)
-            if ha_conn is None:
-                return {"error": "Home Assistant is not connected yet (admin GUI)."}
-            async with HAClient(ha_conn.url, ha_conn.token) as ha:
-                snapshot = await fetch_registries(ha)
-                version = ha.ha_version
+            """Summarise the Home Assistant installation: counts of floors, areas and
+            devices with entities, and entities per domain (from the registries as the
+            last ingest stored them, no state history)."""
+            result: dict[str, Any] = await asyncio.to_thread(data.ha_overview, current_access())
+            status = await asyncio.to_thread(ha_status.get)
             return {
-                "home_assistant_version": version,
-                "floors": len(snapshot.floors),
-                "areas": len(snapshot.areas),
-                "devices": len(snapshot.devices),
-                "entities_by_domain": snapshot.domain_counts(),
-                "fetched_at": snapshot.fetched_at.isoformat(),
+                "home_assistant_version": status.get("version") if status else None,
+                **result,
             }
 
     if data is not None:

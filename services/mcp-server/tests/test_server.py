@@ -31,25 +31,26 @@ async def test_tools_without_ha() -> None:
         assert who["authenticated"] is False
 
 
-async def test_ha_overview(fake_ha: tuple[FakeHA, str]) -> None:
+class OverviewData:
+    """Stands in for the Data Lake: ha_overview reads the stored registries."""
+
+    def ha_overview(self, _access: object) -> dict[str, object]:
+        return {"floors": 0, "areas": 1, "devices": 0, "entities_by_domain": {"sensor": 1}}
+
+
+async def test_ha_overview_without_ha_token(fake_ha: tuple[FakeHA, str]) -> None:
+    # ADR 098: the MCP server never talks to HA with a token, even if one is set.
     fake, url = fake_ha
-    fake.results.update(
-        {
-            "config/floor_registry/list": [],
-            "config/area_registry/list": [{"area_id": "a", "name": "A"}],
-            "config/label_registry/list": [],
-            "config/device_registry/list": [],
-            "config/entity_registry/list": [
-                {"entity_id": "sensor.x"},
-                {"entity_id": "light.y"},
-            ],
-        }
-    )
-    server = create_server(dev_settings(ha_url=url, ha_token=SecretStr(VALID_TOKEN)))
+    settings = dev_settings(ha_url=url, ha_token=SecretStr(VALID_TOKEN))
+    server = create_server(settings, data=OverviewData())  # type: ignore[arg-type]
     async with Client(server) as client:
         result = (await client.call_tool("ha_overview", {})).data
+        info = (await client.call_tool("server_info", {})).data
     assert result["areas"] == 1
-    assert result["entities_by_domain"] == {"light": 1, "sensor": 1}
+    assert result["entities_by_domain"] == {"sensor": 1}
+    assert result["home_assistant_version"] is None
+    assert info["home_assistant_configured"] is True
+    assert fake.connections == []
 
 
 def test_build_auth_entra() -> None:

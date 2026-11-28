@@ -21,6 +21,15 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
     token could do more, and xomtra still only reads.
 - The AI client never talks to Home Assistant. It gets MCP tools that read xomtra's own
   copy of the data (the lake); there is no tool that writes or controls anything.
+- The **MCP server holds no Home Assistant token** (ADR 098). It is the service that
+  faces the AI clients, and in the public mode the internet; whoever took it over would
+  otherwise get a token that can control the house. Only the ingest and the admin GUI
+  read Home Assistant: the MCP server gets neither `XOMTRA_HA_TOKEN` nor
+  `XOMTRA_SETTINGS_KEY` (which decrypts the stored token), and its database role may
+  read only the address and version of the connection (`setup.ha_status()`).
+  `ha_overview` counts the registries stored in the lake. In the add-on all services
+  share one container and the Supervisor's token, and the MCP port is for the LAN
+  only.
 - Labels in Home Assistant keep entities out of storage (`xomtra_no_ingest`) or out of the
   analysis (`xomtra_no_analysis`), ADR 044.
 
@@ -45,7 +54,11 @@ scanners recognise leaked tokens.
 
 **OAuth (public mode):** tokens that FastMCP issues to Claude are signed with
 `XOMTRA_JWT_SIGNING_KEY` (at least 32 characters, generated at install). Redirect URIs are
-limited to Claude's callbacks (`XOMTRA_ALLOWED_CLIENT_REDIRECT_URIS`).
+limited to Claude's callbacks (`XOMTRA_ALLOWED_CLIENT_REDIRECT_URIS`). The consent screen
+before the sign-in is always on (ADR 098): it names the client, against links that would
+connect someone else's Claude account. With the Home Assistant sign-in an access token
+lives `XOMTRA_ACCESS_TOKEN_MINUTES` (60 by default, 15–60); Claude renews it with its
+refresh token, which xomtra checks against the session only (section 12).
 
 ## 3. Roles and what each may see
 
@@ -170,9 +183,15 @@ Since 0.8.0 (`XOMTRA_AUTH_MODE=ha` is the default; Entra ID stays an option with
   admin GUI does, and keeps its own session (`access.session`, `XOMTRA_SESSION_DAYS`,
   180 days by default; in the last 14 days `server_info` asks the assistant to tell the
   user to connect again).
-- Every request is checked against the session and the access list; removed or
-  deactivated HA users and changed admin rights take effect within a minute, and
-  **Disconnect** on the page Access ends a sign-in.
+- Claude's access tokens are short (`XOMTRA_ACCESS_TOKEN_MINUTES`, 60 by default). A
+  renewal never goes to Home Assistant: xomtra checks the session, the access list and
+  the user's state and refuses it once any of them says no (ADR 098).
+- Every request is checked against the session and the access list; **Disconnect** on
+  the page Access ends a sign-in. Removed or deactivated HA users and changed admin
+  rights take effect within minutes when xomtra's own HA connection uses an
+  administrator token: the admin GUI (not the MCP server) reads HA's user list every
+  5 minutes into `access.ha_user`. With a token without admin rights xomtra cannot see
+  them; disconnect such users on the page Access.
 
 ## Not decided yet
 

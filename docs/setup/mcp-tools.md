@@ -15,7 +15,7 @@ Every call passes a policy layer by Entra app role and is audited.
 | `query_sql` | one read-only DuckDB `SELECT` over the views |
 | `get_findings` | findings of the daily analysis with entity names; trivial ones hidden unless `include_flagged` |
 | `get_weekly_summary` | one week: anomalies, change points, correlations new or gone since the week before |
-| `server_info`, `ha_overview` | server version, live registry counts (Admin) |
+| `server_info`, `ha_overview` | server version; counts of floors, areas, devices and entities per domain from the registries in the Data Lake (Admin) |
 
 Views: `entities`, `states`, `statistics`, `statistics_meta`, `catalog_entity`,
 `catalog_finding`, `catalog_finding_weekly`, `catalog_drift` (Admin only by default). Times are UTC; daily buckets of

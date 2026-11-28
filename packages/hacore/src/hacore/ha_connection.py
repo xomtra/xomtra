@@ -4,8 +4,9 @@ Compose edition (ADR 077): the URL and the long-lived token of Home Assistant ar
 entered in the admin GUI after the first start, not in ``.env``. The admin GUI appends
 them to ``setup.ha_connection_change`` in the audit database, the token encrypted with
 ``XOMTRA_SETTINGS_KEY`` from the secrets volume (Fernet: AES-128-CBC + HMAC-SHA256).
-The MCP server and the ingest may only call ``setup.ha_connection()``, which returns
-the latest row.
+The ingest may only call ``setup.ha_connection()``, which returns the latest row. The
+MCP server holds no HA token (ADR 098): it may only call ``setup.ha_status()`` (address
+and version) and gets no ``XOMTRA_SETTINGS_KEY``.
 
 ``XOMTRA_HA_URL`` and ``XOMTRA_HA_TOKEN`` in the environment still win (the add-on, a
 non-interactive install with ``init-env.sh``, installations before ADR 077).

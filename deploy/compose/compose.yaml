@@ -229,10 +229,12 @@ services:
       # a sign-in ends after this many days.
       XOMTRA_HA_REQUIRE_MFA: ${XOMTRA_HA_REQUIRE_MFA:-true}
       XOMTRA_SESSION_DAYS: ${XOMTRA_SESSION_DAYS:-180}
+      # Lifetime of Claude's access tokens; refreshed against the sign-in (ADR 098).
+      XOMTRA_ACCESS_TOKEN_MINUTES: ${XOMTRA_ACCESS_TOKEN_MINUTES:-60}
       XOMTRA_ENTRA_REQUIRED_SCOPES: ${XOMTRA_ENTRA_REQUIRED_SCOPES:-mcp.access}
-      # Optional: Home Assistant is normally entered in the admin GUI (ADR 077).
+      # Home Assistant for the sign-in only. The MCP server gets no HA token (ADR 098):
+      # it is the service exposed to the internet; ingest and admin read HA.
       XOMTRA_HA_URL: ${XOMTRA_HA_URL:-}
-      XOMTRA_HA_TOKEN: ${XOMTRA_HA_TOKEN:-}
       # Audit of every tool call (INSERT-only role, ADR 040).
       XOMTRA_AUDIT_PG_HOST: postgres
       XOMTRA_AUDIT_PG_DB: ${AUDIT_PG_DB:-audit}

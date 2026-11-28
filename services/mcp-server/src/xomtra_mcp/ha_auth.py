@@ -19,9 +19,14 @@ all. For the Claude connector xomtra also requires two-factor authentication in 
 No HA token of a user stays in xomtra (ADR 081): right after the sign-in of the
 connector xomtra records a session (:mod:`xomtra_mcp.access`) and revokes the user's HA
 token, like the admin GUI does. Later requests are checked against that session, the
-access list and, when xomtra's own HA connection may list users, against HA's user
-directory (removed or deactivated users and changed admin rights take effect within
-minutes).
+access list and HA's user directory as the admin GUI last recorded it (ADR 098: the MCP
+server, the service exposed to the internet, holds no HA token; when xomtra's own HA
+connection may list users, removed or deactivated users and changed admin rights take
+effect within minutes).
+
+Claude's access tokens are short (``XOMTRA_ACCESS_TOKEN_MINUTES``, ADR 098). Their
+refresh is checked against the session only: the HA token behind it was revoked at the
+sign-in, so nothing is refreshed at HA (:class:`_SessionRefreshClient`).
 """
 
 from __future__ import annotations
@@ -32,6 +37,7 @@ import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC
 from typing import Any
@@ -41,7 +47,9 @@ import httpx2
 from fastmcp.server.auth import TokenVerificationError, TokenVerifier
 from fastmcp.server.auth.auth import AccessToken
 from fastmcp.server.auth.oauth_proxy import OAuthProxy
-from mcp.server.auth.provider import TokenError
+from fastmcp.server.auth.oauth_proxy.upstream import OAuthError
+from mcp.server.auth.provider import RefreshToken, TokenError
+from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 
 from hacore import HAClient
 from hacore.errors import HAAuthError, HAError
@@ -60,6 +68,9 @@ IDP = "ha"
 # administrator maps them (e.g. user=xomtra.Reader).
 DEFAULT_ROLE_MAP = "admin=xomtra.Admin,user="
 USER_CACHE_SECONDS = 60
+# Lifetime of the access tokens xomtra issues to Claude (ADR 098); refreshed against the
+# session, which lasts XOMTRA_SESSION_DAYS.
+DEFAULT_ACCESS_TOKEN_MINUTES = 60
 
 
 class LoginError(Exception):
@@ -259,11 +270,9 @@ class HomeAssistantTokenVerifier(TokenVerifier):
         store: AccessStore | None = None,
         require_mfa: bool = False,
         session_days: int = DEFAULT_SESSION_DAYS,
-        directory: HAUserDirectory | None = None,
         audit: AuditSink | None = None,
     ) -> None:
         super().__init__()
-        self.directory = directory
         self.audit = audit
         self._ended: set[str] = set()
         self.ha_url = ha_url
@@ -326,13 +335,9 @@ class HomeAssistantTokenVerifier(TokenVerifier):
         row = state.session
         if not row.active():
             raise RefusedError("This sign-in has ended (disconnected or expired): connect again")
-        is_admin = state.is_admin
-        if self.directory is not None and (users := await self.directory.users()) is not None:
-            current = users.get(row.subject)
-            if current is None or not current.is_active:
-                raise RefusedError("The Home Assistant user was removed or deactivated")
-            is_admin = current.is_admin
-        user = HAUser(row.subject, row.name or "", is_owner=False, is_admin=is_admin)
+        if not state.is_active:
+            raise RefusedError("The Home Assistant user was removed or deactivated")
+        user = HAUser(row.subject, row.name or "", is_owner=False, is_admin=state.is_admin)
         roles = roles_for(user, self.role_map, self.allowed_users, state.role)
         if not roles:
             raise RefusedError(f"Home Assistant user {user.name or user.id} has no access")
@@ -439,7 +444,7 @@ class HomeAssistantProvider(OAuthProxy):
         store: AccessStore | None = None,
         require_mfa: bool = True,
         session_days: int = DEFAULT_SESSION_DAYS,
-        directory: HAUserDirectory | None = None,
+        access_token_minutes: int = DEFAULT_ACCESS_TOKEN_MINUTES,
         audit: AuditSink | None = None,
     ) -> None:
         base = base_url.rstrip("/")
@@ -453,7 +458,6 @@ class HomeAssistantProvider(OAuthProxy):
             store=store,
             require_mfa=require_mfa,
             session_days=session_days,
-            directory=directory,
             audit=audit,
         )
         super().__init__(
@@ -468,20 +472,69 @@ class HomeAssistantProvider(OAuthProxy):
             forward_resource=False,
             jwt_signing_key=jwt_signing_key,
             allowed_client_redirect_uris=allowed_client_redirect_uris,
-            # HA sends no refresh_expires_in: Claude's tokens live as long as the session
-            # (ADR 081), fixed from the sign-in. The HA token is revoked at the sign-in,
-            # so nothing is refreshed at HA; every request is checked against the session.
+            # HA sends no refresh_expires_in: Claude's refresh token lives as long as the
+            # session (ADR 081), fixed from the sign-in. Its access tokens are short
+            # (ADR 098); the HA token is revoked at the sign-in, so a refresh is checked
+            # against the session instead of HA (exchange_refresh_token).
             fallback_refresh_token_expiry_seconds=session_days * 86400,
-            fastmcp_access_token_expiry_seconds=session_days * 86400 if store is not None else None,
+            fastmcp_access_token_expiry_seconds=(
+                access_token_minutes * 60 if store is not None else None
+            ),
+            # The consent screen stays on (ADR 098): it names the client before the
+            # redirect to HA's sign-in page, against links that connect someone else's
+            # Claude account.
+            require_authorization_consent=True,
         )
+
+    def _create_upstream_oauth_client(self) -> Any:
+        client = super()._create_upstream_oauth_client()
+        return _SessionRefreshClient(client) if self._revoke_after_sign_in else client
+
+    async def exchange_refresh_token(
+        self,
+        client: OAuthClientInformationFull,
+        refresh_token: RefreshToken,
+        scopes: list[str],
+    ) -> OAuthToken:
+        # ADR 098: the HA token of the sign-in was revoked, so the "upstream refresh"
+        # returns the stored (revoked) HA access token, whose id names the session;
+        # _extract_upstream_claims then checks that session instead of HA.
+        reset = _REFRESHING.set(await self._stored_ha_access_token(refresh_token.token))
+        try:
+            return await super().exchange_refresh_token(client, refresh_token, scopes)
+        finally:
+            _REFRESHING.reset(reset)
+
+    async def _stored_ha_access_token(self, refresh_token: str) -> str | None:
+        """The HA access token stored with a FastMCP refresh token, or None."""
+        try:
+            payload = self.jwt_issuer.verify_token(
+                refresh_token,
+                expected_token_use="refresh",  # noqa: S106 - a token type, no secret
+            )
+            mapping = await self._jti_mapping_store.get(key=payload["jti"])
+            if mapping is None:
+                return None
+            tokens = await self._upstream_token_store.get(key=mapping.upstream_token_id)
+        except Exception:  # FastMCP rejects the token itself right after
+            return None
+        return tokens.access_token if tokens is not None else None
 
     async def _extract_upstream_claims(self, idp_tokens: dict[str, Any]) -> dict[str, Any] | None:
         # Called when Claude exchanges its code: refuse users without a role here, so the
-        # connector reports a failed sign-in instead of looping on 401.
+        # connector reports a failed sign-in instead of looping on 401. Also called on a
+        # refresh: then the session of that sign-in decides (ADR 098).
+        token = str(idp_tokens.get("access_token", ""))
+        if self._revoke_after_sign_in and (state := await self._session_of(token)) is not None:
+            try:
+                return await self._verifier.session_claims(state)
+            except RefusedError as why:
+                await self._verifier._session_ended(state, str(why))
+                raise TokenError("invalid_grant", str(why)) from None
         claims: dict[str, Any] | None = None
         reason: str | None = None
         try:
-            claims = await self._verifier.checked_claims(str(idp_tokens.get("access_token", "")))
+            claims = await self._verifier.checked_claims(token)
         except RefusedError as why:
             logger.info("Home Assistant sign-in refused: %s", why)
             reason = str(why)
@@ -496,6 +549,16 @@ class HomeAssistantProvider(OAuthProxy):
             return claims
         # Raised outside the handler: TokenError is frozen and cannot take a __cause__.
         raise TokenError("invalid_grant", reason or "Sign-in refused")
+
+    async def _session_of(self, token: str) -> SessionAccess | None:
+        """The recorded session of a sign-in's HA token (a refresh), None at a sign-in."""
+        sid = session_id(token)
+        if sid is None:
+            return None
+        try:
+            return await asyncio.to_thread(self._verifier._check, sid)
+        except AccessStoreError:
+            raise TokenError("invalid_grant", "The access store is unavailable") from None
 
     async def _drop_ha_token(self, idp_tokens: dict[str, Any]) -> bool | None:
         """ADR 081: keep no HA token of the user once the sign-in is checked.
@@ -532,6 +595,34 @@ class HomeAssistantProvider(OAuthProxy):
                 error=reason,
             )
         )
+
+
+# The stored HA access token during one refresh of a Claude token (ADR 098).
+_REFRESHING: ContextVar[str | None] = ContextVar("xomtra_ha_refreshing", default=None)
+
+
+class _SessionRefreshClient:
+    """Upstream client of :class:`HomeAssistantProvider` that never refreshes at HA.
+
+    The HA token of a connector sign-in is revoked right after it, so a refresh at HA
+    would fail. Instead the refresh "returns" the stored HA access token again; its id
+    names the session, which :meth:`HomeAssistantProvider._extract_upstream_claims`
+    checks. Everything else (the code exchange at sign-in) goes to HA as usual.
+    """
+
+    def __init__(self, client: Any) -> None:
+        self._client = client
+
+    async def refresh_token(
+        self, url: str, *, refresh_token: str | None = None, **_: Any
+    ) -> dict[str, Any]:
+        access = _REFRESHING.get()
+        if not access:
+            raise OAuthError(error="invalid_grant", description="Sign in again")
+        return {"access_token": access, "token_type": "Bearer"}
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._client, name)
 
 
 @dataclass(slots=True)

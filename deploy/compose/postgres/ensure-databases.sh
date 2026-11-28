@@ -148,6 +148,10 @@ CREATE TABLE IF NOT EXISTS access.ha_user (
   changed_at    timestamptz,
   changed_by    text
 );
+-- is_active/directory_at: HA's user directory as the admin GUI (not the MCP server, which
+-- holds no HA token, ADR 098) last listed it; true until a listing shows otherwise.
+ALTER TABLE access.ha_user ADD COLUMN IF NOT EXISTS is_active boolean NOT NULL DEFAULT true;
+ALTER TABLE access.ha_user ADD COLUMN IF NOT EXISTS directory_at timestamptz;
 CREATE TABLE IF NOT EXISTS access.session (
   id           text PRIMARY KEY,
   idp          text NOT NULL,
@@ -165,6 +169,7 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
   INSERT INTO access.ha_user AS u (ha_user_id, name, is_admin, last_seen_at)
   VALUES (user_id, left(user_name, 200), admin, now())
   ON CONFLICT (ha_user_id) DO UPDATE SET name = EXCLUDED.name, is_admin = EXCLUDED.is_admin,
+    is_active = true,
     last_seen_at = CASE
       WHEN u.last_seen_at IS NULL OR u.last_seen_at < now() - interval '5 minutes' THEN now()
       ELSE u.last_seen_at END
@@ -184,10 +189,18 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
   RETURNING s.id, s.idp, s.subject, s.name, s.created_at, s.expires_at, s.last_used_at,
     s.revoked_at, s.revoked_by
 $f$;
+-- 0.10 returned no is_active: a changed result type needs the function dropped first.
+DO $d$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+             WHERE n.nspname = 'access' AND p.proname = 'session_check'
+               AND NOT 'is_active' = ANY (coalesce(p.proargnames, '{}'))) THEN
+    DROP FUNCTION access.session_check(text);
+  END IF;
+END $d$;
 CREATE OR REPLACE FUNCTION access.session_check(sid text)
 RETURNS TABLE (id text, idp text, subject text, name text, created_at timestamptz,
   expires_at timestamptz, last_used_at timestamptz, revoked_at timestamptz, revoked_by text,
-  is_admin boolean, role text)
+  is_admin boolean, role text, is_active boolean)
 LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
   WITH touched AS (
     UPDATE access.session s SET last_used_at = CASE
@@ -197,9 +210,32 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
     RETURNING s.*
   )
   SELECT t.id, t.idp, t.subject, t.name, t.created_at, t.expires_at, t.last_used_at,
-    t.revoked_at, t.revoked_by, coalesce(u.is_admin, false), u.role
+    t.revoked_at, t.revoked_by, coalesce(u.is_admin, false), u.role,
+    coalesce(u.is_active, true)
   FROM touched t LEFT JOIN access.ha_user u ON u.ha_user_id = t.subject
 $f$;
+-- The admin GUI records HA's user directory (config/auth/list, ADR 098): users listed
+-- get their state, users who signed in before and are no longer listed are inactive.
+CREATE OR REPLACE FUNCTION access.ha_directory_sync(users jsonb)
+RETURNS integer
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
+  WITH listed AS (
+    SELECT x ->> 'id' AS id, coalesce((x ->> 'is_active')::boolean, true) AS is_active,
+      coalesce((x ->> 'is_admin')::boolean, false) AS is_admin
+    FROM jsonb_array_elements(users) AS x
+  ), changed AS (
+    UPDATE access.ha_user u
+    SET is_active = coalesce(l.is_active, false),
+      is_admin = coalesce(l.is_admin, u.is_admin),
+      directory_at = now()
+    FROM access.ha_user u2 LEFT JOIN listed l ON l.id = u2.ha_user_id
+    WHERE u.ha_user_id = u2.ha_user_id AND jsonb_array_length(users) > 0
+    RETURNING 1
+  )
+  SELECT count(*)::integer FROM changed
+$f$;
+REVOKE ALL ON FUNCTION access.ha_directory_sync(jsonb) FROM PUBLIC;
+SELECT format('GRANT EXECUTE ON FUNCTION access.ha_directory_sync(jsonb) TO %I', :'adm') \gexec
 REVOKE ALL ON FUNCTION access.session_check(text) FROM PUBLIC;
 SELECT format('GRANT EXECUTE ON FUNCTION access.session_check(text) TO %I', :'usr') \gexec
 REVOKE ALL ON FUNCTION access.ha_user_seen(text, text, boolean) FROM PUBLIC;
@@ -269,7 +305,8 @@ SELECT format('GRANT EXECUTE ON FUNCTION analysis.active_dismissals() TO %I, %I'
 -- Home Assistant connection entered in the admin GUI (compose edition, ADR 077): an
 -- append-only history, the latest row is the connection. The token is encrypted with
 -- XOMTRA_SETTINGS_KEY of the secrets volume. The admin GUI reads and appends; the MCP
--- server and the ingest may only call setup.ha_connection().
+-- server may only call setup.ha_status() (no token, ADR 098); the ingest may call
+-- setup.ha_connection().
 CREATE SCHEMA IF NOT EXISTS setup AUTHORIZATION postgres;
 CREATE TABLE IF NOT EXISTS setup.ha_connection_change (
   id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -288,7 +325,17 @@ $f$;
 REVOKE ALL ON FUNCTION setup.ha_connection() FROM PUBLIC;
 SELECT format('GRANT USAGE ON SCHEMA setup TO %I, %I, %I', :'adm', :'usr', :'ops') \gexec
 SELECT format('GRANT SELECT, INSERT ON setup.ha_connection_change TO %I', :'adm') \gexec
-SELECT format('GRANT EXECUTE ON FUNCTION setup.ha_connection() TO %I, %I, %I', :'adm', :'usr', :'ops') \gexec
+SELECT format('GRANT EXECUTE ON FUNCTION setup.ha_connection() TO %I, %I', :'adm', :'ops') \gexec
+-- Until 0.10 the MCP server could read the (encrypted) token too: no longer (ADR 098).
+SELECT format('REVOKE EXECUTE ON FUNCTION setup.ha_connection() FROM %I', :'usr') \gexec
+CREATE OR REPLACE FUNCTION setup.ha_status()
+RETURNS TABLE (url text, ha_version text, changed_at timestamptz)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
+  SELECT c.url, c.ha_version, c.changed_at
+  FROM setup.ha_connection_change c ORDER BY c.id DESC LIMIT 1
+$f$;
+REVOKE ALL ON FUNCTION setup.ha_status() FROM PUBLIC;
+SELECT format('GRANT EXECUTE ON FUNCTION setup.ha_status() TO %I, %I', :'adm', :'usr') \gexec
 
 -- Answer guidelines sets of the admin page Answers (ADR 090). Factory sets live in the
 -- code; custom sets here. answer_set: one row per custom set (no DELETE, deleted_at
