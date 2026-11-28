@@ -24,20 +24,25 @@ docker network create --subnet 172.30.32.0/23 "$NET" >/dev/null
 docker run -d --name "$NAME" --network "$NET" --ip 172.30.33.5 -p 127.0.0.1:18000:8000 \
   -v "$DATA:/data" -e SUPERVISOR_TOKEN=smoke-test -e TZ=Europe/Prague "$IMAGE" >/dev/null
 
-# GET on the admin GUI from address $1 with the headers of HA Ingress; prints the status.
+# GET on the admin GUI from address $1 with the headers of HA Ingress (with the groups
+# $2, none when empty); prints the status. No Home Assistant runs here: without groups
+# the GUI cannot prove an administrator and must refuse (fail-closed).
 ingress_get() {
   docker run --rm --network "$NET" --ip "$1" --entrypoint python3 "$IMAGE" -c '
 import sys, urllib.error, urllib.request
-req = urllib.request.Request("http://172.30.33.5:8100/tokens", headers={
+headers = {
     "X-Ingress-Path": "/api/hassio_ingress/smoke", "X-Forwarded-Host": "ha.local:8123",
-    "X-Remote-User-Id": "u1", "X-Remote-User-Name": "smoke"})
+    "X-Remote-User-Id": "u1", "X-Remote-User-Name": "smoke"}
+if sys.argv[1]:
+    headers["X-Remote-User-Groups"] = sys.argv[1]
+req = urllib.request.Request("http://172.30.33.5:8100/tokens", headers=headers)
 try:
-    with urllib.request.urlopen(req, timeout=10) as r:
+    with urllib.request.urlopen(req, timeout=30) as r:
         body = r.read().decode()
         assert "/api/hassio_ingress/smoke/catalog" in body, body[:500]
         print(r.status)
 except urllib.error.HTTPError as err:
-    print(err.code)'
+    print(err.code)' "${2-system-admin}"
 }
 
 i=0
@@ -59,6 +64,7 @@ done
 # Only Home Assistant's Ingress proxy may open the admin GUI.
 test "$(ingress_get 172.30.32.2)" = 200
 test "$(ingress_get 172.30.32.9)" = 403
+test "$(ingress_get 172.30.32.2 '')" = 403
 echo "Admin GUI answers HA Ingress only"
 docker exec "$NAME" test -s /data/secrets.env
 docker exec "$NAME" test -s /data/postgres/PG_VERSION
