@@ -11,6 +11,18 @@ Add an entry under `[Unreleased]` in every pull request with a user-visible chan
 
 ## [Unreleased]
 
+### Changed
+
+- **Versioned database schema** (ADR 101): the tables, functions and grants of the
+  database `audit` are numbered migrations (`hacore.migrations`, command
+  `xomtra-migrate`), recorded in the new table `xomtra_schema`. Compose runs them in the
+  new init service `migrate` (after `postgres-init`, before `ducklake-init`), the add-on
+  in its `init-databases` step. `ensure-databases.sh` now creates only roles and
+  databases. The first migration is the schema of 0.11.0, so existing installations pass
+  it without a change. A database migrated by a newer version is refused with a clear
+  message; going back means restoring a backup.
+  `docker compose run --rm migrate status` shows the versions.
+
 ## [0.11.0] - 2026-11-28
 
 **Upgrade: read this first.** This release changes how sign-in, roles and tokens work

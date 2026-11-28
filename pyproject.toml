@@ -76,7 +76,10 @@ testpaths = [
   "packages/hacore/tests", "services/mcp-server/tests", "services/ingest/tests", "scripts/tests",
 ]
 addopts = "--import-mode=importlib -ra"
-markers = ["contract: needs a real Home Assistant (XOMTRA_CONTRACT_HA_URL)"]
+markers = [
+  "contract: needs a real Home Assistant (XOMTRA_CONTRACT_HA_URL)",
+  "postgres: needs a Postgres superuser (XOMTRA_TEST_PG_DSN)",
+]
 
 [tool.coverage.run]
 source = ["hacore", "xomtra_ingest", "xomtra_mcp"]
