@@ -54,13 +54,13 @@ jobs:
           path: base
           persist-credentials: false
           sparse-checkout: scripts
-      # Only the PR that adds the reviewer finds none on the base branch.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Never the PR's own copy with the key: without a reviewer on the base branch
+      # (only the PR that adds it) the check fails and the maintainer reviews.
+      - name: Reviewer on the base branch
         if: hashFiles('base/scripts/ai_review.py') == ''
-        with:
-          path: base
-          persist-credentials: false
-          sparse-checkout: scripts
+        run: |
+          echo "::error::The base branch has no scripts/ai_review.py: the maintainer reviews this pull request."
+          exit 1
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: ${{ env.UV_VERSION }}

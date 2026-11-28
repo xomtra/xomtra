@@ -205,8 +205,11 @@ stored, the caller gets an error instead of the data.
   headers, cookies and tokens. The check `ai-review` sends the diff and description of
   each pull request to the Anthropic API (nothing that the public repository does not
   already show); only that job gets the secret `ANTHROPIC_API_KEY` and may write a PR
-  comment, its script comes from the base branch and forks get no secret. Its result
-  only advises: pull requests labelled `security` are reviewed by the maintainer.
+  comment, its script comes from the base branch and forks get no secret. With a model
+  other than the default Haiku, a review the model declines may be re-run on a fallback
+  model of the same API (the comment names the model used). Its result only advises:
+  pull requests labelled `security` and changes to `.github/` are reviewed by the
+  maintainer.
 
 How to verify a released image: [releasing.md](releasing.md); a build of `main`:
 [README](../README.md).

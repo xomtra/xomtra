@@ -25,6 +25,7 @@ from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Route
 
 from xomtra_mcp.access import ADMIN, READER, MemoryAccessStore
+from xomtra_mcp.admin import app as app_module
 from xomtra_mcp.admin import bootstrap
 from xomtra_mcp.admin.app import EVERY_ROLE, SESSION_COOKIE, AdminApp
 from xomtra_mcp.admin.bootstrap import MemoryBootstrapStore
@@ -476,17 +477,33 @@ def setup_app() -> tuple[Any, StorableResolver, MemoryBootstrapStore]:
 async def test_setup_needs_a_valid_setup_code(code: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """The connection form and its POST need the one-time setup code (ADR 077/098 N4)."""
     monkeypatch.setattr(asyncio, "sleep", _no_sleep)
+    saved: list[Any] = []
+    monkeypatch.setattr(app_module, "save_connection", lambda *a, **_k: saved.append(a))
     app, resolver, codes = setup_app()
     if code == "admin-purpose":
         code = codes.issue(bootstrap.ADMIN)  # a real code, but for another purpose
     form = {"code": code, "url": "http://ha.example.org:8123", "token": "t"}
     async with session_client(app) as client:
         shown = await client.get(f"{PREFIX}/setup", params={"code": code})
-        saved = await client.post(f"{PREFIX}/setup", data=form, headers=SAME_ORIGIN)
-    for resp in (shown, saved):
-        assert resp.status_code in {200, 403}, resp.status_code
+        posted = await client.post(f"{PREFIX}/setup", data=form, headers=SAME_ORIGIN)
+    # Without a code: the page that asks for one; with a wrong one: refused.
+    assert shown.status_code == (403 if code else 200)
+    assert posted.status_code == (403 if code else 200)
+    for resp in (shown, posted):
         assert "name=token" not in resp.text
+        assert "xomtra is not connected to Home Assistant yet" in resp.text
+    assert saved == []
     assert resolver.current is None
+
+
+async def test_setup_with_a_valid_code_shows_the_form() -> None:
+    """Control for the test above: the same request with the right code gets the form."""
+    app, _, codes = setup_app()
+    code = codes.issue(bootstrap.SETUP)
+    async with session_client(app) as client:
+        shown = await client.get(f"{PREFIX}/setup", params={"code": code})
+    assert shown.status_code == 200
+    assert "name=token" in shown.text
 
 
 async def test_setup_with_a_connection_needs_an_admin() -> None:

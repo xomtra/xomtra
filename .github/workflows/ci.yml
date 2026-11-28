@@ -65,6 +65,7 @@ jobs:
     # Also part of `test`; its own check so that a ruleset can require it by name.
     name: authz-matrix
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:

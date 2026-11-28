@@ -1,7 +1,8 @@
 # How xomtra is developed
 
 xomtra is written largely with AI assistance and has one maintainer. These rules keep
-the checks independent of whoever wrote the code (ADR 103).
+the checks independent of whoever wrote the code (ADR 103). The ADRs cited here are kept
+in the maintainer's project records for now and come to `docs/adr/` around the beta.
 
 ## Every pull request
 
@@ -23,6 +24,9 @@ the checks independent of whoever wrote the code (ADR 103).
   - Its limit: the author writes the text the model reads, and a small model can be
     talked out of a finding. The check catches mistakes; it is no gate against an
     author who wants to get past it. That is why `security` stays with the maintainer.
+    The same holds for the workflow files: GitHub runs a pull request's own version of
+    `.github/workflows/`, so a pull request that changes them can change its checks.
+    The maintainer reviews every change under `.github/` (CODEOWNERS) before merge.
   - Settings (Settings → Secrets and variables → Actions): the secret
     `ANTHROPIC_API_KEY`; the variables `XOMTRA_REVIEW_MODEL` (default
     `claude-haiku-5-5`: a different model than the one that writes the code, cheap
