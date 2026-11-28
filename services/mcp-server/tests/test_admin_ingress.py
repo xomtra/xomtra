@@ -13,6 +13,7 @@ from xomtra_mcp.admin.app import AdminApp, _same_address
 from xomtra_mcp.admin.config import AdminSettings
 from xomtra_mcp.admin.html import ASSET_VERSION
 from xomtra_mcp.audit import MemoryAuditSink
+from xomtra_mcp.ha_auth import DirectoryUser
 from xomtra_mcp.tokens import MemoryTokenStore, token_hash
 
 PROXY = "127.0.0.1"  # httpx's ASGITransport calls from here
@@ -27,7 +28,27 @@ HA = {
 }
 
 
+class FakeDirectory:
+    """HA's user directory (``config/auth/list``) as the Supervisor's token reads it."""
+
+    def __init__(self, *users: DirectoryUser) -> None:
+        self.listing: dict[str, DirectoryUser] | None = {u.id: u for u in users}
+
+    async def users(self) -> dict[str, DirectoryUser] | None:
+        return self.listing
+
+
+def directory() -> FakeDirectory:
+    """Jana (the HA user in ``HA``) is an administrator, Petr is not."""
+    return FakeDirectory(
+        DirectoryUser("8f0c2a", "Jana", is_active=True, is_admin=True),
+        DirectoryUser("u-petr", "Petr", is_active=True, is_admin=False),
+    )
+
+
 def make_app(**kwargs: Any) -> tuple[Any, MemoryAuditSink, MemoryTokenStore]:
+    ha_directory = kwargs.pop("ha_directory", None) or directory()
+    access = kwargs.pop("access", None)
     settings = AdminSettings(
         auth_mode="ingress",
         access_mode="local",
@@ -35,7 +56,15 @@ def make_app(**kwargs: Any) -> tuple[Any, MemoryAuditSink, MemoryTokenStore]:
         **kwargs,
     )
     audit, store = MemoryAuditSink(), MemoryTokenStore()
-    return AdminApp(settings, data=None, audit=audit, tokens=store).build(), audit, store
+    app = AdminApp(
+        settings,
+        data=None,
+        audit=audit,
+        tokens=store,
+        access=access,
+        ingress_directory=ha_directory,  # type: ignore[arg-type]
+    )
+    return app.build(), audit, store
 
 
 def client_for(app: Any) -> httpx2.AsyncClient:
@@ -118,6 +147,62 @@ async def test_groups_must_include_the_admin_group_when_sent() -> None:
     assert admin.status_code == 200
 
 
+async def test_without_groups_only_an_ha_administrator_is_admin() -> None:
+    """Fail-closed (C6): no groups header is no proof of an administrator."""
+    from xomtra_mcp.access import MemoryAccessStore
+
+    gone = DirectoryUser("u-eva", "Eva", is_active=False, is_admin=True)
+    ha_dir = directory()
+    assert ha_dir.listing is not None
+    ha_dir.listing[gone.id] = gone
+    access = MemoryAccessStore()
+    app, audit, _ = make_app(ha_directory=ha_dir, access=access)
+    petr = {**HA, "x-remote-user-id": "u-petr"}
+    async with client_for(app) as client:
+        jana = await client.get("/tokens", headers=HA)
+        plain = await client.get("/tokens", headers=petr)
+        deactivated = await client.get("/tokens", headers={**HA, "x-remote-user-id": "u-eva"})
+        unknown = await client.get("/tokens", headers={**HA, "x-remote-user-id": "u-nobody"})
+    assert jana.status_code == 200
+    assert plain.status_code == 403
+    assert deactivated.status_code == 403
+    assert unknown.status_code == 403
+    users = {u.ha_user_id: u for u in access.ha_users()}
+    assert users["8f0c2a"].is_admin
+    # Petr's tokens must not get xomtra.Admin from a recorded administrator.
+    assert not users["u-petr"].is_admin
+    assert access.principal_role("ha:u-petr") is None
+    assert {r.subject for r in audit.records} == {"8f0c2a"}
+
+
+async def test_without_the_directory_nobody_is_admin() -> None:
+    """HA's users unreadable: only roles given in xomtra apply, never xomtra.Admin."""
+    from xomtra_mcp.access import MemoryAccessStore
+
+    access = MemoryAccessStore()
+    unavailable = FakeDirectory()
+    unavailable.listing = None
+    app, _, _ = make_app(ha_directory=unavailable, access=access)
+    async with client_for(app) as client:
+        refused = await client.get("/tokens", headers=HA)
+        access.set_ha_user_role("8f0c2a", "xomtra.Reader", "admin")
+        app, _, _ = make_app(ha_directory=unavailable, access=access)
+    async with client_for(app) as client:
+        reader = await client.get("/tokens", headers=HA)
+        retention = await client.get("/retention", headers=HA)
+    assert refused.status_code == 403
+    assert reader.status_code == 200
+    assert "The token has your role, xomtra.Reader" in reader.text
+    assert retention.status_code == 403
+    assert access.principal_role("ha:8f0c2a") == "xomtra.Reader"
+
+
+def test_ingress_records_ha_users_directory() -> None:
+    """Tokens of users demoted or deactivated in HA follow HA (ADR 097 B, 098)."""
+    settings = AdminSettings(auth_mode="ingress", access_mode="local", ingress_proxy=PROXY)
+    assert AdminApp(settings, data=None, audit=MemoryAuditSink()).syncs_directory()
+
+
 async def test_non_admin_with_a_role_sees_only_own_tokens() -> None:
     """The panel opened to other HA users (ADR 097 B, Edice): their role from xomtra."""
     from xomtra_mcp.access import MemoryAccessStore
@@ -147,7 +232,11 @@ async def test_non_admin_with_a_role_sees_only_own_tokens() -> None:
 
 async def test_allowed_users_apply_to_ingress() -> None:
     """By HA user id only: names are not unique in Home Assistant (ADR 098 N7)."""
-    app, _, _ = make_app(ha_allowed_users=["u-petr"])
+    admins = FakeDirectory(
+        DirectoryUser("8f0c2a", "Jana", is_active=True, is_admin=True),
+        DirectoryUser("u-petr", "Petr", is_active=True, is_admin=True),
+    )
+    app, _, _ = make_app(ha_allowed_users=["u-petr"], ha_directory=admins)
     async with client_for(app) as client:
         jana = await client.get("/tokens", headers=HA)
         named = await client.get("/tokens", headers={**HA, "x-remote-user-name": "u-petr"})
