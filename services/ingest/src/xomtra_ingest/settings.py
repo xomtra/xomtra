@@ -13,6 +13,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from hacore.edition import PROFILES, Edition
 from hacore.exclusions import NO_ANALYSIS, NO_INGEST, ExclusionLabels
 from hacore.ha_connection import Resolver
+from hacore.ha_instance import InstanceStore, PostgresInstanceStore
 from hacore.maintenance import Retention
 
 
@@ -190,6 +191,12 @@ class IngestSettings(BaseSettings):
             self.ops_pg_uri(self.analysis_settings_db) if stored else None,
             self.settings_key.get_secret_value() if stored else None,
         )
+
+    def instance_store(self) -> InstanceStore | None:
+        """Binding of the data to a Home Assistant instance (ADR 096); None: no database."""
+        if not (self.analysis_settings_db and self.ops_pg_password.get_secret_value()):
+            return None
+        return PostgresInstanceStore(self.ops_pg_uri(self.analysis_settings_db))
 
     def require_ha(self) -> tuple[str, str]:
         found = self.ha_resolver().get()

@@ -135,6 +135,8 @@ a.button:hover { opacity:.88; }
 button.danger { background:var(--bad); border-color:var(--bad); color:var(--bg); }
 button[value=reset], button[value=preview] { background:var(--surface);
   color:var(--ink); border-color:var(--line); }
+button.secondary { background:var(--surface); color:var(--ink); border-color:var(--line); }
+label.choice { display:flex; margin:14px 0 2px; }
 form.filters { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:14px; }
 label { display:inline-flex; gap:6px; align-items:center; }
 pre { background:var(--surface); border:1px solid var(--line); border-radius:10px;
@@ -228,6 +230,7 @@ NAV = (
     ("/catalog", "Catalog"),
     ("/drift", "Entity changes"),
     ("/retention", "Retention"),
+    ("/instance", "HA instance"),
     ("/analysis", "Analysis parameters"),
     ("/audit", "Audit log"),
 )

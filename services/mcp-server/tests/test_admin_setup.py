@@ -10,12 +10,14 @@ import pytest
 from pydantic import SecretStr
 
 from hacore.ha_connection import HAConnection
+from hacore.ha_instance import Identity
 from hacore.testing import VALID_TOKEN, FakeHA, running_fake_ha
 from xomtra_mcp.admin import app as app_module
 from xomtra_mcp.admin import setup
 from xomtra_mcp.admin.__main__ import _announce_setup, main
 from xomtra_mcp.admin.app import AdminApp, _default_ha_port
 from xomtra_mcp.admin.config import AdminSettings
+from xomtra_mcp.admin.instance import MemoryAdminInstanceStore
 from xomtra_mcp.audit import MemoryAuditSink
 
 BASE = "https://192.0.2.10"
@@ -79,7 +81,7 @@ def make_app(
         resolver.current = HAConnection(url, token, "stored")
 
     monkeypatch.setattr(app_module, "save_connection", save)
-    admin = AdminApp(settings(), data=None, audit=audit)
+    admin = AdminApp(settings(), data=None, audit=audit, instances=MemoryAdminInstanceStore())
     admin.ha = resolver  # type: ignore[assignment]
     return admin.build(), resolver, audit, saved
 
@@ -256,6 +258,11 @@ async def test_setup_without_port_tries_8123_then_hints(
         return await real(ha_url if str(url).endswith(":8123") else "http://127.0.0.1:9", token)
 
     monkeypatch.setattr(app_module.status, "ha_status", ha_status)
+
+    async def ha_identity(url: str, token: str) -> Identity:
+        return Identity(frozenset())
+
+    monkeypatch.setattr(app_module.status, "ha_identity", ha_identity)
     async with client_for(app) as client:
         done = await client.post(
             "/admin/setup", data={"code": code, "url": "http://192.0.2.5", "token": VALID_TOKEN}

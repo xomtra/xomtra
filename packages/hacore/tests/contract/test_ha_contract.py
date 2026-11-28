@@ -8,6 +8,7 @@ import duckdb
 import pytest
 
 from hacore import HAClient, HACommandError, fetch_registries, ingest
+from hacore.ha_instance import fetch_identity
 from hacore.history import StateRow, history_during_period, statistics_during_period
 from hacore.onboarding import OnboardedTokens
 
@@ -34,6 +35,22 @@ async def test_registries_readable_by_non_admin(ha_url: str, tokens: OnboardedTo
     assert snapshot.entities[SENSOR].platform == "template"
     assert snapshot.areas  # onboarding creates default areas
     assert {s["entity_id"] for s in states} >= {SENSOR, SETPOINT}
+
+
+async def test_instance_identity_with_a_non_admin_token(
+    ha_url: str, tokens: OnboardedTokens
+) -> None:
+    """ADR 096: the fingerprint comes from random registry ids any user may read."""
+    async with HAClient(ha_url, tokens.user_token) as ha:
+        user = await fetch_identity(ha)
+        entities = await ha.send_command("config/entity_registry/list")
+    async with HAClient(ha_url, tokens.admin_token) as ha:
+        admin = await fetch_identity(ha)
+    assert user == admin
+    assert user.location_name
+    assert all(len(str(e.get("id") or "")) == 32 for e in entities)  # uuid4 hex
+    if entities:
+        assert user.fingerprint
 
 
 async def test_admin_only_commands_are_refused(ha_url: str, tokens: OnboardedTokens) -> None:
