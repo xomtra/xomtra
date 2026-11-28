@@ -88,6 +88,7 @@ def effective(stored: ReaderFilter | None, policy: Policy) -> ReaderFilter:
         stored.hide_attributes,
         base.views if stored.views is None else stored.views,
         base.max_rows if stored.max_rows is None else stored.max_rows,
+        stored.known_domains,
     )
 
 
@@ -98,6 +99,7 @@ def _with(current: ReaderFilter, **changes: Any) -> ReaderFilter:
         "hide_attributes": current.hide_attributes,
         "views": current.views,
         "max_rows": current.max_rows,
+        "known_domains": current.known_domains,
     } | changes
     return ReaderFilter.build(**parts)
 
@@ -276,9 +278,11 @@ class ReaderPage:
     ) -> str:
         hidden = set(setting.domains)
         default = set(base.domains)
+        known = setting.known_domains
+        new = set() if known is None else set(counts or {}) - set(known)
         domains = sorted(
             set(counts or {}) | hidden | default,
-            key=lambda d: (d not in hidden, -(counts or {}).get(d, 0), d),
+            key=lambda d: (d not in new, d not in hidden, -(counts or {}).get(d, 0), d),
         )
         rows = []
         for d in domains:
@@ -292,7 +296,11 @@ class ReaderPage:
                     box,
                     f"<code>{e(d)}</code>",
                     None if counts is None else counts.get(d, 0),
-                    "hidden by default" if d in default else "",
+                    "<span class=warn>new since the last change</span>"
+                    if d in new
+                    else "hidden by default"
+                    if d in default
+                    else "",
                 ]
             )
         for p in patterns:
@@ -328,7 +336,7 @@ class ReaderPage:
             "<p class=muted>Tick what the Reader may read. What is not ticked is hidden "
             "from it; domains that appear later are readable until you untick them.</p>"
             + lake
-            + table(["may read", "domain", "entities", ""], rows, {2}, trusted_html={0, 1})
+            + table(["may read", "domain", "entities", ""], rows, {2}, trusted_html={0, 1, 3})
             + "<h2>State attributes</h2>"
             "<p><label><input type=checkbox name=show_attributes value=1"
             f"{'' if setting.hide_attributes else ' checked'}> "
@@ -494,8 +502,12 @@ class ReaderPage:
                 raise ReaderFilterError(
                     f"Enter the rows per call as a number from {MIN_ROWS} to {MAX_ROWS}."
                 )
+            listed = [k[3:] for k in form if k.startswith("ld:")]
+            if any(not DOMAIN_PATTERN.match(f"{d}.*") for d in listed):
+                raise ReaderFilterError("Unknown domain.")
             return _with(
                 current,
+                known_domains=listed,
                 deny=[f"{d}.*" for d in domains] + patterns + list(current.entities),
                 hide_attributes=form.get("show_attributes") != "1",
                 views=views,

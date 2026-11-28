@@ -406,7 +406,8 @@
    "Sees everything, also people, locations, cameras, locks, alarm panels and state attributes, and gets more rows per call.": "Vidí všechno, i osoby, polohy, kamery, zámky, alarmy a atributy stavů, a dostane víc řádků na volání.",
    "A token is a long-lived key in the client. If it leaks, an Admin token reveals more. Use it only on your own device.": "Token je dlouhodobý klíč uložený v klientovi. Když unikne, token Admina prozradí víc. Používejte ho jen na vlastním zařízení.",
    "Tick what the Reader may read. What is not ticked is hidden from it; domains that appear later are readable until you untick them.": "Zaškrtněte, co Reader smí číst. Co zaškrtnuté není, je před ním skryté; domény, které přibudou později, smí číst, dokud je neodškrtnete.",
-   "the Reader may read the column attributes of states": "Reader smí číst sloupec attributes v states"
+   "the Reader may read the column attributes of states": "Reader smí číst sloupec attributes v states",
+   "new since the last change": "nová od poslední změny"
   },
   "de": {
    "(max 300)": "(max. 300)",
@@ -774,7 +775,8 @@
    "Sees everything, also people, locations, cameras, locks, alarm panels and state attributes, and gets more rows per call.": "Sieht alles, auch Personen, Standorte, Kameras, Schlösser, Alarmzentralen und Zustandsattribute, und erhält mehr Zeilen pro Aufruf.",
    "A token is a long-lived key in the client. If it leaks, an Admin token reveals more. Use it only on your own device.": "Ein Token ist ein langlebiger Schlüssel im Client. Gelangt er nach außen, verrät ein Admin-Token mehr. Verwenden Sie es nur auf Ihrem eigenen Gerät.",
    "Tick what the Reader may read. What is not ticked is hidden from it; domains that appear later are readable until you untick them.": "Haken Sie an, was der Reader lesen darf. Was nicht angehakt ist, bleibt ihm verborgen; Domänen, die später hinzukommen, darf er lesen, bis Sie den Haken entfernen.",
-   "the Reader may read the column attributes of states": "der Reader darf die Spalte attributes von states lesen"
+   "the Reader may read the column attributes of states": "der Reader darf die Spalte attributes von states lesen",
+   "new since the last change": "neu seit der letzten Änderung"
   },
   "nl": {
    "(max 300)": "(max. 300)",
@@ -1140,7 +1142,8 @@
    "Sees everything, also people, locations, cameras, locks, alarm panels and state attributes, and gets more rows per call.": "Ziet alles, ook personen, locaties, camera's, sloten, alarmpanelen en statusattributen, en krijgt meer rijen per aanroep.",
    "A token is a long-lived key in the client. If it leaks, an Admin token reveals more. Use it only on your own device.": "Een token is een langlevende sleutel in de client. Als hij uitlekt, onthult een Admin-token meer. Gebruik het alleen op uw eigen apparaat.",
    "Tick what the Reader may read. What is not ticked is hidden from it; domains that appear later are readable until you untick them.": "Vink aan wat de Reader mag lezen. Wat niet is aangevinkt, blijft voor hem verborgen; domeinen die later verschijnen mag hij lezen tot u ze uitvinkt.",
-   "the Reader may read the column attributes of states": "de Reader mag de kolom attributes van states lezen"
+   "the Reader may read the column attributes of states": "de Reader mag de kolom attributes van states lezen",
+   "new since the last change": "nieuw sinds de laatste wijziging"
   },
   "pl": {
    "(max 300)": "(maks. 300)",
@@ -1508,7 +1511,8 @@
    "Sees everything, also people, locations, cameras, locks, alarm panels and state attributes, and gets more rows per call.": "Widzi wszystko, także osoby, lokalizacje, kamery, zamki, centrale alarmowe i atrybuty stanów, i dostaje więcej wierszy na wywołanie.",
    "A token is a long-lived key in the client. If it leaks, an Admin token reveals more. Use it only on your own device.": "Token to długotrwały klucz w kliencie. Jeśli wycieknie, token Admina ujawni więcej. Używaj go tylko na własnym urządzeniu.",
    "Tick what the Reader may read. What is not ticked is hidden from it; domains that appear later are readable until you untick them.": "Zaznacz, co Reader może czytać. To, co nie jest zaznaczone, jest przed nim ukryte; domeny, które pojawią się później, może czytać, dopóki ich nie odznaczysz.",
-   "the Reader may read the column attributes of states": "Reader może czytać kolumnę attributes w states"
+   "the Reader may read the column attributes of states": "Reader może czytać kolumnę attributes w states",
+   "new since the last change": "nowa od ostatniej zmiany"
   }
  },
  "th": {

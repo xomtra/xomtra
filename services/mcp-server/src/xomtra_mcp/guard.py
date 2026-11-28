@@ -70,8 +70,13 @@ class PolicyMiddleware(Middleware):
         grants: Grants = {}
         if self.reader_filter is not None and ident.roles:
             all_grants = await asyncio.to_thread(self.reader_filter.current)
+            if all_grants is None and ADMIN not in ident.roles:
+                # Settings not loaded yet: fail closed, the caller may only call whoami.
+                return ident, Access(roles=ident.roles, known_views=KNOWN_VIEWS)
             # Admin is fixed (ADR 097): never changed from the database.
-            grants = {r: g for r, g in all_grants.items() if r in ident.roles and r != ADMIN}
+            grants = {
+                r: g for r, g in (all_grants or {}).items() if r in ident.roles and r != ADMIN
+            }
         return ident, self.effective_policy(grants).access_for(ident, KNOWN_VIEWS)
 
     async def on_list_tools(

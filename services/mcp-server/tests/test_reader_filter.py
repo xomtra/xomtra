@@ -57,6 +57,13 @@ def test_defaults_follow_the_policy_file() -> None:
     assert base.max_rows == 1000
 
 
+def test_cache_fails_closed_until_the_first_read() -> None:
+    def down() -> dict[str, ReaderFilter]:
+        raise RuntimeError("down")
+
+    assert CachedReaderFilter(down).current() is None
+
+
 def test_cache_keeps_the_last_value_when_the_store_fails() -> None:
     calls: list[int] = []
     value = {"xomtra.Reader": ReaderFilter.build(["person.*"])}
@@ -127,6 +134,7 @@ async def test_page_save_exceptions_and_reset() -> None:
         assert not saved.hide_attributes
         assert saved.views == ("entities", "states")
         assert saved.max_rows == 200
+        assert saved.known_domains == ("device_tracker", "lock", "person", "zone")
         assert store.changes[-1].reason == "presence for the kids"
 
         assert (await post(client, action="show", entity="person.jana")).status_code == 303
@@ -176,3 +184,25 @@ async def test_token_form_offers_reader_first_with_what_it_hides() -> None:
         store.save(ReaderFilter.build([], hide_attributes=False), "admin", None)
         page = (await c.get("/admin/tokens")).text
         assert "Nothing is hidden from the Reader." in page
+
+
+async def test_mcp_fails_closed_until_the_settings_are_read() -> None:
+    from fastmcp import Client
+
+    from xomtra_mcp.config import Settings
+    from xomtra_mcp.server import create_server
+
+    def down() -> dict[str, ReaderFilter]:
+        raise RuntimeError("down")
+
+    async def tools(roles: list[str], source: Any) -> set[str]:
+        settings = Settings(auth_mode="none", host="127.0.0.1", dev_roles=roles)  # type: ignore[arg-type]
+        srv = create_server(
+            settings, audit=MemoryAuditSink(), reader_filter=CachedReaderFilter(source)
+        )
+        async with Client(srv) as client:
+            return {t.name for t in await client.list_tools()}
+
+    assert await tools(["xomtra.Reader"], down) == {"whoami"}
+    assert "server_info" in await tools(["xomtra.Reader"], dict)
+    assert "server_info" in await tools(["xomtra.Admin"], down)  # Admin is not filtered

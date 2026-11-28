@@ -66,7 +66,9 @@ audit database (`access.role_grant_change`, keyed by role: who, when, why). The 
 role may read and append; the MCP server's role may only call `access.role_grants()`,
 so a compromised MCP server cannot widen its own filter. The server reads the setting at
 most every 30 seconds and keeps the last value read while the database is unavailable
-(calls are refused then anyway, because the audit cannot be written). Entity patterns
+(calls are refused then anyway, because the audit cannot be written). Until the first
+successful read after a start it fails closed: a Reader can only call `whoami`, since
+an admin may have hidden more than the defaults. Entity patterns
 and exceptions use the same safe alphabet as the policy file, since they are inlined into
 the views' SQL. The tools of each role and the role `xomtra.Admin` cannot be changed in
 the GUI.

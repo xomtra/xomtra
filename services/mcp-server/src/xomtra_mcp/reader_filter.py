@@ -61,15 +61,18 @@ class ReaderFilter:
     # None: as in the policy file.
     views: tuple[str, ...] | None = None
     max_rows: int | None = None
+    # Domains the admin saw when saving (the page marks domains added since).
+    known_domains: tuple[str, ...] | None = None
 
     @classmethod
-    def build(
+    def build(  # noqa: PLR0917 - one argument per part of the setting
         cls,
         deny: Any,
         allow: Any = (),
         hide_attributes: Any = True,
         views: Any = None,
         max_rows: Any = None,
+        known_domains: Any = None,
     ) -> ReaderFilter:
         deny_list = sorted({str(p).strip() for p in deny or [] if str(p).strip()})
         allow_list = sorted({str(a).strip() for a in allow or [] if str(a).strip()})
@@ -96,7 +99,14 @@ class ReaderFilter:
             if not MIN_ROWS <= rows <= MAX_ROWS:
                 raise ReaderFilterError(f"row limit must be {MIN_ROWS}..{MAX_ROWS}")
         # An entity both hidden and shown on its own is shown: the exception wins.
-        return cls(tuple(deny_list), tuple(allow_list), bool(hide_attributes), view_list, rows)
+        known: tuple[str, ...] | None = None
+        if known_domains is not None:
+            known = tuple(sorted({str(d) for d in known_domains}))
+            if len(known) > MAX_PATTERNS or any(not DOMAIN_PATTERN.match(f"{d}.*") for d in known):
+                raise ReaderFilterError("invalid list of known domains")
+        return cls(
+            tuple(deny_list), tuple(allow_list), bool(hide_attributes), view_list, rows, known
+        )
 
     @classmethod
     def from_json(cls, value: Any) -> ReaderFilter:
@@ -109,6 +119,7 @@ class ReaderFilter:
             data.get("hide_attributes", True),
             data.get("views"),
             data.get("max_rows"),
+            data.get("known_domains"),
         )
 
     def to_json(self) -> dict[str, Any]:
@@ -119,6 +130,7 @@ class ReaderFilter:
             "hide_attributes": self.hide_attributes,
             "views": None if self.views is None else list(self.views),
             "max_rows": self.max_rows,
+            "known_domains": None if self.known_domains is None else list(self.known_domains),
         }
 
     # ---- the parts the admin page shows -------------------------------------------
@@ -256,17 +268,18 @@ class PostgresReaderFilterSource(_Postgres):
 class CachedReaderFilter:
     """The settings in force per role, read from the store at most every ``ttl`` seconds.
 
-    When the store is down, the last value read stays in force; before the first
-    successful read that is the policy's default (no setting)."""
+    When the store is down, the last value read stays in force. Before the first
+    successful read :meth:`current` returns None, and callers fail closed: an admin may
+    have hidden more than the policy's defaults (ADR 097)."""
 
     def __init__(self, source: Any = None, *, ttl: float = 30.0) -> None:
         self._source = source
         self._ttl = ttl
         self._lock = threading.Lock()
-        self._cached: Grants = {}
+        self._cached: Grants | None = None
         self._read_at: float | None = None
 
-    def current(self) -> Grants:
+    def current(self) -> Grants | None:
         if self._source is None:
             return {}
         with self._lock:
@@ -274,7 +287,9 @@ class CachedReaderFilter:
             if self._read_at is None or now - self._read_at >= self._ttl:
                 try:
                     self._cached = dict(self._source())
+                    self._read_at = now
                 except Exception:  # keep the last known value when the store is down
                     logger.warning("Role settings store unavailable", exc_info=True)
-                self._read_at = now
+                    if self._cached is not None:
+                        self._read_at = now  # retry after ttl; until loaded, every call
             return self._cached

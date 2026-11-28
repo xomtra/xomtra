@@ -21,6 +21,7 @@ Add an entry under `[Unreleased]` in every pull request with a user-visible chan
   admin saves. Every change is kept in the audit database with who, when and why and is
   written to the audit log; the MCP server applies it within 30 seconds in every tool,
   `query_sql` included. Tools stay as in the policy file; `xomtra.Admin` is unchanged.
+  Domains added in Home Assistant since the last change are marked *new*.
 - Admin: a new token chooses its role on two cards: `xomtra.Reader` (recommended, the
   default) lists what is hidden from it with the numbers of entities and links to the new
   page; `xomtra.Admin` warns that a leaked Admin token reveals more.
