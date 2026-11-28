@@ -65,8 +65,16 @@ public datasets stay as the dataset has them. The AI raters use the English sour
 Three raters: the author and two beta testers. Codes `r1`–`r3` on the forms; who is
 who is recorded outside the repository.
 
+Every form comes as a CSV (`form-<code>.csv`) and as an offline HTML page
+(`form-<code>.html`, `rating_kit forms --html`): one finding per screen, the rubric
+on top, answers kept in the browser until the rater downloads the CSV, which has the
+columns and words of the CSV form. The page holds only the order, the id and the text
+of each finding (the same blinding as the CSV) and loads nothing from the network. A
+downloaded CSV can be loaded back to continue on another computer. A CSV saved by a
+spreadsheet with a byte order mark or semicolons is read as well.
+
 1. **Pilot** (20 calibration findings outside the sample, `pilot.csv`): each rater fills
-   `forms-pilot/<lang>/form-<code>.csv` (`cs` or `de`) alone. Afterwards the panel discusses the
+   `forms-pilot/<lang>/form-<code>.csv` or `.html` (`cs` or `de`) alone. Afterwards the panel discusses the
    disagreements. The pilot may change the wording of the rubric (a new version of the
    TOML and this file), never the scale. Pilot ratings are not used in any estimate.
 2. **Gate sample** (200 findings, `forms-gate/<lang>/`): each rater alone, without talking
@@ -77,10 +85,35 @@ who is recorded outside the repository.
    put the three filled forms into one folder, then
    `python -m hacore.public.rating_kit adjudicate --ratings <folder> --out adjudication.csv`.
    Spread ≤ 1: median. Spread ≥ 2 (`discuss`): the panel discusses the finding, then
-   votes again independently (`revote`); a majority of 2 of 3 wins, else the median of
-   the revote. One sentence of reason per discussed finding. No rater has a casting
-   vote. The independent first ratings are kept and are what the agreement among
-   humans (α ≥ 0.667) is computed from.
+   votes again independently (`revote`, three values in the order of the rater codes,
+   e.g. `3 3 2`); a majority of 2 of 3 wins, else the median of the revote. One
+   sentence of reason per discussed finding (`reason`). No rater has a casting vote.
+   The independent first ratings are kept and are what the agreement among humans
+   (α ≥ 0.667) is computed from.
+
+Before the first rating, `sample-ids.csv` and `pilot-ids.csv` of the job (ids, sets,
+strata, weights) are committed under `docs/evaluation/` (preregistration section 2).
+
+## Gate
+
+    python -m hacore.public.usefulness_gate --sample sample.csv --forms <dir of the three forms> \
+        --adjudication adjudication.csv --ai ai-ratings.csv --out gate.json
+
+Section 4 of the preregistration on the human sample (validation and test), with
+95 % percentile intervals from 2,000 resamples of households (seed 20261125):
+
+| Condition | Statistic | Holds when |
+|---|---|---|
+| humans among themselves | α ordinal of the three first ratings | estimate ≥ 0.667 |
+| AI vs. humans | α ordinal, AI consensus (median of the roles) vs. adjudicated consensus | lower bound ≥ 0.60 |
+| non-inferiority | α(AI, consensus) − mean over raters of α(rater, median of the other two) | estimate ≥ −0.10 |
+
+The intervals of all three are reported. Medians of two ratings are half points, so
+every ordinal α runs on a doubled scale (whole ratings keep their α). Reported besides:
+quadratic-weighted κ, α among the AI roles and of each role, α of the trivial answer
+and of the category (nominal, consensus by majority) and α per set. The decision is
+`incomplete` while a rating, a revote or an AI role is missing or an answer breaks the
+rubric (the numbers are still shown); otherwise `pass` or `fail` (exit code 1).
 
 ## AI raters
 
