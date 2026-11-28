@@ -8,7 +8,7 @@ import duckdb
 import pytest
 
 from hacore import HAClient, HACommandError, fetch_registries, ingest
-from hacore.ha_instance import fetch_identity
+from hacore.ha_instance import fetch_identity, same_instance, sample
 from hacore.history import StateRow, history_during_period, statistics_during_period
 from hacore.onboarding import OnboardedTokens
 
@@ -46,7 +46,11 @@ async def test_instance_identity_with_a_non_admin_token(
         entities = await ha.send_command("config/entity_registry/list")
     async with HAClient(ha_url, tokens.admin_token) as ha:
         admin = await fetch_identity(ha)
-    assert user == admin
+    # The registries may still grow while a fresh HA loads its integrations, so the
+    # later admin read can hold more ids; every id the user sees must be among them.
+    assert user.fingerprint <= admin.fingerprint
+    assert same_instance(sample(user.fingerprint), admin.fingerprint)
+    assert (user.location_name, user.ha_version) == (admin.location_name, admin.ha_version)
     assert user.location_name
     assert all(len(str(e.get("id") or "")) == 32 for e in entities)  # uuid4 hex
     if entities:
