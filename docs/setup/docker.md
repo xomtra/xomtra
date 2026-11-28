@@ -48,7 +48,7 @@ name is not a precondition; it only saves you from updating the clients afterwar
 Download the release, check it, start the stack and print the setup link:
 
 ```bash
-VERSION=0.10.0
+VERSION=0.11.0
 curl -fLO "https://github.com/xomtra/xomtra/releases/download/v$VERSION/xomtra-$VERSION-compose.tar.gz"
 curl -fLO "https://github.com/xomtra/xomtra/releases/download/v$VERSION/SHA256SUMS"
 sha256sum --ignore-missing -c SHA256SUMS

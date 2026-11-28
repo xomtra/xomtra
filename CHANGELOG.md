@@ -11,6 +11,27 @@ Add an entry under `[Unreleased]` in every pull request with a user-visible chan
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-11-28
+
+**Upgrade: read this first.** This release changes how sign-in, roles and tokens work
+(ADR 096–098). After the upgrade:
+
+- **Everyone is signed out of the admin GUI once**: sessions now live in the database.
+- **Roles are xomtra's own**, given on the page *Access*. With Entra ID, a user's app
+  role is taken over **once**, at their first sign-in after the upgrade; later changes
+  of app roles in Entra have no effect.
+- **MCP tokens issued before keep their fixed role** until you revoke them; new tokens
+  follow the role of the user who issued them. `XOMTRA_HA_ALLOWED_USERS` matches HA
+  user **ids only**, no names.
+- **The MCP server no longer has the Home Assistant token**. Nothing to do: the admin
+  GUI and the ingest keep theirs. Connector access tokens now live 60 minutes; Claude
+  renews them on its own.
+- **Setup codes work once** (and for 24 hours); `xomtra-admin setup-link` prints a new
+  one each time. The first Entra admin signs in through that link.
+- **The data are bound to one Home Assistant instance**: the first connection after the
+  upgrade binds the existing data; a different instance is refused until an admin
+  decides on the page *HA instance*.
+
 ### Security
 
 - The MCP server holds no Home Assistant token any more (ADR 098). It is the service
@@ -811,7 +832,8 @@ with Entra ID as before.
 - Role `HAmmond.Reader` no longer sees state attributes; audit records are kept for
   90 days (`AUDIT_RETENTION_DAYS`) (#17).
 
-[Unreleased]: https://github.com/xomtra/xomtra/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/xomtra/xomtra/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/xomtra/xomtra/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/xomtra/xomtra/compare/v0.9.2...v0.10.0
 [0.9.2]: https://github.com/xomtra/xomtra/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/xomtra/xomtra/compare/v0.9.0...v0.9.1
