@@ -1,7 +1,10 @@
 # Contributing
 
 - Work on a branch and open a pull request against `main`. `main` requires a PR, green CI
-  (`lint`, `test`, `trivy`, `build`), signed commits and linear history.
+  (`lint`, `test`, `authz-matrix`, `trivy`, `build`, `pr-rules`, `ai-review`), signed
+  commits and linear history. Fill in the PR template (definition of done, security
+  impact) and add one work label; see [docs/development.md](docs/development.md).
+- A red `main` stops merges: the next pull request is the fix.
 - Add a line under `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md) for every user-visible
   change. Releases are cut by the maintainer, see [docs/releasing.md](docs/releasing.md).
 - Run `uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run lint-imports && uv run pytest`
