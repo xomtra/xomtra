@@ -190,6 +190,26 @@ def _run(ctx: Context, execution_time: datetime) -> CompletionStatus:
     return completion
 
 
+def heal_state(ctx: Context) -> bool:
+    """Start SQLMesh's state anew if none of its tables is left in the lake.
+
+    The state lives outside the lake (Postgres). After the lake was wiped (a reset of the
+    data, ADR 096) or lost (a backup restored without it), the state still names tables
+    that are gone and SQLMesh would neither create them nor run. Returns True if reset.
+    """
+    env = ctx.state_reader.get_environment("prod")
+    if env is None:
+        return False
+    snapshots = ctx.state_reader.get_snapshots(env.snapshots).values()
+    tables = [s.table_name() for s in snapshots if s.is_model and not s.is_symbolic]
+    if not tables or any(ctx.engine_adapter.table_exists(t) for t in tables):
+        return False
+    logger.warning("SQLMesh tables are gone from the lake: starting SQLMesh's state anew")
+    # A new context creates the state tables again (Context.state_sync).
+    ctx.state_sync.remove_state()
+    return True
+
+
 def apply_and_run(config: Config | None = None) -> TransformResult:
     """Apply model changes to prod (no-op if unchanged), then process due intervals."""
     # One execution time for plan and run: otherwise an hour boundary between the two
@@ -197,6 +217,9 @@ def apply_and_run(config: Config | None = None) -> TransformResult:
     execution_time = datetime.now(UTC).replace(second=0, microsecond=0)
     ctx = context(config)
     try:
+        if heal_state(ctx):
+            ctx.close()
+            ctx = context(config)
         plan = ctx.plan(auto_apply=True, no_prompts=True, execution_time=execution_time)
         applied = plan.has_changes or bool(plan.missing_intervals)
         completion = _run(ctx, execution_time)
@@ -213,6 +236,9 @@ def restate(start: datetime, end: datetime, config: Config | None = None) -> Non
         return
     ctx = context(config)
     try:
+        if heal_state(ctx):
+            ctx.close()
+            ctx = context(config)
         # Make sure prod exists and is current before restating part of it.
         ctx.plan(auto_apply=True, no_prompts=True)
         ctx.plan(

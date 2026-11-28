@@ -256,18 +256,70 @@ def install_extensions(extension_dir: str | None = None) -> None:
             con.install_extension(ext)
 
 
+def ensure_meta(con: duckdb.DuckDBPyConnection, alias: str = LAKE_ALIAS) -> None:
+    con.execute(f"CREATE SCHEMA IF NOT EXISTS {alias}.meta")
+    con.execute(
+        f"CREATE TABLE IF NOT EXISTS {alias}.meta.healthcheck "
+        "(check_id VARCHAR, checked_at TIMESTAMPTZ)"
+    )
+
+
 def init(settings: LakeSettings) -> None:
     if settings.local_data_path is not None:
         # Data files only for the lake's owner (the lite edition runs all services as
         # one user); DuckLake creates the subdirectories itself.
         os.makedirs(settings.local_data_path, mode=0o700, exist_ok=True)
     with connect(settings) as con:
-        con.execute(f"CREATE SCHEMA IF NOT EXISTS {LAKE_ALIAS}.meta")
-        con.execute(
-            f"CREATE TABLE IF NOT EXISTS {LAKE_ALIAS}.meta.healthcheck "
-            "(check_id VARCHAR, checked_at TIMESTAMPTZ)"
-        )
+        ensure_meta(con)
     logger.info("DuckLake initialised: %r", settings)
+
+
+_SYSTEM_SCHEMAS = ("main", "information_schema", "pg_catalog")
+
+
+def wipe(con: duckdb.DuckDBPyConnection, alias: str = LAKE_ALIAS) -> dict[str, int]:
+    """Drop every view, table and schema of the lake and delete its data files (ADR 096).
+
+    The catalog stays attached and usable: the services create their schemas again on
+    the next write, :func:`init` the ``meta`` schema. Works the same on object storage
+    and on a local data path, because DuckLake deletes the files itself.
+    """
+    lit = sql_literal(alias)
+    views = con.execute(
+        "SELECT schema_name, view_name FROM duckdb_views() "
+        "WHERE database_name = ? AND NOT internal",
+        [alias],
+    ).fetchall()
+    for schema, name in views:
+        con.execute(f'DROP VIEW IF EXISTS {alias}."{schema}"."{name}"')
+    tables = con.execute(
+        "SELECT schema_name, table_name FROM duckdb_tables() WHERE database_name = ?", [alias]
+    ).fetchall()
+    for schema, name in tables:
+        con.execute(f'DROP TABLE IF EXISTS {alias}."{schema}"."{name}"')
+    schemas = [
+        s
+        for (s,) in con.execute(
+            "SELECT schema_name FROM duckdb_schemas() WHERE database_name = ?", [alias]
+        ).fetchall()
+        if s not in _SYSTEM_SCHEMAS
+    ]
+    for schema in schemas:
+        con.execute(f'DROP SCHEMA IF EXISTS {alias}."{schema}" CASCADE')
+    # Every snapshot is history of the old instance: expire them all, then delete the
+    # files no snapshot needs any more and those of aborted writes.
+    con.execute(f"CALL ducklake_expire_snapshots({lit}, older_than => now())")
+    # A second ahead: files scheduled by the expiry above in this same second go too.
+    soon = "now() + INTERVAL '1 second'"
+    con.execute(f"CALL ducklake_cleanup_old_files({lit}, older_than => {soon})")
+    con.execute(f"CALL ducklake_delete_orphaned_files({lit}, older_than => {soon})")
+    logger.warning(
+        "Lake wiped: %d views, %d tables, %d schemas dropped and their files deleted",
+        len(views),
+        len(tables),
+        len(schemas),
+    )
+    return {"views": len(views), "tables": len(tables), "schemas": len(schemas)}
 
 
 def check(settings: LakeSettings) -> None:

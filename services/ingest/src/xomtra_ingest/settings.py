@@ -13,6 +13,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from hacore.edition import PROFILES, Edition
 from hacore.exclusions import NO_ANALYSIS, NO_INGEST, ExclusionLabels
 from hacore.ha_connection import Resolver
+from hacore.ha_instance import InstanceStore, PostgresInstanceStore
 from hacore.maintenance import Retention
 
 
@@ -90,8 +91,13 @@ class IngestSettings(BaseSettings):
     # Weekly snapshots of the findings (ADR 048) kept this many weeks.
     findings_weekly_keep_weeks: int = Field(default=104, ge=1, le=520)
 
-    stream_flush_seconds: float = Field(default=30.0, gt=0)
-    stream_max_buffer: int = Field(default=5_000, gt=0)
+    # How often the live stream commits its buffer to bronze. Every commit is a DuckLake
+    # snapshot; MCP and the analyses read silver, which is rebuilt hourly, so a few
+    # minutes cost nothing and cut the snapshots (issue #101). Nothing is lost on a
+    # crash: the stream catches up from the newest stored state.
+    stream_flush_seconds: float = Field(default=300.0, gt=0)
+    # ~600 state changes a minute on a real home: 5 minutes fit with room for peaks.
+    stream_max_buffer: int = Field(default=20_000, gt=0)
     stream_max_catchup_days: int = Field(default=10, ge=0)
     heartbeat_file: Path | None = Path("/tmp/xomtra-stream.heartbeat")  # noqa: S108
 
@@ -185,6 +191,12 @@ class IngestSettings(BaseSettings):
             self.ops_pg_uri(self.analysis_settings_db) if stored else None,
             self.settings_key.get_secret_value() if stored else None,
         )
+
+    def instance_store(self) -> InstanceStore | None:
+        """Binding of the data to a Home Assistant instance (ADR 096); None: no database."""
+        if not (self.analysis_settings_db and self.ops_pg_password.get_secret_value()):
+            return None
+        return PostgresInstanceStore(self.ops_pg_uri(self.analysis_settings_db))
 
     def require_ha(self) -> tuple[str, str]:
         found = self.ha_resolver().get()

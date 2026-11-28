@@ -265,6 +265,9 @@ services:
     environment:
       <<: *ingest-env
       XOMTRA_DUCKDB_MEMORY_LIMIT: ${XOMTRA_STREAM_DUCKDB_MEMORY_LIMIT:-512MB}
+      # Commit interval of the stream (seconds): one DuckLake snapshot per commit.
+      XOMTRA_STREAM_FLUSH_SECONDS: ${XOMTRA_STREAM_FLUSH_SECONDS:-300}
+      XOMTRA_STREAM_MAX_BUFFER: ${XOMTRA_STREAM_MAX_BUFFER:-20000}
     # Hard caps per container: a runaway query is killed here, not the whole VM.
     mem_limit: ${XOMTRA_STREAM_MEM_LIMIT:-1g}
     volumes:
@@ -273,8 +276,9 @@ services:
     tmpfs: [/tmp]
     cap_drop: [ALL]
     healthcheck:
-      # The heartbeat file is touched after every flush (default every 30 s).
-      test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(0 if time.time() - os.path.getmtime('/tmp/xomtra-stream.heartbeat') < 180 else 1)"]
+      # The heartbeat file is touched after every flush (XOMTRA_STREAM_FLUSH_SECONDS) and
+      # while waiting for Home Assistant; unhealthy after three missed flushes.
+      test: ["CMD", "python", "-c", "import os,sys,time; limit = 3 * float(os.environ.get('XOMTRA_STREAM_FLUSH_SECONDS', '300')) + 60; sys.exit(0 if time.time() - os.path.getmtime('/tmp/xomtra-stream.heartbeat') < limit else 1)"]
       interval: 60s
       timeout: 5s
       retries: 3

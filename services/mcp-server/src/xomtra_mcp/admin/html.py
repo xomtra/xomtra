@@ -135,6 +135,8 @@ a.button:hover { opacity:.88; }
 button.danger { background:var(--bad); border-color:var(--bad); color:var(--bg); }
 button[value=reset], button[value=preview] { background:var(--surface);
   color:var(--ink); border-color:var(--line); }
+button.secondary { background:var(--surface); color:var(--ink); border-color:var(--line); }
+label.choice { display:flex; margin:14px 0 2px; }
 form.filters { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:14px; }
 p.filters { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
 .rolecards { display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr));
@@ -239,6 +241,7 @@ NAV = (
     ("/catalog", "Catalog"),
     ("/drift", "Entity changes"),
     ("/retention", "Retention"),
+    ("/instance", "HA instance"),
     ("/analysis", "Analysis parameters"),
     ("/audit", "Audit log"),
 )

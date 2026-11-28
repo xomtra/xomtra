@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import logging
 import socket
 import ssl
 from collections.abc import Callable
@@ -13,9 +14,12 @@ import duckdb
 from websockets.exceptions import InvalidMessage, InvalidStatus, InvalidURI
 
 from hacore import HAAuthError, HAClient, HAError, HAProtocolError, fetch_registries
+from hacore.ha_instance import Identity, fetch_identity
 from xomtra_mcp.data import DataAccess, jsonable
 
 type Row = dict[str, Any]
+
+logger = logging.getLogger(__name__)
 
 
 async def ha_status(url: str | None, token: str | None) -> Row:
@@ -220,3 +224,13 @@ def drift_rows(data: DataAccess, days: int = 30, limit: int = 1000) -> list[Row]
             f"ORDER BY detected_at DESC, entity_id LIMIT {int(limit)}",
             [int(days)],
         )
+
+
+async def ha_identity(url: str, token: str) -> Identity | None:
+    """Fingerprint of the instance at ``url`` (ADR 096); None if it cannot be read."""
+    try:
+        async with asyncio.timeout(20), HAClient(url, token) as ha:
+            return await fetch_identity(ha)
+    except (HAError, TimeoutError, OSError) as err:
+        logger.warning("Home Assistant instance at %s not identified: %s", url, err)
+        return None

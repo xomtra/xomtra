@@ -18,6 +18,7 @@ from hacore import (
     catalog,
     correlations,
     findings,
+    ha_instance,
     ingest,
     lake,
     maintenance,
@@ -30,8 +31,33 @@ from xomtra_ingest.settings import IngestSettings
 logger = logging.getLogger(__name__)
 
 
+_gate: ha_instance.InstanceGate | None = None
+
+
+def lake_fingerprint() -> frozenset[str]:
+    """Fingerprint of the instance whose registries are in the lake (ADR 096)."""
+    con = lake.connect(lake.LakeSettings.from_env(), read_only=True)
+    try:
+        return ha_instance.lake_fingerprint(con)
+    finally:
+        con.close()
+
+
+def instance_gate(settings: IngestSettings | None = None) -> ha_instance.InstanceGate:
+    """The data's Home Assistant instance (ADR 096), one gate per process."""
+    global _gate  # noqa: PLW0603 - one per process, like the settings
+    if _gate is None:
+        store = (settings or IngestSettings()).instance_store()
+        _gate = ha_instance.InstanceGate(store, by="ingest", lake_fp=lake_fingerprint)
+    return _gate
+
+
 @contextmanager
 def open_lake() -> Iterator[duckdb.DuckDBPyConnection]:
+    if instance_gate().resetting():
+        raise ha_instance.DataResetError(
+            "The data are being reset in the admin GUI (ADR 096); try again afterwards"
+        )
     con = lake.connect(lake.LakeSettings.from_env())
     try:
         bronze.ensure_schema(con)
@@ -57,9 +83,13 @@ def _with_ha[T](
 ) -> T:
     url, token = (settings or IngestSettings()).require_ha()
 
+    gate = instance_gate(settings)
+
     async def run() -> T:
         with open_lake() as con:
             async with HAClient(url, token) as ha:
+                # Nothing of another Home Assistant instance reaches the lake (ADR 096).
+                await ha_instance.verify_connection(gate, ha, url)
                 return await fn(ha, con)
 
     return asyncio.run(run())
