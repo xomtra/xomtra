@@ -415,10 +415,6 @@ async def test_ingress_posts_need_the_form_token() -> None:
                 assert resp.status_code == 403, gate
 
 
-@pytest.mark.xfail(
-    reason="fail-open without X-Remote-User-Groups on main; fixed by PR #110 (ADR 099 R0)",
-    strict=False,
-)
 async def test_ingress_without_groups_is_not_admin() -> None:
     """Fail-closed: a missing groups header is no proof of an HA administrator.
 

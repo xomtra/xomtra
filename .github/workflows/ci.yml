@@ -77,7 +77,7 @@ jobs:
           python-version: "3.13"
           enable-cache: true
       - run: uv sync --locked
-      - run: uv run pytest -rxX services/mcp-server/tests/test_authz_matrix_admin.py services/mcp-server/tests/test_authz_matrix_mcp.py
+      - run: uv run pytest services/mcp-server/tests/test_authz_matrix_admin.py services/mcp-server/tests/test_authz_matrix_mcp.py
 
   contract:
     name: contract (HA ${{ matrix.ha }})
