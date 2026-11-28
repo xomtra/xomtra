@@ -104,7 +104,8 @@ CONSUMERS = (
             **_LAKE,
             "XOMTRA_AUDIT_PG_PASSWORD": "AUDIT_PG_PASSWORD",
             "XOMTRA_JWT_SIGNING_KEY": "XOMTRA_JWT_SIGNING_KEY",
-            "XOMTRA_SETTINGS_KEY": "XOMTRA_SETTINGS_KEY",
+            # No XOMTRA_SETTINGS_KEY: the MCP server, exposed to the internet in the
+            # public mode, cannot decrypt the stored Home Assistant token (ADR 098).
         },
         ("XOMTRA_BASE_URL",),
     ),

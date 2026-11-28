@@ -404,3 +404,43 @@ async def test_desktop_extension_without_a_reachable_ca(fake_ha: tuple[FakeHA, s
         await sign_in(client)
         connect = await client.get("/admin/connect")
         assert "Certificate of the server" in connect.text
+
+
+async def test_admin_records_ha_user_directory(fake_ha: tuple[FakeHA, str]) -> None:
+    """ADR 098: the admin GUI, not the MCP server, lists HA's users for the sessions."""
+    from xomtra_mcp.access import MemoryAccessStore
+
+    fake, url = fake_ha
+    fake.results["config/auth/list"] = [
+        {"id": "u1", "name": "Jana", "is_active": True, "group_ids": ["system-admin"]},
+        {"id": "u2", "name": "Petr", "is_active": False, "group_ids": ["system-users"]},
+    ]
+    access = MemoryAccessStore()
+    access.ha_user_seen("u1", "Jana", False)
+    access.ha_user_seen("u2", "Petr", False)
+    access.ha_user_seen("u3", "Eva", False)  # removed from HA since
+    settings = AdminSettings(
+        auth_mode="ha",
+        access_mode="public",
+        base_url=BASE,  # type: ignore[arg-type]
+        ha_url=url,
+        ha_token=SecretStr(VALID_TOKEN),
+        admin_session_key=SecretStr("s" * 40),
+    )
+    admin = AdminApp(settings, data=None, audit=MemoryAuditSink(), access=access)
+    assert admin.syncs_directory()
+    assert await admin.sync_directory() == 3
+    users = {u.ha_user_id: u for u in access.ha_users()}
+    assert users["u1"].is_active
+    assert users["u1"].is_admin
+    assert not users["u2"].is_active
+    assert not users["u3"].is_active
+    # No directory (token without admin rights, or HA unreachable): nothing changes.
+    fake.results["config/auth/list"] = None
+    assert await admin.sync_directory() is None
+    assert users["u1"].is_active
+    # A sign-in proves the user active again.
+    access.ha_user_seen("u3", "Eva", False)
+    assert {u.ha_user_id: u for u in access.ha_users()}["u3"].is_active
+    local = AdminApp(settings.model_copy(update={"access_mode": "local"}), data=None, access=access)
+    assert not local.syncs_directory()

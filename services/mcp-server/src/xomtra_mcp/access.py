@@ -12,11 +12,14 @@
 
 Both live in the schema ``access`` of the audit database. The MCP server's role may only
 call ``access.ha_user_seen()`` and ``access.session_touch()`` (SECURITY DEFINER); the
-admin GUI's role lists, sets roles and disconnects (no DELETE: history stays).
+admin GUI's role lists, sets roles and disconnects (no DELETE: history stays) and records
+HA's user directory (``access.ha_directory_sync()``, ADR 098): the MCP server holds no
+HA token, so the admin GUI, which is not exposed to the internet, lists HA's users.
 """
 
 from __future__ import annotations
 
+import json
 import threading
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -42,6 +45,9 @@ class HAUserAccess:
     changed_at: datetime | None = None
     changed_by: str | None = None
     is_admin: bool = False
+    # HA's user directory as the admin GUI last listed it (ADR 098).
+    is_active: bool = True
+    directory_at: datetime | None = None
 
 
 @dataclass(slots=True)
@@ -68,6 +74,8 @@ class SessionAccess:
     session: SessionInfo
     is_admin: bool
     role: str | None
+    # False once HA's user directory no longer lists the user as active (ADR 098).
+    is_active: bool = True
 
 
 class AccessStore(Protocol):
@@ -91,6 +99,17 @@ class AccessStore(Protocol):
 
     def revoke_session(self, session_id: str, revoked_by: str | None) -> bool: ...
 
+    def ha_directory_sync(self, users: list[DirectoryEntry]) -> int: ...
+
+
+@dataclass(frozen=True, slots=True)
+class DirectoryEntry:
+    """One user of HA's user directory (``config/auth/list``)."""
+
+    id: str
+    is_active: bool
+    is_admin: bool
+
 
 @dataclass
 class MemoryAccessStore:
@@ -108,6 +127,7 @@ class MemoryAccessStore:
                 user = HAUserAccess(ha_user_id, name, None, now)
                 self.users[ha_user_id] = user
             user.name, user.last_seen_at, user.is_admin = name, now, is_admin
+            user.is_active = True
             return user.role
 
     def session_touch(
@@ -130,7 +150,10 @@ class MemoryAccessStore:
             row.last_used_at = datetime.now(UTC)
             user = self.users.get(row.subject)
             return SessionAccess(
-                replace(row), bool(user and user.is_admin), user.role if user else None
+                replace(row),
+                bool(user and user.is_admin),
+                user.role if user else None,
+                user.is_active if user else True,
             )
 
     def ha_users(self) -> list[HAUserAccess]:
@@ -155,12 +178,27 @@ class MemoryAccessStore:
         row.revoked_at, row.revoked_by = datetime.now(UTC), revoked_by
         return True
 
+    def ha_directory_sync(self, users: list[DirectoryEntry]) -> int:
+        if not users:  # HA always lists its owner: an empty listing is no listing
+            return 0
+        listed = {u.id: u for u in users}
+        now = datetime.now(UTC)
+        with self._lock:
+            for user in self.users.values():
+                entry = listed.get(user.ha_user_id)
+                user.is_active = entry is not None and entry.is_active
+                if entry is not None:
+                    user.is_admin = entry.is_admin
+                user.directory_at = now
+            return len(self.users)
+
 
 SESSION_COLUMNS = (
     "id, idp, subject, name, created_at, expires_at, last_used_at, revoked_at, revoked_by"
 )
 USER_COLUMNS = (
-    "ha_user_id, name, role, first_seen_at, last_seen_at, changed_at, changed_by, is_admin"
+    "ha_user_id, name, role, first_seen_at, last_seen_at, changed_at, changed_by, is_admin, "
+    "is_active, directory_at"
 )
 
 
@@ -209,13 +247,13 @@ class PostgresAccessStore:
 
     def session_check(self, session_id: str) -> SessionAccess | None:
         rows = self._run(
-            f"SELECT {SESSION_COLUMNS}, is_admin, role FROM access.session_check(%s)",
+            f"SELECT {SESSION_COLUMNS}, is_admin, role, is_active FROM access.session_check(%s)",
             (session_id,),
         )
         if not rows:
             return None
-        *session, is_admin, role = rows[0]
-        return SessionAccess(SessionInfo(*session), bool(is_admin), role)
+        *session, is_admin, role, is_active = rows[0]
+        return SessionAccess(SessionInfo(*session), bool(is_admin), role, is_active is not False)
 
     def ha_users(self) -> list[HAUserAccess]:
         rows = self._run(f"SELECT {USER_COLUMNS} FROM access.ha_user ORDER BY lower(name)", ())
@@ -242,6 +280,15 @@ class PostgresAccessStore:
             (revoked_by, session_id),
         )
         return bool(rows)
+
+    def ha_directory_sync(self, users: list[DirectoryEntry]) -> int:
+        if not users:
+            return 0
+        payload = json.dumps(
+            [{"id": u.id, "is_active": u.is_active, "is_admin": u.is_admin} for u in users]
+        )
+        rows = self._run("SELECT access.ha_directory_sync(%s::jsonb)", (payload,))
+        return int(rows[0][0]) if rows else 0
 
 
 def expiry_warning(expires_at: datetime, now: datetime | None = None) -> str | None:

@@ -15,6 +15,7 @@ HA Ingress instead: Home Assistant signs the user in, see :class:`RequestView`.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import hashlib
 import hmac
@@ -23,7 +24,7 @@ import json
 import logging
 import re
 import shutil
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -45,7 +46,7 @@ from hacore.analysis_settings import BY_KEY, RETENTION_BY_KEY, RETENTION_SPECS, 
 from hacore.ha_connection import HAConnection, StoreError, normalize_url, seal, unseal
 from hacore.ha_connection import save as save_connection
 from hacore.ha_instance import Identity, InstanceStoreError
-from xomtra_mcp.access import AccessStore, AccessStoreError, PostgresAccessStore
+from xomtra_mcp.access import AccessStore, AccessStoreError, DirectoryEntry, PostgresAccessStore
 from xomtra_mcp.admin import i18n, setup, status, view
 from xomtra_mcp.admin.analysis import (
     FINDING_TYPES,
@@ -94,7 +95,7 @@ from xomtra_mcp.audit import AuditError, AuditRecord, AuditSink, LogAuditSink
 from xomtra_mcp.data import DataAccess
 from xomtra_mcp.desktop import FILENAME as MCPB_FILENAME
 from xomtra_mcp.desktop import build_mcpb, is_ca_pem
-from xomtra_mcp.ha_auth import HomeAssistantLogin, RoleMap, roles_for
+from xomtra_mcp.ha_auth import HAUserDirectory, HomeAssistantLogin, RoleMap, roles_for
 from xomtra_mcp.ha_auth import LoginError as HALoginError
 from xomtra_mcp.policy import Policy
 from xomtra_mcp.reader_filter import (
@@ -106,6 +107,8 @@ from xomtra_mcp.tokens import PostgresTokenStore, TokenStore, TokenStoreError, e
 
 logger = logging.getLogger(__name__)
 
+# How often HA's user directory is recorded for the Claude connector (ADR 098).
+DIRECTORY_SECONDS = 300
 SESSION_COOKIE = "xomtra_admin"
 TX_COOKIE = "xomtra_admin_tx"
 KINDS = ("measurement", "counter", "binary", "enum", "event", "text", "unknown")
@@ -307,6 +310,7 @@ class AdminApp:
         if access is None and dsn and settings.auth_mode == "ha":
             access = PostgresAccessStore(dsn)
         self.access = access
+        self._directory = HAUserDirectory(self._ha_connection, cache_seconds=0)
         if answer_sets is None and dsn:
             answer_sets = PostgresAnswerSetStore(dsn)
         self.answers = AnswersPage(answer_sets, self._audit, self._form)
@@ -2412,7 +2416,58 @@ class AdminApp:
             Route(f"{PREFIX}/auth/check", self.check),
             Route(f"{PREFIX}/logout", self.logout, methods=["POST"]),
         ]
-        return RequestView(Starlette(routes=routes), self.settings, self.has_access_page())
+
+        @contextlib.asynccontextmanager
+        async def lifespan(_: Starlette) -> AsyncIterator[None]:
+            task = asyncio.create_task(self._directory_loop()) if self.syncs_directory() else None
+            try:
+                yield
+            finally:
+                if task is not None:
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await task
+
+        return RequestView(
+            Starlette(routes=routes, lifespan=lifespan), self.settings, self.has_access_page()
+        )
+
+    # ---- HA's user directory (ADR 098) ---------------------------------------------
+
+    def syncs_directory(self) -> bool:
+        """The Claude connector signs in with HA: its sessions need HA's user states."""
+        return (
+            self.access is not None
+            and self.settings.auth_mode == "ha"
+            and self.settings.access_mode == "public"
+        )
+
+    async def sync_directory(self) -> int | None:
+        """Record HA's users for the MCP server, which holds no HA token (ADR 098).
+
+        Needs xomtra's HA connection to be an administrator (``config/auth/list``);
+        otherwise (or with HA unreachable) nothing changes and None is returned.
+        """
+        if self.access is None:
+            return None
+        users = await self._directory.users()
+        if not users:
+            return None
+        entries = [DirectoryEntry(u.id, u.is_active, u.is_admin) for u in users.values()]
+        try:
+            return await asyncio.to_thread(self.access.ha_directory_sync, entries)
+        except AccessStoreError:
+            logger.warning("Home Assistant users could not be recorded")
+            return None
+
+    async def _directory_loop(self) -> None:
+        while True:
+            await self.sync_directory()
+            await asyncio.sleep(DIRECTORY_SECONDS)
+
+    async def _ha_connection(self) -> tuple[str, str] | None:
+        conn = await asyncio.to_thread(self.ha.get)
+        return (conn.url, conn.token) if conn is not None else None
 
 
 def _lang(scope: Scope) -> str:

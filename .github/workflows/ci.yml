@@ -472,7 +472,25 @@ jobs:
               assert err.code == 303, err.code
           print("setup ok")
           PY
-          docker compose exec -T mcp python -c "from xomtra_mcp.config import Settings; c = Settings().ha_resolver().get(); assert c and c.url == 'http://ha:8123', c"
+          # ADR 098: the MCP server sees the address of HA, but never its token.
+          docker compose exec -T mcp python - <<'PY'
+          import psycopg2
+          from xomtra_mcp.config import Settings
+          from xomtra_mcp.server import HAStatusSource
+
+          settings = Settings()
+          status = HAStatusSource(settings).get()
+          assert status and status["url"] == "http://ha:8123", status
+          conn = psycopg2.connect(settings.audit_dsn)
+          try:
+              with conn.cursor() as cur:
+                  cur.execute("SELECT * FROM setup.ha_connection()")
+              raise SystemExit("the MCP server can read the Home Assistant token")
+          except psycopg2.errors.InsufficientPrivilege:
+              print("mcp holds no HA token")
+          finally:
+              conn.close()
+          PY
           docker compose exec -T admin xomtra-admin setup-link | tee /tmp/setup-link.txt
           if grep -q "code=" /tmp/setup-link.txt; then exit 1; fi
           docker compose exec -T postgres psql -U postgres -d audit -tAc \

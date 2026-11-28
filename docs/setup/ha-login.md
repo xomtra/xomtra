@@ -21,6 +21,7 @@ HA sign-in is then used for the admin GUI only.
 | `XOMTRA_HA_AUTH_URL` | `XOMTRA_HA_URL` | HA as **your browser** reaches it (sign-in page) |
 | `XOMTRA_HA_REQUIRE_MFA` | `true` | Claude connector: only HA users with two-factor authentication |
 | `XOMTRA_SESSION_DAYS` | `180` | Claude connector: a sign-in ends this many days after it started (7–365) |
+| `XOMTRA_ACCESS_TOKEN_MINUTES` | `60` | Claude connector: lifetime of one access token (15–60); Claude renews it against the sign-in, without Home Assistant |
 | `XOMTRA_HA_ROLE_MAP` | `admin=xomtra.Admin,user=` | role of HA administrators (and the owner) and the default role of other HA users; empty = no access until given on the page Access |
 | `XOMTRA_HA_ALLOWED_USERS` | empty | optional hard limit: comma separated HA user ids or names; nobody else may sign in at all |
 | `XOMTRA_BASE_URL` | – | xomtra's own URL; it is the `client_id` xomtra presents to HA |
@@ -81,9 +82,12 @@ Claude then shows that the connector needs to be connected again. Nothing is los
   is enforced by xomtra for the Claude connector (`XOMTRA_HA_REQUIRE_MFA`). If HA's
   sign-in page is reachable from the internet, also turn on HA's `ip_ban_enabled` and
   `login_attempts_threshold`.
-* Without an administrator token in xomtra's own HA connection, a user removed or
-  deactivated in HA keeps the connector until the session ends or an administrator
-  disconnects it on the page Access.
+* xomtra learns about removed or deactivated HA users from HA's user list, which only
+  an administrator token can read. The admin GUI reads it every 5 minutes with
+  xomtra's own HA connection (the MCP server holds no HA token at all). With a token of
+  a user without admin rights, as recommended, a user removed or deactivated in HA keeps
+  the connector until the session ends or an administrator disconnects them on the page
+  Access.
 * Audit records carry `idp = ha`, the HA user id as subject and the HA display name.
   Every sign-in of the connector is recorded as `connector:sign_in` (allowed or denied,
   with `ha_token_revoked`), a refused session as `connector:session_refused`, role

@@ -25,6 +25,7 @@ def test_first_start_generates_everything(tmp_path: Path) -> None:
     assert mcp["XOMTRA_AUDIT_PG_PASSWORD"] == master["AUDIT_PG_PASSWORD"]
     assert mcp["XOMTRA_BASE_URL"] == "https://192.0.2.10"
     assert "XOMTRA_AUDIT_ADMIN_PASSWORD" not in mcp  # only what the MCP server needs
+    assert "XOMTRA_SETTINGS_KEY" not in mcp  # cannot decrypt the HA token (ADR 098)
     admin = read(tmp_path / "admin.env")
     assert admin["XOMTRA_ADMIN_SESSION_KEY"] == master["XOMTRA_ADMIN_SESSION_KEY"]
     assert admin["XOMTRA_SETTINGS_KEY"] == master["XOMTRA_SETTINGS_KEY"]
