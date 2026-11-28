@@ -210,6 +210,27 @@ SELECT format('GRANT SELECT ON access.ha_user, access.session TO %I', :'adm') \g
 SELECT format('GRANT UPDATE (role, changed_at, changed_by) ON access.ha_user TO %I', :'adm') \gexec
 SELECT format('GRANT UPDATE (revoked_at, revoked_by) ON access.session TO %I', :'adm') \gexec
 
+-- What the role xomtra.Reader does not see (ADR 097): hidden domains and entities,
+-- exceptions, state attributes, views and row limit, set in the admin GUI. An
+-- append-only history; the latest row is in force (value NULL = the defaults of the
+-- policy file). The admin GUI reads and appends; the MCP server may only call
+-- access.reader_filter().
+CREATE TABLE IF NOT EXISTS access.reader_filter_change (
+  id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  value      jsonb,
+  changed_at timestamptz NOT NULL DEFAULT now(),
+  changed_by text,
+  reason     text
+);
+CREATE OR REPLACE FUNCTION access.reader_filter()
+RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
+  SELECT c.value FROM access.reader_filter_change c ORDER BY c.id DESC LIMIT 1
+$f$;
+REVOKE ALL ON FUNCTION access.reader_filter() FROM PUBLIC;
+SELECT format('GRANT EXECUTE ON FUNCTION access.reader_filter() TO %I, %I', :'usr', :'adm') \gexec
+SELECT format('GRANT SELECT, INSERT ON access.reader_filter_change TO %I', :'adm') \gexec
+
 -- Analysis settings changed in the admin GUI (ADR 060): an append-only history, the
 -- latest row of a key is its value (NULL = back to the environment or the default). The
 -- admin GUI reads and appends; the ingest (ops role) may only call

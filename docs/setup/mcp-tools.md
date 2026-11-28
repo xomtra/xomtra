@@ -280,8 +280,17 @@ query already exclude them; a finding is hidden when either of its entities is, 
 hidden entities are removed from its group lists); asking
 for a hidden entity directly is refused and audited as `denied`. State attributes are
 hidden from Reader because they carry free text (media titles, addresses, coordinates,
-e-mails) also outside the hidden domains. To change
-the policy, mount your own file into the `mcp` container and set `XOMTRA_POLICY_FILE`.
+e-mails) also outside the hidden domains.
+
+**What the Reader does not see is set in the admin GUI** on the page *Hidden from Reader*
+(`/admin/reader`, ADR 097): hidden domains, the location patterns, exceptions for single
+entities (an exception wins over its domain), the state attributes, the views and the
+rows per call. The table above is the default; a change applies within 30 seconds and is
+kept with who made it, when and why. *Back to defaults* returns to the policy file.
+
+The tools of each role and the role `xomtra.Admin` come from the policy file only. To
+change them, mount your own file into the `mcp` and `admin` containers and set
+`XOMTRA_POLICY_FILE` (the admin GUI reads its Reader part as the defaults of its page).
 
 Assign the roles in Entra: **Enterprise applications → xomtra MCP → Users and groups**
 (see [Entra app registration](entra-app-registration.md), step 6). A new role takes

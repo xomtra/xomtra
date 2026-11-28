@@ -301,3 +301,46 @@ async def test_rules_travel_with_data_tools(data: DataAccess) -> None:
     # Other results name the active set (ADR 090).
     catalog = await call(srv, "search_catalog")
     assert catalog["answer_guidelines_set"] == "Default"
+
+
+def reader_server(data: DataAccess, setting: Any) -> Any:
+    from xomtra_mcp.reader_filter import CachedReaderFilter
+
+    settings = Settings(auth_mode="none", host="127.0.0.1", dev_roles=READER)  # type: ignore[arg-type]
+    return create_server(
+        settings,
+        data=data,
+        audit=MemoryAuditSink(),
+        reader_filter=CachedReaderFilter(lambda: setting),
+    )
+
+
+async def test_reader_setting_from_the_admin_page(data: DataAccess) -> None:
+    """ADR 097: the admin's setting replaces the Reader's filter in every tool."""
+    from xomtra_mcp.reader_filter import ReaderFilter
+
+    setting = ReaderFilter.build(
+        ["person.*", "device_tracker.*", "sensor.energy"],
+        allow=["device_tracker.phone"],
+        hide_attributes=False,
+        views=["entities", "states"],
+        max_rows=10,
+    )
+    srv = reader_server(data, setting)
+    found = await call(srv, "query_sql", sql="SELECT entity_id FROM entities ORDER BY 1")
+    ids = {r["entity_id"] for r in found["rows"]}
+    assert "device_tracker.phone" in ids  # exception wins over the domain
+    assert "person.jana" not in ids
+    assert "sensor.energy" not in ids  # a single hidden entity
+    assert "sensor.temp" in ids
+    states = await call(srv, "query_sql", sql="SELECT * FROM states LIMIT 1")
+    assert "attributes" in states["columns"]
+    assert states["row_count"] <= 10
+    with pytest.raises(ToolError, match="denied"):
+        await call(srv, "describe_entity", entity_id="sensor.energy")
+    with pytest.raises(ToolError):
+        await call(srv, "query_sql", sql="SELECT * FROM statistics")  # view not granted
+    # Without a stored setting the policy file applies.
+    default = reader_server(data, None)
+    found = await call(default, "query_sql", sql="SELECT entity_id FROM entities")
+    assert "device_tracker.phone" not in {r["entity_id"] for r in found["rows"]}

@@ -63,3 +63,36 @@ def test_invalid_policies(tmp_path: Path) -> None:
     f.write_text("roles:\n  R:\n    tools: [whoami, list_views]\n    views: [states]\n")
     access = Policy.load(f).access_for(ident("R"), KNOWN_VIEWS)
     assert access.allowed_views == ["states"]
+
+
+def test_grant_from_the_admin_page() -> None:
+    """ADR 097: deny/allow, attributes, views and rows of the Reader replaced."""
+    policy = POLICY.with_grant(
+        "xomtra.Reader",
+        deny_entities=("person.*", "sensor.secret"),
+        allow_entities=("person.jana",),
+        hide_attributes=False,
+        views=("entities",),
+        max_rows=50,
+    )
+    reader = policy.access_for(ident("xomtra.Reader"), KNOWN_VIEWS)
+    assert reader.entity_allowed("person.jana")  # exception
+    assert not reader.entity_allowed("person.petr")
+    assert not reader.entity_allowed("sensor.secret")
+    assert reader.entity_allowed("device_tracker.phone")  # no longer hidden
+    assert reader.columns_hidden_in("states") == []
+    assert reader.allowed_views == ["entities"]
+    assert reader.max_rows == 50
+    assert reader.can_call("query_sql")  # tools stay as in the file
+    assert not reader.can_call("ha_overview")
+    admin = policy.access_for(ident("xomtra.Admin"), KNOWN_VIEWS)
+    assert admin.entity_allowed("sensor.secret")
+    with pytest.raises(PolicyError):
+        POLICY.with_grant(
+            "xomtra.Reader",
+            deny_entities=("x'; drop",),
+            allow_entities=(),
+            hide_attributes=True,
+            views=None,
+            max_rows=None,
+        )
