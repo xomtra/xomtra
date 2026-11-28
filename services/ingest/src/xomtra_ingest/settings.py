@@ -90,8 +90,13 @@ class IngestSettings(BaseSettings):
     # Weekly snapshots of the findings (ADR 048) kept this many weeks.
     findings_weekly_keep_weeks: int = Field(default=104, ge=1, le=520)
 
-    stream_flush_seconds: float = Field(default=30.0, gt=0)
-    stream_max_buffer: int = Field(default=5_000, gt=0)
+    # How often the live stream commits its buffer to bronze. Every commit is a DuckLake
+    # snapshot; MCP and the analyses read silver, which is rebuilt hourly, so a few
+    # minutes cost nothing and cut the snapshots (issue #101). Nothing is lost on a
+    # crash: the stream catches up from the newest stored state.
+    stream_flush_seconds: float = Field(default=300.0, gt=0)
+    # ~600 state changes a minute on a real home: 5 minutes fit with room for peaks.
+    stream_max_buffer: int = Field(default=20_000, gt=0)
     stream_max_catchup_days: int = Field(default=10, ge=0)
     heartbeat_file: Path | None = Path("/tmp/xomtra-stream.heartbeat")  # noqa: S108
 

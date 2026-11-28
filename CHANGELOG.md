@@ -13,6 +13,12 @@ Add an entry under `[Unreleased]` in every pull request with a user-visible chan
 
 ### Changed
 
+- Live stream: commits to the lake every 5 minutes instead of every 30 s (buffer up to
+  20,000 rows), about 90 % fewer DuckLake snapshots from the stream (issue #101).
+  Answers and analyses are unchanged: they read silver, rebuilt hourly. The admin card
+  *Last data state change* may now be up to 5 minutes behind. Docker: set
+  `XOMTRA_STREAM_FLUSH_SECONDS` / `XOMTRA_STREAM_MAX_BUFFER` in `.env`; the health check
+  of `ingest-stream` follows the interval (unhealthy after three missed commits).
 - Admin: the page *Retention* says at the top that its periods are those of the xomtra
   Data Lake, not of Home Assistant (whose recorder has its own retention).
 - Admin: the page *Retention* has a new section *Data Lake* above the lake's tables,
