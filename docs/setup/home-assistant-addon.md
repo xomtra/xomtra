@@ -46,8 +46,12 @@ The admin GUI opens as **xomtra** in the Home Assistant sidebar, for Home Assist
 administrators only (`panel_admin`). There is no separate sign-in: Home Assistant signs
 the user in and its Ingress proxy (the Supervisor, `172.30.32.2`) passes the user in the
 `X-Remote-User-*` headers. The GUI therefore accepts connections only from that address
-(`XOMTRA_AUTH_MODE=ingress`) and refuses everything else; when the Supervisor also sends
-the user's groups, it checks the administrator group itself. Every page view is in the
+(`XOMTRA_AUTH_MODE=ingress`) and refuses everything else. The sidebar entry only hides
+the panel from other users; the GUI itself checks that the user is a Home Assistant
+administrator (the groups the Supervisor sends, or else Home Assistant's user list) and
+gives other users only the role an admin gave them on the page *Access*, otherwise it
+refuses them. If Home Assistant's user list cannot be read, nobody is an admin of
+xomtra until it can. Every page view is in the
 audit with the Home Assistant user. Port 8100 is not published outside the add-on.
 
 Pages: overview, catalog, drift, retention, findings, analysis settings, audit, personal

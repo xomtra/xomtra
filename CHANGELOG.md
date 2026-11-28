@@ -22,6 +22,28 @@ Add an entry under `[Unreleased]` in every pull request with a user-visible chan
   list of drawn ids to commit before rating. CSV forms saved back by a spreadsheet
   (byte order mark, semicolons) are read.
 
+### Changed
+
+- **Versioned database schema** (ADR 101): the tables, functions and grants of the
+  database `audit` are numbered migrations (`hacore.migrations`, command
+  `xomtra-migrate`), recorded in the new table `xomtra_schema`. Compose runs them in the
+  new init service `migrate` (after `postgres-init`, before `ducklake-init`), the add-on
+  in its `init-databases` step. `ensure-databases.sh` now creates only roles and
+  databases. The first migration is the schema of 0.11.0, so existing installations pass
+  it without a change. A database migrated by a newer version is refused with a clear
+  message; going back means restoring a backup.
+  `docker compose run --rm migrate status` shows the versions.
+
+### Security
+
+- Add-on admin GUI behind Home Assistant Ingress is fail-closed: a user is xomtra.Admin
+  only when Home Assistant proves them an administrator (the groups the Supervisor
+  sends, or else Home Assistant's user directory). Before, a request without the
+  groups header made any named HA user an Admin. Other users get the role given to
+  them on the page *Access*, or are refused; users deactivated or removed in Home
+  Assistant are refused. The add-on now also records Home Assistant's user directory
+  every 5 minutes, so tokens follow demoted or deactivated users.
+
 ## [0.11.0] - 2026-11-28
 
 **Upgrade: read this first.** This release changes how sign-in, roles and tokens work
