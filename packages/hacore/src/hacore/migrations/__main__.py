@@ -46,7 +46,10 @@ def _env(name: str, default: str) -> str:
 
 
 def targets() -> list[Target]:
-    return [Target("audit", _env("AUDIT_DB", "audit"))]
+    return [
+        Target("audit", _env("AUDIT_DB", "audit")),
+        Target("ops", _env("OPS_DB", "ops")),
+    ]
 
 
 def params() -> Params:

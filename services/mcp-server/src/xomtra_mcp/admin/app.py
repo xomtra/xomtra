@@ -48,6 +48,7 @@ from hacore.analysis_settings import BY_KEY, RETENTION_BY_KEY, RETENTION_SPECS, 
 from hacore.ha_connection import HAConnection, StoreError, normalize_url, seal, unseal
 from hacore.ha_connection import save as save_connection
 from hacore.ha_instance import Identity, InstanceStoreError
+from hacore.migrations import lake as lake_schema
 from xomtra_mcp.access import (
     ADMIN,
     READER,
@@ -268,11 +269,12 @@ PENDING_TTL = 1800
 
 
 def _wipe_lake() -> dict[str, Any]:
-    """Drop the whole lake and create its meta schema again (ADR 096)."""
+    """Drop the whole lake and create its schema again (ADR 096, ADR 101)."""
     con = lake.connect(lake.LakeSettings.from_env())
     try:
         result = lake.wipe(con)
         lake.ensure_meta(con)
+        lake_schema.migrate(con, lake.LAKE_ALIAS)
         return result
     finally:
         con.close()

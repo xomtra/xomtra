@@ -45,11 +45,16 @@ def test_packaged_components_load() -> None:
     assert audit.latest >= 1
     assert audit.migrations[0].label == "0001_baseline"
     assert [s.label for s in audit.repeatable] == ["R_audit_retention"]
+    ops = mig.load("ops")
+    assert ops.migrations[0].label == "0001_baseline"
+    assert ops.repeatable == ()
+    assert [t.component for t in cli.targets()] == ["audit", "ops"]
 
 
 def test_packaged_sql_is_plain_sql_with_known_placeholders() -> None:
     known = set(cli.params().identifiers) | set(cli.params().integers)
-    for step in (*mig.load("audit").migrations, *mig.load("audit").repeatable):
+    components = [mig.load("audit"), mig.load("ops")]
+    for step in [s for c in components for s in (*c.migrations, *c.repeatable)]:
         assert "\\gexec" not in step.sql, step.label  # psql only, not run by the driver
         assert not re.search(r":'[a-z]+'", step.sql), step.label
         assert set(re.findall(r"\$\{([a-z_]+)\}", step.sql)) <= known, step.label
@@ -108,6 +113,8 @@ def pg() -> Iterator[tuple[Any, str]]:
             if not cur.fetchone():
                 cur.execute(f"CREATE ROLE {role}")
         cur.execute(f"CREATE DATABASE {name}")
+        # In an installation the ops role owns its database (ensure-databases.sh).
+        cur.execute(f"GRANT CREATE ON DATABASE {name} TO mig_ops")
 
     def connect() -> Any:
         return psycopg2.connect(DSN, dbname=name)
@@ -235,6 +242,7 @@ def test_cli_status(
         if value:
             monkeypatch.setenv(key, value)
     monkeypatch.setenv("AUDIT_DB", db)
+    monkeypatch.setenv("OPS_DB", db)  # both components in one database: rows per component
     monkeypatch.setenv("AUDIT_USER", "mig_audit")
     monkeypatch.setenv("AUDIT_ADMIN_USER", "mig_audit_admin")
     monkeypatch.setenv("OPS_USER", "mig_ops")
@@ -243,3 +251,20 @@ def test_cli_status(
     capsys.readouterr()
     assert cli.main(["status"]) == 0
     assert f'"version": {mig.load("audit").latest}' in capsys.readouterr().out
+
+
+@pytest.mark.postgres
+@needs_pg
+def test_ops_baseline_belongs_to_the_ops_role(pg: tuple[Any, str]) -> None:
+    connect, db = pg
+    with closing(connect()) as conn:
+        assert mig.migrate(conn, mig.load("ops"), params_for(db), quote, version="t") == [
+            "0001_baseline"
+        ]
+    assert rows(
+        connect,
+        "SELECT tableowner FROM pg_tables WHERE schemaname = 'worker' ORDER BY tablename",
+    ) == [("mig_ops",), ("mig_ops",)]
+    # The row in xomtra_schema was written as postgres again (RESET ROLE).
+    assert rows(connect, "SELECT component, version FROM xomtra_schema") == [("ops", 1)]
+    assert rows(connect, "SELECT current_user") == [("postgres",)]

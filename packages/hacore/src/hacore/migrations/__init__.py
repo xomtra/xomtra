@@ -216,6 +216,8 @@ def migrate(
                 logger.info("%s: applying %s", component.name, migration.label)
                 try:
                     cur.execute(params.render(migration.sql, quote_ident))
+                    # A migration may SET LOCAL ROLE to the owner of its objects (ops).
+                    cur.execute("RESET ROLE")
                     cur.execute(
                         "INSERT INTO public.xomtra_schema (component, version, name, app_version) "
                         "VALUES (%s, %s, %s, %s)",
