@@ -246,6 +246,30 @@ SELECT format('GRANT SELECT ON access.ha_user, access.session TO %I', :'adm') \g
 SELECT format('GRANT UPDATE (role, changed_at, changed_by) ON access.ha_user TO %I', :'adm') \gexec
 SELECT format('GRANT UPDATE (revoked_at, revoked_by) ON access.session TO %I', :'adm') \gexec
 
+-- What a role may read, set in the admin GUI (ADR 097): hidden domains and entities,
+-- exceptions, state attributes, views and row limit. Today only xomtra.Reader has a
+-- page; the table is keyed by role for further roles. An append-only history; the
+-- latest row of a role is in force (value NULL = the defaults of the policy file). The
+-- admin GUI reads and appends; the MCP server may only call access.role_grants().
+CREATE TABLE IF NOT EXISTS access.role_grant_change (
+  id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  role       text NOT NULL,
+  value      jsonb,
+  changed_at timestamptz NOT NULL DEFAULT now(),
+  changed_by text,
+  reason     text
+);
+CREATE INDEX IF NOT EXISTS role_grant_change_role ON access.role_grant_change (role, id);
+CREATE OR REPLACE FUNCTION access.role_grants()
+RETURNS TABLE (role text, value jsonb)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
+  SELECT DISTINCT ON (c.role) c.role, c.value
+  FROM access.role_grant_change c ORDER BY c.role, c.id DESC
+$f$;
+REVOKE ALL ON FUNCTION access.role_grants() FROM PUBLIC;
+SELECT format('GRANT EXECUTE ON FUNCTION access.role_grants() TO %I, %I', :'usr', :'adm') \gexec
+SELECT format('GRANT SELECT, INSERT ON access.role_grant_change TO %I', :'adm') \gexec
+
 -- Analysis settings changed in the admin GUI (ADR 060): an append-only history, the
 -- latest row of a key is its value (NULL = back to the environment or the default). The
 -- admin GUI reads and appends; the ingest (ops role) may only call

@@ -86,6 +86,8 @@ from xomtra_mcp.admin.instance import PATH as INSTANCE_PATH
 from xomtra_mcp.admin.instance import RESET_PATH as INSTANCE_RESET_PATH
 from xomtra_mcp.admin.instance import TITLE as INSTANCE_TITLE
 from xomtra_mcp.admin.oidc import EntraOIDC, LoginError, LoginTransaction
+from xomtra_mcp.admin.reader import PATH as READER_PATH
+from xomtra_mcp.admin.reader import ReaderPage, hidden_label, hidden_summary
 from xomtra_mcp.admin.session import Signer
 from xomtra_mcp.admin.view import View, prefix
 from xomtra_mcp.answer_sets import AnswerSetStore, PostgresAnswerSetStore
@@ -95,6 +97,12 @@ from xomtra_mcp.desktop import FILENAME as MCPB_FILENAME
 from xomtra_mcp.desktop import build_mcpb, is_ca_pem
 from xomtra_mcp.ha_auth import HAUserDirectory, HomeAssistantLogin, RoleMap, roles_for
 from xomtra_mcp.ha_auth import LoginError as HALoginError
+from xomtra_mcp.policy import Policy
+from xomtra_mcp.reader_filter import (
+    PostgresReaderFilterStore,
+    ReaderFilterStore,
+    ReaderFilterStoreError,
+)
 from xomtra_mcp.tokens import PostgresTokenStore, TokenStore, TokenStoreError, expiry
 
 logger = logging.getLogger(__name__)
@@ -262,6 +270,8 @@ class AdminApp:
         analysis: SettingsStore | None = None,
         access: AccessStore | None = None,
         answer_sets: AnswerSetStore | None = None,
+        reader_filter: ReaderFilterStore | None = None,
+        policy: Policy | None = None,
         instances: AdminInstanceStore | None = None,
         wipe: Callable[[], dict[str, Any]] | None = None,
         lake_fp: Callable[[], frozenset[str]] | None = None,
@@ -304,6 +314,15 @@ class AdminApp:
         if answer_sets is None and dsn:
             answer_sets = PostgresAnswerSetStore(dsn)
         self.answers = AnswersPage(answer_sets, self._audit, self._form)
+        if reader_filter is None and dsn:
+            reader_filter = PostgresReaderFilterStore(dsn)
+        self.reader = ReaderPage(
+            reader_filter,
+            data,
+            policy or Policy.load(settings.policy_file),
+            self._audit,
+            self._form,
+        )
         self.ingress = settings.auth_mode == "ingress"
         # The Home Assistant instance the data belong to (ADR 096).
         if instances is None and dsn:
@@ -1459,7 +1478,7 @@ class AdminApp:
             return HTMLResponse(
                 page("MCP tokens", "<p class=bad>The token store is unavailable.</p>", None), 503
             )
-        roles = "".join(f"<option>{e(r)}</option>" for r in TOKEN_ROLES)
+        roles = await self._role_cards()
         days = "".join(
             f"<option value={d}{' selected' if d == 90 else ''}>{d} days</option>"
             for d in TOKEN_DAYS
@@ -1470,8 +1489,8 @@ class AdminApp:
             " placeholder='for whom'>"
             "<input name=description required maxlength=200 placeholder='device or app, "
             "e.g. Jana laptop, Claude Desktop'>"
-            f"<select name=role>{roles}</select>"
             f"<label>expires <select name=days>{days}</select></label>"
+            f"{roles}"
             "<button>Issue token</button></form>"
         )
         rows = []
@@ -1511,6 +1530,54 @@ class AdminApp:
             )
         )
         return HTMLResponse(page("MCP tokens", body, user.get("username")))
+
+    async def _role_cards(self) -> str:
+        """The role of a new token as two cards: Reader (default) with what it does not
+        see, Admin with a warning (ADR 097)."""
+        try:
+            setting = await asyncio.to_thread(self.reader.current)
+        except ReaderFilterStoreError:
+            setting = None
+        if setting is None:
+            hidden = "<p class=warn>What the Reader does not see cannot be read now.</p>"
+        else:
+            items, _ = await asyncio.to_thread(hidden_summary, setting, self.data)
+            lines = [
+                f"<li>{hidden_label(h)} <span class=muted>{e(h.entities)}</span></li>"
+                if h.entities is not None
+                else f"<li>{hidden_label(h)}</li>"
+                for h in items
+                if h.entities != 0  # a domain this installation does not have
+            ]
+            if setting.entities:
+                lines.append(
+                    f"<li><span>single entities</span> "
+                    f"<span class=muted>{len(setting.entities)}</span></li>"
+                )
+            if setting.hide_attributes:
+                lines.append("<li>state attributes (free text)</li>")
+            hidden = (
+                "<p class=muted>Hidden from it:</p><ul>" + "".join(lines) + "</ul>"
+                if lines
+                else "<p class=warn>Nothing is hidden from the Reader.</p>"
+            )
+        return (
+            "<div class=rolecards>"
+            "<label class=rolecard><span class=rolehead>"
+            "<input type=radio name=role value=xomtra.Reader checked> "
+            "<b>xomtra.Reader</b> <span class=badge>recommended</span></span>"
+            "<span class=muted>Measurements, statistics, the catalog and findings; "
+            "people, locations and security devices stay hidden.</span>"
+            f"{hidden}"
+            f"<a href='{prefix()}{READER_PATH}'>Change what is hidden</a></label>"
+            "<label class=rolecard><span class=rolehead>"
+            "<input type=radio name=role value=xomtra.Admin> <b>xomtra.Admin</b></span>"
+            "<span class=muted>Sees everything, also people, locations, cameras, locks, "
+            "alarm panels and state attributes, and gets more rows per call.</span>"
+            "<p class=warn>A token is a long-lived key in the client. If it leaks, an "
+            "Admin token reveals more. Use it only on your own device.</p></label>"
+            "</div>"
+        )
 
     async def _form(self, request: Request, limit: int = 10_000) -> dict[str, str]:
         raw = (await request.body())[:limit].decode(errors="replace")
@@ -1677,6 +1744,10 @@ class AdminApp:
             "A user appears in this list after their first attempt to connect Claude.</p>"
             f"<p class=muted>{e(mfa)}</p>"
             + table(["user", "last seen", "access"], user_rows, trusted_html={2})
+            + "<h2>What the Reader does not see</h2>"
+            "<p class=muted>Domains, single entities and state attributes hidden from "
+            "the role xomtra.Reader are set on their own page.</p>"
+            f"<p><a href='{prefix()}{READER_PATH}'>Hidden from Reader</a></p>"
             + "<h2>Connected Claude connectors</h2>"
             "<p class=muted>Each sign-in of the Claude connector, newest first. xomtra "
             "keeps no Home Assistant token of the user: it is revoked right after the "
@@ -2324,6 +2395,12 @@ class AdminApp:
             Route(
                 f"{PREFIX}/access/disconnect",
                 p("access_disconnect", self.access_disconnect, audit=False),
+                methods=["POST"],
+            ),
+            Route(f"{PREFIX}{READER_PATH}", p("reader", self.reader.show)),
+            Route(
+                f"{PREFIX}{READER_PATH}",
+                p("reader_filter", self.reader.post, audit=False),
                 methods=["POST"],
             ),
             Route(f"{PREFIX}/connect", p("connect", self.connect_page)),

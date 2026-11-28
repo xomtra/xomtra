@@ -43,6 +43,8 @@ class RoleGrant:
     deny_entities: frozenset[str]
     max_rows: int
     hide_columns: frozenset[tuple[str, str]] = frozenset()  # (view, column)
+    # Exact entity ids shown although a pattern of deny_entities matches (ADR 097).
+    allow_entities: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +58,7 @@ class Access:
     max_rows: int = 0
     known_views: frozenset[str] = field(default_factory=frozenset)
     hidden_columns: frozenset[tuple[str, str]] = frozenset()  # (view, column)
+    allow_entities: tuple[str, ...] = ()
 
     def can_call(self, tool: str) -> bool:
         return ALL in self.tools or tool in self.tools
@@ -71,6 +74,8 @@ class Access:
         return sorted(c for v, c in self.hidden_columns if v == view)
 
     def entity_allowed(self, entity_id: str) -> bool:
+        if entity_id in self.allow_entities:
+            return True
         return not any(fnmatch.fnmatchcase(entity_id, p) for p in self.deny_entities)
 
     def require_entity(self, entity_id: str) -> None:
@@ -129,12 +134,48 @@ class Policy:
             )
         return cls(roles=roles)
 
+    def with_grant(
+        self,
+        role: str,
+        *,
+        deny_entities: tuple[str, ...],
+        allow_entities: tuple[str, ...],
+        hide_attributes: bool,
+        views: tuple[str, ...] | None,
+        max_rows: int | None,
+    ) -> Policy:
+        """This policy with the entity filter, views and row limit of ``role`` replaced
+        (the setting of the admin page, ADR 097); its tools stay as in the file."""
+        base = self.roles.get(role)
+        if base is None:
+            return self
+        bad = [p for p in (*deny_entities, *allow_entities) if not _PATTERN.match(p)]
+        if bad:
+            raise PolicyError(f"role {role}: invalid entity patterns {bad}")
+        attributes = ("states", "attributes")
+        hidden = (
+            base.hide_columns | {attributes}
+            if hide_attributes
+            else base.hide_columns - {attributes}
+        )
+        grant = RoleGrant(
+            tools=base.tools,
+            views=base.views if views is None else frozenset(views),
+            deny_entities=frozenset(deny_entities),
+            max_rows=base.max_rows if max_rows is None else max_rows,
+            hide_columns=hidden,
+            allow_entities=frozenset(allow_entities),
+        )
+        return Policy(roles={**self.roles, role: grant})
+
     def access_for(self, identity: Identity, known_views: frozenset[str]) -> Access:
         grants = [self.roles[r] for r in identity.roles if r in self.roles]
         if not identity.authenticated or not grants:
             return Access(roles=identity.roles, known_views=known_views)
         denied = frozenset.intersection(*(g.deny_entities for g in grants))
         hidden = frozenset.intersection(*(g.hide_columns for g in grants))
+        # An entity a role shows is not hidden by every role any more.
+        allowed = frozenset().union(*(g.allow_entities for g in grants))
         return Access(
             roles=identity.roles,
             tools=frozenset().union(*(g.tools for g in grants)) | ALWAYS_ALLOWED,
@@ -143,6 +184,7 @@ class Policy:
             max_rows=max(g.max_rows for g in grants),
             known_views=known_views,
             hidden_columns=hidden,
+            allow_entities=tuple(sorted(allowed)),
         )
 
 

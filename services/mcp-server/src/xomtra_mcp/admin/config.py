@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Annotated, Literal, Self
 
 from pydantic import AnyHttpUrl, Field, SecretStr, field_validator, model_validator
@@ -58,6 +59,9 @@ class AdminSettings(BaseSettings):
     # Claude Desktop extension so that it trusts only this CA; unset: no certificate.
     local_ca_url: AnyHttpUrl | None = None
     timezone: str = "UTC"
+    # Access policy of the MCP server (same file as there): defaults of the page
+    # Hidden from Reader (ADR 097); default: the packaged policy.yaml.
+    policy_file: Path | None = None
 
     # Read access to the audit table (role with SELECT + INSERT, ADR 040/041).
     audit_pg_host: str | None = None
@@ -89,6 +93,7 @@ class AdminSettings(BaseSettings):
         "ha_url",
         "ha_token",
         "settings_key",
+        "policy_file",
         mode="before",
     )
     @classmethod

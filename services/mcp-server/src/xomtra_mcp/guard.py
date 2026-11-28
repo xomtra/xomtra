@@ -7,6 +7,7 @@ layer, and writes one audit record per call, allowed or not.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import Callable, Sequence
@@ -28,9 +29,13 @@ from xomtra_mcp.policy import (
     reset_current_access,
     set_current_access,
 )
+from xomtra_mcp.reader_filter import CachedReaderFilter, Grants
 from xomtra_mcp.sqlguard import SQLRejected
 
 logger = logging.getLogger(__name__)
+
+# The role the database never changes (ADR 097).
+ADMIN = "xomtra.Admin"
 
 
 class PolicyMiddleware(Middleware):
@@ -39,14 +44,40 @@ class PolicyMiddleware(Middleware):
         policy: Policy,
         audit: AuditSink,
         identity: Callable[[], Identity],
+        reader_filter: CachedReaderFilter | None = None,
     ) -> None:
         self.policy = policy
         self.audit = audit
         self.identity = identity
+        self.reader_filter = reader_filter
 
-    def _access(self) -> tuple[Identity, Access]:
+    def effective_policy(self, grants: Grants) -> Policy:
+        """The policy file with the roles' settings from the admin GUI (ADR 097)."""
+        policy = self.policy
+        for role, setting in grants.items():
+            policy = policy.with_grant(
+                role,
+                deny_entities=setting.deny,
+                allow_entities=setting.allow,
+                hide_attributes=setting.hide_attributes,
+                views=setting.views,
+                max_rows=setting.max_rows,
+            )
+        return policy
+
+    async def _access(self) -> tuple[Identity, Access]:
         ident = self.identity()
-        return ident, self.policy.access_for(ident, KNOWN_VIEWS)
+        grants: Grants = {}
+        if self.reader_filter is not None and ident.roles:
+            all_grants = await asyncio.to_thread(self.reader_filter.current)
+            if all_grants is None and ADMIN not in ident.roles:
+                # Settings not loaded yet: fail closed, the caller may only call whoami.
+                return ident, Access(roles=ident.roles, known_views=KNOWN_VIEWS)
+            # Admin is fixed (ADR 097): never changed from the database.
+            grants = {
+                r: g for r, g in (all_grants or {}).items() if r in ident.roles and r != ADMIN
+            }
+        return ident, self.effective_policy(grants).access_for(ident, KNOWN_VIEWS)
 
     async def on_list_tools(
         self,
@@ -54,7 +85,7 @@ class PolicyMiddleware(Middleware):
         call_next: CallNext[mt.ListToolsRequest, Sequence[Tool]],
     ) -> Sequence[Tool]:
         tools = await call_next(context)
-        _, access = self._access()
+        _, access = await self._access()
         return [t for t in tools if access.can_call(t.name)]
 
     async def on_call_tool(
@@ -62,7 +93,7 @@ class PolicyMiddleware(Middleware):
         context: MiddlewareContext[mt.CallToolRequestParams],
         call_next: CallNext[mt.CallToolRequestParams, ToolResult],
     ) -> ToolResult:
-        ident, access = self._access()
+        ident, access = await self._access()
         name = context.message.name
         record = AuditRecord(
             tool=name,

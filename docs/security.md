@@ -72,6 +72,20 @@ entities, hidden columns and a row limit. `tools/list` shows only allowed tools;
   attributes (free text such as media titles, addresses, coordinates) are removed.
 - A caller with no known role can only call `whoami`.
 
+An admin of xomtra can change what the Reader does not see on the admin page *Hidden from
+Reader* (ADR 097): domains, single entities, the state attributes, views and rows per
+call; the defaults above apply until then. The setting is an append-only history in the
+audit database (`access.role_grant_change`, keyed by role: who, when, why). The admin GUI's database
+role may read and append; the MCP server's role may only call `access.role_grants()`,
+so a compromised MCP server cannot widen its own filter. The server reads the setting at
+most every 30 seconds and keeps the last value read while the database is unavailable
+(calls are refused then anyway, because the audit cannot be written). Until the first
+successful read after a start it fails closed: a Reader can only call `whoami`, since
+an admin may have hidden more than the defaults. Entity patterns
+and exceptions use the same safe alphabet as the policy file, since they are inlined into
+the views' SQL. The tools of each role and the role `xomtra.Admin` cannot be changed in
+the GUI.
+
 Hidden entities are filtered **in the database**: the views a call may read are created as
 temporary views that already exclude them, not filtered after the query.
 

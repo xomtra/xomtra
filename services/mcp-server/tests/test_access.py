@@ -37,6 +37,7 @@ from xomtra_mcp.ha_auth import (
     session_id,
 )
 from xomtra_mcp.identity import identity_from_claims
+from xomtra_mcp.reader_filter import CachedReaderFilter
 from xomtra_mcp.server import build_auth, create_server
 from xomtra_mcp.tokens import (
     MemoryTokenStore,
@@ -251,7 +252,10 @@ async def test_personal_token_verifier_store_down() -> None:
 
 def local_server(store: MemoryTokenStore, audit: MemoryAuditSink) -> Any:
     settings = Settings(access_mode="local", **AUDIT)  # type: ignore[arg-type]
-    return create_server(settings, tokens=store, audit=audit)
+    # No database here: the Reader's settings come from an empty store (defaults).
+    return create_server(
+        settings, tokens=store, audit=audit, reader_filter=CachedReaderFilter(dict)
+    )
 
 
 INIT = {

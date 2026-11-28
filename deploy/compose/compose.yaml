@@ -373,6 +373,8 @@ services:
       XOMTRA_HA_URL: ${XOMTRA_HA_URL:-}
       XOMTRA_HA_TOKEN: ${XOMTRA_HA_TOKEN:-}
       XOMTRA_TIMEZONE: ${XOMTRA_TIMEZONE:-UTC}
+      # Defaults of the page Hidden from Reader (ADR 097): the same file as for mcp.
+      XOMTRA_POLICY_FILE: ${XOMTRA_POLICY_FILE:-}
       XOMTRA_AUDIT_PG_HOST: postgres
       XOMTRA_AUDIT_PG_DB: ${AUDIT_PG_DB:-audit}
       XOMTRA_AUDIT_ADMIN_USER: ${AUDIT_ADMIN_PG_USER:-xomtra_audit_admin}

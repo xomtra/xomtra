@@ -43,6 +43,18 @@ Add an entry under `[Unreleased]` in every pull request with a user-visible chan
   its lake. See [Admin GUI](docs/setup/admin-gui.md#home-assistant-instance-of-the-data-adr-096).
 - The live stream reads the Home Assistant connection again before every reconnect: a
   new token entered in the admin GUI no longer needs a restart of the ingest.
+- Admin: a new page *Hidden from Reader* (`/admin/reader`, cs *Co Reader nevidí*, ADR 097)
+  sets what the role `xomtra.Reader` does not see: whole domains with their numbers of
+  entities, the location patterns, exceptions for single entities (show one
+  `device_tracker`, hide one sensor), the state attributes, the views it may read and its
+  rows per call. The defaults are those of the policy file, so nothing changes until an
+  admin saves. Every change is kept in the audit database with who, when and why and is
+  written to the audit log; the MCP server applies it within 30 seconds in every tool,
+  `query_sql` included. Tools stay as in the policy file; `xomtra.Admin` is unchanged.
+  Domains added in Home Assistant since the last change are marked *new*.
+- Admin: a new token chooses its role on two cards: `xomtra.Reader` (recommended, the
+  default) lists what is hidden from it with the numbers of entities and links to the new
+  page; `xomtra.Admin` warns that a leaked Admin token reveals more.
 
 ### Changed
 
