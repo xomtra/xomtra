@@ -35,6 +35,7 @@ from xomtra_mcp.guidelines import CORE_GUIDELINES, ActiveSource, Guidelines
 from xomtra_mcp.ha_auth import HAUserDirectory, HomeAssistantProvider
 from xomtra_mcp.identity import Identity, current_identity
 from xomtra_mcp.policy import Policy, current_access
+from xomtra_mcp.reader_filter import CachedReaderFilter, PostgresReaderFilterSource
 from xomtra_mcp.tokens import PersonalTokenVerifier, PostgresTokenStore, TokenStore
 
 logger = logging.getLogger(__name__)
@@ -178,6 +179,12 @@ def build_identity(settings: Settings) -> Any:
     return current_identity
 
 
+def build_reader_filter(settings: Settings) -> CachedReaderFilter:
+    """What the Reader does not see, as set in the admin GUI (ADR 097)."""
+    dsn = settings.audit_dsn
+    return CachedReaderFilter(PostgresReaderFilterSource(dsn) if dsn else None)
+
+
 def build_audit(settings: Settings) -> AuditSink:
     dsn = settings.audit_dsn
     return PostgresAuditSink(dsn) if dsn else LogAuditSink()
@@ -192,6 +199,7 @@ def create_server(
     tokens: TokenStore | None = None,
     guidelines: Guidelines | None = None,
     access: AccessStore | None = None,
+    reader_filter: CachedReaderFilter | None = None,
 ) -> FastMCP:
     guidelines = guidelines or build_guidelines(settings)
     with_guidelines = guidelines_attacher(guidelines)
@@ -206,6 +214,7 @@ def create_server(
             policy or Policy.load(settings.policy_file),
             audit or build_audit(settings),
             build_identity(settings),
+            reader_filter or build_reader_filter(settings),
         )
     )
 

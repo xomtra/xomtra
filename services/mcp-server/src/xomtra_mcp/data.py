@@ -248,6 +248,11 @@ class DataAccess:
         cur = self._con.cursor()
         try:
             deny = " OR ".join(f"{{col}} GLOB {sql_literal(p)}" for p in access.deny_entities)
+            if deny and access.allow_entities:
+                # Exceptions (ADR 097): these entities stay visible although hidden by
+                # a pattern.
+                shown = ", ".join(sql_literal(a) for a in access.allow_entities)
+                deny = f"(({deny}) AND {{col}} NOT IN ({shown}))"
             # A fresh installation has no silver or catalog yet: skip what does not exist.
             existing = {
                 r[0]

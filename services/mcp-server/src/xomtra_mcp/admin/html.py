@@ -138,6 +138,16 @@ button[value=reset], button[value=preview] { background:var(--surface);
 button.secondary { background:var(--surface); color:var(--ink); border-color:var(--line); }
 label.choice { display:flex; margin:14px 0 2px; }
 form.filters { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:14px; }
+p.filters { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+.rolecards { display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr));
+  gap:12px; flex-basis:100%; }
+label.rolecard { display:flex; flex-direction:column; align-items:stretch; gap:8px;
+  background:var(--surface); border:1px solid var(--line); border-radius:12px;
+  padding:14px 16px; cursor:pointer; }
+label.rolecard:has(input:checked) { border-color:var(--accent);
+  box-shadow:0 0 0 1px var(--accent); }
+.rolecard .rolehead { display:flex; gap:8px; align-items:center; }
+.rolecard ul { margin:0; } .rolecard p { margin:0; }
 label { display:inline-flex; gap:6px; align-items:center; }
 pre { background:var(--surface); border:1px solid var(--line); border-radius:10px;
   padding:12px 14px; overflow-x:auto; font-size:12.5px; }
@@ -227,6 +237,7 @@ NAV = (
     ("/answers", "MCP setup"),
     ("/tokens", "MCP tokens"),
     ("/access", "Access"),
+    ("/reader", "Hidden from Reader"),
     ("/catalog", "Catalog"),
     ("/drift", "Entity changes"),
     ("/retention", "Retention"),
