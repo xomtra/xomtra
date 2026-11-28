@@ -25,7 +25,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from xomtra_mcp import __version__
-from xomtra_mcp.access import AccessStore, PostgresAccessStore, expiry_warning
+from xomtra_mcp.access import AccessStore, EntraRoles, PostgresAccessStore, expiry_warning
 from xomtra_mcp.answer_sets import PostgresActiveSource
 from xomtra_mcp.audit import AuditSink, LogAuditSink, PostgresAuditSink
 from xomtra_mcp.config import Settings
@@ -33,7 +33,7 @@ from xomtra_mcp.data import DataAccess, parse_time
 from xomtra_mcp.guard import PolicyMiddleware
 from xomtra_mcp.guidelines import CORE_GUIDELINES, ActiveSource, Guidelines
 from xomtra_mcp.ha_auth import HomeAssistantProvider
-from xomtra_mcp.identity import Identity, current_identity
+from xomtra_mcp.identity import Identity, caller, current_identity
 from xomtra_mcp.policy import Policy, current_access
 from xomtra_mcp.reader_filter import CachedReaderFilter, PostgresReaderFilterSource
 from xomtra_mcp.tokens import PersonalTokenVerifier, PostgresTokenStore, TokenStore
@@ -225,6 +225,15 @@ def build_reader_filter(settings: Settings) -> CachedReaderFilter:
     return CachedReaderFilter(PostgresReaderFilterSource(dsn) if dsn else None)
 
 
+def build_entra_roles(settings: Settings, access: AccessStore | None) -> EntraRoles | None:
+    """Entra users get their role from xomtra's database (ADR 097 B1)."""
+    if settings.auth_mode != "entra" or settings.access_mode != "public":
+        return None
+    dsn = settings.audit_dsn
+    store = access or (PostgresAccessStore(dsn) if dsn else None)
+    return EntraRoles(store) if store is not None else None
+
+
 def build_audit(settings: Settings) -> AuditSink:
     dsn = settings.audit_dsn
     return PostgresAuditSink(dsn) if dsn else LogAuditSink()
@@ -255,6 +264,7 @@ def create_server(
             audit or build_audit(settings),
             build_identity(settings),
             reader_filter or build_reader_filter(settings),
+            build_entra_roles(settings, access),
         )
     )
 
@@ -267,7 +277,7 @@ def create_server(
     @mcp.tool(annotations=READ_ONLY)
     def whoami() -> dict[str, Any]:
         """Return the identity and app roles of the signed-in user, as xomtra sees them."""
-        ident = current_identity()
+        ident = caller()
         return {
             "authenticated": ident.authenticated,
             "name": ident.name,

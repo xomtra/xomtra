@@ -28,7 +28,33 @@ from typing import Any, Protocol
 DEFAULT_SESSION_DAYS = 180
 # server_info warns this many days before a session ends.
 WARN_DAYS = 14
-ROLES = ("xomtra.Reader", "xomtra.Admin")
+ADMIN = "xomtra.Admin"
+READER = "xomtra.Reader"
+ROLES = (READER, ADMIN)
+# Session kinds: the Claude connector (MCP server) and the admin GUI (ADR 098 N5).
+CONNECTOR = "connector"
+ADMIN_GUI = "admin"
+
+
+def principal(idp: str | None, subject: str | None) -> str | None:
+    """The user of xomtra behind an identity (ADR 097 B): ``ha:<HA user id>`` for Home
+    Assistant (sign-in or Ingress), ``entra:<tenant id>:<object id>`` for Entra ID."""
+    if not subject:
+        return None
+    if idp in {"ha", "ha-ingress"}:
+        return f"ha:{subject}"
+    if idp == "entra" and subject.count(":") == 1:
+        return f"entra:{subject}"
+    return None
+
+
+def capped(role: str | None, cap: str | None) -> str | None:
+    """The role of a token: its user's role, at most its cap (ADR 097 B)."""
+    if role is None:
+        return None
+    if cap is None or cap == ADMIN:
+        return role
+    return cap if role == ADMIN else role
 
 
 class AccessStoreError(RuntimeError):
@@ -61,10 +87,26 @@ class SessionInfo:
     last_used_at: datetime | None = None
     revoked_at: datetime | None = None
     revoked_by: str | None = None
+    kind: str = CONNECTOR
 
     def active(self, now: datetime | None = None) -> bool:
         now = now or datetime.now(UTC)
         return self.revoked_at is None and self.expires_at > now
+
+
+@dataclass(slots=True)
+class EntraUser:
+    """A user who signed in with Entra ID (ADR 097 B); the role is xomtra's own."""
+
+    principal: str
+    name: str
+    username: str | None
+    role: str | None
+    is_active: bool = True
+    first_seen_at: datetime | None = None
+    last_seen_at: datetime | None = None
+    changed_at: datetime | None = None
+    changed_by: str | None = None
 
 
 @dataclass(slots=True)
@@ -101,6 +143,26 @@ class AccessStore(Protocol):
 
     def ha_directory_sync(self, users: list[DirectoryEntry]) -> int: ...
 
+    # users of xomtra (ADR 097 B)
+    def entra_user_seen(
+        self, user: str, name: str | None, username: str | None, app_role: str | None
+    ) -> str | None: ...
+
+    def entra_users(self) -> list[EntraUser]: ...
+
+    def set_entra_user_role(self, user: str, role: str | None, changed_by: str | None) -> bool: ...
+
+    def principal_role(self, user: str) -> str | None: ...
+
+    # sessions of the admin GUI (ADR 098 N5)
+    def admin_session_start(
+        self, session_id: str, idp: str, subject: str, name: str | None, hours: int
+    ) -> SessionInfo: ...
+
+    def admin_session(self, session_id: str) -> SessionInfo | None: ...
+
+    def revoke_user_sessions(self, subject: str, revoked_by: str | None) -> int: ...
+
 
 @dataclass(frozen=True, slots=True)
 class DirectoryEntry:
@@ -117,6 +179,7 @@ class MemoryAccessStore:
 
     users: dict[str, HAUserAccess] = field(default_factory=dict)
     rows: dict[str, SessionInfo] = field(default_factory=dict)
+    entra: dict[str, EntraUser] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def ha_user_seen(self, ha_user_id: str, name: str, is_admin: bool) -> str | None:
@@ -145,7 +208,7 @@ class MemoryAccessStore:
     def session_check(self, session_id: str) -> SessionAccess | None:
         with self._lock:
             row = self.rows.get(session_id)
-            if row is None:
+            if row is None or row.kind != CONNECTOR:
                 return None
             row.last_used_at = datetime.now(UTC)
             user = self.users.get(row.subject)
@@ -168,7 +231,9 @@ class MemoryAccessStore:
 
     def sessions(self) -> list[SessionInfo]:
         return sorted(
-            (replace(r) for r in self.rows.values()), key=lambda r: r.created_at, reverse=True
+            (replace(r) for r in self.rows.values() if r.kind == CONNECTOR),
+            key=lambda r: r.created_at,
+            reverse=True,
         )
 
     def revoke_session(self, session_id: str, revoked_by: str | None) -> bool:
@@ -192,9 +257,75 @@ class MemoryAccessStore:
                 user.directory_at = now
             return len(self.users)
 
+    def entra_user_seen(
+        self, user: str, name: str | None, username: str | None, app_role: str | None
+    ) -> str | None:
+        now = datetime.now(UTC)
+        with self._lock:
+            row = self.entra.get(user)
+            if row is None:
+                role = app_role if app_role in ROLES else None
+                row = EntraUser(user, name or "", username, role, True, now)
+                self.entra[user] = row
+            row.name, row.username, row.last_seen_at = name or "", username, now
+            return row.role if row.is_active else None
+
+    def entra_users(self) -> list[EntraUser]:
+        return sorted((replace(u) for u in self.entra.values()), key=lambda u: u.name.casefold())
+
+    def set_entra_user_role(self, user: str, role: str | None, changed_by: str | None) -> bool:
+        row = self.entra.get(user)
+        if row is None:
+            return False
+        row.role, row.changed_at, row.changed_by = role, datetime.now(UTC), changed_by
+        return True
+
+    def principal_role(self, user: str) -> str | None:
+        if user.startswith("ha:"):
+            ha = self.users.get(user[3:])
+            if ha is None or not ha.is_active:
+                return None
+            return ADMIN if ha.is_admin else ha.role
+        if user.startswith("entra:"):
+            row = self.entra.get(user)
+            return row.role if row is not None and row.is_active else None
+        return None
+
+    def admin_session_start(
+        self, session_id: str, idp: str, subject: str, name: str | None, hours: int
+    ) -> SessionInfo:
+        now = datetime.now(UTC)
+        row = SessionInfo(
+            session_id, idp, subject, name, now, now + timedelta(hours=hours), now, kind=ADMIN_GUI
+        )
+        with self._lock:
+            self.rows[session_id] = row
+        return replace(row)
+
+    def admin_session(self, session_id: str) -> SessionInfo | None:
+        with self._lock:
+            row = self.rows.get(session_id)
+            if row is None or row.kind != ADMIN_GUI:
+                return None
+            row.last_used_at = datetime.now(UTC)
+            return replace(row)
+
+    def revoke_user_sessions(self, subject: str, revoked_by: str | None) -> int:
+        now, done = datetime.now(UTC), 0
+        with self._lock:
+            for row in self.rows.values():
+                if row.subject == subject and row.revoked_at is None:
+                    row.revoked_at, row.revoked_by = now, revoked_by
+                    done += 1
+        return done
+
 
 SESSION_COLUMNS = (
     "id, idp, subject, name, created_at, expires_at, last_used_at, revoked_at, revoked_by"
+)
+ENTRA_COLUMNS = (
+    "principal, name, username, role, is_active, first_seen_at, last_seen_at, changed_at, "
+    "changed_by"
 )
 USER_COLUMNS = (
     "ha_user_id, name, role, first_seen_at, last_seen_at, changed_at, changed_by, is_admin, "
@@ -269,7 +400,9 @@ class PostgresAccessStore:
 
     def sessions(self) -> list[SessionInfo]:
         rows = self._run(
-            f"SELECT {SESSION_COLUMNS} FROM access.session ORDER BY created_at DESC LIMIT 500", ()
+            f"SELECT {SESSION_COLUMNS} FROM access.session WHERE kind = %s "
+            "ORDER BY created_at DESC LIMIT 500",
+            (CONNECTOR,),
         )
         return [SessionInfo(*r) for r in rows]
 
@@ -289,6 +422,96 @@ class PostgresAccessStore:
         )
         rows = self._run("SELECT access.ha_directory_sync(%s::jsonb)", (payload,))
         return int(rows[0][0]) if rows else 0
+
+    def entra_user_seen(
+        self, user: str, name: str | None, username: str | None, app_role: str | None
+    ) -> str | None:
+        rows = self._run(
+            "SELECT access.entra_user_seen(%s, %s, %s, %s)", (user, name, username, app_role)
+        )
+        return rows[0][0] if rows else None
+
+    def entra_users(self) -> list[EntraUser]:
+        rows = self._run(f"SELECT {ENTRA_COLUMNS} FROM access.entra_user ORDER BY lower(name)", ())
+        return [EntraUser(*r) for r in rows]
+
+    def set_entra_user_role(self, user: str, role: str | None, changed_by: str | None) -> bool:
+        rows = self._run(
+            "UPDATE access.entra_user SET role = %s, changed_at = now(), changed_by = %s "
+            "WHERE principal = %s RETURNING principal",
+            (role, changed_by, user),
+        )
+        return bool(rows)
+
+    def principal_role(self, user: str) -> str | None:
+        rows = self._run("SELECT access.principal_role(%s)", (user,))
+        return rows[0][0] if rows else None
+
+    def admin_session_start(
+        self, session_id: str, idp: str, subject: str, name: str | None, hours: int
+    ) -> SessionInfo:
+        rows = self._run(
+            "INSERT INTO access.session (id, idp, subject, name, expires_at, last_used_at, kind) "
+            "VALUES (%s, %s, %s, %s, now() + make_interval(hours => %s), now(), %s) "
+            f"RETURNING {SESSION_COLUMNS}",
+            (session_id, idp, subject, (name or "")[:200], hours, ADMIN_GUI),
+        )
+        if not rows:
+            raise AccessStoreError("Session not recorded")
+        return replace(SessionInfo(*rows[0]), kind=ADMIN_GUI)
+
+    def admin_session(self, session_id: str) -> SessionInfo | None:
+        rows = self._run(
+            "UPDATE access.session SET last_used_at = now() "
+            "WHERE id = %s AND kind = %s "
+            f"RETURNING {SESSION_COLUMNS}",
+            (session_id, ADMIN_GUI),
+        )
+        return replace(SessionInfo(*rows[0]), kind=ADMIN_GUI) if rows else None
+
+    def revoke_user_sessions(self, subject: str, revoked_by: str | None) -> int:
+        rows = self._run(
+            "UPDATE access.session SET revoked_at = now(), revoked_by = %s "
+            "WHERE subject = %s AND revoked_at IS NULL RETURNING id",
+            (revoked_by, subject),
+        )
+        return len(rows)
+
+
+class EntraRoles:
+    """The role xomtra gives an Entra user (ADR 097 B1), cached for ``ttl`` seconds.
+
+    Entra's app roles are only the first role of a new user. Without the database the
+    caller gets no role (fail closed)."""
+
+    def __init__(self, store: AccessStore, ttl: float = 30.0) -> None:
+        self.store = store
+        self.ttl = ttl
+        self._cache: dict[str, tuple[float, tuple[str, ...]]] = {}
+
+    async def __call__(self, ident: Any) -> tuple[str, ...]:
+        import asyncio  # noqa: PLC0415 - keeps this module free of asyncio at import
+        import time  # noqa: PLC0415
+
+        who = ident.principal
+        if not who:
+            return ()
+        now = time.monotonic()
+        cached = self._cache.get(who)
+        if cached and cached[0] > now:
+            return cached[1]
+        app_role = ADMIN if ADMIN in ident.roles else READER if READER in ident.roles else None
+        try:
+            role = await asyncio.to_thread(
+                self.store.entra_user_seen, who, ident.name, ident.username, app_role
+            )
+        except AccessStoreError:
+            return ()
+        roles = (role,) if role else ()
+        if len(self._cache) > 1000:
+            self._cache.clear()
+        self._cache[who] = (now + self.ttl, roles)
+        return roles
 
 
 def expiry_warning(expires_at: datetime, now: datetime | None = None) -> str | None:

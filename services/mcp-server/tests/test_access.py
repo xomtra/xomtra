@@ -24,7 +24,12 @@ from pydantic import SecretStr, ValidationError
 
 from hacore.testing import VALID_TOKEN, FakeHA, running_fake_ha
 from xomtra_mcp import desktop, ha_auth
-from xomtra_mcp.access import DirectoryEntry, MemoryAccessStore, expiry_warning
+from xomtra_mcp.access import (
+    AccessStoreError,
+    DirectoryEntry,
+    MemoryAccessStore,
+    expiry_warning,
+)
 from xomtra_mcp.audit import MemoryAuditSink
 from xomtra_mcp.config import Settings
 from xomtra_mcp.ha_auth import (
@@ -79,7 +84,9 @@ def test_roles_for() -> None:
     readers = RoleMap(user="xomtra.Reader")
     assert roles_for(plain, readers) == ["xomtra.Reader"]
     assert roles_for(plain, readers, ["jana", "u9"]) == []
-    assert roles_for(admin, readers, ["JANA"]) == ["xomtra.Admin"]
+    # By id only: names in Home Assistant are not unique (ADR 098 N7).
+    assert roles_for(admin, readers, ["JANA", "jana"]) == []
+    assert roles_for(admin, readers, [admin.id]) == ["xomtra.Admin"]
     assert roles_for(plain, readers, ["u2"]) == ["xomtra.Reader"]
 
 
@@ -236,6 +243,103 @@ async def test_personal_token_verifier() -> None:
     assert await verifier.verify_token("not-a-token") is None
     store.revoke(info.id, None)
     assert await verifier.verify_token(token) is None
+
+
+async def test_token_has_the_role_of_its_user() -> None:
+    """ADR 097 B: like a long-lived token of HA, at most the token's cap; tokens from
+    before keep their fixed role."""
+    access = MemoryAccessStore()
+    access.ha_user_seen("u1", "Jana", True)
+    access.ha_user_seen("u2", "Petr", False)
+    access.set_ha_user_role("u2", "xomtra.Reader", "Jana")
+    store = MemoryTokenStore(role_of=access.principal_role)
+    verifier = PersonalTokenVerifier(store, cache_seconds=0)
+
+    def issue(role: str, user: str | None) -> str:
+        return store.issue(
+            owner="x",
+            description="d",
+            role=role,
+            created_by=None,
+            expires_at=None,
+            user_principal=user,
+        )[1]
+
+    async def roles(token: str) -> tuple[str, ...]:
+        found = await verifier.verify_token(token)
+        assert found is not None
+        return identity_from_claims(found.claims, found.scopes).roles
+
+    jana_full, jana_reader = issue("xomtra.Admin", "ha:u1"), issue("xomtra.Reader", "ha:u1")
+    petr, old = issue("xomtra.Admin", "ha:u2"), issue("xomtra.Admin", None)
+    assert await roles(jana_full) == ("xomtra.Admin",)
+    assert await roles(jana_reader) == ("xomtra.Reader",)
+    assert await roles(petr) == ("xomtra.Reader",)  # never more than the user
+    assert await roles(old) == ("xomtra.Admin",)  # fixed, from before
+    access.set_ha_user_role("u2", None, "Jana")
+    assert await roles(petr) == ()  # no role: whoami only
+    access.ha_directory_sync([DirectoryEntry("u1", True, False)])  # Jana no HA admin
+    assert await roles(jana_full) == ()
+    assert await roles(petr) == ()  # u2 not listed any more: inactive
+
+
+def test_identity_of_entra_and_others() -> None:
+    entra = identity_from_claims({"tid": "t1", "oid": "o1", "roles": ["xomtra.Admin"]}, [])
+    assert (entra.idp, entra.principal) == ("entra", "entra:t1:o1")
+    ha = identity_from_claims({"sub": "u1", "idp": "ha"}, [])
+    assert ha.principal == "ha:u1"
+    # No silent default any more (ADR 098 N6).
+    assert identity_from_claims({"sub": "x"}, []).idp is None
+    assert identity_from_claims({"sub": "x"}, []).principal is None
+
+
+async def test_entra_users_get_their_role_from_xomtra() -> None:
+    """ADR 097 B1: the app role is taken over once; then xomtra's database decides."""
+    from xomtra_mcp.access import EntraRoles
+
+    access = MemoryAccessStore()
+    roles = EntraRoles(access, ttl=0)
+    first = identity_from_claims({"tid": "t", "oid": "a", "roles": ["xomtra.Admin"]}, [])
+    other = identity_from_claims({"tid": "t", "oid": "b", "roles": []}, [])
+    assert await roles(first) == ("xomtra.Admin",)
+    assert await roles(other) == ()  # waits for a role
+    access.set_entra_user_role("entra:t:a", "xomtra.Reader", "admin")
+    assert await roles(first) == ("xomtra.Reader",)  # the app role no longer counts
+    access.set_entra_user_role("entra:t:b", "xomtra.Reader", "admin")
+    assert await roles(other) == ("xomtra.Reader",)
+
+    class Down(MemoryAccessStore):
+        def entra_user_seen(self, *args: Any) -> str | None:
+            raise AccessStoreError("down")
+
+    assert await EntraRoles(Down())(first) == ()  # fail closed
+
+
+async def test_policy_takes_entra_roles_from_xomtra() -> None:
+    from xomtra_mcp.access import EntraRoles
+    from xomtra_mcp.guard import PolicyMiddleware
+    from xomtra_mcp.policy import Policy
+
+    access = MemoryAccessStore()
+    ident = identity_from_claims({"tid": "t", "oid": "a", "roles": ["xomtra.Admin"]}, [])
+    guard = PolicyMiddleware(
+        Policy.load(None),
+        MemoryAuditSink(),
+        lambda: ident,
+        CachedReaderFilter(dict),
+        EntraRoles(access, ttl=0),
+    )
+    who, allowed = await guard._access()
+    assert who.roles == ("xomtra.Admin",)
+    assert allowed.can_call("ha_overview")
+    access.set_entra_user_role("entra:t:a", None, "admin")
+    who, allowed = await guard._access()
+    assert who.roles == ()
+    assert not allowed.can_call("ha_overview")
+    assert allowed.can_call("whoami")
+    # Without the database (no source of roles) an Entra caller gets no role.
+    who, _ = await PolicyMiddleware(Policy.load(None), MemoryAuditSink(), lambda: ident)._access()
+    assert who.roles == ()
 
 
 async def test_personal_token_verifier_store_down() -> None:

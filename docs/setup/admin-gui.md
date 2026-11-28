@@ -3,9 +3,16 @@
 `https://<public-host>/admin/` (or `https://<local-host>/admin/` in [local access](local-access.md))
 shows the state of the installation. Sign-in with a
 [Home Assistant administrator account](ha-login.md) (default) or, with
-`XOMTRA_AUTH_MODE=entra`, with Entra ID. The page **Access** (public access with Home
-Assistant sign-in, ADR 081) gives other HA users the role `xomtra.Reader` and lists the
-sign-ins of the Claude connector, each with **Disconnect**.
+`XOMTRA_AUTH_MODE=entra`, with Entra ID. The page **Access** gives users their role in
+xomtra (ADR 097 B): Home Assistant users the role `xomtra.Reader` (HA administrators are
+always `xomtra.Admin`), Entra users `xomtra.Reader` or `xomtra.Admin`, each with
+**Disconnect everywhere**; in the public access mode it also lists the sign-ins of the
+Claude connector, each with **Disconnect**.
+
+Every page and action names the roles that may use it, checked on the server for every
+request; anything not named is for `xomtra.Admin` only. Users with the role
+`xomtra.Reader` see only **MCP tokens** (their own: issue, list, revoke) and how to
+connect clients; every other page is refused and the refusal is in the audit log.
 
 | Page | Content |
 | --- | --- |
@@ -17,7 +24,7 @@ sign-ins of the Claude connector, each with **Disconnect**.
 | Analysis parameters | thresholds of correlations, anomalies and change points (target q, minimum \|r\|, z cap, windows, method, display of indirect and common-factor relations), with a preview of their effect on the current findings and the history of changes |
 | HA instance | the Home Assistant instance the data belong to (name, data ID, bound since, last check), a conflict when another instance answers at the connection, the history of instances and of resets of the data (ADR 096) |
 | Audit log | last 200 calls of MCP tools and of this GUI, with the identity provider (`entra`, `ha`, `token`) |
-| MCP tokens | local access only: issue and revoke personal tokens, connect instructions and the Claude Desktop extension ([local access](local-access.md)) |
+| MCP tokens | local access only: issue and revoke personal tokens (admins all, everyone else their own), connect instructions and the Claude Desktop extension ([local access](local-access.md)) |
 | Dagster | the Dagster UI (`/admin/dagster/`): runs, schedules, launching jobs |
 
 ### Home Assistant instance of the data (ADR 096)
@@ -92,10 +99,13 @@ Two independent checks:
 
 1. **Network:** Caddy accepts `/admin` only from `ADMIN_CIDR` (the network of your admin
    machine); from anywhere else it answers `403`.
-2. **Identity:** the GUI signs you in with Entra ID (OpenID Connect, code flow with PKCE)
-   and requires the app role `xomtra.Admin`. The session cookie is signed, `Secure`,
-   `HttpOnly`, limited to `/admin` and valid for 8 hours. Caddy asks the GUI
-   (`forward_auth`) before every request to the Dagster UI.
+2. **Identity:** the GUI signs you in with Home Assistant or Entra ID (OpenID Connect,
+   code flow with PKCE); the role is xomtra's own (page Access). The session is a row
+   in the database (`access.session`, ADR 098): the cookie (signed, `Secure`,
+   `HttpOnly`, limited to `/admin`) carries only its id, the session ends after 8 hours,
+   at sign-out or with **Disconnect everywhere**, and every request reads the user's
+   current role. Caddy asks the GUI (`forward_auth`) before every request to the Dagster
+   UI, which is for admins only.
 
 Every page view, sign-in and refused sign-in lands in the audit table
 (`tool = 'admin:<page>'`).
@@ -104,8 +114,8 @@ Every page view, sign-in and refused sign-in lands in the audit table
 
 1. **Entra:** app registration → **Authentication → Add a platform → Web**, redirect URI
    `https://<public-host>/admin/auth/callback` (next to the existing
-   `https://<public-host>/auth/callback`). Make sure your user has the `xomtra.Admin`
-   role (step 6 of [the Entra guide](entra-app-registration.md)).
+   `https://<public-host>/auth/callback`). The first admin signs in through the one-time
+   link of `xomtra-admin setup-link` (step 6 of [the Entra guide](entra-app-registration.md)).
 2. **`.env`:**
 
    ```dotenv

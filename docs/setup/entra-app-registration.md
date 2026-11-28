@@ -52,20 +52,33 @@ Then **Grant admin consent for <tenant>**.
 reminder in your calendar). Copy the *Value* → `.env`: `XOMTRA_ENTRA_CLIENT_SECRET`.
 `chmod 600 .env`. Never paste the secret into chats, issues or commits.
 
-## 6. App roles and assignment
+## 6. Who may sign in, and the first admin
 
-**App roles → Create app role** (allowed member types: *Users/Groups*):
-
-| Display name | Value | Purpose |
-| --- | --- | --- |
-| xomtra Admin | `xomtra.Admin` | administration, all data |
-| xomtra Reader | `xomtra.Reader` | read catalog and data views |
+Entra ID only says **who** someone is; the **role** is xomtra's own (ADR 097 B). App
+roles in Entra are not needed.
 
 **Enterprise applications → xomtra MCP → Properties → Assignment required? = Yes**
-(only assigned users can sign in), then **Users and groups → Add user/group** and assign
-yourself the `xomtra.Admin` role. The `whoami` tool shows the roles from the token.
-What each role may do is described in [Catalog and MCP data tools](mcp-tools.md); a user
-without a role can only call `whoami`.
+(only assigned users can sign in), then **Users and groups → Add user/group** and add the
+people who may use xomtra.
+
+The first admin of xomtra signs in through a one-time link from the server:
+
+```sh
+docker compose exec admin xomtra-admin setup-link
+```
+
+It prints `https://<public-host>/admin/login?bootstrap=<code>`, valid once for 24 hours.
+Whoever signs in through it becomes `xomtra.Admin`. That admin then gives everyone else
+their role on the admin page **Access**: users appear there after their first sign-in
+and have no access until then (only `whoami`). After the last admin left, issue a new
+link with `xomtra-admin setup-link --force`. A user is recognised by tenant id and object
+id (`entra:<tid>:<oid>`), never by e-mail.
+
+Installations from before 0.11 keep working: when a user signs in for the first time
+after the upgrade, their app role (`xomtra.Admin` or `xomtra.Reader`) becomes their first
+role in xomtra; afterwards only the page Access changes it. The `whoami` tool shows the
+role xomtra gives. What each role may do is described in
+[Catalog and MCP data tools](mcp-tools.md).
 
 ## 7. Recommended hardening
 

@@ -118,12 +118,42 @@ async def test_groups_must_include_the_admin_group_when_sent() -> None:
     assert admin.status_code == 200
 
 
+async def test_non_admin_with_a_role_sees_only_own_tokens() -> None:
+    """The panel opened to other HA users (ADR 097 B, Edice): their role from xomtra."""
+    from xomtra_mcp.access import MemoryAccessStore
+
+    access = MemoryAccessStore()
+    settings = AdminSettings(auth_mode="ingress", access_mode="local", ingress_proxy=PROXY)
+    store = MemoryTokenStore()
+    app = AdminApp(settings, data=None, audit=MemoryAuditSink(), access=access, tokens=store)
+    app = app.build()
+    petr = {**HA, "x-remote-user-id": "u-petr", "x-remote-user-groups": "system-users"}
+    async with client_for(app) as client:
+        waiting = await client.get("/tokens", headers=petr)
+        access.set_ha_user_role("u-petr", "xomtra.Reader", "Jana")
+        app = AdminApp(
+            settings, data=None, audit=MemoryAuditSink(), access=access, tokens=store
+        ).build()
+    async with client_for(app) as client:
+        tokens = await client.get("/tokens", headers=petr)
+        home = await client.get("/", headers=petr)
+        retention = await client.get("/retention", headers=petr)
+    assert waiting.status_code == 403
+    assert tokens.status_code == 200
+    assert "The token has your role, xomtra.Reader" in tokens.text
+    assert home.status_code == 303
+    assert retention.status_code == 403
+
+
 async def test_allowed_users_apply_to_ingress() -> None:
-    app, _, _ = make_app(ha_allowed_users=["petr"])
+    """By HA user id only: names are not unique in Home Assistant (ADR 098 N7)."""
+    app, _, _ = make_app(ha_allowed_users=["u-petr"])
     async with client_for(app) as client:
         jana = await client.get("/tokens", headers=HA)
-        petr = await client.get("/tokens", headers={**HA, "x-remote-user-name": "Petr"})
+        named = await client.get("/tokens", headers={**HA, "x-remote-user-name": "u-petr"})
+        petr = await client.get("/tokens", headers={**HA, "x-remote-user-id": "u-petr"})
     assert jana.status_code == 403
+    assert named.status_code == 403
     assert petr.status_code == 200
 
 
@@ -314,7 +344,7 @@ async def test_gui_follows_the_language_cookie_and_accept_language() -> None:
     assert "Zálohy Home Assistantu neobsahují analytiku xomtry" in cs_retention.text
     assert "Home Assistant backups do not include" not in cs_retention.text
     assert ">Vydat token</button>" in tokens.text
-    assert "placeholder='pro koho'" in tokens.text
+    assert "placeholder='zařízení nebo aplikace" in tokens.text
     assert "<title>MCP Tokeny · xomtra admin</title>" in tokens.text
     assert "<html lang=de>" in de.text
     assert "<h1>Übersicht</h1>" in de.text

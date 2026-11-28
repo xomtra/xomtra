@@ -342,6 +342,8 @@ jobs:
           # sha256('xmt_ci_token') stored by the superuser; the MCP role may only verify.
           docker compose exec -T postgres psql -U postgres -d audit -c \
             "INSERT INTO access.token (id, token_hash, owner, description, role) VALUES ('ci', sha256('xmt_ci_token'), 'ci', 'ci', 'xomtra.Reader')"
+          docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d audit -c \
+            "INSERT INTO access.ha_user (ha_user_id, name, role) VALUES ('ci-user', 'ci', 'xomtra.Reader'); INSERT INTO access.token (id, token_hash, owner, description, role, user_principal) VALUES ('ci-user', sha256('xmt_ci_user'), 'ci', 'ci', 'xomtra.Admin', 'ha:ci-user')"
           docker compose exec -T mcp python - <<'PY'
           from xomtra_mcp.config import Settings
           from xomtra_mcp.tokens import PostgresTokenStore, TokenStoreError, token_hash
@@ -349,6 +351,11 @@ jobs:
           store = PostgresTokenStore(Settings().audit_dsn)
           info = store.verify(token_hash("xmt_ci_token"))
           assert info is not None and info.role == "xomtra.Reader", info
+          # A token from before ADR 097 B (no user) keeps its fixed role.
+          assert info.user_principal is None and info.effective_role == "xomtra.Reader", info
+          # A token of a user has the user's role now, at most its cap.
+          mine = store.verify(token_hash("xmt_ci_user"))
+          assert mine is not None and mine.effective_role == "xomtra.Reader", mine
           assert store.verify(token_hash("xmt_ci_wrong")) is None
           for forbidden in (store.list, lambda: store.revoke("ci", "x")):
               try:
@@ -433,11 +440,12 @@ jobs:
           docker compose logs secrets-init | tee /tmp/secrets-init.log
           grep -q "XOMTRA_SETTINGS_KEY: generated" /tmp/secrets-init.log
           if grep -q "taken over" /tmp/secrets-init.log; then exit 1; fi
-          code=$(docker compose logs admin | grep -o 'code=[A-Z0-9-]*' | tail -n 1 | cut -d= -f2)
-          test -n "$code"
-          # The installation prints the same link on the terminal.
+          logged=$(docker compose logs admin | grep -o 'code=[A-Z0-9-]*' | tail -n 1 | cut -d= -f2)
+          test -n "$logged"
+          # The installation prints a new one-time link on the terminal (ADR 098 N4).
           docker compose exec -T admin xomtra-admin setup-link | tee /tmp/setup-link.txt
-          grep -q "/admin/setup?code=$code" /tmp/setup-link.txt
+          code=$(grep -o '/admin/setup?code=[A-Z0-9-]*' /tmp/setup-link.txt | cut -d= -f2)
+          test -n "$code" && test "$code" != "$logged"
           docker network connect xomtra-fresh_egress ha
           docker compose up -d ingest-stream
           # The stream must wait for the connection, not fail, before the setup.

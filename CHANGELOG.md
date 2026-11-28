@@ -28,6 +28,27 @@ Add an entry under `[Unreleased]` in every pull request with a user-visible chan
   *Disconnect* on the page *Access* ends such a sign-in at once, as before.
 - The OAuth consent screen is set on explicitly for both sign-ins, so a change of the
   library default cannot turn it off.
+- Users and roles are xomtra's own (ADR 097 B). Home Assistant and Entra ID only say who
+  someone is (`ha:<user id>`, `entra:<tenant>:<object id>`); the role is given on the
+  admin page *Access*, in the add-on and the Docker edition alike. The admin GUI checks
+  the roles of every page and action on the server and refuses everything else (403,
+  written to the audit log). A user with `xomtra.Reader` signs in only for their own
+  MCP tokens: no settings, audit log, catalog, findings or entity changes.
+- MCP tokens have the role of the user who issued them, like long-lived tokens in Home
+  Assistant: when the user's role changes or they lose access, their tokens follow
+  within 30 seconds. An admin may limit a token to `xomtra.Reader`. Admins see and
+  revoke every token, everyone else only their own.
+- Admin GUI sessions live in the database (ADR 098): sign-out ends the session, every
+  request reads the current role, and *Disconnect everywhere* on the page *Access* ends
+  all sessions of a user.
+- One-time codes (ADR 098 N4): the setup link and the first Entra admin come from
+  `xomtra-admin setup-link`; a code has 160 bits, is stored only as a hash, works once
+  and for 24 hours.
+- Access lists match Home Assistant users by id only (ADR 098 N7); names are not
+  unique.
+- The page *Access* says when xomtra cannot see users removed or deactivated in Home
+  Assistant (its own HA token has no admin rights), and to disconnect them by hand
+  (ADR 098 N1.1).
 
 ### Added
 
@@ -58,6 +79,16 @@ Add an entry under `[Unreleased]` in every pull request with a user-visible chan
 
 ### Changed
 
+- Entra ID: app roles are no longer needed. The first admin signs in through the
+  one-time link of `xomtra-admin setup-link`, and gives everyone else their role on the
+  page *Access*. Upgrade note: a user's app role becomes their role in xomtra once, at
+  their first sign-in after the upgrade; later changes of app roles in Entra have no
+  effect.
+- Upgrade notes for ADR 097 B: MCP tokens issued before keep their fixed role until
+  revoked. `XOMTRA_HA_ALLOWED_USERS` takes HA user ids only; names no longer match.
+  Setup codes are longer (eight groups of four); `xomtra-admin setup-link` prints a new
+  one each time, and a used one does not work again. The token form has no field
+  *for whom* any more: the token is the issuer's.
 - Live stream: commits to the lake every 5 minutes instead of every 30 s (buffer up to
   20,000 rows), about 90 % fewer DuckLake snapshots from the stream (issue #101).
   Answers and analyses are unchanged: they read silver, rebuilt hourly. The admin card
