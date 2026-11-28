@@ -48,7 +48,11 @@ def test_a_work_label_and_the_template_are_required() -> None:
 
 
 def test_renovate_is_exempt() -> None:
-    assert rules.check(pr(["dependencies"], ""), files(x=5000)) == ([], [])
+    renovate = {**pr(["dependencies"], ""), "user": {"login": "renovate[bot]"}}
+    assert rules.check(renovate, files(x=5000)) == ([], [])
+    # The label alone exempts nothing: anyone with triage rights can add it.
+    errors, _ = rules.check({**renovate, "user": {"login": "someone"}}, [])
+    assert errors
 
 
 def test_size_goal_counts_code_only() -> None:
@@ -97,6 +101,8 @@ def test_render_orders_findings_and_marks_the_comment() -> None:
     assert body.index("Fail-open") < body.index("Nit")
     assert "fail-closed" in body  # the checklist question is spelled out
     assert "`0123456789ab`" in body
+    priced = ai.render({**RESULT, "model": "claude-haiku-5-5", "tokens": (20000, 10000)}, "s")
+    assert "20,000 input and 10,000 output tokens (about $0.007)" in priced
 
 
 def test_prompt_marks_untrusted_text_and_asks_the_checklist_for_security() -> None:
@@ -113,21 +119,51 @@ def test_prompt_marks_untrusted_text_and_asks_the_checklist_for_security() -> No
     assert "No security label" in plain
 
 
-def test_without_a_key_the_review_is_off(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Off until the secret is added: passes with a notice, calls nothing."""
+def test_without_a_key_the_check_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail-closed: a missing key is no reason to pass."""
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     monkeypatch.setenv("PR_NUMBER", "1")
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("XOMTRA_REVIEW_OFF", raising=False)
+    assert ai.main() == 1
+
+
+@pytest.mark.parametrize(("value", "status"), [("true", 0), ("TRUE", 0), ("1", 1), ("", 1)])
+def test_only_the_variable_turns_the_review_off(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], value: str, status: int
+) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("PR_NUMBER", "1")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("XOMTRA_REVIEW_OFF", value)
 
     def no_call(*_args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError("nothing may be called without a key")
+        raise AssertionError("nothing may be called")
 
     monkeypatch.setattr(ai, "github", no_call)
     monkeypatch.setattr(ai, "review", no_call)
-    assert ai.main() == 0
-    assert "::notice::AI review is off" in capsys.readouterr().out
+    assert ai.main() == status
+    assert ("::notice::AI review is off" in capsys.readouterr().out) == (status == 0)
+
+
+def test_annotations_cannot_inject_workflow_commands() -> None:
+    assert ai.escape("x\n::stop-commands::t") == "x%0A::stop-commands::t"
+    assert ai.escape("a,b:c\r", prop=True) == "a%2Cb%3Ac%0D"
+
+
+def test_the_comment_of_another_user_with_the_marker_is_not_edited(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, str]] = []
+    copied = {"id": 1, "user": {"login": "someone"}, "body": ai.MARKER}
+
+    def fake_github(method: str, path: str, body: Any = None, accept: str | None = None) -> Any:
+        calls.append((method, path))
+        return [copied] if method == "GET" else {}
+
+    monkeypatch.setattr(ai, "github", fake_github)
+    ai.upsert_comment("o/r", 5, "new")
+    assert calls[-1] == ("POST", "/repos/o/r/issues/5/comments")
 
 
 def test_a_failed_review_fails_the_check(monkeypatch: pytest.MonkeyPatch) -> None:

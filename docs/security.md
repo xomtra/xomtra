@@ -200,6 +200,14 @@ stored, the caller gets an error instead of the data.
   Release tags are signed. Secret scanning with push protection and CodeQL run on the
   repository.
 
+- Pull requests (ADR 103, [development.md](development.md)): the check `authz-matrix`
+  tests every admin route and MCP tool against every role and against missing or forged
+  headers, cookies and tokens. The check `ai-review` sends the diff and description of
+  each pull request to the Anthropic API (nothing that the public repository does not
+  already show); only that job gets the secret `ANTHROPIC_API_KEY` and may write a PR
+  comment, its script comes from the base branch and forks get no secret. Its result
+  only advises: pull requests labelled `security` are reviewed by the maintainer.
+
 How to verify a released image: [releasing.md](releasing.md); a build of `main`:
 [README](../README.md).
 

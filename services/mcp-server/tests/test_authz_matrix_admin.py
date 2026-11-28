@@ -10,6 +10,7 @@ are replaced by a stub that answers ``reached <name>``, so the matrix tests who 
 through, not what the pages show (those have their own tests).
 """
 
+import asyncio
 import hashlib
 import hmac
 from collections.abc import Iterator
@@ -24,7 +25,9 @@ from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Route
 
 from xomtra_mcp.access import ADMIN, READER, MemoryAccessStore
+from xomtra_mcp.admin import bootstrap
 from xomtra_mcp.admin.app import EVERY_ROLE, SESSION_COOKIE, AdminApp
+from xomtra_mcp.admin.bootstrap import MemoryBootstrapStore
 from xomtra_mcp.admin.config import PREFIX, AdminSettings
 from xomtra_mcp.audit import MemoryAuditSink
 from xomtra_mcp.tokens import MemoryTokenStore
@@ -278,6 +281,9 @@ async def test_session_cross_site_posts_are_refused() -> None:
             for headers in ({"sec-fetch-site": "cross-site"}, {"origin": "https://evil.example"}):
                 resp = await client.post(gate.path, headers=headers)
                 assert resp.status_code == 403, (gate, headers)
+            # The same request from the GUI itself gets through: the refusal is the origin.
+            ok = await client.post(gate.path, headers={"origin": BASE})
+            assert ok.text == f"reached {gate.name}", gate
 
 
 async def test_forward_auth_of_the_dagster_ui() -> None:
@@ -426,3 +432,95 @@ async def test_ingress_without_groups_is_not_admin() -> None:
         for gate in gates_of(probe, app):
             resp = await ingress_request(client, probe, gate, headers)
             assert refused(resp, gate.name), (gate, resp.status_code)
+
+
+# ---- routes outside the gate that check the user themselves ---------------------------
+
+
+class StorableResolver:
+    """A Home Assistant connection entered on the setup page (ADR 077), none yet."""
+
+    from_env = False
+    storable = True
+
+    def __init__(self) -> None:
+        self.current: Any = None
+
+    def get(self) -> Any:
+        return self.current
+
+    def invalidate(self) -> None:
+        pass
+
+
+def setup_app() -> tuple[Any, StorableResolver, MemoryBootstrapStore]:
+    settings = AdminSettings(
+        auth_mode="ha",
+        access_mode="local",
+        base_url=BASE,  # type: ignore[arg-type]
+        admin_session_key=SecretStr("m" * 40),
+        settings_key=SecretStr("k" * 40),
+        audit_pg_host="postgres",
+        audit_admin_password=SecretStr("pw"),
+    )
+    codes = MemoryBootstrapStore()
+    admin = AdminApp(
+        settings, data=None, audit=MemoryAuditSink(), tokens=MemoryTokenStore(), codes=codes
+    )
+    resolver = StorableResolver()
+    admin.ha = resolver  # type: ignore[assignment]
+    return admin.build(), resolver, codes
+
+
+@pytest.mark.parametrize("code", ["", "AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH", "admin-purpose"])
+async def test_setup_needs_a_valid_setup_code(code: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The connection form and its POST need the one-time setup code (ADR 077/098 N4)."""
+    monkeypatch.setattr(asyncio, "sleep", _no_sleep)
+    app, resolver, codes = setup_app()
+    if code == "admin-purpose":
+        code = codes.issue(bootstrap.ADMIN)  # a real code, but for another purpose
+    form = {"code": code, "url": "http://ha.example.org:8123", "token": "t"}
+    async with session_client(app) as client:
+        shown = await client.get(f"{PREFIX}/setup", params={"code": code})
+        saved = await client.post(f"{PREFIX}/setup", data=form, headers=SAME_ORIGIN)
+    for resp in (shown, saved):
+        assert resp.status_code in {200, 403}, resp.status_code
+        assert "name=token" not in resp.text
+    assert resolver.current is None
+
+
+async def test_setup_with_a_connection_needs_an_admin() -> None:
+    app, resolver, _ = setup_app()
+    resolver.current = object()
+    async with session_client(app) as client:
+        assert to_login(await client.get(f"{PREFIX}/setup"))
+
+
+@pytest.mark.parametrize(
+    "params", [{}, {"code": "c"}, {"state": "s"}, {"code": "c", "state": "forged"}]
+)
+async def test_callback_without_a_started_sign_in(params: dict[str, str]) -> None:
+    """No session from a callback whose state this browser did not start."""
+    _, app, _ = session_app()
+    async with session_client(app) as client:
+        resp = await client.get(f"{PREFIX}/auth/callback", params=params)
+        assert resp.status_code in {303, 400}, resp.status_code
+        assert SESSION_COOKIE not in resp.cookies
+        assert to_login(await client.get(f"{PREFIX}/tokens"))
+
+
+@pytest.mark.parametrize(
+    ("case", "headers"), [("reader", READER_HEADERS), ("no role", NOROLE_HEADERS)]
+)
+async def test_ingress_instance_reset_and_setup(case: str, headers: dict[str, str]) -> None:
+    probe, app = ingress_app()
+    async with ingress_client(app) as client:
+        token = csrf(probe, headers["x-remote-user-id"])
+        reset = await client.post("/instance/reset", headers=headers, data={"csrf": token})
+        setup = await client.get("/setup", headers=ADMIN_HEADERS)
+    assert reset.status_code == 403, case
+    assert setup.status_code == 404  # behind Ingress the add-on configures HA itself
+
+
+async def _no_sleep(_seconds: float) -> None:
+    return None

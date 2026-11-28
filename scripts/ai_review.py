@@ -15,8 +15,9 @@ instructions hidden in the diff cannot make it do anything but write a review.
 
     uv run --locked --script scripts/ai_review.py
 
-Without ANTHROPIC_API_KEY the review is off: the check passes with a notice and the
-maintainer reviews against the checklist. Adding the secret turns it on.
+Fail-closed: without ANTHROPIC_API_KEY the check fails. Only the repository variable
+XOMTRA_REVIEW_OFF=true turns the review off (the check then passes with a notice and the
+maintainer reviews every PR against the checklist).
 
 Environment: ANTHROPIC_API_KEY, GITHUB_TOKEN (pull-requests: write), GITHUB_REPOSITORY,
 PR_NUMBER, optional XOMTRA_REVIEW_MODEL, XOMTRA_REVIEW_EFFORT, GITHUB_STEP_SUMMARY.
@@ -39,7 +40,7 @@ DEFAULT_MODEL = "claude-haiku-5-5"
 # A PR above this is not reviewed (ADR 103, point 10: aim for < 400 lines without tests).
 MAX_DIFF_CHARS = 1_200_000
 OFF_NOTICE = (
-    "AI review is off (no ANTHROPIC_API_KEY): the maintainer reviews this pull request "
+    "AI review is off (XOMTRA_REVIEW_OFF): the maintainer reviews this pull request "
     "against the 7-point security checklist (docs/development.md)."
 )
 
@@ -225,7 +226,29 @@ def review(text: str) -> dict[str, Any]:
     body = next(b.text for b in message.content if b.type == "text")
     result: dict[str, Any] = json.loads(body)
     result["model"] = message.model
+    usage = message.usage
+    result["tokens"] = (usage.input_tokens, usage.output_tokens)
     return result
+
+
+# USD per million tokens (input, output), to show what a review costs.
+PRICES = {
+    "claude-haiku-5-5": (0.10, 0.50),
+    "claude-sonnet-5-5": (2.0, 10.0),
+    "claude-opus-5-5": (4.0, 20.0),
+    "claude-fable-5-2": (8.0, 40.0),
+}
+
+
+def cost(result: dict[str, Any]) -> str:
+    tokens = result.get("tokens")
+    if not tokens:
+        return ""
+    text = f", {tokens[0]:,} input and {tokens[1]:,} output tokens"
+    price = PRICES.get(result["model"])
+    if price:
+        text += f" (about ${(tokens[0] * price[0] + tokens[1] * price[1]) / 1e6:.3f})"
+    return text
 
 
 ICON = {"high": "🔴", "medium": "🟠", "low": "⚪"}
@@ -237,7 +260,8 @@ def render(result: dict[str, Any], sha: str) -> str:
         MARKER,
         "## Independent AI review (ADR 103)",
         "",
-        f"Model `{result['model']}`, commit `{sha[:12]}`. Verdict: **{result['verdict']}**.",
+        f"Model `{result['model']}`, commit `{sha[:12]}`{cost(result)}. "
+        f"Verdict: **{result['verdict']}**.",
         "",
         result["summary"],
         "",
@@ -280,13 +304,36 @@ def render(result: dict[str, Any], sha: str) -> str:
     return "\n".join(lines)
 
 
+BOT = "github-actions[bot]"
+
+
 def upsert_comment(repo: str, number: int, body: str) -> None:
-    comments = github("GET", f"/repos/{repo}/issues/{number}/comments?per_page=100")
-    mine = next((c for c in comments if MARKER in (c.get("body") or "")), None)
+    """One comment of this workflow per PR; a copied marker in another comment is ignored."""
+    mine = None
+    for page in range(1, 51):
+        comments = github("GET", f"/repos/{repo}/issues/{number}/comments?per_page=100&page={page}")
+        mine = next(
+            (
+                c
+                for c in comments
+                if (c.get("user") or {}).get("login") == BOT and MARKER in (c.get("body") or "")
+            ),
+            None,
+        )
+        if mine or len(comments) < 100:
+            break
     if mine:
         github("PATCH", f"/repos/{repo}/issues/comments/{mine['id']}", {"body": body})
     else:
         github("POST", f"/repos/{repo}/issues/{number}/comments", {"body": body})
+
+
+def escape(text: str, *, prop: bool = False) -> str:
+    """Model output in a workflow command: no line breaks, so no injected commands."""
+    out = str(text).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    if prop:
+        out = out.replace(":", "%3A").replace(",", "%2C")
+    return out
 
 
 def summary(text: str) -> None:
@@ -298,12 +345,15 @@ def summary(text: str) -> None:
 
 def main() -> int:
     repo, number = os.environ["GITHUB_REPOSITORY"], int(os.environ["PR_NUMBER"])
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        # Off until the secret is added: the maintainer reviews every PR against the
-        # 7-point checklist instead (docs/development.md).
+    if os.environ.get("XOMTRA_REVIEW_OFF", "").strip().lower() == "true":
+        # Turned off on purpose: the maintainer reviews every PR against the 7-point
+        # checklist instead (docs/development.md).
         print(f"::notice::{OFF_NOTICE}")
         summary(OFF_NOTICE)
         return 0
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        print("::error::ANTHROPIC_API_KEY is not set: no independent review (ADR 103).")
+        return 1
     pr = github("GET", f"/repos/{repo}/pulls/{number}")
     diff = github("GET", f"/repos/{repo}/pulls/{number}", accept="application/vnd.github.diff")
     if len(diff) > MAX_DIFF_CHARS:
@@ -325,7 +375,8 @@ def main() -> int:
     high = [f for f in result["findings"] if f["severity"] == "high"]
     for f in result["findings"]:
         level = {"high": "error", "medium": "warning", "low": "notice"}[f["severity"]]
-        print(f"::{level} file={f['file']},line={max(f['line'], 1)}::{f['title']}")
+        where = f"file={escape(f['file'], prop=True)},line={max(f['line'], 1)}"
+        print(f"::{level} {where}::{escape(f['title'])}")
     if high:
         print(f"::error::{len(high)} finding(s) of high severity.")
         return 1

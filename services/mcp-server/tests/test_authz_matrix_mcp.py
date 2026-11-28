@@ -157,6 +157,11 @@ async def http_client(store: MemoryTokenStore) -> AsyncIterator[httpx2.AsyncClie
         yield c
 
 
+def changed(token: str) -> str:
+    """The token with its last character replaced by a different one."""
+    return token[:-1] + ("y" if token.endswith("x") else "x")
+
+
 def issue(store: MemoryTokenStore, expires_at: datetime | None = None) -> tuple[str, str]:
     info, token = store.issue(
         owner="jana", description="matrix", role=ADMIN, created_by=None, expires_at=expires_at
@@ -185,7 +190,7 @@ async def test_endpoint_refuses_missing_or_forged_credentials() -> None:
         "token in another header": {"x-api-key": token},
         "revoked token": {"authorization": f"Bearer {revoked}"},
         "expired token": {"authorization": f"Bearer {expired}"},
-        "token with a changed character": {"authorization": f"Bearer {token[:-1]}x"},
+        "token with a changed character": {"authorization": f"Bearer {changed(token)}"},
     }
     async with http_client(store) as client:
         for case, headers in cases.items():

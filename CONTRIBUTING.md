@@ -1,8 +1,9 @@
 # Contributing
 
-- Work on a branch and open a pull request against `main`. `main` requires a PR, green CI
-  (`lint`, `test`, `authz-matrix`, `trivy`, `build`, `pr-rules`, `ai-review`), signed
-  commits and linear history. Fill in the PR template (definition of done, security
+- Work on a branch and open a pull request against `main`. `main` requires a PR, green CI,
+  signed commits and linear history; the required checks are listed in the ruleset of
+  `main` (`lint`, `test`, `trivy`, `build`, and from ADR 103 on `authz-matrix`,
+  `pr-rules`, `ai-review`). Fill in the PR template (definition of done, security
   impact) and add one work label; see [docs/development.md](docs/development.md).
 - A red `main` stops merges: the next pull request is the fix.
 - Add a line under `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md) for every user-visible

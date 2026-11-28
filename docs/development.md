@@ -10,26 +10,29 @@ the checks independent of whoever wrote the code (ADR 103).
   changes, docs, size. The check `pr-rules` fails without the template's sections.
 - **One work label:** `analyzy` (analyses and their usefulness), `gate-beta` (what the
   beta needs), `security`, `infra` (CI, packaging, docs). Until Gate β at least 3 of 5
-  pull requests are `analyzy`. Renovate's `dependencies` updates are exempt.
+  pull requests are `analyzy`. Renovate's `dependencies` updates (opened by Renovate) are exempt.
 - **Small.** Aim for fewer than 400 changed lines without tests; `pr-rules` warns above.
-- **Independent review.** Until the AI review is turned on (below), the maintainer
-  reviews every pull request against the security checklist.
-- **AI review (optional).** With the repository secret `ANTHROPIC_API_KEY`, the check
-  `ai-review` sends the diff to a model in a session of
-  its own, never the session that wrote the code, with an adversarial brief. It posts one
-  comment (updated on every push) with findings, the definition of done and, for
-  `security`, the checklist below. A finding of high severity fails the check. The
-  reviewer has no tools and runs no code of the pull request; the PR text is treated as
-  untrusted. Pull requests from forks get no secrets in GitHub Actions, so they are not
-  reviewed automatically and the check fails: the maintainer reviews them.
-  Without the secret the check passes with a notice "AI review is off" and calls
-  nothing. To turn it on, add the secret (Settings → Secrets and variables → Actions);
-  optionally set the variables `XOMTRA_REVIEW_MODEL` (default `claude-haiku-5-5`: a
-  different model than the one that writes the code, cheap enough for every push) and
-  `XOMTRA_REVIEW_EFFORT` (default `high`).
-- **Security checklist.** The maintainer's review before merge: of every pull request
-  while the AI review is off, afterwards of those labelled `security`. The AI review
-  runs on a small model, so it does not replace this review for `security`:
+- **AI review.** The check `ai-review` sends the diff to a model in a session of its
+  own, never the session that wrote the code, with an adversarial brief. It posts one
+  comment (updated on every push) with findings, the definition of done, the checklist
+  below and the tokens it used, and fails on a finding of high severity.
+  - The reviewer has no tools and runs no code of the pull request; the PR text is
+    treated as untrusted. The script comes from the base branch, so a pull request
+    cannot change the check that reviews it. Pull requests from forks get no secrets in
+    GitHub Actions, so the check fails for them and the maintainer reviews them.
+  - Its limit: the author writes the text the model reads, and a small model can be
+    talked out of a finding. The check catches mistakes; it is no gate against an
+    author who wants to get past it. That is why `security` stays with the maintainer.
+  - Settings (Settings → Secrets and variables → Actions): the secret
+    `ANTHROPIC_API_KEY`; the variables `XOMTRA_REVIEW_MODEL` (default
+    `claude-haiku-5-5`: a different model than the one that writes the code, cheap
+    enough for every push; other models may hand a declined review to a fallback model
+    of the API, which the comment names) and `XOMTRA_REVIEW_EFFORT` (default `high`).
+  - Fail-closed: without the key the check fails. Only the variable
+    `XOMTRA_REVIEW_OFF=true` turns the review off; the check then passes with a notice
+    and the maintainer reviews every pull request against the checklist.
+- **Security checklist.** The maintainer reviews pull requests labelled `security`
+  against it before merge (every pull request while the AI review is off):
   1. When an identity, header or role is missing, does it end in a refusal (fail-closed)?
   2. Is the role checked on the server for every new route, action and tool?
   3. Was no secret added to a service that does not need it (above all MCP)?

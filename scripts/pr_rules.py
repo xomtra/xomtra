@@ -23,6 +23,8 @@ from typing import Any
 LABELS = ("analyzy", "gate-beta", "security", "infra")
 # Renovate's dependency updates carry their own label and no template.
 EXEMPT_LABELS = ("dependencies",)
+# ... and only when Renovate opened them: anyone with triage rights can add a label.
+RENOVATE = ("renovate[bot]", "mend-renovate[bot]")
 DOD_HEADING = re.compile(r"^#{2,3}\s*Definition of done\b", re.IGNORECASE | re.MULTILINE)
 SECURITY_HEADING = re.compile(r"^#{2,3}\s*Security impact\b", re.IGNORECASE | re.MULTILINE)
 LINE_GOAL = 400
@@ -52,7 +54,8 @@ def check(pr: dict[str, Any], files: list[dict[str, Any]]) -> tuple[list[str], l
     errors: list[str] = []
     warnings: list[str] = []
     labels = {label["name"] for label in pr.get("labels", [])}
-    if labels & set(EXEMPT_LABELS):
+    author = (pr.get("user") or {}).get("login")
+    if labels & set(EXEMPT_LABELS) and author in RENOVATE:
         return errors, warnings
     if not labels & set(LABELS):
         errors.append(

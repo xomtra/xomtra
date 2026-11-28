@@ -3,9 +3,9 @@ name: AI review
 # ADR 103: every pull request is reviewed by an AI session of its own (never the one that
 # wrote the code), as a comment and the status check `ai-review`.
 #
-# Off until the repository secret ANTHROPIC_API_KEY exists: the check then passes with a
-# notice and the maintainer reviews every PR against the 7-point checklist
-# (docs/development.md). Adding the secret turns the review on; nothing else changes.
+# Fail-closed: without the secret ANTHROPIC_API_KEY the check fails. Only the repository
+# variable XOMTRA_REVIEW_OFF=true turns it off; the maintainer then reviews every PR
+# against the 7-point checklist (docs/development.md).
 #
 # Security:
 # - `pull_request`, never `pull_request_target`: a PR from a fork runs without secrets
@@ -46,8 +46,19 @@ jobs:
         run: |
           echo "::error::No automatic review for a pull request from a fork: the maintainer reviews it (ADR 103)."
           exit 1
+      # The reviewer comes from the base branch: a PR cannot change the script that
+      # reviews it or see the key through it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+          sparse-checkout: scripts
+      # Only the PR that adds the reviewer finds none on the base branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: hashFiles('base/scripts/ai_review.py') == ''
+        with:
+          path: base
           persist-credentials: false
           sparse-checkout: scripts
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -61,4 +72,5 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           XOMTRA_REVIEW_MODEL: ${{ vars.XOMTRA_REVIEW_MODEL }}
           XOMTRA_REVIEW_EFFORT: ${{ vars.XOMTRA_REVIEW_EFFORT }}
-        run: uv run --locked --script scripts/ai_review.py
+          XOMTRA_REVIEW_OFF: ${{ vars.XOMTRA_REVIEW_OFF }}
+        run: uv run --locked --script base/scripts/ai_review.py
