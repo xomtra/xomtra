@@ -69,6 +69,8 @@ def tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         target.write_text(text, encoding="utf-8")
     (tmp_path / "CHANGELOG.md").write_text(CHANGELOG, encoding="utf-8")
     monkeypatch.setattr(release, "ROOT", tmp_path)
+    # No git in the copy; the schema tests below set their own previous versions.
+    monkeypatch.setattr(release, "tag_schema", lambda tag: {})
     return tmp_path
 
 
@@ -247,3 +249,51 @@ def test_addon_defaults_fit_the_schema() -> None:
         else:
             assert key in options, f"option {key} needs a default"
     assert all(value not in {'""', "''"} for value in options.values())
+
+
+def _migrations(tree: Path, files: dict[str, str]) -> None:
+    for name, text in files.items():
+        path = tree / release.MIGRATIONS / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+def test_schema_versions_from_files_and_lake_steps() -> None:
+    files = [
+        f"{release.MIGRATIONS}/audit/0001_baseline.sql",
+        "audit/0002_x.sql",
+        "ops/0001_baseline.sql",
+        "audit/R_retention.sql",
+    ]
+    lake = "STEPS = (Step(1, 'baseline', f), Step(2, 'later', g))"
+    assert release.schema_versions(files, lake) == {"audit": 2, "ops": 1, "lake": 2}
+    assert release.schema_versions([], None) == {}
+
+
+def test_the_repository_reads_its_own_schema() -> None:
+    versions = release.tree_schema()
+    assert {"audit", "ops", "lake"} <= set(versions)
+
+
+def test_schema_change_needs_an_upgrade_note(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _migrations(tree, {"audit/0001_baseline.sql": "", "audit/0002_new.sql": ""})
+    monkeypatch.setattr(release, "tag_schema", lambda tag: {"audit": 1})
+    with pytest.raises(release.ReleaseError, match=r"audit 1 -> 2"):
+        release.prepare(release.Version.parse("0.2.0"), lock=False)
+    changelog = (tree / "CHANGELOG.md").read_text(encoding="utf-8")
+    note = "**Upgrade:** the schema of audit changes; back up before the upgrade.\n\n"
+    (tree / "CHANGELOG.md").write_text(
+        changelog.replace(
+            "### Added\n\n- Something new.", note + "### Added\n\n- Something new.", 1
+        ),
+        encoding="utf-8",
+    )
+    release.prepare(release.Version.parse("0.2.0"), lock=False)
+
+
+def test_unchanged_schema_needs_no_note(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _migrations(tree, {"audit/0001_baseline.sql": ""})
+    monkeypatch.setattr(release, "tag_schema", lambda tag: {"audit": 1})
+    release.prepare(release.Version.parse("0.2.0"), lock=False)
+    # Pre-releases do not check (their notes are still being written).
+    release.prepare(release.Version.parse("0.3.0-rc.1"), lock=False)

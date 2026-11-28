@@ -6,6 +6,7 @@
     python3 scripts/release.py check v0.2.0         # tag matches the tree (release workflow)
     python3 scripts/release.py notes v0.2.0         # release notes from CHANGELOG.md
     python3 scripts/release.py image-tags v0.2.0    # image tags the release publishes
+    python3 scripts/release.py schema               # schema versions: this tree, last tag
 
 One version for the whole product: every package, service and image of a release
 carries the same SemVer version. Tags are ``v<semver>``; Python packages get the
@@ -20,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -57,6 +59,14 @@ _IMAGE_REF = re.compile(rf"({re.escape(REGISTRY)}/(?:{'|'.join(IMAGES)})):([A-Za
 _DOCS_VERSION = re.compile(r"^VERSION=(\S+)$", re.MULTILINE)
 _LINK_DEF = re.compile(r"^\[[^\]]+\]: \S+$\n?", re.MULTILINE)
 _SECTION = re.compile(r"^## \[([^\]]+)\](.*)$", re.MULTILINE)
+# Versioned schema (ADR 101): SQL migrations per component, Python steps of the lake.
+MIGRATIONS = "packages/hacore/src/hacore/migrations"
+LAKE_STEPS = f"{MIGRATIONS}/lake.py"
+_MIGRATION_FILE = re.compile(r"^(?:.*/)?([a-z_]+)/(\d{4})_[a-z0-9_]+\.sql$")
+_LAKE_STEP = re.compile(r"\bStep\((\d+),")
+# What a release that changes the schema must say (ADR 101 point 4).
+_UPGRADE_NOTE = re.compile(r"upgrade", re.IGNORECASE)
+_BACKUP_NOTE = re.compile(r"back ?up", re.IGNORECASE)
 
 
 class ReleaseError(Exception):
@@ -203,8 +213,93 @@ def _set_install_docs(version: Version) -> list[str]:
     return changed
 
 
-def prepare(version: Version, *, today: dt.date | None = None, lock: bool = True) -> list[str]:
+def schema_versions(files: list[str], lake_steps: str | None) -> dict[str, int]:
+    """Latest schema version of every component, from migration paths and lake.py."""
+    versions: dict[str, int] = {}
+    for path in files:
+        if match := _MIGRATION_FILE.match(path):
+            component, number = match.group(1), int(match.group(2))
+            versions[component] = max(versions.get(component, 0), number)
+    steps = [int(n) for n in _LAKE_STEP.findall(lake_steps or "")]
+    if steps:
+        versions["lake"] = max(steps)
+    return versions
+
+
+def tree_schema() -> dict[str, int]:
+    root = ROOT / MIGRATIONS
+    files = [str(p.relative_to(root)) for p in root.rglob("*.sql")] if root.exists() else []
+    lake = ROOT / LAKE_STEPS
+    return schema_versions(files, lake.read_text(encoding="utf-8") if lake.exists() else None)
+
+
+def tag_schema(tag: str) -> dict[str, int]:
+    """Schema versions at a tag (git); before ADR 101 there are none."""
+    git = shutil.which("git")
+    if git is None:
+        raise ReleaseError("git not found: needed to compare the schema with the last release")
+    known = subprocess.run(  # noqa: S603
+        [git, "rev-parse", "--verify", "--quiet", f"{tag}^{{commit}}"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if known.returncode != 0:
+        raise ReleaseError(f"tag {tag} not found: run `git fetch --tags` first")
+    listing = subprocess.run(  # noqa: S603
+        [git, "ls-tree", "-r", "--name-only", tag, "--", MIGRATIONS],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+    lake = subprocess.run(  # noqa: S603
+        [git, "show", f"{tag}:{LAKE_STEPS}"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return schema_versions(listing, lake.stdout if lake.returncode == 0 else None)
+
+
+def schema_changes(before: dict[str, int], after: dict[str, int]) -> list[str]:
+    return [
+        f"{c} {before.get(c, 0)} -> {after[c]}"
+        for c in sorted(after)
+        if after[c] != before.get(c, 0)
+    ]
+
+
+def require_upgrade_note(
+    changelog: str, version: Version, previous: Callable[[str], dict[str, int]] | None = None
+) -> list[str]:
+    """A release that changes the schema needs an upgrade note recommending a backup."""
+    tag = _previous_tag(changelog, version)
+    if tag is None:
+        return []
+    changes = schema_changes((previous or tag_schema)(tag), tree_schema())
+    body = _sections(changelog).get("Unreleased", "")
+    if changes and not (_UPGRADE_NOTE.search(body) and _BACKUP_NOTE.search(body)):
+        raise ReleaseError(
+            f"the schema changed since {tag} ({', '.join(changes)}): add an upgrade note to "
+            f"[Unreleased] in {CHANGELOG} that says so and recommends a backup before the "
+            "upgrade (docs/releasing.md, ADR 101)"
+        )
+    return changes
+
+
+def prepare(
+    version: Version,
+    *,
+    today: dt.date | None = None,
+    lock: bool = True,
+    previous_schema: Callable[[str], dict[str, int]] | None = None,
+) -> list[str]:
     """Set the release version everywhere; returns the changed files."""
+    if not version.prerelease:
+        require_upgrade_note(_read(CHANGELOG), version, previous_schema)
     changed = []
     for path in PYPROJECTS:
         text = _read(path)
@@ -297,8 +392,16 @@ def main(argv: list[str] | None = None) -> int:
     p_prepare.add_argument("--no-lock", action="store_true", help="do not run `uv lock`")
     for name in ("check", "notes", "image-tags"):
         sub.add_parser(name).add_argument("version")
+    sub.add_parser("schema", help="schema versions of this tree and of the last release")
     args = parser.parse_args(argv)
     try:
+        if args.command == "schema":
+            tag = _previous_tag(_read(CHANGELOG), Version.parse("0.0.0"))
+            now = tree_schema()
+            print("this tree:", now)
+            if tag:
+                print(f"{tag}:", tag_schema(tag), "changes:", schema_changes(tag_schema(tag), now))
+            return 0
         version = Version.parse(args.version)
         if args.command == "prepare":
             for path in prepare(version, lock=not args.no_lock):

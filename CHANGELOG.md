@@ -33,6 +33,17 @@ Add an entry under `[Unreleased]` in every pull request with a user-visible chan
   it without a change. A database migrated by a newer version is refused with a clear
   message; going back means restoring a backup.
   `docker compose run --rm migrate status` shows the versions.
+- **Versioned schema of the database `ops` and of the lake** (ADR 101): the tables of the
+  built-in worker are migrations of the component `ops` (the worker no longer creates
+  them), the tables xomtra writes to the lake (bronze, catalog, findings, weather) have
+  migrations of the component `lake`, recorded in `meta.xomtra_schema` of the lake. The
+  compose service `ducklake-init` and the add-on now run `python -m hacore.migrations.lake`
+  (catalog, lake migrations, check); a reset of the data (ADR 096) migrates the new lake
+  again. Existing lakes pass the first migration without a change.
+- **Upgrade test in CI** (ADR 101): the jobs `upgrade (compose)` and
+  `upgrade (add-on)` start the previous release with data and upgrade it to the commit;
+  `scripts/release.py prepare` requires an upgrade note recommending a backup when the
+  schema changed. Plan for a major upgrade of Postgres in docs/setup/backup.md.
 
 ### Security
 

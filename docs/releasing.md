@@ -67,6 +67,26 @@ a patch release, never move or delete a tag.
 Every pull request with a user-visible change adds a line under `[Unreleased]` in
 [CHANGELOG.md](../CHANGELOG.md).
 
+### Schema changes and the upgrade test (ADR 101)
+
+- The schema of the databases and of the lake changes only through a new migration
+  (`packages/hacore/src/hacore/migrations/<component>/NNNN_name.sql`, lake: a new
+  `Step` in `migrations/lake.py`), never by editing an applied one. Destructive changes
+  (DROP, a changed type) take two steps over two minor releases: stop using it, then
+  drop it.
+- `prepare` refuses a release whose schema versions differ from the previous tag
+  without an upgrade note in `[Unreleased]` that says so and recommends a backup
+  before the upgrade (`python3 scripts/release.py schema` shows the versions; the tags
+  must be fetched). There is no downgrade: going back means restoring that backup.
+- The CI jobs `upgrade (compose)` and `upgrade (add-on)` start the previous stable
+  release (its release archive and images pinned by digest, the add-on image of the
+  same version) with the data of a throwaway Home Assistant, then upgrade to the
+  commit and check the migrations, the rows of the lake, the `finding_id`s, the tokens
+  and the audit. They run on every pull request and must be green for schema changes
+  and release PRs (required checks of the ruleset), and the publish jobs of `main`
+  need them. Locally: `scripts/ci/upgrade-compose.sh` and
+  `scripts/ci/upgrade-addon.sh` (see their headers).
+
 ## Installing a release
 
 ```bash
