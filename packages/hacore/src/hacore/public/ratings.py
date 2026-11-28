@@ -62,6 +62,32 @@ def krippendorff_alpha_ordinal(ratings: npt.ArrayLike, scale: Sequence[int] = SC
     return math.nan if expected == 0 else 1 - observed / expected
 
 
+def krippendorff_alpha_nominal(ratings: npt.ArrayLike) -> float:
+    """Alpha of ``ratings`` (units x raters, NaN = missing, values = category codes)
+    with the nominal metric: every disagreement counts the same."""
+    data = np.asarray(ratings, dtype=float)
+    values = sorted({float(v) for v in data.ravel() if not math.isnan(v)})
+    index = {v: i for i, v in enumerate(values)}
+    m = len(values)
+    if m == 0:
+        return math.nan
+    coincidence = np.zeros((m, m))
+    for row in data:
+        known = [index[float(v)] for v in row if not math.isnan(v)]
+        n_u = len(known)
+        if n_u < 2:
+            continue
+        counts = np.bincount(known, minlength=m).astype(float)
+        coincidence += (np.outer(counts, counts) - np.diag(counts)) / (n_u - 1)
+    n_c = coincidence.sum(axis=1)
+    n = n_c.sum()
+    if n <= 1:
+        return math.nan
+    observed = float(n - np.trace(coincidence))
+    expected = float(n * n - (n_c * n_c).sum()) / (n - 1)
+    return math.nan if expected == 0 else 1 - observed / expected
+
+
 def weighted_kappa(a: npt.ArrayLike, b: npt.ArrayLike, scale: Sequence[int] = SCALE) -> float:
     """Cohen's kappa with quadratic weights of two raters (pairs with a NaN dropped)."""
     x, y = np.asarray(a, dtype=float), np.asarray(b, dtype=float)

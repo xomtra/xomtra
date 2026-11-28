@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import argparse
 import csv
+import html
+import io
 import json
 import statistics
 import sys
@@ -209,6 +211,113 @@ def forms(
     return out
 
 
+# Words of the HTML form around the rubric (the rubric itself comes from the TOML).
+UI = {
+    "en": {
+        "title": "Usefulness rating",
+        "rater": "Rater",
+        "rubric": "Rubric",
+        "finding": "Finding",
+        "of": "of",
+        "done": "rated",
+        "note": "Note (optional)",
+        "prev": "Previous",
+        "next": "Next",
+        "first_open": "First unrated",
+        "download": "Download CSV",
+        "load": "Load CSV",
+        "saved": "Saved in this browser. Download the CSV at the end and send it back.",
+        "loaded": "Loaded {n} answers.",
+        "keys": "Keys: 1-4 usefulness, arrows previous / next.",
+    },
+    "cs": {
+        "title": "Hodnocení užitečnosti",
+        "rater": "Hodnotitel",
+        "rubric": "Rubrika",
+        "finding": "Nález",
+        "of": "z",
+        "done": "ohodnoceno",
+        "note": "Poznámka (nepovinná)",
+        "prev": "Předchozí",
+        "next": "Další",
+        "first_open": "První neohodnocený",
+        "download": "Stáhnout CSV",
+        "load": "Načíst CSV",
+        "saved": "Ukládá se v tomto prohlížeči. Na konci stáhněte CSV a pošlete ho zpět.",
+        "loaded": "Načteno {n} odpovědí.",
+        "keys": "Klávesy: 1–4 užitečnost, šipky předchozí / další.",  # noqa: RUF001
+    },
+    "de": {
+        "title": "Bewertung der Nützlichkeit",
+        "rater": "Bewerter",
+        "rubric": "Rubrik",
+        "finding": "Befund",
+        "of": "von",
+        "done": "bewertet",
+        "note": "Notiz (optional)",
+        "prev": "Zurück",
+        "next": "Weiter",
+        "first_open": "Erster unbewerteter",
+        "download": "CSV herunterladen",
+        "load": "CSV laden",
+        "saved": (
+            "Wird in diesem Browser gespeichert. "
+            "Lade am Ende die CSV herunter und schick sie zurück."
+        ),
+        "loaded": "{n} Antworten geladen.",
+        "keys": "Tasten: 1–4 Nützlichkeit, Pfeile zurück / weiter.",  # noqa: RUF001
+    },
+}
+
+
+def form_html(form: Sequence[Mapping[str, Any]], rater: str, rubric: Rubric, lang: str) -> str:
+    """One blinded form as a single offline HTML page: one finding per screen, answers
+    kept in the browser, exported as the CSV of ``forms`` (same columns and words).
+    The page holds only what the CSV form holds: the order, the id and the finding's
+    text; it loads nothing from the network."""
+    d = rubric.data
+    data = {
+        "rater": rater,
+        "lang": lang,
+        "version": rubric.version,
+        "ui": UI[lang],
+        "columns": list(FORM_COLUMNS),
+        "yes": d["form"]["yes"],
+        "no": d["form"]["no"],
+        "usefulness": {
+            "question": d["usefulness"]["question"],
+            "levels": [
+                {"value": v["value"], "label": v["label"], "text": v["text"]}
+                for v in d["usefulness"]["levels"]
+            ],
+        },
+        "trivial": {
+            "question": d["trivial"]["question"],
+            "text": " ".join(d["trivial"]["text"].split()),
+        },
+        "category": {
+            "question": d["category"]["question"],
+            "values": [{"label": v["label"], "text": v["text"]} for v in d["category"]["values"]],
+        },
+        "items": [
+            {"order": r["order"], "sample_id": r["sample_id"], "finding": r["finding"]}
+            for r in form
+        ],
+    }
+    payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+    intro = html.escape(" ".join(d["intro"].split()))
+    title = html.escape(f"{UI[lang]['title']} {rater}")
+    return (
+        _HTML.replace("{{lang}}", lang)
+        .replace("{{title}}", title)
+        .replace("{{intro}}", intro)
+        .replace("{{data}}", payload)
+    )
+
+
+_HTML = (resources.files("hacore") / "public" / "rating_form.html").read_text("utf-8")
+
+
 def requests(
     rows: Sequence[Mapping[str, Any]], rubric: Rubric, model: str, max_tokens: int = 300
 ) -> list[dict[str, Any]]:
@@ -305,9 +414,13 @@ def adjudicate(first: Sequence[int], revote: Sequence[int] | None = None) -> Adj
     return Adjudication(int(statistics.median(revote)), "revote_median")
 
 
-def _read_csv(path: Path) -> list[dict[str, str]]:
-    with path.open(newline="", encoding="utf-8") as f:
-        return list(csv.DictReader(f))
+def read_csv(path: Path) -> list[dict[str, str]]:
+    """Rows of a CSV, also as saved back by a spreadsheet: a UTF-8 byte order mark and
+    a semicolon as the separator (Czech and German locales) are accepted."""
+    text = path.read_text(encoding="utf-8-sig")
+    first = text.split("\n", 1)[0]
+    delimiter = ";" if first.count(";") > first.count(",") else ","
+    return list(csv.DictReader(io.StringIO(text, newline=""), delimiter=delimiter))
 
 
 def _write_csv(path: Path, rows: Sequence[Mapping[str, Any]], columns: Sequence[str]) -> None:
@@ -355,6 +468,7 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--raters", required=True, help="comma-separated, three for the panel")
     f.add_argument("--all", action="store_true", help="every finding, not only the human sample")
     f.add_argument("--lang", choices=LANGS, default="en", help="language of the form")
+    f.add_argument("--html", action="store_true", help="also an offline HTML form per rater")
     r = sub.add_parser("requests", help="Message Batches requests of the AI raters")
     r.add_argument("--sample", type=Path, required=True)
     r.add_argument("--model", required=True, help="exact model id")
@@ -368,18 +482,21 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     rubric = load_rubric()
     if args.cmd == "forms":
-        rows = _read_csv(args.sample)
+        rows = read_csv(args.sample)
         rows = rows if args.all else _human(rows)
         args.out.mkdir(parents=True, exist_ok=True)
         local = load_rubric(args.lang)
         for rater, form in forms(rows, args.raters.split(","), local).items():
             _write_csv(args.out / f"form-{rater}.csv", form, FORM_COLUMNS)
+            if args.html:
+                page = form_html(form, rater, local, args.lang)
+                (args.out / f"form-{rater}.html").write_text(page, encoding="utf-8")
         (args.out / "rubric.txt").write_text(
             f"Rubric {local.version} ({args.lang})\n\n{local.form_text()}\n", encoding="utf-8"
         )
         print(json.dumps({"rubric": local.version, "lang": args.lang, "findings": len(rows)}))
     elif args.cmd == "requests":
-        reqs = requests(_read_csv(args.sample), rubric, args.model)
+        reqs = requests(read_csv(args.sample), rubric, args.model)
         with args.out.open("w", encoding="utf-8") as out:
             for req in reqs:
                 out.write(json.dumps(req, ensure_ascii=False) + "\n")
@@ -403,7 +520,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"ratings": len(ratings), "failed": failed}))
     else:
         filled = {
-            path.stem.removeprefix("form-"): _read_csv(path)
+            path.stem.removeprefix("form-"): read_csv(path)
             for path in sorted(args.ratings.glob("form-*.csv"))
         }
         table = adjudication_table(filled)

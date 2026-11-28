@@ -191,3 +191,33 @@ def test_normalise_rejects_answers_outside_the_rubric() -> None:
         rk.load_rubric("de").normalise("2", "ano", "keine")
     with pytest.raises(ValueError, match="usefulness"):
         rk.load_rubric("cs").normalise("5", "ano", "žádný")
+
+
+@pytest.mark.parametrize("lang", rk.LANGS)
+def test_html_form_is_blinded_and_offline(lang: str) -> None:
+    rows = [row(kind, sample_id=f"s{i}") for i, kind in enumerate(["correlation", "anomaly"] * 3)]
+    rubric = rk.load_rubric(lang)
+    form = rk.forms(rows, ["r1"], rubric)["r1"]
+    page = rk.form_html(form, "r1", rubric, lang)
+    for key, value in HIDDEN.items():
+        if key != "action_category":  # the rubric names the categories
+            assert value not in page
+    assert "home65" not in page
+    assert "http://" not in page
+    assert "https://" not in page
+    assert "{{" not in page
+    data = json.loads(re.search(r'id="data">(.*?)</script>', page, re.S).group(1))
+    assert [i["sample_id"] for i in data["items"]] == [r["sample_id"] for r in form]
+    assert data["columns"] == list(rk.FORM_COLUMNS)
+    # The words the page writes back are answers the rubric accepts.
+    for level in data["usefulness"]["levels"]:
+        for word in (data["yes"], data["no"]):
+            for c in data["category"]["values"]:
+                rubric.normalise(str(level["value"]), word, c["label"])
+
+
+def test_html_payload_cannot_close_the_script() -> None:
+    rows = [row(sample_id="s1", entity="sensor.x</script><b>")]
+    form = rk.forms(rows, ["r1"])["r1"]
+    page = rk.form_html(form, "r1", rk.load_rubric(), "en")
+    assert page.count("</script>") == 2

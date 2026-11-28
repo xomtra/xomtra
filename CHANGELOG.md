@@ -11,6 +11,17 @@ Add an entry under `[Unreleased]` in every pull request with a user-visible chan
 
 ## [Unreleased]
 
+### Added
+
+- Usefulness evaluation (preregistration v2): `python -m hacore.public.usefulness_gate`
+  computes the gate for using AI ratings (section 4) from the panel's forms, the
+  adjudication with revotes and the AI ratings, with household cluster-bootstrap
+  intervals, and reports `pass`, `fail` or `incomplete`. `rating_kit forms --html` writes
+  an offline HTML form per rater (one finding per screen, answers kept in the browser,
+  exported as the CSV form). The job `usefulness-sample` writes the HTML forms and the
+  list of drawn ids to commit before rating. CSV forms saved back by a spreadsheet
+  (byte order mark, semicolons) are read.
+
 ### Changed
 
 - **Versioned database schema** (ADR 101): the tables, functions and grants of the
