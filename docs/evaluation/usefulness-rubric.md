@@ -63,7 +63,12 @@ public datasets stay as the dataset has them. The AI raters use the English sour
 ## Human panel
 
 Three raters: the author and two beta testers. Codes `r1`–`r3` on the forms; who is
-who is recorded outside the repository.
+who is recorded outside the repository. A reserve rater is agreed in advance with the
+same instructions and rates only if one of the three drops out before all three forms
+are in: then the reserve fills the dropped rater's whole form from the start (the same
+order, a new code), the dropped rater's ratings are not used, and the report names the
+replacement. The sample is drawn on the version the beta starts with, so that the
+panel rates what testers see.
 
 Every form comes as a CSV (`form-<code>.csv`) and as an offline HTML page
 (`form-<code>.html`, `rating_kit forms --html`): one finding per screen, the rubric
