@@ -157,6 +157,10 @@ jobs:
       ACME_EMAIL: ci@example.org
       CLOUDFLARE_API_TOKEN: ci-dummy
       CLAUDE_IP_RANGES: 192.0.2.0/24
+      # The ingest smoke test checks silver against bronze right after sync/backfill:
+      # with the production default (300 s) the stream commits its buffered states
+      # after SQLMesh has already built silver.
+      XOMTRA_STREAM_FLUSH_SECONDS: "5"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
