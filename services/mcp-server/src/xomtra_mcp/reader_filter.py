@@ -4,12 +4,13 @@ The packaged policy (``policy.yaml``) gives the defaults: hidden entity patterns
 hidden column ``states.attributes``. An admin of xomtra can change them on the admin page
 *Hidden from Reader*: hide or show whole domains, hide or show single entities
 (exceptions) and the state attributes. Every change is a new row of
-``access.reader_filter_change`` in the audit database (who, when, why); a row without a
+``access.role_grant_change`` in the audit database (who, when, why); a row without a
 value goes back to the defaults. The admin GUI's role may SELECT and INSERT; the MCP
-server's role may only call ``access.reader_filter()`` (SECURITY DEFINER), which returns
+server's role may only call ``access.role_grants()`` (SECURITY DEFINER), which returns
 the latest value, and reads it at most every 30 seconds.
 
-Tools, views and the row limit of the role stay in the policy file.
+The tools of a role stay in the policy file. The table is keyed by role so that further
+roles can get the same setting later (ADR 097); today only xomtra.Reader has a page.
 """
 
 from __future__ import annotations
@@ -159,6 +160,7 @@ class MemoryReaderFilterStore:
     """In-memory store (tests, local development)."""
 
     changes: list[Change] = field(default_factory=list)
+    role: str = ROLE
 
     def current(self) -> ReaderFilter | None:
         return self.changes[-1].value if self.changes else None
@@ -202,58 +204,77 @@ def _value(raw: Any) -> ReaderFilter | None:
 
 
 class PostgresReaderFilterStore(_Postgres):
-    """The admin GUI's view of ``access.reader_filter_change`` (SELECT, INSERT)."""
+    """The admin GUI's view of ``access.role_grant_change`` for one role (SELECT, INSERT)."""
+
+    def __init__(self, dsn: str, role: str = ROLE) -> None:
+        super().__init__(dsn)
+        self.role = role
 
     def current(self) -> ReaderFilter | None:
-        rows = self._run("SELECT value FROM access.reader_filter_change ORDER BY id DESC LIMIT 1")
+        rows = self._run(
+            "SELECT value FROM access.role_grant_change WHERE role = %s ORDER BY id DESC LIMIT 1",
+            (self.role,),
+        )
         return _value(rows[0][0]) if rows else None
 
     def history(self, limit: int = 20) -> list[Change]:
         rows = self._run(
-            "SELECT value, changed_at, changed_by, reason FROM access.reader_filter_change "
-            "ORDER BY id DESC LIMIT %s",
-            (limit,),
+            "SELECT value, changed_at, changed_by, reason FROM access.role_grant_change "
+            "WHERE role = %s ORDER BY id DESC LIMIT %s",
+            (self.role, limit),
         )
         return [Change(_value(r[0]), r[1], r[2], r[3]) for r in rows]
 
     def save(self, value: ReaderFilter | None, by: str | None, reason: str | None) -> None:
         self._run(
-            "INSERT INTO access.reader_filter_change (value, changed_by, reason) "
-            "VALUES (%s::jsonb, %s, %s)",
-            (None if value is None else json.dumps(value.to_json()), by, reason),
+            "INSERT INTO access.role_grant_change (role, value, changed_by, reason) "
+            "VALUES (%s, %s::jsonb, %s, %s)",
+            (self.role, None if value is None else json.dumps(value.to_json()), by, reason),
         )
 
 
-class PostgresReaderFilterSource(_Postgres):
-    """The MCP server's only access: the current value (EXECUTE on one function)."""
+type Grants = dict[str, ReaderFilter]
 
-    def __call__(self) -> ReaderFilter | None:
-        rows = self._run("SELECT access.reader_filter()")
-        return _value(rows[0][0]) if rows else None
+
+class PostgresReaderFilterSource(_Postgres):
+    """The MCP server's only access: the setting in force per role (EXECUTE on one
+    function). Roles without a setting, or set back to the defaults, are left out."""
+
+    def __call__(self) -> Grants:
+        out: Grants = {}
+        for role, raw in self._run("SELECT role, value FROM access.role_grants()"):
+            try:
+                value = _value(raw)
+            except ReaderFilterError:
+                logger.warning("Invalid stored setting of role %s ignored", role)
+                continue
+            if value is not None:
+                out[str(role)] = value
+        return out
 
 
 class CachedReaderFilter:
-    """The current setting, read from the store at most every ``ttl`` seconds.
+    """The settings in force per role, read from the store at most every ``ttl`` seconds.
 
     When the store is down, the last value read stays in force; before the first
-    successful read that is the policy's default (``None``)."""
+    successful read that is the policy's default (no setting)."""
 
     def __init__(self, source: Any = None, *, ttl: float = 30.0) -> None:
         self._source = source
         self._ttl = ttl
         self._lock = threading.Lock()
-        self._cached: ReaderFilter | None = None
+        self._cached: Grants = {}
         self._read_at: float | None = None
 
-    def current(self) -> ReaderFilter | None:
+    def current(self) -> Grants:
         if self._source is None:
-            return None
+            return {}
         with self._lock:
             now = time.monotonic()
             if self._read_at is None or now - self._read_at >= self._ttl:
                 try:
-                    self._cached = self._source()
+                    self._cached = dict(self._source())
                 except Exception:  # keep the last known value when the store is down
-                    logger.warning("Reader filter store unavailable", exc_info=True)
+                    logger.warning("Role settings store unavailable", exc_info=True)
                 self._read_at = now
             return self._cached

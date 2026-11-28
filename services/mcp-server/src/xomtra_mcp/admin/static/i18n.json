@@ -364,9 +364,7 @@
    "The lake cannot be read now: the numbers of entities are missing.": "Data Lake teď nejde přečíst: počty entit chybí.",
    "The lake cannot be read now.": "Data Lake teď nejde přečíst.",
    "Domains and patterns": "Domény a vzory",
-   "Tick what the Reader must not see. Domains not ticked are visible, including new ones that appear later.": "Zaškrtněte, co Reader nesmí vidět. Nezaškrtnuté domény jsou viditelné, i nové, které přibudou později.",
    "State attributes": "Atributy stavů",
-   "hide the column attributes of states": "skrýt sloupec attributes v states",
    "Attributes carry free text such as media titles, addresses, coordinates or e-mails, also in domains that are not hidden.": "Atributy nesou volný text, třeba názvy médií, adresy, souřadnice nebo e-maily, i v doménách, které skryté nejsou.",
    "Views and rows": "Pohledy a řádky",
    "Views the Reader may read in query_sql and the data tools. Without a view, the tools that use it return nothing.": "Pohledy, které Reader smí číst v query_sql a datových nástrojích. Bez pohledu nástroje, které ho používají, nic nevrátí.",
@@ -406,7 +404,9 @@
    "Measurements, statistics, the catalog and findings; people, locations and security devices stay hidden.": "Měření, statistiky, katalog a nálezy; osoby, polohy a zabezpečovací zařízení zůstanou skryté.",
    "Change what is hidden": "Změnit, co je skryté",
    "Sees everything, also people, locations, cameras, locks, alarm panels and state attributes, and gets more rows per call.": "Vidí všechno, i osoby, polohy, kamery, zámky, alarmy a atributy stavů, a dostane víc řádků na volání.",
-   "A token is a long-lived key in the client. If it leaks, an Admin token reveals more. Use it only on your own device.": "Token je dlouhodobý klíč uložený v klientovi. Když unikne, token Admina prozradí víc. Používejte ho jen na vlastním zařízení."
+   "A token is a long-lived key in the client. If it leaks, an Admin token reveals more. Use it only on your own device.": "Token je dlouhodobý klíč uložený v klientovi. Když unikne, token Admina prozradí víc. Používejte ho jen na vlastním zařízení.",
+   "Tick what the Reader may read. What is not ticked is hidden from it; domains that appear later are readable until you untick them.": "Zaškrtněte, co Reader smí číst. Co zaškrtnuté není, je před ním skryté; domény, které přibudou později, smí číst, dokud je neodškrtnete.",
+   "the Reader may read the column attributes of states": "Reader smí číst sloupec attributes v states"
   },
   "de": {
    "(max 300)": "(max. 300)",
@@ -732,9 +732,7 @@
    "The lake cannot be read now: the numbers of entities are missing.": "Der Data Lake kann gerade nicht gelesen werden: die Anzahl der Entitäten fehlt.",
    "The lake cannot be read now.": "Der Data Lake kann gerade nicht gelesen werden.",
    "Domains and patterns": "Domänen und Muster",
-   "Tick what the Reader must not see. Domains not ticked are visible, including new ones that appear later.": "Haken Sie an, was der Reader nicht sehen darf. Nicht angehakte Domänen sind sichtbar, auch neue, die später hinzukommen.",
    "State attributes": "Zustandsattribute",
-   "hide the column attributes of states": "Spalte attributes von states verbergen",
    "Attributes carry free text such as media titles, addresses, coordinates or e-mails, also in domains that are not hidden.": "Attribute enthalten freien Text wie Medientitel, Adressen, Koordinaten oder E-Mails, auch in Domänen, die nicht verborgen sind.",
    "Views and rows": "Sichten und Zeilen",
    "Views the Reader may read in query_sql and the data tools. Without a view, the tools that use it return nothing.": "Sichten, die der Reader in query_sql und den Datenwerkzeugen lesen darf. Ohne eine Sicht liefern die Werkzeuge, die sie nutzen, nichts.",
@@ -774,7 +772,9 @@
    "Measurements, statistics, the catalog and findings; people, locations and security devices stay hidden.": "Messwerte, Statistiken, Katalog und Befunde; Personen, Standorte und Sicherheitsgeräte bleiben verborgen.",
    "Change what is hidden": "Ändern, was verborgen ist",
    "Sees everything, also people, locations, cameras, locks, alarm panels and state attributes, and gets more rows per call.": "Sieht alles, auch Personen, Standorte, Kameras, Schlösser, Alarmzentralen und Zustandsattribute, und erhält mehr Zeilen pro Aufruf.",
-   "A token is a long-lived key in the client. If it leaks, an Admin token reveals more. Use it only on your own device.": "Ein Token ist ein langlebiger Schlüssel im Client. Gelangt er nach außen, verrät ein Admin-Token mehr. Verwenden Sie es nur auf Ihrem eigenen Gerät."
+   "A token is a long-lived key in the client. If it leaks, an Admin token reveals more. Use it only on your own device.": "Ein Token ist ein langlebiger Schlüssel im Client. Gelangt er nach außen, verrät ein Admin-Token mehr. Verwenden Sie es nur auf Ihrem eigenen Gerät.",
+   "Tick what the Reader may read. What is not ticked is hidden from it; domains that appear later are readable until you untick them.": "Haken Sie an, was der Reader lesen darf. Was nicht angehakt ist, bleibt ihm verborgen; Domänen, die später hinzukommen, darf er lesen, bis Sie den Haken entfernen.",
+   "the Reader may read the column attributes of states": "der Reader darf die Spalte attributes von states lesen"
   },
   "nl": {
    "(max 300)": "(max. 300)",
@@ -1098,9 +1098,7 @@
    "The lake cannot be read now: the numbers of entities are missing.": "De Data Lake kan nu niet worden gelezen: de aantallen entiteiten ontbreken.",
    "The lake cannot be read now.": "De Data Lake kan nu niet worden gelezen.",
    "Domains and patterns": "Domeinen en patronen",
-   "Tick what the Reader must not see. Domains not ticked are visible, including new ones that appear later.": "Vink aan wat de Reader niet mag zien. Niet aangevinkte domeinen zijn zichtbaar, ook nieuwe die later verschijnen.",
    "State attributes": "Statusattributen",
-   "hide the column attributes of states": "kolom attributes van states verbergen",
    "Attributes carry free text such as media titles, addresses, coordinates or e-mails, also in domains that are not hidden.": "Attributen bevatten vrije tekst zoals mediatitels, adressen, coördinaten of e-mails, ook in domeinen die niet verborgen zijn.",
    "Views and rows": "Weergaven en rijen",
    "Views the Reader may read in query_sql and the data tools. Without a view, the tools that use it return nothing.": "Weergaven die de Reader mag lezen in query_sql en de datatools. Zonder weergave geven de tools die haar gebruiken niets terug.",
@@ -1140,7 +1138,9 @@
    "Measurements, statistics, the catalog and findings; people, locations and security devices stay hidden.": "Metingen, statistieken, de catalogus en bevindingen; personen, locaties en beveiligingsapparaten blijven verborgen.",
    "Change what is hidden": "Wijzigen wat verborgen is",
    "Sees everything, also people, locations, cameras, locks, alarm panels and state attributes, and gets more rows per call.": "Ziet alles, ook personen, locaties, camera's, sloten, alarmpanelen en statusattributen, en krijgt meer rijen per aanroep.",
-   "A token is a long-lived key in the client. If it leaks, an Admin token reveals more. Use it only on your own device.": "Een token is een langlevende sleutel in de client. Als hij uitlekt, onthult een Admin-token meer. Gebruik het alleen op uw eigen apparaat."
+   "A token is a long-lived key in the client. If it leaks, an Admin token reveals more. Use it only on your own device.": "Een token is een langlevende sleutel in de client. Als hij uitlekt, onthult een Admin-token meer. Gebruik het alleen op uw eigen apparaat.",
+   "Tick what the Reader may read. What is not ticked is hidden from it; domains that appear later are readable until you untick them.": "Vink aan wat de Reader mag lezen. Wat niet is aangevinkt, blijft voor hem verborgen; domeinen die later verschijnen mag hij lezen tot u ze uitvinkt.",
+   "the Reader may read the column attributes of states": "de Reader mag de kolom attributes van states lezen"
   },
   "pl": {
    "(max 300)": "(maks. 300)",
@@ -1466,9 +1466,7 @@
    "The lake cannot be read now: the numbers of entities are missing.": "Nie można teraz odczytać Data Lake: brakuje liczby encji.",
    "The lake cannot be read now.": "Nie można teraz odczytać Data Lake.",
    "Domains and patterns": "Domeny i wzorce",
-   "Tick what the Reader must not see. Domains not ticked are visible, including new ones that appear later.": "Zaznacz, czego Reader nie może widzieć. Niezaznaczone domeny są widoczne, także nowe, które pojawią się później.",
    "State attributes": "Atrybuty stanów",
-   "hide the column attributes of states": "ukryj kolumnę attributes w states",
    "Attributes carry free text such as media titles, addresses, coordinates or e-mails, also in domains that are not hidden.": "Atrybuty zawierają dowolny tekst, np. tytuły multimediów, adresy, współrzędne lub e-maile, także w domenach, które nie są ukryte.",
    "Views and rows": "Widoki i wiersze",
    "Views the Reader may read in query_sql and the data tools. Without a view, the tools that use it return nothing.": "Widoki, które Reader może czytać w query_sql i narzędziach danych. Bez widoku narzędzia, które go używają, nic nie zwrócą.",
@@ -1508,7 +1506,9 @@
    "Measurements, statistics, the catalog and findings; people, locations and security devices stay hidden.": "Pomiary, statystyki, katalog i wyniki; osoby, lokalizacje i urządzenia zabezpieczające pozostają ukryte.",
    "Change what is hidden": "Zmień, co jest ukryte",
    "Sees everything, also people, locations, cameras, locks, alarm panels and state attributes, and gets more rows per call.": "Widzi wszystko, także osoby, lokalizacje, kamery, zamki, centrale alarmowe i atrybuty stanów, i dostaje więcej wierszy na wywołanie.",
-   "A token is a long-lived key in the client. If it leaks, an Admin token reveals more. Use it only on your own device.": "Token to długotrwały klucz w kliencie. Jeśli wycieknie, token Admina ujawni więcej. Używaj go tylko na własnym urządzeniu."
+   "A token is a long-lived key in the client. If it leaks, an Admin token reveals more. Use it only on your own device.": "Token to długotrwały klucz w kliencie. Jeśli wycieknie, token Admina ujawni więcej. Używaj go tylko na własnym urządzeniu.",
+   "Tick what the Reader may read. What is not ticked is hidden from it; domains that appear later are readable until you untick them.": "Zaznacz, co Reader może czytać. To, co nie jest zaznaczone, jest przed nim ukryte; domeny, które pojawią się później, może czytać, dopóki ich nie odznaczysz.",
+   "the Reader may read the column attributes of states": "Reader może czytać kolumnę attributes w states"
   }
  },
  "th": {
@@ -1585,9 +1585,9 @@
    "data": "data",
    "role": "role",
    "configured": "z konfigurace",
-   "hide": "skrýt",
    "domain": "doména",
-   "for Reader": "pro Readera"
+   "for Reader": "pro Readera",
+   "may read": "smí číst"
   },
   "de": {
    "allowed": "erlaubt",
@@ -1662,9 +1662,9 @@
    "arguments": "Argumente",
    "error": "Fehler",
    "configured": "konfiguriert",
-   "hide": "verbergen",
    "domain": "Domäne",
-   "for Reader": "für Reader"
+   "for Reader": "für Reader",
+   "may read": "darf lesen"
   },
   "nl": {
    "allowed": "toegestaan",
@@ -1739,9 +1739,9 @@
    "run": "run",
    "type": "type",
    "configured": "geconfigureerd",
-   "hide": "verbergen",
    "domain": "domein",
-   "for Reader": "voor Reader"
+   "for Reader": "voor Reader",
+   "may read": "mag lezen"
   },
   "pl": {
    "allowed": "dozwolone",
@@ -1816,9 +1816,9 @@
    "arguments": "argumenty",
    "error": "błąd",
    "configured": "skonfigurowano",
-   "hide": "ukryj",
    "domain": "domena",
-   "for Reader": "dla Readera"
+   "for Reader": "dla Readera",
+   "may read": "może czytać"
   }
  }
 }

@@ -62,8 +62,8 @@ entities, hidden columns and a row limit. `tools/list` shows only allowed tools;
 An admin of xomtra can change what the Reader does not see on the admin page *Hidden from
 Reader* (ADR 097): domains, single entities, the state attributes, views and rows per
 call; the defaults above apply until then. The setting is an append-only history in the
-audit database (`access.reader_filter_change`: who, when, why). The admin GUI's database
-role may read and append; the MCP server's role may only call `access.reader_filter()`,
+audit database (`access.role_grant_change`, keyed by role: who, when, why). The admin GUI's database
+role may read and append; the MCP server's role may only call `access.role_grants()`,
 so a compromised MCP server cannot widen its own filter. The server reads the setting at
 most every 30 seconds and keeps the last value read while the database is unavailable
 (calls are refused then anyway, because the audit cannot be written). Entity patterns

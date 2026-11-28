@@ -311,7 +311,7 @@ def reader_server(data: DataAccess, setting: Any) -> Any:
         settings,
         data=data,
         audit=MemoryAuditSink(),
-        reader_filter=CachedReaderFilter(lambda: setting),
+        reader_filter=CachedReaderFilter(lambda: {} if setting is None else {READER[0]: setting}),
     )
 
 

@@ -59,9 +59,9 @@ def test_defaults_follow_the_policy_file() -> None:
 
 def test_cache_keeps_the_last_value_when_the_store_fails() -> None:
     calls: list[int] = []
-    value = ReaderFilter.build(["person.*"])
+    value = {"xomtra.Reader": ReaderFilter.build(["person.*"])}
 
-    def source() -> ReaderFilter:
+    def source() -> dict[str, ReaderFilter]:
         calls.append(1)
         if len(calls) > 1:
             raise RuntimeError("down")
@@ -70,7 +70,7 @@ def test_cache_keeps_the_last_value_when_the_store_fails() -> None:
     cached = CachedReaderFilter(source, ttl=0)
     assert cached.current() == value
     assert cached.current() == value  # store down: the last value stays
-    assert CachedReaderFilter(None).current() is None
+    assert CachedReaderFilter(None).current() == {}
 
 
 def client_for(
@@ -96,15 +96,24 @@ async def test_page_save_exceptions_and_reset() -> None:
         shown = await client.get("/admin/reader")
         assert shown.status_code == 200
         assert "The defaults are in force." in shown.text
-        assert "name='d:person' value=1 checked" in shown.text
+        assert "name='d:person' value=1 aria-label" in shown.text  # hidden: not ticked
+        assert "name='ld:person' value=1" in shown.text
         assert "hidden by default" in shown.text
 
-        # Show device_tracker and lock, keep the rest; attributes visible; fewer rows.
+        # The Reader may read device_tracker, lock and the geocoded pattern; person and
+        # zone stay hidden; attributes readable; fewer rows.
         form = {
             "action": "save",
-            "d:person": "1",
-            "d:zone": "1",
-            "p:*_location": "1",
+            "ld:person": "1",
+            "ld:zone": "1",
+            "ld:device_tracker": "1",
+            "d:device_tracker": "1",
+            "ld:lock": "1",
+            "d:lock": "1",
+            "lp:*_location": "1",
+            "lp:*_geocoded_location": "1",
+            "p:*_geocoded_location": "1",
+            "show_attributes": "1",
             "v:entities": "1",
             "v:states": "1",
             "max_rows": "200",
@@ -140,7 +149,7 @@ async def test_page_save_exceptions_and_reset() -> None:
         assert bad.status_code == 400
         bad = await post(client, **(form | {"max_rows": "x"}))
         assert bad.status_code == 400
-        bad = await post(client, **(form | {"p:x'; drop": "1"}))
+        bad = await post(client, **(form | {"lp:x'; drop": "1"}))
         assert bad.status_code == 400
 
         assert (await post(client, action="reset")).status_code == 303

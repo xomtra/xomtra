@@ -3,7 +3,7 @@
 What the role xomtra.Reader may not see through MCP: whole domains, other patterns of the
 policy (location sensors), single entities (exceptions both ways), the state attributes,
 the views it may read and its row limit. The defaults come from the policy file; every
-change is appended to ``access.reader_filter_change`` with who, when and why, and to the
+change is appended to ``access.role_grant_change`` with who, when and why, and to the
 audit. The MCP server reads the setting at most every 30 seconds and applies it inside
 the database, in every tool including ``query_sql``.
 """
@@ -283,8 +283,9 @@ class ReaderPage:
         rows = []
         for d in domains:
             box = (
+                f"<input type=hidden name='ld:{e(d)}' value=1>"
                 f"<input type=checkbox name='d:{e(d)}' value=1"
-                f"{' checked' if d in hidden else ''} aria-label='hide'>"
+                f"{'' if d in hidden else ' checked'} aria-label='may read'>"
             )
             rows.append(
                 [
@@ -296,8 +297,9 @@ class ReaderPage:
             )
         for p in patterns:
             box = (
+                f"<input type=hidden name='lp:{e(p)}' value=1>"
                 f"<input type=checkbox name='p:{e(p)}' value=1"
-                f"{' checked' if p in setting.patterns else ''} aria-label='hide'>"
+                f"{'' if p in setting.patterns else ' checked'} aria-label='may read'>"
             )
             rows.append(
                 [
@@ -323,14 +325,14 @@ class ReaderPage:
             f"<form method=post action='{prefix()}{PATH}'>"
             "<input type=hidden name=action value=save>"
             "<h2>Domains and patterns</h2>"
-            "<p class=muted>Tick what the Reader must not see. Domains not ticked are "
-            "visible, including new ones that appear later.</p>"
+            "<p class=muted>Tick what the Reader may read. What is not ticked is hidden "
+            "from it; domains that appear later are readable until you untick them.</p>"
             + lake
-            + table(["hide", "domain", "entities", ""], rows, {2}, trusted_html={0, 1})
+            + table(["may read", "domain", "entities", ""], rows, {2}, trusted_html={0, 1})
             + "<h2>State attributes</h2>"
-            "<p><label><input type=checkbox name=hide_attributes value=1"
-            f"{' checked' if setting.hide_attributes else ''}> "
-            "hide the column attributes of states</label></p>"
+            "<p><label><input type=checkbox name=show_attributes value=1"
+            f"{'' if setting.hide_attributes else ' checked'}> "
+            "the Reader may read the column attributes of states</label></p>"
             "<p class=muted>Attributes carry free text such as media titles, addresses, "
             "coordinates or e-mails, also in domains that are not hidden.</p>"
             "<h2>Views and rows</h2>"
@@ -473,11 +475,14 @@ class ReaderPage:
         if action == "reset":
             return None
         if action == "save":
-            domains = [k[2:] for k in form if k.startswith("d:")]
+            # Every listed domain and pattern comes with a hidden field (ld:, lp:); the
+            # ticked ones (d:, p:) may be read, the others are hidden.
+            readable = {k for k in form if k.startswith(("d:", "p:"))}
+            domains = [k[3:] for k in form if k.startswith("ld:") and f"d:{k[3:]}" not in readable]
             bad = [d for d in domains if not DOMAIN_PATTERN.match(f"{d}.*")]
             if bad:
                 raise ReaderFilterError("Unknown domain.")
-            patterns = [k[2:] for k in form if k.startswith("p:")]
+            patterns = [k[3:] for k in form if k.startswith("lp:") and f"p:{k[3:]}" not in readable]
             views = [k[2:] for k in form if k.startswith("v:")]
             try:
                 rows = int(form.get("max_rows", ""))
@@ -492,7 +497,7 @@ class ReaderPage:
             return _with(
                 current,
                 deny=[f"{d}.*" for d in domains] + patterns + list(current.entities),
-                hide_attributes=form.get("hide_attributes") == "1",
+                hide_attributes=form.get("show_attributes") != "1",
                 views=views,
                 max_rows=rows,
             )
