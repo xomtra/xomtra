@@ -1,7 +1,7 @@
 # Security principles
 
 How xomtra protects a Home Assistant installation and its history, as the code does it
-today (release 0.9.0). Proposals that are not decided yet are listed at the end.
+today (release 0.11.0). Proposals that are not decided yet are listed at the end.
 To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 
 ## 1. Read only towards Home Assistant
@@ -30,6 +30,13 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   `ha_overview` counts the registries stored in the lake. In the add-on all services
   share one container and the Supervisor's token, and the MCP port is for the LAN
   only.
+- The data are bound to **one Home Assistant instance** (ADR 096): a fingerprint of
+  salted hashes of random device and entity ids from the registries (Home Assistant
+  does not give its instance UUID over the API). The setup page checks a new URL or
+  token before storing it, the ingest after every connect; when another instance
+  answers, nothing of it is written until an admin decides on the page *HA instance*:
+  keep the data (the new connection is refused), or drop them and start over after a
+  typed confirmation.
 - Labels in Home Assistant keep entities out of storage (`xomtra_no_ingest`) or out of the
   analysis (`xomtra_no_analysis`), ADR 044.
 
@@ -41,8 +48,8 @@ Every MCP request carries a bearer token; there is no anonymous access except
 | Mode | Where | How the caller is verified |
 |---|---|---|
 | Local (`XOMTRA_ACCESS_MODE=local`) | add-on, Docker | personal token from the admin GUI |
-| Public with Entra ID (`XOMTRA_AUTH_MODE=entra`) | VM behind Caddy | OAuth 2.1 via FastMCP's OAuth proxy, one fixed tenant (multi-tenant sign-in is refused) |
-| Public with Home Assistant (`XOMTRA_AUTH_MODE=ha`) | VM behind Caddy | OAuth proxy with Home Assistant as the identity provider (ADR 053) |
+| Public with Entra ID (`XOMTRA_AUTH_MODE=entra`) | Docker or VM behind Caddy (`XOMTRA_ACCESS_MODE=public`) | OAuth 2.1 via FastMCP's OAuth proxy, one fixed tenant (multi-tenant sign-in is refused) |
+| Public with Home Assistant (`XOMTRA_AUTH_MODE=ha`) | Docker or VM behind Caddy (`XOMTRA_ACCESS_MODE=public`) | OAuth proxy with Home Assistant as the identity provider (ADR 053) |
 
 **Personal tokens** (`xomtra_mcp/tokens.py`, ADR 059): `xmt_<id>_<secret>` with a
 256-bit secret, shown once. Only the SHA-256 hash is stored, in the schema `access` of the
@@ -160,7 +167,7 @@ stored, the caller gets an error instead of the data.
   HTTP; use it only in a network you trust. It is not meant to be published to the
   internet (claude.ai and other cloud clients cannot reach it).
 - **Docker:** Caddy with a local CA (`Caddyfile.local`), HTTPS in the LAN, HSTS.
-- **VM, public access** (`deploy/caddy/Caddyfile`, ADR 028): TLS from Let's Encrypt via
+- **Public access**, Docker or VM (`XOMTRA_ACCESS_MODE=public`, `deploy/caddy/Caddyfile`, ADR 028): TLS from Let's Encrypt via
   the DNS challenge, no open port 80. The browser sign-in paths (`/authorize`, `/consent`,
   `/auth/callback`) are reachable from anywhere; `/mcp`, `/token`, `/register`, `/revoke`
   and `/.well-known/*` only from Claude's published IP ranges (`CLAUDE_IP_RANGES`);
