@@ -798,7 +798,8 @@ class AdminApp:
             sid,
             str(user.get("idp")),
             str(user.get("sub")),
-            user.get("name") or user.get("username"),
+            # the sign-in name, as before (audit, X-Xomtra-User for the Dagster UI)
+            user.get("username") or user.get("name"),
             hours,
         )
         return self.sessions.dumps({"sid": sid}, hours * 3600)
