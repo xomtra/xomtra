@@ -23,6 +23,16 @@ Add an entry under `[Unreleased]` in every pull request with a user-visible chan
   message; going back means restoring a backup.
   `docker compose run --rm migrate status` shows the versions.
 
+### Security
+
+- Add-on admin GUI behind Home Assistant Ingress is fail-closed: a user is xomtra.Admin
+  only when Home Assistant proves them an administrator (the groups the Supervisor
+  sends, or else Home Assistant's user directory). Before, a request without the
+  groups header made any named HA user an Admin. Other users get the role given to
+  them on the page *Access*, or are refused; users deactivated or removed in Home
+  Assistant are refused. The add-on now also records Home Assistant's user directory
+  every 5 minutes, so tokens follow demoted or deactivated users.
+
 ## [0.11.0] - 2026-11-28
 
 **Upgrade: read this first.** This release changes how sign-in, roles and tokens work
