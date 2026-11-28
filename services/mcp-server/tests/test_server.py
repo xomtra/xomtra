@@ -28,7 +28,8 @@ async def test_tools_without_ha() -> None:
         info = (await client.call_tool("server_info", {})).data
         assert info["home_assistant_configured"] is False
         who = (await client.call_tool("whoami", {})).data
-        assert who["authenticated"] is False
+        assert who["authenticated"] is True  # the development identity, as the policy sees it
+        assert who["roles"] == ["xomtra.Admin"]
 
 
 class OverviewData:

@@ -17,10 +17,11 @@ from xomtra_mcp.admin.config import PREFIX
 @dataclass(frozen=True, slots=True)
 class View:
     prefix: str = PREFIX
-    access: bool = False  # the page Access (Claude connector, public mode with HA sign-in)
+    access: bool = False  # the page Access (users and roles, sign-in with HA or Entra)
     sign_out: bool = True  # no own session behind Ingress, HA signs the user in
     endpoint: str | None = None  # MCP endpoint guessed from the request (Ingress)
     lang: str = "en"  # GUI language (cs, de, en, nl, pl), see i18n.py
+    admin: bool = True  # the signed-in user is an admin; others see only their tokens
 
 
 current: ContextVar[View] = ContextVar("xomtra_admin_view", default=View())  # noqa: B039

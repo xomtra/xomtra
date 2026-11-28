@@ -112,23 +112,8 @@ CREATE TABLE IF NOT EXISTS access.token (
   revoked_by   text,
   last_used_at timestamptz
 );
-CREATE OR REPLACE FUNCTION access.verify_token(digest bytea)
-RETURNS TABLE (id text, owner text, description text, role text, created_at timestamptz,
-  created_by text, expires_at timestamptz, revoked_at timestamptz, revoked_by text,
-  last_used_at timestamptz)
-LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
-  UPDATE access.token t
-  SET last_used_at = CASE
-    WHEN t.last_used_at IS NULL OR t.last_used_at < now() - interval '5 minutes' THEN now()
-    ELSE t.last_used_at END
-  WHERE t.token_hash = digest AND t.revoked_at IS NULL
-    AND (t.expires_at IS NULL OR t.expires_at > now())
-  RETURNING t.id, t.owner, t.description, t.role, t.created_at, t.created_by,
-    t.expires_at, t.revoked_at, t.revoked_by, t.last_used_at
-$f$;
-REVOKE ALL ON FUNCTION access.verify_token(bytea) FROM PUBLIC;
+-- access.verify_token() is defined below, with the users of xomtra (ADR 097 B).
 SELECT format('GRANT USAGE ON SCHEMA access TO %I, %I', :'usr', :'adm') \gexec
-SELECT format('GRANT EXECUTE ON FUNCTION access.verify_token(bytea) TO %I', :'usr') \gexec
 SELECT format('GRANT SELECT, INSERT ON access.token TO %I', :'adm') \gexec
 SELECT format('GRANT UPDATE (revoked_at, revoked_by) ON access.token TO %I', :'adm') \gexec
 
@@ -269,6 +254,154 @@ $f$;
 REVOKE ALL ON FUNCTION access.role_grants() FROM PUBLIC;
 SELECT format('GRANT EXECUTE ON FUNCTION access.role_grants() TO %I, %I', :'usr', :'adm') \gexec
 SELECT format('GRANT SELECT, INSERT ON access.role_grant_change TO %I', :'adm') \gexec
+
+-- Users and roles of xomtra (ADR 097 B, ADR 098). Home Assistant and Entra ID only say
+-- who someone is; xomtra gives the role. A user is a principal: 'ha:<HA user id>' (the
+-- rows of access.ha_user: HA administrators are xomtra.Admin, others get the role an
+-- admin gave them) or 'entra:<tenant id>:<object id>' (access.entra_user). One role per
+-- user; NULL = no access yet. access.role lists the roles (built-in: Admin, Reader).
+CREATE TABLE IF NOT EXISTS access.role (
+  name        text PRIMARY KEY,
+  description text,
+  builtin     boolean NOT NULL DEFAULT false,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  created_by  text,
+  deleted_at  timestamptz
+);
+INSERT INTO access.role (name, description, builtin) VALUES
+  ('xomtra.Admin', 'Everything; fixed', true),
+  ('xomtra.Reader', 'The data without what an admin hides; own tokens', true)
+ON CONFLICT (name) DO NOTHING;
+CREATE TABLE IF NOT EXISTS access.entra_user (
+  principal     text PRIMARY KEY,
+  name          text NOT NULL DEFAULT '',
+  username      text,
+  role          text,
+  is_active     boolean NOT NULL DEFAULT true,
+  first_seen_at timestamptz NOT NULL DEFAULT now(),
+  last_seen_at  timestamptz,
+  changed_at    timestamptz,
+  changed_by    text
+);
+-- An Entra user who signs in. A new row takes the app role of the sign-in as its first
+-- role (installations from before ADR 097 B keep their admins); afterwards only xomtra
+-- changes it.
+CREATE OR REPLACE FUNCTION access.entra_user_seen(p text, user_name text, user_login text,
+  app_role text)
+RETURNS text
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
+  INSERT INTO access.entra_user AS u (principal, name, username, role, last_seen_at)
+  VALUES (p, left(coalesce(user_name, ''), 200), left(user_login, 200),
+    CASE WHEN app_role IN ('xomtra.Admin', 'xomtra.Reader') THEN app_role END, now())
+  ON CONFLICT (principal) DO UPDATE SET name = EXCLUDED.name, username = EXCLUDED.username,
+    last_seen_at = CASE
+      WHEN u.last_seen_at IS NULL OR u.last_seen_at < now() - interval '5 minutes' THEN now()
+      ELSE u.last_seen_at END
+  RETURNING CASE WHEN u.is_active THEN u.role END
+$f$;
+-- The role of a principal now (NULL: none, inactive or unknown).
+CREATE OR REPLACE FUNCTION access.principal_role(p text)
+RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
+  SELECT CASE
+    WHEN p LIKE 'ha:%' THEN (
+      SELECT CASE WHEN NOT u.is_active THEN NULL WHEN u.is_admin THEN 'xomtra.Admin'
+        ELSE u.role END
+      FROM access.ha_user u WHERE u.ha_user_id = substr(p, 4))
+    WHEN p LIKE 'entra:%' THEN (
+      SELECT CASE WHEN e.is_active THEN e.role END
+      FROM access.entra_user e WHERE e.principal = p)
+  END
+$f$;
+REVOKE ALL ON FUNCTION access.entra_user_seen(text, text, text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION access.principal_role(text) FROM PUBLIC;
+SELECT format('GRANT EXECUTE ON FUNCTION access.entra_user_seen(text, text, text, text) TO %I, %I', :'usr', :'adm') \gexec
+SELECT format('GRANT EXECUTE ON FUNCTION access.principal_role(text) TO %I', :'adm') \gexec
+SELECT format('GRANT EXECUTE ON FUNCTION access.ha_user_seen(text, text, boolean) TO %I', :'adm') \gexec
+SELECT format('GRANT SELECT ON access.role, access.entra_user TO %I', :'adm') \gexec
+SELECT format('GRANT UPDATE (role, is_active, changed_at, changed_by) ON access.entra_user TO %I', :'adm') \gexec
+
+-- A token has the role of the user who issued it (as in Home Assistant), at most the
+-- role in its column role (the cap: 'xomtra.Reader' limits it, 'xomtra.Admin' does
+-- not). Tokens from before (user_principal NULL) keep the fixed role they were issued
+-- with until an admin revokes them.
+ALTER TABLE access.token ADD COLUMN IF NOT EXISTS user_principal text;
+CREATE INDEX IF NOT EXISTS token_user ON access.token (user_principal);
+DO $d$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+             WHERE n.nspname = 'access' AND p.proname = 'verify_token'
+               AND NOT 'effective_role' = ANY (coalesce(p.proargnames, '{}'))) THEN
+    DROP FUNCTION access.verify_token(bytea);
+  END IF;
+END $d$;
+CREATE OR REPLACE FUNCTION access.verify_token(digest bytea)
+RETURNS TABLE (id text, owner text, description text, role text, created_at timestamptz,
+  created_by text, expires_at timestamptz, revoked_at timestamptz, revoked_by text,
+  last_used_at timestamptz, user_principal text, effective_role text)
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
+  WITH touched AS (
+    UPDATE access.token t
+    SET last_used_at = CASE
+      WHEN t.last_used_at IS NULL OR t.last_used_at < now() - interval '5 minutes' THEN now()
+      ELSE t.last_used_at END
+    WHERE t.token_hash = digest AND t.revoked_at IS NULL
+      AND (t.expires_at IS NULL OR t.expires_at > now())
+    RETURNING t.*
+  ), owner_role AS (
+    SELECT t.*, CASE WHEN t.user_principal IS NULL THEN t.role
+      ELSE access.principal_role(t.user_principal) END AS user_role
+    FROM touched t
+  )
+  SELECT o.id, o.owner, o.description, o.role, o.created_at, o.created_by, o.expires_at,
+    o.revoked_at, o.revoked_by, o.last_used_at, o.user_principal,
+    CASE WHEN o.user_role IS NULL THEN NULL
+      WHEN o.role = 'xomtra.Admin' THEN o.user_role
+      WHEN o.user_role = 'xomtra.Admin' THEN o.role
+      ELSE o.user_role END
+  FROM owner_role o
+$f$;
+REVOKE ALL ON FUNCTION access.verify_token(bytea) FROM PUBLIC;
+SELECT format('GRANT EXECUTE ON FUNCTION access.verify_token(bytea) TO %I', :'usr') \gexec
+
+-- Sessions of the admin GUI are rows of access.session too (kind 'admin', ADR 098 N5):
+-- the cookie carries only their id, so signing out, disconnecting a user everywhere and
+-- a changed role take effect at once. The MCP server checks connector sessions only.
+ALTER TABLE access.session ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'connector';
+CREATE INDEX IF NOT EXISTS session_subject ON access.session (subject);
+CREATE OR REPLACE FUNCTION access.session_check(sid text)
+RETURNS TABLE (id text, idp text, subject text, name text, created_at timestamptz,
+  expires_at timestamptz, last_used_at timestamptz, revoked_at timestamptz, revoked_by text,
+  is_admin boolean, role text, is_active boolean)
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
+  WITH touched AS (
+    UPDATE access.session s SET last_used_at = CASE
+        WHEN s.last_used_at IS NULL OR s.last_used_at < now() - interval '5 minutes' THEN now()
+        ELSE s.last_used_at END
+    WHERE s.id = sid AND s.kind = 'connector'
+    RETURNING s.*
+  )
+  SELECT t.id, t.idp, t.subject, t.name, t.created_at, t.expires_at, t.last_used_at,
+    t.revoked_at, t.revoked_by, coalesce(u.is_admin, false), u.role,
+    coalesce(u.is_active, true)
+  FROM touched t LEFT JOIN access.ha_user u ON u.ha_user_id = t.subject
+$f$;
+SELECT format('GRANT INSERT ON access.session TO %I', :'adm') \gexec
+SELECT format('GRANT UPDATE (last_used_at) ON access.session TO %I', :'adm') \gexec
+
+-- One-time codes (ADR 098 N4): the setup link before Home Assistant is connected and the
+-- first admin with Entra ID. 128 random bits, only the hash is stored, valid 24 hours,
+-- used up by the first use. Issued by `xomtra-admin setup-link` (access to the server).
+CREATE TABLE IF NOT EXISTS access.bootstrap (
+  id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  code_hash  bytea NOT NULL UNIQUE,
+  purpose    text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  used_at    timestamptz,
+  used_by    text
+);
+SELECT format('GRANT SELECT, INSERT ON access.bootstrap TO %I', :'adm') \gexec
+SELECT format('GRANT UPDATE (used_at, used_by) ON access.bootstrap TO %I', :'adm') \gexec
 
 -- Analysis settings changed in the admin GUI (ADR 060): an append-only history, the
 -- latest row of a key is its value (NULL = back to the environment or the default). The

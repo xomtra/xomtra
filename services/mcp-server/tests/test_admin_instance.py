@@ -1,7 +1,6 @@
 """The Home Assistant instance the data belong to, and starting over (ADR 096)."""
 
 import re
-import time
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -12,9 +11,11 @@ from pydantic import SecretStr
 from hacore.ha_connection import HAConnection
 from hacore.ha_instance import Identity, fingerprint
 from hacore.testing import VALID_TOKEN, FakeHA, running_fake_ha
+from xomtra_mcp.access import MemoryAccessStore
 from xomtra_mcp.admin import app as app_module
-from xomtra_mcp.admin import i18n, setup
+from xomtra_mcp.admin import bootstrap, i18n
 from xomtra_mcp.admin.app import SESSION_COOKIE, AdminApp
+from xomtra_mcp.admin.bootstrap import MemoryBootstrapStore
 from xomtra_mcp.admin.config import AdminSettings
 from xomtra_mcp.admin.instance import (
     CONFIRM_WORDS,
@@ -88,28 +89,27 @@ class Harness:
             audit_pg_host="postgres",
             audit_admin_password=SecretStr("pw"),
         )
+        self.access = MemoryAccessStore()
+        self.access.ha_user_seen("u1", "alex", True)
+        self.codes = MemoryBootstrapStore()
         self.admin = AdminApp(
             self.settings,
             data=None,
             audit=self.audit,
             instances=self.store,
+            access=self.access,
+            codes=self.codes,
             wipe=wipe,
             reset_grace=0,
         )
         self.admin.ha = self.resolver  # type: ignore[assignment]
         self.app = self.admin.build()
 
-    def client(self, *, signed_in: bool = True) -> httpx2.AsyncClient:
+    async def client(self, *, signed_in: bool = True) -> httpx2.AsyncClient:
         cookies = {}
         if signed_in:
-            user = {
-                "sub": "u1",
-                "username": "md",
-                "roles": [self.settings.admin_role],
-                "idp": "ha",
-                "iat": time.time(),
-            }
-            cookies[SESSION_COOKIE] = self.admin.sessions.dumps(user, 3600)
+            user = {"sub": "u1", "name": "alex", "roles": ["xomtra.Admin"], "idp": "ha"}
+            cookies[SESSION_COOKIE] = await self.admin.start_session(user)
         return httpx2.AsyncClient(
             transport=httpx2.ASGITransport(app=self.app), base_url=BASE, cookies=cookies
         )
@@ -136,7 +136,7 @@ async def test_new_token_for_another_instance_asks_and_no_keeps_everything(
 ) -> None:
     _, cabin_url = cabin
     h = Harness(monkeypatch, HAConnection("http://home:8123", "old", "stored"))
-    async with h.client() as client:
+    async with await h.client() as client:
         asked = await client.post("/admin/setup", data={"url": cabin_url, "token": VALID_TOKEN})
         assert asked.status_code == 409
         assert "This is another Home Assistant instance" in asked.text
@@ -163,7 +163,7 @@ async def test_yes_backup_word_then_reset_to_the_new_instance(
 ) -> None:
     _, cabin_url = cabin
     h = Harness(monkeypatch, HAConnection("http://home:8123", "old", "stored"))
-    async with h.client() as client:
+    async with await h.client() as client:
         asked = await client.post("/admin/setup", data={"url": cabin_url, "token": VALID_TOKEN})
         pending = _pending(asked.text)
         backup = await client.post(
@@ -202,13 +202,13 @@ async def test_yes_backup_word_then_reset_to_the_new_instance(
         assert h.store.bound["location_name"] == "Cabin"
         assert h.store.bound["origin"] == "reset"
         reset = h.store.reset_rows[-1]
-        assert (reset.outcome, reset.backup, reset.requested_by) == ("ok", "none", "md")
+        assert (reset.outcome, reset.backup, reset.requested_by) == ("ok", "none", "alex")
         # Sessions from before the reset end: sign in with the new Home Assistant.
         after = await client.get("/admin/instance")
         assert after.status_code == 303
     steps = [r.arguments.get("step") for r in h.audit.records if r.tool == "admin:instance_reset"]
     assert steps[-3:] == ["final", "start", "done"]
-    async with h.client() as client:
+    async with await h.client() as client:
         page = await client.get("/admin/instance")
         assert page.status_code == 200
         assert "Cabin" in page.text
@@ -224,7 +224,7 @@ async def test_the_same_instance_with_a_new_token_is_stored_without_a_question(
     h.store.bind(
         Identity(fingerprint(["dev-x", "dev-gone"]), "Cabin"), cabin_url, "connect", "ingest"
     )
-    async with h.client() as client:
+    async with await h.client() as client:
         done = await client.post("/admin/setup", data={"url": cabin_url, "token": VALID_TOKEN})
     assert done.status_code == 200, done.text
     assert len(h.saved) == 1
@@ -239,7 +239,7 @@ async def test_conflict_seen_by_the_ingest_shows_a_banner(
     h = Harness(monkeypatch, HAConnection(cabin_url, VALID_TOKEN, "env"))
     assert h.store.bound is not None
     h.store.conflict(h.store.bound["id"], Identity(frozenset(), "Cabin"), cabin_url, "ingest")
-    async with h.client() as client:
+    async with await h.client() as client:
         overview = await client.get("/admin/")
         assert "Another Home Assistant instance answers at the connection." in overview.text
         page = await client.get("/admin/instance")
@@ -256,8 +256,8 @@ async def test_setup_code_may_answer_for_copied_data(
     # Data copied from another installation, no connection stored yet: the setup code.
     _, cabin_url = cabin
     h = Harness(monkeypatch, None)
-    code = setup.setup_code(SESSION_KEY)
-    async with h.client(signed_in=False) as client:
+    code = h.codes.issue(bootstrap.SETUP)
+    async with await h.client(signed_in=False) as client:
         asked = await client.post(
             "/admin/setup", data={"code": code, "url": cabin_url, "token": VALID_TOKEN}
         )
@@ -276,7 +276,7 @@ async def test_setup_code_may_answer_for_copied_data(
 
 async def test_expired_or_forged_question_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     h = Harness(monkeypatch, HAConnection("http://home:8123", "old", "stored"))
-    async with h.client() as client:
+    async with await h.client() as client:
         resp = await client.post(
             "/admin/instance/reset", data={"step": "run", "pending": "forged", "word": "DELETE"}
         )

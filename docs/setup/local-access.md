@@ -71,12 +71,21 @@ exception nor a CA it has not been given; without it, it fails with
 
 ## 3. Issue a token
 
-Open `https://<local-host>/admin/`, sign in (Home Assistant administrator) and go to
-**MCP tokens**: who it is for, a description (device or app), role (`xomtra.Reader` or
-`xomtra.Admin`) and expiry. The token (`xmt_…`) is shown **once**, together with ready
-instructions for the clients. Only its SHA-256 hash is stored; revoking takes effect
-within 30 seconds. Issue one token per person and device, so that you can revoke one
+Open `https://<local-host>/admin/`, sign in and go to **MCP tokens**: a description
+(device or app), the role and expiry. Like a long-lived token in Home Assistant, a token
+has **the role of the user who issued it** (ADR 097 B), checked at every call: an admin
+may limit it to `xomtra.Reader` (recommended) or give it the full role `xomtra.Admin`; a
+user with the role Reader issues Reader tokens. When the user's role changes or the user
+loses access, their tokens follow within 30 seconds. The token (`xmt_…`) is shown
+**once**, together with ready instructions for the clients. Only its SHA-256 hash is
+stored; revoking takes effect within 30 seconds. Admins see and revoke every token,
+everyone else only their own. Issue one token per device, so that you can revoke one
 without the others and the audit shows who asked what.
+
+Other people of the household get their own Home Assistant user without administrator
+rights. An administrator gives that user the role `xomtra.Reader` on the page **Access**;
+then the user signs in to the admin GUI and issues their own tokens. Tokens issued
+before 0.11 keep the role they were issued with until you revoke them.
 
 ## 4. Connect a client
 

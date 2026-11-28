@@ -1,10 +1,16 @@
 """Personal access tokens for the local access mode (ADR 056, ADR 059).
 
-An admin issues a token in the admin GUI (description, role, expiry) and sees it once.
+A user issues a token in the admin GUI (description, expiry) and sees it once. Like a
+long-lived token of Home Assistant, a token has the role of the user who issued it
+(ADR 097 B), checked at every call: a lower role, a removed or deactivated user take
+effect within 30 seconds. ``role`` is the token's cap: ``xomtra.Reader`` limits it,
+``xomtra.Admin`` does not. Tokens from before (no user) keep their fixed role.
+
 Only its SHA-256 hash is stored, in the schema ``access`` of the audit database:
 
 * the MCP server's role may only call ``access.verify_token(hash)`` (SECURITY DEFINER),
-  which returns the token's id, owner and role if it is valid and records the last use;
+  which returns the token's id, owner and role in force if it is valid and records the
+  last use;
 * the admin GUI's role may list, insert and revoke tokens, never delete them.
 
 Tokens look like ``xmt_<id>_<secret>``: the prefix lets secret scanners recognise them,
@@ -24,6 +30,8 @@ from typing import Any, Protocol
 
 from fastmcp.server.auth import TokenVerificationError, TokenVerifier
 from fastmcp.server.auth.auth import AccessToken
+
+from xomtra_mcp.access import capped
 
 PREFIX = "xmt_"
 IDP = "token"
@@ -52,6 +60,10 @@ class TokenInfo:
     revoked_at: datetime | None = None
     revoked_by: str | None = None
     last_used_at: datetime | None = None
+    # The user who issued it (ADR 097 B); None: a token from before, with a fixed role.
+    user_principal: str | None = None
+    # The role in force, as verify() found it (the user's role, at most ``role``).
+    effective_role: str | None = None
 
     def active(self, now: datetime | None = None) -> bool:
         now = now or datetime.now(UTC)
@@ -73,9 +85,10 @@ class TokenStore(Protocol):
         role: str,
         created_by: str | None,
         expires_at: datetime | None,
+        user_principal: str | None = None,
     ) -> tuple[TokenInfo, str]: ...
 
-    def list(self) -> list[TokenInfo]: ...
+    def list(self, user_principal: str | None = None) -> list[TokenInfo]: ...
 
     def revoke(self, token_id: str, revoked_by: str | None) -> bool: ...
 
@@ -85,13 +98,19 @@ class MemoryTokenStore:
     """In-memory store (tests, local development)."""
 
     tokens: dict[bytes, TokenInfo] = field(default_factory=dict)
+    # The role of a user now (e.g. MemoryAccessStore.principal_role); None: every
+    # user has the token's own role.
+    role_of: Any = None
 
     def verify(self, digest: bytes) -> TokenInfo | None:
         info = self.tokens.get(digest)
         if info is None or not info.active():
             return None
         info.last_used_at = datetime.now(UTC)
-        return replace(info)
+        role: str | None = info.role
+        if info.user_principal is not None and self.role_of is not None:
+            role = capped(self.role_of(info.user_principal), info.role)
+        return replace(info, effective_role=role)
 
     def issue(
         self,
@@ -101,6 +120,7 @@ class MemoryTokenStore:
         role: str,
         created_by: str | None,
         expires_at: datetime | None,
+        user_principal: str | None = None,
     ) -> tuple[TokenInfo, str]:
         token_id, token = new_token()
         info = TokenInfo(
@@ -111,13 +131,20 @@ class MemoryTokenStore:
             created_at=datetime.now(UTC),
             created_by=created_by,
             expires_at=expires_at,
+            user_principal=user_principal,
         )
         self.tokens[token_hash(token)] = info
         return replace(info), token
 
-    def list(self) -> list[TokenInfo]:
+    def list(self, user_principal: str | None = None) -> list[TokenInfo]:
         return sorted(
-            (replace(i) for i in self.tokens.values()), key=lambda i: i.created_at, reverse=True
+            (
+                replace(i)
+                for i in self.tokens.values()
+                if user_principal is None or i.user_principal == user_principal
+            ),
+            key=lambda i: i.created_at,
+            reverse=True,
         )
 
     def revoke(self, token_id: str, revoked_by: str | None) -> bool:
@@ -130,7 +157,7 @@ class MemoryTokenStore:
 
 COLUMNS = (
     "id, owner, description, role, created_at, created_by, expires_at, revoked_at, "
-    "revoked_by, last_used_at"
+    "revoked_by, last_used_at, user_principal"
 )
 
 
@@ -167,7 +194,9 @@ class PostgresTokenStore:
         return TokenInfo(*row)
 
     def verify(self, digest: bytes) -> TokenInfo | None:
-        rows = self._run(f"SELECT {COLUMNS} FROM access.verify_token(%s)", (digest,))
+        rows = self._run(
+            f"SELECT {COLUMNS}, effective_role FROM access.verify_token(%s)", (digest,)
+        )
         return self._info(rows[0]) if rows else None
 
     def issue(
@@ -178,17 +207,35 @@ class PostgresTokenStore:
         role: str,
         created_by: str | None,
         expires_at: datetime | None,
+        user_principal: str | None = None,
     ) -> tuple[TokenInfo, str]:
         token_id, token = new_token()
         rows = self._run(
             "INSERT INTO access.token (id, token_hash, owner, description, role, created_by, "
-            f"expires_at) VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING {COLUMNS}",
-            (token_id, token_hash(token), owner, description, role, created_by, expires_at),
+            f"expires_at, user_principal) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
+            f"RETURNING {COLUMNS}",
+            (
+                token_id,
+                token_hash(token),
+                owner,
+                description,
+                role,
+                created_by,
+                expires_at,
+                user_principal,
+            ),
         )
         return self._info(rows[0]), token
 
-    def list(self) -> list[TokenInfo]:
-        rows = self._run(f"SELECT {COLUMNS} FROM access.token ORDER BY created_at DESC", ())
+    def list(self, user_principal: str | None = None) -> list[TokenInfo]:
+        if user_principal is None:
+            rows = self._run(f"SELECT {COLUMNS} FROM access.token ORDER BY created_at DESC", ())
+        else:
+            rows = self._run(
+                f"SELECT {COLUMNS} FROM access.token WHERE user_principal = %s "
+                "ORDER BY created_at DESC",
+                (user_principal,),
+            )
         return [self._info(r) for r in rows]
 
     def revoke(self, token_id: str, revoked_by: str | None) -> bool:
@@ -227,6 +274,8 @@ class PersonalTokenVerifier(TokenVerifier):
             raise TokenVerificationError("Token store unavailable") from err
         result = None
         if info is not None:
+            role = info.effective_role
+            # No role in force (user removed, deactivated or waiting): only whoami.
             result = AccessToken(
                 token=token,
                 client_id=f"token:{info.id}",
@@ -237,7 +286,7 @@ class PersonalTokenVerifier(TokenVerifier):
                     "sub": f"token:{info.id}",
                     "name": info.description,
                     "preferred_username": info.owner,
-                    "roles": [info.role],
+                    "roles": [role] if role else [],
                     "idp": IDP,
                 },
             )

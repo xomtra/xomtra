@@ -149,10 +149,9 @@ def roles_for(
     ``listed`` is the role from the access list of the admin GUI (ADR 081); it applies
     to users who are not HA administrators and takes precedence over ``role_map.user``.
     """
-    if allowed:
-        wanted = {a.casefold() for a in allowed}
-        if user.id.casefold() not in wanted and user.name.casefold() not in wanted:
-            return []
+    if allowed and user.id not in set(allowed):
+        # By id only: names in Home Assistant are not unique (ADR 098 N7).
+        return []
     role = role_map.admin if user.admin else (listed or role_map.user)
     return [role] if role else []
 

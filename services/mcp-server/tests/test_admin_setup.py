@@ -13,9 +13,10 @@ from hacore.ha_connection import HAConnection
 from hacore.ha_instance import Identity
 from hacore.testing import VALID_TOKEN, FakeHA, running_fake_ha
 from xomtra_mcp.admin import app as app_module
-from xomtra_mcp.admin import setup
+from xomtra_mcp.admin import bootstrap
 from xomtra_mcp.admin.__main__ import _announce_setup, main
 from xomtra_mcp.admin.app import AdminApp, _default_ha_port
+from xomtra_mcp.admin.bootstrap import MemoryBootstrapStore
 from xomtra_mcp.admin.config import AdminSettings
 from xomtra_mcp.admin.instance import MemoryAdminInstanceStore
 from xomtra_mcp.audit import MemoryAuditSink
@@ -71,7 +72,7 @@ def settings(**kwargs: Any) -> AdminSettings:
 
 
 def make_app(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, codes: MemoryBootstrapStore | None = None
 ) -> tuple[Any, MemoryResolver, MemoryAuditSink, list[dict[str, Any]]]:
     audit, saved = MemoryAuditSink(), []
     resolver = MemoryResolver()
@@ -81,7 +82,13 @@ def make_app(
         resolver.current = HAConnection(url, token, "stored")
 
     monkeypatch.setattr(app_module, "save_connection", save)
-    admin = AdminApp(settings(), data=None, audit=audit, instances=MemoryAdminInstanceStore())
+    admin = AdminApp(
+        settings(),
+        data=None,
+        audit=audit,
+        instances=MemoryAdminInstanceStore(),
+        codes=codes or MemoryBootstrapStore(),
+    )
     admin.ha = resolver  # type: ignore[assignment]
     return admin.build(), resolver, audit, saved
 
@@ -90,15 +97,23 @@ def client_for(app: Any) -> httpx2.AsyncClient:
     return httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url=BASE)
 
 
-def test_code_is_stable_and_compared_loosely() -> None:
-    code = setup.setup_code(SESSION_KEY)
-    assert code == setup.setup_code(SESSION_KEY)
-    assert code != setup.setup_code("t" * 40)
-    assert len(code) == 19
-    assert code.count("-") == 3
-    assert setup.code_matches(SESSION_KEY, code.lower())
-    assert setup.code_matches(SESSION_KEY, code.replace("-", ""))
-    assert not setup.code_matches(SESSION_KEY, "AAAA-BBBB-CCCC-DDDD")
+def test_one_time_codes() -> None:
+    """ADR 098 N4: random, compared loosely, for one purpose, used up once, expiring."""
+    codes = MemoryBootstrapStore()
+    code = codes.issue(bootstrap.SETUP)
+    assert len(code) == 39
+    assert code.count("-") == 7
+    assert code != codes.issue(bootstrap.SETUP)
+    assert codes.valid(code.lower(), bootstrap.SETUP)
+    assert codes.valid(code.replace("-", ""), bootstrap.SETUP)
+    assert not codes.valid(code, bootstrap.ADMIN)  # another purpose
+    assert not codes.valid("AAAA-BBBB-CCCC-DDDD", bootstrap.SETUP)
+    assert codes.use(code, bootstrap.SETUP, "x")
+    assert not codes.use(code, bootstrap.SETUP, "x")  # once
+    assert not codes.valid(code, bootstrap.SETUP)
+    old = codes.issue(bootstrap.ADMIN, hours=0)
+    assert not codes.valid(old, bootstrap.ADMIN)  # expired
+    assert bootstrap.code_hash(code) != bootstrap.code_hash(old)
 
 
 def test_settings_need_no_ha_url_with_the_store() -> None:
@@ -111,8 +126,9 @@ async def test_setup_with_code_then_sign_in(
     fake_ha: tuple[FakeHA, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _, ha_url = fake_ha
-    app, resolver, audit, saved = make_app(monkeypatch)
-    code = setup.setup_code(SESSION_KEY)
+    codes = MemoryBootstrapStore()
+    code = codes.issue(bootstrap.SETUP)
+    app, resolver, audit, saved = make_app(monkeypatch, codes)
     async with client_for(app) as client:
         # Nobody can sign in yet: the sign-in leads to the setup page.
         login = await client.get("/admin/login")
@@ -151,6 +167,7 @@ async def test_setup_with_code_then_sign_in(
             "setup",
         )
         assert resolver.invalidated == 1
+        assert not codes.valid(code, bootstrap.SETUP)
         # The code is used up: the page now needs a signed-in administrator.
         again = await client.get("/admin/setup", params={"code": code})
         assert again.status_code == 303
@@ -169,8 +186,9 @@ async def test_setup_refuses_cross_site_post(
     fake_ha: tuple[FakeHA, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _, ha_url = fake_ha
-    app, _, _, saved = make_app(monkeypatch)
-    code = setup.setup_code(SESSION_KEY)
+    codes = MemoryBootstrapStore()
+    code = codes.issue(bootstrap.SETUP)
+    app, _, _, saved = make_app(monkeypatch, codes)
     async with client_for(app) as client:
         resp = await client.post(
             "/admin/setup",
@@ -196,22 +214,32 @@ def test_setup_link_is_logged(
     class Empty(MemoryResolver):
         pass
 
+    codes = MemoryBootstrapStore()
     monkeypatch.setattr(AdminSettings, "ha_resolver", lambda self: Empty())
+    monkeypatch.setattr("xomtra_mcp.admin.__main__.PostgresBootstrapStore", lambda dsn: codes)
     with caplog.at_level(logging.WARNING):
         _announce_setup(settings())
-    assert f"{BASE}/admin/setup?code={setup.setup_code(SESSION_KEY)}" in caplog.text
+    code = caplog.text.split(f"{BASE}/admin/setup?code=", 1)[1].split()[0]
+    assert codes.valid(code, bootstrap.SETUP)
 
 
 def test_setup_link_command_prints_the_link(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    codes = MemoryBootstrapStore()
     monkeypatch.setattr(AdminSettings, "ha_resolver", lambda self: MemoryResolver())
     monkeypatch.setattr("xomtra_mcp.admin.__main__.AdminSettings", settings)
+    monkeypatch.setattr("xomtra_mcp.admin.__main__.PostgresBootstrapStore", lambda dsn: codes)
     with pytest.raises(SystemExit) as exit_info:
         main(["setup-link"])
     assert exit_info.value.code == 0
     out = capsys.readouterr().out
-    assert f"{BASE}/admin/setup?code={setup.setup_code(SESSION_KEY)}" in out
+    first = out.split(f"{BASE}/admin/setup?code=", 1)[1].split()[0]
+    assert codes.valid(first, bootstrap.SETUP)
+    with pytest.raises(SystemExit):
+        main(["setup-link"])
+    second = capsys.readouterr().out.split("code=", 1)[1].split()[0]
+    assert second != first  # a new code each time
 
 
 def test_setup_link_command_once_connected(
@@ -247,8 +275,9 @@ async def test_setup_without_port_tries_8123_then_hints(
     fake_ha: tuple[FakeHA, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _, ha_url = fake_ha
-    app, _, _, saved = make_app(monkeypatch)
-    code = setup.setup_code(SESSION_KEY)
+    codes = MemoryBootstrapStore()
+    code = codes.issue(bootstrap.SETUP)
+    app, _, _, saved = make_app(monkeypatch, codes)
     tried: list[str] = []
     real = app_module.status.ha_status
 
@@ -275,7 +304,8 @@ async def test_setup_without_port_tries_8123_then_hints(
         return await real("http://127.0.0.1:9", token)
 
     monkeypatch.setattr(app_module.status, "ha_status", unreachable)
-    app, _, _, saved = make_app(monkeypatch)
+    code = codes.issue(bootstrap.SETUP)
+    app, _, _, saved = make_app(monkeypatch, codes)
     async with client_for(app) as client:
         failed = await client.post(
             "/admin/setup", data={"code": code, "url": "http://192.0.2.5", "token": VALID_TOKEN}

@@ -8,7 +8,8 @@
    "search": "hledat",
    "description (optional)": "popis (nepovinné)",
    "name of a new set": "název nové sady",
-   "search entities": "hledat entity"
+   "search entities": "hledat entity",
+   "XXXX-XXXX-XXXX-XXXX-…": "XXXX-XXXX-XXXX-XXXX-…"
   },
   "de": {
    "device or app, e.g. Jana laptop, Claude Desktop": "Gerät oder App, z. B. Janas Laptop, Claude Desktop",
@@ -18,7 +19,8 @@
    "search": "suchen",
    "description (optional)": "Beschreibung (optional)",
    "name of a new set": "Name eines neuen Sets",
-   "search entities": "Entitäten suchen"
+   "search entities": "Entitäten suchen",
+   "XXXX-XXXX-XXXX-XXXX-…": "XXXX-XXXX-XXXX-XXXX-…"
   },
   "nl": {
    "device or app, e.g. Jana laptop, Claude Desktop": "apparaat of app, bijv. laptop van Jana, Claude Desktop",
@@ -28,7 +30,8 @@
    "search": "zoeken",
    "description (optional)": "beschrijving (optioneel)",
    "name of a new set": "naam van een nieuwe set",
-   "search entities": "entiteiten zoeken"
+   "search entities": "entiteiten zoeken",
+   "XXXX-XXXX-XXXX-XXXX-…": "XXXX-XXXX-XXXX-XXXX-…"
   },
   "pl": {
    "device or app, e.g. Jana laptop, Claude Desktop": "urządzenie lub aplikacja, np. laptop Jany, Claude Desktop",
@@ -38,7 +41,8 @@
    "search": "szukaj",
    "description (optional)": "opis (opcjonalnie)",
    "name of a new set": "nazwa nowego zestawu",
-   "search entities": "szukaj encji"
+   "search entities": "szukaj encji",
+   "XXXX-XXXX-XXXX-XXXX-…": "XXXX-XXXX-XXXX-XXXX-…"
   }
  },
  "text": {
@@ -477,7 +481,32 @@
    "A token is a long-lived key in the client. If it leaks, an Admin token reveals more. Use it only on your own device.": "Token je dlouhodobý klíč uložený v klientovi. Když unikne, token Admina prozradí víc. Používejte ho jen na vlastním zařízení.",
    "Tick what the Reader may read. What is not ticked is hidden from it; domains that appear later are readable until you untick them.": "Zaškrtněte, co Reader smí číst. Co zaškrtnuté není, je před ním skryté; domény, které přibudou později, smí číst, dokud je neodškrtnete.",
    "the Reader may read the column attributes of states": "Reader smí číst sloupec attributes v states",
-   "new since the last change": "nová od poslední změny"
+   "new since the last change": "nová od poslední změny",
+   "(at most)": "(nejvýš)",
+   "(you)": "(vy)",
+   "(fixed, from before)": "(pevná, z dřívějška)",
+   "role of the user": "role uživatele",
+   "Each device or app gets its own token. A token has your role in xomtra, like a long-lived token in Home Assistant; you can limit it to the role xomtra.Reader. A token is shown once; only its hash is stored. Revoked tokens and changed roles take effect within 30 seconds.": "Každé zařízení nebo aplikace dostane vlastní token. Token má vaši roli v xomtře, stejně jako dlouhodobý token v Home Assistantu; můžete ho omezit na roli xomtra.Reader. Token se zobrazí jen jednou; ukládá se jen jeho hash. Zneplatněné tokeny a změněné role platí do 30 sekund.",
+   "Limit to xomtra.Reader": "Omezit na xomtra.Reader",
+   "Your role, xomtra.Admin": "Vaše role, xomtra.Admin",
+   "The token has your role, xomtra.Reader.": "Token má vaši roli, xomtra.Reader.",
+   "Your role may not open this page.": "Vaše role tuto stránku otevřít nesmí.",
+   "Your MCP tokens": "Vaše MCP tokeny",
+   "Unavailable": "Nedostupné",
+   "The database is unavailable.": "Databáze není dostupná.",
+   "Not allowed.": "Není povoleno.",
+   "Entra ID sent no tenant or object id.": "Entra ID neposlal ID tenanta ani objektu.",
+   "Your account has no access to xomtra yet: an admin of xomtra gives it on the page Access.": "Váš účet zatím nemá do xomtry přístup: dá vám ho admin xomtry na stránce Přístup.",
+   "Your Home Assistant account has no access to xomtra yet: an administrator gives it on the page Access.": "Váš účet Home Assistantu zatím nemá do xomtry přístup: dá vám ho administrátor na stránce Přístup.",
+   "Home Assistant did not name a user of xomtra for this request. Open xomtra from the Home Assistant sidebar as an administrator.": "Home Assistant u tohoto požadavku neuvedl uživatele xomtry. Otevřete xomtru z postranního panelu Home Assistantu jako administrátor.",
+   "Disconnect everywhere": "Odpojit všude",
+   "removed or deactivated in Home Assistant": "odebrán nebo deaktivován v Home Assistantu",
+   "Home Assistant says who someone is, xomtra gives the role. Home Assistant administrators always have the role xomtra.Admin. Other users get no access until you give them the role xomtra.Reader here: then they sign in to this admin GUI for their own MCP tokens only. A user appears in this list after their first sign-in.": "Home Assistant říká, kdo kdo je, roli dává xomtra. Administrátoři Home Assistantu mají vždy roli xomtra.Admin. Ostatní uživatelé nemají přístup, dokud jim tu nedáte roli xomtra.Reader: pak se do tohoto adminu přihlásí jen kvůli svým MCP tokenům. Uživatel se v seznamu objeví po svém prvním přihlášení.",
+   "xomtra reads the users of Home Assistant every 5 minutes: removed or deactivated users and changed administrator rights take effect within minutes.": "xomtra čte uživatele Home Assistantu každých 5 minut: odebraní nebo deaktivovaní uživatelé a změněná práva administrátora platí do několika minut.",
+   "xomtra does not see the users of Home Assistant (its Home Assistant token has no administrator rights). When you remove or deactivate someone in Home Assistant, also click Disconnect everywhere for them here.": "xomtra nevidí uživatele Home Assistantu (její token Home Assistantu nemá práva administrátora). Když v Home Assistantu někoho odeberete nebo deaktivujete, klikněte u něj i tady na Odpojit všude.",
+   "Entra ID users": "Uživatelé Entra ID",
+   "Entra ID says who someone is, xomtra gives the role; app roles in Entra are not needed (a new user's app role is taken over once, at the first sign-in). A user appears in this list after their first sign-in and has no access until you give them a role here. You cannot change your own role.": "Entra ID říká, kdo kdo je, roli dává xomtra; role aplikace v Entra nejsou potřeba (roli aplikace nového uživatele xomtra převezme jednou, při prvním přihlášení). Uživatel se v seznamu objeví po svém prvním přihlášení a nemá přístup, dokud mu tu nedáte roli. Svou vlastní roli změnit nemůžete.",
+   "With Entra ID, Entra says who someone is and xomtra gives the role, on the page": "S Entra ID říká Entra, kdo kdo je, a roli dává xomtra na stránce"
   },
   "de": {
    "(max 300)": "(max. 300)",
@@ -916,7 +945,32 @@
    "A token is a long-lived key in the client. If it leaks, an Admin token reveals more. Use it only on your own device.": "Ein Token ist ein langlebiger Schlüssel im Client. Gelangt er nach außen, verrät ein Admin-Token mehr. Verwenden Sie es nur auf Ihrem eigenen Gerät.",
    "Tick what the Reader may read. What is not ticked is hidden from it; domains that appear later are readable until you untick them.": "Haken Sie an, was der Reader lesen darf. Was nicht angehakt ist, bleibt ihm verborgen; Domänen, die später hinzukommen, darf er lesen, bis Sie den Haken entfernen.",
    "the Reader may read the column attributes of states": "der Reader darf die Spalte attributes von states lesen",
-   "new since the last change": "neu seit der letzten Änderung"
+   "new since the last change": "neu seit der letzten Änderung",
+   "(at most)": "(höchstens)",
+   "(you)": "(Sie)",
+   "(fixed, from before)": "(fest, von früher)",
+   "role of the user": "Rolle des Benutzers",
+   "Each device or app gets its own token. A token has your role in xomtra, like a long-lived token in Home Assistant; you can limit it to the role xomtra.Reader. A token is shown once; only its hash is stored. Revoked tokens and changed roles take effect within 30 seconds.": "Jedes Gerät und jede App bekommt einen eigenen Token. Ein Token hat Ihre Rolle in xomtra, wie ein langlebiger Token in Home Assistant; Sie können ihn auf die Rolle xomtra.Reader beschränken. Ein Token wird einmal angezeigt; gespeichert wird nur sein Hash. Widerrufene Tokens und geänderte Rollen gelten nach spätestens 30 Sekunden.",
+   "Limit to xomtra.Reader": "Auf xomtra.Reader beschränken",
+   "Your role, xomtra.Admin": "Ihre Rolle, xomtra.Admin",
+   "The token has your role, xomtra.Reader.": "Der Token hat Ihre Rolle, xomtra.Reader.",
+   "Your role may not open this page.": "Ihre Rolle darf diese Seite nicht öffnen.",
+   "Your MCP tokens": "Ihre MCP-Tokens",
+   "Unavailable": "Nicht verfügbar",
+   "The database is unavailable.": "Die Datenbank ist nicht verfügbar.",
+   "Not allowed.": "Nicht erlaubt.",
+   "Entra ID sent no tenant or object id.": "Entra ID hat keine Mandanten- oder Objekt-ID gesendet.",
+   "Your account has no access to xomtra yet: an admin of xomtra gives it on the page Access.": "Ihr Konto hat noch keinen Zugang zu xomtra: Ein Admin von xomtra gibt ihn auf der Seite Zugriff.",
+   "Your Home Assistant account has no access to xomtra yet: an administrator gives it on the page Access.": "Ihr Home-Assistant-Konto hat noch keinen Zugang zu xomtra: Ein Administrator gibt ihn auf der Seite Zugriff.",
+   "Home Assistant did not name a user of xomtra for this request. Open xomtra from the Home Assistant sidebar as an administrator.": "Home Assistant hat für diese Anfrage keinen Benutzer von xomtra genannt. Öffnen Sie xomtra als Administrator über die Seitenleiste von Home Assistant.",
+   "Disconnect everywhere": "Überall trennen",
+   "removed or deactivated in Home Assistant": "in Home Assistant entfernt oder deaktiviert",
+   "Home Assistant says who someone is, xomtra gives the role. Home Assistant administrators always have the role xomtra.Admin. Other users get no access until you give them the role xomtra.Reader here: then they sign in to this admin GUI for their own MCP tokens only. A user appears in this list after their first sign-in.": "Home Assistant sagt, wer jemand ist, xomtra gibt die Rolle. Administratoren von Home Assistant haben immer die Rolle xomtra.Admin. Andere Benutzer haben keinen Zugang, bis Sie ihnen hier die Rolle xomtra.Reader geben: Dann melden sie sich in dieser Admin-Oberfläche nur für ihre eigenen MCP-Tokens an. Ein Benutzer erscheint nach seiner ersten Anmeldung in dieser Liste.",
+   "xomtra reads the users of Home Assistant every 5 minutes: removed or deactivated users and changed administrator rights take effect within minutes.": "xomtra liest die Benutzer von Home Assistant alle 5 Minuten: Entfernte oder deaktivierte Benutzer und geänderte Administratorrechte gelten innerhalb von Minuten.",
+   "xomtra does not see the users of Home Assistant (its Home Assistant token has no administrator rights). When you remove or deactivate someone in Home Assistant, also click Disconnect everywhere for them here.": "xomtra sieht die Benutzer von Home Assistant nicht (sein Home-Assistant-Token hat keine Administratorrechte). Wenn Sie jemanden in Home Assistant entfernen oder deaktivieren, klicken Sie auch hier bei ihm auf Überall trennen.",
+   "Entra ID users": "Benutzer von Entra ID",
+   "Entra ID says who someone is, xomtra gives the role; app roles in Entra are not needed (a new user's app role is taken over once, at the first sign-in). A user appears in this list after their first sign-in and has no access until you give them a role here. You cannot change your own role.": "Entra ID sagt, wer jemand ist, xomtra gibt die Rolle; App-Rollen in Entra sind nicht nötig (die App-Rolle eines neuen Benutzers wird einmal übernommen, bei der ersten Anmeldung). Ein Benutzer erscheint nach seiner ersten Anmeldung in dieser Liste und hat keinen Zugang, bis Sie ihm hier eine Rolle geben. Ihre eigene Rolle können Sie nicht ändern.",
+   "With Entra ID, Entra says who someone is and xomtra gives the role, on the page": "Mit Entra ID sagt Entra, wer jemand ist, und xomtra gibt die Rolle, auf der Seite"
   },
   "nl": {
    "(max 300)": "(max. 300)",
@@ -1353,7 +1407,32 @@
    "A token is a long-lived key in the client. If it leaks, an Admin token reveals more. Use it only on your own device.": "Een token is een langlevende sleutel in de client. Als hij uitlekt, onthult een Admin-token meer. Gebruik het alleen op uw eigen apparaat.",
    "Tick what the Reader may read. What is not ticked is hidden from it; domains that appear later are readable until you untick them.": "Vink aan wat de Reader mag lezen. Wat niet is aangevinkt, blijft voor hem verborgen; domeinen die later verschijnen mag hij lezen tot u ze uitvinkt.",
    "the Reader may read the column attributes of states": "de Reader mag de kolom attributes van states lezen",
-   "new since the last change": "nieuw sinds de laatste wijziging"
+   "new since the last change": "nieuw sinds de laatste wijziging",
+   "(at most)": "(hoogstens)",
+   "(you)": "(u)",
+   "(fixed, from before)": "(vast, van vroeger)",
+   "role of the user": "rol van de gebruiker",
+   "Each device or app gets its own token. A token has your role in xomtra, like a long-lived token in Home Assistant; you can limit it to the role xomtra.Reader. A token is shown once; only its hash is stored. Revoked tokens and changed roles take effect within 30 seconds.": "Elk apparaat of elke app krijgt een eigen token. Een token heeft uw rol in xomtra, zoals een langlevend token in Home Assistant; u kunt het beperken tot de rol xomtra.Reader. Een token wordt één keer getoond; alleen de hash wordt opgeslagen. Ingetrokken tokens en gewijzigde rollen gelden binnen 30 seconden.",
+   "Limit to xomtra.Reader": "Beperken tot xomtra.Reader",
+   "Your role, xomtra.Admin": "Uw rol, xomtra.Admin",
+   "The token has your role, xomtra.Reader.": "Het token heeft uw rol, xomtra.Reader.",
+   "Your role may not open this page.": "Uw rol mag deze pagina niet openen.",
+   "Your MCP tokens": "Uw MCP-tokens",
+   "Unavailable": "Niet beschikbaar",
+   "The database is unavailable.": "De database is niet beschikbaar.",
+   "Not allowed.": "Niet toegestaan.",
+   "Entra ID sent no tenant or object id.": "Entra ID stuurde geen tenant- of object-ID.",
+   "Your account has no access to xomtra yet: an admin of xomtra gives it on the page Access.": "Uw account heeft nog geen toegang tot xomtra: een admin van xomtra geeft die op de pagina Toegang.",
+   "Your Home Assistant account has no access to xomtra yet: an administrator gives it on the page Access.": "Uw Home Assistant-account heeft nog geen toegang tot xomtra: een beheerder geeft die op de pagina Toegang.",
+   "Home Assistant did not name a user of xomtra for this request. Open xomtra from the Home Assistant sidebar as an administrator.": "Home Assistant noemde voor dit verzoek geen gebruiker van xomtra. Open xomtra als beheerder vanuit de zijbalk van Home Assistant.",
+   "Disconnect everywhere": "Overal ontkoppelen",
+   "removed or deactivated in Home Assistant": "verwijderd of gedeactiveerd in Home Assistant",
+   "Home Assistant says who someone is, xomtra gives the role. Home Assistant administrators always have the role xomtra.Admin. Other users get no access until you give them the role xomtra.Reader here: then they sign in to this admin GUI for their own MCP tokens only. A user appears in this list after their first sign-in.": "Home Assistant zegt wie iemand is, xomtra geeft de rol. Beheerders van Home Assistant hebben altijd de rol xomtra.Admin. Andere gebruikers hebben geen toegang tot u hun hier de rol xomtra.Reader geeft: dan melden ze zich in deze beheeromgeving alleen aan voor hun eigen MCP-tokens. Een gebruiker verschijnt in deze lijst na de eerste aanmelding.",
+   "xomtra reads the users of Home Assistant every 5 minutes: removed or deactivated users and changed administrator rights take effect within minutes.": "xomtra leest de gebruikers van Home Assistant elke 5 minuten: verwijderde of gedeactiveerde gebruikers en gewijzigde beheerdersrechten gelden binnen enkele minuten.",
+   "xomtra does not see the users of Home Assistant (its Home Assistant token has no administrator rights). When you remove or deactivate someone in Home Assistant, also click Disconnect everywhere for them here.": "xomtra ziet de gebruikers van Home Assistant niet (zijn Home Assistant-token heeft geen beheerdersrechten). Als u iemand in Home Assistant verwijdert of deactiveert, klik dan ook hier bij die persoon op Overal ontkoppelen.",
+   "Entra ID users": "Gebruikers van Entra ID",
+   "Entra ID says who someone is, xomtra gives the role; app roles in Entra are not needed (a new user's app role is taken over once, at the first sign-in). A user appears in this list after their first sign-in and has no access until you give them a role here. You cannot change your own role.": "Entra ID zegt wie iemand is, xomtra geeft de rol; app-rollen in Entra zijn niet nodig (de app-rol van een nieuwe gebruiker wordt één keer overgenomen, bij de eerste aanmelding). Een gebruiker verschijnt in deze lijst na de eerste aanmelding en heeft geen toegang tot u hem hier een rol geeft. Uw eigen rol kunt u niet wijzigen.",
+   "With Entra ID, Entra says who someone is and xomtra gives the role, on the page": "Met Entra ID zegt Entra wie iemand is en geeft xomtra de rol, op de pagina"
   },
   "pl": {
    "(max 300)": "(maks. 300)",
@@ -1792,7 +1871,32 @@
    "A token is a long-lived key in the client. If it leaks, an Admin token reveals more. Use it only on your own device.": "Token to długotrwały klucz w kliencie. Jeśli wycieknie, token Admina ujawni więcej. Używaj go tylko na własnym urządzeniu.",
    "Tick what the Reader may read. What is not ticked is hidden from it; domains that appear later are readable until you untick them.": "Zaznacz, co Reader może czytać. To, co nie jest zaznaczone, jest przed nim ukryte; domeny, które pojawią się później, może czytać, dopóki ich nie odznaczysz.",
    "the Reader may read the column attributes of states": "Reader może czytać kolumnę attributes w states",
-   "new since the last change": "nowa od ostatniej zmiany"
+   "new since the last change": "nowa od ostatniej zmiany",
+   "(at most)": "(najwyżej)",
+   "(you)": "(ty)",
+   "(fixed, from before)": "(stała, sprzed zmiany)",
+   "role of the user": "rola użytkownika",
+   "Each device or app gets its own token. A token has your role in xomtra, like a long-lived token in Home Assistant; you can limit it to the role xomtra.Reader. A token is shown once; only its hash is stored. Revoked tokens and changed roles take effect within 30 seconds.": "Każde urządzenie lub aplikacja dostaje własny token. Token ma twoją rolę w xomtrze, tak jak token długoterminowy w Home Assistancie; możesz ograniczyć go do roli xomtra.Reader. Token jest pokazywany tylko raz; przechowywany jest tylko jego hash. Unieważnione tokeny i zmienione role obowiązują w ciągu 30 sekund.",
+   "Limit to xomtra.Reader": "Ogranicz do xomtra.Reader",
+   "Your role, xomtra.Admin": "Twoja rola, xomtra.Admin",
+   "The token has your role, xomtra.Reader.": "Token ma twoją rolę, xomtra.Reader.",
+   "Your role may not open this page.": "Twoja rola nie może otworzyć tej strony.",
+   "Your MCP tokens": "Twoje tokeny MCP",
+   "Unavailable": "Niedostępne",
+   "The database is unavailable.": "Baza danych jest niedostępna.",
+   "Not allowed.": "Niedozwolone.",
+   "Entra ID sent no tenant or object id.": "Entra ID nie przesłał identyfikatora dzierżawy ani obiektu.",
+   "Your account has no access to xomtra yet: an admin of xomtra gives it on the page Access.": "Twoje konto nie ma jeszcze dostępu do xomtry: nada go admin xomtry na stronie Dostęp.",
+   "Your Home Assistant account has no access to xomtra yet: an administrator gives it on the page Access.": "Twoje konto Home Assistanta nie ma jeszcze dostępu do xomtry: nada go administrator na stronie Dostęp.",
+   "Home Assistant did not name a user of xomtra for this request. Open xomtra from the Home Assistant sidebar as an administrator.": "Home Assistant nie wskazał użytkownika xomtry dla tego żądania. Otwórz xomtrę z paska bocznego Home Assistanta jako administrator.",
+   "Disconnect everywhere": "Rozłącz wszędzie",
+   "removed or deactivated in Home Assistant": "usunięty lub dezaktywowany w Home Assistancie",
+   "Home Assistant says who someone is, xomtra gives the role. Home Assistant administrators always have the role xomtra.Admin. Other users get no access until you give them the role xomtra.Reader here: then they sign in to this admin GUI for their own MCP tokens only. A user appears in this list after their first sign-in.": "Home Assistant mówi, kim ktoś jest, rolę nadaje xomtra. Administratorzy Home Assistanta zawsze mają rolę xomtra.Admin. Pozostali użytkownicy nie mają dostępu, dopóki nie nadasz im tutaj roli xomtra.Reader: wtedy logują się do tego panelu tylko po własne tokeny MCP. Użytkownik pojawia się na liście po pierwszym logowaniu.",
+   "xomtra reads the users of Home Assistant every 5 minutes: removed or deactivated users and changed administrator rights take effect within minutes.": "xomtra odczytuje użytkowników Home Assistanta co 5 minut: usunięci lub dezaktywowani użytkownicy i zmienione uprawnienia administratora obowiązują w ciągu kilku minut.",
+   "xomtra does not see the users of Home Assistant (its Home Assistant token has no administrator rights). When you remove or deactivate someone in Home Assistant, also click Disconnect everywhere for them here.": "xomtra nie widzi użytkowników Home Assistanta (jej token Home Assistanta nie ma uprawnień administratora). Gdy usuniesz lub dezaktywujesz kogoś w Home Assistancie, kliknij też tutaj przy nim Rozłącz wszędzie.",
+   "Entra ID users": "Użytkownicy Entra ID",
+   "Entra ID says who someone is, xomtra gives the role; app roles in Entra are not needed (a new user's app role is taken over once, at the first sign-in). A user appears in this list after their first sign-in and has no access until you give them a role here. You cannot change your own role.": "Entra ID mówi, kim ktoś jest, rolę nadaje xomtra; role aplikacji w Entra nie są potrzebne (rola aplikacji nowego użytkownika jest przejmowana raz, przy pierwszym logowaniu). Użytkownik pojawia się na liście po pierwszym logowaniu i nie ma dostępu, dopóki nie nadasz mu tutaj roli. Nie możesz zmienić własnej roli.",
+   "With Entra ID, Entra says who someone is and xomtra gives the role, on the page": "Z Entra ID to Entra mówi, kim ktoś jest, a rolę nadaje xomtra, na stronie"
   }
  },
  "th": {
@@ -1879,7 +1983,8 @@
    "finished": "dokončeno",
    "domain": "doména",
    "for Reader": "pro Readera",
-   "may read": "smí číst"
+   "may read": "smí číst",
+   "account": "účet"
   },
   "de": {
    "allowed": "erlaubt",
@@ -1964,7 +2069,8 @@
    "finished": "beendet",
    "domain": "Domäne",
    "for Reader": "für Reader",
-   "may read": "darf lesen"
+   "may read": "darf lesen",
+   "account": "Konto"
   },
   "nl": {
    "allowed": "toegestaan",
@@ -2049,7 +2155,8 @@
    "finished": "afgerond",
    "domain": "domein",
    "for Reader": "voor Reader",
-   "may read": "mag lezen"
+   "may read": "mag lezen",
+   "account": "account"
   },
   "pl": {
    "allowed": "dozwolone",
@@ -2134,7 +2241,8 @@
    "finished": "zakończono",
    "domain": "domena",
    "for Reader": "dla Readera",
-   "may read": "może czytać"
+   "may read": "może czytać",
+   "account": "konto"
   }
  }
 }

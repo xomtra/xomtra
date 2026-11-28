@@ -48,8 +48,12 @@ Every MCP request carries a bearer token; there is no anonymous access except
 256-bit secret, shown once. Only the SHA-256 hash is stored, in the schema `access` of the
 Postgres database. The MCP server's database role may only call
 `access.verify_token(hash)` (SECURITY DEFINER); the admin role may issue and revoke, never
-delete. Each token has an owner, a role and an optional expiry; a revoked or expired token
-stops working within 30 seconds (verification cache). The `xmt_` prefix lets secret
+delete. Like a long-lived token in Home Assistant, a token belongs to the user who issued
+it and has that user's role (ADR 097 B), read by `verify_token` at every verification;
+its stored role is only a cap (an admin may issue a token limited to `xomtra.Reader`).
+When the user loses the role or access, the token loses it too. Tokens issued before
+this change have no user and keep their fixed role. A revoked or expired token, or one
+whose user lost access, stops working within 30 seconds (verification cache). The `xmt_` prefix lets secret
 scanners recognise leaked tokens.
 
 **OAuth (public mode):** tokens that FastMCP issues to Claude are signed with
@@ -61,6 +65,16 @@ lives `XOMTRA_ACCESS_TOKEN_MINUTES` (60 by default, 15–60); Claude renews it w
 refresh token, which xomtra checks against the session only (section 12).
 
 ## 3. Roles and what each may see
+
+Home Assistant and Entra ID only say **who** a caller is: `ha:<user id>` or
+`entra:<tenant id>:<object id>`, never a name or e-mail address, which can change or
+repeat (ADR 098 N7; `XOMTRA_HA_ALLOWED_USERS` takes ids only). The **role** is xomtra's
+own, kept in the audit database (`access.role`, `access.ha_user`, `access.entra_user`)
+and given on the admin page **Access** (ADR 097 B); the table of roles is ready for
+more roles than the two below. Home Assistant administrators are always `xomtra.Admin`.
+With Entra ID, the app role of a user's first sign-in seeds their role once (upgrade
+from older versions); after that only the page Access counts, and the MCP server reads
+it through `access.principal_role()` (cached 30 seconds, fails closed).
 
 The policy (`xomtra_mcp/policy.yaml`, ADR 038) maps roles to tools, data views, hidden
 entities, hidden columns and a row limit. `tools/list` shows only allowed tools;
@@ -112,19 +126,33 @@ stored, the caller gets an error instead of the data.
 
 ## 6. Admin GUI
 
-- Sign-in with a Home Assistant administrator account, Entra ID, or (add-on) through
-  Home Assistant Ingress, where only the Supervisor's proxy may reach the GUI (ADR 070).
+- Sign-in with Home Assistant, Entra ID, or (add-on) through Home Assistant Ingress,
+  where only the Supervisor's proxy may reach the GUI (ADR 070). The role comes from
+  section 3; the add-on and the Docker edition use the same roles.
+- **Every page and action names its roles** and the server checks them on every
+  request (deny by default, ADR 097 B): anything not named is for `xomtra.Admin`. A
+  user with `xomtra.Reader` gets only their own MCP tokens and the connect instructions;
+  no settings, no audit log, no catalog or findings. A refusal is answered with 403 and
+  written to the audit log.
+- Sessions live in the database (`access.session`, ADR 098 N5): the cookie carries only
+  the session id, every request reads the user's current role, sign-out ends the session
+  and **Disconnect everywhere** on the page Access ends all sessions of a user.
 - With the Home Assistant sign-in the GUI asks Home Assistant who the user is and then
   **revokes the Home Assistant token right away**; it keeps no Home Assistant token of the
   person who signed in.
-- Session cookie `HttpOnly`, `SameSite=Lax`; every form carries an HMAC CSRF token.
+- Session cookie `HttpOnly`, `SameSite=Lax` (and `Secure` over HTTPS); every form
+  carries an HMAC CSRF token.
 - `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'` (through Ingress
   `frame-ancestors 'self'`, because Home Assistant shows the GUI in its own frame); fonts
   and scripts are bundled, no third-party requests.
 - In Docker and on the VM, Caddy lets `/admin` through only from `ADMIN_CIDR` (default:
   private ranges).
-- First setup (Docker, ADR 077): a one-time code printed to the container log; the Home
-  Assistant token entered there is stored encrypted with `XOMTRA_SETTINGS_KEY`.
+- One-time codes (ADR 098 N4): the setup link (Docker, ADR 077) and the first admin with
+  Entra ID come from `xomtra-admin setup-link` in the admin container (whoever can run
+  it owns the server). A code has 160 random bits, only its SHA-256 hash is stored
+  (`access.bootstrap`), it is valid for 24 hours and used up by its first use; a wrong
+  code is answered after a delay. The Home Assistant token entered in the setup is stored
+  encrypted with `XOMTRA_SETTINGS_KEY`.
 
 ## 7. Network
 

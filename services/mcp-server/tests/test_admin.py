@@ -11,8 +11,10 @@ from joserfc.jwk import RSAKey
 from pydantic import SecretStr
 
 from hacore.testing import VALID_TOKEN, running_fake_ha
-from xomtra_mcp.admin import status
+from xomtra_mcp.access import MemoryAccessStore
+from xomtra_mcp.admin import bootstrap, status
 from xomtra_mcp.admin.app import SESSION_COOKIE, AdminApp, ha_host, lake_size
+from xomtra_mcp.admin.bootstrap import MemoryBootstrapStore
 from xomtra_mcp.admin.config import AdminSettings
 from xomtra_mcp.admin.oidc import EntraOIDC
 from xomtra_mcp.admin.session import Signer
@@ -80,7 +82,13 @@ def settings(**kwargs: Any) -> AdminSettings:
     return AdminSettings(**values)
 
 
-def make_app(entra: FakeEntra, data: DataAccess | None, audit: MemoryAuditSink) -> Any:
+def make_app(
+    entra: FakeEntra,
+    data: DataAccess | None,
+    audit: MemoryAuditSink,
+    codes: MemoryBootstrapStore | None = None,
+    access: MemoryAccessStore | None = None,
+) -> Any:
     s = settings()
     oidc = EntraOIDC(
         tenant_id=TENANT,
@@ -89,11 +97,14 @@ def make_app(entra: FakeEntra, data: DataAccess | None, audit: MemoryAuditSink) 
         redirect_uri=s.redirect_uri,
         http=httpx2.AsyncClient(transport=httpx2.MockTransport(entra.handler)),
     )
-    return AdminApp(s, data=data, audit=audit, oidc=oidc).build()
+    return AdminApp(s, data=data, audit=audit, oidc=oidc, codes=codes, access=access).build()
 
 
-async def sign_in(client: httpx2.AsyncClient, entra: FakeEntra) -> httpx2.Response:
-    start = await client.get("/admin/login")
+async def sign_in(
+    client: httpx2.AsyncClient, entra: FakeEntra, bootstrap_code: str | None = None
+) -> httpx2.Response:
+    params = {"bootstrap": bootstrap_code} if bootstrap_code else {}
+    start = await client.get("/admin/login", params=params)
     assert start.status_code == 303
     query = parse_qs(urlparse(start.headers["location"]).query)
     assert query["code_challenge_method"] == ["S256"]
@@ -147,14 +158,105 @@ async def test_catalog_escapes_input(data: DataAccess) -> None:
     assert "&lt;script&gt;" in resp.text
 
 
-async def test_sign_in_without_admin_role_is_denied() -> None:
+async def test_sign_in_without_a_role_is_denied() -> None:
     entra, audit = FakeEntra(), MemoryAuditSink()
-    entra.roles = ["xomtra.Reader"]
+    entra.roles = []
     async with client_for(make_app(entra, None, audit)) as client:
         resp = await sign_in(client, entra)
         assert resp.status_code == 403
+        assert "no access to xomtra yet" in resp.text
         assert SESSION_COOKIE not in client.cookies
     assert [(r.tool, r.decision) for r in audit.records] == [("admin:login", "denied")]
+
+
+async def test_reader_sees_only_own_tokens_and_no_settings() -> None:
+    """ADR 097 B7: every other role signs in for its own tokens only, checked per route."""
+    entra, audit = FakeEntra(), MemoryAuditSink()
+    entra.roles = ["xomtra.Reader"]  # an app role is taken over once, as the first role
+    async with client_for(make_app(entra, None, audit)) as client:
+        done = await sign_in(client, entra)
+        assert done.status_code == 303
+        assert done.headers["location"].endswith("/admin/tokens")
+        home = await client.get("/admin/")
+        assert home.status_code == 303
+        assert home.headers["location"].endswith("/admin/tokens")
+        for path in ("/admin/audit", "/admin/retention", "/admin/analysis", "/admin/access"):
+            resp = await client.get(path)
+            assert resp.status_code == 403, path
+            assert "Retention" not in resp.text  # the menu shows only the tokens
+        post = await client.post("/admin/retention", data={"key": "x"}, headers={"origin": BASE})
+        assert post.status_code == 403
+        assert (await client.get("/admin/auth/check")).status_code == 302  # no Dagster
+    denied = [r.tool for r in audit.records if r.decision == "denied"]
+    assert "admin:audit" in denied
+    assert "admin:retention_setting" in denied
+
+
+async def test_one_time_code_makes_the_first_admin() -> None:
+    """ADR 097 B3 / ADR 098 N4: with Entra ID the first admin comes from a one-time code,
+    the role is xomtra's own and the code works once."""
+    entra, audit = FakeEntra(), MemoryAuditSink()
+    entra.roles = []
+    codes, access = MemoryBootstrapStore(), MemoryAccessStore()
+    code = codes.issue(bootstrap.ADMIN)
+    app = make_app(entra, None, audit, codes=codes, access=access)
+    async with client_for(app) as client:
+        assert (await sign_in(client, entra, "AAAA-" * 7 + "AAAA")).status_code == 403
+        done = await sign_in(client, entra, code)
+        assert done.status_code == 303
+        assert done.headers["location"].endswith("/admin/")
+        users = await client.get("/admin/access")
+        assert users.status_code == 200
+        assert "Entra ID users" in users.text
+        assert "(you)" in users.text
+    assert access.principal_role(f"entra:{TENANT}:user-oid") == "xomtra.Admin"
+    assert not codes.valid(code, bootstrap.ADMIN)  # used up
+    assert "admin:bootstrap" in [r.tool for r in audit.records]
+    async with client_for(make_app(entra, None, audit, codes, access)) as client:
+        again = await sign_in(client, entra, code)  # same user, code is spent
+        assert again.status_code == 303  # still Admin from the database, not the code
+
+
+async def test_admin_gives_entra_users_their_role() -> None:
+    entra, audit = FakeEntra(), MemoryAuditSink()
+    access = MemoryAccessStore()
+    access.entra_user_seen("entra:t:other", "Eva", "eva@example.org", None)
+    async with client_for(make_app(entra, None, audit, access=access)) as client:
+        await sign_in(client, entra)  # the app role Admin is taken over at the first sign-in
+        origin = {"origin": BASE}
+        own = await client.post(
+            "/admin/access/role",
+            data={"id": f"entra:{TENANT}:user-oid", "role": ""},
+            headers=origin,
+        )
+        assert own.status_code == 400  # not the own role
+        done = await client.post(
+            "/admin/access/role",
+            data={"id": "entra:t:other", "role": "xomtra.Reader"},
+            headers=origin,
+        )
+        assert done.status_code == 303
+    assert access.principal_role("entra:t:other") == "xomtra.Reader"
+
+
+def test_setup_link_issues_the_entra_admin_code(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from xomtra_mcp.admin import __main__ as cli
+
+    codes, access = MemoryBootstrapStore(), MemoryAccessStore()
+    s = settings(audit_pg_host="postgres", audit_admin_password=SecretStr("p"))
+    monkeypatch.setattr(cli, "PostgresBootstrapStore", lambda dsn: codes)
+    monkeypatch.setattr(cli, "PostgresAccessStore", lambda dsn: access)
+    monkeypatch.setattr(cli, "_needs_setup", lambda settings: False)
+    assert cli.print_setup_link(s) == 0
+    code = capsys.readouterr().out.split("/admin/login?bootstrap=", 1)[1].split()[0]
+    assert codes.valid(code, bootstrap.ADMIN)
+    access.entra_user_seen("entra:t:a", "A", "a", "xomtra.Admin")
+    assert cli.print_setup_link(s) == 0
+    assert "bootstrap=" not in capsys.readouterr().out  # there is an admin
+    assert cli.print_setup_link(s, force=True) == 0
+    assert "bootstrap=" in capsys.readouterr().out
 
 
 async def test_callback_rejects_bad_state_and_tenant() -> None:

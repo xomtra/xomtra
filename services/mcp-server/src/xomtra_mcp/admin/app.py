@@ -23,7 +23,9 @@ import ipaddress
 import json
 import logging
 import re
+import secrets
 import shutil
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import suppress
 from dataclasses import replace
@@ -46,8 +48,17 @@ from hacore.analysis_settings import BY_KEY, RETENTION_BY_KEY, RETENTION_SPECS, 
 from hacore.ha_connection import HAConnection, StoreError, normalize_url, seal, unseal
 from hacore.ha_connection import save as save_connection
 from hacore.ha_instance import Identity, InstanceStoreError
-from xomtra_mcp.access import AccessStore, AccessStoreError, DirectoryEntry, PostgresAccessStore
-from xomtra_mcp.admin import i18n, setup, status, view
+from xomtra_mcp.access import (
+    ADMIN,
+    READER,
+    AccessStore,
+    AccessStoreError,
+    DirectoryEntry,
+    MemoryAccessStore,
+    PostgresAccessStore,
+    principal,
+)
+from xomtra_mcp.admin import bootstrap, i18n, setup, status, view
 from xomtra_mcp.admin.analysis import (
     FINDING_TYPES,
     PREVIEW_KEYS,
@@ -60,6 +71,12 @@ from xomtra_mcp.admin.analysis import (
     run_confidence,
 )
 from xomtra_mcp.admin.answers import AnswersPage
+from xomtra_mcp.admin.bootstrap import (
+    BootstrapError,
+    BootstrapStore,
+    MemoryBootstrapStore,
+    PostgresBootstrapStore,
+)
 from xomtra_mcp.admin.config import PREFIX, AdminSettings
 from xomtra_mcp.admin.html import (
     BACKUP_DOCS,
@@ -127,7 +144,12 @@ STATIC_TYPES = {
     "tips.json": "application/json",
     "ui.js": "text/javascript",
 }
-TOKEN_ROLES = ("xomtra.Reader", "xomtra.Admin")
+TOKEN_ROLES = (READER, ADMIN)
+# Who may open what (ADR 097 B7): every route names its roles, the default is Admin only.
+ADMIN_ONLY = frozenset({ADMIN})
+EVERY_ROLE = frozenset({ADMIN, READER})
+# Ingress users whose HA user was recorded lately (no database write per request).
+INGRESS_SEEN_SECONDS = 300
 # No token without expiry: at most a year, 90 days by default.
 TOKEN_DAYS = (30, 90, 365)
 DISMISS_DAYS = (0, 30, 90, 365)
@@ -135,6 +157,15 @@ DISMISS_DAYS = (0, 30, 90, 365)
 INGRESS_PATH = re.compile(r"/api/hassio_ingress/[A-Za-z0-9_-]{1,128}")
 ADMIN_GROUP = "system-admin"
 MCP_PORT = 8000  # the add-on's MCP port (config.yaml), when no mcp_url is set
+
+
+def _token_role(cap: str, user: str | None) -> str:
+    """How the table names a token's role (ADR 097 B)."""
+    if user is None:
+        return f"{e(cap)} <span class=muted>(fixed, from before)</span>"
+    if cap == ADMIN:
+        return "<span class=muted>role of the user</span>"
+    return f"{e(cap)} <span class=muted>(at most)</span>"
 
 
 def _same_address(peer: str, expected: str) -> bool:
@@ -273,6 +304,7 @@ class AdminApp:
         reader_filter: ReaderFilterStore | None = None,
         policy: Policy | None = None,
         instances: AdminInstanceStore | None = None,
+        codes: BootstrapStore | None = None,
         wipe: Callable[[], dict[str, Any]] | None = None,
         lake_fp: Callable[[], frozenset[str]] | None = None,
         reset_grace: float = RESET_GRACE,
@@ -297,7 +329,6 @@ class AdminApp:
         self.oidc = oidc
         # Home Assistant: from the environment, or entered on the setup page (ADR 077).
         self.ha = settings.ha_resolver()
-        self._session_key = key.get_secret_value() if key else None
         self.ha_login = ha_login  # fixed (tests); else built from the current connection
         self._ha_login_built: tuple[tuple[str, str], HomeAssistantLogin] | None = None
         dsn = settings.audit_dsn
@@ -307,9 +338,15 @@ class AdminApp:
         if analysis is None and dsn:
             analysis = PostgresSettingsStore(dsn)
         self.analysis = analysis
-        if access is None and dsn and settings.auth_mode == "ha":
-            access = PostgresAccessStore(dsn)
+        # Users, roles and sessions of xomtra (ADR 097 B, ADR 098 N5); in memory without
+        # a database (local development).
+        if access is None:
+            access = PostgresAccessStore(dsn) if dsn else MemoryAccessStore()
         self.access = access
+        if codes is None:
+            codes = PostgresBootstrapStore(dsn) if dsn else MemoryBootstrapStore()
+        self.codes = codes
+        self._ingress_seen: dict[str, tuple[float, str | None]] = {}
         self._directory = HAUserDirectory(self._ha_connection, cache_seconds=0)
         if answer_sets is None and dsn:
             answer_sets = PostgresAnswerSetStore(dsn)
@@ -372,46 +409,93 @@ class AdminApp:
 
     # ---- session -------------------------------------------------------------------
 
-    def user(self, request: Request) -> dict[str, Any] | None:
+    async def user(self, request: Request) -> dict[str, Any] | None:  # noqa: PLR0911
+        """The signed-in user with the role xomtra gives them now, or None.
+
+        The cookie carries only the id of a session row (ADR 098 N5): signing out,
+        *Disconnect everywhere* and a changed or removed role take effect at once.
+        Raises :class:`AccessStoreError` when the database is unavailable.
+        """
         if self.settings.auth_mode == "none":
-            return {"sub": "dev", "name": "Developer", "roles": [self.settings.admin_role]}
+            return {
+                "sub": "dev",
+                "name": "Developer",
+                "username": "Developer",
+                "roles": [ADMIN],
+                "idp": None,
+            }
         if self.ingress:
-            return self._ingress_user(request)
+            return await self._ingress_user(request)
         data = self.sessions.loads(request.cookies.get(SESSION_COOKIE))
-        if data is None or self.settings.admin_role not in data.get("roles", []):
+        sid = data.get("sid") if data else None
+        if not isinstance(sid, str):
+            return None
+        row = await asyncio.to_thread(self.access.admin_session, sid)
+        if row is None or not row.active():
             return None
         reset_at = self.reset.finished_at
-        if reset_at is not None and float(data.get("iat", 0)) < reset_at.timestamp():
+        if reset_at is not None and row.created_at < reset_at:
             # Signed in before the data were reset to another instance: sign in again.
             return None
-        return data
+        who = principal(row.idp, row.subject)
+        role = await asyncio.to_thread(self.access.principal_role, who) if who else None
+        if role is None:
+            return None
+        return {
+            "sub": row.subject,
+            "name": row.name,
+            "username": row.name,
+            "roles": [role],
+            "idp": row.idp,
+            "sid": row.id,
+            "principal": who,
+        }
 
-    def _ingress_user(self, request: Request) -> dict[str, Any] | None:
+    async def _ingress_user(self, request: Request) -> dict[str, Any] | None:
         """The HA user that the Supervisor's Ingress proxy names (ADR 070).
 
         Only requests from the proxy reach this (see :class:`RequestView`), and the
         Supervisor drops these headers from the browser's request before it sets them.
-        The add-on panel is for HA administrators only (``panel_admin``); when the
-        Supervisor also sends the user's groups, the admin group is checked here too.
+        The add-on panel is for HA administrators only (``panel_admin``): they are
+        xomtra.Admin. When the Supervisor sends the user's groups and the user is not an
+        administrator, the role an admin gave that HA user applies (ADR 097 B).
         """
         headers = request.headers
         user_id = headers.get("x-remote-user-id", "").strip()
         if not user_id:
             return None
         groups = headers.get("x-remote-user-groups")
-        if groups is not None and ADMIN_GROUP not in {g.strip() for g in groups.split(",")}:
-            return None
+        is_admin = groups is None or ADMIN_GROUP in {g.strip() for g in groups.split(",")}
         username = headers.get("x-remote-user-name", "").strip() or user_id
-        allowed = {a.casefold() for a in self.settings.ha_allowed_users}
-        if allowed and user_id.casefold() not in allowed and username.casefold() not in allowed:
+        allowed = set(self.settings.ha_allowed_users)
+        if allowed and user_id not in allowed:  # by id only: names are not unique (N7)
+            return None
+        name = headers.get("x-remote-user-display-name", "").strip() or username
+        listed = await self._ingress_seen_role(user_id, name, is_admin)
+        role = ADMIN if is_admin else listed
+        if role is None:
             return None
         return {
             "sub": user_id,
-            "name": headers.get("x-remote-user-display-name", "").strip() or username,
+            "name": name,
             "username": username,
-            "roles": [self.settings.admin_role],
+            "roles": [role],
             "idp": "ha-ingress",
+            "principal": principal("ha-ingress", user_id),
         }
+
+    async def _ingress_seen_role(self, user_id: str, name: str, is_admin: bool) -> str | None:
+        """Records the Ingress user (for their tokens' role) at most every 5 minutes."""
+        now = time.monotonic()
+        key = f"{user_id}|{is_admin}"
+        cached = self._ingress_seen.get(key)
+        if cached is not None and cached[0] > now:
+            return cached[1]
+        role = await asyncio.to_thread(self.access.ha_user_seen, user_id, name, is_admin)
+        if len(self._ingress_seen) > 1000:
+            self._ingress_seen.clear()
+        self._ingress_seen[key] = (now + INGRESS_SEEN_SECONDS, role)
+        return role
 
     def _cookie(self, resp: Response, name: str, value: str, max_age: int) -> None:
         resp.set_cookie(
@@ -449,12 +533,25 @@ class AdminApp:
         await self.audit.write(record)
 
     def protected(
-        self, name: str, handler: Handler, *, audit: bool = True
+        self,
+        name: str,
+        handler: Handler,
+        *,
+        audit: bool = True,
+        roles: frozenset[str] = ADMIN_ONLY,
     ) -> Callable[[Request], Awaitable[Response]]:
-        """Signed-in admins only; ``audit=False`` for handlers that audit themselves."""
+        """Signed-in users whose role is in ``roles`` (default: Admin only, ADR 097 B7);
+        ``audit=False`` for handlers that audit themselves."""
 
-        async def endpoint(request: Request) -> Response:
-            user = self.user(request)
+        async def endpoint(request: Request) -> Response:  # noqa: PLR0911
+            try:
+                user = await self.user(request)
+            except AccessStoreError:
+                return HTMLResponse(
+                    page("Unavailable", "<p class=bad>The database is unavailable.</p>", None),
+                    503,
+                    headers=self.headers,
+                )
             if user is None and self.ingress:
                 return self._ingress_refused()
             if user is None:
@@ -467,6 +564,10 @@ class AdminApp:
                     request.headers.get("origin"),
                 )
                 return Response("Cross-site request refused", status_code=403)
+            role = next(iter(user.get("roles") or []), None)
+            if role not in roles:
+                return await self._role_refused(name, request, user)
+            view.current.set(replace(view.current.get(), admin=role == ADMIN))
             if audit:
                 try:
                     await self._audit(name, user, arguments=dict(request.query_params))
@@ -481,6 +582,31 @@ class AdminApp:
             return resp
 
         return endpoint
+
+    async def _role_refused(self, name: str, request: Request, user: dict[str, Any]) -> Response:
+        """A page or action the user's role may not use: refused and audited."""
+        if request.method == "GET" and request.url.path.rstrip("/") == PREFIX:
+            # The overview is for admins; everyone else starts at their tokens.
+            return RedirectResponse(f"{prefix()}/tokens", status_code=303)
+        try:
+            await self._audit(
+                name,
+                user,
+                decision="denied",
+                outcome="denied",
+                error="role may not use this page",
+                arguments=dict(request.query_params),
+            )
+        except AuditError:
+            logger.warning("Could not audit a refused page")
+        view.current.set(replace(view.current.get(), admin=False))
+        body = (
+            "<p class=bad>Your role may not open this page.</p>"
+            f"<p><a href='{prefix()}/tokens'>Your MCP tokens</a></p>"
+        )
+        return HTMLResponse(
+            page("Access refused", body, user.get("username")), 403, headers=self.headers
+        )
 
     # ---- cross-site requests ---------------------------------------------------------
 
@@ -527,7 +653,7 @@ class AdminApp:
 
     def _ingress_refused(self) -> Response:
         body = (
-            "<p class=bad>Home Assistant did not name an administrator for this request. "
+            "<p class=bad>Home Assistant did not name a user of xomtra for this request. "
             "Open xomtra from the Home Assistant sidebar as an administrator.</p>"
         )
         return HTMLResponse(page("Access refused", body, None), 403, headers=self.headers)
@@ -551,9 +677,12 @@ class AdminApp:
             return RedirectResponse(f"{prefix()}/", status_code=303)
         tx = LoginTransaction.new()
         resp = RedirectResponse(self.oidc.authorize_url(tx), status_code=303)
-        value = self.transactions.dumps(
-            {"state": tx.state, "nonce": tx.nonce, "verifier": tx.verifier}, 600
-        )
+        data = {"state": tx.state, "nonce": tx.nonce, "verifier": tx.verifier}
+        code = request.query_params.get("bootstrap", "")[:64]
+        if code and bootstrap.plausible(code):
+            # The one-time code that makes this sign-in an admin (ADR 097 B3).
+            data["bootstrap"] = code
+        value = self.transactions.dumps(data, 600)
         self._cookie(resp, TX_COOKIE, value, 600)
         return resp
 
@@ -572,22 +701,57 @@ class AdminApp:
             claims = await self.oidc.exchange(code, tx)
         except LoginError as err:
             return self._login_failed(str(err))
-        roles = [str(r) for r in claims.get("roles") or []]
+        return await self._entra_signed_in(claims, str(tx_data.get("bootstrap") or ""))
+
+    async def _entra_signed_in(self, claims: dict[str, Any], code: str) -> Response:
+        """The role is xomtra's own (ADR 097 B1); Entra's app roles only give a new user
+        a first role. A valid one-time code makes the user an admin (ADR 097 B3)."""
+        tid, oid = claims.get("tid"), claims.get("oid")
+        if not isinstance(tid, str) or not isinstance(oid, str) or not tid or not oid:
+            return self._login_failed("Entra ID sent no tenant or object id.")
+        app_roles = {str(r) for r in claims.get("roles") or []}
+        app_role = (
+            ADMIN
+            if self.settings.admin_role in app_roles
+            else READER
+            if READER in app_roles
+            else None
+        )
+        subject = f"{tid}:{oid}"
+        who = f"entra:{subject}"
         user: dict[str, Any] = {
-            "sub": claims.get("oid") or claims.get("sub"),
+            "sub": subject,
             "name": claims.get("name"),
             "username": claims.get("preferred_username") or claims.get("email"),
-            "roles": roles,
+            "roles": [],
             "idp": "entra",
+            "principal": who,
         }
-        if self.settings.admin_role not in roles:
+        try:
+            role = await asyncio.to_thread(
+                self.access.entra_user_seen, who, user["name"], user["username"], app_role
+            )
+            used = bool(code) and await asyncio.to_thread(
+                self.codes.use, code, bootstrap.ADMIN, user["username"] or who
+            )
+            if used:
+                await asyncio.to_thread(
+                    self.access.set_entra_user_role, who, ADMIN, "one-time code"
+                )
+                role = ADMIN
+                await self._audit("bootstrap", dict(user, roles=[ADMIN]))
+        except (AccessStoreError, BootstrapError):
+            return self._login_failed("The database is unavailable.", 503)
+        if role is None:
             await self._audit(
-                "login", user, decision="denied", outcome="denied", error="missing admin role"
+                "login", user, decision="denied", outcome="denied", error="no role in xomtra"
             )
             return self._login_failed(
-                f"Your account does not have the role {self.settings.admin_role}.", status_code=403
+                "Your account has no access to xomtra yet: an admin of xomtra gives it on "
+                "the page Access.",
+                status_code=403,
             )
-        return await self._start_session(user)
+        return await self._start_session(dict(user, roles=[role]))
 
     async def _ha_callback(self, code: str) -> Response:
         ha_login = await self._ha_login()
@@ -598,30 +762,57 @@ class AdminApp:
         except HALoginError as err:
             return self._login_failed(str(err))
         s = self.settings
-        roles = roles_for(ha_user, RoleMap.parse(s.ha_role_map), s.ha_allowed_users)
+        try:
+            # Recorded like a sign-in of the Claude connector: the admin sees who waits.
+            listed = await asyncio.to_thread(
+                self.access.ha_user_seen, ha_user.id, ha_user.name, ha_user.admin
+            )
+        except AccessStoreError:
+            return self._login_failed("The database is unavailable.", 503)
+        roles = roles_for(ha_user, RoleMap.parse(s.ha_role_map), s.ha_allowed_users, listed)
         user: dict[str, Any] = {
             "sub": ha_user.id,
             "name": ha_user.name,
             "username": ha_user.name,
             "roles": roles,
             "idp": "ha",
+            "principal": principal("ha", ha_user.id),
         }
-        if s.admin_role not in roles:
+        if not roles:
             await self._audit(
-                "login", user, decision="denied", outcome="denied", error="missing admin role"
+                "login", user, decision="denied", outcome="denied", error="no role in xomtra"
             )
             return self._login_failed(
-                "Only Home Assistant administrators may open the xomtra admin GUI.",
+                "Your Home Assistant account has no access to xomtra yet: an administrator "
+                "gives it on the page Access.",
                 status_code=403,
             )
         return await self._start_session(user)
 
+    async def start_session(self, user: dict[str, Any]) -> str:
+        """A session row of the admin GUI (ADR 098 N5); returns the cookie value."""
+        hours = self.settings.admin_session_hours
+        sid = f"adm_{secrets.token_urlsafe(24)}"
+        await asyncio.to_thread(
+            self.access.admin_session_start,
+            sid,
+            str(user.get("idp")),
+            str(user.get("sub")),
+            user.get("name") or user.get("username"),
+            hours,
+        )
+        return self.sessions.dumps({"sid": sid}, hours * 3600)
+
     async def _start_session(self, user: dict[str, Any]) -> Response:
+        try:
+            cookie = await self.start_session(user)
+        except AccessStoreError:
+            return self._login_failed("The database is unavailable.", 503)
         await self._audit("login", user)
         hours = self.settings.admin_session_hours
-        resp = RedirectResponse(f"{prefix()}/", status_code=303)
-        issued = dict(user, iat=datetime.now(UTC).timestamp())
-        self._cookie(resp, SESSION_COOKIE, self.sessions.dumps(issued, hours * 3600), hours * 3600)
+        start = "/" if ADMIN in (user.get("roles") or []) else "/tokens"
+        resp = RedirectResponse(f"{prefix()}{start}", status_code=303)
+        self._cookie(resp, SESSION_COOKIE, cookie, hours * 3600)
         resp.delete_cookie(TX_COOKIE, path=prefix())
         return resp
 
@@ -635,14 +826,22 @@ class AdminApp:
             return RedirectResponse(f"{prefix()}/", status_code=303)
         if not self._same_origin(request):
             return Response("Cross-site request refused", status_code=403)
+        data = self.sessions.loads(request.cookies.get(SESSION_COOKIE))
+        sid = data.get("sid") if data else None
+        if isinstance(sid, str):
+            with suppress(AccessStoreError):
+                await asyncio.to_thread(self.access.revoke_session, sid, "signed out")
         resp = RedirectResponse(f"{prefix()}/login", status_code=303)
         resp.delete_cookie(SESSION_COOKIE, path=prefix())
         return resp
 
     async def check(self, request: Request) -> Response:
-        """Caddy forward_auth for the Dagster UI: 200 with the user, else to sign-in."""
-        user = self.user(request)
-        if user is None:
+        """Caddy forward_auth for the Dagster UI: 200 for admins, else to sign-in."""
+        try:
+            user = await self.user(request)
+        except AccessStoreError:
+            return Response("Unavailable", status_code=503)
+        if user is None or ADMIN not in (user.get("roles") or []):
             return RedirectResponse(f"{prefix()}/login", status_code=302)
         return Response(status_code=200, headers={"X-xomtra-User": str(user.get("username"))})
 
@@ -1453,8 +1652,8 @@ class AdminApp:
         if self.settings.auth_mode != "entra":
             return ""
         return (
-            "<p class=muted>With Entra ID, who may use xomtra and with which role is set in "
-            "Entra (app roles of the enterprise application). Sign-ins end in Entra too.</p>"
+            "<p class=muted>With Entra ID, Entra says who someone is and xomtra gives the "
+            f"role, on the page <a href='{prefix()}/access'>Access</a>.</p>"
         )
 
     def _local_only(self, user: dict[str, Any], title: str) -> Response | None:
@@ -1472,21 +1671,22 @@ class AdminApp:
         refused = self._local_only(user, "MCP tokens")
         if refused is not None or self.tokens is None:
             return refused or Response(status_code=404)
+        is_admin = ADMIN in (user.get("roles") or [])
+        mine = user.get("principal")
         try:
-            items = await asyncio.to_thread(self.tokens.list)
+            # Admins see every token, everyone else only their own (ADR 097 B5).
+            items = await asyncio.to_thread(self.tokens.list, None if is_admin else mine or "")
         except TokenStoreError:
             return HTMLResponse(
                 page("MCP tokens", "<p class=bad>The token store is unavailable.</p>", None), 503
             )
-        roles = await self._role_cards()
+        roles = await self._role_cards(is_admin)
         days = "".join(
             f"<option value={d}{' selected' if d == 90 else ''}>{d} days</option>"
             for d in TOKEN_DAYS
         )
         form = (
             f"<form id=issue class=filters method=post action='{prefix()}/tokens/issue'>"
-            f"<input name=owner required maxlength=100 value='{e(user.get('username') or '')}'"
-            " placeholder='for whom'>"
             "<input name=description required maxlength=200 placeholder='device or app, "
             "e.g. Jana laptop, Claude Desktop'>"
             f"<label>expires <select name=days>{days}</select></label>"
@@ -1506,7 +1706,7 @@ class AdminApp:
                     t.id,
                     t.owner,
                     t.description,
-                    t.role,
+                    _token_role(t.role, t.user_principal),
                     t.created_at,
                     t.expires_at,
                     t.last_used_at,
@@ -1514,8 +1714,10 @@ class AdminApp:
                 ]
             )
         body = (
-            "<p class=muted>Each person or device gets its own token. A token is shown once; "
-            "only its hash is stored. Revoked tokens stop working within 30 seconds.</p>"
+            "<p class=muted>Each device or app gets its own token. A token has your role in "
+            "xomtra, like a long-lived token in Home Assistant; you can limit it to the role "
+            "xomtra.Reader. A token is shown once; only its hash is stored. Revoked tokens "
+            "and changed roles take effect within 30 seconds.</p>"
             + self._entra_note()
             + "<p class=muted>Only assistants on a computer in your local network can "
             "connect, such as Claude Desktop and Claude Code; claude.ai on the web and ChatGPT "
@@ -1524,16 +1726,22 @@ class AdminApp:
             + token_flow()
             + form
             + table(
-                ["id", "for", "description", "role", "created", "expires", "last used", ""],
+                ["id", "user", "description", "role", "created", "expires", "last used", ""],
                 rows,
-                trusted_html={7},
+                trusted_html={3, 7},
             )
         )
         return HTMLResponse(page("MCP tokens", body, user.get("username")))
 
-    async def _role_cards(self) -> str:
-        """The role of a new token as two cards: Reader (default) with what it does not
-        see, Admin with a warning (ADR 097)."""
+    async def _role_cards(self, is_admin: bool) -> str:
+        """The role of a new token (ADR 097): an admin limits it to Reader (the default,
+        with what the Reader does not see) or gives it the admin's own role, with a
+        warning. Everyone else's tokens have their own role."""
+        if not is_admin:
+            return (
+                "<input type=hidden name=role value=xomtra.Reader>"
+                "<p class=muted>The token has your role, xomtra.Reader.</p>"
+            )
         try:
             setting = await asyncio.to_thread(self.reader.current)
         except ReaderFilterStoreError:
@@ -1565,13 +1773,14 @@ class AdminApp:
             "<div class=rolecards>"
             "<label class=rolecard><span class=rolehead>"
             "<input type=radio name=role value=xomtra.Reader checked> "
-            "<b>xomtra.Reader</b> <span class=badge>recommended</span></span>"
+            "<b>Limit to xomtra.Reader</b> <span class=badge>recommended</span></span>"
             "<span class=muted>Measurements, statistics, the catalog and findings; "
             "people, locations and security devices stay hidden.</span>"
             f"{hidden}"
             f"<a href='{prefix()}{READER_PATH}'>Change what is hidden</a></label>"
             "<label class=rolecard><span class=rolehead>"
-            "<input type=radio name=role value=xomtra.Admin> <b>xomtra.Admin</b></span>"
+            "<input type=radio name=role value=xomtra.Admin> <b>Your role, xomtra.Admin</b>"
+            "</span>"
             "<span class=muted>Sees everything, also people, locations, cameras, locks, "
             "alarm panels and state attributes, and gets more rows per call.</span>"
             "<p class=warn>A token is a long-lived key in the client. If it leaks, an "
@@ -1588,8 +1797,10 @@ class AdminApp:
         if refused is not None or self.tokens is None:
             return refused or Response(status_code=404)
         form = await self._form(request)
-        owner, description = form.get("owner", "")[:100], form.get("description", "")[:200]
-        role = form.get("role", "")
+        owner = str(user.get("name") or user.get("username") or user.get("sub") or "")[:100]
+        description = form.get("description", "")[:200]
+        # The token's cap: only an admin may leave it unlimited (ADR 097 B4).
+        role = form.get("role", "") if ADMIN in (user.get("roles") or []) else READER
         try:
             days = int(form.get("days", "365"))
         except ValueError:
@@ -1607,6 +1818,7 @@ class AdminApp:
                 role=role,
                 created_by=user.get("username"),
                 expires_at=expiry(days),
+                user_principal=user.get("principal"),
             )
             await self._audit(
                 "token_issue",
@@ -1645,7 +1857,14 @@ class AdminApp:
             return refused or Response(status_code=404)
         token_id = (await self._form(request)).get("id", "")[:40]
         try:
-            done = await asyncio.to_thread(self.tokens.revoke, token_id, user.get("username"))
+            if ADMIN not in (user.get("roles") or []):
+                # Everyone else revokes only their own tokens (ADR 097 B5).
+                own = await asyncio.to_thread(self.tokens.list, user.get("principal") or "")
+                if token_id not in {t.id for t in own}:
+                    token_id = ""
+            done = bool(token_id) and await asyncio.to_thread(
+                self.tokens.revoke, token_id, user.get("username")
+            )
             await self._audit(
                 "token_revoke",
                 user,
@@ -1667,50 +1886,129 @@ class AdminApp:
     # ---- access of the Claude connector (ADR 081) ------------------------------------
 
     def has_access_page(self) -> bool:
-        """The page Access exists for the Claude connector with Home Assistant sign-in
-        (public mode, ADR 081); otherwise its few words are on the page Tokens."""
-        return (
-            self.settings.auth_mode != "entra"
-            and self.settings.access_mode == "public"
-            and not self.ingress
-        )
+        """The page Access: users and their roles in xomtra (ADR 097 B), with Home
+        Assistant or Entra sign-in; behind Ingress the HA administrators are the users."""
+        return self.settings.auth_mode in {"ha", "entra"} and not self.ingress
 
     def _access_refused(self, user: dict[str, Any]) -> Response | None:
         if not self.has_access_page():
             return RedirectResponse(f"{prefix()}/tokens", status_code=303)
-        if self.access is None:
-            return HTMLResponse(
-                page("Access", "<p class=bad>The access store is unavailable.</p>", None), 503
-            )
         return None
+
+    def _unavailable(self, title: str) -> Response:
+        return HTMLResponse(
+            page(title, "<p class=bad>The access store or audit is unavailable.</p>", None),
+            503,
+        )
+
+    @staticmethod
+    def _disconnect_form(subject: str) -> str:
+        return (
+            f"<form method=post action='{prefix()}/access/disconnect-user'>"
+            f"<input type=hidden name=subject value='{e(subject)}'>"
+            "<button>Disconnect everywhere</button></form>"
+        )
+
+    def _role_form(self, key: str, current: str | None, choices: tuple[str, ...]) -> str:
+        options = "".join(
+            f"<option value='{v}'{' selected' if (current or '') == v else ''}>"
+            f"{v or 'no access'}</option>"
+            for v in ("", *choices)
+        )
+        return (
+            f"<form class=filters method=post action='{prefix()}/access/role'>"
+            f"<input type=hidden name=id value='{e(key)}'>"
+            f"<select name=role>{options}</select><button>Save</button></form>"
+        )
+
+    async def _ha_users_section(self) -> str:
+        users = await asyncio.to_thread(self.access.ha_users)
+        rows = []
+        for u in users:
+            if not u.is_active:
+                control = "<span class=warn>removed or deactivated in Home Assistant</span>"
+            elif u.is_admin:
+                control = "xomtra.Admin (Home Assistant administrator)"
+            else:
+                control = self._role_form(u.ha_user_id, u.role, (READER,))
+            rows.append([u.name, u.last_seen_at, control, self._disconnect_form(u.ha_user_id)])
+        listed = any(u.directory_at is not None for u in users)
+        directory = (
+            "<p class=muted>xomtra reads the users of Home Assistant every 5 minutes: "
+            "removed or deactivated users and changed administrator rights take effect "
+            "within minutes.</p>"
+            if listed
+            else "<p class=warn>xomtra does not see the users of Home Assistant (its "
+            "Home Assistant token has no administrator rights). When you remove or "
+            "deactivate someone in Home Assistant, also click Disconnect everywhere for "
+            "them here.</p>"
+        )
+        return (
+            "<h2>Home Assistant users</h2>"
+            "<p class=muted>Home Assistant says who someone is, xomtra gives the role. "
+            "Home Assistant administrators always have the role xomtra.Admin. Other users "
+            "get no access until you give them the role xomtra.Reader here: then they sign "
+            "in to this admin GUI for their own MCP tokens only. A user appears in this "
+            "list after their first sign-in.</p>"
+            + directory
+            + table(["user", "last seen", "role", ""], rows, trusted_html={2, 3})
+        )
+
+    async def _entra_users_section(self, user: dict[str, Any]) -> str:
+        users = await asyncio.to_thread(self.access.entra_users)
+        rows = []
+        for u in users:
+            control = (
+                f"{e(u.role or 'no access')} <span class=muted>(you)</span>"
+                if u.principal == user.get("principal")
+                else self._role_form(u.principal, u.role, (READER, ADMIN))
+            )
+            rows.append(
+                [
+                    u.name or u.principal,
+                    u.username,
+                    u.last_seen_at,
+                    control,
+                    self._disconnect_form(u.principal.removeprefix("entra:")),
+                ]
+            )
+        return (
+            "<h2>Entra ID users</h2>"
+            "<p class=muted>Entra ID says who someone is, xomtra gives the role; app roles "
+            "in Entra are not needed (a new user's app role is taken over once, at the "
+            "first sign-in). A user appears in this list after their first sign-in and "
+            "has no access until you give them a role here. You cannot change your own "
+            "role.</p>"
+            + table(["user", "account", "last seen", "role", ""], rows, trusted_html={3, 4})
+        )
 
     async def access_page(self, request: Request, user: dict[str, Any]) -> Response:
         refused = self._access_refused(user)
-        if refused is not None or self.access is None:
-            return refused or Response(status_code=404)
+        if refused is not None:
+            return refused
+        entra = self.settings.auth_mode == "entra"
         try:
-            users = await asyncio.to_thread(self.access.ha_users)
-            sessions = await asyncio.to_thread(self.access.sessions)
-        except AccessStoreError:
-            return HTMLResponse(
-                page("Access", "<p class=bad>The access store is unavailable.</p>", None), 503
+            users = (
+                await self._entra_users_section(user) if entra else await self._ha_users_section()
             )
-        user_rows = []
-        for u in users:
-            if u.is_admin:
-                control = "xomtra.Admin (Home Assistant administrator)"
-            else:
-                options = "".join(
-                    f"<option value='{v}'{' selected' if (u.role or '') == v else ''}>"
-                    f"{label}</option>"
-                    for v, label in (("", "no access"), ("xomtra.Reader", "xomtra.Reader"))
-                )
-                control = (
-                    f"<form class=filters method=post action='{prefix()}/access/role'>"
-                    f"<input type=hidden name=id value='{e(u.ha_user_id)}'>"
-                    f"<select name=role>{options}</select><button>Save</button></form>"
-                )
-            user_rows.append([u.name, u.last_seen_at, control])
+            sessions = (
+                await asyncio.to_thread(self.access.sessions)
+                if self.settings.access_mode == "public" and not entra
+                else None
+            )
+        except AccessStoreError:
+            return self._unavailable("Access")
+        body = (
+            users + "<h2>What the Reader does not see</h2>"
+            "<p class=muted>Domains, single entities and state attributes hidden from "
+            "the role xomtra.Reader are set on their own page.</p>"
+            f"<p><a href='{prefix()}{READER_PATH}'>Hidden from Reader</a></p>"
+        )
+        if sessions is not None:
+            body += self._connectors_section(sessions)
+        return HTMLResponse(page("Access", body, user.get("username")))
+
+    def _connectors_section(self, sessions: list[Any]) -> str:
         now = datetime.now(UTC)
         session_rows = []
         for sess in sessions:
@@ -1737,59 +2035,47 @@ class AdminApp:
             else "Two-factor authentication in Home Assistant is not required "
             "(XOMTRA_HA_REQUIRE_MFA=false)."
         )
-        body = (
-            "<h2>Home Assistant users</h2>"
-            "<p class=muted>Home Assistant administrators always have the role xomtra.Admin. "
-            "Other users get no access until you give them the role xomtra.Reader here. "
-            "A user appears in this list after their first attempt to connect Claude.</p>"
-            f"<p class=muted>{e(mfa)}</p>"
-            + table(["user", "last seen", "access"], user_rows, trusted_html={2})
-            + "<h2>What the Reader does not see</h2>"
-            "<p class=muted>Domains, single entities and state attributes hidden from "
-            "the role xomtra.Reader are set on their own page.</p>"
-            f"<p><a href='{prefix()}{READER_PATH}'>Hidden from Reader</a></p>"
-            + "<h2>Connected Claude connectors</h2>"
+        return (
+            "<h2>Connected Claude connectors</h2>"
             "<p class=muted>Each sign-in of the Claude connector, newest first. xomtra "
             "keeps no Home Assistant token of the user: it is revoked right after the "
             "sign-in. Disconnect stops a sign-in within a minute.</p>"
+            f"<p class=muted>{e(mfa)}</p>"
             "<p class=muted>Sign-in lifetime in days: "
             f"<strong>{self.settings.session_days}</strong></p>"
             "<p class=muted>After it, the user connects again from a network where the "
             "browser reaches Home Assistant.</p>"
             + table(["user", "signed in", "ends", "last used", ""], session_rows, trusted_html={4})
         )
-        return HTMLResponse(page("Access", body, user.get("username")))
 
     async def access_role(self, request: Request, user: dict[str, Any]) -> Response:
         refused = self._access_refused(user)
-        if refused is not None or self.access is None:
-            return refused or Response(status_code=404)
+        if refused is not None:
+            return refused
         form = await self._form(request)
-        ha_user_id, role = form.get("id", "")[:128], form.get("role", "")
-        if role not in ("", "xomtra.Reader"):
-            return HTMLResponse(page("Access", "<p class=bad>Unknown role.</p>", None), 400)
+        key, role = form.get("id", "")[:200], form.get("role", "")
+        entra = self.settings.auth_mode == "entra"
+        choices = ("", READER, ADMIN) if entra else ("", READER)
+        if role not in choices or (entra and key == user.get("principal")):
+            return HTMLResponse(page("Access", "<p class=bad>Not allowed.</p>", None), 400)
+        setter = self.access.set_entra_user_role if entra else self.access.set_ha_user_role
         try:
-            done = await asyncio.to_thread(
-                self.access.set_ha_user_role, ha_user_id, role or None, user.get("username")
-            )
+            done = await asyncio.to_thread(setter, key, role or None, user.get("username"))
             await self._audit(
                 "access_role",
                 user,
-                arguments={"ha_user_id": ha_user_id, "role": role or None},
+                arguments={"user": key, "role": role or None},
                 outcome="ok" if done else "error",
                 error=None if done else "unknown user",
             )
         except (AccessStoreError, AuditError):
-            return HTMLResponse(
-                page("Access", "<p class=bad>The access store or audit is unavailable.</p>", None),
-                503,
-            )
+            return self._unavailable("Access")
         return RedirectResponse(f"{prefix()}/access", status_code=303)
 
     async def access_disconnect(self, request: Request, user: dict[str, Any]) -> Response:
         refused = self._access_refused(user)
-        if refused is not None or self.access is None:
-            return refused or Response(status_code=404)
+        if refused is not None:
+            return refused
         session_id = (await self._form(request)).get("id", "")[:128]
         try:
             done = await asyncio.to_thread(
@@ -1803,10 +2089,30 @@ class AdminApp:
                 error=None if done else "not found or already disconnected",
             )
         except (AccessStoreError, AuditError):
-            return HTMLResponse(
-                page("Access", "<p class=bad>The access store or audit is unavailable.</p>", None),
-                503,
+            return self._unavailable("Access")
+        return RedirectResponse(f"{prefix()}/access", status_code=303)
+
+    async def access_disconnect_user(self, request: Request, user: dict[str, Any]) -> Response:
+        """Ends every session of a user: admin GUI and Claude connector (ADR 098 N1.1)."""
+        refused = self._access_refused(user)
+        if refused is not None:
+            return refused
+        subject = (await self._form(request)).get("subject", "")[:200]
+        try:
+            count = (
+                await asyncio.to_thread(
+                    self.access.revoke_user_sessions, subject, user.get("username")
+                )
+                if subject
+                else 0
             )
+            await self._audit(
+                "access_disconnect_user",
+                user,
+                arguments={"subject": subject, "sessions": count},
+            )
+        except (AccessStoreError, AuditError):
+            return self._unavailable("Access")
         return RedirectResponse(f"{prefix()}/access", status_code=303)
 
     def _endpoint(self) -> str:
@@ -1952,6 +2258,26 @@ class AdminApp:
             " your browser). The token is stored encrypted in xomtra's database.</p>"
         )
 
+    async def _admin_or_none(self, request: Request) -> dict[str, Any] | None:
+        """The signed-in admin, or None (pages that also take the one-time setup code)."""
+        try:
+            user = await self.user(request)
+        except AccessStoreError:
+            return None
+        return user if user is not None and ADMIN in (user.get("roles") or []) else None
+
+    async def _setup_code_ok(self, code: str) -> bool:
+        """A valid one-time setup code (ADR 098 N4); slows down guessing."""
+        if not code:
+            return False
+        try:
+            ok = await asyncio.to_thread(self.codes.valid, code, bootstrap.SETUP)
+        except BootstrapError:
+            ok = False
+        if not ok:
+            await asyncio.sleep(1)
+        return ok
+
     def _setup_actor(self, user: dict[str, Any] | None) -> dict[str, Any]:
         return user or {"sub": "setup-code", "username": "setup", "roles": [], "idp": "setup"}
 
@@ -1959,7 +2285,7 @@ class AdminApp:
         title = "Connect Home Assistant"
         if self.ingress or not (self.ha.storable or self.ha.from_env):
             return Response("Not found", status_code=404)
-        user = self.user(request)
+        user = await self._admin_or_none(request)
         who = user.get("username") if user else None
         if self.ha.from_env:
             body = (
@@ -1971,24 +2297,17 @@ class AdminApp:
         current = await asyncio.to_thread(self.ha.get)
         form = await self._form(request) if request.method == "POST" else {}
         code = form.get("code") or request.query_params.get("code", "")
-        by_code = bool(
-            current is None
-            and code
-            and self._session_key
-            and setup.code_matches(self._session_key, code)
-        )
+        by_code = current is None and await self._setup_code_ok(code)
         if user is None and not by_code:
             if current is not None:
                 return RedirectResponse(f"{prefix()}/login", status_code=303)
-            if code:
-                await asyncio.sleep(1)  # slows down guessing
             body = (
                 ("<p class=bad>This setup code is not valid.</p>" if code else "")
                 + "<p>xomtra is not connected to Home Assistant yet. Open the setup link from "
                 "the server, or enter its code here:</p>"
                 "<pre>docker compose exec admin xomtra-admin setup-link</pre>"
                 f"<form class=filters method=get action='{prefix()}{setup.PATH}'>"
-                "<input name=code required maxlength=40 size=24 placeholder='XXXX-XXXX-XXXX-XXXX'"
+                "<input name=code required maxlength=64 size=44 placeholder='XXXX-XXXX-XXXX-XXXX-…'"
                 " autocomplete=off><button>Continue</button></form>"
             )
             return HTMLResponse(page(title, body, None), 403 if code else 200, headers=self.headers)
@@ -2044,6 +2363,11 @@ class AdminApp:
             logger.warning("Setup not saved: %s", err)
             body = self._setup_form(code, current, "Not saved: the database is unavailable.")
             return HTMLResponse(page(title, body, who), 503, headers=self.headers)
+        if code:
+            try:  # used up: the page needs a sign-in from now on anyway (ADR 098 N4)
+                await asyncio.to_thread(self.codes.use, code, bootstrap.SETUP, url)
+            except BootstrapError:
+                logger.warning("The one-time setup code could not be marked as used")
         logger.info(
             "Home Assistant %s connected at %s by %s", ha["version"], url, actor["username"]
         )
@@ -2211,19 +2535,13 @@ class AdminApp:
     async def instance_reset(self, request: Request) -> Response:  # noqa: PLR0911, PLR0912
         """The question and the steps of a reset (ADR 096); admins, or the setup code
         while no connection is stored (data copied from another installation)."""
-        user = self.user(request)
+        user = await self._admin_or_none(request)
         if user is None and self.ingress:
             return self._ingress_refused()
         form = await self._form(request)
         current = await asyncio.to_thread(self.ha.get)
         code = form.get("code", "")
-        by_code = bool(
-            user is None
-            and current is None
-            and code
-            and self._session_key
-            and setup.code_matches(self._session_key, code)
-        )
+        by_code = user is None and current is None and await self._setup_code_ok(code)
         if user is None and not by_code:
             return RedirectResponse(f"{prefix()}/login", status_code=303)
         allowed = await self._post_allowed(request, user) if user else self._same_origin(request)
@@ -2339,6 +2657,7 @@ class AdminApp:
         routes = [
             Route("/healthz", healthz),
             Route(PREFIX, root),
+            # The overview sends every other role to its tokens (see _role_refused).
             Route(f"{PREFIX}/", p("overview", self.overview)),
             Route(f"{PREFIX}/catalog", p("catalog", self.catalog)),
             Route(f"{PREFIX}/drift", p("drift", self.drift)),
@@ -2375,15 +2694,16 @@ class AdminApp:
                 p("finding_undismiss", self.finding_undo, audit=False),
                 methods=["POST"],
             ),
-            Route(f"{PREFIX}/tokens", p("tokens", self.tokens_page)),
+            # Every other role: only their own tokens and how to connect (ADR 097 B7).
+            Route(f"{PREFIX}/tokens", p("tokens", self.tokens_page, roles=EVERY_ROLE)),
             Route(
                 f"{PREFIX}/tokens/issue",
-                p("token_issue", self.token_issue, audit=False),
+                p("token_issue", self.token_issue, audit=False, roles=EVERY_ROLE),
                 methods=["POST"],
             ),
             Route(
                 f"{PREFIX}/tokens/revoke",
-                p("token_revoke", self.token_revoke, audit=False),
+                p("token_revoke", self.token_revoke, audit=False, roles=EVERY_ROLE),
                 methods=["POST"],
             ),
             Route(f"{PREFIX}/access", p("access", self.access_page)),
@@ -2397,14 +2717,22 @@ class AdminApp:
                 p("access_disconnect", self.access_disconnect, audit=False),
                 methods=["POST"],
             ),
+            Route(
+                f"{PREFIX}/access/disconnect-user",
+                p("access_disconnect_user", self.access_disconnect_user, audit=False),
+                methods=["POST"],
+            ),
             Route(f"{PREFIX}{READER_PATH}", p("reader", self.reader.show)),
             Route(
                 f"{PREFIX}{READER_PATH}",
                 p("reader_filter", self.reader.post, audit=False),
                 methods=["POST"],
             ),
-            Route(f"{PREFIX}/connect", p("connect", self.connect_page)),
-            Route(f"{PREFIX}/connect/{MCPB_FILENAME}", p("download_mcpb", self.mcpb)),
+            Route(f"{PREFIX}/connect", p("connect", self.connect_page, roles=EVERY_ROLE)),
+            Route(
+                f"{PREFIX}/connect/{MCPB_FILENAME}",
+                p("download_mcpb", self.mcpb, roles=EVERY_ROLE),
+            ),
             Route(f"{PREFIX}/static.css", css),
             Route(f"{PREFIX}/fonts/{{name}}", asset),
             Route(f"{PREFIX}/favicon.svg", asset),
@@ -2435,12 +2763,8 @@ class AdminApp:
     # ---- HA's user directory (ADR 098) ---------------------------------------------
 
     def syncs_directory(self) -> bool:
-        """The Claude connector signs in with HA: its sessions need HA's user states."""
-        return (
-            self.access is not None
-            and self.settings.auth_mode == "ha"
-            and self.settings.access_mode == "public"
-        )
+        """Sign-in with HA: sessions and tokens follow HA's user states (ADR 098)."""
+        return self.settings.auth_mode == "ha"
 
     async def sync_directory(self) -> int | None:
         """Record HA's users for the MCP server, which holds no HA token (ADR 098).
@@ -2448,8 +2772,6 @@ class AdminApp:
         Needs xomtra's HA connection to be an administrator (``config/auth/list``);
         otherwise (or with HA unreachable) nothing changes and None is returned.
         """
-        if self.access is None:
-            return None
         users = await self._directory.users()
         if not users:
             return None

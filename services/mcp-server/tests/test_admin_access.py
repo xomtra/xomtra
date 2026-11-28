@@ -168,7 +168,13 @@ async def test_tokens_issue_list_revoke_and_mcpb(fake_ha: tuple[FakeHA, str]) ->
         assert issued.headers["cache-control"] == "no-store"
         info = store.verify(token_hash(token))
         assert info is not None
-        assert (info.owner, info.role, info.created_by) == ("Petr", "xomtra.Reader", "Jana")
+        # The token belongs to who issued it (ADR 097 B), limited to Reader.
+        assert (info.owner, info.role, info.created_by, info.user_principal) == (
+            "Jana",
+            "xomtra.Reader",
+            "Jana",
+            "ha:u1",
+        )
 
         listing = await client.get("/admin/tokens")
         assert info.id in listing.text
@@ -326,18 +332,123 @@ async def test_access_page_roles_and_disconnect(fake_ha: tuple[FakeHA, str]) -> 
     assert "admin:access_disconnect" in tools
 
 
-async def test_no_access_page_in_the_local_mode(fake_ha: tuple[FakeHA, str]) -> None:
-    """With personal tokens the page Access had only a sentence: Tokens is enough."""
+async def test_access_page_in_the_local_mode(fake_ha: tuple[FakeHA, str]) -> None:
+    """Users and their roles also with personal tokens (ADR 097 B), no connectors."""
     fake, url = fake_ha
     fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True}
     app, _, _ = make_app(url, FakeHAHttp())  # local access mode
     async with client_for(app) as client:
         await sign_in(client)
         page = await client.get("/admin/access")
-        assert page.status_code == 303
-        assert page.headers["location"] == "/admin/tokens"
+        assert page.status_code == 200
+        assert "Home Assistant users" in page.text
+        assert "Jana" in page.text  # recorded at the sign-in
+        assert "does not see the users of Home Assistant" in page.text  # N1.1
+        assert "Connected Claude connectors" not in page.text
         tokens = await client.get("/admin/tokens")
-        assert "/admin/access" not in tokens.text  # not in the menu
+        assert "/admin/access" in tokens.text  # in the menu
+
+
+async def test_reader_has_own_tokens_with_their_role(fake_ha: tuple[FakeHA, str]) -> None:  # noqa: PLR0915
+    """ADR 097 B: a token has the role of its user; users see and revoke only theirs;
+    Disconnect everywhere ends the user's sessions at once."""
+    from xomtra_mcp.access import MemoryAccessStore
+
+    fake, url = fake_ha
+    access = MemoryAccessStore()
+    settings = AdminSettings(
+        auth_mode="ha",
+        access_mode="local",
+        base_url=BASE,  # type: ignore[arg-type]
+        ha_url=url,
+        ha_auth_url="https://ha.example.org",
+        admin_session_key=SecretStr("s" * 40),
+    )
+
+    def login() -> HomeAssistantLogin:
+        return HomeAssistantLogin(
+            ha_url=url,
+            ha_auth_url="https://ha.example.org",
+            client_id=settings.client_id,
+            redirect_uri=settings.redirect_uri,
+            http=httpx2.AsyncClient(transport=httpx2.MockTransport(FakeHAHttp().handler)),
+        )
+
+    audit = MemoryAuditSink()
+    store = MemoryTokenStore(role_of=access.principal_role)
+    app = AdminApp(
+        settings, data=None, audit=audit, ha_login=login(), tokens=store, access=access
+    ).build()
+    origin = {"origin": BASE}
+    async with client_for(app) as admin, client_for(app) as petr:
+        fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True}
+        await sign_in(admin)
+        fake.results["auth/current_user"] = {"id": "u2", "name": "Petr", "is_admin": False}
+        refused = await sign_in(petr)
+        assert refused.status_code == 403  # waits for a role, but is on the list now
+        assert "no access to xomtra yet" in refused.text
+        role = await admin.post(
+            "/admin/access/role", data={"id": "u2", "role": "xomtra.Reader"}, headers=origin
+        )
+        assert role.status_code == 303
+        done = await sign_in(petr)
+        assert done.headers["location"] == "/admin/tokens"
+
+        mine = await petr.post(
+            "/admin/tokens/issue",
+            data={"description": "tablet", "role": "xomtra.Admin", "days": "30"},
+            headers=origin,
+        )
+        assert mine.status_code == 200
+        petr_token = mine.text.split("value='", 1)[1].split("'", 1)[0]
+        info = store.verify(token_hash(petr_token))
+        assert info is not None
+        # A Reader cannot issue more than their role.
+        assert (info.role, info.effective_role, info.user_principal) == (
+            "xomtra.Reader",
+            "xomtra.Reader",
+            "ha:u2",
+        )
+        theirs = await admin.post(
+            "/admin/tokens/issue",
+            data={"description": "laptop", "role": "xomtra.Admin", "days": "30"},
+            headers=origin,
+        )
+        jana_token = theirs.text.split("value='", 1)[1].split("'", 1)[0]
+        jana = store.verify(token_hash(jana_token))
+        assert jana is not None
+        assert jana.effective_role == "xomtra.Admin"
+
+        listing = await petr.get("/admin/tokens")
+        assert info.id in listing.text
+        assert jana.id not in listing.text
+        assert "/admin/access" not in listing.text  # the menu has only the tokens
+        nope = await petr.post("/admin/tokens/revoke", data={"id": jana.id}, headers=origin)
+        assert nope.status_code == 303
+        assert store.verify(token_hash(jana_token)) is not None
+        assert (await petr.get("/admin/access")).status_code == 403
+        assert (await admin.get("/admin/tokens")).text.count("<tr>") >= 3  # admin: all
+
+        # The role of a token follows its user.
+        await admin.post("/admin/access/role", data={"id": "u2", "role": ""}, headers=origin)
+        gone = store.verify(token_hash(petr_token))
+        assert gone is not None
+        assert gone.effective_role is None
+        await admin.post(
+            "/admin/access/role", data={"id": "u2", "role": "xomtra.Reader"}, headers=origin
+        )
+        assert (await petr.get("/admin/tokens")).status_code == 200
+        ended = await admin.post(
+            "/admin/access/disconnect-user", data={"subject": "u2"}, headers=origin
+        )
+        assert ended.status_code == 303
+        assert (await petr.get("/admin/tokens")).status_code == 303  # signed out
+        out = await admin.post("/admin/logout", headers=origin)
+        assert out.status_code == 303
+        assert (await admin.get("/admin/tokens")).status_code == 303
+    tools = [(r.tool, r.decision) for r in audit.records]
+    assert ("admin:access", "denied") in tools
+    assert ("admin:access_disconnect_user", "allowed") in tools
 
 
 PEM = b"-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
@@ -443,4 +554,4 @@ async def test_admin_records_ha_user_directory(fake_ha: tuple[FakeHA, str]) -> N
     access.ha_user_seen("u3", "Eva", False)
     assert {u.ha_user_id: u for u in access.ha_users()}["u3"].is_active
     local = AdminApp(settings.model_copy(update={"access_mode": "local"}), data=None, access=access)
-    assert not local.syncs_directory()
+    assert local.syncs_directory()  # tokens follow HA's users too (ADR 097 B)

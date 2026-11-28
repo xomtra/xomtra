@@ -1,7 +1,8 @@
 # Catalog, findings and MCP data tools (phases 1a.3, 1b)
 
 The MCP server answers questions about the history of Home Assistant from the lake.
-Every call passes a policy layer by Entra app role and is audited.
+Every call passes a policy layer by the role of the caller in xomtra (page **Access** of
+the admin GUI, ADR 097 B) and is audited.
 
 ## Tools
 

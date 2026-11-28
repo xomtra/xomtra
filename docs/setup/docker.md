@@ -85,11 +85,13 @@ The installation ends with the one-time setup link:
 ```text
 Finish the setup of xomtra in a browser on your network:
 
-    https://192.168.1.20/admin/setup?code=ABCD-EFGH-IJKL-MNOP
+    https://192.168.1.20/admin/setup?code=ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ23-4567
 ```
 
-Print it again at any time with `docker compose exec admin xomtra-admin setup-link`; it
-is also in the log of the admin container (`docker compose logs admin`).
+The link works **once**, for 24 hours (ADR 098). Print a new one at any time with
+`docker compose exec admin xomtra-admin setup-link`; one is also in the log of the admin
+container (`docker compose logs admin`) after every start until Home Assistant is
+connected.
 
 Open it in a browser in your LAN. The browser warns about the certificate (xomtra uses
 its own certificate authority in the LAN, see [local access](local-access.md#2-trust-the-servers-certificate));

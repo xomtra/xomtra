@@ -23,7 +23,7 @@ HA sign-in is then used for the admin GUI only.
 | `XOMTRA_SESSION_DAYS` | `180` | Claude connector: a sign-in ends this many days after it started (7–365) |
 | `XOMTRA_ACCESS_TOKEN_MINUTES` | `60` | Claude connector: lifetime of one access token (15–60); Claude renews it against the sign-in, without Home Assistant |
 | `XOMTRA_HA_ROLE_MAP` | `admin=xomtra.Admin,user=` | role of HA administrators (and the owner) and the default role of other HA users; empty = no access until given on the page Access |
-| `XOMTRA_HA_ALLOWED_USERS` | empty | optional hard limit: comma separated HA user ids or names; nobody else may sign in at all |
+| `XOMTRA_HA_ALLOWED_USERS` | empty | optional hard limit: comma separated HA user ids (not names, which are not unique); nobody else may sign in at all |
 | `XOMTRA_BASE_URL` | – | xomtra's own URL; it is the `client_id` xomtra presents to HA |
 
 Nothing has to be registered in Home Assistant: HA identifies clients by their URL
@@ -32,10 +32,20 @@ Nothing has to be registered in Home Assistant: HA identifies clients by their U
 
 ## Who gets in (ADR 081)
 
+Home Assistant only says **who** someone is; the **role** is xomtra's own (ADR 097 B).
+
 * **HA administrators and the owner** get the role `xomtra.Admin`.
 * **Other HA users** (children, guests, tablet accounts) get **no access** until an
   administrator gives them the role `xomtra.Reader` on the admin page **Access**. A user
-  appears there after their first attempt to connect Claude.
+  appears there after their first sign-in (admin GUI or Claude connector). With the
+  role Reader they sign in to the admin GUI for their **own MCP tokens** only: no
+  settings, no audit log, no other pages.
+* A changed role applies at once in the admin GUI and within 30 seconds to the user's
+  tokens. **Disconnect everywhere** on the page Access ends all sessions of a user.
+* xomtra notices users removed or deactivated in Home Assistant, and changed admin
+  rights, only when its own Home Assistant token may list users (an administrator's
+  token; checked every 5 minutes). Otherwise the page Access says so: after you remove
+  someone in Home Assistant, also click **Disconnect everywhere** for them.
 * For the Claude connector the HA user needs **two-factor authentication** (Home
   Assistant → profile → Security → Multi-factor authentication modules). Without it the
   sign-in is refused with a hint.

@@ -10,7 +10,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import replace
 from typing import Any
 
 import mcp.types as mt
@@ -21,7 +22,7 @@ from fastmcp.tools import Tool, ToolResult
 
 from xomtra_mcp.audit import AuditError, AuditRecord, AuditSink, clip_arguments
 from xomtra_mcp.data import KNOWN_VIEWS, QueryFailed
-from xomtra_mcp.identity import Identity
+from xomtra_mcp.identity import Identity, reset_caller, set_caller
 from xomtra_mcp.policy import (
     Access,
     AccessDenied,
@@ -45,11 +46,14 @@ class PolicyMiddleware(Middleware):
         audit: AuditSink,
         identity: Callable[[], Identity],
         reader_filter: CachedReaderFilter | None = None,
+        entra_roles: Callable[[Identity], Awaitable[tuple[str, ...]]] | None = None,
     ) -> None:
         self.policy = policy
         self.audit = audit
         self.identity = identity
         self.reader_filter = reader_filter
+        # Entra ID: the role comes from xomtra's database, not the token (ADR 097 B1).
+        self.entra_roles = entra_roles
 
     def effective_policy(self, grants: Grants) -> Policy:
         """The policy file with the roles' settings from the admin GUI (ADR 097)."""
@@ -67,6 +71,9 @@ class PolicyMiddleware(Middleware):
 
     async def _access(self) -> tuple[Identity, Access]:
         ident = self.identity()
+        if ident.idp == "entra":
+            roles = await self.entra_roles(ident) if self.entra_roles is not None else ()
+            ident = replace(ident, roles=roles)
         grants: Grants = {}
         if self.reader_filter is not None and ident.roles:
             all_grants = await asyncio.to_thread(self.reader_filter.current)
@@ -122,6 +129,7 @@ class PolicyMiddleware(Middleware):
             raise ToolError(f"Access denied: your roles do not allow {name}")
 
         token = set_current_access(access)
+        who = set_caller(ident)
         try:
             result = await call_next(context)
         except Exception as err:
@@ -141,6 +149,7 @@ class PolicyMiddleware(Middleware):
             raise
         finally:
             reset_current_access(token)
+            reset_caller(who)
         record.row_count = _row_count(result)
         await finish()
         return result

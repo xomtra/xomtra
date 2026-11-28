@@ -247,6 +247,10 @@ NAV = (
 )
 
 
+# What every other role sees (ADR 097 B7): its own tokens.
+USER_NAV = frozenset({"/tokens"})
+
+
 def e(value: Any) -> str:
     if value is None:
         return '<span class="muted">-</span>'
@@ -286,7 +290,11 @@ FOOTER = (
 
 def page(title: str, body: str, user: str | None) -> str:
     v = view.current.get()
-    nav = (item for item in NAV if v.access or item[0] != "/access")
+    nav = (
+        item
+        for item in NAV
+        if (v.access or item[0] != "/access") and (v.admin or item[0] in USER_NAV)
+    )
     links = "".join(
         f'<a href="{v.prefix}{path}"{" aria-current=page" if label == title else ""}>'
         f"{escape(label)}</a>"
