@@ -270,9 +270,10 @@ jobs:
             -e XOMTRA_LAKE_PG_DB=ducklake_lite -e XOMTRA_LAKE_PG_USER=ducklake \
             -e XOMTRA_LAKE_PG_PASSWORD="$DUCKLAKE_PG_PASSWORD" \
             -e XOMTRA_LAKE_DATA_PATH=/data/lake \
-            --entrypoint python "$XOMTRA_MCP_IMAGE" -m hacore.lake init 2>&1 \
+            --entrypoint python "$XOMTRA_MCP_IMAGE" -m hacore.migrations.lake 2>&1 \
             | tee /tmp/lite-lake.log
           grep -q "data files in local data path" /tmp/lite-lake.log
+          grep -q "lake: applying 0001_baseline" /tmp/lite-lake.log
       - name: Smoke test ingest (HA -> stream/backfill -> bronze -> SQLMesh silver)
         working-directory: deploy/compose
         run: |

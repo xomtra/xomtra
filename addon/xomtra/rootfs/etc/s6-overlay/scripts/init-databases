@@ -34,4 +34,4 @@ AUDIT_ADMIN_USER=xomtra_audit_admin AUDIT_ADMIN_PASSWORD=$AUDIT_ADMIN_PG_PASSWOR
 # Refuses (and the add-on does not start) when a newer version migrated the databases.
 PGHOST=127.0.0.1 PGPASSWORD=$POSTGRES_PASSWORD \
   s6-setuidgid xomtra python -m hacore.migrations
-s6-setuidgid xomtra python -m hacore.lake init
+s6-setuidgid xomtra python -m hacore.migrations.lake

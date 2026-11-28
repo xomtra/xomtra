@@ -214,31 +214,11 @@ class MemoryRunStore:
         self.cursors[name] = value
 
 
-SCHEMA_SQL = """
-CREATE SCHEMA IF NOT EXISTS worker;
-CREATE TABLE IF NOT EXISTS worker.job_run (
-    run_id      bigserial PRIMARY KEY,
-    job         text NOT NULL,
-    trigger     text NOT NULL,
-    started_at  timestamptz NOT NULL DEFAULT now(),
-    finished_at timestamptz,
-    status      text NOT NULL CHECK (status IN ('running', 'success', 'failure')),
-    error       text,
-    result      jsonb
-);
-CREATE INDEX IF NOT EXISTS job_run_job_started ON worker.job_run (job, started_at DESC);
-CREATE TABLE IF NOT EXISTS worker.cursor (
-    name       text PRIMARY KEY,
-    value      text NOT NULL,
-    updated_at timestamptz NOT NULL DEFAULT now()
-);
-"""
-
-
 class PostgresRunStore:
     """``worker.job_run`` and ``worker.cursor`` in the ops database (psycopg2).
 
-    One connection, serialised; the schema is created on first use. Runs left
+    One connection, serialised. The schema comes from the migrations of the component
+    ``ops`` (``xomtra-migrate``, ADR 101), which run before the worker. Runs left
     ``running`` by a killed worker are marked failed at start.
     """
 
@@ -249,7 +229,13 @@ class PostgresRunStore:
         self._conn.autocommit = True
         self._lock = threading.Lock()
         with self._conn.cursor() as cur:
-            cur.execute(SCHEMA_SQL)
+            cur.execute("SELECT to_regclass('worker.job_run') IS NOT NULL")
+            if not cur.fetchone()[0]:
+                self._conn.close()
+                raise RuntimeError(
+                    "The ops database has no table worker.job_run: run xomtra-migrate "
+                    "first (ADR 101)"
+                )
             cur.execute(
                 "UPDATE worker.job_run SET status = 'failure', finished_at = now(), "
                 "error = 'worker stopped during the run' WHERE status = 'running'"
