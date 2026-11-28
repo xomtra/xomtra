@@ -18,7 +18,7 @@ Label: <!-- one of: analyzy, gate-beta, security, infra (ADR 099 counts them) --
 <!-- "No" and why, or "Yes" and what changes for authentication, roles, secrets,
 network or the audit. "Yes" needs the label `security`. -->
 
-### Security checklist (label `security` only; the maintainer reviews it before merge)
+### Security checklist (the maintainer reviews it before merge: every PR while the AI review is off, otherwise label `security`)
 
 - [ ] 1. When an identity, header or role is missing, it ends in a refusal (fail-closed).
 - [ ] 2. The role is checked on the server for every new route, action and tool.

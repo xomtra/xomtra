@@ -3,6 +3,10 @@ name: AI review
 # ADR 103: every pull request is reviewed by an AI session of its own (never the one that
 # wrote the code), as a comment and the status check `ai-review`.
 #
+# Off until the repository secret ANTHROPIC_API_KEY exists: the check then passes with a
+# notice and the maintainer reviews every PR against the 7-point checklist
+# (docs/development.md). Adding the secret turns the review on; nothing else changes.
+#
 # Security:
 # - `pull_request`, never `pull_request_target`: a PR from a fork runs without secrets
 #   and with a read-only token. The review does not run for forks and fails instead

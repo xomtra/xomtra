@@ -12,15 +12,23 @@ the checks independent of whoever wrote the code (ADR 103).
   beta needs), `security`, `infra` (CI, packaging, docs). Until Gate β at least 3 of 5
   pull requests are `analyzy`. Renovate's `dependencies` updates are exempt.
 - **Small.** Aim for fewer than 400 changed lines without tests; `pr-rules` warns above.
-- **Independent review.** The check `ai-review` sends the diff to a model in a session of
+- **Independent review.** Until the AI review is turned on (below), the maintainer
+  reviews every pull request against the security checklist.
+- **AI review (optional).** With the repository secret `ANTHROPIC_API_KEY`, the check
+  `ai-review` sends the diff to a model in a session of
   its own, never the session that wrote the code, with an adversarial brief. It posts one
   comment (updated on every push) with findings, the definition of done and, for
   `security`, the checklist below. A finding of high severity fails the check. The
   reviewer has no tools and runs no code of the pull request; the PR text is treated as
   untrusted. Pull requests from forks get no secrets in GitHub Actions, so they are not
   reviewed automatically and the check fails: the maintainer reviews them.
-- **Security checklist.** Pull requests labelled `security` are also reviewed by the
-  maintainer before merge:
+  Without the secret the check passes with a notice "AI review is off" and calls
+  nothing. To turn it on, add the secret (Settings → Secrets and variables → Actions);
+  optionally set the variables `XOMTRA_REVIEW_MODEL` (default `claude-opus-5-5`, ideally
+  a different model than the one that wrote the code) and `XOMTRA_REVIEW_EFFORT`
+  (default `high`).
+- **Security checklist.** The maintainer's review before merge: of every pull request
+  while the AI review is off, afterwards of those labelled `security`:
   1. When an identity, header or role is missing, does it end in a refusal (fail-closed)?
   2. Is the role checked on the server for every new route, action and tool?
   3. Was no secret added to a service that does not need it (above all MCP)?

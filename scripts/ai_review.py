@@ -15,6 +15,9 @@ instructions hidden in the diff cannot make it do anything but write a review.
 
     uv run --locked --script scripts/ai_review.py
 
+Without ANTHROPIC_API_KEY the review is off: the check passes with a notice and the
+maintainer reviews against the checklist. Adding the secret turns it on.
+
 Environment: ANTHROPIC_API_KEY, GITHUB_TOKEN (pull-requests: write), GITHUB_REPOSITORY,
 PR_NUMBER, optional XOMTRA_REVIEW_MODEL, XOMTRA_REVIEW_EFFORT, GITHUB_STEP_SUMMARY.
 """
@@ -33,6 +36,10 @@ MARKER = "<!-- xomtra-ai-review -->"
 DEFAULT_MODEL = "claude-opus-5-5"
 # A PR above this is not reviewed (ADR 103, point 10: aim for < 400 lines without tests).
 MAX_DIFF_CHARS = 1_200_000
+OFF_NOTICE = (
+    "AI review is off (no ANTHROPIC_API_KEY): the maintainer reviews this pull request "
+    "against the 7-point security checklist (docs/development.md)."
+)
 
 SYSTEM = """\
 You are an independent, adversarial code reviewer for xomtra, an open-source (Apache 2.0,
@@ -287,8 +294,11 @@ def summary(text: str) -> None:
 def main() -> int:
     repo, number = os.environ["GITHUB_REPOSITORY"], int(os.environ["PR_NUMBER"])
     if not os.environ.get("ANTHROPIC_API_KEY"):
-        print("::error::ANTHROPIC_API_KEY is not set: no independent review (ADR 103).")
-        return 1
+        # Off until the secret is added: the maintainer reviews every PR against the
+        # 7-point checklist instead (docs/development.md).
+        print(f"::notice::{OFF_NOTICE}")
+        summary(OFF_NOTICE)
+        return 0
     pr = github("GET", f"/repos/{repo}/pulls/{number}")
     diff = github("GET", f"/repos/{repo}/pulls/{number}", accept="application/vnd.github.diff")
     if len(diff) > MAX_DIFF_CHARS:

@@ -113,11 +113,21 @@ def test_prompt_marks_untrusted_text_and_asks_the_checklist_for_security() -> No
     assert "No security label" in plain
 
 
-def test_without_a_key_the_check_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_without_a_key_the_review_is_off(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Off until the secret is added: passes with a notice, calls nothing."""
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     monkeypatch.setenv("PR_NUMBER", "1")
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    assert ai.main() == 1
+
+    def no_call(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("nothing may be called without a key")
+
+    monkeypatch.setattr(ai, "github", no_call)
+    monkeypatch.setattr(ai, "review", no_call)
+    assert ai.main() == 0
+    assert "::notice::AI review is off" in capsys.readouterr().out
 
 
 def test_a_failed_review_fails_the_check(monkeypatch: pytest.MonkeyPatch) -> None:
