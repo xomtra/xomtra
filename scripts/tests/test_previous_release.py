@@ -57,8 +57,8 @@ def _publish(tmp_path: Path, *tags: str) -> None:
         (tmp_path / "releases" / tag / "SHA256SUMS").write_text("")
 
 
-def _run(work: Path, tmp_path: Path) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "RELEASE_BASE": (tmp_path / "releases").as_uri()}
+def _run(work: Path, tmp_path: Path, base: str | None = None) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, "RELEASE_BASE": base or (tmp_path / "releases").as_uri()}
     return subprocess.run(  # noqa: S603 - this repository's script, fixed arguments
         [str(SCRIPT), str(work)], check=False, capture_output=True, text=True, env=env
     )
@@ -134,3 +134,15 @@ def test_no_published_stable_release_fails(tmp_path: Path) -> None:
     assert done.returncode != 0
     assert done.stdout == ""
     assert "no published stable release" in done.stderr
+
+
+def test_unreachable_release_base_fails(tmp_path: Path) -> None:
+    """A network error is not "not published": N-1 must not drop to an older release."""
+    _, work = _repo(tmp_path)
+    _commit(work, "a")
+    _tag(work, "v0.11.0")
+    _commit(work, "b")
+    done = _run(work, tmp_path, base="http://127.0.0.1:9/releases")
+    assert done.returncode == 2, done.stderr
+    assert done.stdout == ""
+    assert "cannot check the release of v0.11.0" in done.stderr
