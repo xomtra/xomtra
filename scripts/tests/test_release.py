@@ -331,4 +331,3 @@ def test_unchanged_schema_needs_no_note(tree: Path, monkeypatch: pytest.MonkeyPa
     release.prepare(release.Version.parse("0.2.0"), lock=False)
     # Pre-releases do not check (their notes are still being written).
     release.prepare(release.Version.parse("0.3.0-rc.1"), lock=False)
-
