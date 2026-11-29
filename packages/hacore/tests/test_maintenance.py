@@ -94,3 +94,24 @@ def _in_use_now(lake: duckdb.DuckDBPyConnection) -> int:
         f"+ (SELECT count(*) FROM {META}.ducklake_delete_file WHERE end_snapshot IS NULL)"
     ).fetchone()
     return int(row[0]) if row else 0
+
+
+def test_maintenance_keeps_current_data_and_young_snapshots(
+    lake: duckdb.DuckDBPyConnection,
+) -> None:
+    """Negative case: with no grace at all, files of the current snapshot and of
+    snapshots younger than the retention stay, so both stay readable."""
+    lake.execute("CREATE SCHEMA lake.t; CREATE TABLE lake.t.silver (hour INT)")
+    lake.execute("INSERT INTO lake.t.silver SELECT range FROM range(10)")
+    row = lake.execute("SELECT max(snapshot_id) FROM ducklake_snapshots('lake')").fetchone()
+    assert row is not None
+    before = int(row[0])
+    lake.execute("DELETE FROM lake.t.silver WHERE hour >= 5")
+    lake.execute("INSERT INTO lake.t.silver SELECT range FROM range(5, 8)")
+
+    maintenance.compact_and_expire(lake, timedelta(days=7), cleanup_grace=timedelta(0))
+    maintenance.compact_and_expire(lake, timedelta(days=7), cleanup_grace=timedelta(0))
+
+    assert lake.execute("SELECT count(*) FROM lake.t.silver").fetchone() == (8,)
+    old = lake.execute(f"SELECT count(*) FROM lake.t.silver AT (VERSION => {before})").fetchone()
+    assert old == (10,)
