@@ -235,10 +235,13 @@ class PastRun:
     mode: str  # auto | fixed
     budget_mib: int
     peak_rss_mib: int | None
-    after_oom: bool = False  # a retry: the window above it ran out of memory
+    after_oom: bool = False  # the window above it ran out of memory
 
 
 RETRY_REASON = "retry after running out of memory"
+STARTED_SHORTER_REASON = "the last nights ran out of memory: started shorter"
+# A successful run with one of these reasons ran below a window that ran out of memory.
+AFTER_OOM_REASONS = frozenset({RETRY_REASON, STARTED_SHORTER_REASON})
 
 
 def step(window: int, steps: int, windows: tuple[int, ...] = WINDOWS) -> int:
@@ -257,7 +260,8 @@ def guard(history: Sequence[PastRun], budget_mib: int) -> tuple[int | None, str]
     - the last peak over 90 % of the budget: one step shorter, the next night already;
     - :data:`RAISE_NIGHTS` nights in a row on the same window under 60 %: one step up
       (the table still caps it, ``choose``), but never back to a window that ran out of
-      memory within the history (a retry that succeeded one step below it);
+      memory within the history (a successful retry below it, or a night that started
+      shorter after nights out of memory);
     - otherwise the last window stays, so the window rises at most once in 7 days.
     """
     runs = list(takewhile(lambda r: r.mode == "auto" and r.budget_mib == budget_mib, history))
