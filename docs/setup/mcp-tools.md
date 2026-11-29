@@ -47,7 +47,8 @@ strongest pairs to `catalog.finding` (view `catalog_finding`, `finding_type =
 'correlation'`). The method comes from the prototype script `ha_correlations.py`:
 
 1. An hourly grid over each window of `XOMTRA_CORRELATION_WINDOWS_DAYS` (default
-   `[365, 30]`): hourly means of measurements and hourly increases of counters from the
+   `[365, 30]`), with the longest window chosen by the memory budget (ADR 078, see
+   below): hourly means of measurements and hourly increases of counters from the
    HA statistics, and for binary and enum entities the share of the hour spent in a
    state (`on`, or up to three most frequent states). Gaps of up to 3 hours are filled
    forward. A series needs at least 7 days of data, 70 % coverage of its own span (an
@@ -150,6 +151,47 @@ sudo docker compose exec dagster-daemon xomtra-ingest outside-temperature
 
 Example question for Claude: *"Use get_findings for the 365-day correlations and
 explain the top five."*
+
+### Window by the memory budget (ADR 078)
+
+Memory of a correlation run grows with the window and with the number of series (above
+about 1000 series the part that grows with the square of the series wins); the
+retention does not matter. Before the run, `catalog_daily` counts the candidate series
+cheaply and picks the long window:
+
+- `XOMTRA_ANALYSIS_MEMORY_BUDGET` (default `auto`): `auto` is the smaller of 1 GiB
+  (lite, add-on) or 2 GiB (full, compose) and 25 % of the host's RAM; a size such as
+  `3GiB` or `1536MiB` always wins.
+- `XOMTRA_ANALYSIS_WINDOW` (default `auto`; the admin page of the analysis parameters
+  sets it too, and wins): `auto` takes the longest of 30, 60, 90, 120, 180, 270 and
+  365 days whose measured peak (the table `CORRELATION_PEAK_MIB` in
+  `hacore.analysis_window`, upper envelope over shorter windows, series rounded up to
+  the next measured row) fits into 90 % of the budget. A number of days is used as it
+  is, even above the budget.
+- When not even 30 days fit, only the longest series are analysed (the largest measured
+  number that fits, never more than 2000).
+- The longest window of `XOMTRA_CORRELATION_WINDOWS_DAYS` is replaced by the chosen one;
+  shorter windows stay (in `auto` capped at the chosen one). Findings of windows no
+  longer computed are removed.
+
+The compose file and the add-on's options do not pass the two variables yet: until
+they do, the budget is `auto` and the window is set in the admin GUI.
+
+The choice (`window_days`, `mode`, `series`, `max_series`, `series_dropped`,
+`estimate_mib`, `budget_mib`, `over_safe_limit`, `reason`) is logged and stored with
+each window's result (key `window`; in the add-on in `worker.job_run`). A budget or
+window over the safe limit (25 % of the RAM, or an estimate above 90 % of the budget)
+is allowed and logged as a warning. The RAM is `MemTotal` of `/proc/meminfo`; a memory
+limit of the container itself is not taken into account.
+
+| Series | 1 GiB budget | 2 GiB budget |
+|---|---|---|
+| up to 300 | 365 days | 365 days |
+| 500 | 270 days | 365 days |
+| 700 | 120 days | 365 days |
+| 1000 | 60 days | 365 days |
+| 1500 | 30 days, 1000 series | 270 days |
+| 2000 | 30 days, 1000 series | 30 days, 1500 series |
 
 ## Anomalies and change points (phase 1b.2)
 
