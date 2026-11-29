@@ -131,8 +131,17 @@ def test_unknown_key_and_malformed_files() -> None:
             minisign.verify(data, bad, KEYS)
 
 
-def test_pinned_keys_are_k1_and_k2_or_none_yet() -> None:
-    assert keys.PINNED_KEYS == {} or set(keys.PINNED_KEYS) == {"k1", "k2"}
+def test_pinned_keys_are_k1_and_k2() -> None:
+    pinned = keys.pinned()
+    # Key ids as minisign prints them (little-endian hex).
+    assert {k.name: k.key_id[::-1].hex().upper() for k in pinned.values()} == {
+        "k1": "4F3075F354B0C5DF",
+        "k2": "3B5D355BD8B3F471",
+    }
+    # A file signed by a test key is refused by the pinned keys.
+    data, sig = signed(doc())
+    with pytest.raises(minisign.SignatureError, match="not pinned"):
+        nf.accept(data, sig, pinned, nf.Trust(), NOW)
 
 
 # -- the file ----------------------------------------------------------------------------
