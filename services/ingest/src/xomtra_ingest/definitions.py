@@ -19,7 +19,7 @@ stream``), not a Dagster job. Runs are serialised by the queued run coordinator
 """
 
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time, timedelta
 
 from dagster import (
     Backoff,
@@ -200,12 +200,13 @@ def local_time(
 
     def should_execute(context: ScheduleEvaluationContext) -> bool:
         at = context.scheduled_execution_time or datetime.now(UTC)
-        local = at.astimezone(IngestSettings().time_zone().zone)
-        return (
-            local.fold == 0
-            and local.hour == hour
-            and local.minute // 15 == minute // 15
-            and (weekday is None or local.weekday() == weekday)
+        zone = IngestSettings().time_zone().zone
+        # The quarter hour that starts at the local time of the day; fold 0 takes the first
+        # pass of a repeated hour and maps a skipped time to just after the gap.
+        due = datetime.combine(at.astimezone(zone).date(), time(hour, minute // 15 * 15), zone)
+        start = due.astimezone(UTC)
+        return start <= at < start + timedelta(minutes=15) and (
+            weekday is None or due.weekday() == weekday
         )
 
     return should_execute

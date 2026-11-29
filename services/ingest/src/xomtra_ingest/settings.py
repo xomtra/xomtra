@@ -228,10 +228,23 @@ def _time_zone_resolver(s: IngestSettings) -> tz.Resolver:
         if s.analysis_settings_db and s.ops_pg_password.get_secret_value()
         else None
     )
-    return tz.shared(s.timezone, dsn, recorder="ingest", on_create=lambda store: _upgrade(store, s))
+    created: list[tz.PostgresTimeZoneStore] = []
+    resolver = tz.shared(s.timezone, dsn, recorder="ingest", on_create=created.append)
+    if created:
+        _undecided[resolver] = created[0]
+    store = _undecided.get(resolver)
+    # Asked again until the database answers once (it may still be starting).
+    if store is not None and _upgrade(store, s):
+        del _undecided[resolver]
+        resolver.invalidate()
+    return resolver
 
 
-def _upgrade(store: tz.PostgresTimeZoneStore, s: IngestSettings) -> None:
+# Resolvers whose one-time upgrade decision (ADR 108) is still to be asked.
+_undecided: dict[tz.Resolver, tz.PostgresTimeZoneStore] = {}
+
+
+def _upgrade(store: tz.PostgresTimeZoneStore, s: IngestSettings) -> bool:
     """Once after the upgrade to ADR 108: an older compose installation without
     XOMTRA_TIMEZONE keeps UTC (pinned, changeable in the admin GUI); the add-on keeps
     Home Assistant's time zone (its TZ from the Supervisor)."""
@@ -243,4 +256,6 @@ def _upgrade(store: tz.PostgresTimeZoneStore, s: IngestSettings) -> None:
                 "still wins, and the admin GUI can remove the pin to use Home Assistant's"
             )
     except tz.StoreError as err:
-        logger.warning("%s", err)
+        logger.warning("%s; the upgrade decision is asked again", err)
+        return False
+    return True
