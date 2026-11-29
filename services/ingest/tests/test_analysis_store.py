@@ -198,3 +198,11 @@ def test_find_correlations_wiring(monkeypatch: pytest.MonkeyPatch) -> None:
     assert calls == [("run", (30, 1000)), ("drop", [30]), ("dismiss", None)]
     assert out[0]["window"]["series"] == 5000
     assert out[0]["window"]["series_dropped"] == 4000
+    # The stored result (jsonb, as the worker writes it) reads back as history.
+    import json
+
+    from hacore.analysis_window import PastRun
+    from xomtra_ingest import worker
+
+    stored = json.loads(json.dumps({"correlations": out, "peak_rss_mib": 500}, default=str))
+    assert worker.past_runs([stored]) == (PastRun(30, "auto", 1024, 500),)
