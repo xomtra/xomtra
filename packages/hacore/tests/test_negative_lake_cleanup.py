@@ -398,7 +398,9 @@ def test_cleanup_killed_after_deleting_some_files(
     gone = [on_disk[Path(n[0]).name] for n in names[: len(names) // 2 + 1]]
     for path in gone:
         path.unlink()
-    _nights(lake, 1)
+    # The next night, after the grace: it deletes the rest and drops all the rows.
+    _age_scheduled(lake, timedelta(days=1))
+    maintenance.compact_and_expire(lake, WEEK)
     assert _awaiting(lake) == 0
     _assert_readable(lake, young)
 
