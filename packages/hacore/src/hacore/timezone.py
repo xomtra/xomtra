@@ -1,0 +1,269 @@
+"""The effective time zone of an installation (ADR 108).
+
+The lake stores UTC; the time zone decides the schedules (retention 03:30, catalog
+04:15, weekly findings Monday 07:00), the day buckets and the week of the MCP tools,
+and the hour of the day and day of the week in the analyses. The first valid source
+wins:
+
+1. ``admin``: chosen in the admin GUI (``setup.time_zone_change``, kind ``setting``;
+   also the pin ``upgrade`` that keeps an older compose installation on UTC);
+2. ``env``: ``XOMTRA_TIMEZONE``;
+3. ``ha``: the time zone of the bound Home Assistant instance (``/api/config``, stored
+   in ``setup.ha_instance`` by the ingest and the admin GUI, ADR 096);
+4. ``os``: ``TZ`` of the process or ``/etc/localtime``, unless it is the UTC of the
+   image (the add-on gets ``TZ`` from the Supervisor, that is Home Assistant's);
+5. ``fallback``: UTC, with a warning.
+
+A value that is not an IANA name is skipped with a warning. Every service reads the
+stored values through ``setup.time_zone()`` (the MCP server may call nothing else);
+values from Home Assistant, the environment and the admin GUI are all untrusted.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import time
+from collections.abc import Callable
+from contextlib import closing
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal, Protocol
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+logger = logging.getLogger(__name__)
+
+Source = Literal["admin", "env", "ha", "os", "fallback"]
+FALLBACK = "UTC"
+MAX_LENGTH = 64
+CACHE_SECONDS = 600.0
+# What a container image says without anyone choosing: not a choice of the user.
+_IMAGE_DEFAULTS = frozenset({"UTC", "Etc/UTC", "Etc/UCT", "UCT", "Universal", "Zulu"})
+
+
+def valid(name: object) -> str | None:
+    """The IANA name if ``name`` is one, else None (never raises)."""
+    if not isinstance(name, str):
+        return None
+    name = name.strip()
+    if not name or len(name) > MAX_LENGTH or name.startswith(("/", ".")) or ".." in name:
+        return None
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        return None
+    return name
+
+
+def os_time_zone(
+    environ: dict[str, str] | None = None, localtime: Path = Path("/etc/localtime")
+) -> str | None:
+    """``TZ`` or the zone ``/etc/localtime`` links to; None for the UTC of an image."""
+    env = os.environ if environ is None else environ
+    name = (env.get("TZ") or "").lstrip(":").strip()
+    if not name:
+        try:
+            target = str(localtime.resolve(strict=True))
+        except OSError:
+            return None
+        marker = "/zoneinfo/"
+        name = target.split(marker, 1)[1] if marker in target else ""
+    return None if name in _IMAGE_DEFAULTS else (name or None)
+
+
+@dataclass(frozen=True, slots=True)
+class Effective:
+    name: str
+    source: Source
+    skipped: tuple[str, ...] = ()  # warnings: sources passed over for an invalid name
+
+    @property
+    def zone(self) -> ZoneInfo:
+        return ZoneInfo(self.name)
+
+
+def resolve(*, admin: str | None, env: str | None, ha: str | None, os_tz: str | None) -> Effective:
+    skipped: list[str] = []
+    candidates: tuple[tuple[Source, str | None], ...] = (
+        ("admin", admin),
+        ("env", env),
+        ("ha", ha),
+        ("os", os_tz),
+    )
+    for source, value in candidates:
+        if not value or not value.strip():
+            continue
+        name = valid(value)
+        if name is None:
+            skipped.append(f"{source}: {value.strip()[:MAX_LENGTH]!r} is not an IANA time zone")
+            continue
+        return Effective(name, source, tuple(skipped))
+    return Effective(FALLBACK, "fallback", tuple(skipped))
+
+
+# ---- store ----------------------------------------------------------------------------
+
+
+class StoreError(Exception):
+    """The stored time zone cannot be read or written."""
+
+
+@dataclass(frozen=True, slots=True)
+class Stored:
+    setting: str | None = None  # chosen in the admin GUI (or the upgrade pin)
+    setting_source: str | None = None  # admin | upgrade
+    ha: str | None = None  # of the bound Home Assistant instance
+
+
+class TimeZoneStore(Protocol):
+    def read(self) -> Stored: ...
+
+
+class PostgresTimeZoneStore:
+    """``setup.time_zone()`` for every role; recording and the pin for ingest and admin."""
+
+    def __init__(self, dsn: str) -> None:
+        self._dsn = dsn
+
+    def _call(self, sql: str, args: tuple[Any, ...] = ()) -> tuple[Any, ...] | None:
+        import psycopg2  # noqa: PLC0415 - only needed with a database
+
+        try:
+            with (
+                closing(psycopg2.connect(self._dsn, connect_timeout=5)) as conn,
+                conn,
+                conn.cursor() as cur,
+            ):
+                cur.execute(sql, args)
+                return cur.fetchone() if cur.description else None
+        except psycopg2.Error as err:
+            raise StoreError(f"Stored time zone unavailable: {err}") from err
+
+    def read(self) -> Stored:
+        row = self._call("SELECT setting, setting_source, ha FROM setup.time_zone()")
+        return Stored(*row) if row else Stored()
+
+    def record(self, effective: Effective, by: str) -> None:
+        """Log the effective time zone if it changed since the last record."""
+        self._call(
+            "SELECT setup.time_zone_effective(%s, %s, %s)", (effective.name, effective.source, by)
+        )
+
+    def upgrade(self, *, keep_utc: bool, by: str) -> bool:
+        """Once after the upgrade to ADR 108: pin UTC if ``keep_utc``; True if pinned."""
+        row = self._call("SELECT setup.time_zone_upgrade(%s, %s)", (keep_utc, by))
+        return bool(row and row[0])
+
+
+@dataclass
+class MemoryTimeZoneStore:
+    stored: Stored = Stored()
+    fail: bool = False
+
+    def read(self) -> Stored:
+        if self.fail:
+            raise StoreError("Stored time zone unavailable: test")
+        return self.stored
+
+
+class Resolver:
+    """The effective time zone, read at most every ``ttl`` seconds (no restart needed).
+
+    Without a store only the environment and the OS count. When the store cannot be
+    read, the last values read stay in use (or none, before the first read).
+    """
+
+    def __init__(
+        self,
+        env: str | None,
+        store: TimeZoneStore | None = None,
+        *,
+        ttl: float = CACHE_SECONDS,
+        os_tz: Callable[[], str | None] = os_time_zone,
+        on_change: Callable[[Effective], None] | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._env, self._store, self._ttl = env, store, ttl
+        self._os_tz, self._on_change, self._clock = os_tz, on_change, clock
+        self._stored = Stored()
+        self._current: Effective | None = None
+        self._at = float("-inf")
+        self._lock = threading.Lock()
+
+    def invalidate(self) -> None:
+        with self._lock:
+            self._at = float("-inf")
+
+    def get(self) -> Effective:
+        with self._lock:
+            if self._current is not None and self._clock() - self._at < self._ttl:
+                return self._current
+            if self._store is not None:
+                try:
+                    self._stored = self._store.read()
+                except StoreError as err:
+                    logger.warning("%s; the last known values stay in use", err)
+            found = resolve(
+                admin=self._stored.setting, env=self._env, ha=self._stored.ha, os_tz=self._os_tz()
+            )
+            changed = self._current != found
+            self._current, self._at = found, self._clock()
+        if changed:
+            for warning in found.skipped:
+                logger.warning("Time zone source skipped: %s", warning)
+            if found.source == "fallback":
+                logger.warning(
+                    "No time zone set or known from Home Assistant: UTC is used (set it in "
+                    "the admin GUI, page Analysis Parameters, or XOMTRA_TIMEZONE)"
+                )
+            logger.info("Effective time zone: %s (source: %s)", found.name, found.source)
+            if self._on_change is not None:
+                try:
+                    self._on_change(found)
+                except StoreError as err:
+                    logger.warning("%s", err)
+        return found
+
+    @property
+    def name(self) -> str:
+        return self.get().name
+
+    @property
+    def zone(self) -> ZoneInfo:
+        return self.get().zone
+
+
+_shared: dict[tuple[str | None, str | None], Resolver] = {}
+_shared_lock = threading.Lock()
+
+
+def shared(
+    env: str | None,
+    dsn: str | None,
+    *,
+    recorder: str | None = None,
+    on_create: Callable[[PostgresTimeZoneStore], None] | None = None,
+) -> Resolver:
+    """One resolver per process for an ``XOMTRA_TIMEZONE`` and a database.
+
+    ``recorder``: the name under which changes of the effective time zone are logged
+    (ingest and admin only; the MCP role may not). ``on_create`` runs once with the store.
+    """
+    key = (env, dsn)
+    with _shared_lock:
+        found = _shared.get(key)
+        if found is None:
+            store = PostgresTimeZoneStore(dsn) if dsn else None
+            if store is not None and on_create is not None:
+                on_create(store)
+            on_change = None
+            if store is not None and recorder is not None:
+                by = recorder
+
+                def on_change(e: Effective, store: PostgresTimeZoneStore = store) -> None:
+                    store.record(e, by)
+
+            found = Resolver(env, store, on_change=on_change)
+            _shared[key] = found
+    return found
