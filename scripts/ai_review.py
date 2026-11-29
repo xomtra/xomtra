@@ -17,7 +17,7 @@ instructions hidden in the diff cannot make it do anything but write a review.
 
 Fail-closed where it matters (ADR 105): a missing ANTHROPIC_API_KEY, an answer outside
 the schema or a finding of high severity always fails the check. When the review cannot
-run (spending limit reached, an error of the API, a timeout or no connection), a PR
+run (spending limit reached, a rate limit, an error or overload of the API), a PR
 labelled ``security`` or one that changes ``.github/`` or ``scripts/`` fails; any other
 PR passes with a warning in the log, the job summary and the comment, and the maintainer
 adds a note to the PR (ADR 104, point 2). Only the repository variable
@@ -406,11 +406,10 @@ def summary(text: str) -> None:
 def unavailable(err: BaseException) -> str | None:
     """Why the review could not run, when the cause is the service and not the review.
 
-    Spending limit or credit, rate limit after the retries, a server error or overload,
-    a timeout or no connection. Anything else (a bad key, a refused request, a refusal,
-    a cut-off or malformed answer) returns None and always fails the check."""
-    if type(err).__name__ in ("APIConnectionError", "APITimeoutError", "TimeoutError"):
-        return f"no answer from the API ({type(err).__name__})"
+    Spending limit or credit, rate limit after the retries, a server error or overload.
+    Anything else returns None and always fails the check: a bad key, a refused
+    request, a refusal, a cut-off or malformed answer, and also a timeout or a lost
+    connection, which the author could force with a large diff."""
     status = getattr(err, "status_code", None)
     if not isinstance(status, int):
         return None

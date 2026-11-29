@@ -233,7 +233,7 @@ class APITimeoutError(Exception):
         (APIStatusError(402, "Your credit balance is too low"), True),
         (APIStatusError(500), True),
         (APIStatusError(529, "Overloaded"), True),
-        (APITimeoutError(), True),
+        (APITimeoutError(), False),  # the author could force it with a large diff
         (APIStatusError(401, "invalid x-api-key"), False),
         (APIStatusError(401, "usage limit of this key"), False),
         (APIStatusError(403, "spend limit: not allowed"), False),
@@ -316,7 +316,9 @@ def test_an_outage_fails_security_and_ci_changes(
 
 
 def test_an_outage_fails_when_the_files_cannot_be_listed(monkeypatch: pytest.MonkeyPatch) -> None:
-    status, _ = outage_run(monkeypatch, ["analyzy"], RuntimeError("github down"), APITimeoutError())
+    status, _ = outage_run(
+        monkeypatch, ["analyzy"], RuntimeError("github down"), APIStatusError(503)
+    )
     assert status == 1
 
 
@@ -445,3 +447,10 @@ def test_the_brief_asks_for_the_sentence_and_keeps_doubts_apart() -> None:
     assert '"no finding of high severity"' in ai.SYSTEM
     assert "to_verify" in ai.SYSTEM
     assert "never make up a finding" in ai.SYSTEM
+
+
+def test_a_timeout_fails_even_an_ordinary_pr(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A large diff could make the review time out on purpose: no pass for that."""
+    status, posted = outage_run(monkeypatch, ["analyzy"], ["docs/x.md"], APITimeoutError())
+    assert status == 1
+    assert not posted

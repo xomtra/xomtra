@@ -42,7 +42,8 @@ in the maintainer's project records for now and come to `docs/adr/` around the b
     |---|---|---|
     | Finding of high severity | fails | fails |
     | No `ANTHROPIC_API_KEY`, a rejected key or request, an answer outside the schema, a refusal | fails | fails |
-    | Spending limit or credit of the workspace reached, rate limit, error or overload of the API, timeout, no connection (after the SDK's retries) | **passes with a warning** | fails |
+    | Spending limit or credit of the workspace reached, rate limit, error or overload of the API (after the SDK's retries) | **passes with a warning** | fails |
+    | Timeout or no connection (a large diff could cause it on purpose) | fails | fails |
     | `XOMTRA_REVIEW_OFF=true` | passes with a notice | passes with a notice |
 
     The warning is in the log, the job summary and the review comment ("The AI review

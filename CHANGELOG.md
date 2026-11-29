@@ -40,7 +40,7 @@ Add an entry under `[Unreleased]` in every pull request with a user-visible chan
   all admin routes and MCP tools against every role and missing or forged headers,
   cookies and tokens, and reviewed by an AI session of its own. The review sends the
   diff to the Anthropic API from CI; see docs/development.md and docs/security.md.
-- Development (ADR 105): when the API cannot answer (spending limit, error, timeout),
+- Development (ADR 105): when the API cannot answer (spending limit, rate limit, error),
   the AI review lets an ordinary pull request pass with a warning that the maintainer
   answers with a note; pull requests labelled `security` and changes to `.github/` or
   `scripts/` (also renamed away from there) still fail, as do a missing key and an
