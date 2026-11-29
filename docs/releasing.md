@@ -49,23 +49,26 @@ which
 ```bash
 git switch -c release-0.2.0 origin/main
 uv run python scripts/release.py prepare 0.2.0   # versions, compose defaults, CHANGELOG, uv.lock
-# review CHANGELOG.md (upgrade notes!), commit, open PR "Release 0.2.0", squash-merge
+# merges changelog.d/ into CHANGELOG.md; review it (upgrade notes!), commit,
+# open PR "Release 0.2.0" from the branch release-0.2.0, squash-merge
 git switch main && git pull
 # wait until the CI run of the merge commit on main is green (publish jobs included)
 git tag -s v0.2.0 -m "xomtra 0.2.0"
 git push origin v0.2.0
 ```
 
-Pre-release: `prepare 0.2.0-rc.1` bumps the versions but leaves the CHANGELOG alone; its
-release notes are the `[Unreleased]` section. The final `prepare 0.2.0` moves that
-section under the version.
+Pre-release: `prepare 0.2.0-rc.1` bumps the versions but leaves the CHANGELOG and the
+fragments alone; its release notes are the `[Unreleased]` section with the fragments. The
+final `prepare 0.2.0` merges the fragments, moves that section under the version and
+removes the fragments; `check` fails when a fragment is left.
 
 If the release workflow fails before the images were tagged (for example the main CI was
 not finished), re-run it. After a release is published it is immutable: fix forward with
 a patch release, never move or delete a tag.
 
-Every pull request with a user-visible change adds a line under `[Unreleased]` in
-[CHANGELOG.md](../CHANGELOG.md).
+Every pull request with a user-visible change adds a fragment
+`changelog.d/<PR>.<kind>.md` ([changelog.d](../changelog.d/README.md)); only the release
+pull request edits [CHANGELOG.md](../CHANGELOG.md) (ADR 105).
 
 ### Schema changes and the upgrade test (ADR 101)
 
@@ -75,10 +78,11 @@ Every pull request with a user-visible change adds a line under `[Unreleased]` i
   (DROP, a changed type) take two steps over two minor releases: stop using it, then
   drop it.
 - `prepare` refuses a release whose schema versions differ from the previous tag
-  without an upgrade note in `[Unreleased]` that says so and recommends a backup
-  before the upgrade, in one entry (`Upgrade note: ... back up ...`; text elsewhere
-  that only mentions both words does not count) (`python3 scripts/release.py schema` shows the versions; the tags
-  must be fetched). There is no downgrade: going back means restoring that backup.
+  without an upgrade note that says so and recommends a backup before the upgrade, in
+  one entry: a fragment `changelog.d/<PR>.upgrade.md` (or `Upgrade note: ... back up ...`
+  under `[Unreleased]`; text elsewhere that only mentions both words does not count)
+  (`python3 scripts/release.py schema` shows the versions; the tags must be fetched).
+  There is no downgrade: going back means restoring that backup.
 - The CI jobs `upgrade (compose)` and `upgrade (add-on)` start the previous stable
   release (its release archive and images pinned by digest, the add-on image of the
   same version) with the data of a throwaway Home Assistant, then upgrade to the
