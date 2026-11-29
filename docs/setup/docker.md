@@ -186,7 +186,8 @@ Remove or comment them out before `docker compose up -d`, unless you pin on purp
 
 ```bash
 grep -n '_IMAGE=' .env
-sed -i.bak '/^XOMTRA_\(MCP\|INGEST\|CADDY\)_IMAGE=/s/^/#/' .env
+sed -i.bak -e '/^XOMTRA_MCP_IMAGE=/s/^/#/' -e '/^XOMTRA_INGEST_IMAGE=/s/^/#/' \
+  -e '/^XOMTRA_CADDY_IMAGE=/s/^/#/' .env
 rm .env.bak   # the copy holds the same secrets as .env
 ```
 

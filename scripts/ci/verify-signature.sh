@@ -21,7 +21,7 @@ for ((i = 1; i <= tries; i++)); do
   fi
   if ! grep -q 'no signatures found' "$err"; then
     cat "$err" >&2
-    echo "::error::$ref: the signature is not the main CI's for $sha" >&2
+    echo "::error::$ref: cosign verify failed (see above): no signature of the main CI for $sha" >&2
     exit 1
   fi
   [ "$i" -lt "$tries" ] || break
