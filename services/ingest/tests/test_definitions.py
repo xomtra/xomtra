@@ -11,7 +11,7 @@ from xomtra_ingest.settings import IngestSettings
 
 
 def test_definitions_load_with_schedules() -> None:
-    defs = build_definitions(IngestSettings(timezone="Europe/Prague"))
+    defs = build_definitions()
     jobs = {j.name for j in defs.resolve_all_job_defs()}
     assert {
         "ingest_hourly",
@@ -22,9 +22,10 @@ def test_definitions_load_with_schedules() -> None:
         "silver_restate",
     } <= jobs
     schedules = {s.job_name: s for s in defs.schedules or []}  # type: ignore[union-attr]
-    assert schedules["ingest_hourly"].execution_timezone == "Europe/Prague"
-    assert schedules["catalog_daily"].cron_schedule == "15 4 * * *"
-    assert schedules["findings_weekly"].cron_schedule == "0 7 * * 1"
+    # ADR 108: every 15 minutes in UTC, the local time decided at each tick.
+    assert {s.execution_timezone for s in schedules.values()} == {"UTC"}
+    assert schedules["catalog_daily"].cron_schedule == "*/15 * * * *"
+    assert schedules["findings_weekly"].description == "0 7 * * 1 local"
 
 
 def test_restate_sensor(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -69,7 +70,7 @@ def test_cli_requires_command() -> None:
 
 
 def test_catalog_daily_runs_correlations_after_profile() -> None:
-    defs = build_definitions(IngestSettings())
+    defs = build_definitions()
     job = defs.resolve_job_def("catalog_daily")
     deps = job.graph.dependencies
     assert {n.name for n in job.graph.node_defs} == {
@@ -210,3 +211,59 @@ def test_catalog_without_data_explains(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tasks, "sync_statistics", lambda s=None: None)
     with pytest.raises(RuntimeError, match="Home Assistant is connected"):
         tasks.profile_catalog(IngestSettings())
+
+
+@pytest.mark.parametrize(
+    ("zone", "day"),
+    [
+        ("Europe/Prague", datetime(2026, 3, 29, tzinfo=UTC)),  # 23 hours
+        ("Europe/Prague", datetime(2026, 10, 25, tzinfo=UTC)),  # 25 hours
+        ("Europe/Prague", datetime(2026, 11, 30, tzinfo=UTC)),
+        ("Asia/Kathmandu", datetime(2026, 11, 30, tzinfo=UTC)),  # +5:45
+        ("America/New_York", datetime(2026, 11, 1, tzinfo=UTC)),  # end of DST at 02:00
+        ("UTC", datetime(2026, 11, 30, tzinfo=UTC)),
+    ],
+)
+def test_daily_jobs_run_once_a_day_at_local_time(
+    monkeypatch: pytest.MonkeyPatch, zone: str, day: datetime
+) -> None:
+    """ADR 108: 15-minute ticks in UTC, the local time decided at each tick (DST, +5:45)."""
+    from zoneinfo import ZoneInfo
+
+    from hacore.timezone import Effective
+    from xomtra_ingest.definitions import local_time
+
+    monkeypatch.setattr(IngestSettings, "time_zone", lambda _s: Effective(zone, "ha"))
+    should = local_time(3, 30)
+    ran = []
+    for i in range(-8 * 4, 40 * 4):  # the local day lies within these UTC hours
+        at = day + timedelta(minutes=15 * i)
+        if should(type("Ctx", (), {"scheduled_execution_time": at})()):  # type: ignore[arg-type]
+            ran.append(at.astimezone(ZoneInfo(zone)))
+    local_days = {t.date() for t in ran}
+    assert day.date() in local_days
+    assert len(ran) == len(local_days)  # never twice on one local day
+    assert all((t.hour, t.minute // 15) == (3, 2) for t in ran)
+    weekly = local_time(7, 0, weekday=0)
+    monday = datetime(2026, 11, 30, 6, 0, tzinfo=UTC)  # 07:00 in Prague
+    monkeypatch.setattr(IngestSettings, "time_zone", lambda _s: Effective("Europe/Prague", "ha"))
+    assert weekly(type("Ctx", (), {"scheduled_execution_time": monday})())  # type: ignore[arg-type]
+    assert not weekly(  # type: ignore[arg-type]
+        type("Ctx", (), {"scheduled_execution_time": monday + timedelta(days=1)})()
+    )
+
+
+def test_the_repeated_hour_at_the_end_of_dst_runs_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """01:30 happens twice in New York on 1 Nov 2026; only the first counts."""
+    from hacore.timezone import Effective
+    from xomtra_ingest.definitions import local_time
+
+    monkeypatch.setattr(IngestSettings, "time_zone", lambda _s: Effective("America/New_York", "ha"))
+    should = local_time(1, 30)
+    day = datetime(2026, 11, 1, 4, 0, tzinfo=UTC)  # 00:00 EDT
+    ran = [
+        at
+        for at in (day + timedelta(minutes=15 * i) for i in range(4 * 6))
+        if should(type("Ctx", (), {"scheduled_execution_time": at})())  # type: ignore[arg-type]
+    ]
+    assert ran == [datetime(2026, 11, 1, 5, 30, tzinfo=UTC)]  # 01:30 EDT, not 01:30 EST

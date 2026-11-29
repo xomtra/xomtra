@@ -8,6 +8,7 @@ from typing import Annotated, Literal, Self
 from pydantic import AnyHttpUrl, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from hacore import timezone as tz
 from hacore.ha_connection import Resolver
 from xomtra_mcp.ha_auth import DEFAULT_ROLE_MAP, RoleMap
 
@@ -58,7 +59,8 @@ class AdminSettings(BaseSettings):
     # Root certificate of the server's own CA (Caddy, local access), put into the
     # Claude Desktop extension so that it trusts only this CA; unset: no certificate.
     local_ca_url: AnyHttpUrl | None = None
-    timezone: str = "UTC"
+    # Explicit time zone (ADR 108); empty: stored choice, Home Assistant, OS, UTC.
+    timezone: str = ""
     # Access policy of the MCP server (same file as there): defaults of the page
     # Hidden from Reader (ADR 097); default: the packaged policy.yaml.
     policy_file: Path | None = None
@@ -153,6 +155,10 @@ class AdminSettings(BaseSettings):
     @property
     def redirect_uri(self) -> str:
         return f"{str(self.base_url).rstrip('/')}{PREFIX}/auth/callback"
+
+    def time_zone(self) -> tz.Effective:
+        """The effective time zone and its source (ADR 108), cached for 10 minutes."""
+        return tz.shared(self.timezone, self.audit_dsn).get()
 
     @property
     def audit_dsn(self) -> str | None:

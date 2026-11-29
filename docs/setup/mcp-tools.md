@@ -20,11 +20,12 @@ the admin GUI, ADR 097 B) and is audited.
 
 Views: `entities`, `states`, `statistics`, `statistics_meta`, `catalog_entity`,
 `catalog_finding`, `catalog_finding_weekly`, `catalog_drift` (Admin only by default). Times are UTC; daily buckets of
-`get_timeseries` use `XOMTRA_TIMEZONE`.
+`get_timeseries` use the effective time zone (ADR 108, [docker.md](docker.md#optional-settings-env)),
+named in the answer as `timezone`.
 
 ## Catalog
 
-The Dagster job `catalog_daily` (04:15 in `XOMTRA_TIMEZONE`) profiles every entity over
+The Dagster job `catalog_daily` (04:15 in the effective time zone) profiles every entity over
 the last `XOMTRA_CATALOG_WINDOW_DAYS` (30) days into `catalog.entity` and appends the
 changes against the previous profile to `catalog.drift`: new and removed entities, a
 changed unit, device class, state class, area, name or kind, an entity that stopped or
@@ -58,7 +59,7 @@ strongest pairs to `catalog.finding` (view `catalog_finding`, `finding_type =
    (the hourly mean grows by the same step) are left out: they only correlate through
    common restarts. Entities labelled `xomtra_no_analysis` or `xomtra_no_ingest` in Home
    Assistant (on the entity or its device) are left out; see `ingest.md`.
-2. Residuals after the hour of the day and the day of the week (in `XOMTRA_TIMEZONE`)
+2. Residuals after the hour of the day and the day of the week (in the effective time zone)
    and, if `XOMTRA_CORRELATION_OUTSIDE_TEMP` names an entity with hourly statistics or
    a `weather.*` entity (its `temperature` attribute), the outside temperature. A
    temperature covering less than 70 % of the window is not used (the run notes it);
@@ -293,7 +294,7 @@ version.
 
 ## Weekly summary
 
-The Dagster job `findings_weekly` (Monday 07:00 in `XOMTRA_TIMEZONE`) copies the
+The Dagster job `findings_weekly` (Monday 07:00 in the effective time zone) copies the
 current findings to `catalog.finding_weekly` under the Monday of the week just ended
 (`week_start`), keeping 104 weeks (`XOMTRA_FINDINGS_WEEKLY_KEEP_WEEKS`). The MCP tool
 `get_weekly_summary` compares a snapshot with the one before: anomalies and change

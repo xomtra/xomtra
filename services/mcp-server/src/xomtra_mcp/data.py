@@ -205,16 +205,26 @@ class DataAccess:
         self,
         con: duckdb.DuckDBPyConnection,
         *,
-        timezone: str = "UTC",
+        timezone: str | Callable[[], str] = "UTC",
         query_timeout: float = 30.0,
     ) -> None:
         self._con = con
-        self.timezone = timezone
+        # A name, or the effective time zone read at every call (ADR 108).
+        self._timezone = timezone
         self.query_timeout = query_timeout
+
+    @property
+    def timezone(self) -> str:
+        tz = self._timezone
+        return tz() if callable(tz) else tz
 
     @classmethod
     def from_settings(
-        cls, settings: LakeSettings, *, timezone: str = "UTC", query_timeout: float = 30.0
+        cls,
+        settings: LakeSettings,
+        *,
+        timezone: str | Callable[[], str] = "UTC",
+        query_timeout: float = 30.0,
     ) -> DataAccess:
         con = connect(settings, read_only=True)
         lockdown(con, [settings.data_path])
