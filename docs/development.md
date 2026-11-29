@@ -38,7 +38,7 @@ in the maintainer's project records for now and come to `docs/adr/` around the b
     of the API, which the comment names) and `XOMTRA_REVIEW_EFFORT` (default `high`).
   - When the review cannot run (ADR 105):
 
-    | Case | Ordinary pull request | Label `security`, or changes to `.github/` or `scripts/` |
+    | Case | Ordinary pull request | Label `security`, changes to `.github/`, `scripts/` or security-relevant code (`SECURITY_PATHS`), a diff over 200,000 characters |
     |---|---|---|
     | Finding of high severity | fails | fails |
     | No `ANTHROPIC_API_KEY`, a rejected key or request, an answer outside the schema, a refusal | fails | fails |
