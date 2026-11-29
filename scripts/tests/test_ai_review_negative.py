@@ -20,6 +20,7 @@ Cases marked ``xfail(strict=True)`` document gaps found while testing; they turn
 import importlib.util
 import json
 import re
+import sys
 import urllib.error
 from pathlib import Path
 from types import ModuleType
@@ -109,6 +110,7 @@ def drive(
     off: str | None = None,
     post_error: Exception | None = None,
     raw_files: Any = ...,
+    real_review: bool = False,
 ) -> Run:
     """``model`` is an exception (raised by the review), a dict (the answer, run through
     the real ``parse`` as a JSON string) or None (a clean answer). ``files`` entries are
@@ -156,7 +158,8 @@ def drive(
         return ai.parse(json.dumps({**OK_ANSWER, **(model or {})}))
 
     monkeypatch.setattr(ai, "github", fake_github)
-    monkeypatch.setattr(ai, "review", lambda text: {**OK_ANSWER, **fake_review(text)})
+    if not real_review:
+        monkeypatch.setattr(ai, "review", lambda text: {**OK_ANSWER, **fake_review(text)})
     try:
         return Run(ai.main(), comments, capsys.readouterr().out)
     except Exception as err:
@@ -254,6 +257,7 @@ def test_a_rejected_request_a_refusal_and_a_broken_answer_fail(monkeypatch, caps
 def test_a_diff_too_large_for_one_review_fails(monkeypatch, capsys) -> None:
     run = drive(monkeypatch, capsys, diff="x" * (ai.MAX_DIFF_CHARS + 1))
     assert run.status == 1
+    assert "too large for one review" in run.out
 
 
 # --- 2. an outage: ordinary PR passes with a warning ---------------------------------
@@ -434,6 +438,7 @@ def test_a_strict_pr_in_an_outage_fails_even_when_the_comment_cannot_be_posted(
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="GAP (low, fail-closed direction): main() catches only HTTPError when posting the "
     "comment; a URLError crashes a clean review of an ordinary PR (skipped() uses OSError)",
 )
@@ -450,6 +455,15 @@ def test_a_clean_review_whose_comment_cannot_be_posted_is_a_warning(monkeypatch,
 def test_only_the_value_true_turns_the_review_off(monkeypatch, capsys, off) -> None:
     run = drive(monkeypatch, capsys, labels=("security",), key=None, off=off)
     assert run.status == 1
+
+
+def test_the_value_true_turns_the_review_off_for_every_pr(monkeypatch, capsys) -> None:
+    """The contract of the switch (documented): it passes even a security PR, with a notice."""
+    for labels in (("analyzy",), ("security",)):
+        run = drive(monkeypatch, capsys, labels=labels, key=None, off="true")
+        assert run.status == 0
+        assert "off" in run.out.lower()
+    assert drive(monkeypatch, capsys, key=None, off=" TRUE ").status == 0
 
 
 # --- 5. the answer's schema ------------------------------------------------------------
@@ -501,7 +515,11 @@ def test_a_wrong_type_or_value_is_refused(change) -> None:
         ai.parse(json.dumps(FULL | change))
 
 
-@pytest.mark.xfail(strict=True, reason="GAP: parse() does not check the other finding keys")
+@pytest.mark.xfail(
+    strict=True,
+    raises=pytest.fail.Exception,
+    reason="GAP: parse() does not check the other finding keys",
+)
 @pytest.mark.parametrize("drop", ["file", "line", "title", "category", "detail"])
 def test_a_finding_without_its_other_keys_is_refused_by_parse(drop) -> None:
     f = finding("high")
@@ -514,33 +532,13 @@ def test_a_finding_without_its_other_keys_is_refused_by_parse(drop) -> None:
 def test_a_high_finding_without_its_other_keys_still_fails_the_check(
     monkeypatch, capsys, drop
 ) -> None:
-    """Even where parse() lets it through, main() must not end in a pass."""
+    """Even where parse() lets it through, main() must not end in a pass. Today it ends
+    in a KeyError (a failed job); a deliberate refusal would show the high-severity line."""
     f = finding("high")
     del f[drop]
-    answer = {**FULL, "findings": [f]}
-
-    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
-    monkeypatch.setenv("PR_NUMBER", "7")
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
-    monkeypatch.delenv("XOMTRA_REVIEW_OFF", raising=False)
-    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
-    monkeypatch.setattr(
-        ai,
-        "github",
-        lambda m, p, b=None, accept=None: (
-            "+x\n"
-            if accept
-            else []
-            if m == "GET" and "comments" in p
-            else {"title": "t", "body": "", "labels": [], "head": {"sha": "0" * 12}}
-        ),
-    )
-    monkeypatch.setattr(ai, "review", lambda _t: {**ai.parse(json.dumps(answer)), "model": "m"})
-    try:
-        status = ai.main()
-    except Exception:
-        status = 1
-    assert status == 1
+    run = drive(monkeypatch, capsys, model={"findings": [f]})
+    assert run.status == 1
+    assert isinstance(run.crashed, KeyError) or "high severity" in run.out
 
 
 def test_doubts_in_to_verify_never_fail_the_check(monkeypatch, capsys) -> None:
@@ -555,38 +553,85 @@ def test_a_verdict_of_request_changes_without_findings_does_not_fail(monkeypatch
     assert drive(monkeypatch, capsys, model={"verdict": "request_changes"}).status == 0
 
 
+def _sdk_that_raises(monkeypatch: pytest.MonkeyPatch, err: Exception) -> None:
+    """The real review() against a stand-in SDK whose stream raises ``err``."""
+    import types
+
+    class Client:
+        def __init__(self, **_kw: Any) -> None:
+            def stream(**_k: Any) -> Any:
+                raise err
+
+            self.beta = types.SimpleNamespace(messages=types.SimpleNamespace(stream=stream))
+
+    monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=Client))
+
+
+@pytest.mark.parametrize(
+    ("err", "status", "labels"),
+    [
+        (APIStatusError(529, "Overloaded"), 0, ("analyzy",)),
+        (APIStatusError(529, "Overloaded"), 1, ("security",)),
+        (APITimeoutError("t"), 0, ("analyzy",)),
+        (APIStatusError(401, "invalid x-api-key"), 1, ("analyzy",)),
+        (APIStatusError(403, "credit balance"), 1, ("analyzy",)),
+        (APIStatusError(400, "invalid request"), 1, ("analyzy",)),
+    ],
+    ids=["529-ordinary", "529-security", "timeout-ordinary", "401", "403-limit-words", "400"],
+)
+def test_the_real_review_path_classifies_sdk_errors(monkeypatch, capsys, err, status, labels):
+    """Through review() itself (not replaced), with the SDK's errors raised inside it."""
+    _sdk_that_raises(monkeypatch, err)
+    run = drive(monkeypatch, capsys, labels=labels, real_review=True)
+    assert run.status == status
+    assert ("did not run" in run.out) == (
+        err.status_code in (529,) or isinstance(err, APITimeoutError)
+    )
+
+
 # --- 6. the workflow -------------------------------------------------------------------
 
 WORKFLOW = (REPO / ".github/workflows/ai-review.yml").read_text()
 
 
+CODE = "\n".join(ln for ln in WORKFLOW.splitlines() if not ln.lstrip().startswith("#"))
+
+
 def test_the_workflow_reviews_again_when_a_label_changes() -> None:
-    line = next(ln for ln in WORKFLOW.splitlines() if re.search(r"^\s*types:", ln))
-    for event in ("opened", "synchronize", "reopened", "ready_for_review", "labeled", "unlabeled"):
-        assert event in line
+    line = next(ln for ln in CODE.splitlines() if re.search(r"^\s*types:", ln))
+    events = {e.strip() for e in line.split("[", 1)[1].split("]", 1)[0].split(",")}
+    assert events == {
+        "opened",
+        "synchronize",
+        "reopened",
+        "ready_for_review",
+        "labeled",
+        "unlabeled",
+    }
 
 
 def test_the_workflow_never_runs_code_or_secrets_of_the_pull_request() -> None:
-    code = "\n".join(ln for ln in WORKFLOW.splitlines() if not ln.lstrip().startswith("#"))
-    assert "pull_request_target" not in code
-    assert "base.sha" in WORKFLOW
-    assert "base/scripts/ai_review.py" in WORKFLOW
-    assert "head.sha" not in code
-    assert "head.ref" not in code
-    assert "persist-credentials: false" in WORKFLOW
+    assert "pull_request_target" not in CODE
+    assert "ref: ${{ github.event.pull_request.base.sha }}" in CODE
+    assert "run: uv run --locked --script base/scripts/ai_review.py" in CODE
+    assert "head.sha" not in CODE
+    assert "head.ref" not in CODE
+    assert "persist-credentials: false" in CODE
 
 
 def test_the_key_goes_only_to_the_review_step() -> None:
-    assert WORKFLOW.count("secrets.ANTHROPIC_API_KEY") == 1
+    assert CODE.count("secrets.ANTHROPIC_API_KEY") == 1
+    review_step = CODE[CODE.index("- name: Independent review") :]
+    assert "ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}" in review_step
 
 
 def test_the_workflow_fails_for_forks_and_without_a_reviewer_on_main() -> None:
-    assert "head.repo.full_name != github.repository" in WORKFLOW
-    assert "hashFiles('base/scripts/ai_review.py') == ''" in WORKFLOW
+    assert "if: github.event.pull_request.head.repo.full_name != github.repository" in CODE
+    assert "if: hashFiles('base/scripts/ai_review.py') == ''" in CODE
 
 
 def test_the_workflow_does_not_continue_on_error() -> None:
-    assert "continue-on-error" not in WORKFLOW
+    assert "continue-on-error" not in CODE
 
 
 # --- 7. gaps found while testing (xfail: they document, they do not hide) ---------------
@@ -594,6 +639,7 @@ def test_the_workflow_does_not_continue_on_error() -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="GAP: strict() reads the label case-insensitively, prompt() case-sensitively: "
     "a PR labelled 'Security' fails an outage but the model gets no checklist",
 )
