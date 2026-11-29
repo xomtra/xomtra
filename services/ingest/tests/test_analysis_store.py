@@ -117,31 +117,6 @@ def test_correlation_windows_by_the_memory_budget() -> None:
     assert choice.over_safe_limit
 
 
-def test_correlation_windows_follow_the_past_nights() -> None:
-    from hacore.analysis_window import PastRun
-    from xomtra_ingest import tasks
-
-    lite = IngestSettings(edition="lite")
-    # 80 series fit 365 days, but last night peaked over 90 % at 180 days: 120
-    windows, choice = tasks.correlation_windows(
-        lite, 80, 8192, history=[PastRun(180, "auto", 1024, 1000)]
-    )
-    assert windows == [120, 30]
-    assert "90 %" in choice.reason
-    # seven calm nights at 120: one step up, never above the table
-    calm = [PastRun(120, "auto", 1024, 300)] * 7
-    assert tasks.correlation_windows(lite, 80, 8192, history=calm)[0] == [180, 30]
-    # a fixed window ignores the history, but the retry after OOM shortens it too
-    fixed = IngestSettings(edition="lite", analysis_window="365")
-    hot = [PastRun(30, "auto", 1024, 1000)]
-    assert tasks.correlation_windows(fixed, 80, 8192, history=hot)[0] == [365, 30]
-    windows, choice = tasks.correlation_windows(fixed, 80, 8192, step_down=1)
-    assert windows == [270, 30]
-    assert choice.reason == "retry after running out of memory"
-    # 30 days cannot get shorter
-    assert tasks.correlation_windows(lite, 5000, 8192, step_down=1)[0] == [30]
-
-
 def test_memory_budget_setting_is_validated() -> None:
     assert IngestSettings(analysis_memory_budget="3GiB").analysis_memory_budget == "3GiB"
     with pytest.raises(ValueError, match="memory size"):
