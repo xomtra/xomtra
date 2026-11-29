@@ -101,8 +101,8 @@ sha256sum --ignore-missing -c SHA256SUMS
 tar -xzf xomtra-0.2.0-compose.tar.gz
 cd xomtra/deploy/compose
 cp .env.example .env && chmod 600 .env
-# fill in .env, then replace the three *_IMAGE lines with the ones from
-# xomtra-0.2.0-images.env (release assets) so that the images are pinned by digest
+# fill in .env, then add the three *_IMAGE lines of xomtra-0.2.0-images.env
+# (release assets) so that the images are pinned by digest; replace them at every upgrade
 ```
 
 Optional: verify the release signature of each image (cosign v3) before the first start:
