@@ -115,6 +115,38 @@ def test_resolver_keeps_the_last_values_when_the_store_fails() -> None:
     assert r.name == "Europe/Prague"
 
 
+def test_resolver_retries_soon_before_the_first_read() -> None:
+    """An unreachable database at startup does not hold UTC for 10 minutes."""
+    store = tz.MemoryTimeZoneStore(tz.Stored(ha="Europe/Prague"), fail=True)
+    clock = Clock()
+    r = tz.Resolver(None, store, os_tz=lambda: None, clock=clock)
+    assert r.get().source == "fallback"
+    store.fail = False
+    clock.now = tz.RETRY_SECONDS - 1
+    assert r.name == "UTC"
+    clock.now = tz.RETRY_SECONDS + 1
+    assert r.name == "Europe/Prague"
+
+
+def test_a_change_not_recorded_is_recorded_at_the_next_read() -> None:
+    store = tz.MemoryTimeZoneStore(tz.Stored(ha="Europe/Prague"))
+    clock = Clock()
+    attempts: list[str] = []
+
+    def record(e: tz.Effective) -> None:
+        attempts.append(e.name)
+        if len(attempts) == 1:
+            raise tz.StoreError("down")
+
+    r = tz.Resolver(None, store, os_tz=lambda: None, clock=clock, on_change=record)
+    r.get()
+    clock.now = 700
+    r.get()
+    clock.now = 1400
+    r.get()
+    assert attempts == ["Europe/Prague", "Europe/Prague"]
+
+
 def test_resolver_without_store_uses_env_and_os() -> None:
     assert tz.Resolver("Europe/Berlin", None, os_tz=lambda: "Asia/Tokyo").get().source == "env"
     assert tz.Resolver(None, None, os_tz=lambda: "Asia/Tokyo").get().source == "os"
@@ -125,6 +157,7 @@ def test_one_shared_resolver_per_process_and_source() -> None:
     a = tz.shared("Europe/Berlin", None)
     assert tz.shared("Europe/Berlin", None) is a
     assert tz.shared("", None) is not a
+    assert tz.shared("Europe/Berlin", None, recorder="ingest") is not a
     assert a.get().source == "env"
 
 

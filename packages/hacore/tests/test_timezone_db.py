@@ -113,6 +113,15 @@ def test_time_zone_functions_and_grants(pg: tuple[Any, str]) -> None:
     assert _as(connect, "tz_ops", rec, ("UTC", "fallback")) == [(True,)]
     with pytest.raises(Exception, match="not allowed"):
         _as(connect, "tz_ops", rec, ("UTC", "upgrade"))
+    # Defense in depth: names Postgres does not know are refused or ignored.
+    with pytest.raises(Exception, match="not a time zone name"):
+        _as(connect, "tz_ops", rec, ("Mars/Base", "ha"))
+    assert _as(
+        connect,
+        "tz_ops",
+        "SELECT setup.ha_instance_time_zone(%s::uuid, %s)",
+        (inst, "'; DROP --"),
+    ) == [(False,)]
     # A new installation never pins UTC.
     assert _as(connect, "tz_ops", "SELECT setup.time_zone_upgrade(true, 'test')") == [(False,)]
     # Negative: the MCP role reads only through setup.time_zone().
@@ -127,6 +136,14 @@ def test_time_zone_functions_and_grants(pg: tuple[Any, str]) -> None:
     ):
         with pytest.raises(Exception, match="permission denied"):
             _as(connect, "tz_audit", sql)
+    # The admin GUI stores Home Assistant's time zone but neither records the effective
+    # one nor makes the upgrade decision (the ingest does).
+    for sql in (
+        "SELECT setup.time_zone_effective('UTC', 'env', 'x')",
+        "SELECT setup.time_zone_upgrade(true, 'x')",
+    ):
+        with pytest.raises(Exception, match="permission denied"):
+            _as(connect, "tz_audit_admin", sql)
     # The ops role may not choose a time zone directly either.
     with pytest.raises(Exception, match="permission denied"):
         _as(
