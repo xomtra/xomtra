@@ -14,9 +14,11 @@ Every five minutes the worker also restates silver for ranges the stream caught 
 after a long outage (the Dagster sensor ``restate_after_catchup``).
 
 Jobs run one at a time in a worker thread, so heavy jobs never compete for DuckLake
-commits; the stream keeps running in the event loop. Runs and the restate cursor are
-kept in the provisioning database (``worker.job_run``, ``worker.cursor``) of the ops
-role. A schedule missed while the worker was down runs once after the start. When the
+commits; the stream keeps running in the event loop. The nightly analysis
+(``catalog_daily``) runs in a child process (:mod:`xomtra_ingest.isolated`): running out
+of memory fails that run, not the stream, and the run records its peak memory
+(``peak_rss_mib``, ADR 078 point 4). Runs and the restate cursor are kept in the
+provisioning database (``worker.job_run``, ``worker.cursor``) of the ops role. A schedule missed while the worker was down runs once after the start. When the
 lake's disk has less than ``min_free_ratio`` free, the worker logs a warning and brings
 the retention forward (at most once a day); below ``stop_free_ratio`` the stream and the
 writing jobs pause until there is space again.
@@ -36,7 +38,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
-from xomtra_ingest import tasks
+from xomtra_ingest import isolated, tasks
 from xomtra_ingest.settings import IngestSettings
 
 logger = logging.getLogger(__name__)
@@ -152,6 +154,14 @@ JOBS: dict[str, Callable[[IngestSettings], Any]] = {
     "catalog_daily": _catalog_daily,
     "findings_weekly": _findings_weekly,
 }
+
+# Jobs that run in a child process (the memory of the analysis grows with the number of
+# series and the window, ADR 078).
+ISOLATED_JOBS = frozenset({"catalog_daily"})
+
+
+def _mib(value: float | None) -> int | None:
+    return None if value is None else round(value)
 
 
 # ---- run store ----------------------------------------------------------------------
@@ -338,10 +348,16 @@ class Scheduler:
             tasks.pending_gaps
         ),
         free: Callable[[str], float] = free_ratio,
+        isolated_jobs: Iterable[str] | None = None,
     ) -> None:
         self.settings = settings
         self.store = store
         self.jobs = JOBS if jobs is None else jobs
+        # Own jobs (tests) run in the thread unless named: a child process needs jobs it
+        # can pickle.
+        self.isolated_jobs = frozenset(
+            (ISOLATED_JOBS if jobs is None else ()) if isolated_jobs is None else isolated_jobs
+        )
         self.schedules = tuple(schedules)
         self.tz = ZoneInfo(settings.timezone)
         self.disk_path = disk_path
@@ -377,6 +393,8 @@ class Scheduler:
         run_id = self.store.start(job, trigger)
         started = time.monotonic()
         logger.info("Job %s started (%s)", job, trigger)
+        if job in self.isolated_jobs:
+            return self._run_isolated(job, fn, run_id, started)
         try:
             result = fn(self.settings)
         except Exception as err:
@@ -385,6 +403,36 @@ class Scheduler:
             return False
         self.store.finish(run_id, "success", None, result)
         logger.info("Job %s done in %.0f s", job, time.monotonic() - started)
+        return True
+
+    def _run_isolated(
+        self, job: str, fn: Callable[[IngestSettings], Any], run_id: int, started: float
+    ) -> bool:
+        try:
+            out = isolated.run_isolated(fn, self.settings)
+        except isolated.IsolatedJobError as err:
+            logger.error("Job %s failed: %s", job, err)  # noqa: TRY400 - the child logged it
+            self.store.finish(
+                run_id,
+                "failure",
+                f"{type(err).__name__}: {err}",
+                {"peak_rss_mib": _mib(err.peak_rss_mib), "out_of_memory": err.out_of_memory},
+            )
+            return False
+        except Exception as err:  # the child could not start (pickling, spawn)
+            logger.exception("Job %s failed", job)
+            self.store.finish(run_id, "failure", f"{type(err).__name__}: {err}", None)
+            return False
+        result = out.result
+        if isinstance(result, dict):
+            result = {**result, "peak_rss_mib": _mib(out.peak_rss_mib)}
+        self.store.finish(run_id, "success", None, result)
+        logger.info(
+            "Job %s done in %.0f s, peak memory %s MiB",
+            job,
+            time.monotonic() - started,
+            _mib(out.peak_rss_mib),
+        )
         return True
 
     def restate_caught_up(self) -> bool:
