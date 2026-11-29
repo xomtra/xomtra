@@ -1,10 +1,7 @@
--- Effective time zone (ADR 108). The time zone of the bound Home Assistant instance
--- (``/api/config``), written by the ingest and the admin GUI at the instance check; the
--- time zone chosen in the admin GUI and every change of the effective one in an
--- append-only log. Every service reads through setup.time_zone() (the MCP server may do
--- nothing else here). Home Assistant's time zone is stored by the ingest and the admin
--- GUI (both check the instance); only the ingest records the effective time zone. Every
--- name is checked against Postgres' time zone database as well (defense in depth).
+-- Effective time zone (ADR 108): Home Assistant's time zone with the bound instance
+-- (stored by the ingest and the admin GUI at the instance check), the choice of the admin
+-- GUI and every change of the effective time zone in an append-only log. Every service
+-- reads through setup.time_zone(); names are checked against Postgres' time zone database.
 ALTER TABLE setup.ha_instance ADD COLUMN IF NOT EXISTS time_zone text
   CHECK (char_length(time_zone) <= 64);
 
@@ -20,11 +17,15 @@ CREATE TABLE IF NOT EXISTS setup.time_zone_change (
 );
 CREATE INDEX IF NOT EXISTS time_zone_change_kind ON setup.time_zone_change (kind, id);
 
--- The stored values: the latest choice of the admin GUI and Home Assistant's time zone.
+-- The stored values: the latest choice of the admin GUI and Home Assistant's time zone,
+-- the latter only while the binding holds (no reset runs, no conflict since the check).
 CREATE OR REPLACE FUNCTION setup.time_zone()
 RETURNS TABLE (setting text, setting_source text, ha text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
-  SELECT s.value, s.source, i.time_zone
+  SELECT s.value, s.source, CASE WHEN NOT EXISTS (SELECT FROM setup.data_reset r
+      WHERE r.finished_at IS NULL) AND NOT EXISTS (SELECT FROM setup.ha_instance_conflict c
+      WHERE c.instance_id = i.id AND c.seen_at > coalesce(i.checked_at, i.bound_at))
+    THEN i.time_zone END
   FROM (SELECT 1) one
   LEFT JOIN LATERAL (SELECT c.value, c.source FROM setup.time_zone_change c
                      WHERE c.kind = 'setting' ORDER BY c.id DESC LIMIT 1) s ON true
@@ -63,6 +64,10 @@ BEGIN
   IF NOT setup.time_zone_valid(tz) THEN
     RAISE EXCEPTION 'not a time zone name';
   END IF;
+  IF src IN ('admin', 'ha') AND tz IS DISTINCT FROM (SELECT CASE src WHEN 'admin'
+       THEN t.setting ELSE t.ha END FROM setup.time_zone() t) THEN
+    RAISE EXCEPTION 'source % does not hold this time zone', src;
+  END IF;
   PERFORM pg_advisory_xact_lock(hashtext('xomtra:time_zone'));
   IF EXISTS (SELECT FROM (SELECT c.value, c.source FROM setup.time_zone_change c
              WHERE c.kind = 'effective' ORDER BY c.id DESC LIMIT 1) last
@@ -80,7 +85,6 @@ REVOKE ALL ON FUNCTION setup.time_zone() FROM PUBLIC;
 REVOKE ALL ON FUNCTION setup.ha_instance_time_zone(uuid, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION setup.time_zone_effective(text, text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION setup.time_zone() TO ${audit_admin_user}, ${audit_user}, ${ops_user};
-GRANT EXECUTE ON FUNCTION setup.time_zone_valid(text) TO ${audit_admin_user};
 GRANT EXECUTE ON FUNCTION setup.ha_instance_time_zone(uuid, text) TO ${audit_admin_user}, ${ops_user};
 GRANT EXECUTE ON FUNCTION setup.time_zone_effective(text, text, text) TO ${ops_user};
 -- No role writes setup.time_zone_change directly: a choice of the admin GUI will go

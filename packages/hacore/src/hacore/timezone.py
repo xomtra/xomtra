@@ -1,22 +1,15 @@
-"""The effective time zone of an installation (ADR 108).
+"""The effective time zone of an installation (ADR 108); the lake stays in UTC.
 
-The lake stores UTC; the time zone decides the schedules (retention 03:30, catalog
-04:15, weekly findings Monday 07:00), the day buckets and the week of the MCP tools,
-and the hour of the day and day of the week in the analyses. The first valid source
-wins:
+It decides the schedules, the day buckets and weeks of the MCP tools and the hour and
+weekday in the analyses. The first valid source wins: ``admin`` (chosen in the admin
+GUI, or the ``upgrade`` pin that keeps an older compose installation on UTC), ``env``
+(``XOMTRA_TIMEZONE``), ``ha`` (the bound Home Assistant instance, ``/api/config``,
+ADR 096), ``os`` (``TZ`` or ``/etc/localtime``, not the image's UTC; the add-on gets
+``TZ`` from the Supervisor), ``fallback`` (UTC, with a warning).
 
-1. ``admin``: chosen in the admin GUI (``setup.time_zone_change``, kind ``setting``;
-   also the pin ``upgrade`` that keeps an older compose installation on UTC);
-2. ``env``: ``XOMTRA_TIMEZONE``;
-3. ``ha``: the time zone of the bound Home Assistant instance (``/api/config``, stored
-   in ``setup.ha_instance`` by the ingest and the admin GUI, ADR 096);
-4. ``os``: ``TZ`` of the process or ``/etc/localtime``, unless it is the UTC of the
-   image (the add-on gets ``TZ`` from the Supervisor, that is Home Assistant's);
-5. ``fallback``: UTC, with a warning.
-
-A value that is not an IANA name is skipped with a warning. Every service reads the
-stored values through ``setup.time_zone()`` (the MCP server may call nothing else);
-values from Home Assistant, the environment and the admin GUI are all untrusted.
+A value that is not an IANA name is skipped with a warning; values from Home Assistant,
+the environment and the admin GUI are untrusted. Every service reads the stored values
+through ``setup.time_zone()`` (the MCP server may call nothing else).
 """
 
 from __future__ import annotations
