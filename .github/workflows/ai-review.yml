@@ -3,9 +3,12 @@ name: AI review
 # ADR 103: every pull request is reviewed by an AI session of its own (never the one that
 # wrote the code), as a comment and the status check `ai-review`.
 #
-# Fail-closed: without the secret ANTHROPIC_API_KEY the check fails. Only the repository
-# variable XOMTRA_REVIEW_OFF=true turns it off; the maintainer then reviews every PR
-# against the 7-point checklist (docs/development.md).
+# Fail-closed: without the secret ANTHROPIC_API_KEY, on an answer outside the schema and
+# on a finding of high severity the check fails. A timeout fails too. When the API
+# cannot answer (spending limit, rate limit, error or overload), PRs labelled `security` or changing `.github/` or `scripts/`
+# fail and other PRs pass with a warning (ADR 105). Only the repository variable
+# XOMTRA_REVIEW_OFF=true turns it off; the maintainer then reviews every PR against the
+# 7-point checklist (docs/development.md).
 #
 # Security:
 # - `pull_request`, never `pull_request_target`: a PR from a fork runs without secrets
@@ -13,13 +16,13 @@ name: AI review
 #   (the maintainer reviews those).
 # - The reviewer runs no code of the PR: it sends the diff from the GitHub API to the
 #   model, which has no tools and answers in a fixed JSON schema.
-# - Only label and text changes do not start a review: a skipped run would count as a
-#   passed check. To review again after adding the label `security`, re-run the job
-#   (the script reads the labels when it runs).
+# - Adding or removing a label reviews again (the script reads the labels when it runs),
+#   so a PR that gets the label `security` after an outage fails instead of keeping the
+#   passed check. Text changes do not start a review.
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
 
 permissions: {}
 

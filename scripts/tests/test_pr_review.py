@@ -1,6 +1,7 @@
 """PR rules and the rendering of the AI review (ADR 103); no network, no SDK."""
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -209,3 +210,247 @@ def test_model_text_in_the_comment_is_inert() -> None:
     assert "@someone" not in body
     assert "<img" not in body
     assert "\n## fake heading" not in body
+
+
+class APIStatusError(Exception):
+    """Stands for the SDK's errors: they carry the HTTP status as ``status_code``."""
+
+    def __init__(self, status: int, message: str = "error") -> None:
+        super().__init__(message)
+        self.status_code = status
+
+
+class APITimeoutError(Exception):
+    pass
+
+
+@pytest.mark.parametrize(
+    ("err", "outage"),
+    [
+        (APIStatusError(400, "Your credit balance is too low to access the API"), True),
+        (APIStatusError(400, "You have reached your specified workspace usage limits"), True),
+        (APIStatusError(429), True),
+        (APIStatusError(402, "Your credit balance is too low"), True),
+        (APIStatusError(500), True),
+        (APIStatusError(529, "Overloaded"), True),
+        (APITimeoutError(), False),  # the author could force it with a large diff
+        (APIStatusError(401, "invalid x-api-key"), False),
+        (APIStatusError(401, "usage limit of this key"), False),
+        (APIStatusError(403, "spend limit: not allowed"), False),
+        (APIStatusError(400, "invalid request"), False),
+        (APIStatusError(403), False),
+        (RuntimeError("the model declined to review this pull request"), False),
+        (ValueError("the answer is outside the schema (missing findings)"), False),
+    ],
+)
+def test_only_an_outage_of_the_service_counts_as_one(err: Exception, outage: bool) -> None:
+    assert (ai.unavailable(err) is not None) == outage
+
+
+def outage_run(
+    monkeypatch: pytest.MonkeyPatch,
+    labels: list[str],
+    changed: list[str] | list[dict[str, str]] | Exception,
+    err: Exception | None = None,
+) -> tuple[int, list[str]]:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("PR_NUMBER", "1")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+    monkeypatch.delenv("XOMTRA_REVIEW_OFF", raising=False)
+    pr_data = {"title": "t", "body": "", "labels": [{"name": n} for n in labels]}
+
+    def fake_github(_method: str, path: str, body: Any = None, accept: str | None = None) -> Any:
+        if accept:
+            return "+x"
+        if "/files" in path:
+            if isinstance(changed, Exception):
+                raise changed
+            page = int(path.rsplit("page=", 1)[1])
+            items = [f if isinstance(f, dict) else {"filename": f} for f in changed]
+            return items[(page - 1) * 100 : page * 100]
+        return {**pr_data, "head": {"sha": "0123456789abcdef"}}
+
+    def down(_text: str) -> dict[str, Any]:
+        raise err or APIStatusError(400, "Your credit balance is too low")
+
+    posted: list[str] = []
+    monkeypatch.setattr(ai, "github", fake_github)
+    monkeypatch.setattr(ai, "review", down)
+    monkeypatch.setattr(ai, "upsert_comment", lambda _r, _n, b: posted.append(b))
+    return ai.main(), posted
+
+
+def test_an_outage_lets_an_ordinary_pr_pass_with_a_warning(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    status, posted = outage_run(monkeypatch, ["analyzy"], ["docs/x.md", "packages/a.py"])
+    assert status == 0
+    assert "::warning::AI review did not run" in capsys.readouterr().out
+    assert posted
+    assert "did not run" in posted[0]
+    assert "maintainer adds a note" in posted[0]
+
+
+@pytest.mark.parametrize(
+    ("labels", "changed"),
+    [
+        (["security"], ["docs/x.md"]),
+        (["Security"], ["docs/x.md"]),
+        (["infra"], [{"filename": "docs/ci.yml", "previous_filename": ".github/workflows/ci.yml"}]),
+        (["infra"], [".github/workflows/ci.yml"]),
+        (["infra"], ["scripts/ai_review.py.lock"]),
+        # the CI file is on the second page of the API's list
+        (["analyzy"], [f"docs/{i}.md" for i in range(100)] + ["scripts/pr_rules.py"]),
+    ],
+)
+def test_an_outage_fails_security_and_ci_changes(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    labels: list[str],
+    changed: list[Any],
+) -> None:
+    status, posted = outage_run(monkeypatch, labels, changed, APIStatusError(529, "Overloaded"))
+    assert status == 1
+    assert "::error::AI review did not run" in capsys.readouterr().out
+    assert "never merged without a review" in posted[0]
+
+
+def test_an_outage_fails_when_the_files_cannot_be_listed(monkeypatch: pytest.MonkeyPatch) -> None:
+    status, _ = outage_run(
+        monkeypatch, ["analyzy"], RuntimeError("github down"), APIStatusError(503)
+    )
+    assert status == 1
+
+
+def test_a_bad_key_fails_even_an_ordinary_pr(monkeypatch: pytest.MonkeyPatch) -> None:
+    status, posted = outage_run(monkeypatch, ["analyzy"], ["docs/x.md"], APIStatusError(401))
+    assert status == 1
+    assert not posted
+
+
+def test_doubts_are_listed_apart_from_findings() -> None:
+    body = ai.render({**RESULT, "to_verify": ["maybe <b>racy</b>"]}, "s")
+    assert "### To verify (not findings)" in body
+    assert "maybe &lt;b&gt;racy&lt;/b&gt;" in body
+    assert "to_verify" in ai.SCHEMA["required"]
+
+
+def test_files_past_the_first_page_are_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without paging, the second page (and its CI file) would be missed."""
+    pages: list[str] = []
+
+    def fake_github(_method: str, path: str, body: Any = None, accept: str | None = None) -> Any:
+        pages.append(path)
+        first = [{"filename": f"docs/{i}.md"} for i in range(100)]
+        return first if path.endswith("page=1") else [{"filename": ".github/x.yml"}]
+
+    monkeypatch.setattr(ai, "github", fake_github)
+    assert ai.strict("o/r", 1, ["analyzy"]) == "it changes .github/x.yml (checks and CI)"
+    assert len(pages) == 2
+
+
+@pytest.mark.parametrize(
+    "answer",
+    ["not json", "[]", '{"summary": "s", "verdict": "approve", "findings": []}'],
+)
+def test_an_answer_outside_the_schema_fails_the_check(
+    monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    with pytest.raises((ValueError, TypeError), match=r"schema|Expecting"):
+        ai.parse(answer)
+
+    def review_via_parse(_text: str) -> dict[str, Any]:
+        return ai.parse(answer)
+
+    _, posted = outage_run(monkeypatch, ["analyzy"], ["docs/x.md"])
+    posted.clear()
+    monkeypatch.setattr(ai, "review", review_via_parse)
+    assert ai.main() == 1
+    assert not posted  # not taken for an outage
+    full = {k: [] for k in ai.SCHEMA["required"]} | {"summary": "s", "verdict": "approve"}
+    assert ai.parse(json.dumps(full)) == full
+
+
+def test_review_refuses_an_answer_outside_the_schema(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Through review() itself, with a stand-in for the SDK."""
+    import types
+
+    answer = '{"summary": "s", "verdict": "approve", "findings": []}'
+    message = types.SimpleNamespace(
+        stop_reason="end_turn",
+        content=[types.SimpleNamespace(type="text", text=answer)],
+        model="claude-haiku-5-5",
+        usage=types.SimpleNamespace(input_tokens=1, output_tokens=1),
+    )
+
+    class Stream:
+        def __enter__(self) -> "Stream":
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+        def get_final_message(self) -> Any:
+            return message
+
+    class Client:
+        def __init__(self, **_kwargs: Any) -> None:
+            self.beta = types.SimpleNamespace(
+                messages=types.SimpleNamespace(stream=lambda **_kw: Stream())
+            )
+
+    monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=Client))
+    with pytest.raises(ValueError, match="outside the schema"):
+        ai.review("x")
+    full = {k: [] for k in ai.SCHEMA["required"]} | {"summary": "s", "verdict": "approve"}
+    message.content[0].text = json.dumps(full)
+    assert ai.review("x")["model"] == "claude-haiku-5-5"
+
+
+def test_more_files_than_the_api_lists_count_as_strict(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        ai, "github", lambda *_a, **_k: [{"filename": f"docs/{i}.md"} for i in range(100)]
+    )
+    assert ai.strict("o/r", 1, ["analyzy"]) == "its files could not all be listed (more than 3000)"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"findings": "none"},
+        {"verdict": "ok"},
+        {"findings": [{"severity": "High", "title": "hidden"}]},
+        {"findings": ["high"]},
+        {"to_verify": "x"},
+    ],
+)
+def test_a_wrong_type_or_value_is_outside_the_schema(change: dict[str, Any]) -> None:
+    full = {k: [] for k in ai.SCHEMA["required"]} | {"summary": "s", "verdict": "approve"}
+    with pytest.raises((ValueError, TypeError), match="outside the schema"):
+        ai.parse(json.dumps(full | change))
+
+
+def test_a_credit_outage_fails_a_security_pr(monkeypatch: pytest.MonkeyPatch) -> None:
+    status, _ = outage_run(monkeypatch, ["security"], ["docs/x.md"])
+    assert status == 1
+
+
+def test_the_review_runs_again_when_a_label_changes() -> None:
+    workflow = (SCRIPTS.parent / ".github/workflows/ai-review.yml").read_text()
+    types = next(line for line in workflow.splitlines() if "types:" in line)
+    assert "labeled" in types
+    assert "unlabeled" in types
+
+
+def test_the_brief_asks_for_the_sentence_and_keeps_doubts_apart() -> None:
+    """ADR 104 point 2: the brief says how to report no high finding and doubts."""
+    assert '"no finding of high severity"' in ai.SYSTEM
+    assert "to_verify" in ai.SYSTEM
+    assert "never make up a finding" in ai.SYSTEM
+
+
+def test_a_timeout_fails_even_an_ordinary_pr(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A large diff could make the review time out on purpose: no pass for that."""
+    status, posted = outage_run(monkeypatch, ["analyzy"], ["docs/x.md"], APITimeoutError())
+    assert status == 1
+    assert not posted

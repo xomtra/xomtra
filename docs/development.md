@@ -16,7 +16,11 @@ in the maintainer's project records for now and come to `docs/adr/` around the b
 - **AI review.** The check `ai-review` sends the diff to a model in a session of its
   own, never the session that wrote the code, with an adversarial brief. It posts one
   comment (updated on every push) with findings, the definition of done, the checklist
-  below and the tokens it used, and fails on a finding of high severity.
+  below and the tokens it used, and fails on a finding of high severity. Its brief asks
+  it to say "no finding of high severity" in so many words when there is none, and to
+  list what it suspects but cannot show from the diff under *To verify*, apart from the
+  findings. *To verify* is advisory: it never fails the check, and the maintainer reads
+  it like a finding. Adding or removing a label reviews the pull request again.
   - The reviewer has no tools and runs no code of the pull request; the PR text is
     treated as untrusted. The script comes from the base branch, so a pull request
     cannot change the check that reviews it. Pull requests from forks get no secrets in
@@ -32,9 +36,28 @@ in the maintainer's project records for now and come to `docs/adr/` around the b
     `claude-haiku-5-5`: a different model than the one that writes the code, cheap
     enough for every push; other models may hand a declined review to a fallback model
     of the API, which the comment names) and `XOMTRA_REVIEW_EFFORT` (default `high`).
-  - Fail-closed: without the key the check fails. Only the variable
-    `XOMTRA_REVIEW_OFF=true` turns the review off; the check then passes with a notice
-    and the maintainer reviews every pull request against the checklist.
+  - When the review cannot run (ADR 105):
+
+    | Case | Ordinary pull request | Label `security`, or changes to `.github/` or `scripts/` |
+    |---|---|---|
+    | Finding of high severity | fails | fails |
+    | No `ANTHROPIC_API_KEY`, a rejected key or request, an answer outside the schema, a refusal | fails | fails |
+    | Spending limit or credit of the workspace reached, rate limit, error or overload of the API (after the SDK's retries) | **passes with a warning** | fails |
+    | Timeout or no connection (a large diff could cause it on purpose) | fails | fails |
+    | `XOMTRA_REVIEW_OFF=true` | passes with a notice | passes with a notice |
+
+    The warning is in the log, the job summary and the review comment ("The AI review
+    did not run"). The maintainer then adds a note to the pull request before merge, or
+    re-runs the job when the API is back. The paths that make a pull request strict are
+    in the script on the base branch, read from the list of the pull request's files;
+    when that list cannot be read, the pull request counts as strict.
+  - Only the variable `XOMTRA_REVIEW_OFF=true` turns the review off, never a deleted
+    key; the maintainer then reviews every pull request against the checklist.
+- **Approval.** Pull requests from Claude sessions are opened by the account
+  `xomtra-bot`; the maintainer approves every pull request as a code owner
+  ([CODEOWNERS](../.github/CODEOWNERS)) before merge. A new push dismisses the approval.
+  For `security` and for changes to `.github/` and `scripts/` the approval comes only
+  after the checklist below.
 - **Security checklist.** The maintainer reviews pull requests labelled `security`
   against it before merge (every pull request while the AI review is off):
   1. When an identity, header or role is missing, does it end in a refusal (fail-closed)?
@@ -44,6 +67,23 @@ in the maintainer's project records for now and come to `docs/adr/` around the b
   5. Is there a negative test (a forbidden case returns a refusal)?
   6. Is the action written to the audit, with nothing secret logged?
   7. Is the change in CHANGELOG (Security) and in docs/security.md?
+
+## Pull requests labelled `security`
+
+- Not merged without the maintainer's checklist; a postponed checklist means the pull
+  request waits.
+- When the AI review is not available (outage, or turned off): only with the full
+  checklist and 24 hours between the checklist and the merge, and the review is run
+  again once the check is back. For a new network path, a new role or a new kind of
+  secret the maintainer decides on a longer wait, usually until the review is back.
+- At least one negative test is written by someone other than the author of the code
+  (another session or the maintainer). Example: the fail-closed gate of the AI review
+  is tested independently in `scripts/tests/test_ai_review_negative.py`; gaps found
+  that way stay as `xfail(strict=True)` until they are fixed.
+- Tests written after the code are reviewed like code: do they test the requirement
+  or only the implementation?
+- A destructive change of a database schema (dropping or renaming) takes two steps over
+  two minor releases: first stop using it, then remove it ([releasing](releasing.md)).
 
 ## Authorization matrix
 
