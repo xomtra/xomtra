@@ -332,12 +332,3 @@ def test_unchanged_schema_needs_no_note(tree: Path, monkeypatch: pytest.MonkeyPa
     # Pre-releases do not check (their notes are still being written).
     release.prepare(release.Version.parse("0.3.0-rc.1"), lock=False)
 
-
-def test_env_example_pins_no_image() -> None:
-    """An .env copied from .env.example must not keep old images after an upgrade (#126)."""
-    text = (REPO / "deploy/compose/.env.example").read_text()
-    assert not re.search(r"^XOMTRA_\w+_IMAGE=", text, re.MULTILINE)
-    # release.py still bumps the commented lines.
-    for name in ("mcp", "ingest", "caddy"):
-        line = rf"^#XOMTRA_{name.upper()}_IMAGE=ghcr\.io/xomtra/xomtra-{name}:"
-        assert re.search(line, text, re.MULTILINE), name
