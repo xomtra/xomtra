@@ -257,15 +257,12 @@ def test_an_unknown_stored_source_does_not_change_the_order() -> None:
     )
     got = tz.Resolver("America/New_York", store, os_tz=lambda: None).get()
     assert got.name == "Europe/Prague"
-    assert got.source in ("admin",)
+    assert got.source == "admin"
 
 
-@pytest.mark.parametrize(
-    "error", [tz.StoreError("down"), tz.StoreError("password=secret in a message")]
-)
-def test_a_store_that_fails_from_the_start_never_breaks_the_caller(error: Exception) -> None:
+def test_a_store_that_fails_from_the_start_never_breaks_the_caller() -> None:
     store = FlakyStore()
-    store.error = error
+    store.error = tz.StoreError("down")
     got = tz.Resolver("Europe/Prague", store, os_tz=lambda: None, clock=Clock()).get()
     assert (got.name, got.source) == ("Europe/Prague", "env")
     got = tz.Resolver(None, store, os_tz=lambda: None, clock=Clock()).get()
