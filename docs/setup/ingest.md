@@ -82,7 +82,10 @@ analyses 04:15, weekly snapshot Monday 07:00, in the time zone of Home Assistant
 
 The worker records its runs in the Postgres database `ops` (`worker.job_run`, kept 90
 days). Jobs run one at a time; a schedule missed while the worker was down runs once
-after the start. Below 10 % free space on the lake's disk
+after the start. The nightly analyses run in a child process of the worker: when they
+run out of memory, only that run fails (with `out_of_memory` in its result) and the
+stream keeps running. Every analysis run records its peak memory (`peak_rss_mib` in
+the result of `catalog_daily`). Below 10 % free space on the lake's disk
 (`XOMTRA_WORKER_MIN_FREE_RATIO`) it logs a warning and runs the retention early, at
 most once a day. Below 3 % (`XOMTRA_WORKER_STOP_FREE_RATIO`, `0` turns it off) the
 stream and the writing jobs pause, only the retention runs; once there is space again
