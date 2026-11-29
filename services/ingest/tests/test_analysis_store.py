@@ -135,9 +135,11 @@ def test_correlation_windows_follow_the_past_nights() -> None:
     fixed = IngestSettings(edition="lite", analysis_window="365")
     hot = [PastRun(30, "auto", 1024, 1000)]
     assert tasks.correlation_windows(fixed, 80, 8192, history=hot)[0] == [365, 30]
-    windows, choice = tasks.correlation_windows(fixed, 80, 8192, step_down=1)
+    windows, choice = tasks.correlation_windows(fixed, 80, 8192, step_down=1, retry=True)
     assert windows == [270, 30]
     assert choice.reason == "retry after running out of memory"
+    _, choice = tasks.correlation_windows(fixed, 80, 8192, step_down=2)  # a later night
+    assert "started shorter" in choice.reason
     # 30 days cannot get shorter: a later night keeps it, the retry does not repeat it
     assert tasks.correlation_windows(lite, 5000, 8192, step_down=1)[0] == [30]
     with pytest.raises(NoShorterWindow, match="30 days"):

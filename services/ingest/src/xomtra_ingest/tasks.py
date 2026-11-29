@@ -247,7 +247,12 @@ def correlation_windows(
             raise analysis_window.NoShorterWindow(
                 f"the window is already {shorter} days: the retry would repeat the run"
             )
-        choice = analysis_window.shorten(choice, shorter, "retry after running out of memory")
+        why = (
+            "retry after running out of memory"
+            if retry
+            else "the last nights ran out of memory: started shorter"
+        )
+        choice = analysis_window.shorten(choice, shorter, why)
     windows = [
         choice.window_days if d == longest else min(d, choice.window_days)
         for d in s.correlation_windows_days
