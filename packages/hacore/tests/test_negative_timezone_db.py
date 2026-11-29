@@ -305,7 +305,7 @@ def test_hostile_time_zone_from_home_assistant_is_not_stored(db: Db, name: str) 
 def test_hostile_effective_time_zone_is_refused(db: Db, name: str) -> None:
     import psycopg2
 
-    with pytest.raises(psycopg2.Error):
+    with pytest.raises(psycopg2.errors.RaiseException, match="not a time zone name"):
         db.rows("SELECT setup.time_zone_effective(%s, 'ha', 'ingest')", (name,), "ops_user")
     assert db.rows("SELECT count(*) FROM setup.time_zone_change") == [(0,)]
 
@@ -314,7 +314,7 @@ def test_hostile_effective_time_zone_is_refused(db: Db, name: str) -> None:
 def test_the_ingest_cannot_forge_a_choice_or_a_source(db: Db, source: str) -> None:
     import psycopg2
 
-    with pytest.raises(psycopg2.Error):
+    with pytest.raises(psycopg2.errors.RaiseException, match="is not allowed here"):
         db.rows(
             "SELECT setup.time_zone_effective('Asia/Tokyo', %s, 'ingest')", (source,), "ops_user"
         )
@@ -399,6 +399,7 @@ def test_a_released_instance_gives_no_time_zone(db: Db) -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="ADR 108 bod 1.3: Home Assistant's time zone only while the binding is valid; "
     "setup.time_zone() still returns it during an unresolved conflict",
 )
@@ -415,6 +416,7 @@ def test_no_ha_time_zone_during_an_unresolved_conflict(db: Db) -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="ADR 108 bod 1.3: Home Assistant's time zone only while no reset runs; "
     "setup.time_zone() still returns it while a data reset is unfinished",
 )
