@@ -14,6 +14,7 @@ CREATE OR REPLACE FUNCTION setup.time_zone_upgrade(keep_utc boolean, by_whom tex
 RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
 BEGIN
+  PERFORM pg_advisory_xact_lock(hashtext('xomtra:time_zone'));
   DELETE FROM setup.time_zone_upgrade_pending;
   IF NOT FOUND OR keep_utc IS NOT TRUE
      OR EXISTS (SELECT FROM setup.time_zone_change c WHERE c.kind = 'setting') THEN
@@ -30,7 +31,7 @@ CREATE OR REPLACE FUNCTION setup.time_zone_effective(tz text, src text, by_whom 
 RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
 BEGIN
-  IF src NOT IN ('admin', 'env', 'ha', 'os', 'fallback', 'upgrade')
+  IF src IS NULL OR src NOT IN ('admin', 'env', 'ha', 'os', 'fallback', 'upgrade')
      OR (src = 'upgrade' AND (SELECT t.setting_source FROM setup.time_zone() t)
          IS DISTINCT FROM 'upgrade') THEN
     RAISE EXCEPTION 'source % is not allowed here', src;
@@ -54,6 +55,7 @@ BEGIN
 END
 $f$;
 
+REVOKE ALL ON setup.time_zone_upgrade_pending FROM PUBLIC;
 REVOKE ALL ON FUNCTION setup.time_zone_upgrade(boolean, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION setup.time_zone_effective(text, text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION setup.time_zone_upgrade(boolean, text),

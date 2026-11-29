@@ -251,3 +251,19 @@ def test_daily_jobs_run_once_a_day_at_local_time(
     assert not weekly(  # type: ignore[arg-type]
         type("Ctx", (), {"scheduled_execution_time": monday + timedelta(days=1)})()
     )
+
+
+def test_the_repeated_hour_at_the_end_of_dst_runs_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """01:30 happens twice in New York on 1 Nov 2026; only the first counts."""
+    from hacore.timezone import Effective
+    from xomtra_ingest.definitions import local_time
+
+    monkeypatch.setattr(IngestSettings, "time_zone", lambda _s: Effective("America/New_York", "ha"))
+    should = local_time(1, 30)
+    day = datetime(2026, 11, 1, 4, 0, tzinfo=UTC)  # 00:00 EDT
+    ran = [
+        at
+        for at in (day + timedelta(minutes=15 * i) for i in range(4 * 6))
+        if should(type("Ctx", (), {"scheduled_execution_time": at})())  # type: ignore[arg-type]
+    ]
+    assert ran == [datetime(2026, 11, 1, 5, 30, tzinfo=UTC)]  # 01:30 EDT, not 01:30 EST
