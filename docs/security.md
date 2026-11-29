@@ -200,6 +200,22 @@ stored, the caller gets an error instead of the data.
   Release tags are signed. Secret scanning with push protection and CodeQL run on the
   repository.
 
+- Pull requests (ADR 103, [development.md](development.md)): the check `authz-matrix`
+  tests every admin route and MCP tool against every role and against missing or forged
+  headers, cookies and tokens. The check `ai-review` sends only the title, description
+  and diff of each pull request to the Anthropic API: what the public repository already
+  shows, no secret, no data of any installation. Any error of the API or the model
+  (also a timeout or an answer outside the schema) fails the check. Only that job gets
+  the secret `ANTHROPIC_API_KEY` (masked in logs; the job prints neither the key nor the
+  prompt and keeps no artifacts) and `pull-requests: write`, which it uses only for its
+  comment; GitHub has no narrower permission for that. Its script comes from the base
+  branch and forks get no secret. The key belongs to a separate workspace of the
+  Anthropic Console with a spending limit and is revoked there when needed. With a model
+  other than the default Haiku, a review the model declines may be re-run on a fallback
+  model of the same API (the comment names the model used). Its result only advises:
+  pull requests labelled `security` and changes to `.github/` are reviewed by the
+  maintainer.
+
 How to verify a released image: [releasing.md](releasing.md); a build of `main`:
 [README](../README.md).
 

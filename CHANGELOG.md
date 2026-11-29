@@ -47,6 +47,10 @@ Add an entry under `[Unreleased]` in every pull request with a user-visible chan
 
 ### Security
 
+- Development (ADR 103): every pull request is checked by an authorization matrix of
+  all admin routes and MCP tools against every role and missing or forged headers,
+  cookies and tokens, and reviewed by an AI session of its own. The review sends the
+  diff to the Anthropic API from CI; see docs/development.md and docs/security.md.
 - Add-on admin GUI behind Home Assistant Ingress is fail-closed: a user is xomtra.Admin
   only when Home Assistant proves them an administrator (the groups the Supervisor
   sends, or else Home Assistant's user directory). Before, a request without the

@@ -72,6 +72,26 @@ jobs:
       - run: uv sync --locked
       - run: uv run pytest --cov --cov-report=term-missing
 
+  authz-matrix:
+    # ADR 103 (3a): every admin route and MCP tool x role x missing or forged headers.
+    # Also part of `test`; its own check so that a ruleset can require it by name.
+    name: authz-matrix
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.13"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run pytest services/mcp-server/tests/test_authz_matrix_admin.py services/mcp-server/tests/test_authz_matrix_mcp.py
+
   contract:
     name: contract (HA ${{ matrix.ha }})
     runs-on: ubuntu-26.04
