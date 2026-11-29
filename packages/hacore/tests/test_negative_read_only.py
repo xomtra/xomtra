@@ -53,30 +53,37 @@ TEST_HELPERS = {
     ROOT / "packages/hacore/src/hacore/onboarding.py",
     ROOT / "packages/hacore/src/hacore/testing.py",
 }
+#: The write commands those helpers send today (onboarding of a test HA), each one by
+#: file and literal: a new write command, also in a helper, is not exempt.
+HELPER_WRITES = {
+    ("packages/hacore/src/hacore/onboarding.py", "auth/long_lived_access_token"),
+    ("packages/hacore/src/hacore/onboarding.py", "config/auth/create"),
+    ("packages/hacore/src/hacore/onboarding.py", "config/auth_provider/homeassistant/create"),
+}
 
 
-def _write_commands(skip: set[Path]) -> list[str]:
+def _write_commands(exempt: set[tuple[str, str]]) -> list[str]:
     """String literals naming a write command. A scan of literals only: a command name
     built at run time (f-string, concatenation) is not seen; the client-side allowlist
     of proposed ADR 107 point 1 (test below) is the real guarantee."""
     found = []
     for base in RUNTIME_SOURCES:
         for path in sorted(base.rglob("*.py")):
-            if path in skip:
-                continue
+            name = str(path.relative_to(ROOT))
             for node in ast.walk(ast.parse(path.read_text())):
                 if (
                     isinstance(node, ast.Constant)
                     and isinstance(node.value, str)
                     and WRITE_COMMAND.match(node.value)
                     and node.value not in DECIDED_EXCEPTIONS
+                    and (name, node.value) not in exempt
                 ):
-                    found.append(f"{path.relative_to(ROOT)}:{node.lineno} {node.value}")
+                    found.append(f"{name}:{node.lineno} {node.value}")
     return found
 
 
 def test_services_name_no_write_command_of_home_assistant() -> None:
-    assert _write_commands(TEST_HELPERS) == []
+    assert _write_commands(HELPER_WRITES) == []
 
 
 @pytest.mark.xfail(
@@ -192,6 +199,33 @@ def test_compose_mcp_service_gets_no_ha_token_in_its_environment() -> None:
 )
 def test_compose_mcp_cannot_write_the_lake() -> None:
     assert not set(_consumer("mcp").values()) & LAKE_WRITERS
+
+
+def _image_uid(dockerfile: str) -> int:
+    users = re.findall(r"^USER\s+(\d+)", (ROOT / dockerfile).read_text(), re.MULTILINE)
+    assert users, dockerfile
+    return int(users[-1])
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="Negative tests 2026-11-29: all secret files lie on one volume, mounted read only "
+    "into MCP; admin.env and ingest.env (XOMTRA_SETTINGS_KEY, admin keys) belong to uid "
+    "10001, the uid MCP runs as, so MCP can read them (0400 does not separate them).",
+)
+def test_compose_mcp_cannot_read_the_secret_files_of_other_services() -> None:
+    """The mounted volume holds every service's file (secretstore writes them all into
+    one directory); only the owner's uid and mode 0400 keep MCP out of the others."""
+    compose = yaml.safe_load((ROOT / "deploy/compose/compose.yaml").read_text())
+    assert "user" not in compose["services"]["mcp"]  # runs as the image's USER
+    mcp_uid = _image_uid("services/mcp-server/Dockerfile")
+    readable = sorted(
+        c.name
+        for c in CONSUMERS
+        if c.name != "mcp" and c.uid == mcp_uid and set(c.values.values()) & NOT_FOR_MCP
+    )
+    assert readable == []
 
 
 def _run_addon_service(service: str, tmp_path: Path) -> dict[str, str]:

@@ -276,6 +276,32 @@ def test_lake_connection_functions_are_denied_or_reviewed(data: DataAccess) -> N
         assert _unreviewed(cur) == []
 
 
+def test_functions_counted_as_denied_are_refused() -> None:
+    """The inventory above counts a name as handled when the guard's own deny list
+    matches it; here every such function of the installed DuckDB is called through
+    check() and must be refused, so the list is not its own oracle."""
+    con = duckdb.connect()
+    try:
+        denied = sorted(
+            {
+                n
+                for n, kind in _functions(con)
+                if kind != "table" and _DENIED_FUNCTION.match(n.lower())
+            }
+        )
+    finally:
+        con.close()
+    assert len(denied) > 10
+    passed = []
+    for name in denied:
+        try:
+            check(f'select "{name}"(1) from states', VIEWS, max_rows=MAX)
+        except SQLRejected:
+            continue
+        passed.append(name)
+    assert passed == []
+
+
 def test_every_table_function_is_refused_in_from() -> None:
     con = duckdb.connect()
     try:
@@ -404,7 +430,9 @@ async def query(srv: Any, sql: str) -> Any:
 async def test_reader_never_reads_hidden_entities(data: DataAccess, sql: str) -> None:
     audit = MemoryAuditSink()
     result = await query(reader(data, audit), sql)
+    # Both channels of the answer: the text and the structured rows.
     text = " ".join(getattr(c, "text", "") for c in result.content)
+    text += repr(result.data) + repr(result.structured_content)
     assert not result.is_error, text
     assert "person.jana" not in text
     assert "device_tracker.phone" not in text
