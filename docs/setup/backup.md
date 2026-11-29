@@ -167,6 +167,27 @@ docker compose up -d
   With `caddy-data` restored the clients keep trusting the server.
 - Check the admin GUI: Overview (Home Assistant connected, ingest running) and Catalog.
 
+## Major upgrade of Postgres
+
+The databases run on Postgres 17. A major version (for example 18) cannot open the data
+directory of 17, so it is never switched by an ordinary upgrade of xomtra: a release
+that moves to a new major version says so in its upgrade notes. That release also adds
+a CI job that restores a backup of the old version into the new one, since the
+ordinary upgrade jobs keep the Postgres version (ADR 101). The move is a dump and
+restore:
+
+1. Take a [hot backup](#hot-backup-xomtra-keeps-running) with the old version.
+2. Stop the stack and keep the old volume `postgres-data` as the rollback (rename it, or
+   back it up), then remove it so that the new Postgres starts with an empty one.
+3. Start the new version and restore as in
+   [Restore a hot backup](#restore-a-hot-backup) (globals, then every dump, then the
+   lake files); `migrate` then brings the schema to the new version.
+
+The add-on keeps its Postgres in `/data/postgres`; a release of the add-on that moves to
+a new major version has to do the dump and restore itself on its first start (built and
+tested with that release) and says so in its notes. Exporting and importing the data into a new installation (ADR 093) is the
+alternative once it exists.
+
 ## Keep the backup safe
 
 `secrets.tgz` contains every internal password and key, `globals.sql` the password

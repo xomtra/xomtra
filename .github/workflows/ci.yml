@@ -589,11 +589,72 @@ jobs:
       - name: Start like the Supervisor
         run: addon/xomtra/smoke-test.sh xomtra-addon:ci
 
+  # Upgrade test N-1 -> N (ADR 101): the previous release with data, then this commit.
+  upgrade-compose:
+    name: upgrade (compose)
+    needs: [lint, test]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    env:
+      XOMTRA_MCP_IMAGE: xomtra-mcp:ci
+      XOMTRA_INGEST_IMAGE: xomtra-ingest:ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build MCP image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: services/mcp-server/Dockerfile
+          load: true
+          push: false
+          tags: xomtra-mcp:ci
+          cache-from: type=gha,scope=xomtra-mcp
+      - name: Build ingest image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: services/ingest/Dockerfile
+          load: true
+          push: false
+          tags: xomtra-ingest:ci
+          cache-from: type=gha,scope=xomtra-ingest
+      - name: Upgrade from the previous release
+        env:
+          HA_IMAGE: ${{ env.HA_IMAGE_CURRENT }}
+        run: scripts/ci/upgrade-compose.sh
+
+  upgrade-addon:
+    name: upgrade (add-on)
+    needs: [lint, test]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build add-on image (amd64)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: addon/xomtra/Dockerfile
+          load: true
+          push: false
+          tags: xomtra-addon:ci
+          cache-from: type=gha,scope=xomtra-addon-amd64
+      - name: Upgrade from the previous release
+        run: scripts/ci/upgrade-addon.sh xomtra-addon:ci
+
   # Every commit of main gets signed images tagged main and sha-<commit>. Releases do not
   # rebuild: release.yml promotes these images to the version tags (ADR 045).
   publish:
     name: publish (${{ matrix.image }})
-    needs: [build, trivy, contract, addon]
+    needs: [build, trivy, contract, addon, upgrade-compose, upgrade-addon]
     if: github.event_name == 'push'
     runs-on: ${{ matrix.runner }}
     strategy:

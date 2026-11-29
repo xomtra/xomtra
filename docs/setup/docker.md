@@ -180,20 +180,22 @@ With a clone instead: `git fetch --tags && git checkout v<new version>` in it, t
 
 ### Schema versions and going back
 
-Every start runs `migrate` before the other services: numbered migrations bring the
-tables of the databases to the schema of the new version, and each database records its
-version in the table `xomtra_schema` (ADR 101). See where it stands:
+Every start runs `migrate` and `ducklake-init` before the other services: numbered
+migrations bring the tables of the databases (`audit`, `ops`) and of the lake to the
+schema of the new version, and each records its version in a table `xomtra_schema`
+(ADR 101; the lake in `meta.xomtra_schema`, reported by `docker compose logs
+ducklake-init`). See where the databases stand:
 
 ```bash
 docker compose run --rm migrate status
 ```
 
 ```text
-{"app_version": "0.12.0", "components": [{"component": "audit", "database": "audit", "version": 2, "code": 2}]}
+{"app_version": "0.12.0", "components": [{"component": "audit", "database": "audit", "version": 2, "code": 2}, {"component": "ops", "database": "ops", "version": 1, "code": 1}]}
 ```
 
 There is no downgrade. An older version refuses to start on databases a newer one has
-migrated (`docker compose logs migrate`: "has schema version …, but this version of
+migrated (`docker compose logs migrate ducklake-init`: "has schema version …, but this version of
 xomtra knows only up to …"); nothing is changed then. To go back, restore the backup
 taken before the upgrade ([backup.md](backup.md)) and start the old version. The
 upgrade notes in the CHANGELOG say when a version changes the schema.

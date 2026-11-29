@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Upgrade test of the compose installation (ADR 101): the previous release (N-1, its
+# release archive and its images pinned by digest) with data of a throwaway Home
+# Assistant, then the upgrade to this checkout and its images, the way docs/setup/
+# docker.md describes it (unpack the new compose directory over the old one, .env and
+# volumes stay, `docker compose up -d`). Checks that the migrations ran, the data and
+# findings stayed, and tokens still work.
+#
+#   XOMTRA_MCP_IMAGE=xomtra-mcp:ci XOMTRA_INGEST_IMAGE=xomtra-ingest:ci \
+#   HA_IMAGE=homeassistant/home-assistant:<version> scripts/ci/upgrade-compose.sh [vX.Y.Z]
+set -euo pipefail
+: "${XOMTRA_MCP_IMAGE:?image of this checkout}" "${XOMTRA_INGEST_IMAGE:?image of this checkout}"
+: "${HA_IMAGE:?Home Assistant image}"
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
+NEW_MCP=$XOMTRA_MCP_IMAGE
+NEW_INGEST=$XOMTRA_INGEST_IMAGE
+unset XOMTRA_MCP_IMAGE XOMTRA_INGEST_IMAGE
+
+# N-1: the highest stable release tag (pre-releases are not upgrade sources).
+PREV_TAG=${1:-$(git -C "$REPO" ls-remote --tags --refs origin 'v*' | awk -F/ '{print $3}' |
+  grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)}
+PREV=${PREV_TAG#v}
+echo "Upgrade from $PREV_TAG to this checkout"
+
+WORK=$(mktemp -d)
+HA=xomtra-upgrade-ha
+export COMPOSE_PROJECT_NAME=xomtra-upgrade
+COMPOSE_DIR=$WORK/xomtra/deploy/compose
+dc() { docker compose -f "$COMPOSE_DIR/compose.yaml" "$@"; }
+cleanup() {
+  status=$?
+  if [ "$status" -ne 0 ]; then dc logs --no-color 2>/dev/null | tail -n 300 || true; fi
+  dc down -v --remove-orphans >/dev/null 2>&1 || true
+  docker rm -f "$HA" >/dev/null 2>&1 || true
+  rm -rf "$WORK"
+  exit "$status"
+}
+trap cleanup EXIT
+
+# 1. The previous release as a user installs it: archive, checksums, pinned images.
+base="https://github.com/xomtra/xomtra/releases/download/$PREV_TAG"
+(cd "$WORK" &&
+  curl -fsSLO "$base/xomtra-$PREV-compose.tar.gz" &&
+  curl -fsSLO "$base/xomtra-$PREV-images.env" &&
+  curl -fsSLO "$base/SHA256SUMS" &&
+  # Both files must be listed (--ignore-missing alone would skip an unlisted one). The
+  # sums come from the same release: this guards against a broken download, the
+  # digests in images.env pin the images.
+  grep -E "  xomtra-$PREV-(compose\.tar\.gz|images\.env)\$" SHA256SUMS > sums &&
+  test "$(wc -l < sums)" -eq 2 &&
+  sha256sum -c sums &&
+  tar -xzf "xomtra-$PREV-compose.tar.gz")
+grep -E '^XOMTRA_(MCP|INGEST|CADDY)_IMAGE=' "$WORK/xomtra-$PREV-images.env" > "$COMPOSE_DIR/.env"
+cat "$COMPOSE_DIR/.env"
+
+dc up --no-start ingest-stream
+docker run -d --name "$HA" --network "${COMPOSE_PROJECT_NAME}_egress" --network-alias ha \
+  -v "$REPO/packages/hacore/tests/contract/ha-config:/config" "$HA_IMAGE" >/dev/null
+token=$(dc run --rm --no-deps -T ingest-stream python -c \
+  "from hacore.onboarding import onboard; print(onboard('http://ha:8123').user_token)" | tail -n 1)
+echo "::add-mask::$token"
+{
+  echo "XOMTRA_HA_URL=http://ha:8123"
+  echo "XOMTRA_HA_TOKEN=$token"
+  echo "XOMTRA_STREAM_FLUSH_SECONDS=5"
+} >> "$COMPOSE_DIR/.env"
+
+SERVICES="mcp admin ingest-stream dagster-daemon"
+# shellcheck disable=SC2086
+dc up -d --wait --wait-timeout 300 $SERVICES
+dc exec -T dagster-daemon xomtra-ingest sync
+dc exec -T dagster-daemon xomtra-ingest backfill --start 1d
+dc exec -T dagster-daemon xomtra-ingest catalog
+dc exec -T dagster-daemon xomtra-ingest correlations
+dc exec -T dagster-daemon xomtra-ingest anomalies
+sleep 10 # the stream commits its buffer (XOMTRA_STREAM_FLUSH_SECONDS)
+
+# A user with a role and a token of that user, as the admin GUI stores them.
+psql_audit() { dc exec -T postgres psql -v ON_ERROR_STOP=1 -qtA -U postgres -d audit -c "$1"; }
+psql_audit "INSERT INTO access.ha_user (ha_user_id, name, role) VALUES ('up-user', 'upgrade', 'xomtra.Reader')"
+psql_audit "INSERT INTO access.token (id, token_hash, owner, description, role, user_principal) VALUES ('up', sha256('xmt_upgrade_token'), 'upgrade', 'upgrade test', 'xomtra.Admin', 'ha:up-user')"
+psql_audit "INSERT INTO audit.tool_call (ts, tool, decision, outcome) VALUES (now(), 'upgrade', 'allowed', 'ok')"
+audit_before=$(psql_audit "SELECT count(*) FROM audit.tool_call")
+dc exec -T dagster-daemon python - < "$REPO/scripts/ci/upgrade_snapshot.py" | tail -n 1 > "$WORK/before.json"
+cat "$WORK/before.json" | cut -c1-400
+
+# 2. The upgrade: the new compose directory over the old one; .env and volumes stay.
+dc stop
+cp -a "$REPO/deploy/compose/." "$COMPOSE_DIR/"
+sed -i -E '/^XOMTRA_(MCP|INGEST|CADDY)_IMAGE=/d' "$COMPOSE_DIR/.env"
+{
+  echo "XOMTRA_MCP_IMAGE=$NEW_MCP"
+  echo "XOMTRA_INGEST_IMAGE=$NEW_INGEST"
+} >> "$COMPOSE_DIR/.env"
+# shellcheck disable=SC2086
+dc up -d --wait --wait-timeout 300 $SERVICES
+dc logs --no-color migrate ducklake-init
+
+# 3. What must hold after the upgrade.
+dc run --rm --no-deps migrate status # exits 1 unless audit and ops are at this code's version
+expected_lake=$(dc exec -T dagster-daemon python -c \
+  "from hacore.migrations import lake; print(lake.LATEST)" | tail -n 1)
+dc exec -T dagster-daemon python - < "$REPO/scripts/ci/upgrade_snapshot.py" | tail -n 1 > "$WORK/after.json"
+python3 "$REPO/scripts/ci/upgrade_compare.py" "$WORK/before.json" "$WORK/after.json" "$expected_lake"
+test "$(psql_audit "SELECT count(*) FROM audit.tool_call WHERE tool = 'upgrade'")" = 1
+test "$(psql_audit "SELECT count(*) FROM audit.tool_call")" -ge "$audit_before"
+dc exec -T mcp python - <<'PY'
+from xomtra_mcp.config import Settings
+from xomtra_mcp.tokens import PostgresTokenStore, token_hash
+
+store = PostgresTokenStore(Settings().audit_dsn)
+info = store.verify(token_hash("xmt_upgrade_token"))
+assert info is not None and info.effective_role == "xomtra.Reader", info
+print("token of the previous version works, role", info.effective_role)
+PY
+dc exec -T admin python -c \
+  "import urllib.request as u; assert u.urlopen('http://127.0.0.1:8100/healthz').status == 200"
+# The analyses run on the upgraded data.
+dc exec -T dagster-daemon xomtra-ingest sync
+dc exec -T dagster-daemon xomtra-ingest catalog
+dc exec -T dagster-daemon xomtra-ingest correlations
+echo "Upgrade $PREV_TAG -> this checkout: OK"
