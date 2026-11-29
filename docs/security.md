@@ -285,8 +285,9 @@ so no installation sends or receives anything.
 - **No rollback, no freeze.** The sequence number must grow per key; a file expires at
   most 14 days after it was issued; an older or expired file is refused and the last
   valid state is kept.
-- **Nothing to the model.** News is shown only in the admin GUI; the MCP server's
-  database role gets no privilege on it (ADR 075 §6, ADR 090).
+- **Nothing to the model (planned with the storage).** News will be shown only in the
+  admin GUI, and the MCP server's database role will get no privilege on it (ADR 075 §6,
+  ADR 090).
 
 ## Not decided yet
 
