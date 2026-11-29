@@ -6,8 +6,10 @@
   `pr-rules`, `ai-review`). Fill in the PR template (definition of done, security
   impact) and add one work label; see [docs/development.md](docs/development.md).
 - A red `main` stops merges: the next pull request is the fix.
-- Add a line under `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md) for every user-visible
-  change. Releases are cut by the maintainer, see [docs/releasing.md](docs/releasing.md).
+- Add a fragment `changelog.d/<PR>.<kind>.md` for every user-visible change
+  ([changelog.d](changelog.d/README.md)); only the release edits
+  [CHANGELOG.md](CHANGELOG.md). Releases are cut by the maintainer, see
+  [docs/releasing.md](docs/releasing.md).
 - Run `uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run lint-imports && uv run pytest`
   before pushing.
 - **Never commit installation-specific data**: IP addresses, hostnames, tenant/client IDs,

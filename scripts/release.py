@@ -49,6 +49,21 @@ CHANGELOG = "CHANGELOG.md"
 # released versions of CHANGELOG.md.
 ADDON_CHANGELOG = "addon/xomtra/CHANGELOG.md"
 ADDON_CHANGELOG_VERSIONS = 5
+# One file per pull request and kind of change, so parallel pull requests do not
+# conflict in CHANGELOG.md (ADR 105 point 3). `prepare` merges them into the release.
+FRAGMENTS = "changelog.d"
+# Kind of a fragment -> heading in CHANGELOG.md, in the order of the headings.
+FRAGMENT_KINDS = {
+    "upgrade": "Upgrade notes",
+    "added": "Added",
+    "changed": "Changed",
+    "deprecated": "Deprecated",
+    "removed": "Removed",
+    "fixed": "Fixed",
+    "security": "Security",
+}
+_FRAGMENT = re.compile(rf"^([1-9]\d*)\.({'|'.join(FRAGMENT_KINDS)})\.md$")
+_HEADING = re.compile(r"^### (.+)$", re.MULTILINE)
 REPO_URL = "https://github.com/xomtra/xomtra"
 
 _SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(alpha|beta|rc)\.([1-9]\d*))?$")
@@ -172,6 +187,88 @@ def _sections(changelog: str) -> dict[str, str]:
 
 def _has_entries(body: str) -> bool:
     return any(line.lstrip().startswith(("-", "*")) for line in body.splitlines())
+
+
+@dataclass(frozen=True)
+class Fragment:
+    pr: int
+    kind: str
+    path: str
+    text: str
+
+    def entries(self) -> list[str]:
+        """The fragment's entries as CHANGELOG list items, each with its pull request."""
+        found = []
+        for entry in _entries(self.text):
+            text = re.sub(r"^[-*] ", "", entry).strip()
+            if self.kind == "upgrade" and not _UPGRADE_NOTE.match(text):
+                text = f"Upgrade note: {text}"
+            found.append(f"- {text} (#{self.pr})")
+        return found
+
+
+def fragments() -> list[Fragment]:
+    """The fragments in ``changelog.d/`` (its README excepted), in pull request order."""
+    directory = ROOT / FRAGMENTS
+    found = []
+    for path in sorted(directory.iterdir()) if directory.is_dir() else []:
+        if path.name in ("README.md", ".gitkeep"):
+            continue
+        match = _FRAGMENT.match(path.name)
+        if not match:
+            kinds = ", ".join(FRAGMENT_KINDS)
+            raise ReleaseError(f"{FRAGMENTS}/{path.name}: not <PR>.<kind>.md with kind {kinds}")
+        text = path.read_text(encoding="utf-8")
+        fragment = Fragment(int(match[1]), match[2], f"{FRAGMENTS}/{path.name}", text)
+        if not fragment.entries():
+            raise ReleaseError(f"{fragment.path}: empty")
+        found.append(fragment)
+    return sorted(found, key=lambda f: (f.pr, list(FRAGMENT_KINDS).index(f.kind)))
+
+
+def merge_fragments(changelog: str, found: list[Fragment]) -> str:
+    """``changelog`` with the entries of ``found`` added under [Unreleased], by heading.
+
+    Entries already under [Unreleased] stay first; a missing heading is added in the
+    order of FRAGMENT_KINDS, other headings stay after them.
+    """
+    if not found:
+        return changelog
+    matches = list(_SECTION.finditer(changelog))
+    start = next((m for m in matches if m.group(1) == "Unreleased"), None)
+    if start is None:
+        raise ReleaseError(f"{CHANGELOG}: no [Unreleased] section")
+    following = [m for m in matches if m.start() > start.start()]
+    end = following[0].start() if following else len(changelog)
+    body = changelog[start.end() : end]
+    # A last section ends where the link definitions begin.
+    if not following and (link := _LINK_DEF.search(body)):
+        end = start.end() + link.start()
+        body = body[: link.start()]
+    headings = list(_HEADING.finditer(body))
+    intro = body[: headings[0].start()] if headings else body
+    blocks: dict[str, str] = {}
+    for i, match in enumerate(headings):
+        stop = headings[i + 1].start() if i + 1 < len(headings) else len(body)
+        heading = match.group(1).strip()
+        if heading in blocks:
+            raise ReleaseError(f"{CHANGELOG}: [Unreleased] has the heading '{heading}' twice")
+        blocks[heading] = body[match.end() : stop].strip()
+    for fragment in found:
+        heading = FRAGMENT_KINDS[fragment.kind]
+        old = blocks.get(heading, "")
+        blocks[heading] = "\n".join(filter(None, [old, *fragment.entries()]))
+    order = [h for h in FRAGMENT_KINDS.values() if h in blocks]
+    order += [h for h in blocks if h not in order]
+    parts = [intro.strip()] if intro.strip() else []
+    parts += [f"### {h}\n\n{blocks[h]}" for h in order]
+    merged = "\n\n" + "\n\n".join(parts) + "\n\n"
+    return changelog[: start.end()] + merged + changelog[end:].lstrip("\n")
+
+
+def _unreleased_changelog() -> str:
+    """CHANGELOG.md as the next release will have it: with the fragments merged."""
+    return merge_fragments(_read(CHANGELOG), fragments())
 
 
 def _previous_tag(changelog: str, version: Version) -> str | None:
@@ -320,9 +417,9 @@ def require_upgrade_note(
     body = _sections(changelog).get("Unreleased", "")
     if changes and not has_upgrade_note(body):
         raise ReleaseError(
-            f"the schema changed since {tag} ({', '.join(changes)}): add an upgrade note to "
-            f"[Unreleased] in {CHANGELOG} ('Upgrade note: ...' in the entry of the change) that "
-            "recommends a backup before the upgrade (docs/releasing.md, ADR 101)"
+            f"the schema changed since {tag} ({', '.join(changes)}): add an upgrade note "
+            f"({FRAGMENTS}/<PR>.upgrade.md, or 'Upgrade note: ...' under [Unreleased] in "
+            f"{CHANGELOG}) that recommends a backup before the upgrade (docs/releasing.md, ADR 101)"
         )
     return changes
 
@@ -335,8 +432,10 @@ def prepare(
     previous_schema: Callable[[str], dict[str, int]] | None = None,
 ) -> list[str]:
     """Set the release version everywhere; returns the changed files."""
+    found = fragments()
+    changelog = merge_fragments(_read(CHANGELOG), found)
     if not version.prerelease:
-        require_upgrade_note(_read(CHANGELOG), version, previous_schema)
+        require_upgrade_note(changelog, version, previous_schema)
     changed = []
     for path in PYPROJECTS:
         text = _read(path)
@@ -361,8 +460,11 @@ def prepare(
         changed.append(ADDON_CONFIG)
     if not version.prerelease:
         changed += _set_install_docs(version)
-        _write(CHANGELOG, _move_unreleased(_read(CHANGELOG), version, today or dt.date.today()))
+        _write(CHANGELOG, _move_unreleased(changelog, version, today or dt.date.today()))
         changed.append(CHANGELOG)
+        for fragment in found:
+            (ROOT / fragment.path).unlink()
+            changed.append(fragment.path)
         _write(ADDON_CHANGELOG, addon_changelog(_read(CHANGELOG)))
         changed.append(ADDON_CHANGELOG)
     if lock:
@@ -372,6 +474,15 @@ def prepare(
         subprocess.run([uv, "lock"], cwd=ROOT, check=True)  # noqa: S603
         changed.append("uv.lock")
     return changed
+
+
+def _unmerged_fragments() -> list[str]:
+    """A release leaves no fragment behind: `prepare` merges and removes them."""
+    try:
+        left = fragments()
+    except ReleaseError as err:
+        return [str(err)]
+    return [f"{f.path}: not merged into {CHANGELOG}" for f in left]
 
 
 def check(version: Version) -> None:
@@ -400,6 +511,7 @@ def check(version: Version) -> None:
             if (match.group(1) if match else None) != version.semver:
                 found = match.group(1) if match else None
                 problems.append(f"{path}: VERSION={found}, expected {version.semver}")
+        problems += _unmerged_fragments()
         addon_file = ROOT / ADDON_CHANGELOG
         found = addon_file.read_text(encoding="utf-8") if addon_file.exists() else ""
         if found != addon_changelog(_read(CHANGELOG)):
@@ -412,8 +524,9 @@ def check(version: Version) -> None:
 
 
 def notes(version: Version) -> str:
-    """Release notes: the version's CHANGELOG section (pre-releases: [Unreleased])."""
-    sections = _sections(_read(CHANGELOG))
+    """Release notes: the version's CHANGELOG section (pre-releases: [Unreleased] and
+    the fragments)."""
+    sections = _sections(_unreleased_changelog() if version.prerelease else _read(CHANGELOG))
     name = "Unreleased" if version.prerelease else version.semver
     body = sections.get(name, "")
     if not _has_entries(body):
@@ -444,8 +557,9 @@ def main(argv: list[str] | None = None) -> int:
             for path in prepare(version, lock=not args.no_lock):
                 print(f"updated {path}")
             print(
-                f"\nNext: review CHANGELOG.md, open a PR 'Release {version.semver}', "
-                f"squash-merge it, wait for the main CI to publish the images, then\n"
+                f"\nNext: review CHANGELOG.md, open a PR 'Release {version.semver}' from the "
+                f"branch release-{version.semver} (pr-rules), squash-merge it, wait for the main "
+                f"CI to publish the images, then\n"
                 f"  git switch main && git pull && "
                 f"git tag -s {version.tag} -m 'xomtra {version.semver}' && "
                 f"git push origin {version.tag}"
