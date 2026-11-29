@@ -170,9 +170,9 @@ cheaply and picks the long window:
   is, even above the budget.
 - When not even 30 days fit, only the longest series are analysed (the largest measured
   number that fits, never more than 2000).
-- The longest window of `XOMTRA_CORRELATION_WINDOWS_DAYS` is replaced by the chosen one;
-  shorter windows stay (in `auto` capped at the chosen one). Findings of windows no
-  longer computed are removed.
+- The longest window of `XOMTRA_CORRELATION_WINDOWS_DAYS` is replaced by the chosen one
+  (`auto` never goes beyond it); shorter windows stay, capped at the chosen one. Once
+  the new windows are written, findings of windows no longer computed are removed.
 
 The compose file and the add-on's options do not pass the two variables yet: until
 they do, the budget is `auto` and the window is set in the admin GUI.
