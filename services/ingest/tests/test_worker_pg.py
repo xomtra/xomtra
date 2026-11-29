@@ -82,7 +82,7 @@ def test_outcomes_newest_first_without_running_or_other_jobs(
     assert len(store.outcomes("catalog_daily", 1)) == 1
 
 
-def test_scheduler_reads_its_own_records_back(store: worker.PostgresRunStore) -> None:
+def test_stored_night_reads_back_as_history(store: worker.PostgresRunStore) -> None:
     """The real result of a night, written as jsonb by the worker, is next night's
     history; a NULL result (a child that could not start) ends nothing."""
     store.finish(store.start("catalog_daily", "schedule"), "success", None, _night(120, 950))
