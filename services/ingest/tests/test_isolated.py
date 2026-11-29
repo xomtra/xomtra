@@ -1,5 +1,6 @@
 """The nightly analysis in a child process (ADR 078 point 4)."""
 
+import asyncio
 import os
 import signal
 import time
@@ -43,6 +44,24 @@ def _grows(_: object) -> None:
     time.sleep(5)
 
 
+class _NoPickle:
+    def __reduce__(self) -> object:
+        raise TypeError("cannot pickle this result")
+
+
+def _unpicklable(_: object) -> _NoPickle:
+    return _NoPickle()
+
+
+def _job_memory(_s: IngestSettings) -> None:
+    raise MemoryError
+
+
+def _job_killed(_s: IngestSettings) -> None:
+    time.sleep(0.5)
+    os.kill(os.getpid(), signal.SIGKILL)
+
+
 def _job(_s: IngestSettings) -> dict[str, str]:
     return {"ok": "catalog_daily"}
 
@@ -74,6 +93,12 @@ def test_child_killed_like_the_oom_killer() -> None:
     with pytest.raises(isolated.IsolatedJobError, match="exit code -9") as err:
         isolated.run_isolated(_killed, None, poll_seconds=0.05)
     assert err.value.out_of_memory
+
+
+def test_unpicklable_result_names_the_cause() -> None:
+    with pytest.raises(isolated.IsolatedJobError, match="cannot pickle") as err:
+        isolated.run_isolated(_unpicklable, None, poll_seconds=0.05)
+    assert not err.value.out_of_memory
 
 
 @pytest.mark.skipif(not os.path.exists("/proc/self/status"), reason="needs /proc")
@@ -128,3 +153,34 @@ def test_only_the_analysis_is_isolated_by_default() -> None:
         jobs={"catalog_daily": _job},
     )
     assert own.isolated_jobs == frozenset()
+
+
+@pytest.mark.parametrize("job", [_job_memory, _job_killed])
+def test_scheduler_out_of_memory_is_a_failed_run(job: object) -> None:
+    sched = _scheduler(job)
+    assert not sched.run_job("catalog_daily", "schedule")
+    store = sched.store
+    assert isinstance(store, worker.MemoryRunStore)
+    assert store.runs[0].status == "failure"
+    assert store.results[1]["out_of_memory"] is True
+
+
+async def test_event_loop_keeps_running_while_the_child_dies() -> None:
+    # The stream runs in the event loop of the worker; the job in a thread (run()).
+    sched = _scheduler(_job_killed)
+    ticks = 0
+
+    async def stream() -> None:
+        nonlocal ticks
+        while True:
+            ticks += 1
+            await asyncio.sleep(0.05)
+
+    task = asyncio.create_task(stream())
+    ok = await asyncio.to_thread(sched.run_job, "catalog_daily", "schedule")
+    await asyncio.sleep(0.2)
+    after = ticks
+    await asyncio.sleep(0.2)
+    task.cancel()
+    assert not ok
+    assert ticks > after > 5  # ticked during the run and still ticks after it

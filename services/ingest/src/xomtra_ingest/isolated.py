@@ -75,15 +75,13 @@ def _maxrss_mib() -> float:
 def _child(conn: Connection, fn: Callable[..., Any], args: tuple[Any, ...]) -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     try:
-        result = fn(*args)
+        conn.send(("ok", fn(*args), _maxrss_mib()))
     except MemoryError:
         conn.send(("memory", "MemoryError", _maxrss_mib()))
-    except BaseException as err:  # everything goes back to the parent
+    except BaseException as err:  # everything goes back to the parent, also a result
         detail = "".join(traceback.format_exception_only(type(err), err)).strip()
         logger.exception("Isolated job failed")
         conn.send(("error", detail, _maxrss_mib()))
-    else:
-        conn.send(("ok", result, _maxrss_mib()))
     finally:
         conn.close()
 
@@ -105,6 +103,8 @@ def _watch(
         hwm = _status_kib(pid, "VmHWM")
         if hwm is not None:
             peak_kib = max(peak_kib, hwm)
+        if conn.poll(0):  # a finished result wins over the limit
+            return _receive(conn), peak_kib, False
         rss = _status_kib(pid, "VmRSS") if rss_limit_mib is not None else None
         if rss is not None and rss_limit_mib is not None and rss / 1024 > rss_limit_mib:
             logger.error(
