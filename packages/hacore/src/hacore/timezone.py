@@ -35,6 +35,8 @@ CACHE_SECONDS = 600.0
 RETRY_SECONDS = 30.0
 # What a container image says without anyone choosing: not a choice of the user.
 _IMAGE_DEFAULTS = frozenset({"UTC", "Etc/UTC", "Etc/UCT", "UCT", "Universal", "Zulu"})
+# Files of the zoneinfo tree that are no zone name (the local time, rules, other trees).
+_NOT_ZONES = frozenset({"localtime", "posixrules", "Factory"})
 
 
 def valid(name: object) -> str | None:
@@ -43,6 +45,8 @@ def valid(name: object) -> str | None:
         return None
     name = name.strip()
     if not name or len(name) > MAX_LENGTH or name.startswith(("/", ".")) or ".." in name:
+        return None
+    if name in _NOT_ZONES or name.startswith(("posix/", "right/")):
         return None
     try:
         ZoneInfo(name)
