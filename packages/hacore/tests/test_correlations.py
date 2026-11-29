@@ -509,3 +509,28 @@ def test_structure_display(display: str, order: list[str], hidden: dict[str, boo
     assert [f["entity_id"] for f in out] == order
     assert {f["entity_id"]: f["hidden"] for f in out} == hidden
     assert next(f for f in out if f["entity_id"] == "sensor.a")["flags"] == ["common_factor"]
+
+
+def test_count_series_and_max_series(plain: duckdb.DuckDBPyConnection) -> None:
+    seed(plain)
+    # 6 mean series, the energy counter and the door share series
+    assert corr.count_series(plain, params(), now=NOW) == 8
+    capped = corr.run(plain, params(max_series=3), now=NOW)
+    assert capped.series_used == 3
+
+
+def test_drop_other_windows_keeps_the_current_ones(plain: duckdb.DuckDBPyConnection) -> None:
+    seed(plain)
+    corr.run(plain, params(window_days=60, outside_temp="sensor.outside"), now=NOW)
+    corr.run(plain, params(window_days=30, outside_temp="sensor.outside"), now=NOW)
+    assert corr.drop_other_windows(plain, [30]) > 0
+    windows = plain.execute(
+        "SELECT DISTINCT window_days FROM lake.catalog.finding WHERE finding_type = 'correlation'"
+    ).fetchall()
+    assert windows == [(30,)]
+    runs = plain.execute(
+        "SELECT DISTINCT window_days FROM lake.catalog.analysis_run "
+        "WHERE finding_type = 'correlation'"
+    ).fetchall()
+    assert runs == [(30,)]
+    assert corr.drop_other_windows(plain, [30]) == 0
