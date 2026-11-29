@@ -165,6 +165,12 @@ def _mib(value: float | None) -> int | None:
     return None if value is None else round(value)
 
 
+def _with_env_settings(fn: Callable[[IngestSettings], Any]) -> Any:
+    """Run ``fn`` in the child with settings read from its own environment (inherited
+    from the worker), so no settings, tokens or passwords cross the pipe."""
+    return fn(IngestSettings())
+
+
 # ---- run store ----------------------------------------------------------------------
 
 
@@ -410,7 +416,7 @@ class Scheduler:
         self, job: str, fn: Callable[[IngestSettings], Any], run_id: int, started: float
     ) -> bool:
         try:
-            out = isolated.run_isolated(fn, self.settings)
+            out = isolated.run_isolated(_with_env_settings, fn)
         except isolated.IsolatedJobError as err:
             logger.error("Job %s failed: %s", job, err)  # noqa: TRY400 - the child logged it
             self.store.finish(
