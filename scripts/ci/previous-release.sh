@@ -18,12 +18,17 @@ candidates=$(git -C "$REPO" ls-remote --tags origin 'v*' |
     { tag = $2; sub(/^refs\/tags\//, "", tag); sub(/\^\{\}$/, "", tag); commit[tag] = $1 }
     END { for (t in commit) if (commit[t] != head) print t }' |
   { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -rV)
+# Only "not found" (HTTP 404, a missing file:// in tests) means not published; any other
+# failure (network, 5xx, rate limit) stops, so N-1 never silently drops to an older release.
 for tag in $candidates; do
-  if curl -fsSL -r 0-0 -o /dev/null "$RELEASE_BASE/$tag/SHA256SUMS" 2>/dev/null; then
-    echo "$tag"
-    exit 0
-  fi
-  echo "previous-release: $tag has no published release yet, skipped" >&2
+  rc=0
+  code=$(curl -sSL -r 0-0 -o /dev/null -w '%{http_code}' "$RELEASE_BASE/$tag/SHA256SUMS") || rc=$?
+  case "$rc:$code" in
+    0:2??|0:000) echo "$tag"; exit 0 ;;
+    0:404|37:*) echo "previous-release: $tag has no published release yet, skipped" >&2 ;;
+    *) echo "previous-release: cannot check the release of $tag (curl $rc, HTTP $code)" >&2
+       exit 2 ;;
+  esac
 done
 echo "previous-release: no published stable release" >&2
 exit 1
