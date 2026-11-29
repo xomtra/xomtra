@@ -1,7 +1,8 @@
 """Download of the news file and its signature (ADR 075 §3, §7).
 
 One fixed HTTPS host, the system CAs (cannot be turned off), no redirects, no cookies,
-no ETag or other state from the server, a 10 s timeout and a size cap while reading.
+no ETag or other state from the server, a size cap while reading and a 10 s deadline
+for the whole download (both files), not only for each socket operation.
 The request carries only the version and edition in the User-Agent and, at most once a
 day, ``X-Xomtra-Count: 1``. Proxies come from ``HTTPS_PROXY``/``NO_PROXY``.
 """
@@ -11,6 +12,7 @@ from __future__ import annotations
 import http.client
 import re
 import ssl
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -64,12 +66,50 @@ def user_agent(version: str, edition: str) -> str:
     return f"xomtra/{version} ({edition})"
 
 
+_CHUNK = 16384
+
+
+def _remaining(deadline: float) -> float:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError("download deadline exceeded")
+    return left
+
+
+def _read(response: Any, limit: int, deadline: float) -> bytes:
+    """At most ``limit + 1`` bytes, checking the deadline between reads.
+
+    ``read1`` of an HTTP response returns as soon as some bytes arrive, so a server that
+    drips the body is cut off at the deadline (overshoot at most one socket timeout).
+    Anything else (a test double) is read in one call.
+    """
+    if not isinstance(response, http.client.HTTPResponse):
+        _remaining(deadline)
+        body: bytes = response.read(limit + 1)
+        return body
+    parts: list[bytes] = []
+    size = 0
+    while size <= limit:
+        _remaining(deadline)
+        chunk = response.read1(min(_CHUNK, limit + 1 - size))
+        if not chunk:
+            break
+        parts.append(chunk)
+        size += len(chunk)
+    return b"".join(parts)
+
+
 def _get(
-    url: str, headers: dict[str, str], limit: int, open_: urllib.request.OpenerDirector
+    url: str,
+    headers: dict[str, str],
+    limit: int,
+    open_: urllib.request.OpenerDirector,
+    deadline: float,
 ) -> bytes:
     request = urllib.request.Request(url, headers=headers, method="GET")  # noqa: S310 - fixed https URL
     try:
-        response = open_.open(request, timeout=TIMEOUT_SECONDS)
+        timeout = min(TIMEOUT_SECONDS, _remaining(deadline))
+        response = open_.open(request, timeout=timeout)
     except urllib.error.HTTPError as exc:
         raise FetchError(f"HTTP {exc.code}", responded=True) from None
     except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
@@ -79,7 +119,7 @@ def _get(
         with response:
             if response.status != 200:
                 raise FetchError(f"HTTP {response.status}", responded=True)
-            body: bytes = response.read(limit + 1)
+            body = _read(response, limit, deadline)
     except (http.client.HTTPException, OSError, ValueError) as exc:
         raise FetchError(type(exc).__name__, responded=True) from None
     if len(body) > limit:
@@ -95,12 +135,13 @@ def download(
     open_: urllib.request.OpenerDirector | None = None,
 ) -> Downloaded:
     """Both files; only the request of the feed carries the count mark."""
+    deadline = time.monotonic() + TIMEOUT_SECONDS
     open_ = open_ or opener()
     headers = {"User-Agent": user_agent(version, edition), "Accept": "application/json"}
     feed_headers = {**headers, "X-Xomtra-Count": "1"} if count else headers
-    feed = _get(FEED_URL, feed_headers, MAX_FEED_BYTES, open_)
+    feed = _get(FEED_URL, feed_headers, MAX_FEED_BYTES, open_, deadline)
     try:
-        signature = _get(SIGNATURE_URL, headers, MAX_SIGNATURE_BYTES, open_)
+        signature = _get(SIGNATURE_URL, headers, MAX_SIGNATURE_BYTES, open_, deadline)
     except FetchError as exc:
         # The feed request was answered, so a counted attempt has been counted.
         raise FetchError(str(exc), responded=True) from None

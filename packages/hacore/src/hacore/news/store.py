@@ -2,7 +2,9 @@
 
 Takes a ``connect`` callable (DB-API, the admin role) so that hacore needs no driver.
 Accepting a file is one transaction: items, trust and the result of the attempt change
-together or not at all.
+together or not at all. Attempts can overlap (the daily one and a manual check), so
+``save_attempt`` locks the state row and checks the stored trust again before it keeps
+a file: a key revoked in the meantime, or a file no longer newer, is refused.
 """
 
 from __future__ import annotations
@@ -19,6 +21,10 @@ from hacore.news.schedule import State
 Connect = Callable[[], Any]
 
 _STATE_COLUMNS = "first_due, done_day, counted_day, failures, failure_day, retry_at"
+
+
+class StaleAttemptError(RuntimeError):
+    """Another attempt stored a newer trust since this one loaded it."""
 
 
 class PostgresNewsStore:
@@ -52,6 +58,10 @@ class PostgresNewsStore:
     ) -> None:
         """Store the schedule and the result; with ``feed`` also the accepted file."""
         with closing(self._connect()) as conn, conn, conn.cursor() as cur:
+            # Serializes overlapping attempts; the checks below see what the other committed.
+            cur.execute("SELECT 1 FROM news.feed_state WHERE id = 1 FOR UPDATE")
+            if feed is not None:
+                _check_still_trusted(cur, feed)
             cur.execute(
                 "UPDATE news.feed_state SET first_due = %s, done_day = %s, counted_day = %s, "
                 "failures = %s, failure_day = %s, retry_at = %s, last_attempt_at = %s, "
@@ -94,6 +104,18 @@ class PostgresNewsStore:
                         json.dumps(dict(item.body_md)),
                     ),
                 )
+
+
+def _check_still_trusted(cur: Any, feed: Feed) -> None:
+    cur.execute("SELECT 1 FROM news.revoked_key WHERE key_name = %s", (feed.key_name,))
+    if cur.fetchone() is not None:
+        raise StaleAttemptError(f"key {feed.key_name} was revoked meanwhile")
+    cur.execute("SELECT max_seq, sha256 FROM news.key_state WHERE key_name = %s", (feed.key_name,))
+    row = cur.fetchone()
+    if row is not None and (
+        int(row[0]) > feed.seq or (int(row[0]) == feed.seq and row[1] != feed.sha256)
+    ):
+        raise StaleAttemptError("a newer file was stored meanwhile")
 
 
 def _state_row(state: State) -> tuple[Any, ...]:
