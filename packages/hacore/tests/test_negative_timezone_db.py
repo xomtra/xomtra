@@ -37,15 +37,16 @@ NEW_FUNCTIONS = (
     "setup.time_zone_effective(text,text,text)",
 )
 NEW_TABLES = ("setup.time_zone_change", "setup.ha_instance")
+ZWSP, BOM, RLO = chr(0x200B), chr(0xFEFF), chr(0x202E)  # invisible characters
 HOSTILE = [
     "'; DROP TABLE setup.time_zone_change; --",
     "Europe/Prague'); DELETE FROM setup.ha_instance; --",
     "$f$; DROP SCHEMA setup CASCADE; $f$",
     "../../../../etc/passwd",
     "/usr/share/zoneinfo/Europe/Prague",
-    "Europe/Pra​gue",
-    "﻿Europe/Prague",
-    "Europe/Prague‮",
+    "Europe/Pra" + ZWSP + "gue",
+    BOM + "Europe/Prague",
+    "Europe/Prague" + RLO,
     "Europe/Prague\n",
     " Europe/Prague",
     "europe/prague",
@@ -425,7 +426,7 @@ def test_no_ha_time_zone_while_a_reset_runs(db: Db) -> None:
 
 
 @pytest.mark.parametrize("key", ["audit_user", "audit_admin_user", "ops_user"])
-@pytest.mark.parametrize("name", ["Asia/Tokyo", "'; DROP TABLE x; --", "Europe/Pra​gue"])
+@pytest.mark.parametrize("name", ["Asia/Tokyo", "'; DROP TABLE x; --", "Europe/Pra" + ZWSP + "gue"])
 def test_no_service_writes_or_reads_the_log_directly(db: Db, key: str, name: str) -> None:
     """Only the SECURITY DEFINER functions touch ``setup.time_zone_change`` (a choice of the
     admin GUI comes through a validating function in part 2)."""
