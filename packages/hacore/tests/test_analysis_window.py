@@ -140,6 +140,20 @@ def test_guard_keeps_the_window_until_seven_low_nights() -> None:
     assert aw.guard([*[night(120, 500)] * 6, night(120, None)], 1000)[0] == 120
 
 
+def test_guard_never_raises_back_to_a_window_that_ran_out_of_memory() -> None:
+    # 180 days ran out of memory, the retry succeeded at 120, then 7 calm nights
+    retried = aw.PastRun(120, "auto", 1000, 500, after_oom=True)
+    calm = [night(120, 300)] * 7
+    cap, why = aw.guard([*calm, retried], 1000)
+    assert cap == 120
+    assert "ran out of memory" in why
+    # the failure lies above the next step: the raise goes ahead
+    low = [night(90, 300)] * 7
+    assert aw.guard([*low, retried], 1000)[0] == 120
+    # once the failed run is out of the history, the raise is allowed again
+    assert aw.guard(calm, 1000)[0] == 180
+
+
 def test_guard_ignores_nights_of_another_budget_or_a_fixed_window() -> None:
     assert aw.guard([night(30, 100, budget=1024)], 1000) == (None, "")
     assert aw.guard([night(365, 950, mode="fixed")], 1000) == (None, "")
