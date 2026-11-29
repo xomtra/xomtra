@@ -332,11 +332,13 @@ def test_random_mutations_of_the_signature_only_ever_refuse() -> None:
 
 
 def test_file_one_byte_over_the_limit_is_refused_even_if_signed() -> None:
-    doc = feed(items=[item(body_md={"en": "x" * 100})])
-    data = raw(doc)
-    padded = data[:-1] + b" " * (MAX_FEED_BYTES + 1 - len(data)) + b"}"
-    assert len(padded) == MAX_FEED_BYTES + 1
-    refused(*signed(padded))
+    data = raw(feed())
+
+    def padded(size: int) -> bytes:
+        return data[:-1] + b" " * (size - len(data)) + b"}"
+
+    accept(*signed(padded(MAX_FEED_BYTES)), KEYS, Trust(), NOW)  # control: at the limit
+    refused(*signed(padded(MAX_FEED_BYTES + 1)))
 
 
 def test_huge_file_is_refused_by_the_size_rule_before_the_signature() -> None:
@@ -446,6 +448,27 @@ def test_lone_surrogate_escape_is_not_shown() -> None:
 )
 def test_schema_violation_of_the_file_is_refused(over: dict[str, Any]) -> None:
     refused(*signed(feed(**over)))
+
+
+# `latest` is not in the list: without it the admin only shows no version hint.
+@pytest.mark.parametrize("key", ["type", "schema", "seq", "issued", "expires", "items"])
+def test_missing_required_field_of_the_file_is_refused(key: str) -> None:
+    doc = feed()
+    del doc[key]
+    refused(*signed(doc, comment="xomtra-news-v1 seq=7"))
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["id", "severity", "editions", "versions", "published", "expires", "title", "body_md"],
+)
+def test_item_without_a_required_field_is_dropped(key: str) -> None:
+    bad = item(id="bad-item")
+    del bad[key]
+    data, sig = signed(feed(items=[bad, item(id="good-item")]))
+    out = accept(data, sig, KEYS, Trust(), NOW)
+    assert [i.id for i in out.items] == ["good-item"]
+    assert out.dropped_items == 1
 
 
 def test_more_than_30_items_are_never_returned() -> None:
