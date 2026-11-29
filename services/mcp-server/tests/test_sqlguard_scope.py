@@ -19,6 +19,11 @@ QUERIES = [
     "with recursive t as (select 'CTE' v union all select v from t where false) select * from t",
     "with recursive t as (select 'CTE' v union all select v from (select v from t) q "
     "where false) select * from t",
+    "with t as (select 'CTE' v) select * from (with t as (select * from t) select * from t) q",
+    "with t as (select 'CTE' v) select * from "
+    "(with recursive t as (select v from t union all select 'CTE' v) select * from t) q",
+    "with t as (select 'CTE' v) select * from "
+    "(with u as (select * from t), t as (select 'CTE' v) select * from u) q",
     # out of scope: resolved to the catalog object
     "select * from (with t as (select 'CTE' v) select * from t) a, t b",
     "select (with t as (select 'CTE' v) select 1), * from t",
@@ -53,12 +58,17 @@ def test_accepted_query_never_reads_the_catalog_object(
     assert ("CATALOG",) not in rows
 
 
-@pytest.mark.parametrize("sql", QUERIES[:8])
-def test_ctes_in_scope_are_accepted(sql: str) -> None:
-    check(sql, VIEWS, max_rows=10)
+IN_SCOPE = 11
 
 
-@pytest.mark.parametrize("sql", QUERIES[8:])
+@pytest.mark.parametrize("sql", QUERIES[:IN_SCOPE])
+def test_ctes_in_scope_are_accepted(sql: str, con: duckdb.DuckDBPyConnection) -> None:
+    rows = con.execute(check(sql, VIEWS, max_rows=10).sql).fetchall()
+    assert rows
+    assert ("CATALOG",) not in rows
+
+
+@pytest.mark.parametrize("sql", QUERIES[IN_SCOPE:])
 def test_ctes_out_of_scope_are_rejected(sql: str) -> None:
     with pytest.raises(SQLRejected, match="not permitted view 't'"):
         check(sql, VIEWS, max_rows=10)

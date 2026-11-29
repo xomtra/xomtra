@@ -114,8 +114,9 @@ def _refers_to_cte(table: exp.Table, name: str) -> bool:
 
     A CTE is visible in the body of its own query and in the CTEs after it in the same
     ``WITH``. A CTE sees itself only in the recursive part (the right side of the
-    UNION) of a ``WITH RECURSIVE``; elsewhere its own name is the catalog object.
-    When unsure, answer False: the name must then be a permitted view.
+    UNION) of a ``WITH RECURSIVE``; elsewhere its own name means what it means outside
+    that ``WITH`` (a CTE of an enclosing query, or the catalog object). When unsure,
+    answer False: the name must then be a permitted view.
     """
     child: exp.Expr = table
     parent = table.parent
@@ -125,14 +126,16 @@ def _refers_to_cte(table: exp.Table, name: str) -> bool:
             index = next(i for i, cte in enumerate(ctes) if cte is child)
             if name in {_name(c.alias_or_name) for c in ctes[:index]}:
                 return True
-            if _name(child.alias_or_name) == name:
-                body = child.this
-                return (
-                    bool(parent.args.get("recursive"))
-                    and isinstance(body, exp.Union)
-                    and _is_within(table, body.expression)
-                )
-            # The query that owns this WITH must not count as the CTE's scope.
+            body = child.this
+            if (
+                _name(child.alias_or_name) == name
+                and parent.args.get("recursive")
+                and isinstance(body, exp.Union)
+                and _is_within(table, body.expression)
+            ):
+                return True
+            # Not visible here: look in the WITH of enclosing queries, but the query
+            # that owns this WITH does not count as the CTE's scope.
             child, parent = parent, parent.parent
             if parent is not None:
                 child, parent = parent, parent.parent
