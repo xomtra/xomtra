@@ -65,7 +65,7 @@ def test_other_failure_fails_without_retry(tmp_path: Path, error: str) -> None:
     done, calls = _run(tmp_path, [(10, error), (0, "")])
     assert done.returncode == 1
     assert calls == 1
-    assert "not the main CI's" in done.stderr
+    assert "cosign verify failed" in done.stderr
 
 
 def test_gives_up_when_no_signature_comes(tmp_path: Path) -> None:
