@@ -18,9 +18,10 @@ commits; the stream keeps running in the event loop. The nightly analysis
 (``catalog_daily``) runs in a child process (:mod:`xomtra_ingest.isolated`): running out
 of memory fails that run, not the stream, and the run records its peak memory
 (``peak_rss_mib``, ADR 078 point 4). Runs and the restate cursor are kept in the
-provisioning database (``worker.job_run``, ``worker.cursor``) of the ops role. A schedule missed while the worker was down runs once after the start. When the
-lake's disk has less than ``min_free_ratio`` free, the worker logs a warning and brings
-the retention forward (at most once a day); below ``stop_free_ratio`` the stream and the
+provisioning database (``worker.job_run``, ``worker.cursor``) of the ops role. A
+schedule missed while the worker was down runs once after the start. When the lake's
+disk has less than ``min_free_ratio`` free, the worker logs a warning and brings the
+retention forward (at most once a day); below ``stop_free_ratio`` the stream and the
 writing jobs pause until there is space again.
 """
 
