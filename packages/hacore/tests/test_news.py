@@ -368,6 +368,24 @@ def test_download_errors() -> None:
         fetch.download("0.13.0", "addon", count=False, open_=big)
 
 
+class BrokenBody(io.BytesIO):
+    status = 200
+
+    def read(self, size: int | None = -1) -> bytes:
+        raise TimeoutError("read timed out")
+
+
+def test_a_read_error_after_the_status_line_counts_as_answered() -> None:
+    class Opener(FakeOpener):
+        def open(self, fullurl: Any, data: Any = None, timeout: Any = None) -> Any:
+            self.requests.append(fullurl)
+            return BrokenBody()
+
+    with pytest.raises(fetch.FetchError, match="TimeoutError") as exc:
+        fetch.download("0.13.0", "addon", count=True, open_=Opener({}))
+    assert exc.value.responded
+
+
 @pytest.mark.parametrize("code", [301, 302, 303, 307, 308])
 def test_a_redirect_is_refused_not_followed(code: int) -> None:
     handler = next(h for h in fetch.opener().handlers if isinstance(h, fetch._NoRedirect))

@@ -8,6 +8,7 @@ day, ``X-Xomtra-Count: 1``. Proxies come from ``HTTPS_PROXY``/``NO_PROXY``.
 
 from __future__ import annotations
 
+import http.client
 import re
 import ssl
 import urllib.error
@@ -68,14 +69,19 @@ def _get(
 ) -> bytes:
     request = urllib.request.Request(url, headers=headers, method="GET")  # noqa: S310 - fixed https URL
     try:
-        with open_.open(request, timeout=TIMEOUT_SECONDS) as response:
+        response = open_.open(request, timeout=TIMEOUT_SECONDS)
+    except urllib.error.HTTPError as exc:
+        raise FetchError(f"HTTP {exc.code}", responded=True) from None
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
+        raise FetchError(type(exc).__name__, responded=False) from None
+    # A status line arrived: whatever happens while reading, the request was answered.
+    try:
+        with response:
             if response.status != 200:
                 raise FetchError(f"HTTP {response.status}", responded=True)
             body: bytes = response.read(limit + 1)
-    except urllib.error.HTTPError as exc:
-        raise FetchError(f"HTTP {exc.code}", responded=True) from None
-    except (urllib.error.URLError, OSError, ValueError) as exc:
-        raise FetchError(type(exc).__name__, responded=False) from None
+    except (http.client.HTTPException, OSError, ValueError) as exc:
+        raise FetchError(type(exc).__name__, responded=True) from None
     if len(body) > limit:
         raise FetchError("response too large", responded=True)
     return body
