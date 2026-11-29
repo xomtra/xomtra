@@ -4,7 +4,7 @@
 # In the local access mode (ADR 056) it uses its own local CA instead.
 #   docker build -t xomtra-caddy deploy/caddy
 
-FROM caddy:2.11.9-builder@sha256:f9beaa5ddbe7df6f26ebbcf9cbf44e05a1917b9bba464f0c3229038d7e2e6e13 AS build
+FROM caddy:2.11.9-builder@sha256:cda07fe9d82728c7ac44d844306d435e98131423dc7b114f05a8a8ecfff94707 AS build
 ARG CADDY_DNS_PLUGIN=github.com/caddy-dns/cloudflare@v0.2.4
 # Security floors for transitive Go modules ahead of the next Caddy release
 # (Trivy image scan). Drop an entry once Caddy ships the fixed version itself.
