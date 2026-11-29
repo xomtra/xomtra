@@ -904,6 +904,14 @@ class AdminApp:
                 ha_card,
                 *([disk[0]] if disk else []),
                 ("Data lake size", lake_size(lake.get("lake_bytes")), ""),
+                *(
+                    [
+                        ("Held by old snapshots", lake_size(lake.get("old_snapshot_bytes")), ""),
+                        ("Files awaiting deletion", lake.get("files_awaiting_deletion"), ""),
+                    ]
+                    if lake.get("files_awaiting_deletion") is not None
+                    else []
+                ),
                 ("Entities in HA", ha.get("entities"), ""),
                 ("Last data state change", last_state, fresh_cls),
                 ("Last hourly statistic", lake.get("last_statistic"), ""),
@@ -1079,7 +1087,7 @@ class AdminApp:
         body = note + (
             "<p><strong>These are the retention periods of the xomtra Data Lake, not of "
             "Home Assistant.</strong></p>"
-            "<p class=muted>Applied daily at 03:30; the data files disappear 7 days later. "
+            "<p class=muted>Applied daily at 03:30; the data files disappear about 8 days later. "
             "A value saved here wins over the installation's configuration and is used by "
             "the next run, without a restart. Reset hands the period back to the "
             "installation's configuration.</p>"

@@ -185,5 +185,7 @@ Notes:
   the history API (backfill, catch-up) can therefore have fewer attributes than live rows.
 * **Units.** Statistics are in the display unit reported in `silver.statistics_meta`.
 * **Deleting data.** Retention deletes rows at once; the files disappear from object
-  storage after the snapshot retention (7 days), when the maintenance job expires the
-  snapshots that still reference them.
+  storage after the snapshot retention (7 days): the maintenance job expires the
+  snapshots that still reference them and deletes the files at its next run, about 8
+  days after the rows were deleted. The overview of the admin GUI shows the space held
+  by old snapshots and the number of files awaiting deletion next to the lake size.
