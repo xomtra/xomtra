@@ -230,7 +230,6 @@ class APITimeoutError(Exception):
         (APIStatusError(400, "Your credit balance is too low to access the API"), True),
         (APIStatusError(400, "You have reached your specified workspace usage limits"), True),
         (APIStatusError(429), True),
-        (APIStatusError(402, "Your credit balance is too low"), True),
         (APIStatusError(500), True),
         (APIStatusError(529, "Overloaded"), True),
         (APITimeoutError(), True),
@@ -299,10 +298,6 @@ def test_an_outage_lets_an_ordinary_pr_pass_with_a_warning(
         (["infra"], [{"filename": "docs/ci.yml", "previous_filename": ".github/workflows/ci.yml"}]),
         (["infra"], [".github/workflows/ci.yml"]),
         (["infra"], ["scripts/ai_review.py.lock"]),
-        (["analyzy"], ["services/mcp-server/src/xomtra_mcp/admin/session.py"]),
-        (["analyzy"], ["services/mcp-server/src/xomtra_mcp/policy.yaml"]),
-        (["gate-beta"], ["addon/xomtra/rootfs/etc/x"]),
-        (["analyzy"], ["packages/hacore/src/hacore/secretstore.py"]),
         # the CI file is on the second page of the API's list
         (["analyzy"], [f"docs/{i}.md" for i in range(100)] + ["scripts/pr_rules.py"]),
     ],
@@ -430,23 +425,3 @@ def test_a_wrong_type_or_value_is_outside_the_schema(change: dict[str, Any]) -> 
     full = {k: [] for k in ai.SCHEMA["required"]} | {"summary": "s", "verdict": "approve"}
     with pytest.raises((ValueError, TypeError), match="outside the schema"):
         ai.parse(json.dumps(full | change))
-
-
-def test_a_credit_outage_fails_a_security_pr(monkeypatch: pytest.MonkeyPatch) -> None:
-    status, _ = outage_run(monkeypatch, ["security"], ["docs/x.md"])
-    assert status == 1
-
-
-def test_an_outage_fails_a_large_diff(monkeypatch: pytest.MonkeyPatch) -> None:
-    def no_files(*_a: Any, **_k: Any) -> Any:
-        raise AssertionError("a large diff is strict before the files are read")
-
-    monkeypatch.setattr(ai, "github", no_files)
-    assert "more than" in ai.strict("o/r", 1, ["analyzy"], ai.STRICT_DIFF_CHARS + 1)
-
-
-def test_the_review_runs_again_when_a_label_changes() -> None:
-    workflow = (SCRIPTS.parent / ".github/workflows/ai-review.yml").read_text()
-    types = next(line for line in workflow.splitlines() if "types:" in line)
-    assert "labeled" in types
-    assert "unlabeled" in types

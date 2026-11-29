@@ -208,11 +208,9 @@ stored, the caller gets an error instead of the data.
   schema or a refused request fails the check. When the API cannot answer (spending
   limit, error, timeout), pull requests labelled `security` and changes to `.github/` or
   `scripts/` fail and other pull requests pass with a warning that the maintainer answers
-  with a note. Strict as well are changes to the code of authentication, roles, tokens,
-  secrets, the SQL guard, the reverse proxy and the add-on's configuration
-  (`SECURITY_PATHS` in `scripts/ai_review.py`) and diffs over 200,000 characters. Any
-  other code passes such an outage with the warning; the maintainer's approval before
-  merge is the gate then. Only that job gets
+  with a note. The residual risk: product code about authentication or roles in a pull
+  request that lacks the label `security` passes such an outage with the warning; the
+  maintainer's approval before merge is the gate then. Only that job gets
   the secret `ANTHROPIC_API_KEY` (masked in logs; the job prints neither the key nor the
   prompt and keeps no artifacts) and `pull-requests: write`, which it uses only for its
   comment; GitHub has no narrower permission for that. Its script comes from the base
