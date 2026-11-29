@@ -41,7 +41,7 @@ _VERSION = re.compile(rf"^{_SEMVER}$")
 _RANGE = re.compile(rf"^(?:>=|<=|>|<|=)?{_SEMVER}(?:,(?:>=|<=|>|<|=)?{_SEMVER}){{0,3}}$")
 _COMMENT = re.compile(r"^xomtra-news-v1 seq=([1-9]\d{0,15})(?: [ -~]{0,200})?$")
 # Control characters other than newline and tab: nothing to show, a way to hide text.
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f  ‪-‮⁦-⁩]")
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]")
 
 
 class FeedError(ValueError):
