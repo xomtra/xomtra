@@ -27,7 +27,7 @@ def test_parse_size(text: str, mib: int) -> None:
     assert aw.parse_size_mib(text) == mib
 
 
-@pytest.mark.parametrize("text", ["", "lots", "-1GiB", "64MiB", "1PiB"])
+@pytest.mark.parametrize("text", ["", "lots", "-1GiB", "64MiB", "1PiB", "2048"])
 def test_parse_size_refuses(text: str) -> None:
     with pytest.raises(ValueError, match="memory"):
         aw.parse_size_mib(text)
@@ -100,3 +100,59 @@ def test_mem_total(tmp_path: Path) -> None:
     f.write_text("MemTotal:        4030464 kB\nMemFree: 1 kB\n", encoding="ascii")
     assert aw.mem_total_mib(f) == 3936
     assert aw.mem_total_mib(tmp_path / "missing") is None
+
+
+# ---- safeguard from the nightly runs (ADR 078 points 4 and 6) ----------------------
+
+
+def night(window: int, peak: int | None, mode: str = "auto", budget: int = 1000) -> aw.PastRun:
+    return aw.PastRun(window, mode, budget, peak)
+
+
+def test_step_moves_along_the_measured_windows() -> None:
+    assert aw.step(120, -1) == 90
+    assert aw.step(120, 1) == 180
+    assert aw.step(30, -1) == 30  # nothing shorter
+    assert aw.step(365, 1) == 365
+    assert aw.step(100, 0) == 120  # rounded up to a measured window
+    assert aw.step(90, -1, (30, 90)) == 30
+
+
+def test_guard_without_history_leaves_the_table() -> None:
+    assert aw.guard([], 1000) == (None, "")
+
+
+def test_guard_peak_over_90_percent_steps_down_the_next_night() -> None:
+    cap, why = aw.guard([night(180, 901), *[night(180, 100)] * 9], 1000)
+    assert cap == 120
+    assert "90 %" in why
+
+
+def test_guard_keeps_the_window_until_seven_low_nights() -> None:
+    six = [night(120, 500)] * 6
+    assert aw.guard(six, 1000)[0] == 120
+    assert aw.guard([*six, night(90, 500)], 1000)[0] == 120  # window changed 6 nights ago
+    seven = [night(120, 599)] * 7
+    assert aw.guard(seven, 1000) == (180, "7 nights under 60 % of the budget")
+    # one night of the seven at 60 % or more: no raise
+    assert aw.guard([*[night(120, 500)] * 6, night(120, 600)], 1000)[0] == 120
+    # an unknown peak does not count as low
+    assert aw.guard([*[night(120, 500)] * 6, night(120, None)], 1000)[0] == 120
+
+
+def test_guard_ignores_nights_of_another_budget_or_a_fixed_window() -> None:
+    assert aw.guard([night(30, 100, budget=1024)], 1000) == (None, "")
+    assert aw.guard([night(365, 950, mode="fixed")], 1000) == (None, "")
+    # history up to the change only
+    runs = [night(90, 400), night(90, 400, mode="fixed"), *[night(90, 100)] * 7]
+    assert aw.guard(runs, 1000)[0] == 90
+
+
+def test_shorten_recomputes_the_estimate() -> None:
+    long = choose(100, 1000)
+    assert long.window_days == 365
+    short = aw.shorten(long, 90, "test", TABLE)
+    assert (short.window_days, short.estimate_mib, short.reason) == (90, 200, "test")
+    assert aw.shorten(long, 365, "same", TABLE) is long
+    # shortening below the table never lengthens a window
+    assert aw.shorten(short, 365, "longer", TABLE) is short
