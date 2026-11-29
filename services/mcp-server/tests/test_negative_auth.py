@@ -22,6 +22,8 @@ from typing import Any
 
 import httpx2
 import pytest
+from fastmcp.server.auth import AccessToken
+from fastmcp.server.auth.oauth_proxy.models import JTIMapping, UpstreamTokenSet
 from joserfc import jwt
 from joserfc.jwk import OctKey
 from pydantic import SecretStr, ValidationError
@@ -107,6 +109,25 @@ async def test_ingress_group_lookalikes_are_not_admin(groups: str) -> None:
             headers={**HEADERS, "x-remote-user-id": USER_ID, "x-remote-user-groups": groups},
         )
     assert resp.status_code == 403
+
+
+async def test_ingress_admin_is_served_and_the_user_refused_for_the_role() -> None:
+    """Positive control of the refusals here: the same app serves the admin page to
+    HA's administrator through the proxy and refuses the plain user, who differs only
+    in the user id."""
+    async with client(ingress_app()) as c:
+        admin = await c.get(
+            ADMIN_PAGE,
+            headers={
+                **HEADERS,
+                "x-remote-user-id": ADMIN_ID,
+                "x-remote-user-groups": "system-admin",
+            },
+        )
+        user = await c.get(ADMIN_PAGE, headers={**HEADERS, "x-remote-user-id": USER_ID})
+    assert admin.status_code == 200
+    assert "Retention" in admin.text
+    assert user.status_code == 403
 
 
 async def test_ingress_directory_error_fails_closed() -> None:
@@ -232,6 +253,51 @@ async def test_forged_access_tokens_are_refused() -> None:
         assert await p.load_access_token(token) is None, case
 
 
+async def test_refresh_and_id_jag_tokens_are_refused_even_with_a_session() -> None:
+    """The cases above could be refused only for their unknown jti. Here every jti is
+    backed by a stored sign-in and HA accepts the upstream token: the access token
+    loads (control), the refresh token and the ID-JAG grant still do not."""
+    p = provider()
+
+    class AcceptAll:
+        async def verify_token(self, token: str) -> AccessToken:
+            return AccessToken(token=token, client_id="claude", scopes=[], claims={"sub": "u1"})
+
+    p._token_validator = AcceptAll()  # type: ignore[assignment]
+    now = time.time()
+    await p._upstream_token_store.put(
+        key="up-1",
+        value=UpstreamTokenSet(
+            upstream_token_id="up-1",
+            access_token="ha-access",
+            refresh_token=None,
+            refresh_token_expires_at=None,
+            expires_at=now + 3600,
+            token_type="Bearer",
+            scope="",
+            client_id="claude",
+            created_at=now,
+        ),
+        ttl=3600,
+    )
+    for jti in ("jti-ok", "jti-r", "jti-idjag"):
+        await p._jti_mapping_store.put(
+            key=jti, value=JTIMapping(jti=jti, upstream_token_id="up-1", created_at=now), ttl=3600
+        )
+    access = p.jwt_issuer.issue_access_token("claude", [], "jti-ok")
+    assert await p.load_access_token(access) is not None
+    refresh = p.jwt_issuer.issue_refresh_token("claude", [], "jti-r", 3600)
+    assert await p.load_access_token(refresh) is None
+    id_jag = p.jwt_issuer.issue_access_token(
+        "claude",
+        [],
+        "jti-idjag",
+        subject="ha:u1",
+        extra_claims={"fastmcp_grant": "id_jag", "roles": ["xomtra.Admin"]},
+    )
+    assert await p.load_access_token(id_jag) is None
+
+
 async def test_claude_access_tokens_are_short() -> None:
     """ADR 098: at most 60 minutes, however the setting is pushed."""
     p = provider()
@@ -312,7 +378,8 @@ async def test_only_the_exact_personal_token_is_accepted() -> None:
     "host", ["0.0.0.0", "::", "192.0.2.10", "localhost.example.org", "127.0.0.1.nip.io", ""]
 )
 def test_no_sign_in_only_on_loopback(host: str) -> None:
-    with pytest.raises(ValidationError):
+    assert Settings(auth_mode="none", host="127.0.0.1").host == "127.0.0.1"  # control
+    with pytest.raises(ValidationError, match="only allowed on a loopback address"):
         Settings(auth_mode="none", host=host)
 
 
