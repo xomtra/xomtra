@@ -218,6 +218,7 @@ def _items(raw_items: Any, now: datetime) -> tuple[tuple[Item, ...], int, int]:
     if not isinstance(raw_items, list) or len(raw_items) > MAX_ITEMS:
         raise FeedError("items")
     items: dict[str, Item] = {}
+    seen: set[str] = set()  # also expired ones: the first of an id wins, whatever comes
     dropped = expired = 0
     for raw in raw_items:  # a bad item is dropped, not the file (ADR 075 §2)
         try:
@@ -225,9 +226,11 @@ def _items(raw_items: Any, now: datetime) -> tuple[tuple[Item, ...], int, int]:
         except FeedError:
             dropped += 1
             continue
-        if item.id in items:
+        if item.id in seen:
             dropped += 1
-        elif item.expires <= now:  # not shown (the display checks again)
+            continue
+        seen.add(item.id)
+        if item.expires <= now:  # not shown (the display checks again)
             expired += 1
         else:
             items[item.id] = item
