@@ -252,14 +252,48 @@ def test_past_runs_reads_the_results_and_stops_at_old_records() -> None:
     assert worker.past_runs([None, _night(30, 1)]) == ()
 
 
-def test_store_successes_newest_first() -> None:
+def test_store_outcomes_newest_first() -> None:
     store = worker.MemoryRunStore()
     for n, status in enumerate(["success", "failure", "success"]):
         run = store.start("catalog_daily", "schedule")
         store.finish(run, status, None, {"n": n})
     store.finish(store.start("ingest_hourly", "schedule"), "success", None, {"n": 9})
-    assert store.successes("catalog_daily", 5) == [{"n": 2}, {"n": 0}]
-    assert store.successes("catalog_daily", 1) == [{"n": 2}]
+    store.start("catalog_daily", "manual")  # still running: not an outcome
+    assert store.outcomes("catalog_daily", 5) == [
+        ("schedule", "success", {"n": 2}),
+        ("schedule", "failure", {"n": 1}),
+        ("schedule", "success", {"n": 0}),
+    ]
+    assert len(store.outcomes("catalog_daily", 1)) == 1
+
+
+def test_failed_nights_count_retries_out_of_memory_since_the_last_success() -> None:
+    oom = {"out_of_memory": True}
+    night = [("retry-out-of-memory", "failure", oom), ("schedule", "failure", oom)]
+    ok = ("schedule", "success", _night(90, 500))
+    assert worker.failed_nights([]) == 0
+    assert worker.failed_nights([*night, *night, ok, *night]) == 2
+    # a failure that is not memory, or a first run that failed alone, does not count
+    other = ("retry-out-of-memory", "failure", {"out_of_memory": False})
+    assert worker.failed_nights([other, ("schedule", "failure", oom), ok]) == 0
+
+
+def test_a_night_after_two_out_of_memory_runs_starts_one_step_shorter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent: list[tuple[object, ...]] = []
+
+    def fake(fn: object, *args: object) -> isolated.IsolatedResult:
+        sent.append(args)
+        if len(sent) <= 2:
+            raise isolated.IsolatedJobError("oom", peak_rss_mib=990.0, out_of_memory=True)
+        return isolated.IsolatedResult({"correlations": [{"window": _window(60)}]}, 500.0)
+
+    monkeypatch.setattr(isolated, "run_isolated", fake)
+    sched = _scheduler(_job)
+    assert not sched.run_job("catalog_daily", "schedule")  # both runs out of memory
+    assert sched.run_job("catalog_daily", "schedule")  # the next night
+    assert [a[2] for a in sent] == [0, 1, 1]
 
 
 async def test_event_loop_keeps_running_while_the_child_dies() -> None:
