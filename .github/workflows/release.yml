@@ -84,23 +84,9 @@ jobs:
             done
             [ -n "$digest" ] \
               || { echo "::error::$ref not found: did the main CI pass for this commit?"; exit 1; }
-            # Built and signed by the CI workflow on main for exactly this commit. CI signs
-            # right after the push, so a tag pushed early can find the image before its
-            # signature: wait for it as well (v0.12.0-rc.1), a wrong signature still fails.
-            verified=
-            for _ in $(seq 1 30); do
-              if cosign verify "$REGISTRY/$image@$digest" \
-                --certificate-identity "https://github.com/$GH_REPO/.github/workflows/ci.yml@refs/heads/main" \
-                --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-                --certificate-github-workflow-sha "$GITHUB_SHA" > /dev/null 2> cosign.err; then
-                verified=1; break
-              fi
-              grep -q 'no signatures found' cosign.err || { cat cosign.err; exit 1; }
-              echo "waiting for the signature of $image@$digest (main CI still signing?)"
-              sleep 20
-            done
-            [ -n "$verified" ] \
-              || { cat cosign.err; echo "::error::$image@$digest has no signature of the main CI"; exit 1; }
+            # Built and signed by the CI workflow on main for exactly this commit; waits
+            # while CI is still signing, any other failure fails at once.
+            scripts/ci/verify-signature.sh "$GH_REPO" "$REGISTRY/$image@$digest" "$GITHUB_SHA"
             # A published version is immutable: never move X.Y.Z to another digest.
             existing=$(digest_of "$REGISTRY/$image:$VERSION" || true)
             if [ -n "$existing" ] && [ "$existing" != "$digest" ]; then
