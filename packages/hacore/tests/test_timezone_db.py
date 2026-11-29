@@ -1,4 +1,4 @@
-"""Stored time zone in the audit database (ADR 108): functions, grants, the upgrade.
+"""Stored time zone in the audit database (ADR 108): functions and grants.
 
 Like test_migrations.py these need ``XOMTRA_TEST_PG_DSN`` (a Postgres superuser); each
 test gets its own database.
@@ -87,7 +87,7 @@ def _bind(connect: Any) -> str:
 def test_time_zone_functions_and_grants(pg: tuple[Any, str]) -> None:
     connect, db = pg
     run(connect, db)
-    # New installation: nothing stored, no upgrade pending.
+    # New installation: nothing stored.
     assert _as(connect, "tz_audit", "SELECT * FROM setup.time_zone()") == [(None, None, None)]
     inst = _bind(connect)
     assert _as(
@@ -122,28 +122,21 @@ def test_time_zone_functions_and_grants(pg: tuple[Any, str]) -> None:
         "SELECT setup.ha_instance_time_zone(%s::uuid, %s)",
         (inst, "'; DROP --"),
     ) == [(False,)]
-    # A new installation never pins UTC.
-    assert _as(connect, "tz_ops", "SELECT setup.time_zone_upgrade(true, 'test')") == [(False,)]
     # Negative: the MCP role reads only through setup.time_zone().
     for sql in (
         "SELECT time_zone FROM setup.ha_instance",
         "SELECT * FROM setup.time_zone_change",
         "SELECT setup.time_zone_effective('UTC', 'env', 'x')",
-        "SELECT setup.time_zone_upgrade(true, 'x')",
         f"SELECT setup.ha_instance_time_zone('{inst}'::uuid, 'UTC')",
         "INSERT INTO setup.time_zone_change (kind, value, source) "
         "VALUES ('setting', 'UTC', 'admin')",
     ):
         with pytest.raises(Exception, match="permission denied"):
             _as(connect, "tz_audit", sql)
-    # The admin GUI stores Home Assistant's time zone but neither records the effective
-    # one nor makes the upgrade decision (the ingest does).
-    for sql in (
-        "SELECT setup.time_zone_effective('UTC', 'env', 'x')",
-        "SELECT setup.time_zone_upgrade(true, 'x')",
-    ):
-        with pytest.raises(Exception, match="permission denied"):
-            _as(connect, "tz_audit_admin", sql)
+    # The admin GUI stores Home Assistant's time zone but does not record the effective
+    # one (the ingest does).
+    with pytest.raises(Exception, match="permission denied"):
+        _as(connect, "tz_audit_admin", "SELECT setup.time_zone_effective('UTC', 'env', 'x')")
     # The ops role may not choose a time zone directly either.
     with pytest.raises(Exception, match="permission denied"):
         _as(
@@ -167,30 +160,8 @@ def test_time_zone_functions_and_grants(pg: tuple[Any, str]) -> None:
     store = tz.PostgresTimeZoneStore(DSN.rsplit("/", 1)[0] + f"/{db}")
     assert store.read() == tz.Stored("America/New_York", "admin", "Europe/Prague")
     store.record(tz.Effective("America/New_York", "admin"), "test")
-    assert store.upgrade(keep_utc=True, by="test") is False
     assert rows(
         connect,
         "SELECT value, source FROM setup.time_zone_change WHERE kind = 'effective' "
         "ORDER BY id DESC LIMIT 1",
     ) == [("America/New_York", "admin")]
-
-
-@pytest.mark.postgres
-@needs_pg
-@pytest.mark.parametrize(("keep_utc", "pinned"), [(True, True), (False, False)])
-def test_time_zone_upgrade_decides_once(pg: tuple[Any, str], keep_utc: bool, pinned: bool) -> None:
-    """An installation from before ADR 108 keeps UTC (compose without XOMTRA_TIMEZONE)."""
-    connect, db = pg
-    audit = mig.load("audit")
-    first = mig.Component(audit.name, audit.migrations[:1], audit.repeatable)
-    run(connect, db, first)
-    _bind(connect)  # data of the older version
-    run(connect, db)
-    up = "SELECT setup.time_zone_upgrade(%s, 'test')"
-    assert _as(connect, "tz_ops", up, (keep_utc,)) == [(pinned,)]
-    # Decided once: removing XOMTRA_TIMEZONE later does not pin UTC again.
-    assert _as(connect, "tz_ops", up, (True,)) == [(False,)]
-    expected = ("UTC", "upgrade") if pinned else (None, None)
-    assert _as(connect, "tz_audit", "SELECT setting, setting_source FROM setup.time_zone()") == [
-        expected
-    ]

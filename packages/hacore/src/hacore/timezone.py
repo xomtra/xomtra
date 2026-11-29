@@ -123,7 +123,7 @@ class TimeZoneStore(Protocol):
 
 
 class PostgresTimeZoneStore:
-    """``setup.time_zone()`` for every role; recording and the pin for ingest and admin."""
+    """``setup.time_zone()`` for every role; recording the effective time zone for the ingest."""
 
     def __init__(self, dsn: str) -> None:
         self._dsn = dsn
@@ -151,11 +151,6 @@ class PostgresTimeZoneStore:
         self._call(
             "SELECT setup.time_zone_effective(%s, %s, %s)", (effective.name, effective.source, by)
         )
-
-    def upgrade(self, *, keep_utc: bool, by: str) -> bool:
-        """Once after the upgrade to ADR 108: pin UTC if ``keep_utc``; True if pinned."""
-        row = self._call("SELECT setup.time_zone_upgrade(%s, %s)", (keep_utc, by))
-        return bool(row and row[0])
 
 
 @dataclass
