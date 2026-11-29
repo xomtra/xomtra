@@ -77,7 +77,9 @@ in the maintainer's project records for now and come to `docs/adr/` around the b
   again once the check is back. For a new network path, a new role or a new kind of
   secret the maintainer decides on a longer wait, usually until the review is back.
 - At least one negative test is written by someone other than the author of the code
-  (another session or the maintainer).
+  (another session or the maintainer). Example: the fail-closed gate of the AI review
+  is tested independently in `scripts/tests/test_ai_review_negative.py`; gaps found
+  that way stay as `xfail(strict=True)` until they are fixed.
 - Tests written after the code are reviewed like code: do they test the requirement
   or only the implementation?
 - A destructive change of a database schema (dropping or renaming) takes two steps over
