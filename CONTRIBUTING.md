@@ -1,7 +1,7 @@
 # Contributing
 
 - Work on a branch and open a pull request against `main`. `main` requires a PR, green CI,
-  signed commits and linear history; the required checks are listed in the ruleset of
+  the maintainer's approval and linear history (squash merge; ADR 106); the required checks are listed in the ruleset of
   `main` (`lint`, `test`, `trivy`, `build`, and from ADR 103 on `authz-matrix`,
   `pr-rules`, `ai-review`). Fill in the PR template (definition of done, security
   impact) and add one work label; see [docs/development.md](docs/development.md).

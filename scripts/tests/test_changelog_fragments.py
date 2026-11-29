@@ -175,7 +175,12 @@ def test_only_the_release_branch_writes_the_changelogs() -> None:
 
 def test_fragment_names_are_checked() -> None:
     feature = {**pr(["infra"]), "number": 7, "head": {"ref": "claude/x"}}
-    good = _changed("changelog.d/7.fixed.md", "changelog.d/7.upgrade.md", "changelog.d/README.md")
+    good = _changed(
+        "changelog.d/7.fixed.md",
+        "changelog.d/7.upgrade.md",
+        "changelog.d/README.md",
+        "changelog.d/.gitkeep",  # release.py skips it too
+    )
     assert rules.check(feature, good) == ([], [])
     for bad in ("changelog.d/7.feature.md", "changelog.d/fix.md", "changelog.d/7.fixed.txt"):
         errors, _ = rules.check(feature, _changed(bad))

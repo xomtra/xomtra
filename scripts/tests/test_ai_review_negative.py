@@ -448,12 +448,7 @@ def test_a_strict_pr_in_an_outage_fails_even_when_the_comment_cannot_be_posted(
     assert run.status == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="GAP (low, fail-closed direction): main() catches only HTTPError when posting the "
-    "comment; a URLError crashes a clean review of an ordinary PR (skipped() uses OSError)",
-)
+# Was a gap (xfail): main() caught only HTTPError when posting the comment.
 def test_a_clean_review_whose_comment_cannot_be_posted_is_a_warning(monkeypatch, capsys) -> None:
     run = drive(monkeypatch, capsys, post_error=urllib.error.URLError("down"))
     assert run.crashed is None
@@ -527,11 +522,7 @@ def test_a_wrong_type_or_value_is_refused(change) -> None:
         ai.parse(json.dumps(FULL | change))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=pytest.fail.Exception,
-    reason="GAP: parse() does not check the other finding keys",
-)
+# Was a gap (xfail): parse() did not check the other finding keys.
 @pytest.mark.parametrize("drop", ["file", "line", "title", "category", "detail"])
 def test_a_finding_without_its_other_keys_is_refused_by_parse(drop) -> None:
     f = finding("high")
@@ -544,13 +535,18 @@ def test_a_finding_without_its_other_keys_is_refused_by_parse(drop) -> None:
 def test_a_high_finding_without_its_other_keys_still_fails_the_check(
     monkeypatch, capsys, drop
 ) -> None:
-    """Even where parse() lets it through, main() must not end in a pass. Today it ends
-    in a KeyError (a failed job); a deliberate refusal would show the high-severity line."""
+    """Even where parse() lets it through, main() must not end in a pass: a KeyError (a
+    failed job), the high-severity line, or the refusal of parse() (the answer is
+    outside the schema, which fails every PR)."""
     f = finding("high")
     del f[drop]
     run = drive(monkeypatch, capsys, model={"findings": [f]})
     assert run.status == 1
-    assert isinstance(run.crashed, KeyError) or "high severity" in run.out
+    assert (
+        isinstance(run.crashed, KeyError)
+        or "high severity" in run.out
+        or "outside the schema" in run.out
+    )
 
 
 def test_doubts_in_to_verify_never_fail_the_check(monkeypatch, capsys) -> None:
@@ -647,12 +643,7 @@ def test_the_workflow_does_not_continue_on_error() -> None:
 # --- 7. gaps found while testing (xfail: they document, they do not hide) ---------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="GAP: strict() reads the label case-insensitively, prompt() case-sensitively: "
-    "a PR labelled 'Security' fails an outage but the model gets no checklist",
-)
+# Was a gap (xfail): strict() read the label case-insensitively, prompt() did not.
 def test_the_prompt_and_the_gate_read_the_label_the_same_way() -> None:
     pr = {"labels": [{"name": "Security"}], "title": "t", "body": "b"}
     assert "security_checklist, numbers 1-7" in ai.prompt(pr, "+x\n")

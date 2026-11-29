@@ -49,6 +49,32 @@ MAX_DIFF_CHARS = 1_200_000
 # A PR that changes these paths can weaken the checks that guard it, so it is never let
 # through without a review. They are read from this file on the base branch.
 CI_PATHS = (".github/", "scripts/")
+# The product code that decides who gets in and what they may do: sign-in, sessions,
+# roles, tokens, secrets, the SQL guard and the proxy in front of it. Also strict, with
+# or without the label security. Kept narrow on purpose: with the admin GUI, the MCP
+# server or the add-on configuration in it, nearly every pull request would be strict and
+# an outage would stop them all (the assessment is in the PR that added this list).
+_MCP = "services/mcp-server/src/xomtra_mcp/"
+SECURITY_PATHS = (
+    *(
+        f"{_MCP}{name}"
+        for name in (
+            "access.py",
+            "guard.py",
+            "ha_auth.py",
+            "identity.py",
+            "policy.",
+            "reader_filter.py",
+            "sqlguard.py",
+            "tokens.py",
+            "admin/bootstrap.py",
+            "admin/oidc.py",
+            "admin/session.py",
+        )
+    ),
+    "packages/hacore/src/hacore/secret",
+    "deploy/caddy/",
+)
 # Words of an API error about the spending limit of the workspace or the credit balance.
 LIMIT_WORDS = ("credit balance", "usage limit", "spend limit", "spending limit")
 OFF_NOTICE = (
@@ -195,12 +221,14 @@ def prompt(pr: dict[str, Any], diff: str, fence: str | None = None) -> str:
     per run, so a closing tag in the PR text cannot end its block."""
     fence = fence or secrets.token_hex(8)
     labels = [label["name"] for label in pr.get("labels", [])]
+    # The same reading of the label as strict(): case does not matter.
+    security = any(label.lower() == "security" for label in labels)
     parts = [
         f"Labels: {', '.join(labels) or '(none)'}",
         "Definition of done (judge each item from the diff and description):",
         *(f"- {item}" for item in DOD),
     ]
-    if "security" in labels:
+    if security:
         parts += [
             "This PR has the label security. Answer each point of the checklist "
             "(security_checklist, numbers 1-7):",
@@ -240,10 +268,17 @@ def parse(body: str) -> dict[str, Any]:
     if result["verdict"] not in props["verdict"]["enum"]:
         raise ValueError("the answer is outside the schema (verdict)")
     # The gate reads the severity: a finding it cannot read must not slip past it.
-    severities = props["findings"]["items"]["properties"]["severity"]["enum"]
+    item = props["findings"]["items"]
+    severities = item["properties"]["severity"]["enum"]
+    types = {"string": str, "integer": int}
     for f in result["findings"]:
         if not isinstance(f, dict) or f.get("severity") not in severities:
             raise ValueError("the answer is outside the schema (a finding's severity)")
+        # The gate writes file, line and title into the log: every key must be there.
+        for key in item["required"]:
+            kind = types.get(item["properties"][key]["type"], object)
+            if not isinstance(f.get(key), kind) or isinstance(f.get(key), bool):
+                raise TypeError(f"the answer is outside the schema (a finding's {key})")
     return result
 
 
@@ -437,6 +472,8 @@ def strict(repo: str, number: int, labels: list[str]) -> str | None:
             for name in (f["filename"], f.get("previous_filename") or ""):
                 if name.startswith(CI_PATHS):
                     return f"it changes {name} (checks and CI)"
+                if name.startswith(SECURITY_PATHS):
+                    return f"it changes {name} (sign-in, roles, tokens or secrets)"
         if len(changed) < 100:
             return None
     # The API lists at most 3000 files: what lies beyond is unknown, so assume the worst.
@@ -521,7 +558,7 @@ def main() -> int:
     summary(body)
     try:
         upsert_comment(repo, number, body)
-    except urllib.error.HTTPError as err:
+    except OSError as err:  # HTTPError and URLError included, as in skipped()
         print(f"::warning::Could not post the review comment: {err}")
     high = [f for f in result["findings"] if f["severity"] == "high"]
     for f in result["findings"]:
