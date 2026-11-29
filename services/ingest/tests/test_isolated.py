@@ -1,0 +1,130 @@
+"""The nightly analysis in a child process (ADR 078 point 4)."""
+
+import os
+import signal
+import time
+from pathlib import Path
+
+import pytest
+
+from xomtra_ingest import isolated, worker
+from xomtra_ingest.settings import IngestSettings
+
+
+@pytest.fixture(autouse=True)
+def _importable(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The child (spawn) imports the jobs below by module name; with
+    # --import-mode=importlib that name starts at the repository root.
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3]))
+
+
+def _ok(n: int) -> dict[str, int]:
+    block = bytearray(n * 1024 * 1024)  # n MiB, touched
+    return {"size": len(block)}
+
+
+def _fails(_: object) -> None:
+    raise ValueError("boom")
+
+
+def _memory_error(_: object) -> None:
+    raise MemoryError
+
+
+def _killed(_: object) -> None:
+    os.kill(os.getpid(), signal.SIGKILL)
+
+
+def _grows(_: object) -> None:
+    blocks = []
+    for _i in range(40):
+        blocks.append(bytearray(20 * 1024 * 1024))
+        time.sleep(0.05)
+    time.sleep(5)
+
+
+def _job(_s: IngestSettings) -> dict[str, str]:
+    return {"ok": "catalog_daily"}
+
+
+def _job_fails(_s: IngestSettings) -> dict[str, str]:
+    raise ValueError("analysis broke")
+
+
+def test_result_and_peak_memory() -> None:
+    out = isolated.run_isolated(_ok, 64, poll_seconds=0.05)
+    assert out.result == {"size": 64 * 1024 * 1024}
+    assert out.peak_rss_mib is not None
+    assert out.peak_rss_mib >= 64
+
+
+def test_error_in_the_child() -> None:
+    with pytest.raises(isolated.IsolatedJobError, match="ValueError: boom") as err:
+        isolated.run_isolated(_fails, None, poll_seconds=0.05)
+    assert not err.value.out_of_memory
+
+
+def test_memory_error_in_the_child() -> None:
+    with pytest.raises(isolated.IsolatedJobError, match="MemoryError") as err:
+        isolated.run_isolated(_memory_error, None, poll_seconds=0.05)
+    assert err.value.out_of_memory
+
+
+def test_child_killed_like_the_oom_killer() -> None:
+    with pytest.raises(isolated.IsolatedJobError, match="exit code -9") as err:
+        isolated.run_isolated(_killed, None, poll_seconds=0.05)
+    assert err.value.out_of_memory
+
+
+@pytest.mark.skipif(not os.path.exists("/proc/self/status"), reason="needs /proc")
+def test_limit_stops_the_child() -> None:
+    started = time.monotonic()
+    with pytest.raises(isolated.IsolatedJobError, match="memory limit of 200 MiB") as err:
+        isolated.run_isolated(_grows, None, rss_limit_mib=200, poll_seconds=0.05)
+    assert err.value.out_of_memory
+    assert err.value.peak_rss_mib is not None
+    assert err.value.peak_rss_mib > 200
+    assert time.monotonic() - started < 5  # stopped, not run to the end
+
+
+def _scheduler(job: object) -> worker.Scheduler:
+    return worker.Scheduler(
+        IngestSettings(timezone="Europe/Prague"),
+        worker.MemoryRunStore(),
+        jobs={"catalog_daily": job},  # type: ignore[dict-item]
+        isolated_jobs={"catalog_daily"},
+    )
+
+
+def test_scheduler_records_peak_memory() -> None:
+    sched = _scheduler(_job)
+    assert sched.run_job("catalog_daily", "schedule")
+    store = sched.store
+    assert isinstance(store, worker.MemoryRunStore)
+    result = store.results[1]
+    assert result["ok"] == "catalog_daily"
+    assert isinstance(result["peak_rss_mib"], int)
+
+
+def test_scheduler_failure_in_the_child_is_a_failed_run() -> None:
+    sched = _scheduler(_job_fails)
+    assert not sched.run_job("catalog_daily", "schedule")
+    run = sched.store.recent()[0]
+    assert run.status == "failure"
+    assert run.error is not None
+    assert "analysis broke" in run.error
+    store = sched.store
+    assert isinstance(store, worker.MemoryRunStore)
+    assert store.results[1]["out_of_memory"] is False
+
+
+def test_only_the_analysis_is_isolated_by_default() -> None:
+    assert {"catalog_daily"} == worker.ISOLATED_JOBS
+    default = worker.Scheduler(IngestSettings(timezone="Europe/Prague"), worker.MemoryRunStore())
+    assert default.isolated_jobs == worker.ISOLATED_JOBS
+    own = worker.Scheduler(
+        IngestSettings(timezone="Europe/Prague"),
+        worker.MemoryRunStore(),
+        jobs={"catalog_daily": _job},
+    )
+    assert own.isolated_jobs == frozenset()
