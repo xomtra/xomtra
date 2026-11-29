@@ -268,3 +268,39 @@ def test_ops_baseline_belongs_to_the_ops_role(pg: tuple[Any, str]) -> None:
     # The row in xomtra_schema was written as postgres again (RESET ROLE).
     assert rows(connect, "SELECT component, version FROM xomtra_schema") == [("ops", 1)]
     assert rows(connect, "SELECT current_user") == [("postgres",)]
+
+
+@pytest.mark.postgres
+@needs_pg
+def test_news_store_and_grants(pg: tuple[Any, str]) -> None:
+    """Schema news (ADR 075): the admin stores, the MCP server and the worker see nothing."""
+    from datetime import UTC, datetime
+
+    from hacore.news import feed as nf
+    from hacore.news import schedule
+    from hacore.news.store import PostgresNewsStore
+
+    connect, db = pg
+    run(connect, db)
+    store = PostgresNewsStore(connect)
+    now = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+    initial = schedule.State(first_due=now)
+    assert store.load(initial) == (initial, nf.Trust())
+    item = nf.Item("a-1", "security", ("addon",), ">=0.10.0", now, now, {"en": "T"}, {"en": "B"})
+    feed = nf.Feed("k2", 3, now, now, "0" * 64, {"stable": "0.12.1"}, (item,), frozenset({"k1"}))
+    later = schedule.after_attempt(initial, now, ok=True, responded=True, marked=True)
+    store.save_attempt(later, now, "ok", feed)
+    store.save_attempt(later, now, "refused: expired")  # keeps the items and the trust
+    assert store.load(initial) == (later, nf.trust_after(nf.Trust(), feed))
+    assert rows(connect, "SELECT id, title->>'en' FROM news.item") == [("a-1", "T")]
+    assert rows(connect, "SELECT last_result, seq FROM news.feed_state") == [
+        ("refused: expired", 3)
+    ]
+    assert rows(
+        connect,
+        "SELECT has_schema_privilege('mig_audit', 'news', 'USAGE'), "
+        "has_schema_privilege('mig_ops', 'news', 'USAGE'), "
+        "has_table_privilege('mig_audit_admin', 'news.revoked_key', 'DELETE'), "
+        "has_table_privilege('mig_audit_admin', 'news.revoked_key', 'UPDATE'), "
+        "has_table_privilege('mig_audit_admin', 'news.item', 'INSERT')",
+    ) == [(False, False, False, False, True)]
