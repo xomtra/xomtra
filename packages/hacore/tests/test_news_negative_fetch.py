@@ -31,6 +31,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.request
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import closing, suppress
@@ -548,6 +549,7 @@ def test_silent_server_times_out(net: Net, monkeypatch: pytest.MonkeyPatch) -> N
 
 @pytest.mark.xfail(
     strict=True,
+    raises=(AssertionError, pytest.fail.Exception),
     reason="FINDING F1: the timeout is per socket read, not per download; a server that "
     "drips a byte just under the timeout holds the admin job for as long as it likes",
 )
@@ -563,9 +565,14 @@ def test_dripping_server_is_cut_off(net: Net, monkeypatch: pytest.MonkeyPatch) -
 def test_plain_http_is_never_used() -> None:
     assert fetch.FEED_URL.startswith(f"https://{HOST}/")
     assert fetch.SIGNATURE_URL.startswith(f"https://{HOST}/")
-    handlers = {type(h).__name__ for h in getattr(fetch.opener(), "handlers")}  # noqa: B009
-    assert "HTTPCookieProcessor" not in handlers
-    assert "HTTPRedirectHandler" not in handlers  # only the refusing subclass
+    handlers = getattr(fetch.opener(), "handlers")  # noqa: B009
+    assert not any(isinstance(h, urllib.request.HTTPCookieProcessor) for h in handlers)
+    redirects = [h for h in handlers if isinstance(h, urllib.request.HTTPRedirectHandler)]
+    assert redirects  # a refusing one replaces the default
+    assert all(
+        type(h).redirect_request is not urllib.request.HTTPRedirectHandler.redirect_request
+        for h in redirects
+    )
 
 
 # --- 3. One attempt: verification, rollback, revocation (ADR 075 §3, §9) -------------
@@ -755,7 +762,9 @@ def test_result_names_the_rule_never_the_content(caplog: pytest.LogCaptureFixtur
 
 def test_unexpected_error_does_not_leave_the_attempt() -> None:
     store = MemoryStore()
-    result, _ = run(store, None, fail=RuntimeError("boom"))
+    result, _ = run(store, None, fail=RuntimeError(MARKER))
+    # The stored result names no content; the local log keeps the traceback of an
+    # internal error on purpose (it is not the audit, ADR 075 §9 speaks of the audit).
     assert result == "refused: internal error"
     assert store.state is not None
     assert store.state.failures == 1
@@ -819,7 +828,7 @@ def test_at_most_four_attempts_a_day_even_with_restarts(restart: bool) -> None:
         per_day[now.date()] = per_day.get(now.date(), 0) + 1
         state = schedule.after_attempt(state, now, ok=False, responded=False, marked=True)
         now += timedelta(seconds=1)
-    assert per_day
+    assert sorted(per_day) == [date(2026, 12, d) for d in range(1, 6)]  # every day tried
     assert max(per_day.values()) <= 4
 
 
@@ -1074,6 +1083,7 @@ def test_overlapping_attempts_never_lower_the_seq(pg: tuple[Any, str]) -> None:
 @needs_pg
 @pytest.mark.xfail(
     strict=True,
+    raises=(AssertionError, pytest.fail.Exception),
     reason="FINDING F2: an overlapping attempt that loaded the trust before k2 revoked k1 "
     "still stores its k1 file afterwards (the key_state trigger guards seq, not revocation)",
 )
