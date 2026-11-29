@@ -44,7 +44,9 @@ SOURCES = {
 
 @functools.cache
 def zone_names() -> tuple[str, ...]:
-    return tuple(sorted(n for n in zoneinfo.available_timezones() if tz.valid(n) == n))
+    """The zones the page offers: IANA zones, not the old link names (tzdata-legacy)."""
+    names = tz.canonical_zones() or {n for n in zoneinfo.available_timezones() if tz.valid(n) == n}
+    return tuple(sorted(names))
 
 
 class TimeZoneSection:
@@ -119,6 +121,21 @@ class TimeZoneSection:
         try:
             await asyncio.to_thread(
                 self.settings.choose_time_zone, name, str(user.get("username") or "admin")
+            )
+        except ValueError as err:  # the database does not know the name
+            with contextlib.suppress(AuditError):
+                await self.audit(
+                    "time_zone_setting",
+                    user,
+                    outcome="error",
+                    error=str(err),
+                    arguments=arguments,
+                )
+            return await render(
+                request,
+                user,
+                note=f"<p class=bad>Not saved: {e(err)}.</p>",
+                status_code=400,
             )
         except tz.StoreError as err:
             with contextlib.suppress(AuditError):
