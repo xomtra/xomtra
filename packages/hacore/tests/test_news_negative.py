@@ -422,7 +422,6 @@ def test_lone_surrogate_escape_is_not_shown() -> None:
         {"schema": True},
         {"schema": 1.0},
         {"unknown": 1},
-        {"items": {"0": item()}},
         {"latest": ["0.13.0"]},
         {"latest": {"stable": "0.13"}},
         {"latest": {"stable": "v0.13.0"}},
@@ -431,17 +430,21 @@ def test_lone_surrogate_escape_is_not_shown() -> None:
         {"latest": {"stable": " 0.13.0"}},
         {"latest": {"stable": "0.13.0 is out, see https://evil.example"}},
         {"latest": {"nightly": "0.13.0"}},
-        {"items": [item() for _ in range(31)]},
+        {"items": {"0": item()}},
+        {"items": None},
+        {"items": "[]"},
     ],
 )
 def test_schema_violation_of_the_file_is_refused(over: dict[str, Any]) -> None:
-    data, sig = signed(feed(**over))
+    refused(*signed(feed(**over)))
+
+
+def test_more_than_30_items_are_never_returned() -> None:
+    data, sig = signed(feed(items=[item(id=f"item-{n}") for n in range(31)]))
     try:
         out = accept(data, sig, KEYS, Trust(), NOW)
     except REFUSED:
         return
-    # Over 30 items: dropping the rest would also keep the limit.
-    assert "items" in over, over
     assert len(out.items) <= 30
 
 
@@ -495,9 +498,10 @@ def test_same_seq_with_reformatted_json_is_refused() -> None:
     refused(*signed(json.dumps(feed(seq=10), indent=1).encode()), trust=trust)
 
 
-def test_high_seq_of_backup_key_does_not_reset_the_primary_counter() -> None:
+@pytest.mark.parametrize("backup_seq", [2, 50])
+def test_backup_key_seq_does_not_reset_the_primary_counter(backup_seq: int) -> None:
     trust = accepted(feed(seq=10), Trust())
-    trust = accepted(feed(seq=2), trust, key=K2)
+    trust = accepted(feed(seq=backup_seq), trust, key=K2)
     refused(*signed(feed(seq=9)), trust=trust)
 
 
@@ -510,7 +514,8 @@ def test_high_seq_of_backup_key_does_not_reset_the_primary_counter() -> None:
         {"expires": "2026-12-01T08:59:59Z"},  # already past at NOW
         {"expires": "2026-12-15T08:00:01Z"},  # 14 days + 1 s after issued
         {"issued": "2026-12-01T09:05:01Z", "expires": "2026-12-10T00:00:00Z"},  # > 5 min ahead
-        {"issued": "2026-12-05T00:00:00Z", "expires": "2026-12-04T00:00:00Z"},  # expires < issued
+        # expires < issued, both within the clock skew and not past
+        {"issued": "2026-12-01T09:04:00Z", "expires": "2026-12-01T09:02:00Z"},
         {"issued": "2026-12-01T08:00:00", "expires": "2026-12-15T08:00:00"},  # no zone
         {"expires": "2026-12-15T08:00:01+00:00"},  # same rule written with an offset
         {"issued": "yesterday"},
@@ -530,6 +535,7 @@ def test_valid_file_becomes_refused_once_expired() -> None:
 
 
 @pytest.mark.xfail(
+    raises=AssertionError,
     strict=True,
     reason="open: ADR 075 section 2 gives items their own expires; accept() or the display (PR 2) "
     "must drop expired items. Remove the mark where it is decided.",
