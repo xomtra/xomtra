@@ -221,7 +221,7 @@ def find_correlations(settings: IngestSettings | None = None) -> list[dict[str, 
                 max_q=s.correlation_max_q,
                 top=s.correlation_top,
                 outside_temp=s.correlation_outside_temp or None,
-                timezone=s.timezone,
+                timezone=s.time_zone().name,
                 labels=s.labels,
                 method=s.correlation_method,
                 structure_display=s.correlation_structure_display,
@@ -253,7 +253,7 @@ def find_anomalies(settings: IngestSettings | None = None) -> dict[str, Any]:
         min_coverage=s.correlation_min_coverage,
         top=s.anomaly_top,
         outside_temp=s.correlation_outside_temp or None,
-        timezone=s.timezone,
+        timezone=s.time_zone().name,
         labels=s.labels,
         method=s.anomaly_method,
         max_q=s.anomaly_max_q,
@@ -270,7 +270,7 @@ def snapshot_findings(settings: IngestSettings | None = None) -> dict[str, Any]:
     s = settings or IngestSettings()
     with open_lake() as con:
         return findings.snapshot_week(
-            con, timezone=s.timezone, keep_weeks=s.findings_weekly_keep_weeks
+            con, timezone=s.time_zone().name, keep_weeks=s.findings_weekly_keep_weeks
         ).as_dict()
 
 

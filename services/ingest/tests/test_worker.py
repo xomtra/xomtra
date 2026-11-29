@@ -14,8 +14,11 @@ PRAGUE = ZoneInfo("Europe/Prague")
 def test_schedules_match_dagster() -> None:
     from xomtra_ingest.definitions import build_definitions
 
-    defs = build_definitions(IngestSettings())
-    crons = {s.job.name: s.cron_schedule for s in defs.schedules}
+    defs = build_definitions()
+    crons = {
+        s.job.name: (s.description or "").removesuffix(" local") or s.cron_schedule
+        for s in defs.schedules
+    }
     for s in worker.SCHEDULES:
         hour = "*" if s.hour is None else str(s.hour)
         weekday = "*" if s.weekday is None else str((s.weekday + 1) % 7)

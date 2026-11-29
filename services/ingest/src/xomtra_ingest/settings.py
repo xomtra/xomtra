@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -10,11 +11,14 @@ from urllib.parse import quote
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from hacore import timezone as tz
 from hacore.edition import PROFILES, Edition
 from hacore.exclusions import NO_ANALYSIS, NO_INGEST, ExclusionLabels
 from hacore.ha_connection import Resolver
 from hacore.ha_instance import InstanceStore, PostgresInstanceStore
 from hacore.maintenance import Retention
+
+logger = logging.getLogger(__name__)
 
 
 class HANotConnectedError(ValueError):
@@ -119,8 +123,9 @@ class IngestSettings(BaseSettings):
     # history (at most stream_max_catchup_days).
     worker_stop_free_ratio: float = Field(default=0.03, ge=0, lt=1)
 
-    # Schedules of the Dagster jobs (cron, in ``timezone``).
-    timezone: str = "UTC"
+    # Explicit time zone (ADR 108); empty: the admin GUI's choice, else Home Assistant's,
+    # else the OS's, else UTC. Use :meth:`time_zone`, never this field directly.
+    timezone: str = ""
 
     @model_validator(mode="before")
     @classmethod
@@ -198,6 +203,10 @@ class IngestSettings(BaseSettings):
             return None
         return PostgresInstanceStore(self.ops_pg_uri(self.analysis_settings_db))
 
+    def time_zone(self) -> tz.Effective:
+        """The effective time zone (ADR 108), cached for 10 minutes per process."""
+        return _time_zone_resolver(self).get()
+
     def require_ha(self) -> tuple[str, str]:
         found = self.ha_resolver().get()
         if found is None:
@@ -211,3 +220,27 @@ class IngestSettings(BaseSettings):
         user = quote(self.ops_pg_user, safe="")
         password = quote(self.ops_pg_password.get_secret_value(), safe="")
         return f"postgresql://{user}:{password}@{self.ops_pg_host}:{self.ops_pg_port}/{database}"
+
+
+def _time_zone_resolver(s: IngestSettings) -> tz.Resolver:
+    dsn = (
+        s.ops_pg_uri(s.analysis_settings_db)
+        if s.analysis_settings_db and s.ops_pg_password.get_secret_value()
+        else None
+    )
+    return tz.shared(s.timezone, dsn, recorder="ingest", on_create=lambda store: _upgrade(store, s))
+
+
+def _upgrade(store: tz.PostgresTimeZoneStore, s: IngestSettings) -> None:
+    """Once after the upgrade to ADR 108: an older compose installation without
+    XOMTRA_TIMEZONE keeps UTC (pinned, changeable in the admin GUI); the add-on keeps
+    Home Assistant's time zone (its TZ from the Supervisor)."""
+    keep_utc = s.edition is Edition.FULL and not s.timezone.strip()
+    try:
+        if store.upgrade(keep_utc=keep_utc, by="upgrade to ADR 108"):
+            logger.warning(
+                "Time zone kept at UTC after the upgrade (ADR 108); XOMTRA_TIMEZONE "
+                "still wins, and the admin GUI can remove the pin to use Home Assistant's"
+            )
+    except tz.StoreError as err:
+        logger.warning("%s", err)

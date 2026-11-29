@@ -356,6 +356,7 @@ class Scheduler:
         ),
         free: Callable[[str], float] = free_ratio,
         isolated_jobs: Iterable[str] | None = None,
+        time_zone: Callable[[], ZoneInfo] | None = None,
     ) -> None:
         self.settings = settings
         self.store = store
@@ -366,7 +367,9 @@ class Scheduler:
             (ISOLATED_JOBS if jobs is None else ()) if isolated_jobs is None else isolated_jobs
         )
         self.schedules = tuple(schedules)
-        self.tz = ZoneInfo(settings.timezone)
+        # The effective time zone (ADR 108), read again on every pass of the loop (at
+        # least every 5 minutes), so a change needs no restart.
+        self._time_zone = time_zone or (lambda: settings.time_zone().zone)
         self.disk_path = disk_path
         self.min_free_ratio = min_free_ratio
         self.stop_free_ratio = stop_free_ratio
@@ -375,6 +378,10 @@ class Scheduler:
         self._free = free
         self._low_disk_retention: datetime | None = None
         self._stopping = asyncio.Event()
+
+    @property
+    def tz(self) -> ZoneInfo:
+        return self._time_zone()
 
     def stop(self) -> None:
         self._stopping.set()

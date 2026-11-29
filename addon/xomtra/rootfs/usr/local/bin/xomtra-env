@@ -34,7 +34,10 @@ XOMTRA_AUDIT_PG_DB=audit
 # Home Assistant through the Supervisor proxy, with the add-on's own token.
 XOMTRA_HA_URL=http://supervisor/core
 XOMTRA_HA_TOKEN=${SUPERVISOR_TOKEN:-}
-XOMTRA_TIMEZONE=${TZ:-UTC}
+# Time zone (ADR 108): no XOMTRA_TIMEZONE, so a choice in the admin GUI wins; else
+# Home Assistant's, and before the first connection TZ, which the Supervisor sets to
+# Home Assistant's too (kept by s6 in the container environment).
+TZ=${TZ:-$(cat /run/s6/container_environment/TZ 2>/dev/null || true)}
 XOMTRA_LOG_LEVEL=$(opt log_level info | tr '[:lower:]' '[:upper:]')
 XOMTRA_STATES_RETENTION_DAYS=$(opt states_retention_days 90)
 XOMTRA_STATISTICS_5MIN_RETENTION_DAYS=$(opt statistics_5min_retention_days 90)

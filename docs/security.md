@@ -115,7 +115,9 @@ The effective time zone (ADR 108) is read by every service only through
 The time zone that Home Assistant reports is untrusted: it is checked as an IANA name in
 Python and again against Postgres' time zone database before it is stored. No database
 role may write the log of time zones (`setup.time_zone_change`) directly; only checking
-functions do.
+functions do. A record of the sources `admin`, `upgrade` and `ha` must match the stored
+value; `env`, `os` and `fallback` exist only in the ingest process, which reports them
+(a false one would mislabel the log, not change the time zone in use).
 
 ## 4. `query_sql` in three layers (ADR 039)
 
