@@ -1,5 +1,85 @@
 # Changelog
 
+## 0.12.0 - 2026-11-29
+
+### Upgrade notes
+
+- Upgrade note: this release versions the database schema (ADR 101). The first start runs the new init service `migrate` (in the add-on its `init-databases` step), which records the schema in the table `xomtra_schema`; the lake gets `meta.xomtra_schema`. Back up before the upgrade ([backup.md](docs/setup/backup.md), in the add-on a backup of Home Assistant): once migrated, an older version refuses the database, and going back means restoring that backup. `docker compose run --rm migrate status` shows the versions afterwards. (#124)
+- Upgrade note (Docker): an `.env` copied from an `.env.example` of an earlier version has the lines `XOMTRA_MCP_IMAGE`, `XOMTRA_INGEST_IMAGE` and `XOMTRA_CADDY_IMAGE`, which keep the old images after the upgrade, so the new service `migrate` fails. Check with `grep -n '_IMAGE=' .env` and remove or comment them out before `docker compose up -d` (docs/setup/docker.md, Upgrade); `.env.example` no longer sets them. (#126)
+- Upgrade note: The audit database gets a column and a table for the time zone (ADR 108). The migration runs by itself at the start; back up first as for every schema change of 0.12. (#129)
+- Upgrade note: on a host with many entities the long correlation window may become shorter than 365 days after the upgrade (with 1 GiB, e.g. 500 series: 270 days, 1000 series: 60 days); findings of the window no longer computed are removed after the first nightly run. To keep 365 days, set *Analysis window* to 365 in the admin GUI; the run then warns when it may use more memory than the host safely allows. (#133)
+- Upgrade note: Time zone (ADR 108): a Docker installation that was already connected to Home Assistant and is upgraded without `XOMTRA_TIMEZONE` keeps UTC, as before. Set `XOMTRA_TIMEZONE`, which always wins, to use another time zone; removing the pin to follow Home Assistant comes with the time zone field of the admin GUI. An installation with `XOMTRA_TIMEZONE` keeps it; delete the line from `.env` to use Home Assistant's. An installation not connected yet, and the add-on, use Home Assistant's time zone. (#134)
+- Upgrade note (hot backups): the lake maintenance now deletes files that only an expired snapshot used 12 to 24 hours after the expiry, and the first night after the upgrade deletes the backlog. A hot backup that dumps the catalog first and copies the files afterwards should finish within about 12 hours; take one before the upgrade if you keep long-running backups (docs/setup/backup.md). (#137)
+
+### Added
+
+- Usefulness evaluation (preregistration v2): `python -m hacore.public.usefulness_gate`
+  computes the gate for using AI ratings (section 4) from the panel's forms, the
+  adjudication with revotes and the AI ratings, with household cluster-bootstrap
+  intervals, and reports `pass`, `fail` or `incomplete`. `rating_kit forms --html` writes
+  an offline HTML form per rater (one finding per screen, answers kept in the browser,
+  exported as the CSV form). The job `usefulness-sample` writes the HTML forms and the
+  list of drawn ids to commit before rating. CSV forms saved back by a spreadsheet
+  (byte order mark, semicolons) are read.
+
+### Changed
+
+- **Versioned database schema** (ADR 101): the tables, functions and grants of the
+  database `audit` are numbered migrations (`hacore.migrations`, command
+  `xomtra-migrate`), recorded in the new table `xomtra_schema`. Compose runs them in the
+  new init service `migrate` (after `postgres-init`, before `ducklake-init`), the add-on
+  in its `init-databases` step. `ensure-databases.sh` now creates only roles and
+  databases. The first migration is the schema of 0.11.0, so existing installations pass
+  it without a change. A database migrated by a newer version is refused with a clear
+  message; going back means restoring a backup.
+  `docker compose run --rm migrate status` shows the versions.
+- **Versioned schema of the database `ops` and of the lake** (ADR 101): the tables of the
+  built-in worker are migrations of the component `ops` (the worker no longer creates
+  them), the tables xomtra writes to the lake (bronze, catalog, findings, weather) have
+  migrations of the component `lake`, recorded in `meta.xomtra_schema` of the lake. The
+  compose service `ducklake-init` and the add-on now run `python -m hacore.migrations.lake`
+  (catalog, lake migrations, check); a reset of the data (ADR 096) migrates the new lake
+  again. Existing lakes pass the first migration without a change.
+- **Upgrade test in CI** (ADR 101): the jobs `upgrade (compose)` and
+  `upgrade (add-on)` start the previous release with data and upgrade it to the commit;
+  `scripts/release.py prepare` requires an upgrade note recommending a backup when the
+  schema changed. Plan for a major upgrade of Postgres in docs/setup/backup.md. The
+  compose job writes a sentinel finding and a dismissal before the upgrade and checks
+  that both are kept.
+- Contributors add a fragment `changelog.d/<PR>.<kind>.md` instead of editing CHANGELOG.md; `scripts/release.py prepare` merges the fragments into the release, and the check `pr-rules` refuses edits of CHANGELOG.md outside the release pull request. (#122)
+- The worker of the Home Assistant add-on runs the nightly analyses (job `catalog_daily`: profile, correlations, anomalies) in a child process: running out of memory fails only that run, and the live stream keeps running. Each run of `catalog_daily` records its peak memory (`peak_rss_mib` in `worker.job_run`). (#125)
+- The nightly correlations pick their long window from a memory budget (ADR 078): `auto` (the default) takes the longest of 30–365 days whose measured peak fits into 90 % of the budget (1 GiB in the add-on, 2 GiB in compose, at most 25 % of the RAM), and with too many series for even 30 days only the longest series are analysed. The window can be fixed on the admin page of the analysis parameters (*Analysis window*). The choice is logged and stored with the result of each run. (#133)
+- The time zone no longer needs `XOMTRA_TIMEZONE` (ADR 108): xomtra takes the time zone of the connected Home Assistant, else the container's `TZ`, else UTC with a warning. `XOMTRA_TIMEZONE` still overrides it. It decides the daily and weekly jobs, the days and weeks of the MCP tools and the hour of the day and day of the week in the analyses; a change takes effect within 10 minutes without a restart. The Dagster schedules tick every 15 minutes in UTC and run at the local time, also across daylight saving changes: once in a repeated hour, and right after the gap when the local time is skipped. (#134)
+
+### Fixed
+
+- The daily lake maintenance deleted replaced data files only 14 days after they stopped being used, not after the 7 days of the snapshot retention: the cleanup counted the retention a second time. Object storage could hold more than twice the size shown in the admin GUI. Files are now deleted at the run after the snapshot expiry (about 8 days after the rows were deleted or rewritten); the first night after the upgrade deletes the backlog. The overview shows the space held by old snapshots and the files awaiting deletion next to the lake size. (#137)
+- Hot backups: a file that only an expired snapshot used is now deleted 12 to 24 hours after the expiry (before: 7 more days). A backup that dumps the catalog first and copies the files afterwards should finish within about 12 hours, otherwise files of its oldest snapshots may be missing; its current data stays complete (docs/setup/backup.md). (#137)
+
+### Security
+
+- Development (ADR 103): every pull request is checked by an authorization matrix of
+  all admin routes and MCP tools against every role and missing or forged headers,
+  cookies and tokens, and reviewed by an AI session of its own. The review sends the
+  diff to the Anthropic API from CI; see docs/development.md and docs/security.md.
+- Development (ADR 105): when the API cannot answer (spending limit, rate limit, error),
+  the AI review lets an ordinary pull request pass with a warning that the maintainer
+  answers with a note; pull requests labelled `security` and changes to `.github/` or
+  `scripts/` (also renamed away from there) still fail, as do a missing key and an
+  answer outside the schema.
+- Add-on admin GUI behind Home Assistant Ingress is fail-closed: a user is xomtra.Admin
+  only when Home Assistant proves them an administrator (the groups the Supervisor
+  sends, or else Home Assistant's user directory). Before, a request without the
+  groups header made any named HA user an Admin. Other users get the role given to
+  them on the page *Access*, or are refused; users deactivated or removed in Home
+  Assistant are refused. The add-on now also records Home Assistant's user directory
+  every 5 minutes, so tokens follow demoted or deactivated users.
+- The AI review of pull requests also fails during an outage of the API when a pull request changes the code of sign-in, sessions, roles, tokens, secrets, the SQL guard or the proxy, and it refuses an answer whose findings lack a required field. (#123)
+- `main` no longer requires signed commits of pull requests (ADR 106): every commit on `main` is a squash commit that GitHub signs, and the maintainer approves every pull request as code owner, including the most recent push. (#123)
+- The time zone that Home Assistant reports is stored only after it is checked as an IANA name, and the MCP server can read the stored time zone only through one read-only database function (ADR 108). (#129)
+- The SQL guard of `query_sql` resolves the names of common table expressions by their scope, as DuckDB does, and refuses CTEs named like DuckDB's catalog views. Update to this release. (#131)
+- The one-time decision that keeps an upgraded Docker installation on UTC can only be made by the ingest's database role, once, and only to pin UTC; every service still reads the time zone through one read-only function (ADR 108). (#134)
+
 ## 0.11.0 - 2026-11-28
 
 **Upgrade: read this first.** This release changes how sign-in, roles and tokens work
@@ -312,42 +392,5 @@
   gave up although the container came up healthy a few seconds later. SeaweedFS now
   waits for `secrets-init`; a test checks that every service reading the secrets volume
   does (full and lite edition).
-
-## 0.9.0 - 2026-11-27
-
-### Added
-
-- Admin page **Answers** (ADR 090): named sets of answer guidelines kept in the local
-  database. Factory sets **Default** (relevant data first, the answer first, then a chart
-  or a table, friendly tone, with topics: energy with solar, battery, feed-in and costs;
-  security with alarms, cameras and motion, counted per area and never per person;
-  vehicles; heating and indoor climate; water; device health; the weekly overview, each
-  with what to look at, which charts and optional external sources such as spot prices,
-  weather or fuel prices), **Concise** (as short as possible, no jokes) and **Core
-  only** (no guidelines); custom sets (up to 20, 8,000 characters each) are duplicated from any set and edited in
-  the browser, with a preview of exactly what the assistant gets, a history with restore,
-  and export and import as JSON. One set is active; a change applies within 30 seconds,
-  without a restart.
-
-### Changed
-
-- The default answer guidelines aim at relevant results and readable answers: search
-  before answering, compare periods, rank findings, answer first, charts or compact
-  tables, "what to check" at the end.
-- The core rules also cover conclusions about persons, invented values and read only
-  access; they come before every set and cannot be changed or turned off.
-- Tool descriptions carry only the short core rules; `answer_guidelines` in the results
-  of `server_info`, `get_findings` and `get_weekly_summary` carry the core rules and the
-  active set; other data results name the active set (`answer_guidelines_set`).
-
-### Removed
-
-- Add-on options `answer_style` and `default_guidelines` and the variables
-  `XOMTRA_ANSWER_STYLE` and `XOMTRA_DEFAULT_GUIDELINES`, including the pub style.
-  **Upgrade note:** every installation starts with the set Default (also those that had
-  the pub style). If you had turned the guidelines off, activate **Core only** on the
-  page Answers; a pub-like tone can be written as a custom set (within the core rules).
-- The place for a central theme from xomtra.com (ADR 075): no text for the assistant ever
-  comes from a central service.
 
 Older versions: https://github.com/xomtra/xomtra/blob/main/CHANGELOG.md
