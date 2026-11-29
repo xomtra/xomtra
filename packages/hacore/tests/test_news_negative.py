@@ -351,14 +351,6 @@ def test_huge_file_is_refused_by_the_size_rule_before_the_signature() -> None:
 @pytest.mark.parametrize(
     "text",
     [
-        # duplicate key: a parser keeping the last value would show seq 1 vs. 7
-        '{"type": "xomtra-news", "schema": 1, "seq": 7, "seq": 1, "issued": '
-        '"2026-12-01T08:00:00Z", "expires": "2026-12-15T08:00:00Z", "latest": {}, "items": []}',
-        # duplicate key nested in an item text
-        json.dumps(feed(items=[]))[:-1].replace(
-            '"items": [', '"items": [{"id": "a", "id": "b", "severity": "info"}'
-        )
-        + "}",
         json.dumps(feed(seq=7)).replace(
             '"latest": {"stable": "0.13.0"}', '"latest": {"stable": NaN}'
         ),
@@ -374,6 +366,23 @@ def test_huge_file_is_refused_by_the_size_rule_before_the_signature() -> None:
 )
 def test_non_strict_or_hostile_json_is_refused(text: str) -> None:
     refused(*signed(text.encode()))
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        # same value twice, so only the duplicate rule can refuse the file
+        ('"schema": 1', '"schema": 1, "schema": 1'),
+        ('"seq": 7', '"seq": 7, "seq": 7'),
+        ('"id": "2026-12-test"', '"id": "2026-12-test", "id": "2026-12-test"'),
+        ('"stable": "0.13.0"', '"stable": "0.13.0", "stable": "0.13.0"'),
+    ],
+)
+def test_duplicate_key_with_the_same_value_is_refused(old: str, new: str) -> None:
+    text = json.dumps(feed())
+    assert text.count(old) == 1
+    accept(*signed(text.encode()), KEYS, Trust(), NOW)  # control: valid without it
+    refused(*signed(text.replace(old, new).encode()))
 
 
 def test_duplicate_key_in_item_title_is_not_shown() -> None:
@@ -409,7 +418,7 @@ def test_lone_surrogate_escape_is_not_shown() -> None:
         out = accept(data, sig, KEYS, Trust(), NOW)
     except REFUSED:
         return
-    assert out.items == ()
+    assert len(out.items) == 0
 
 
 @pytest.mark.parametrize(
