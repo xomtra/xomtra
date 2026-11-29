@@ -110,6 +110,13 @@ the GUI.
 Hidden entities are filtered **in the database**: the views a call may read are created as
 temporary views that already exclude them, not filtered after the query.
 
+The effective time zone (ADR 108) is read by every service only through
+`setup.time_zone()`, which returns time zone names and their source and nothing else.
+The time zone that Home Assistant reports is untrusted: it is checked as an IANA name in
+Python and again against Postgres' time zone database before it is stored. No database
+role may write the log of time zones (`setup.time_zone_change`) directly; only checking
+functions do.
+
 ## 4. `query_sql` in three layers (ADR 039)
 
 1. **SQL guard** (`sqlguard.py`, sqlglot): exactly one statement, only `SELECT`, set
