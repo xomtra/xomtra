@@ -402,14 +402,18 @@ def test_no_sign_in_only_on_loopback(host: str) -> None:
 
 
 def test_short_signing_key_is_refused() -> None:
-    with pytest.raises(ValidationError):
-        Settings(
+    def ha(key: str) -> Settings:
+        return Settings(
             auth_mode="ha",
             base_url=BASE,  # type: ignore[arg-type]
             ha_url="http://ha:8123",
-            jwt_signing_key=SecretStr("k" * 31),
+            jwt_signing_key=SecretStr(key),
             **AUDIT,  # type: ignore[arg-type]
         )
+
+    assert ha("k" * 32).auth_mode == "ha"  # control
+    with pytest.raises(ValidationError, match="at least 32 characters"):
+        ha("k" * 31)
 
 
 def test_redirects_go_only_to_claude_by_default() -> None:
@@ -421,7 +425,17 @@ def test_redirects_go_only_to_claude_by_default() -> None:
 
 @pytest.mark.parametrize("tenant", ["common", "organizations", "consumers"])
 def test_multi_tenant_entra_is_refused(tenant: str) -> None:
-    with pytest.raises(ValidationError):
+    single = Settings(
+        auth_mode="entra",
+        base_url=BASE,  # type: ignore[arg-type]
+        entra_tenant_id="00000000-0000-0000-0000-000000000001",
+        entra_client_id="c",
+        entra_client_secret=SecretStr("s"),
+        jwt_signing_key=SecretStr("k" * 40),
+        **AUDIT,  # type: ignore[arg-type]
+    )
+    assert single.auth_mode == "entra"  # control: one tenant is fine
+    with pytest.raises(ValidationError, match="multi-tenant sign-in is not allowed"):
         Settings(
             auth_mode="entra",
             base_url=BASE,  # type: ignore[arg-type]
