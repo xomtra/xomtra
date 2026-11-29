@@ -233,6 +233,17 @@ def parse(body: str) -> dict[str, Any]:
     missing = [k for k in SCHEMA["required"] if k not in result]
     if missing:
         raise ValueError(f"the answer is outside the schema (missing {', '.join(missing)})")
+    props = SCHEMA["properties"]
+    for key in ("findings", "to_verify", "definition_of_done", "security_checklist"):
+        if not isinstance(result[key], list):
+            raise TypeError(f"the answer is outside the schema ({key} is not a list)")
+    if result["verdict"] not in props["verdict"]["enum"]:
+        raise ValueError("the answer is outside the schema (verdict)")
+    # The gate reads the severity: a finding it cannot read must not slip past it.
+    severities = props["findings"]["items"]["properties"]["severity"]["enum"]
+    for f in result["findings"]:
+        if not isinstance(f, dict) or f.get("severity") not in severities:
+            raise ValueError("the answer is outside the schema (a finding's severity)")
     return result
 
 
@@ -404,7 +415,9 @@ def unavailable(err: BaseException) -> str | None:
     if not isinstance(status, int):
         return None
     text = str(err).lower()
-    if any(word in text for word in LIMIT_WORDS):
+    # The API reports an exhausted credit or spending limit as 400, 402 or 429; a 401 or
+    # 403 is a key or permission problem whatever its text says.
+    if status in (400, 402, 429) and any(word in text for word in LIMIT_WORDS):
         return f"spending limit or credit of the review workspace reached (HTTP {status})"
     if status == 429:
         return "rate limit of the API (HTTP 429)"
@@ -461,7 +474,7 @@ def skipped(repo: str, number: int, sha: str, reason: str, blocked: str | None) 
     summary(body)
     try:
         upsert_comment(repo, number, body)
-    except urllib.error.HTTPError as err:
+    except OSError as err:  # HTTPError and URLError included
         print(f"::warning::Could not post the review comment: {err}")
     level = "error" if blocked else "warning"
     print(f"::{level}::AI review did not run: {escape(reason)}. {escape(outcome)}")

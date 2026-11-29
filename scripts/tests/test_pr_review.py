@@ -234,6 +234,8 @@ class APITimeoutError(Exception):
         (APIStatusError(529, "Overloaded"), True),
         (APITimeoutError(), True),
         (APIStatusError(401, "invalid x-api-key"), False),
+        (APIStatusError(401, "usage limit of this key"), False),
+        (APIStatusError(403, "spend limit: not allowed"), False),
         (APIStatusError(400, "invalid request"), False),
         (APIStatusError(403), False),
         (RuntimeError("the model declined to review this pull request"), False),
@@ -407,3 +409,19 @@ def test_more_files_than_the_api_lists_count_as_strict(monkeypatch: pytest.Monke
         ai, "github", lambda *_a, **_k: [{"filename": f"docs/{i}.md"} for i in range(100)]
     )
     assert ai.strict("o/r", 1, ["analyzy"]) == "its files could not all be listed (more than 3000)"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"findings": "none"},
+        {"verdict": "ok"},
+        {"findings": [{"severity": "High", "title": "hidden"}]},
+        {"findings": ["high"]},
+        {"to_verify": "x"},
+    ],
+)
+def test_a_wrong_type_or_value_is_outside_the_schema(change: dict[str, Any]) -> None:
+    full = {k: [] for k in ai.SCHEMA["required"]} | {"summary": "s", "verdict": "approve"}
+    with pytest.raises((ValueError, TypeError), match="outside the schema"):
+        ai.parse(json.dumps(full | change))
