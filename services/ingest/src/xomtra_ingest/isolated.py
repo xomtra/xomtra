@@ -1,0 +1,176 @@
+"""Run a heavy job in a child process and measure its peak memory (ADR 078 point 4).
+
+The nightly analysis (correlations, anomalies) holds NumPy arrays that grow with the
+number of series and the window. In the built-in worker it used to run in a thread of
+the process that also runs the live stream, so running out of memory took the stream
+down with it. :func:`run_isolated` runs the job in a fresh process (``spawn``: no copy
+of the stream's threads, locks or connections) and returns its result together with
+the peak resident memory of the child (``VmHWM``, read by the parent while it runs, and
+the child's own ``ru_maxrss`` at the end).
+
+The peak is sampled every ``POLL_SECONDS`` while the child runs and taken from the
+child's ``ru_maxrss`` when it finishes; after a kill it can miss the last second.
+
+When the child dies (``MemoryError``, the kernel's OOM killer, any signal), the parent
+raises :class:`IsolatedJobError`; the worker records the run as failed and the stream
+keeps running.
+
+``rss_limit_mib`` is the hook for the memory budget of ADR 078: the parent stops the
+child once its resident memory passes the limit. The parent watches the resident set
+and does not set ``RLIMIT_AS``: DuckDB reserves far more address space than it uses, so
+an address-space limit would fail healthy runs. Without a limit (the default) nothing
+is stopped, only measured.
+"""
+
+from __future__ import annotations
+
+import logging
+import multiprocessing as mp
+import resource
+import sys
+import traceback
+from collections.abc import Callable
+from dataclasses import dataclass
+from multiprocessing.connection import Connection
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+POLL_SECONDS = 1.0
+# The child finished, but its result has not arrived: wait this long before giving up.
+RESULT_GRACE_SECONDS = 30.0
+
+
+class IsolatedJobError(RuntimeError):
+    """The child failed; ``out_of_memory`` when memory was the reason."""
+
+    def __init__(self, message: str, *, peak_rss_mib: float | None, out_of_memory: bool) -> None:
+        super().__init__(message)
+        self.peak_rss_mib = peak_rss_mib
+        self.out_of_memory = out_of_memory
+
+
+@dataclass(frozen=True, slots=True)
+class IsolatedResult:
+    result: Any
+    peak_rss_mib: float | None
+
+
+def _status_kib(pid: int, field: str) -> int | None:
+    """``VmRSS`` / ``VmHWM`` of a process in KiB, None where /proc is not available."""
+    try:
+        text = Path(f"/proc/{pid}/status").read_text(encoding="ascii")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if line.startswith(field + ":"):
+            return int(line.split()[1])
+    return None
+
+
+def _maxrss_mib() -> float:
+    # ru_maxrss is in KiB on Linux and in bytes on macOS.
+    raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return raw / (1024 * 1024) if sys.platform == "darwin" else raw / 1024
+
+
+def _child(conn: Connection, fn: Callable[..., Any], args: tuple[Any, ...]) -> None:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    try:
+        conn.send(("ok", fn(*args), _maxrss_mib()))
+    except MemoryError:
+        conn.send(("memory", "MemoryError", _maxrss_mib()))
+    except BaseException as err:  # everything goes back to the parent, also a result
+        detail = "".join(traceback.format_exception_only(type(err), err)).strip()
+        logger.exception("Isolated job failed")
+        conn.send(("error", detail, _maxrss_mib()))
+    finally:
+        conn.close()
+
+
+def _receive(conn: Connection) -> tuple[str, Any, float] | None:
+    try:
+        return conn.recv()  # type: ignore[no-any-return]
+    except EOFError:
+        return None
+
+
+def _watch(
+    proc: Any, conn: Connection, rss_limit_mib: float | None, poll_seconds: float
+) -> tuple[tuple[str, Any, float] | None, int, bool]:
+    """Wait for the child's message; (message, peak VmHWM in KiB, stopped for memory)."""
+    pid = int(proc.pid)
+    peak_kib = 0
+    while True:
+        hwm = _status_kib(pid, "VmHWM")
+        if hwm is not None:
+            peak_kib = max(peak_kib, hwm)
+        if conn.poll(0):  # a finished result wins over the limit
+            return _receive(conn), peak_kib, False
+        rss = _status_kib(pid, "VmRSS") if rss_limit_mib is not None else None
+        if rss is not None and rss_limit_mib is not None and rss / 1024 > rss_limit_mib:
+            logger.error(
+                "Analysis process uses %.0f MiB, over the limit of %.0f MiB: stopped",
+                rss / 1024,
+                rss_limit_mib,
+            )
+            proc.kill()
+            return None, peak_kib, True
+        if conn.poll(poll_seconds):
+            return _receive(conn), peak_kib, False
+        if not proc.is_alive():
+            # Ended without a message (killed); pick up one sent just before.
+            return (_receive(conn) if conn.poll(0) else None), peak_kib, False
+
+
+def run_isolated(
+    fn: Callable[..., Any],
+    *args: Any,
+    rss_limit_mib: float | None = None,
+    poll_seconds: float = POLL_SECONDS,
+) -> IsolatedResult:
+    """``fn(*args)`` in a child process; ``fn``, ``args`` and the result must pickle."""
+    ctx = mp.get_context("spawn")
+    parent, child = ctx.Pipe(duplex=False)
+    proc = ctx.Process(target=_child, args=(child, fn, args), name="xomtra-analysis")
+    try:
+        proc.start()
+    except BaseException:
+        parent.close()
+        raise
+    finally:
+        child.close()
+    try:
+        message, peak_kib, stopped_for_memory = _watch(proc, parent, rss_limit_mib, poll_seconds)
+        proc.join(RESULT_GRACE_SECONDS)
+    finally:
+        # Also when watching failed: no analysis keeps running without its parent.
+        if proc.is_alive():
+            proc.kill()
+            proc.join()
+        parent.close()
+
+    peak = max(peak_kib / 1024, message[2] if message else 0.0) or None
+    if stopped_for_memory:
+        raise IsolatedJobError(
+            f"analysis stopped over the memory limit of {rss_limit_mib:.0f} MiB",
+            peak_rss_mib=peak,
+            out_of_memory=True,
+        )
+    if message is None:
+        code = proc.exitcode
+        # -9: SIGKILL, in practice the kernel's OOM killer.
+        raise IsolatedJobError(
+            f"analysis process ended without a result (exit code {code})",
+            peak_rss_mib=peak,
+            out_of_memory=code == -9,
+        )
+    kind, payload, _ = message
+    if kind == "ok":
+        return IsolatedResult(payload, peak)
+    if kind == "memory":
+        raise IsolatedJobError(
+            "analysis ran out of memory (MemoryError)", peak_rss_mib=peak, out_of_memory=True
+        )
+    raise IsolatedJobError(str(payload), peak_rss_mib=peak, out_of_memory=False)
