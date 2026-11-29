@@ -307,7 +307,8 @@ def test_the_admin_chooses_a_time_zone(pg: tuple[Any, str]) -> None:
 @pytest.mark.postgres
 @needs_pg
 @pytest.mark.parametrize(
-    "name", ["Mars/Olympus", "localtime", "posixrules", "posix/Europe/Prague", "right/UTC", ""]
+    "name",
+    ["Mars/Olympus", "localtime", "posixrules", "Factory", "posix/Europe/Prague", "right/UTC", ""],
 )
 def test_the_admin_cannot_choose_what_is_no_zone(pg: tuple[Any, str], name: str) -> None:
     connect, db = pg

@@ -153,3 +153,15 @@ async def test_an_unavailable_store_or_audit_is_reported(
             "/admin/analysis/time-zone", data={"action": "save", "time_zone": "UTC"}, headers=ORIGIN
         )
     assert down.status_code == 503
+    assert db.chosen == []  # no choice without its audit record
+
+
+async def test_a_failed_store_is_audited_as_an_error(db: Stored) -> None:
+    db.fail = True
+    audit = MemoryAuditSink()
+    async with client(audit) as c:
+        await c.post(
+            "/admin/analysis/time-zone", data={"action": "save", "time_zone": "UTC"}, headers=ORIGIN
+        )
+    outcomes = [r.outcome for r in audit.records if r.tool == "admin:time_zone_setting"]
+    assert outcomes == ["ok", "error"]

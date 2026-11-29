@@ -10,6 +10,7 @@ other services read it within 10 minutes, without a restart.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import zoneinfo
 from collections.abc import Awaitable, Callable
@@ -109,18 +110,24 @@ class TimeZoneSection:
             return await render(
                 request, user, note="<p class=bad>Unknown action.</p>", status_code=400
             )
+        arguments = {"time_zone": name, "reason": reason}
+        not_saved = "<p class=bad>Not saved: the settings store or audit is unavailable.</p>"
+        try:  # audited before it takes effect: no choice without its record
+            await self.audit("time_zone_setting", user, arguments=arguments)
+        except AuditError:
+            return await render(request, user, note=not_saved, status_code=503)
         try:
             await asyncio.to_thread(
                 self.settings.choose_time_zone, name, str(user.get("username") or "admin")
             )
-            await self.audit(
-                "time_zone_setting", user, arguments={"time_zone": name, "reason": reason}
-            )
-        except (tz.StoreError, AuditError):
-            return await render(
-                request,
-                user,
-                note="<p class=bad>Not saved: the settings store or audit is unavailable.</p>",
-                status_code=503,
-            )
+        except tz.StoreError as err:
+            with contextlib.suppress(AuditError):
+                await self.audit(
+                    "time_zone_setting",
+                    user,
+                    outcome="error",
+                    error=str(err)[:200],
+                    arguments=arguments,
+                )
+            return await render(request, user, note=not_saved, status_code=503)
         return RedirectResponse(f"{prefix()}/analysis", status_code=303)
