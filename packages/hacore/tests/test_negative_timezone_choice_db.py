@@ -4,8 +4,9 @@ part 2a, migration 0004, ADR 104).
 Written by another session than ``setup.time_zone_choose()``, from ADR 108 v2 and the
 public functions only. Only the admin role chooses; the MCP role and the ingest cannot
 choose, remove the choice or remove the upgrade pin, neither through the function nor
-around it. Names that are no IANA zone never reach the log, whichever way they are
-spelled. Every change is one row with who made it; the same choice again is none.
+around it. Names that are no IANA zone never reach the change log table
+(``setup.time_zone_change``), whichever way they are spelled. Every change is one row
+with who made it; the same choice again is none.
 
 Needs ``XOMTRA_TEST_PG_DSN`` (a Postgres superuser). The roles log in with a password of
 their own so the Python store runs as them (as in production).

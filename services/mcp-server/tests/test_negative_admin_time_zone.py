@@ -230,23 +230,24 @@ async def test_get_cannot_change_the_time_zone(db: Stored) -> None:
 
 
 @pytest.mark.parametrize(
-    "data",
+    ("action", "status", "chosen"),
     [
-        {"time_zone": "Asia/Tokyo", "action": "SAVE"},
-        {"time_zone": "Asia/Tokyo", "action": "save "},
-        {"time_zone": "Asia/Tokyo", "action": "save\x00"},
-        {"time_zone": "Asia/Tokyo", "action": "reset"},
+        ("SAVE", 400, []),
+        ("save\x00", 400, []),
+        ("reset", 400, []),
+        ("save ", 303, ["Asia/Tokyo"]),  # the form parser strips values
+        (None, 303, ["Asia/Tokyo"]),  # a missing action is save
     ],
 )
-async def test_only_two_actions_exist(db: Stored, data: dict[str, str]) -> None:
-    """Anything but save and follow changes nothing (a missing action is save)."""
+async def test_only_two_actions_exist(
+    db: Stored, action: str | None, status: int, chosen: list[str]
+) -> None:
+    """Anything but save and follow is refused and changes nothing."""
+    data = {"time_zone": "Asia/Tokyo"} | ({} if action is None else {"action": action})
     async with plain_client(MemoryAuditSink()) as c:
         resp = await c.post(PATH, data=data, headers=SAME_ORIGIN)
-    if data["action"].strip() == "save":  # the form parser strips values
-        assert [n for n, _ in db.chosen] == ["Asia/Tokyo"]
-    else:
-        assert resp.status_code == 400
-        assert db.chosen == []
+    assert resp.status_code == status
+    assert [n for n, _ in db.chosen] == chosen
 
 
 @pytest.mark.parametrize(
