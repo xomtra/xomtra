@@ -202,10 +202,18 @@ class Resolver:
         with self._lock:
             self._at = float("-inf")
 
+    def due(self) -> bool:
+        """True if the next :meth:`get` reads the store."""
+        with self._lock:
+            return self._due()
+
+    def _due(self) -> bool:
+        ttl = self._ttl if self._read_once else min(self._ttl, RETRY_SECONDS)
+        return self._current is None or self._clock() - self._at >= ttl
+
     def get(self) -> Effective:
         with self._lock:
-            ttl = self._ttl if self._read_once else min(self._ttl, RETRY_SECONDS)
-            if self._current is not None and self._clock() - self._at < ttl:
+            if self._current is not None and not self._due():
                 return self._current
         # The database is read outside the lock (up to the connect timeout).
         stored: Stored | None = None
