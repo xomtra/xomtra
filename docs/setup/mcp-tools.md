@@ -194,6 +194,20 @@ limit of the container itself is not taken into account.
 | 1500 | 30 days, 1000 series | 270 days |
 | 2000 | 30 days, 1000 series | 30 days, 1500 series |
 
+The table is the start; in the add-on (the worker of the lite edition) the real nights
+correct it (ADR 078 points 4 and 6). Every run stores its peak memory (`peak_rss_mib`),
+and in `auto` the next night's window follows the past nights with the same budget:
+
+- a peak above 90 % of the budget: one step shorter (say 180 → 120 days) the next night;
+- 7 nights in a row on the same window under 60 % of the budget: one step longer, never
+  beyond the table; otherwise the window stays, so it rises at most once in 7 days;
+- a new budget or a switch from a fixed window starts from the table again.
+
+A run that runs out of memory (`MemoryError`, or killed like by the kernel's OOM killer)
+is retried at once, one step shorter, also with a fixed window; the retry is the run
+with the trigger `retry-out-of-memory`. There is no second retry, and 30 days cannot get
+shorter. The Dagster jobs of compose keep the table alone for now.
+
 ## Anomalies and change points (phase 1b.2)
 
 After the correlations, `catalog_daily` looks at every series of the same hourly grid
