@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -49,10 +50,24 @@ def _tag(work: Path, tag: str, annotated: bool = True) -> None:
     _git(work, "push", "-q", "origin", tag)
 
 
-def _previous(work: Path) -> str:
-    return subprocess.run(  # noqa: S603 - git and this repository's script, fixed arguments
-        [str(SCRIPT), str(work)], check=True, capture_output=True, text=True
-    ).stdout.strip()
+def _publish(tmp_path: Path, *tags: str) -> None:
+    """A published release: its SHA256SUMS under RELEASE_BASE."""
+    for tag in tags:
+        (tmp_path / "releases" / tag).mkdir(parents=True)
+        (tmp_path / "releases" / tag / "SHA256SUMS").write_text("")
+
+
+def _run(work: Path, tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, "RELEASE_BASE": (tmp_path / "releases").as_uri()}
+    return subprocess.run(  # noqa: S603 - this repository's script, fixed arguments
+        [str(SCRIPT), str(work)], check=False, capture_output=True, text=True, env=env
+    )
+
+
+def _previous(work: Path, tmp_path: Path) -> str:
+    done = _run(work, tmp_path)
+    assert done.returncode == 0, done.stderr
+    return done.stdout.strip()
 
 
 def test_highest_stable_tag_before_this_commit(tmp_path: Path) -> None:
@@ -64,7 +79,8 @@ def test_highest_stable_tag_before_this_commit(tmp_path: Path) -> None:
     _commit(work, "c")
     _tag(work, "v0.11.0-rc.1")
     _commit(work, "d")
-    assert _previous(work) == "v0.10.0"
+    _publish(tmp_path, "v0.9.0", "v0.10.0", "v0.11.0-rc.1")
+    assert _previous(work, tmp_path) == "v0.10.0"
 
 
 def test_release_tag_of_this_commit_is_skipped(tmp_path: Path) -> None:
@@ -74,9 +90,25 @@ def test_release_tag_of_this_commit_is_skipped(tmp_path: Path) -> None:
     _tag(work, "v0.11.0")
     _commit(work, "release")
     _tag(work, "v0.12.0")
-    assert _previous(work) == "v0.11.0"
+    _publish(tmp_path, "v0.11.0", "v0.12.0")
+    assert _previous(work, tmp_path) == "v0.11.0"
     _tag(work, "v0.12.1", annotated=False)
-    assert _previous(work) == "v0.11.0"
+    assert _previous(work, tmp_path) == "v0.11.0"
+
+
+def test_tag_without_published_release_is_skipped(tmp_path: Path) -> None:
+    """Another commit while the release of a new tag is not published yet."""
+    _, work = _repo(tmp_path)
+    _commit(work, "a")
+    _tag(work, "v0.11.0")
+    _commit(work, "release")
+    _tag(work, "v0.12.0")
+    _commit(work, "next")
+    _publish(tmp_path, "v0.11.0")
+    done = _run(work, tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "v0.11.0"
+    assert "v0.12.0 has no published release" in done.stderr
 
 
 def test_later_commit_upgrades_from_the_new_release(tmp_path: Path) -> None:
@@ -86,4 +118,19 @@ def test_later_commit_upgrades_from_the_new_release(tmp_path: Path) -> None:
     _commit(work, "release")
     _tag(work, "v0.12.0")
     _commit(work, "next")
-    assert _previous(work) == "v0.12.0"
+    _publish(tmp_path, "v0.11.0", "v0.12.0")
+    assert _previous(work, tmp_path) == "v0.12.0"
+
+
+def test_no_published_stable_release_fails(tmp_path: Path) -> None:
+    _, work = _repo(tmp_path)
+    _commit(work, "a")
+    _tag(work, "v0.1.0-rc.1")
+    _commit(work, "b")
+    _tag(work, "v0.1.0")
+    _commit(work, "c")
+    _publish(tmp_path, "v0.1.0-rc.1")
+    done = _run(work, tmp_path)
+    assert done.returncode != 0
+    assert done.stdout == ""
+    assert "no published stable release" in done.stderr
