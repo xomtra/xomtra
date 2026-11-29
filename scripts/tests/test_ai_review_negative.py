@@ -585,7 +585,7 @@ def test_the_real_review_path_classifies_sdk_errors(monkeypatch, capsys, err, st
     run = drive(monkeypatch, capsys, labels=labels, real_review=True)
     assert run.status == status
     assert ("did not run" in run.out) == (
-        err.status_code in (529,) or isinstance(err, APITimeoutError)
+        getattr(err, "status_code", 0) == 529 or isinstance(err, APITimeoutError)
     )
 
 
