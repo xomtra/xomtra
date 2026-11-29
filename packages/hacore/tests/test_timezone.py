@@ -68,6 +68,12 @@ def test_os_time_zone(tmp_path: Path) -> None:
     # The UTC of a container image is no choice: Home Assistant's would be hidden by it.
     assert tz.os_time_zone({}, link) is None
     assert tz.os_time_zone({"TZ": "UTC"}, link) is None
+    (zones / "posix/Europe").mkdir(parents=True)
+    (zones / "posix/Europe/Prague").write_bytes(b"")
+    link.unlink()
+    link.symlink_to(zones / "posix/Europe/Prague")
+    # The same zone under posix/ is named as Postgres knows it.
+    assert tz.os_time_zone({}, link) == "Europe/Prague"
 
 
 class Clock:

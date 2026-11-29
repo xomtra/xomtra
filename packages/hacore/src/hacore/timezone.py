@@ -64,6 +64,7 @@ def os_time_zone(
             return None
         marker = "/zoneinfo/"
         name = target.split(marker, 1)[1] if marker in target else ""
+        name = name.removeprefix("posix/").removeprefix("right/")  # same zone, other tree
     return None if name in _IMAGE_DEFAULTS else (name or None)
 
 
@@ -215,8 +216,8 @@ class Resolver:
                 logger.warning("Time zone source skipped: %s", warning)
             if found.source == "fallback":
                 logger.warning(
-                    "No time zone set or known from Home Assistant: UTC is used (set it in "
-                    "the admin GUI, page Analysis Parameters, or XOMTRA_TIMEZONE)"
+                    "No time zone set or known from Home Assistant: UTC is used (set "
+                    "XOMTRA_TIMEZONE or the time zone of Home Assistant)"
                 )
             logger.info("Effective time zone: %s (source: %s)", found.name, found.source)
         if record and self._on_change is not None:
