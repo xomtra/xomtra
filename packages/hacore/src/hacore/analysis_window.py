@@ -17,17 +17,13 @@ Budget: the manual value (``XOMTRA_ANALYSIS_MEMORY_BUDGET``, e.g. ``3GiB``) alwa
 wins; ``auto`` is min(default of the edition, 25 % of the host's RAM). A budget or a
 fixed window over the safe limit (25 % of the RAM, estimate within 90 % of the budget)
 is allowed but reported with ``over_safe_limit``.
-
-The table is a start: the peaks of the real nightly runs move the window by one step
-(``guard``), and a run that runs out of memory is retried one step shorter.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass, replace
-from itertools import takewhile
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -50,9 +46,8 @@ DEFAULT_BUDGET_MIB = {"lite": 1024, "full": 2048}
 SAFE_RAM_SHARE = 0.25
 TARGET_SHARE = 0.90  # reserve for the difference between the synthetic lake and DuckLake
 
-# A unit is required: a bare number (bytes? MiB?) is refused with a clear message.
-_SIZE = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*([KMGT])(i?B)?\s*$", re.IGNORECASE)
-_UNIT_MIB = {"K": 1 / 1024, "M": 1, "G": 1024, "T": 1024 * 1024}
+_SIZE = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*([KMGT]?)(i?B)?\s*$", re.IGNORECASE)
+_UNIT_MIB = {"": 1 / (1024 * 1024), "K": 1 / 1024, "M": 1, "G": 1024, "T": 1024 * 1024}
 
 
 def parse_size_mib(text: str) -> int:
@@ -213,72 +208,4 @@ def choose(
         max_series=keep,
         estimate_mib=envelope(keep, shortest, table),
         reason="the budget is below every measured run",
-    )
-
-
-# ---- safeguard from the nightly runs (ADR 078 points 4 and 6) ------------------------
-
-LOW_SHARE = 0.60  # peak under 60 % of the budget ...
-RAISE_NIGHTS = 7  # ... this many nights in a row: one step up
-
-
-@dataclass(frozen=True, slots=True)
-class PastRun:
-    """One successful nightly analysis, as its run record keeps it."""
-
-    window_days: int
-    mode: str  # auto | fixed
-    budget_mib: int
-    peak_rss_mib: int | None
-
-
-def step(window: int, steps: int, windows: tuple[int, ...] = WINDOWS) -> int:
-    """``window`` moved by ``steps`` measured windows (negative: shorter), clamped."""
-    ordered = sorted(windows)
-    i = next((n for n, w in enumerate(ordered) if w >= window), len(ordered) - 1)
-    return ordered[max(0, min(len(ordered) - 1, i + steps))]
-
-
-def guard(history: Sequence[PastRun], budget_mib: int) -> tuple[int | None, str]:
-    """The longest window the past nights allow in ``auto``, and why (None: no limit).
-
-    ``history`` is newest first. Only the nights in ``auto`` with the same budget count,
-    so a new budget or a switch from a fixed window starts from the table again:
-
-    - the last peak over 90 % of the budget: one step shorter, the next night already;
-    - :data:`RAISE_NIGHTS` nights in a row on the same window under 60 %: one step up
-      (the table still caps it, ``choose``);
-    - otherwise the last window stays, so the window rises at most once in 7 days.
-    """
-    runs = list(takewhile(lambda r: r.mode == "auto" and r.budget_mib == budget_mib, history))
-    if not runs:
-        return None, ""
-    last = runs[0]
-    if last.peak_rss_mib is not None and last.peak_rss_mib > budget_mib * TARGET_SHARE:
-        return step(last.window_days, -1), "the last peak exceeded 90 % of the budget"
-    same = list(takewhile(lambda r: r.window_days == last.window_days, runs))[:RAISE_NIGHTS]
-    if len(same) == RAISE_NIGHTS and all(
-        r.peak_rss_mib is not None and r.peak_rss_mib < budget_mib * LOW_SHARE for r in same
-    ):
-        return step(last.window_days, 1), f"{RAISE_NIGHTS} nights under 60 % of the budget"
-    return last.window_days, "the window of the last night (it rises at most once in 7 days)"
-
-
-def shorten(
-    choice: WindowChoice,
-    window: int,
-    reason: str,
-    table: Mapping[int, Mapping[int, int]] = CORRELATION_PEAK_MIB,
-) -> WindowChoice:
-    """``choice`` with a shorter window (no change when ``window`` is not shorter)."""
-    if window >= choice.window_days:
-        return choice
-    est = envelope(choice.max_series, window, table)
-    b = Budget(choice.budget_mib, choice.budget_source, choice.safe_mib)
-    return replace(
-        choice,
-        window_days=window,
-        estimate_mib=est,
-        over_safe_limit=_over_safe(b, est),
-        reason=reason,
     )
