@@ -49,17 +49,20 @@ WRITE_COMMAND = re.compile(
 #: the person who just signed in (ADR 084, 098).
 DECIDED_EXCEPTIONS = {"auth/delete_refresh_token"}
 #: Test helpers in the runtime package (proposed ADR 107 point 4 moves them out).
-TEST_HELPERS = {"onboarding.py", "testing.py"}
+TEST_HELPERS = {
+    ROOT / "packages/hacore/src/hacore/onboarding.py",
+    ROOT / "packages/hacore/src/hacore/testing.py",
+}
 
 
-def _write_commands(skip: set[str]) -> list[str]:
+def _write_commands(skip: set[Path]) -> list[str]:
     """String literals naming a write command. A scan of literals only: a command name
     built at run time (f-string, concatenation) is not seen; the client-side allowlist
     of proposed ADR 107 point 1 (test below) is the real guarantee."""
     found = []
     for base in RUNTIME_SOURCES:
         for path in sorted(base.rglob("*.py")):
-            if path.name in skip:
+            if path in skip:
                 continue
             for node in ast.walk(ast.parse(path.read_text())):
                 if (
@@ -94,7 +97,7 @@ def test_runtime_package_has_no_write_command_of_home_assistant() -> None:
 )
 def test_test_helpers_are_not_in_the_runtime_package() -> None:
     package = ROOT / "packages/hacore/src/hacore"
-    assert sorted(p.name for p in package.iterdir() if p.name in TEST_HELPERS) == []
+    assert sorted(p.name for p in package.iterdir() if p in TEST_HELPERS) == []
 
 
 @pytest.mark.xfail(
@@ -166,8 +169,19 @@ def test_compose_mcp_service_gets_no_ha_token_in_its_environment() -> None:
     assert "env_file" not in mcp
     assert "secrets" not in mcp
     assert dict(env)["XOMTRA_SECRETS_FILE"] == "/secrets/mcp.env"
-    mounts = [v for v in mcp.get("volumes", []) if str(v).startswith("secrets:")]
-    assert all(str(v).endswith(":ro") for v in mounts)
+    # Every mount of /secrets (short or long syntax, volume or bind) is read only, and
+    # there is one: the service reads its own file from it.
+    mounts = []
+    for v in mcp.get("volumes", []):
+        if isinstance(v, dict):
+            if str(v.get("target", "")).rstrip("/") == "/secrets":
+                mounts.append(bool(v.get("read_only")))
+        else:
+            parts = str(v).split(":")
+            if len(parts) > 1 and parts[1].rstrip("/") == "/secrets":
+                mounts.append(len(parts) > 2 and "ro" in parts[2].split(","))
+    assert mounts
+    assert all(mounts)
 
 
 @pytest.mark.xfail(

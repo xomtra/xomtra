@@ -165,7 +165,9 @@ def test_every_accepted_query_has_the_row_limit(sql: str) -> None:
     """Whatever LIMIT the caller writes, the outermost one is at most max_rows + 1."""
     guarded = check(sql, VIEWS, max_rows=MAX).sql
     assert _outer_limit(guarded) <= MAX + 1
-    # The rendered query is what runs: one SELECT, whatever the comments held.
+    # The rendered query is what runs: one statement for DuckDB itself (an oracle
+    # independent of the guard's parser), and one SELECT whatever the comments held.
+    assert len(duckdb.extract_statements(guarded)) == 1
     statements = [s for s in sqlglot.parse(guarded, read="duckdb") if s is not None]
     assert len(statements) == 1
     assert not list(statements[0].find_all(exp.DDL, exp.DML, exp.Command))
