@@ -153,6 +153,13 @@ class PostgresTimeZoneStore:
             "SELECT setup.time_zone_effective(%s, %s, %s)", (effective.name, effective.source, by)
         )
 
+    def choose(self, name: str | None, *, by: str) -> bool:
+        """The admin GUI's choice (ADR 108 part 2); None removes it. True if recorded."""
+        if name is not None and valid(name) is None:
+            raise ValueError("not an IANA time zone name")
+        row = self._call("SELECT setup.time_zone_choose(%s, %s)", (name, by))
+        return bool(row and row[0])
+
     def upgrade(self, *, keep_utc: bool, by: str) -> bool:
         """Once after the upgrade to ADR 108: pin UTC if ``keep_utc``; True if pinned."""
         row = self._call("SELECT setup.time_zone_upgrade(%s, %s)", (keep_utc, by))

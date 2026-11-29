@@ -132,11 +132,19 @@ what you need, for example:
 **Time zone (ADR 108).** The lake stores UTC. The time zone decides when the daily jobs
 run (retention 03:30, catalog 04:15, weekly findings Monday 07:00), where days and weeks
 of the MCP tools begin, and the hour of the day and day of the week in the analyses. The
-first of these wins: `XOMTRA_TIMEZONE`, the time zone of the connected Home Assistant
-(Settings → System → General), the container's `TZ` (not set by default), else UTC with
-a warning in the log. A change, also in Home Assistant, takes effect within 10 minutes
-without a restart. An installation upgraded from 0.11 or older without
-`XOMTRA_TIMEZONE` keeps UTC (a pin below `XOMTRA_TIMEZONE`, so setting it still wins).
+first of these wins:
+
+1. the time zone chosen in the admin GUI (*Analysis parameters*, section *Time zone*);
+2. `XOMTRA_TIMEZONE`;
+3. for an installation upgraded from 0.11 or older without `XOMTRA_TIMEZONE`: UTC, as
+   before the upgrade (*Follow Home Assistant* in the admin GUI removes this pin);
+4. the time zone of the connected Home Assistant (Settings → System → General);
+5. the container's `TZ` (not set by default);
+6. UTC, with a warning in the log and in the admin GUI.
+
+The admin GUI shows the time zone in use and its source. A change takes effect within
+10 minutes without a restart; a change in Home Assistant counts only where no source
+above it is set.
 
 `./init-env.sh` asks these questions and writes `.env` for you (answer `local` to the
 access mode). After changing `.env`,

@@ -51,6 +51,7 @@ PROTECTED: dict[str, frozenset[str]] = {
     "instance": ADMIN_ONLY,
     "analysis": ADMIN_ONLY,
     "analysis_setting": ADMIN_ONLY,
+    "time_zone_setting": ADMIN_ONLY,
     "answers": ADMIN_ONLY,
     "answers_change": ADMIN_ONLY,
     "answers_export": ADMIN_ONLY,
