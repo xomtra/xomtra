@@ -547,12 +547,6 @@ def test_silent_server_times_out(net: Net, monkeypatch: pytest.MonkeyPatch) -> N
     assert not exc.value.responded  # no status line: the mark goes again
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=(AssertionError, pytest.fail.Exception),
-    reason="FINDING F1: the timeout is per socket read, not per download; a server that "
-    "drips a byte just under the timeout holds the admin job for as long as it likes",
-)
 def test_dripping_server_is_cut_off(net: Net, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(fetch, "TIMEOUT_SECONDS", 1)
     net.serve(Files(b"x" * 10, GOOD.signature), drip=0.4)  # 4 s in all, 0.4 s per byte
@@ -1081,12 +1075,6 @@ def test_overlapping_attempts_never_lower_the_seq(pg: tuple[Any, str]) -> None:
 
 @pytest.mark.postgres
 @needs_pg
-@pytest.mark.xfail(
-    strict=True,
-    raises=(AssertionError, pytest.fail.Exception),
-    reason="FINDING F2: an overlapping attempt that loaded the trust before k2 revoked k1 "
-    "still stores its k1 file afterwards (the key_state trigger guards seq, not revocation)",
-)
 def test_overlapping_attempt_cannot_store_a_revoked_key_file(pg: tuple[Any, str]) -> None:
     connect, _ = pg
     _stale_save(
