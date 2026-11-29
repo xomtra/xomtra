@@ -76,7 +76,8 @@ Every pull request with a user-visible change adds a line under `[Unreleased]` i
   drop it.
 - `prepare` refuses a release whose schema versions differ from the previous tag
   without an upgrade note in `[Unreleased]` that says so and recommends a backup
-  before the upgrade (`python3 scripts/release.py schema` shows the versions; the tags
+  before the upgrade, in one entry (`Upgrade note: ... back up ...`; text elsewhere
+  that only mentions both words does not count) (`python3 scripts/release.py schema` shows the versions; the tags
   must be fetched). There is no downgrade: going back means restoring that backup.
 - The CI jobs `upgrade (compose)` and `upgrade (add-on)` start the previous stable
   release (its release archive and images pinned by digest, the add-on image of the

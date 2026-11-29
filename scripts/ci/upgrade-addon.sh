@@ -62,8 +62,12 @@ docker stop "$NAME" >/dev/null
 
 start "$IMAGE"
 test "$secrets" = "$(docker exec "$NAME" md5sum /data/secrets.env)"
-test "$(psql_q audit "SELECT max(version) FROM xomtra_schema WHERE component = 'audit'")" -ge 1
-test "$(psql_q ops "SELECT max(version) FROM xomtra_schema WHERE component = 'ops'")" -ge 1
+latest() { # COMPONENT: the schema version of the code in the image
+  docker exec "$NAME" sh -c '. xomtra-env && python3 -c "from hacore import migrations; print(migrations.load(\"$1\").latest)"' sh "$1"
+}
+for c in audit ops; do
+  test "$(psql_q "$c" "SELECT max(version) FROM xomtra_schema WHERE component = '$c'")" = "$(latest "$c")"
+done
 test "$(psql_q audit "SELECT role FROM access.token WHERE id = 'up'")" = xomtra.Reader
 lake_py <<'PY'
 from hacore.lake import LakeSettings, connect

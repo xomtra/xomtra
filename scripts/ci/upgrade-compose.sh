@@ -43,7 +43,12 @@ base="https://github.com/xomtra/xomtra/releases/download/$PREV_TAG"
   curl -fsSLO "$base/xomtra-$PREV-compose.tar.gz" &&
   curl -fsSLO "$base/xomtra-$PREV-images.env" &&
   curl -fsSLO "$base/SHA256SUMS" &&
-  sha256sum --ignore-missing -c SHA256SUMS &&
+  # Both files must be listed (--ignore-missing alone would skip an unlisted one). The
+  # sums come from the same release: this guards against a broken download, the
+  # digests in images.env pin the images.
+  grep -E "  xomtra-$PREV-(compose\.tar\.gz|images\.env)\$" SHA256SUMS > sums &&
+  test "$(wc -l < sums)" -eq 2 &&
+  sha256sum -c sums &&
   tar -xzf "xomtra-$PREV-compose.tar.gz")
 grep -E '^XOMTRA_(MCP|INGEST|CADDY)_IMAGE=' "$WORK/xomtra-$PREV-images.env" > "$COMPOSE_DIR/.env"
 cat "$COMPOSE_DIR/.env"
@@ -92,7 +97,7 @@ dc up -d --wait --wait-timeout 300 $SERVICES
 dc logs --no-color migrate ducklake-init
 
 # 3. What must hold after the upgrade.
-dc run --rm --no-deps migrate status
+dc run --rm --no-deps migrate status # exits 1 unless audit and ops are at this code's version
 expected_lake=$(dc exec -T dagster-daemon python -c \
   "from hacore.migrations import lake; print(lake.LATEST)" | tail -n 1)
 dc exec -T dagster-daemon python - < "$REPO/scripts/ci/upgrade_snapshot.py" | tail -n 1 > "$WORK/after.json"

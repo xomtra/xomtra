@@ -291,6 +291,18 @@ def test_schema_change_needs_an_upgrade_note(tree: Path, monkeypatch: pytest.Mon
     release.prepare(release.Version.parse("0.2.0"), lock=False)
 
 
+def test_upgrade_note_must_be_one_entry_with_a_backup() -> None:
+    note = release.has_upgrade_note
+    assert note("- New table. Upgrade note: back up the databases before the upgrade.")
+    assert note("- New table.\n  Upgrade note: make a backup\n  first.")
+    assert note("**Upgrade:** the schema changes; back up first.\n")
+    # Text that only mentions the words is not a note (the review of #118).
+    assert not note("- Upgrade test in CI.\n- Major upgrade of Postgres in docs/setup/backup.md.")
+    assert not note("- Upgrade note: nothing to do.\n- See docs/setup/backup.md.")
+    assert not note("- Backup first. Upgrade note: nothing to do.")
+    assert not note("")
+
+
 def test_unchanged_schema_needs_no_note(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _migrations(tree, {"audit/0001_baseline.sql": ""})
     monkeypatch.setattr(release, "tag_schema", lambda tag: {"audit": 1})

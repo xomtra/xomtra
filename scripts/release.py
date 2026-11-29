@@ -65,8 +65,33 @@ LAKE_STEPS = f"{MIGRATIONS}/lake.py"
 _MIGRATION_FILE = re.compile(r"^(?:.*/)?([a-z_]+)/(\d{4})_[a-z0-9_]+\.sql$")
 _LAKE_STEP = re.compile(r"\bStep\((\d+),")
 # What a release that changes the schema must say (ADR 101 point 4).
-_UPGRADE_NOTE = re.compile(r"upgrade", re.IGNORECASE)
-_BACKUP_NOTE = re.compile(r"back ?up", re.IGNORECASE)
+# An entry of [Unreleased] that is an upgrade note ("Upgrade note:" or "**Upgrade:**")
+# and recommends a backup in the same entry; other text that mentions both words does
+# not count.
+_UPGRADE_NOTE = re.compile(r"\bupgrade(?: note)?:", re.IGNORECASE)
+_BACKUP_NOTE = re.compile(r"\bback ?up", re.IGNORECASE)
+
+
+def _entries(body: str) -> list[str]:
+    """The entries of a CHANGELOG section: list items and paragraphs, with their wrapped lines."""
+    entries: list[str] = []
+    for line in body.splitlines():
+        if line.startswith(("- ", "* ")) or (line and not line[0].isspace() and not entries):
+            entries.append(line)
+        elif not line.strip() or line.startswith("#"):
+            entries.append("")
+        elif entries and entries[-1]:
+            entries[-1] += " " + line.strip()
+        else:
+            entries.append(line)
+    return [e for e in entries if e]
+
+
+def has_upgrade_note(body: str) -> bool:
+    """True when one entry of the section is an upgrade note that recommends a backup."""
+    return any(
+        (m := _UPGRADE_NOTE.search(e)) and _BACKUP_NOTE.search(e, m.end()) for e in _entries(body)
+    )
 
 
 class ReleaseError(Exception):
@@ -281,11 +306,11 @@ def require_upgrade_note(
         return []
     changes = schema_changes((previous or tag_schema)(tag), tree_schema())
     body = _sections(changelog).get("Unreleased", "")
-    if changes and not (_UPGRADE_NOTE.search(body) and _BACKUP_NOTE.search(body)):
+    if changes and not has_upgrade_note(body):
         raise ReleaseError(
             f"the schema changed since {tag} ({', '.join(changes)}): add an upgrade note to "
-            f"[Unreleased] in {CHANGELOG} that says so and recommends a backup before the "
-            "upgrade (docs/releasing.md, ADR 101)"
+            f"[Unreleased] in {CHANGELOG} ('Upgrade note: ...' in the entry of the change) that "
+            "recommends a backup before the upgrade (docs/releasing.md, ADR 101)"
         )
     return changes
 
