@@ -368,6 +368,22 @@ def test_download_errors() -> None:
         fetch.download("0.13.0", "addon", count=False, open_=big)
 
 
+@pytest.mark.parametrize("code", [301, 302, 303, 307, 308])
+def test_a_redirect_is_refused_not_followed(code: int) -> None:
+    handler = next(h for h in fetch.opener().handlers if isinstance(h, fetch._NoRedirect))
+    req = urllib.request.Request(fetch.FEED_URL)  # noqa: S310 - fixed https URL
+    headers = Message()
+    headers["Location"] = "https://evil.example/feed.json"
+    respond = getattr(handler, f"http_error_{code}")
+    with pytest.raises(urllib.error.HTTPError, match="not followed"):
+        respond(req, io.BytesIO(), code, "moved", headers)
+
+
+def test_user_agent_version_is_matched_whole() -> None:
+    with pytest.raises(ValueError, match="not allowed"):
+        fetch.user_agent("0.13.0\n", "addon")
+
+
 def test_real_opener_has_no_redirects_and_verifies_tls() -> None:
     opener = fetch.opener()
     handlers = {type(h).__name__ for h in opener.handlers}
@@ -464,7 +480,12 @@ def test_attempt_keeps_the_last_valid_state() -> None:
     initial = schedule.State(first_due=NOW - timedelta(days=1))
     data, sig = signed(doc())
     opener = FakeOpener({fetch.FEED_URL: data, fetch.SIGNATURE_URL: sig})
-    run = {"version": "0.13.0", "edition": "compose", "count_enabled": True, "keys": KEYS}
+    run: dict[str, Any] = {
+        "version": "0.13.0",
+        "edition": "compose",
+        "count_enabled": True,
+        "keys": KEYS,
+    }
     state, result = news.attempt(store, initial, NOW, open_=opener, **run)
     assert result == "ok seq=5 key=k1"
     assert state.counted_day == NOW.date()
@@ -492,3 +513,36 @@ def test_attempt_with_the_pinned_keys_refuses_a_test_key() -> None:
         open_=opener,
     )
     assert result == "refused: signed by a key that is not pinned"
+
+
+class BrokenStore(MemoryStore):
+    def __init__(self, *, load: bool) -> None:
+        super().__init__()
+        self.broken_load = load
+
+    def load(self, initial: schedule.State) -> tuple[schedule.State, nf.Trust]:
+        if self.broken_load:
+            raise RuntimeError("db down")
+        return super().load(initial)
+
+    def save_attempt(
+        self, state: schedule.State, now: datetime, result: str, feed: nf.Feed | None = None
+    ) -> None:
+        raise RuntimeError("db down")
+
+
+def test_store_errors_do_not_leave_the_attempt() -> None:
+    data, sig = signed(doc())
+    initial = schedule.State(first_due=NOW)
+    run: dict[str, Any] = {
+        "version": "0.13.0",
+        "edition": "addon",
+        "count_enabled": False,
+        "keys": KEYS,
+    }
+    opener = FakeOpener({fetch.FEED_URL: data, fetch.SIGNATURE_URL: sig})
+    # Without the stored trust nothing is downloaded.
+    state, result = news.attempt(BrokenStore(load=True), initial, NOW, open_=opener, **run)
+    assert (state, result, opener.requests) == (initial, "store unavailable", [])
+    _, result = news.attempt(BrokenStore(load=False), initial, NOW, open_=opener, **run)
+    assert result == "store failed"
