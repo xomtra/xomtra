@@ -69,8 +69,11 @@ def test_other_product_code_stays_ordinary(monkeypatch, name) -> None:
 
 
 def test_every_security_path_exists() -> None:
-    """A renamed module must not drop out of the list unnoticed."""
+    """A renamed or removed module must not drop out of the list unnoticed: a listed file
+    exists as named, a prefix matches at least one file."""
     for prefix in ai.SECURITY_PATHS:
-        parent = (REPO / prefix).parent
-        stem = (REPO / prefix).name
-        assert any(p.name.startswith(stem) for p in parent.iterdir()), prefix
+        if prefix.endswith(".py"):
+            assert (REPO / prefix).is_file(), prefix
+        else:
+            parent, stem = (REPO / prefix).parent, (REPO / prefix).name
+            assert any(p.name.startswith(stem) for p in parent.iterdir()), prefix
