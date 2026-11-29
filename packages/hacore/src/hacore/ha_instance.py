@@ -36,6 +36,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
+from hacore import timezone
+
 if TYPE_CHECKING:
     import duckdb
 
@@ -91,6 +93,7 @@ class Identity:
     fingerprint: frozenset[str]
     location_name: str | None = None
     ha_version: str | None = None
+    time_zone: str | None = None  # IANA name from /api/config, validated (ADR 108)
 
     @property
     def sample(self) -> list[str]:
@@ -109,6 +112,7 @@ async def fetch_identity(ha: HAClient) -> Identity:
         fingerprint(ids),
         str((config or {}).get("location_name") or "") or None,
         str((config or {}).get("version") or ha.ha_version or "") or None,
+        timezone.valid((config or {}).get("time_zone")),
     )
 
 
@@ -152,6 +156,7 @@ class InstanceStore(Protocol):
     def bind(self, identity: Identity, url: str | None, origin: Origin, by: str) -> str | None: ...
     def checked(self, instance_id: str, identity: Identity) -> bool: ...
     def conflict(self, instance_id: str, identity: Identity, url: str | None, by: str) -> None: ...
+    def time_zone(self, instance_id: str, time_zone: str) -> None: ...
 
 
 class PostgresInstanceStore:
@@ -202,6 +207,9 @@ class PostgresInstanceStore:
             "SELECT setup.ha_instance_conflict_seen(%s::uuid, %s, %s, %s, %s, %s)",
             (instance_id, url, identity.location_name, identity.ha_version, identity.sample, by),
         )
+
+    def time_zone(self, instance_id: str, time_zone: str) -> None:
+        self._call("SELECT setup.ha_instance_time_zone(%s::uuid, %s)", (instance_id, time_zone))
 
 
 @dataclass
@@ -268,6 +276,10 @@ class MemoryInstanceStore:
             }
         )
 
+    def time_zone(self, instance_id: str, time_zone: str) -> None:
+        if self.bound is not None and self.bound["id"] == instance_id:
+            self.bound["time_zone"] = time_zone
+
 
 # ---- check ----------------------------------------------------------------------------
 
@@ -321,9 +333,11 @@ def check(  # noqa: PLR0911 - one exit per case
         if inst is None:
             return Verdict("resetting")
         logger.info("Data bound to Home Assistant instance %s (%s)", inst, identity.location_name)
+        _time_zone(store, inst, identity)
         return Verdict("bound", inst)
     if same_instance(current.fingerprint, identity.fingerprint):
         store.checked(current.id, identity)
+        _time_zone(store, current.id, identity)
         return Verdict("same", current.id)
     if record_conflict:
         store.conflict(current.id, identity, url, by)
@@ -336,6 +350,16 @@ def check(  # noqa: PLR0911 - one exit per case
         current.location_name or current.id,
     )
     return Verdict("other", current.id)
+
+
+def _time_zone(store: InstanceStore, instance_id: str, identity: Identity) -> None:
+    """Home Assistant's time zone for the effective one (ADR 108); never fails a check."""
+    if identity.time_zone is None:
+        return
+    try:
+        store.time_zone(instance_id, identity.time_zone)
+    except InstanceStoreError as err:
+        logger.warning("Home Assistant's time zone not stored: %s", err)
 
 
 class InstanceGate:
