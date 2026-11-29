@@ -1,5 +1,6 @@
 # Every pull request needs the maintainer's approval (ADR 105). Pull requests from
 # Claude threads are opened by xomtra-bot, so this approval is a real second account.
+# A new push dismisses the approval (ruleset protect-main: approval of the most recent push).
 * @xomtra-admin
 
 # Stated explicitly so they stay owned if the rule above is ever narrowed: CI, review
