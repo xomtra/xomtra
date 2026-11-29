@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -34,16 +35,18 @@ _FEED_FIELDS = frozenset({"type", "schema", "seq", "issued", "expires", "latest"
 _ITEM_FIELDS = frozenset(
     {"id", "severity", "editions", "versions", "published", "expires", "title", "body_md"}
 )
-_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
-_ID = re.compile(r"^[a-z0-9-]{1,64}$")
+_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+_ID = re.compile(r"[a-z0-9-]{1,64}")
 _SEMVER = r"(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})(?:-[0-9A-Za-z.]{1,32})?"
-_VERSION = re.compile(rf"^{_SEMVER}$")
-_RANGE = re.compile(rf"^(?:>=|<=|>|<|=)?{_SEMVER}(?:,(?:>=|<=|>|<|=)?{_SEMVER}){{0,3}}$")
-_COMMENT = re.compile(r"^xomtra-news-v1 seq=([1-9]\d{0,15})(?: [ -~]{0,200})?$")
-# Control characters other than newline and tab, line separators and bidi overrides:
-# nothing to show, a way to hide or reorder text.
-_INVISIBLE = "".join(map(chr, (0x2028, 0x2029, *range(0x202A, 0x202F), *range(0x2066, 0x206A))))
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f" + _INVISIBLE + "]")
+_VERSION = re.compile(_SEMVER)
+_RANGE = re.compile(rf"(?:>=|<=|>|<|=)?{_SEMVER}(?:,(?:>=|<=|>|<|=)?{_SEMVER}){{0,3}}")
+_COMMENT = re.compile(r"xomtra-news-v1 seq=([1-9]\d{0,15})(?: [ -~]{0,200})?")
+# Characters a title or body may not contain: controls other than newline and tab
+# (Cc), format characters such as bidi marks, zero width and soft hyphen (Cf), lone
+# surrogates (Cs), private use (Co), unassigned (Cn) and line or paragraph separators
+# (Zl, Zp). Nothing to show, a way to hide or reorder text.
+_FORBIDDEN = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
+_ALLOWED_CONTROLS = frozenset("\n\t")
 
 
 class FeedError(ValueError):
@@ -99,7 +102,7 @@ def _no_constant(name: str) -> Any:
 
 
 def _time(value: Any) -> datetime:
-    if not isinstance(value, str) or not _TIME.match(value):
+    if not isinstance(value, str) or not _TIME.fullmatch(value):
         raise FeedError("time is not YYYY-MM-DDTHH:MM:SSZ")
     try:
         return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
@@ -113,7 +116,9 @@ def _texts(value: Any, limit: int, *, single_line: bool) -> dict[str, str]:
     for text in value.values():
         if not isinstance(text, str) or not text.strip() or len(text) > limit:
             raise FeedError("text empty or too long")
-        if _CONTROL.search(text) or (single_line and ("\n" in text or "\t" in text)):
+        if single_line and ("\n" in text or "\t" in text):
+            raise FeedError("text has control characters")
+        if any(unicodedata.category(c) in _FORBIDDEN and c not in _ALLOWED_CONTROLS for c in text):
             raise FeedError("text has control characters")
     return dict(value)
 
@@ -124,13 +129,13 @@ def _item(raw: Any) -> Item:
     editions = raw["editions"]
     if (
         not isinstance(raw["id"], str)
-        or not _ID.match(raw["id"])
+        or not _ID.fullmatch(raw["id"])
         or raw["severity"] not in SEVERITIES
         or not isinstance(editions, list)
         or not editions
         or not all(isinstance(e, str) and e in EDITIONS for e in editions)
         or not isinstance(raw["versions"], str)
-        or not _RANGE.match(raw["versions"])
+        or not _RANGE.fullmatch(raw["versions"])
     ):
         raise FeedError("item values")
     published, expires = _time(raw["published"]), _time(raw["expires"])
@@ -197,13 +202,13 @@ def _latest(doc: dict[str, Any]) -> dict[str, str]:
     if (
         not isinstance(latest, dict)
         or not set(latest) <= {"stable", "beta"}
-        or not all(isinstance(v, str) and _VERSION.match(v) for v in latest.values())
+        or not all(isinstance(v, str) and _VERSION.fullmatch(v) for v in latest.values())
     ):
         raise FeedError("latest")
     return dict(latest)
 
 
-def _items(raw_items: Any) -> tuple[tuple[Item, ...], int]:
+def _items(raw_items: Any, now: datetime) -> tuple[tuple[Item, ...], int]:
     if not isinstance(raw_items, list) or len(raw_items) > MAX_ITEMS:
         raise FeedError("items")
     items: dict[str, Item] = {}
@@ -212,7 +217,8 @@ def _items(raw_items: Any) -> tuple[tuple[Item, ...], int]:
             item = _item(raw)
         except FeedError:
             continue
-        items.setdefault(item.id, item)
+        if item.expires > now:  # an expired item is not shown (the display checks again)
+            items.setdefault(item.id, item)
     return tuple(items.values()), len(raw_items) - len(items)
 
 
@@ -229,7 +235,7 @@ def accept(
     signed = verify(data, signature, keys)  # before any parsing (T5)
     if signed.key_name in trust.revoked:
         raise FeedError("signed by a revoked key")
-    comment = _COMMENT.match(signed.trusted_comment)
+    comment = _COMMENT.fullmatch(signed.trusted_comment)
     if comment is None:
         raise FeedError("trusted comment is not xomtra-news-v1")
     doc = _parse(data)
@@ -240,7 +246,7 @@ def accept(
         raise FeedError("seq not higher than the last accepted")
     revoked = _revoked(doc, signed.key_name)
     latest = _latest(doc)
-    items, dropped = _items(doc["items"])
+    items, dropped = _items(doc["items"], now)
     return Feed(
         key_name=signed.key_name,
         seq=seq,
