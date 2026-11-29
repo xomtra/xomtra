@@ -304,3 +304,29 @@ def test_news_store_and_grants(pg: tuple[Any, str]) -> None:
         "has_table_privilege('mig_audit_admin', 'news.revoked_key', 'UPDATE'), "
         "has_table_privilege('mig_audit_admin', 'news.item', 'INSERT')",
     ) == [(False, False, False, False, True)]
+
+
+@pytest.mark.postgres
+@needs_pg
+def test_news_rollback_marker_only_grows(pg: tuple[Any, str]) -> None:
+    """Not even the admin role can lower the highest accepted seq (ADR 075 §3)."""
+    connect, db = pg
+    run(connect, db)
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO news.key_state (key_name, max_seq, sha256) VALUES ('k1', 5, %s)",
+            ("a" * 64,),
+        )
+    for sql, args in (
+        ("UPDATE news.key_state SET max_seq = 4", ()),
+        ("UPDATE news.key_state SET sha256 = %s", ("b" * 64,)),
+        ("UPDATE news.key_state SET key_name = 'k2'", ()),
+    ):
+        with closing(connect()) as conn, conn.cursor() as cur:
+            cur.execute("SET ROLE mig_audit_admin")
+            with pytest.raises(Exception, match="may only grow"):
+                cur.execute(sql, args)
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        cur.execute("SET ROLE mig_audit_admin")
+        cur.execute("UPDATE news.key_state SET max_seq = 6, sha256 = %s", ("c" * 64,))
+    assert rows(connect, "SELECT max_seq FROM news.key_state") == [(6,)]

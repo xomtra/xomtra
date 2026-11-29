@@ -12,6 +12,22 @@ CREATE TABLE IF NOT EXISTS news.key_state (
   sha256     text NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+-- The rollback marker only grows, also against the admin role's own UPDATE: a lower
+-- seq, or the same seq with another digest, is refused.
+CREATE OR REPLACE FUNCTION news.key_state_grows() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $f$
+BEGIN
+  IF NEW.key_name <> OLD.key_name OR NEW.max_seq < OLD.max_seq
+     OR (NEW.max_seq = OLD.max_seq AND NEW.sha256 <> OLD.sha256) THEN
+    RAISE EXCEPTION 'news.key_state may only grow';
+  END IF;
+  RETURN NEW;
+END
+$f$;
+DROP TRIGGER IF EXISTS key_state_grows ON news.key_state;
+CREATE TRIGGER key_state_grows BEFORE UPDATE ON news.key_state
+  FOR EACH ROW EXECUTE FUNCTION news.key_state_grows();
+REVOKE ALL ON FUNCTION news.key_state_grows() FROM PUBLIC;
 -- Revoked keys, for good: the admin role may only add a row.
 CREATE TABLE IF NOT EXISTS news.revoked_key (
   key_name   text PRIMARY KEY CHECK (key_name IN ('k1', 'k2')),
