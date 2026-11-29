@@ -49,6 +49,7 @@ def test_envelope_takes_the_maximum_of_shorter_windows() -> None:
     assert aw.envelope(500, 365, TABLE) == 700
     assert aw.envelope(400, 90, TABLE) == 700  # rounded up to the row of 500
     assert aw.envelope(1000, 365, TABLE) is None  # not measured
+    assert aw.envelope(100, 60, TABLE) == 200  # rounded up to the 90-day window
     assert aw.envelope(1500, 30, TABLE) is None  # above the largest row
 
 

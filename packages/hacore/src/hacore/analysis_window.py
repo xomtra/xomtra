@@ -10,8 +10,8 @@ window whose measured peak fits into 90 % of the budget is chosen.
 (``correlations.run`` end to end, DuckDB ``memory_limit=512MB``, 2 threads, synthetic
 household ``power_user``) by series and window. The curve is not monotonic, so a
 window is judged by the *upper envelope*: the maximum over that window and every
-shorter one. The number of series is rounded up to the next measured row; above the
-largest row, or in a cell that was not measured, a window does not fit.
+shorter one. The number of series is rounded up to the next measured row and a window
+to the next measured window; above the largest row or window it does not fit.
 
 Budget: the manual value (``XOMTRA_ANALYSIS_MEMORY_BUDGET``, e.g. ``3GiB``) always
 wins; ``auto`` is min(default of the edition, 25 % of the host's RAM). A budget or a
@@ -27,8 +27,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-# Measured on main 34ca2ca (0.12.0-rc.1), x86_64, 4 vCPU, Python 3.13, DuckDB 2.
-# Source: okno-analyzy/mereni (project files), re-measured for ADR 078 point c.
+# Measured on 0.12.0-rc.1 (34ca2ca), x86_64, 4 vCPU, Python 3.13, DuckDB 2 (ADR 078
+# point c). The measurement moves into the repository with the CI memory test (ADR 078
+# point 10), which re-measures this table and fails when it grows by more than 10 %.
 CORRELATION_PEAK_MIB: Mapping[int, Mapping[int, int]] = {
     100: {30: 162, 60: 186, 90: 201, 120: 234, 180: 267, 270: 344, 365: 419},
     300: {30: 226, 60: 282, 90: 342, 120: 374, 180: 549, 270: 548, 365: 717},
@@ -101,14 +102,16 @@ def row_for(series: int, table: Mapping[int, Mapping[int, int]]) -> int | None:
 def envelope(
     series: int, window: int, table: Mapping[int, Mapping[int, int]] = CORRELATION_PEAK_MIB
 ) -> int | None:
-    """Upper envelope of the peak for ``series`` and ``window``; None if not measured."""
+    """Upper envelope of the peak for ``series`` and ``window`` (both rounded up to the
+    next measured value); None above the largest measured row or window."""
     row = row_for(series, table)
     if row is None:
         return None
     cells = table[row]
-    if window not in cells:
+    measured = sorted(w for w in cells if w >= window)
+    if not measured:
         return None
-    return max(v for w, v in cells.items() if w <= window)
+    return max(v for w, v in cells.items() if w <= measured[0])
 
 
 @dataclass(frozen=True, slots=True)
