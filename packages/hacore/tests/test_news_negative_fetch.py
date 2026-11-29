@@ -843,7 +843,7 @@ def test_daily_time_is_drawn_anew(seed: int) -> None:
     assert len(slots) == 5
 
 
-# --- 5. Schema news: grants, idempotence, store (migration audit/0003) --------------
+# --- 5. Schema news: grants, idempotence, store (migration audit/0004) --------------
 
 DSN = os.environ.get("XOMTRA_TEST_PG_DSN")
 needs_pg = pytest.mark.skipif(not DSN, reason="needs XOMTRA_TEST_PG_DSN (a Postgres superuser)")
@@ -960,7 +960,7 @@ def test_migration_is_idempotent(pg: tuple[Any, str]) -> None:
     before = _grants(connect)
     with closing(connect()) as conn:
         assert mig.migrate(conn, mig.load("audit"), _params(db), _quote, version="t") is not None
-    (step,) = [m for m in mig.load("audit").migrations if m.label == "0003_news"]
+    (step,) = [m for m in mig.load("audit").migrations if m.label == "0004_news"]
     sql = _params(db).render(step.sql, _quote)
     for _ in range(2):  # the file itself, run again by hand, changes nothing either
         _rows(connect, sql)

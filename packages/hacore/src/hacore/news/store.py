@@ -1,4 +1,4 @@
-"""State of the news channel in the audit database, schema ``news`` (migration 0003).
+"""State of the news channel in the audit database, schema ``news`` (migration 0004).
 
 Takes a ``connect`` callable (DB-API, the admin role) so that hacore needs no driver.
 Accepting a file is one transaction: items, trust and the result of the attempt change
