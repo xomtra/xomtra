@@ -196,7 +196,8 @@ stored, the caller gets an error instead of the data.
 - Images are built only in CI, scanned with Trivy and signed with cosign (keyless,
   Sigstore). Releases promote the tested images without rebuilding and sign them again
   with the release tag's identity ([releasing.md](releasing.md)).
-- `main` is protected: pull requests, required checks, signed commits, linear history.
+- `main` is protected: pull requests, required checks, the maintainer's approval as code
+  owner, linear history; every commit on `main` is a squash commit signed by GitHub.
   Release tags are signed. Secret scanning with push protection and CodeQL run on the
   repository.
 
@@ -206,11 +207,13 @@ stored, the caller gets an error instead of the data.
   and diff of each pull request to the Anthropic API: what the public repository already
   shows, no secret, no data of any installation. A missing key, an answer outside the
   schema or a refused request fails the check. When the API cannot answer (spending
-  limit, rate limit, error or overload), pull requests labelled `security` and changes to `.github/` or
-  `scripts/` fail and other pull requests pass with a warning that the maintainer answers
-  with a note. The residual risk: product code about authentication or roles in a pull
-  request that lacks the label `security` passes such an outage with the warning; the
-  maintainer's approval before merge is the gate then. Only that job gets
+  limit, rate limit, error or overload), pull requests labelled `security`, changes to
+  `.github/` or `scripts/` and changes to the code of sign-in, sessions, roles, tokens,
+  secrets, the SQL guard and the Caddy proxy fail; other pull requests pass with a
+  warning that the maintainer answers with a note. The residual risk: other product code
+  (admin pages, MCP tools, the add-on configuration) in a pull request that lacks the
+  label `security` passes such an outage with the warning; the maintainer's approval
+  before merge is the gate then. Only that job gets
   the secret `ANTHROPIC_API_KEY` (masked in logs; the job prints neither the key nor the
   prompt and keeps no artifacts) and `pull-requests: write`, which it uses only for its
   comment; GitHub has no narrower permission for that. Its script comes from the base

@@ -37,7 +37,7 @@ RELEASE_BRANCH = re.compile(r"^release-\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?
 FRAGMENTS = "changelog.d/"
 FRAGMENT = re.compile(
     r"^changelog\.d/(?:([1-9]\d*)\.(?:upgrade|added|changed|deprecated|removed|fixed|security)\.md"
-    r"|README\.md)$"
+    r"|README\.md|\.gitkeep)$"
 )
 # Product code: a change here is usually user-visible and wants a fragment.
 PRODUCT = ("services/", "packages/", "addon/", "deploy/")

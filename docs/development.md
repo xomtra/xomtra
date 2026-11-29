@@ -38,7 +38,7 @@ in the maintainer's project records for now and come to `docs/adr/` around the b
     of the API, which the comment names) and `XOMTRA_REVIEW_EFFORT` (default `high`).
   - When the review cannot run (ADR 105):
 
-    | Case | Ordinary pull request | Label `security`, or changes to `.github/` or `scripts/` |
+    | Case | Ordinary pull request | Label `security`, changes to `.github/` or `scripts/`, or to sign-in, roles, tokens or secrets (below) |
     |---|---|---|
     | Finding of high severity | fails | fails |
     | No `ANTHROPIC_API_KEY`, a rejected key or request, an answer outside the schema, a refusal | fails | fails |
@@ -49,8 +49,12 @@ in the maintainer's project records for now and come to `docs/adr/` around the b
     The warning is in the log, the job summary and the review comment ("The AI review
     did not run"). The maintainer then adds a note to the pull request before merge, or
     re-runs the job when the API is back. The paths that make a pull request strict are
-    in the script on the base branch, read from the list of the pull request's files;
-    when that list cannot be read, the pull request counts as strict.
+    in the script on the base branch (`CI_PATHS`, `SECURITY_PATHS`), read from the list
+    of the pull request's files; when that list cannot be read, the pull request counts
+    as strict. `SECURITY_PATHS` holds the code of sign-in, sessions, roles, tokens,
+    secrets, the SQL guard and the proxy, not the whole admin GUI or MCP server: with
+    those about four in five pull requests would be strict and an outage would stop
+    nearly all of them.
   - Only the variable `XOMTRA_REVIEW_OFF=true` turns the review off, never a deleted
     key; the maintainer then reviews every pull request against the checklist.
 - **Approval.** Pull requests from Claude sessions are opened by the account
