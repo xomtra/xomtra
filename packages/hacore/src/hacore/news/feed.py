@@ -35,12 +35,13 @@ _FEED_FIELDS = frozenset({"type", "schema", "seq", "issued", "expires", "latest"
 _ITEM_FIELDS = frozenset(
     {"id", "severity", "editions", "versions", "published", "expires", "title", "body_md"}
 )
-_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
-_ID = re.compile(r"[a-z0-9-]{1,64}")
+_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", re.ASCII)
+_ID = re.compile(r"[a-z0-9-]{1,64}", re.ASCII)
 _SEMVER = r"(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})(?:-[0-9A-Za-z.]{1,32})?"
-_VERSION = re.compile(_SEMVER)
-_RANGE = re.compile(rf"(?:>=|<=|>|<|=)?{_SEMVER}(?:,(?:>=|<=|>|<|=)?{_SEMVER}){{0,3}}")
-_COMMENT = re.compile(r"xomtra-news-v1 seq=([1-9]\d{0,15})(?: [ -~]{0,200})?")
+_VERSION = re.compile(_SEMVER, re.ASCII)
+_RANGE = re.compile(rf"(?:>=|<=|>|<|=)?{_SEMVER}(?:,(?:>=|<=|>|<|=)?{_SEMVER}){{0,3}}", re.ASCII)
+_COMMENT = re.compile(r"xomtra-news-v1 seq=([1-9]\d{0,15})(?: [ -~]{0,200})?", re.ASCII)
+# All patterns are ASCII only (re.ASCII: \d is 0-9, not other decimal digits).
 # Characters a title or body may not contain: controls other than newline and tab
 # (Cc), format characters such as bidi marks, zero width and soft hyphen (Cf), lone
 # surrogates (Cs), private use (Co), unassigned (Cn) and line or paragraph separators
@@ -75,7 +76,8 @@ class Feed:
     latest: Mapping[str, str]
     items: tuple[Item, ...]
     revoked_keys: frozenset[str]
-    dropped_items: int = 0
+    dropped_items: int = 0  # invalid or a duplicate id
+    expired_items: int = 0  # valid, but past their own expires
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,7 +162,10 @@ def _parse(data: bytes) -> dict[str, Any]:
             object_pairs_hook=_no_duplicates,
             parse_constant=_no_constant,
         )
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+    except FeedError:  # duplicate key or NaN, from the hooks above
+        raise
+    # ValueError: also an integer literal over the digit limit of int().
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise FeedError("not strict UTF-8 JSON") from exc
     if not isinstance(doc, dict):
         raise FeedError("not a JSON object")
@@ -208,18 +213,24 @@ def _latest(doc: dict[str, Any]) -> dict[str, str]:
     return dict(latest)
 
 
-def _items(raw_items: Any, now: datetime) -> tuple[tuple[Item, ...], int]:
+def _items(raw_items: Any, now: datetime) -> tuple[tuple[Item, ...], int, int]:
     if not isinstance(raw_items, list) or len(raw_items) > MAX_ITEMS:
         raise FeedError("items")
     items: dict[str, Item] = {}
+    dropped = expired = 0
     for raw in raw_items:  # a bad item is dropped, not the file (ADR 075 §2)
         try:
             item = _item(raw)
         except FeedError:
+            dropped += 1
             continue
-        if item.expires > now:  # an expired item is not shown (the display checks again)
-            items.setdefault(item.id, item)
-    return tuple(items.values()), len(raw_items) - len(items)
+        if item.id in items:
+            dropped += 1
+        elif item.expires <= now:  # not shown (the display checks again)
+            expired += 1
+        else:
+            items[item.id] = item
+    return tuple(items.values()), dropped, expired
 
 
 def accept(
@@ -246,7 +257,7 @@ def accept(
         raise FeedError("seq not higher than the last accepted")
     revoked = _revoked(doc, signed.key_name)
     latest = _latest(doc)
-    items, dropped = _items(doc["items"], now)
+    items, dropped, expired = _items(doc["items"], now)
     return Feed(
         key_name=signed.key_name,
         seq=seq,
@@ -257,6 +268,7 @@ def accept(
         items=items,
         revoked_keys=revoked,
         dropped_items=dropped,
+        expired_items=expired,
     )
 
 

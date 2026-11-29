@@ -229,6 +229,29 @@ def test_bad_item_is_dropped_not_the_file(over: dict[str, Any]) -> None:
 def test_duplicate_item_id_is_dropped() -> None:
     feed = accept(doc(items=[item(), item(severity="info")]))
     assert [i.severity for i in feed.items] == ["security"]
+    assert (feed.dropped_items, feed.expired_items) == (1, 0)
+
+
+def test_expired_item_is_counted_apart() -> None:
+    feed = accept(doc(items=[item(), item(id="old", expires="2026-12-02T11:59:59Z")]))
+    assert [i.id for i in feed.items] == ["a-1"]
+    assert (feed.dropped_items, feed.expired_items) == (0, 1)
+
+
+def test_only_ascii_digits() -> None:
+    arabic_indic_seven = chr(0x0667)
+    with pytest.raises(nf.FeedError, match="trusted comment"):
+        accept(doc(), comment="xomtra-news-v1 seq=5" + arabic_indic_seven)
+    with pytest.raises(nf.FeedError, match="latest"):
+        accept(doc(latest={"stable": "0.12." + arabic_indic_seven}))
+    feed = accept(doc(items=[item(id="good"), item(versions=">=0.1" + arabic_indic_seven + ".0")]))
+    assert feed.dropped_items == 1
+
+
+def test_huge_integer_is_a_feed_error() -> None:
+    raw = b'{"seq": ' + b"9" * 5000 + b"}"
+    with pytest.raises(nf.FeedError, match="JSON"):
+        nf.accept(raw, K1.sign(raw, "xomtra-news-v1 seq=1"), KEYS, nf.Trust(), NOW)
 
 
 def test_rollback_and_replay() -> None:
