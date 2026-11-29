@@ -205,7 +205,7 @@ def test_seq_must_match_the_trusted_comment() -> None:
         {"title": {"cs": "no english"}},
         {"title": {"en": "two\nlines"}},
         {"title": {"en": "x" * 121}},
-        {"title": {"en": "bidi ‮ text"}},
+        {"title": {"en": "bidi " + chr(0x202E) + " text"}},
         {"body_md": {"en": "y" * 4001}},
         {"body_md": {"en": "ok", "xx": "unknown language"}},
         {"link": "https://example.com"},
