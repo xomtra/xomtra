@@ -278,7 +278,7 @@ def test_failed_nights_count_retries_out_of_memory_since_the_last_success() -> N
     assert worker.failed_nights([other, ("schedule", "failure", oom), ok]) == 0
 
 
-def test_a_night_after_two_out_of_memory_runs_starts_one_step_shorter(
+def test_a_night_after_two_out_of_memory_runs_starts_below_the_failed_retry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     sent: list[tuple[object, ...]] = []
@@ -293,7 +293,8 @@ def test_a_night_after_two_out_of_memory_runs_starts_one_step_shorter(
     sched = _scheduler(_job)
     assert not sched.run_job("catalog_daily", "schedule")  # both runs out of memory
     assert sched.run_job("catalog_daily", "schedule")  # the next night
-    assert [a[2] for a in sent] == [0, 1, 1]
+    # night 1: start, retry one step shorter; night 2 starts below that retry
+    assert [a[2] for a in sent] == [0, 1, 2]
 
 
 def test_unreadable_past_runs_fall_back_to_the_table(monkeypatch: pytest.MonkeyPatch) -> None:

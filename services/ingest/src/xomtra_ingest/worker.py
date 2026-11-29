@@ -143,7 +143,9 @@ def _catalog_daily(
     step_down: int = 0,
     retry: bool = False,
 ) -> dict[str, Any]:
-    # Correlations and anomalies pick binary/enum states from the fresh profile.
+    # Correlations and anomalies pick binary/enum states from the fresh profile. A retry
+    # runs the profile and the outside temperature again (both idempotent and small next
+    # to the correlations); only the correlations refuse to repeat the same window.
     return {
         "catalog": tasks.profile_catalog(s),
         "outside_temperature": tasks.sync_outside_temperature(s),
@@ -208,8 +210,8 @@ def past_runs(results: Iterable[Any]) -> tuple[analysis_window.PastRun, ...]:
 
 def failed_nights(outcomes: Iterable[tuple[str, str, Any]]) -> int:
     """Nights since the last success whose retry ran out of memory too (newest first,
-    ``(trigger, status, result)``): the next night starts that many steps shorter, so
-    a window that fails twice is not tried again every night."""
+    ``(trigger, status, result)``). Each such night tried two windows, so the next night
+    starts two steps shorter per failed night, below the retry that failed last."""
     n = 0
     for trigger, status, result in outcomes:
         if status == "success":
@@ -483,12 +485,19 @@ class Scheduler:
         try:
             outcomes = self.store.outcomes(job, HISTORY_RUNS)
         except Exception:  # the run goes ahead with the table alone
-            logger.exception("Job %s: past runs not readable, the window follows the table", job)
+            logger.exception(
+                "Job %s: past runs not readable: the window follows the table alone, without "
+                "the peaks of the past nights and the steps after running out of memory",
+                job,
+            )
             outcomes = []
         history = past_runs(r for _t, status, r in outcomes if status == "success")
-        down = failed_nights(outcomes)
-        if down:
-            logger.warning("Job %s: %d nights out of memory, as many steps shorter", job, down)
+        nights = failed_nights(outcomes)
+        down = 2 * nights  # below the window of the last failed retry
+        if nights:
+            logger.warning(
+                "Job %s: %d nights out of memory, starting %d steps shorter", job, nights, down
+            )
         done = self._run_isolated(job, fn, run_id, started, (history, down, False))
         if done is not None:
             return done
