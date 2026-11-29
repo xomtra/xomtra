@@ -206,7 +206,7 @@ stored, the caller gets an error instead of the data.
   and diff of each pull request to the Anthropic API: what the public repository already
   shows, no secret, no data of any installation. A missing key, an answer outside the
   schema or a refused request fails the check. When the API cannot answer (spending
-  limit, error, timeout), pull requests labelled `security` and changes to `.github/` or
+  limit, rate limit, error or overload), pull requests labelled `security` and changes to `.github/` or
   `scripts/` fail and other pull requests pass with a warning that the maintainer answers
   with a note. The residual risk: product code about authentication or roles in a pull
   request that lacks the label `security` passes such an outage with the warning; the

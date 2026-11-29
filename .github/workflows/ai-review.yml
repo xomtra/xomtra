@@ -4,8 +4,8 @@ name: AI review
 # wrote the code), as a comment and the status check `ai-review`.
 #
 # Fail-closed: without the secret ANTHROPIC_API_KEY, on an answer outside the schema and
-# on a finding of high severity the check fails. When the API cannot answer (spending
-# limit, error, timeout), PRs labelled `security` or changing `.github/` or `scripts/`
+# on a finding of high severity the check fails. A timeout fails too. When the API
+# cannot answer (spending limit, rate limit, error or overload), PRs labelled `security` or changing `.github/` or `scripts/`
 # fail and other PRs pass with a warning (ADR 105). Only the repository variable
 # XOMTRA_REVIEW_OFF=true turns it off; the maintainer then reviews every PR against the
 # 7-point checklist (docs/development.md).
