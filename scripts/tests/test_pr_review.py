@@ -230,6 +230,7 @@ class APITimeoutError(Exception):
         (APIStatusError(400, "Your credit balance is too low to access the API"), True),
         (APIStatusError(400, "You have reached your specified workspace usage limits"), True),
         (APIStatusError(429), True),
+        (APIStatusError(402, "Your credit balance is too low"), True),
         (APIStatusError(500), True),
         (APIStatusError(529, "Overloaded"), True),
         (APITimeoutError(), True),
@@ -425,3 +426,15 @@ def test_a_wrong_type_or_value_is_outside_the_schema(change: dict[str, Any]) -> 
     full = {k: [] for k in ai.SCHEMA["required"]} | {"summary": "s", "verdict": "approve"}
     with pytest.raises((ValueError, TypeError), match="outside the schema"):
         ai.parse(json.dumps(full | change))
+
+
+def test_a_credit_outage_fails_a_security_pr(monkeypatch: pytest.MonkeyPatch) -> None:
+    status, _ = outage_run(monkeypatch, ["security"], ["docs/x.md"])
+    assert status == 1
+
+
+def test_the_review_runs_again_when_a_label_changes() -> None:
+    workflow = (SCRIPTS.parent / ".github/workflows/ai-review.yml").read_text()
+    types = next(line for line in workflow.splitlines() if "types:" in line)
+    assert "labeled" in types
+    assert "unlabeled" in types
