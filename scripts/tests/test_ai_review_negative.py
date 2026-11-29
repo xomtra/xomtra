@@ -367,7 +367,7 @@ def test_an_outage_fails_a_rename_out_of_each_security_path(monkeypatch, capsys,
 def test_every_security_path_names_something_that_exists() -> None:
     """A stale entry (file renamed, directory moved) would silently stop protecting."""
     tracked = subprocess.run(
-        ["git", "ls-files"],
+        ["git", "ls-files"],  # noqa: S607
         cwd=REPO,
         capture_output=True,
         text=True,
