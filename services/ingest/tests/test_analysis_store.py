@@ -91,3 +91,33 @@ def test_stored_retention_wins_over_environment(monkeypatch: pytest.MonkeyPatch)
     values, problems = parse_stored([("states_retention_days", 0), ("states_retention_days", 30)])
     assert values == {"states_retention_days": 30}
     assert len(problems) == 1
+
+
+def test_correlation_windows_by_the_memory_budget() -> None:
+    from xomtra_ingest import tasks
+
+    lite = IngestSettings(edition="lite")
+    # few series: both default windows
+    windows, choice = tasks.correlation_windows(lite, 80, 8192)
+    assert windows == [365, 30]
+    assert (choice.mode, choice.budget_mib, choice.over_safe_limit) == ("auto", 1024, False)
+    # 1000 series in 1 GiB: the long window shrinks (ADR 078 table), 30 days stays
+    windows, choice = tasks.correlation_windows(lite, 1000, 8192)
+    assert windows[-1] == 30
+    assert 30 < windows[0] < 365
+    # far too many series: only 30 days and the longest series that fit
+    windows, choice = tasks.correlation_windows(lite, 5000, 8192)
+    assert windows == [30]
+    assert choice.max_series < 5000
+    # a fixed window is kept, with the warning when it does not fit
+    fixed = IngestSettings(edition="lite", analysis_window="365")
+    windows, choice = tasks.correlation_windows(fixed, 1000, 8192)
+    assert windows == [365, 30]
+    assert choice.mode == "fixed"
+    assert choice.over_safe_limit
+
+
+def test_memory_budget_setting_is_validated() -> None:
+    assert IngestSettings(analysis_memory_budget="3GiB").analysis_memory_budget == "3GiB"
+    with pytest.raises(ValueError, match="memory size"):
+        IngestSettings(analysis_memory_budget="lots")
