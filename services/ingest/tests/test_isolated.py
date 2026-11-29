@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from hacore import analysis_window
 from xomtra_ingest import isolated, worker
 from xomtra_ingest.settings import IngestSettings
 
@@ -55,20 +56,20 @@ def _unpicklable(_: object) -> _NoPickle:
     return _NoPickle()
 
 
-def _job_memory(_s: IngestSettings) -> None:
+def _job_memory(_s: IngestSettings, *_guard: object) -> None:
     raise MemoryError
 
 
-def _job_killed(_s: IngestSettings) -> None:
+def _job_killed(_s: IngestSettings, *_guard: object) -> None:
     time.sleep(0.5)
     os.kill(os.getpid(), signal.SIGKILL)
 
 
-def _job(_s: IngestSettings) -> dict[str, str]:
+def _job(_s: IngestSettings, *_guard: object) -> dict[str, str]:
     return {"ok": "catalog_daily"}
 
 
-def _job_fails(_s: IngestSettings) -> dict[str, str]:
+def _job_fails(_s: IngestSettings, *_guard: object) -> dict[str, str]:
     raise ValueError("analysis broke")
 
 
@@ -164,7 +165,7 @@ def test_settings_do_not_cross_the_pipe(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(isolated, "run_isolated", fake)
     sched = _scheduler(_job)
     assert sched.run_job("catalog_daily")
-    assert sent == [(worker._with_env_settings, _job)]
+    assert sent == [(worker._with_env_settings, _job, (), 0, False)]
 
 
 def test_watch_failure_stops_the_child(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -198,6 +199,119 @@ def test_scheduler_out_of_memory_is_a_failed_run(job: object) -> None:
     assert isinstance(store, worker.MemoryRunStore)
     assert store.runs[0].status == "failure"
     assert store.results[1]["out_of_memory"] is True
+    # retried once, one step shorter (ADR 078 point 4), and no more
+    assert [r.trigger for r in store.runs] == ["schedule", "retry-out-of-memory"]
+    assert store.runs[1].status == "failure"
+    assert store.results[2]["out_of_memory"] is True
+
+
+def test_failure_that_is_not_memory_is_not_retried() -> None:
+    sched = _scheduler(_job_fails)
+    assert not sched.run_job("catalog_daily", "schedule")
+    assert len(sched.store.recent()) == 1
+
+
+def test_the_retry_gets_the_history_and_one_step_down(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[tuple[object, ...]] = []
+
+    def fake(fn: object, *args: object) -> isolated.IsolatedResult:
+        sent.append(args)
+        if len(sent) == 1:
+            raise isolated.IsolatedJobError("oom", peak_rss_mib=990.0, out_of_memory=True)
+        return isolated.IsolatedResult({"correlations": [{"window": _window(60)}]}, 500.0)
+
+    monkeypatch.setattr(isolated, "run_isolated", fake)
+    sched = _scheduler(_job)
+    store = sched.store
+    assert isinstance(store, worker.MemoryRunStore)
+    store.finish(store.start("catalog_daily", "schedule"), "success", None, _night(90, 700))
+    assert sched.run_job("catalog_daily", "schedule")
+    history = (analysis_window.PastRun(90, "auto", 1024, 700),)
+    assert sent == [(_job, history, 0, False), (_job, history, 1, True)]
+    assert store.results[3]["peak_rss_mib"] == 500
+
+
+def _window(days: int, mode: str = "auto", budget: int = 1024) -> dict[str, object]:
+    return {"window_days": days, "mode": mode, "budget_mib": budget}
+
+
+def _night(days: int, peak: int | None) -> dict[str, object]:
+    return {
+        "correlations": [{"window": _window(days)}, {"window": _window(days)}],
+        "peak_rss_mib": peak,
+    }
+
+
+def test_past_runs_reads_the_results_and_stops_at_old_records() -> None:
+    old = {"correlations": [{"window_days": 365}]}  # before ADR 078: no window
+    runs = worker.past_runs([_night(120, 400), _night(180, None), old, _night(365, 300)])
+    assert runs == (
+        analysis_window.PastRun(120, "auto", 1024, 400),
+        analysis_window.PastRun(180, "auto", 1024, None),
+    )
+    assert worker.past_runs([None, _night(30, 1)]) == ()
+
+
+def test_store_outcomes_newest_first() -> None:
+    store = worker.MemoryRunStore()
+    for n, status in enumerate(["success", "failure", "success"]):
+        run = store.start("catalog_daily", "schedule")
+        store.finish(run, status, None, {"n": n})
+    store.finish(store.start("ingest_hourly", "schedule"), "success", None, {"n": 9})
+    store.start("catalog_daily", "manual")  # still running: not an outcome
+    assert store.outcomes("catalog_daily", 5) == [
+        ("schedule", "success", {"n": 2}),
+        ("schedule", "failure", {"n": 1}),
+        ("schedule", "success", {"n": 0}),
+    ]
+    assert len(store.outcomes("catalog_daily", 1)) == 1
+
+
+def test_failed_nights_count_retries_out_of_memory_since_the_last_success() -> None:
+    oom = {"out_of_memory": True}
+    night = [("retry-out-of-memory", "failure", oom), ("schedule", "failure", oom)]
+    ok = ("schedule", "success", _night(90, 500))
+    assert worker.failed_nights([]) == 0
+    assert worker.failed_nights([*night, *night, ok, *night]) == 2
+    # a failure that is not memory, or a first run that failed alone, does not count
+    other = ("retry-out-of-memory", "failure", {"out_of_memory": False})
+    assert worker.failed_nights([other, ("schedule", "failure", oom), ok]) == 0
+
+
+def test_a_night_after_two_out_of_memory_runs_starts_below_the_failed_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent: list[tuple[object, ...]] = []
+
+    def fake(fn: object, *args: object) -> isolated.IsolatedResult:
+        sent.append(args)
+        if len(sent) <= 2:
+            raise isolated.IsolatedJobError("oom", peak_rss_mib=990.0, out_of_memory=True)
+        return isolated.IsolatedResult({"correlations": [{"window": _window(60)}]}, 500.0)
+
+    monkeypatch.setattr(isolated, "run_isolated", fake)
+    sched = _scheduler(_job)
+    assert not sched.run_job("catalog_daily", "schedule")  # both runs out of memory
+    assert sched.run_job("catalog_daily", "schedule")  # the next night
+    # night 1: start, retry one step shorter; night 2 starts below that retry
+    assert [a[2] for a in sent] == [0, 1, 2]
+
+
+def test_unreadable_past_runs_fall_back_to_the_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[tuple[object, ...]] = []
+
+    def fake(fn: object, *args: object) -> isolated.IsolatedResult:
+        sent.append(args)
+        return isolated.IsolatedResult({"ok": 1}, 10.0)
+
+    def broken(*_a: object) -> None:
+        raise OSError("database gone")
+
+    monkeypatch.setattr(isolated, "run_isolated", fake)
+    sched = _scheduler(_job)
+    monkeypatch.setattr(sched.store, "outcomes", broken)
+    assert sched.run_job("catalog_daily", "schedule")
+    assert sent == [(_job, (), 0, False)]
 
 
 async def test_event_loop_keeps_running_while_the_child_dies() -> None:

@@ -129,6 +129,7 @@ async def test_admin_sign_in_pages_and_audit(data: DataAccess) -> None:
         assert SESSION_COOKIE in client.cookies
         for path, text in [
             ("/admin/", "Data lake size"),
+            ("/admin/", "Files awaiting deletion"),
             ("/admin/catalog?q=teplota", "sensor.temp"),
             ("/admin/drift", "Entity changes"),
             ("/admin/retention", "Hourly statistics"),

@@ -133,6 +133,36 @@ def _rows(cur: duckdb.DuckDBPyConnection, sql: str, params: Any = None) -> list[
     return [{c: jsonable(v) for c, v in zip(cols, r, strict=True)} for r in cur.fetchall()]
 
 
+# The DuckLake catalog attached next to the lake (Postgres or a local DuckDB file).
+_META = "__ducklake_metadata_lake"
+
+
+def _storage(cur: duckdb.DuckDBPyConnection) -> tuple[int | None, int | None]:
+    """Files awaiting deletion and the bytes of every file in the catalog.
+
+    ``ducklake_table_info`` counts only the current data. The catalog also lists files
+    that only older snapshots (time travel) or dropped tables still use, and the files
+    no snapshot uses any more: the daily maintenance deletes those, until then they take
+    space in the object storage, and their size is no longer in the catalog.
+    ``(None, None)`` when the catalog cannot be read.
+    """
+    try:
+        rows = _rows(
+            cur,
+            "SELECT (SELECT count(*) "
+            f"FROM {_META}.ducklake_files_scheduled_for_deletion) AS awaiting, "
+            f"(SELECT coalesce(sum(file_size_bytes), 0) FROM {_META}.ducklake_data_file) + "
+            f"(SELECT coalesce(sum(file_size_bytes), 0) FROM {_META}.ducklake_delete_file) "
+            "AS catalog_bytes",
+        )
+    except duckdb.Error:
+        logger.warning("Admin: the DuckLake catalog tables are not readable", exc_info=True)
+        return None, None
+    if not rows:
+        return None, None
+    return rows[0]["awaiting"], rows[0]["catalog_bytes"]
+
+
 def lake_overview(data: DataAccess) -> Row:
     with data.trusted_cursor() as cur:
         fresh = _rows(
@@ -150,6 +180,7 @@ def lake_overview(data: DataAccess) -> Row:
             "SELECT sum(file_size_bytes + delete_file_size_bytes) AS lake_bytes "
             "FROM ducklake_table_info('lake')",
         )
+        awaiting, catalog_bytes = _storage(cur)
         kinds = _rows(
             cur,
             "SELECT kind, count(*) AS entities, count(*) FILTER (WHERE stale) AS stale, "
@@ -160,10 +191,16 @@ def lake_overview(data: DataAccess) -> Row:
             "SELECT drift_type, count(*) AS n FROM lake.catalog.drift "
             "WHERE detected_at >= now() - INTERVAL 7 DAY GROUP BY ALL ORDER BY 2 DESC",
         )
+    lake_bytes = size[0]["lake_bytes"] if size else None
+    old_bytes = None
+    if catalog_bytes is not None:
+        old_bytes = max(int(catalog_bytes) - int(lake_bytes or 0), 0)
     return {
         "last_state": (fresh[0]["last_state"] if fresh else None),
         "last_statistic": (stats[0]["last_statistic"] if stats else None),
-        "lake_bytes": (size[0]["lake_bytes"] if size else None),
+        "lake_bytes": lake_bytes,
+        "old_snapshot_bytes": old_bytes,
+        "files_awaiting_deletion": awaiting,
         "kinds": kinds,
         "drift_7d": drift,
     }

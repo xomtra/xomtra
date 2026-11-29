@@ -26,8 +26,8 @@ table; the files are in SeaweedFS. DuckLake never changes a Parquet file: insert
 deletes (as delete files), compaction (`merge_adjacent_files`) and rewrites
 (`rewrite_data_files`) always write new files. Old files are deleted only by the daily
 job `retention_daily` (03:30 in the effective time zone: Home Assistant's unless set otherwise, see [docker.md](docker.md#optional-settings-env)), and only files that
-no snapshot still uses and that were scheduled for deletion more than 7 days earlier
-(snapshots are kept for 7 days). The same job deletes files that no catalog entry
+no snapshot still uses (snapshots are kept for 7 days) and that the previous run
+scheduled for deletion (at least 12 hours earlier). The same job deletes files that no catalog entry
 knows (orphans of aborted writes) once they are older than 7 days.
 
 So a backup taken while xomtra runs is consistent when:
@@ -38,9 +38,10 @@ So a backup taken while xomtra runs is consistent when:
    restore). The other way round the catalog lists files that are missing in the copy
    and queries of the affected tables fail;
 2. **both parts are taken in one go,** at a time when `retention_daily` does not run
-   (not around 03:30). Even if it does, a file the dump needs is deleted at the
-   earliest 7 days after it stopped being used, so a backup finished within hours is
-   safe.
+   (not around 03:30). Even if it does, a file the current data in the dump needs is
+   deleted at the earliest 7 days after it stopped being used, and a file of an older
+   snapshot 12 hours after that snapshot expired, so a backup finished within a few
+   hours is safe.
 
 Copy the lake through its S3 interface (below), not the files of the running
 SeaweedFS volume: SeaweedFS keeps its own index and metadata next to the data, and a

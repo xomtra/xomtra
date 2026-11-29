@@ -5,7 +5,8 @@ physical silver tables. States, 5-minute and hourly statistics have separate per
 (ADR 034). In DuckLake a DELETE only writes delete files; the data is gone
 from object storage only after the snapshots that still reference it are expired and
 the files are cleaned up (``compact_and_expire``). Retention is therefore effective
-after ``snapshot_retention`` at the latest, which also bounds time travel.
+after ``snapshot_retention`` plus ``CLEANUP_GRACE`` at the latest; the snapshot
+retention also bounds time travel.
 """
 
 from __future__ import annotations
@@ -22,6 +23,13 @@ from hacore.history import PERIODS, Period
 from hacore.lake import LAKE_ALIAS, sql_literal
 
 logger = logging.getLogger(__name__)
+
+# How long a file stays after the snapshot expiry has scheduled it for deletion. No
+# snapshot uses it any more; the grace only covers a backup that copies the files after
+# dumping the catalog (docs/setup/backup.md). Less than a day, so the next daily run
+# deletes it. Counting the snapshot retention a second time here (as before) kept every
+# replaced file for twice the snapshot retention.
+CLEANUP_GRACE = timedelta(hours=12)
 
 DEFAULT_STATES_RETENTION = timedelta(days=365)
 DEFAULT_STATISTICS_RETENTION: dict[Period, timedelta] = {
@@ -105,20 +113,32 @@ def _execute_count(con: duckdb.DuckDBPyConnection, sql: str) -> int:
     return int(row[0]) if row else 0
 
 
+def _interval(value: timedelta) -> str:
+    return f"INTERVAL '{int(value.total_seconds())} seconds'"
+
+
 def compact_and_expire(
     con: duckdb.DuckDBPyConnection,
     snapshot_retention: timedelta,
     *,
+    cleanup_grace: timedelta = CLEANUP_GRACE,
     alias: str = LAKE_ALIAS,
 ) -> None:
-    """Merge small files (the live stream writes many), drop old snapshots, delete files."""
+    """Merge small files (the live stream writes many), drop old snapshots, delete files.
+
+    A file replaced by a write (merge, rewrite, the hourly silver lookback, retention)
+    stays as long as a snapshot uses it, i.e. ``snapshot_retention``; the expiry then
+    schedules it, and ``ducklake_cleanup_old_files`` deletes it ``cleanup_grace`` after
+    that. Its ``older_than`` is the time of scheduling, not the age of the snapshot.
+    """
     lit = sql_literal(alias)
     con.execute(f"CALL ducklake_merge_adjacent_files({lit})")
     # Rewrite files with many deleted rows (retention) so deleted data really goes away.
     con.execute(f"CALL ducklake_rewrite_data_files({lit})")
-    interval = f"INTERVAL '{int(snapshot_retention.total_seconds())} seconds'"
+    interval = _interval(snapshot_retention)
     con.execute(f"CALL ducklake_expire_snapshots({lit}, older_than => now() - {interval})")
-    con.execute(f"CALL ducklake_cleanup_old_files({lit}, older_than => now() - {interval})")
+    grace = _interval(cleanup_grace)
+    con.execute(f"CALL ducklake_cleanup_old_files({lit}, older_than => now() - {grace})")
     # Files of aborted writes (e.g. a run killed for memory) are in no snapshot at all.
     con.execute(f"CALL ducklake_delete_orphaned_files({lit}, older_than => now() - {interval})")
     logger.info("DuckLake maintenance done (snapshots older than %s expired)", snapshot_retention)
