@@ -17,12 +17,13 @@ Jobs run one at a time in a worker thread, so heavy jobs never compete for DuckL
 commits; the stream keeps running in the event loop. The nightly analysis
 (``catalog_daily``) runs in a child process (:mod:`xomtra_ingest.isolated`): running out
 of memory fails that run, not the stream, and the run records its peak memory
-(``peak_rss_mib``, ADR 078 point 4). Runs and the restate cursor are kept in the
-provisioning database (``worker.job_run``, ``worker.cursor``) of the ops role. A
-schedule missed while the worker was down runs once after the start. When the lake's
-disk has less than ``min_free_ratio`` free, the worker logs a warning and brings the
-retention forward (at most once a day); below ``stop_free_ratio`` the stream and the
-writing jobs pause until there is space again.
+(``peak_rss_mib``, ADR 078 point 4). The next night's window follows these peaks, and a
+run that runs out of memory is retried once with a window one step shorter. Runs and
+the restate cursor are kept in the provisioning database (``worker.job_run``,
+``worker.cursor``) of the ops role. A schedule missed while the worker was down runs
+once after the start. When the lake's disk has less than ``min_free_ratio`` free, the
+worker logs a warning and brings the retention forward (at most once a day); below
+``stop_free_ratio`` the stream and the writing jobs pause until there is space again.
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
+from hacore import analysis_window
 from xomtra_ingest import isolated, tasks
 from xomtra_ingest.settings import IngestSettings
 
@@ -135,12 +137,16 @@ def _retention_daily(s: IngestSettings) -> dict[str, Any]:
     return out
 
 
-def _catalog_daily(s: IngestSettings) -> dict[str, Any]:
+def _catalog_daily(
+    s: IngestSettings,
+    history: tuple[analysis_window.PastRun, ...] = (),
+    step_down: int = 0,
+) -> dict[str, Any]:
     # Correlations and anomalies pick binary/enum states from the fresh profile.
     return {
         "catalog": tasks.profile_catalog(s),
         "outside_temperature": tasks.sync_outside_temperature(s),
-        "correlations": tasks.find_correlations(s),
+        "correlations": tasks.find_correlations(s, history=history, step_down=step_down),
         "anomalies": tasks.find_anomalies(s),
     }
 
@@ -159,16 +165,41 @@ JOBS: dict[str, Callable[[IngestSettings], Any]] = {
 # Jobs that run in a child process (the memory of the analysis grows with the number of
 # series and the window, ADR 078).
 ISOLATED_JOBS = frozenset({"catalog_daily"})
+# The nightly analysis: its window follows the past runs and a run that runs out of
+# memory is retried once, one step shorter (ADR 078 point 4).
+ANALYSIS_JOB = "catalog_daily"
+HISTORY_NIGHTS = 14
 
 
 def _mib(value: float | None) -> int | None:
     return None if value is None else round(value)
 
 
-def _with_env_settings(fn: Callable[[IngestSettings], Any]) -> Any:
+def _with_env_settings(fn: Callable[..., Any], *args: Any) -> Any:
     """Run ``fn`` in the child with settings read from its own environment (inherited
     from the worker), so no settings, tokens or passwords cross the pipe."""
-    return fn(IngestSettings())
+    return fn(IngestSettings(), *args)
+
+
+def past_runs(results: Iterable[Any]) -> tuple[analysis_window.PastRun, ...]:
+    """The nightly analyses (newest first) from their results; stops at the first
+    record without a window (before ADR 078) or one it cannot read."""
+    out = []
+    for r in results:
+        try:
+            w = r["correlations"][0]["window"]
+            peak = r.get("peak_rss_mib")
+            out.append(
+                analysis_window.PastRun(
+                    window_days=int(w["window_days"]),
+                    mode=str(w["mode"]),
+                    budget_mib=int(w["budget_mib"]),
+                    peak_rss_mib=None if peak is None else int(peak),
+                )
+            )
+        except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+            break
+    return tuple(out)
 
 
 # ---- run store ----------------------------------------------------------------------
@@ -190,6 +221,7 @@ class RunStore(Protocol):
     def finish(self, run_id: int, status: str, error: str | None, result: Any) -> None: ...
     def last_success(self, job: str) -> datetime | None: ...
     def recent(self, limit: int = 50) -> list[Run]: ...
+    def successes(self, job: str, limit: int) -> list[Any]: ...
     def get_cursor(self, name: str) -> str | None: ...
     def set_cursor(self, name: str, value: str) -> None: ...
 
@@ -223,6 +255,11 @@ class MemoryRunStore:
 
     def recent(self, limit: int = 50) -> list[Run]:
         return list(reversed(self.runs))[:limit]
+
+    def successes(self, job: str, limit: int) -> list[Any]:
+        """Results of the successful runs of ``job``, newest first."""
+        done = [r for r in reversed(self.runs) if r.job == job and r.status == "success"]
+        return [self.results.get(r.run_id) for r in done[:limit]]
 
     def get_cursor(self, name: str) -> str | None:
         return self.cursors.get(name)
@@ -299,6 +336,15 @@ class PostgresRunStore:
                 (limit,),
             )
             return [Run(*row) for row in cur.fetchall()]
+
+    def successes(self, job: str, limit: int) -> list[Any]:
+        with self._lock, self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT result FROM worker.job_run WHERE job = %s AND status = 'success' "
+                "ORDER BY run_id DESC LIMIT %s",
+                (job, limit),
+            )
+            return [row[0] for row in cur.fetchall()]
 
     def get_cursor(self, name: str) -> str | None:
         row = self._one("SELECT value FROM worker.cursor WHERE name = %s", (name,))
@@ -401,7 +447,7 @@ class Scheduler:
         started = time.monotonic()
         logger.info("Job %s started (%s)", job, trigger)
         if job in self.isolated_jobs:
-            return self._run_isolated(job, fn, run_id, started)
+            return self._run_analysis(job, fn, run_id, started)
         try:
             result = fn(self.settings)
         except Exception as err:
@@ -412,11 +458,30 @@ class Scheduler:
         logger.info("Job %s done in %.0f s", job, time.monotonic() - started)
         return True
 
+    def _run_analysis(self, job: str, fn: Callable[..., Any], run_id: int, started: float) -> bool:
+        """An isolated job; the nightly analysis gets its past runs and one retry one
+        step shorter when it runs out of memory (ADR 078 point 4)."""
+        if job != ANALYSIS_JOB:
+            return self._run_isolated(job, fn, run_id, started, ()) is True
+        history = past_runs(self.store.successes(job, HISTORY_NIGHTS))
+        done = self._run_isolated(job, fn, run_id, started, (history, 0))
+        if done is not None:
+            return done
+        logger.warning("Job %s ran out of memory: retry with a window one step shorter", job)
+        retry_id = self.store.start(job, "retry-out-of-memory")
+        return self._run_isolated(job, fn, retry_id, time.monotonic(), (history, 1)) is True
+
     def _run_isolated(
-        self, job: str, fn: Callable[[IngestSettings], Any], run_id: int, started: float
-    ) -> bool:
+        self,
+        job: str,
+        fn: Callable[..., Any],
+        run_id: int,
+        started: float,
+        args: tuple[Any, ...],
+    ) -> bool | None:
+        """True on success, False on failure, None when the child ran out of memory."""
         try:
-            out = isolated.run_isolated(_with_env_settings, fn)
+            out = isolated.run_isolated(_with_env_settings, fn, *args)
         except isolated.IsolatedJobError as err:
             logger.error("Job %s failed: %s", job, err)  # noqa: TRY400 - the child logged it
             self.store.finish(
@@ -425,7 +490,7 @@ class Scheduler:
                 f"{type(err).__name__}: {err}",
                 {"peak_rss_mib": _mib(err.peak_rss_mib), "out_of_memory": err.out_of_memory},
             )
-            return False
+            return None if err.out_of_memory else False
         except Exception as err:  # the child could not start (pickling, spawn)
             logger.exception("Job %s failed", job)
             self.store.finish(run_id, "failure", f"{type(err).__name__}: {err}", None)
