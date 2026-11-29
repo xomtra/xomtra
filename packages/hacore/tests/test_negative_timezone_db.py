@@ -285,7 +285,7 @@ def test_security_definer_functions_pin_their_search_path(db: Db) -> None:
         "setup.ha_instance_time_zone(uuid,text)",
         "setup.time_zone_effective(text,text,text)",
         "setup.time_zone_upgrade(boolean,text)",  # 1b, migration 0003
-        "setup.time_zone_choose(text,text)",  # part 2, migration 0004
+        "setup.time_zone_choose(text,text)",  # part 2, migration 0005
     }
     for fn, definer, config in got:
         if definer:

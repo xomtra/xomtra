@@ -1,5 +1,5 @@
 """Independent negative tests of the admin GUI's time zone choice in the database (ADR 108
-part 2a, migration 0004, ADR 104).
+part 2a, migration 0005, ADR 104).
 
 Written by another session than ``setup.time_zone_choose()``, from ADR 108 v2 and the
 public functions only. Only the admin role chooses; the MCP role and the ingest cannot
@@ -322,7 +322,7 @@ def test_the_python_store_chooses_the_name_valid_returns(db: Db) -> None:
 
 
 def test_the_new_check_also_guards_home_assistant_and_the_ingest(db: Db) -> None:
-    """0004 replaces time_zone_valid(): the other writers refuse the same names."""
+    """0005 replaces time_zone_valid(): the other writers refuse the same names."""
     import psycopg2
 
     inst = _bind(db, None)
