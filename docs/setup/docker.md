@@ -178,6 +178,17 @@ docker compose up -d
 With a clone instead: `git fetch --tags && git checkout v<new version>` in it, then
 `docker compose up -d`.
 
+Lines `XOMTRA_MCP_IMAGE`, `XOMTRA_INGEST_IMAGE` and `XOMTRA_CADDY_IMAGE` in your `.env`
+(an `.env` copied from an `.env.example` before 0.12 has them) pin the images of the old
+version: the stack then keeps running the old images and the service `migrate` fails.
+Remove or comment them out before `docker compose up -d`, unless you pin on purpose
+(then set the lines of the new release's `xomtra-<version>-images.env`):
+
+```bash
+grep -n '_IMAGE=' .env
+sed -i.bak '/^XOMTRA_\(MCP\|INGEST\|CADDY\)_IMAGE=/s/^/#/' .env
+```
+
 ### Schema versions and going back
 
 Every start runs `migrate` and `ducklake-init` before the other services: numbered
