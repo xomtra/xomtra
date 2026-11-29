@@ -213,7 +213,7 @@ def test_file_signature_from_another_file_is_refused() -> None:
         "xomtra-news-v1 seq=6",
         "xomtra-news-v1 seq=+7",
         "xomtra-news-v1 seq=7.0",
-        "xomtra-news-v1 seq=٧",  # Arabic-Indic digit seven, int() accepts it
+        "xomtra-news-v1 seq=\U00000667",  # Arabic-Indic digit seven, int() accepts it
         "xomtra-news-v1 seq= 7",
         "xomtra-news-v2 seq=7",
         "xomtra-other-v1 seq=7",  # same key, another channel (domain separation)
@@ -302,7 +302,7 @@ def test_malformed_public_key_is_refused(line: str) -> None:
         lambda s: s + b"untrusted comment: x\n" + s,  # two signatures concatenated
         lambda s: s[:-10] + b"!!!!!!!!!\n",
         lambda s: s * 200,  # over the signature size limit
-        lambda s: s.replace(b"xomtra-news-v1", "xomtra-news-v1é".encode("latin-1")),
+        lambda s: s.replace(b"xomtra-news-v1", "xomtra-news-v1\U000000e9".encode("latin-1")),
     ],
 )
 def test_malformed_signature_file_is_refused(mangle: Any) -> None:
@@ -427,7 +427,7 @@ def test_lone_surrogate_escape_is_not_shown() -> None:
         {"latest": {"stable": "0.13"}},
         {"latest": {"stable": "v0.13.0"}},
         {"latest": {"stable": "0.13.0\n"}},
-        {"latest": {"stable": "0.13.0‮"}},
+        {"latest": {"stable": "0.13.0\U0000202e"}},
         {"latest": {"stable": " 0.13.0"}},
         {"latest": {"stable": "0.13.0 is out, see https://evil.example"}},
         {"latest": {"nightly": "0.13.0"}},
@@ -577,27 +577,27 @@ def test_revocation_cannot_be_undone_by_an_empty_list() -> None:
 # --- texts: invisible characters, control characters, ids --------------------------------
 
 INVISIBLE = [
-    "‮",  # right-to-left override
-    "‭",
-    "⁦",  # left-to-right isolate
-    "⁨",
-    "⁩",
-    "‎",  # left-to-right mark
-    "‏",
-    "؜",  # Arabic letter mark
-    "​",  # zero width space
-    "⁠",  # word joiner
-    "﻿",  # BOM inside text
-    "­",  # soft hyphen
-    " ",  # line separator
-    " ",
-    "\u0085",  # next line
+    "\U0000202e",  # right-to-left override
+    "\U0000202d",
+    "\U00002066",  # left-to-right isolate
+    "\U00002068",
+    "\U00002069",
+    "\U0000200e",  # left-to-right mark
+    "\U0000200f",
+    "\U0000061c",  # Arabic letter mark
+    "\U0000200b",  # zero width space
+    "\U00002060",  # word joiner
+    "\U0000feff",  # BOM inside text
+    "\U000000ad",  # soft hyphen
+    "\U00002028",  # line separator
+    "\U00002029",
+    "\U00000085",  # next line
     "\x00",
     "\x1b[31m",
     "\x7f",
     "\U000e0041\U000e0042",  # tag characters (hidden ASCII)
-    "￹",  # interlinear annotation anchor
-    "퟼",  # unassigned
+    "\U0000fff9",  # interlinear annotation anchor
+    "\U0000d7fc",  # unassigned
     "\U000f0000",  # private use
 ]
 
@@ -625,7 +625,7 @@ def test_line_break_in_title_is_not_shown(ch: str) -> None:
         {"id": "a" * 65},
         {"id": ""},
         {"id": "a_b"},
-        {"id": "٣"},
+        {"id": "\U00000663"},
         {"id": 7},
         {"severity": "critical"},
         {"severity": "Security"},
@@ -635,9 +635,9 @@ def test_line_break_in_title_is_not_shown(ch: str) -> None:
         {"versions": ">=0.10.0,<0.13.0\n"},
         {"versions": "*"},
         {"versions": "<script>"},
-        {"title": {"cs": "Jen česky"}},  # en is required
+        {"title": {"cs": "Jen \U0000010desky"}},  # en is required
         {"title": {"en": "Test", "EN": "Test"}},
-        {"title": {"en": "Test", "en​": "Test"}},
+        {"title": {"en": "Test", "en\U0000200b": "Test"}},
         {"title": {"en": "Test", "xx": "Test"}},
         {"title": {"en": "x" * 121}},
         {"title": {"en": 1}},
