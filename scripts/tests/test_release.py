@@ -338,4 +338,6 @@ def test_env_example_pins_no_image() -> None:
     text = (REPO / "deploy/compose/.env.example").read_text()
     assert not re.search(r"^XOMTRA_\w+_IMAGE=", text, re.MULTILINE)
     # release.py still bumps the commented lines.
-    assert re.search(r"^#XOMTRA_MCP_IMAGE=ghcr\.io/xomtra/xomtra-mcp:", text, re.MULTILINE)
+    for name in ("mcp", "ingest", "caddy"):
+        line = rf"^#XOMTRA_{name.upper()}_IMAGE=ghcr\.io/xomtra/xomtra-{name}:"
+        assert re.search(line, text, re.MULTILINE), name
