@@ -1,8 +1,76 @@
 """News channel of xomtra (ADR 075): signed news from news.xomtra.com, shown in the admin.
 
-Only the admin GUI will use this package. Nothing from it goes to a model, the MCP
-server or the ingest (ADR 075 §6). This part verifies a downloaded file:
-:func:`hacore.news.feed.accept` checks the minisign signature before anything is parsed,
-then the strict JSON, its limits, the sequence number per key, the expiry and revocation.
-Download, schedule and state in the database follow in a separate change.
+Only the admin GUI uses this package. Nothing from it goes to a model, the MCP server or
+the ingest (ADR 075 §6). :func:`attempt` is one download: fetch both files, verify the
+signature before parsing, check the file and store it, or keep the last valid state.
 """
+
+from __future__ import annotations
+
+import logging
+import urllib.request
+from collections.abc import Mapping
+from datetime import datetime
+from typing import Protocol
+
+from hacore.news.feed import Feed, FeedError, Trust, accept
+from hacore.news.fetch import FetchError, download
+from hacore.news.keys import pinned
+from hacore.news.minisign import PublicKey, SignatureError
+from hacore.news.schedule import State, after_attempt, send_count_mark
+
+logger = logging.getLogger(__name__)
+
+
+class NewsStore(Protocol):
+    def load(self, initial: State) -> tuple[State, Trust]: ...
+
+    def save_attempt(
+        self, state: State, now: datetime, result: str, feed: Feed | None = None
+    ) -> None: ...
+
+
+def attempt(
+    store: NewsStore,
+    initial: State,
+    now: datetime,
+    *,
+    version: str,
+    edition: str,
+    count_enabled: bool,
+    keys: Mapping[bytes, PublicKey] | None = None,
+    open_: urllib.request.OpenerDirector | None = None,
+) -> tuple[State, str]:
+    """One attempt; returns the new state and its result (a rule, never content).
+
+    Nothing raises (ADR 075 §9). Without the stored trust nothing is downloaded: a
+    rollback could not be detected.
+    """
+    try:
+        state, trust = store.load(initial)
+    except Exception:
+        logger.exception("news: state not readable")
+        return initial, "store unavailable"
+    marked = send_count_mark(state, now, enabled=count_enabled)
+    feed: Feed | None = None
+    responded = False
+    try:
+        files = download(version, edition, count=marked, open_=open_)
+        responded = True
+        feed = accept(files.feed, files.signature, pinned() if keys is None else keys, trust, now)
+        result = f"ok seq={feed.seq} key={feed.key_name}"
+    except FetchError as exc:
+        responded = exc.responded
+        result = f"download failed: {exc}"
+    except (FeedError, SignatureError) as exc:
+        result = f"refused: {exc}"
+    except Exception:  # fail-safe (ADR 075 §9): nothing leaves the job
+        logger.exception("news: unexpected error")
+        result = "refused: internal error"
+    state = after_attempt(state, now, ok=feed is not None, responded=responded, marked=marked)
+    try:
+        store.save_attempt(state, now, result, feed)
+    except Exception:  # the next attempt loads the last stored state again
+        logger.exception("news: state not stored")
+        return state, "store failed"
+    return state, result
