@@ -357,9 +357,53 @@ def test_an_answer_outside_the_schema_fails_the_check(
     def review_via_parse(_text: str) -> dict[str, Any]:
         return ai.parse(answer)
 
-    status, _ = outage_run(monkeypatch, ["analyzy"], ["docs/x.md"])
-    assert status == 0  # the outage case of the helper, for contrast
+    _, posted = outage_run(monkeypatch, ["analyzy"], ["docs/x.md"])
+    posted.clear()
     monkeypatch.setattr(ai, "review", review_via_parse)
     assert ai.main() == 1
+    assert not posted  # not taken for an outage
     full = {k: [] for k in ai.SCHEMA["required"]} | {"summary": "s", "verdict": "approve"}
     assert ai.parse(json.dumps(full)) == full
+
+
+def test_review_refuses_an_answer_outside_the_schema(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Through review() itself, with a stand-in for the SDK."""
+    import types
+
+    answer = '{"summary": "s", "verdict": "approve", "findings": []}'
+    message = types.SimpleNamespace(
+        stop_reason="end_turn",
+        content=[types.SimpleNamespace(type="text", text=answer)],
+        model="claude-haiku-5-5",
+        usage=types.SimpleNamespace(input_tokens=1, output_tokens=1),
+    )
+
+    class Stream:
+        def __enter__(self) -> "Stream":
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+        def get_final_message(self) -> Any:
+            return message
+
+    class Client:
+        def __init__(self, **_kwargs: Any) -> None:
+            self.beta = types.SimpleNamespace(
+                messages=types.SimpleNamespace(stream=lambda **_kw: Stream())
+            )
+
+    monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=Client))
+    with pytest.raises(ValueError, match="outside the schema"):
+        ai.review("x")
+    full = {k: [] for k in ai.SCHEMA["required"]} | {"summary": "s", "verdict": "approve"}
+    message.content[0].text = json.dumps(full)
+    assert ai.review("x")["model"] == "claude-haiku-5-5"
+
+
+def test_more_files_than_the_api_lists_count_as_strict(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        ai, "github", lambda *_a, **_k: [{"filename": f"docs/{i}.md"} for i in range(100)]
+    )
+    assert ai.strict("o/r", 1, ["analyzy"]) == "its files could not all be listed (more than 3000)"

@@ -19,7 +19,8 @@ in the maintainer's project records for now and come to `docs/adr/` around the b
   below and the tokens it used, and fails on a finding of high severity. Its brief asks
   it to say "no finding of high severity" in so many words when there is none, and to
   list what it suspects but cannot show from the diff under *To verify*, apart from the
-  findings. Adding or removing a label reviews the pull request again.
+  findings. *To verify* is advisory: it never fails the check, and the maintainer reads
+  it like a finding. Adding or removing a label reviews the pull request again.
   - The reviewer has no tools and runs no code of the pull request; the PR text is
     treated as untrusted. The script comes from the base branch, so a pull request
     cannot change the check that reviews it. Pull requests from forks get no secrets in

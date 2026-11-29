@@ -426,8 +426,9 @@ def strict(repo: str, number: int, labels: list[str]) -> str | None:
                 if name.startswith(CI_PATHS):
                     return f"it changes {name} (checks and CI)"
         if len(changed) < 100:
-            break
-    return None
+            return None
+    # The API lists at most 3000 files: what lies beyond is unknown, so assume the worst.
+    return "its files could not all be listed (more than 3000)"
 
 
 def skipped(repo: str, number: int, sha: str, reason: str, blocked: str | None) -> int:
