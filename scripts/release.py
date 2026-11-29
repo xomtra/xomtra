@@ -250,7 +250,10 @@ def merge_fragments(changelog: str, found: list[Fragment]) -> str:
     blocks: dict[str, str] = {}
     for i, match in enumerate(headings):
         stop = headings[i + 1].start() if i + 1 < len(headings) else len(body)
-        blocks[match.group(1).strip()] = body[match.end() : stop].strip()
+        heading = match.group(1).strip()
+        if heading in blocks:
+            raise ReleaseError(f"{CHANGELOG}: [Unreleased] has the heading '{heading}' twice")
+        blocks[heading] = body[match.end() : stop].strip()
     for fragment in found:
         heading = FRAGMENT_KINDS[fragment.kind]
         old = blocks.get(heading, "")
