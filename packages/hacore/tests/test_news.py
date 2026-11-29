@@ -142,6 +142,8 @@ def test_pinned_keys_are_k1_and_k2() -> None:
     data, sig = signed(doc())
     with pytest.raises(minisign.SignatureError, match="not pinned"):
         nf.accept(data, sig, pinned, nf.Trust(), NOW)
+    with pytest.raises(TypeError):  # the shared set cannot be extended at runtime
+        pinned[K1.public.key_id] = K1.public  # type: ignore[index]
 
 
 # -- the file ----------------------------------------------------------------------------
