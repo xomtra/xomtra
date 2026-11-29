@@ -98,14 +98,16 @@ cp -r ~<admin>/xomtra/deploy/compose/. /opt/xomtra/   # keeps your .env
 editor .env                                              # values from step 2
 docker compose pull
 docker compose up -d
-docker compose ps        # postgres-init + ducklake-init exited (0), ingest-stream healthy
+docker compose ps        # postgres-init, migrate, ducklake-init exited (0), ingest-stream healthy
 docker compose logs -f ingest-stream                     # "Authenticated to Home Assistant"
 exit
 ```
 
 `postgres-init` runs on every `up` and creates missing roles and databases, so an
 existing 1a.1 installation gets the `dagster` and `sqlmesh` databases without touching
-the DuckLake catalog. It also keeps the role passwords in sync with `.env`.
+the DuckLake catalog. It also keeps the role passwords in sync with `.env`. Right after
+it, `migrate` brings the tables of the databases to the schema of the new version
+(numbered migrations, ADR 101; see [Upgrade](docker.md#upgrade)).
 
 ## 4. Dagster UI
 

@@ -6,9 +6,12 @@ no installation specific values ever live in the repository. ``XOMTRA_LAKE_DATA_
 set to an absolute local path selects local data files; the ``XOMTRA_S3_*`` variables
 are then not needed.
 
-CLI (used by the compose ``ducklake-init`` service)::
+CLI::
 
     python -m hacore.lake init    # create the catalog and meta schema, then run check
+
+The init step of the installations runs ``python -m hacore.migrations.lake`` instead,
+which also brings the lake to its schema version (ADR 101).
     python -m hacore.lake check   # round-trip a row through catalog + object storage
 """
 

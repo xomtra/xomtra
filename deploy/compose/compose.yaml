@@ -133,7 +133,7 @@ services:
       - -c
       - set -a && . /secrets/postgres-init.env && set +a && exec /bin/sh /ensure-databases.sh
     user: "999:999"
-    environment:
+    environment: &postgres-names
       PGHOST: postgres
       DUCKLAKE_DB: ${DUCKLAKE_PG_DB:-ducklake}
       DUCKLAKE_USER: ${DUCKLAKE_PG_USER:-ducklake}
@@ -150,6 +150,28 @@ services:
       - secrets:/secrets:ro
     depends_on:
       postgres: { condition: service_healthy }
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [backend]
+
+  # Versioned schema of the databases (ADR 101): numbered migrations, recorded in
+  # xomtra_schema; refuses a database migrated by a newer version. As the superuser, with
+  # the password file of postgres-init.
+  migrate:
+    image: ${XOMTRA_MCP_IMAGE:-ghcr.io/xomtra/xomtra-mcp:0.11.0}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - set -a && . /secrets/postgres-init.env && set +a && exec python -m hacore.migrations "$$@"
+      - xomtra-migrate
+    user: "999:999"
+    environment: *postgres-names
+    volumes:
+      - secrets:/secrets:ro
+    depends_on:
+      postgres-init: { condition: service_completed_successfully }
     restart: "no"
     read_only: true
     cap_drop: [ALL]
@@ -195,14 +217,15 @@ services:
 
   ducklake-init:
     image: ${XOMTRA_MCP_IMAGE:-ghcr.io/xomtra/xomtra-mcp:0.11.0}
-    entrypoint: ["python", "-m", "hacore.lake", "init"]
+    # Catalog, meta schema and the versioned schema of the lake (ADR 101).
+    entrypoint: ["python", "-m", "hacore.migrations.lake"]
     environment:
       <<: *lake-env
       XOMTRA_SECRETS_FILE: /secrets/ingest.env
     volumes:
       - secrets:/secrets:ro
     depends_on:
-      postgres-init: { condition: service_completed_successfully }
+      migrate: { condition: service_completed_successfully }
       seaweedfs-init: { condition: service_completed_successfully }
     restart: "no"
     read_only: true

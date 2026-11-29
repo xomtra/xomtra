@@ -48,6 +48,18 @@ jobs:
     runs-on: ubuntu-26.04
     permissions:
       contents: read
+    # Postgres of the migration tests (ADR 101), the same image as compose.
+    services:
+      postgres:
+        image: postgres:17-trixie@sha256:223efeb196329b55b3b9a13db144956411dbc18e727e59f681c3e0aede6475cf
+        env:
+          POSTGRES_PASSWORD: ci-test
+        ports: ["127.0.0.1:5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 20
+    env:
+      XOMTRA_TEST_PG_DSN: postgresql://postgres:ci-test@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -241,7 +253,18 @@ jobs:
         working-directory: deploy/compose
         run: |
           docker compose up -d --wait --wait-timeout 180 mcp
-          docker compose logs ducklake-init
+          docker compose logs migrate ducklake-init
+          # Versioned schema (ADR 101): current after the start; a database migrated by a
+          # newer version is refused and left as it is.
+          docker compose run --rm --no-deps migrate status
+          docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d audit -c \
+            "INSERT INTO xomtra_schema (component, version, name, app_version) VALUES ('audit', 9999, 'future', 'ci')"
+          if docker compose run --rm --no-deps migrate >/tmp/migrate.log 2>&1; then
+            echo "migrate accepted a newer schema"; exit 1
+          fi
+          grep -q "has schema version 9999" /tmp/migrate.log
+          docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d audit -c \
+            "DELETE FROM xomtra_schema WHERE version = 9999"
           docker compose exec -T mcp python -c "import urllib.request as u; print(u.urlopen('http://127.0.0.1:8000/healthz').read())"
           docker compose exec -T mcp python - <<'PY'
           import urllib.request, urllib.error
@@ -267,9 +290,10 @@ jobs:
             -e XOMTRA_LAKE_PG_DB=ducklake_lite -e XOMTRA_LAKE_PG_USER=ducklake \
             -e XOMTRA_LAKE_PG_PASSWORD="$DUCKLAKE_PG_PASSWORD" \
             -e XOMTRA_LAKE_DATA_PATH=/data/lake \
-            --entrypoint python "$XOMTRA_MCP_IMAGE" -m hacore.lake init 2>&1 \
+            --entrypoint python "$XOMTRA_MCP_IMAGE" -m hacore.migrations.lake 2>&1 \
             | tee /tmp/lite-lake.log
           grep -q "data files in local data path" /tmp/lite-lake.log
+          grep -q "lake: applying 0001_baseline" /tmp/lite-lake.log
       - name: Smoke test ingest (HA -> stream/backfill -> bronze -> SQLMesh silver)
         working-directory: deploy/compose
         run: |

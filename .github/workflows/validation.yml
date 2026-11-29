@@ -129,9 +129,22 @@ jobs:
             for set in pilot gate; do
               src=usefulness-sample/sample.csv; [ "$set" = pilot ] && src=usefulness-sample/pilot.csv
               uv run python -m hacore.public.rating_kit forms --sample "$src" --lang "$lang" \
-                --raters r1,r2,r3 --out "usefulness-sample/forms-$set/$lang"
+                --raters r1,r2,r3 --html --out "usefulness-sample/forms-$set/$lang"
             done
           done
+          # The list of drawn ids and strata, committed before the first rating
+          # (preregistration section 2).
+          python3 - <<'PY'
+          import csv
+          cols = ("sample_id", "dataset", "house", "split", "finding_type", "cell", "weight", "human")
+          for name in ("sample", "pilot"):
+              with open(f"usefulness-sample/{name}.csv", newline="", encoding="utf-8") as f:
+                  rows = list(csv.DictReader(f))
+              with open(f"usefulness-sample/{name}-ids.csv", "w", newline="", encoding="utf-8") as f:
+                  w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
+                  w.writeheader()
+                  w.writerows(rows)
+          PY
           python3 - > usefulness-sample/SOURCE.txt <<'PY'
           import json
           d = json.load(open("packages/hacore/src/hacore/public/datasets.json"))["ideal"]

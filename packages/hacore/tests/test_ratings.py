@@ -68,3 +68,19 @@ def test_pool_power_grows_with_a_better_model() -> None:
     assert better.difference_mean > 0.05
     assert better.passed > same.passed
     assert better.passed >= 0.9
+
+
+def test_alpha_nominal_matches_krippendorff_example() -> None:
+    # Krippendorff (2011), "Computing Krippendorff's alpha-reliability", section C:
+    # four observers, twelve units, missing values; nominal alpha 0.743.
+    d = np.array(
+        [
+            [1, 2, 3, 3, 2, 1, 4, 1, 2, NAN, NAN, NAN],
+            [1, 2, 3, 3, 2, 2, 4, 1, 2, 5, NAN, 3],
+            [NAN, 3, 3, 3, 2, 3, 4, 2, 2, 5, 1, NAN],
+            [1, 2, 3, 3, 2, 4, 4, 1, 2, 5, 1, NAN],
+        ]
+    ).T
+    assert r.krippendorff_alpha_nominal(d) == pytest.approx(0.743, abs=5e-4)
+    assert r.krippendorff_alpha_nominal([[0, 0], [1, 1], [0, 0]]) == pytest.approx(1.0)
+    assert math.isnan(r.krippendorff_alpha_nominal([[1, NAN]]))

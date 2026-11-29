@@ -178,6 +178,26 @@ docker compose up -d
 With a clone instead: `git fetch --tags && git checkout v<new version>` in it, then
 `docker compose up -d`.
 
+### Schema versions and going back
+
+Every start runs `migrate` before the other services: numbered migrations bring the
+tables of the databases to the schema of the new version, and each database records its
+version in the table `xomtra_schema` (ADR 101). See where it stands:
+
+```bash
+docker compose run --rm migrate status
+```
+
+```text
+{"app_version": "0.12.0", "components": [{"component": "audit", "database": "audit", "version": 2, "code": 2}]}
+```
+
+There is no downgrade. An older version refuses to start on databases a newer one has
+migrated (`docker compose logs migrate`: "has schema version …, but this version of
+xomtra knows only up to …"); nothing is changed then. To go back, restore the backup
+taken before the upgrade ([backup.md](backup.md)) and start the old version. The
+upgrade notes in the CHANGELOG say when a version changes the schema.
+
 ## Upgrading from a version with secrets in .env
 
 Installations before ADR 077 keep their passwords in `.env` (written by the old

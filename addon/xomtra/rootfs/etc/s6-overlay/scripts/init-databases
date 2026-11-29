@@ -1,5 +1,6 @@
 #!/bin/sh
-# Roles and databases (idempotent, the same script as compose) and the DuckLake catalog.
+# Roles and databases (idempotent, the same script as compose), the versioned schema of
+# the databases (xomtra-migrate, ADR 101) and the DuckLake catalog.
 set -eu
 . /usr/local/bin/xomtra-env
 i=0
@@ -30,4 +31,7 @@ OPS_USER=xomtra_ops OPS_PASSWORD=$OPS_PG_PASSWORD DAGSTER_DB=dagster SQLMESH_DB=
 OPS_DB=ops AUDIT_DB=audit AUDIT_USER=xomtra_audit AUDIT_PASSWORD=$AUDIT_PG_PASSWORD \
 AUDIT_ADMIN_USER=xomtra_audit_admin AUDIT_ADMIN_PASSWORD=$AUDIT_ADMIN_PG_PASSWORD \
   sh /usr/local/lib/xomtra/ensure-databases.sh
-s6-setuidgid xomtra python -m hacore.lake init
+# Refuses (and the add-on does not start) when a newer version migrated the databases.
+PGHOST=127.0.0.1 PGPASSWORD=$POSTGRES_PASSWORD \
+  s6-setuidgid xomtra python -m hacore.migrations
+s6-setuidgid xomtra python -m hacore.migrations.lake

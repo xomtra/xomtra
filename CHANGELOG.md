@@ -11,6 +11,29 @@ Add an entry under `[Unreleased]` in every pull request with a user-visible chan
 
 ## [Unreleased]
 
+### Added
+
+- Usefulness evaluation (preregistration v2): `python -m hacore.public.usefulness_gate`
+  computes the gate for using AI ratings (section 4) from the panel's forms, the
+  adjudication with revotes and the AI ratings, with household cluster-bootstrap
+  intervals, and reports `pass`, `fail` or `incomplete`. `rating_kit forms --html` writes
+  an offline HTML form per rater (one finding per screen, answers kept in the browser,
+  exported as the CSV form). The job `usefulness-sample` writes the HTML forms and the
+  list of drawn ids to commit before rating. CSV forms saved back by a spreadsheet
+  (byte order mark, semicolons) are read.
+
+### Changed
+
+- **Versioned database schema** (ADR 101): the tables, functions and grants of the
+  database `audit` are numbered migrations (`hacore.migrations`, command
+  `xomtra-migrate`), recorded in the new table `xomtra_schema`. Compose runs them in the
+  new init service `migrate` (after `postgres-init`, before `ducklake-init`), the add-on
+  in its `init-databases` step. `ensure-databases.sh` now creates only roles and
+  databases. The first migration is the schema of 0.11.0, so existing installations pass
+  it without a change. A database migrated by a newer version is refused with a clear
+  message; going back means restoring a backup.
+  `docker compose run --rm migrate status` shows the versions.
+
 ### Security
 
 - Development (ADR 103): every pull request is checked by an authorization matrix of

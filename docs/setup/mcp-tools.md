@@ -316,7 +316,7 @@ cannot store the record, the call fails instead of returning data.
 
 Records are kept for `AUDIT_RETENTION_DAYS` (default 90, `0` keeps everything). Once a day
 the MCP server calls `audit.purge_expired()`, a function owned by `postgres` that deletes
-only records older than that; the retention is set when `postgres-init` runs, so change
+only records older than that; the retention is set when `migrate` runs, so change
 it in `.env` and run `sudo docker compose up -d`.
 
 ```sh

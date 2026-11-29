@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>{{title}}</title>
+<!-- Blinded form of the usefulness rating (hacore.public.rating_kit). It holds only the
+     order, the id and the text of each finding and loads nothing from the network. -->
+<style>
+:root {
+  --bg: #f7f7f5; --card: #ffffff; --ink: #1d2125; --muted: #5d6670; --line: #d9dcdf;
+  --accent: #2f6f5e; --accent-ink: #ffffff; --soft: #e6f0ec; --warn: #9a5b00;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15181b; --card: #1e2226; --ink: #e8eaec; --muted: #a3abb3; --line: #353b41;
+    --accent: #6cc3a8; --accent-ink: #0f1a16; --soft: #23332d; --warn: #e0a64a;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 16px; }
+header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; justify-content: space-between; }
+h1 { font-size: 1.25rem; margin: 0; }
+.muted { color: var(--muted); font-size: .9rem; }
+.bar { height: 6px; background: var(--line); border-radius: 3px; margin: 12px 0; overflow: hidden; }
+.bar > div { height: 100%; background: var(--accent); width: 0; }
+details { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 12px 0; }
+summary { cursor: pointer; font-weight: 600; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 12px 0; }
+.finding { font-size: 1.1rem; margin: 8px 0 0; }
+fieldset { border: 0; padding: 0; margin: 16px 0 0; }
+legend { font-weight: 600; margin-bottom: 6px; }
+.opts { display: grid; gap: 6px; }
+.opts.row { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+label.opt { display: block; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; cursor: pointer; }
+label.opt:has(input:checked) { border-color: var(--accent); background: var(--soft); }
+label.opt input { margin-right: 6px; }
+label.opt small { display: block; color: var(--muted); }
+textarea { width: 100%; min-height: 3em; font: inherit; color: var(--ink); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
+nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+button, .file { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--ink);
+  border-radius: 6px; padding: 8px 12px; cursor: pointer; }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.file input { display: none; }
+#status { color: var(--warn); min-height: 1.5em; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1 id="title"></h1>
+    <span class="muted" id="progress"></span>
+  </header>
+  <div class="bar"><div id="bar"></div></div>
+  <details>
+    <summary id="rubric-title"></summary>
+    <p>{{intro}}</p>
+    <div id="rubric"></div>
+  </details>
+  <section class="card" aria-live="polite">
+    <div class="muted" id="position"></div>
+    <p class="finding" id="finding"></p>
+    <fieldset><legend id="q-useful"></legend><div class="opts" id="useful"></div></fieldset>
+    <fieldset><legend id="q-trivial"></legend><p class="muted" id="t-trivial"></p><div class="opts row" id="trivial"></div></fieldset>
+    <fieldset><legend id="q-category"></legend><div class="opts row" id="category"></div></fieldset>
+    <fieldset><legend id="q-note"></legend><textarea id="note"></textarea></fieldset>
+  </section>
+  <nav>
+    <button id="prev"></button>
+    <button id="next" class="primary"></button>
+    <button id="open"></button>
+    <button id="download"></button>
+    <label class="file"><span id="load-label"></span><input type="file" id="load" accept=".csv,text/csv"></label>
+  </nav>
+  <p id="status"></p>
+  <p class="muted" id="help"></p>
+</main>
+<script type="application/json" id="data">{{data}}</script>
+<script>
+"use strict";
+const D = JSON.parse(document.getElementById("data").textContent);
+const U = D.ui;
+const KEY = "xomtra-rating:" + D.version + ":" + D.lang + ":" + D.rater + ":" + D.items.length + ":" + D.items[0].sample_id;
+const $ = (id) => document.getElementById(id);
+let answers = {};
+let pos = 0;
+try { answers = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { answers = {}; }
+try { pos = Math.min(D.items.length - 1, parseInt(localStorage.getItem(KEY + ":pos") || "0", 10) || 0); } catch (e) { pos = 0; }
+
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(answers)); localStorage.setItem(KEY + ":pos", String(pos)); } catch (e) {}
+}
+function complete(a) { return a && a.usefulness && a.trivial && a.category; }
+function el(tag, attrs, children) {
+  const e = document.createElement(tag);
+  for (const k in attrs || {}) e.setAttribute(k, attrs[k]);
+  for (const c of children || []) e.append(c);
+  return e;
+}
+function option(group, value, label, text) {
+  const input = el("input", { type: "radio", name: group, value: String(value) });
+  input.addEventListener("change", () => { set(group, String(value)); });
+  const lab = el("label", { class: "opt" }, [input, label]);
+  if (text) lab.append(el("small", {}, [text]));
+  return lab;
+}
+function set(field, value) {
+  const id = D.items[pos].sample_id;
+  answers[id] = Object.assign({}, answers[id] || {}, { [field]: value });
+  save(); render();
+}
+
+$("title").textContent = U.title + " · " + U.rater + " " + D.rater;
+$("rubric-title").textContent = U.rubric + " " + D.version;
+$("q-useful").textContent = D.usefulness.question;
+$("q-trivial").textContent = D.trivial.question;
+$("t-trivial").textContent = D.trivial.text;
+$("q-category").textContent = D.category.question;
+$("q-note").textContent = U.note;
+$("prev").textContent = U.prev;
+$("next").textContent = U.next;
+$("open").textContent = U.first_open;
+$("download").textContent = U.download;
+$("load-label").textContent = U.load;
+$("help").textContent = U.saved + " " + U.keys;
+const rub = $("rubric");
+rub.append(el("p", {}, [el("strong", {}, [D.usefulness.question])]));
+for (const l of D.usefulness.levels) rub.append(el("p", {}, [l.value + " " + l.label + ": " + l.text]));
+rub.append(el("p", {}, [el("strong", {}, [D.trivial.question]), " " + D.trivial.text]));
+rub.append(el("p", {}, [el("strong", {}, [D.category.question])]));
+for (const c of D.category.values) rub.append(el("p", {}, [c.label + ": " + c.text]));
+for (const l of D.usefulness.levels) $("useful").append(option("usefulness", l.value, l.value + " " + l.label, l.text));
+for (const w of [D.yes, D.no]) $("trivial").append(option("trivial", w, w));
+for (const c of D.category.values) $("category").append(option("category", c.label, c.label, c.text));
+$("note").addEventListener("input", (e) => {
+  const id = D.items[pos].sample_id;
+  answers[id] = Object.assign({}, answers[id] || {}, { note: e.target.value });
+  save(); progress();
+});
+
+function progress() {
+  const done = D.items.filter((it) => complete(answers[it.sample_id])).length;
+  $("progress").textContent = done + " " + U.of + " " + D.items.length + " " + U.done;
+  $("bar").style.width = (100 * done / D.items.length) + "%";
+}
+function render() {
+  const it = D.items[pos];
+  const a = answers[it.sample_id] || {};
+  $("position").textContent = U.finding + " " + it.order + " " + U.of + " " + D.items.length;
+  $("finding").textContent = it.finding;
+  for (const g of ["usefulness", "trivial", "category"]) {
+    for (const input of document.querySelectorAll("input[name=" + g + "]")) input.checked = input.value === a[g];
+  }
+  if (document.activeElement !== $("note")) $("note").value = a.note || "";
+  $("prev").disabled = pos === 0;
+  $("next").disabled = pos === D.items.length - 1;
+  progress();
+}
+function go(p) { pos = Math.max(0, Math.min(D.items.length - 1, p)); save(); render(); window.scrollTo(0, 0); }
+$("prev").addEventListener("click", () => go(pos - 1));
+$("next").addEventListener("click", () => go(pos + 1));
+$("open").addEventListener("click", () => {
+  const i = D.items.findIndex((it) => !complete(answers[it.sample_id]));
+  if (i >= 0) go(i);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "TEXTAREA") return;
+  if (e.key >= "1" && e.key <= "4") set("usefulness", e.key);
+  else if (e.key === "ArrowRight") go(pos + 1);
+  else if (e.key === "ArrowLeft") go(pos - 1);
+});
+
+function cell(v) {
+  const s = String(v == null ? "" : v);
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+$("download").addEventListener("click", () => {
+  const lines = [D.columns.join(",")];
+  for (const it of D.items) {
+    const a = answers[it.sample_id] || {};
+    const row = { order: it.order, sample_id: it.sample_id, finding: it.finding,
+      usefulness: a.usefulness || "", trivial: a.trivial || "", category: a.category || "", note: a.note || "" };
+    lines.push(D.columns.map((c) => cell(row[c])).join(","));
+  }
+  const blob = new Blob([lines.join("\r\n") + "\r\n"], { type: "text/csv;charset=utf-8" });
+  const link = el("a", { href: URL.createObjectURL(blob), download: "form-" + D.rater + ".csv" });
+  document.body.append(link); link.click(); link.remove();
+});
+
+function parseCsv(text) {
+  const rows = []; let row = []; let field = ""; let quoted = false;
+  const sep = (text.split("\n", 1)[0].split(";").length > text.split("\n", 1)[0].split(",").length) ? ";" : ",";
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"' && text[i + 1] === '"') { field += '"'; i++; }
+      else if (ch === '"') quoted = false;
+      else field += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === sep) { row.push(field); field = ""; }
+    else if (ch === "\n") { row.push(field.replace(/\r$/, "")); rows.push(row); row = []; field = ""; }
+    else field += ch;
+  }
+  if (field || row.length) { row.push(field); rows.push(row); }
+  return rows;
+}
+$("load").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const rows = parseCsv((await file.text()).replace(/^﻿/, ""));
+  const head = rows.shift() || [];
+  const idx = (name) => head.indexOf(name);
+  const known = new Set(D.items.map((it) => it.sample_id));
+  let n = 0;
+  for (const r of rows) {
+    const id = r[idx("sample_id")];
+    if (!known.has(id)) continue;
+    const a = {};
+    for (const f of ["usefulness", "trivial", "category", "note"]) if (idx(f) >= 0 && r[idx(f)]) a[f] = r[idx(f)].trim();
+    if (Object.keys(a).length) { answers[id] = a; n++; }
+  }
+  save(); render();
+  $("status").textContent = U.loaded.replace("{n}", n);
+  e.target.value = "";
+});
+render();
+</script>
+</body>
+</html>
