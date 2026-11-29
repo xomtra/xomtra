@@ -141,12 +141,15 @@ def _catalog_daily(
     s: IngestSettings,
     history: tuple[analysis_window.PastRun, ...] = (),
     step_down: int = 0,
+    retry: bool = False,
 ) -> dict[str, Any]:
     # Correlations and anomalies pick binary/enum states from the fresh profile.
     return {
         "catalog": tasks.profile_catalog(s),
         "outside_temperature": tasks.sync_outside_temperature(s),
-        "correlations": tasks.find_correlations(s, history=history, step_down=step_down),
+        "correlations": tasks.find_correlations(
+            s, history=history, step_down=step_down, retry=retry
+        ),
         "anomalies": tasks.find_anomalies(s),
     }
 
@@ -477,17 +480,22 @@ class Scheduler:
         step shorter when it runs out of memory (ADR 078 point 4)."""
         if job != ANALYSIS_JOB:
             return self._run_isolated(job, fn, run_id, started, ()) is True
-        outcomes = self.store.outcomes(job, HISTORY_RUNS)
+        try:
+            outcomes = self.store.outcomes(job, HISTORY_RUNS)
+        except Exception:  # the run goes ahead with the table alone
+            logger.exception("Job %s: past runs not readable, the window follows the table", job)
+            outcomes = []
         history = past_runs(r for _t, status, r in outcomes if status == "success")
         down = failed_nights(outcomes)
         if down:
-            logger.warning("Job %s: %d nights out of memory, %d steps shorter", job, down, down)
-        done = self._run_isolated(job, fn, run_id, started, (history, down))
+            logger.warning("Job %s: %d nights out of memory, as many steps shorter", job, down)
+        done = self._run_isolated(job, fn, run_id, started, (history, down, False))
         if done is not None:
             return done
         logger.warning("Job %s ran out of memory: retry with a window one step shorter", job)
         retry_id = self.store.start(job, RETRY_TRIGGER)
-        return self._run_isolated(job, fn, retry_id, time.monotonic(), (history, down + 1)) is True
+        args = (history, down + 1, True)
+        return self._run_isolated(job, fn, retry_id, time.monotonic(), args) is True
 
     def _run_isolated(
         self,
