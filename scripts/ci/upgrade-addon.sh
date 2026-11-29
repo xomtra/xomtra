@@ -8,8 +8,7 @@
 set -euo pipefail
 IMAGE=${1:?image of this checkout}
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
-PREV_TAG=${2:-$(git -C "$REPO" ls-remote --tags --refs origin 'v*' | awk -F/ '{print $3}' |
-  grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)}
+PREV_TAG=${2:-$("$REPO/scripts/ci/previous-release.sh" "$REPO")}
 PREV_IMAGE=ghcr.io/xomtra/xomtra-addon-amd64:${PREV_TAG#v}
 echo "Upgrade of the add-on from $PREV_IMAGE to $IMAGE"
 

@@ -16,9 +16,8 @@ NEW_MCP=$XOMTRA_MCP_IMAGE
 NEW_INGEST=$XOMTRA_INGEST_IMAGE
 unset XOMTRA_MCP_IMAGE XOMTRA_INGEST_IMAGE
 
-# N-1: the highest stable release tag (pre-releases are not upgrade sources).
-PREV_TAG=${1:-$(git -C "$REPO" ls-remote --tags --refs origin 'v*' | awk -F/ '{print $3}' |
-  grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)}
+# N-1: the highest stable release tag that is not this commit (previous-release.sh).
+PREV_TAG=${1:-$("$REPO/scripts/ci/previous-release.sh" "$REPO")}
 PREV=${PREV_TAG#v}
 echo "Upgrade from $PREV_TAG to this checkout"
 
