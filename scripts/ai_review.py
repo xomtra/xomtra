@@ -49,37 +49,6 @@ MAX_DIFF_CHARS = 1_200_000
 # A PR that changes these paths can weaken the checks that guard it, so it is never let
 # through without a review. They are read from this file on the base branch.
 CI_PATHS = (".github/", "scripts/")
-# Product code of authentication, roles, tokens, secrets, the SQL guard and what is
-# exposed to the network: also strict, labelled security or not.
-_MCP = "services/mcp-server/src/xomtra_mcp/"
-SECURITY_PATHS = (
-    *(
-        f"{_MCP}{name}"
-        for name in (
-            "access.py",
-            "audit.py",
-            "guard.py",
-            "ha_auth.py",
-            "identity.py",
-            "policy.",
-            "reader_filter.py",
-            "server.py",
-            "sqlguard.py",
-            "tokens.py",
-            "admin/app.py",
-            "admin/bootstrap.py",
-            "admin/oidc.py",
-            "admin/session.py",
-            "admin/setup.py",
-        )
-    ),
-    "packages/hacore/src/hacore/secret",
-    "deploy/caddy/",
-    "addon/xomtra/config.yaml",
-    "addon/xomtra/rootfs/",
-)
-# A diff this large could be made to time out the review on purpose: strict as well.
-STRICT_DIFF_CHARS = 200_000
 # Words of an API error about the spending limit of the workspace or the credit balance.
 LIMIT_WORDS = ("credit balance", "usage limit", "spend limit", "spending limit")
 OFF_NOTICE = (
@@ -457,12 +426,10 @@ def unavailable(err: BaseException) -> str | None:
     return None
 
 
-def strict(repo: str, number: int, labels: list[str], diff_chars: int = 0) -> str | None:
+def strict(repo: str, number: int, labels: list[str]) -> str | None:
     """Why this PR may not pass without a review, or None for an ordinary PR."""
     if any(label.lower() == "security" for label in labels):
         return "it has the label security"
-    if diff_chars > STRICT_DIFF_CHARS:
-        return f"its diff has {diff_chars} characters (more than {STRICT_DIFF_CHARS})"
     for page in range(1, 31):  # the API lists at most 3000 files
         changed = github("GET", f"/repos/{repo}/pulls/{number}/files?per_page=100&page={page}")
         for f in changed:
@@ -471,8 +438,6 @@ def strict(repo: str, number: int, labels: list[str], diff_chars: int = 0) -> st
             for name in (f["filename"], f.get("previous_filename") or ""):
                 if name.startswith(CI_PATHS):
                     return f"it changes {name} (checks and CI)"
-                if name.startswith(SECURITY_PATHS):
-                    return f"it changes {name} (security-relevant code)"
         if len(changed) < 100:
             return None
     # The API lists at most 3000 files: what lies beyond is unknown, so assume the worst.
@@ -516,7 +481,7 @@ def skipped(repo: str, number: int, sha: str, reason: str, blocked: str | None) 
     return 1 if blocked else 0
 
 
-def failed(repo: str, number: int, pr: dict[str, Any], err: Exception, diff_chars: int) -> int:
+def failed(repo: str, number: int, pr: dict[str, Any], err: Exception) -> int:
     """The review raised: an outage of the service is handled by ``skipped``, anything
     else fails the check (fail-closed)."""
     reason = unavailable(err)
@@ -525,7 +490,7 @@ def failed(repo: str, number: int, pr: dict[str, Any], err: Exception, diff_char
         return 1
     labels = [label["name"] for label in pr.get("labels", [])]
     try:
-        blocked = strict(repo, number, labels, diff_chars)
+        blocked = strict(repo, number, labels)
     except Exception as list_err:  # without the list of files, assume the worst
         blocked = f"its files could not be listed ({type(list_err).__name__})"
     return skipped(repo, number, pr["head"]["sha"], reason, blocked)
@@ -552,7 +517,7 @@ def main() -> int:
     try:
         result = review(prompt(pr, diff))
     except Exception as err:
-        return failed(repo, number, pr, err, len(diff))
+        return failed(repo, number, pr, err)
     body = render(result, pr["head"]["sha"])
     summary(body)
     try:

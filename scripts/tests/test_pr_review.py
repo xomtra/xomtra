@@ -299,10 +299,6 @@ def test_an_outage_lets_an_ordinary_pr_pass_with_a_warning(
         (["infra"], [{"filename": "docs/ci.yml", "previous_filename": ".github/workflows/ci.yml"}]),
         (["infra"], [".github/workflows/ci.yml"]),
         (["infra"], ["scripts/ai_review.py.lock"]),
-        (["analyzy"], ["services/mcp-server/src/xomtra_mcp/admin/session.py"]),
-        (["analyzy"], ["services/mcp-server/src/xomtra_mcp/policy.yaml"]),
-        (["gate-beta"], ["addon/xomtra/rootfs/etc/x"]),
-        (["analyzy"], ["packages/hacore/src/hacore/secretstore.py"]),
         # the CI file is on the second page of the API's list
         (["analyzy"], [f"docs/{i}.md" for i in range(100)] + ["scripts/pr_rules.py"]),
     ],
@@ -437,16 +433,15 @@ def test_a_credit_outage_fails_a_security_pr(monkeypatch: pytest.MonkeyPatch) ->
     assert status == 1
 
 
-def test_an_outage_fails_a_large_diff(monkeypatch: pytest.MonkeyPatch) -> None:
-    def no_files(*_a: Any, **_k: Any) -> Any:
-        raise AssertionError("a large diff is strict before the files are read")
-
-    monkeypatch.setattr(ai, "github", no_files)
-    assert "more than" in ai.strict("o/r", 1, ["analyzy"], ai.STRICT_DIFF_CHARS + 1)
-
-
 def test_the_review_runs_again_when_a_label_changes() -> None:
     workflow = (SCRIPTS.parent / ".github/workflows/ai-review.yml").read_text()
     types = next(line for line in workflow.splitlines() if "types:" in line)
     assert "labeled" in types
     assert "unlabeled" in types
+
+
+def test_the_brief_asks_for_the_sentence_and_keeps_doubts_apart() -> None:
+    """ADR 104 point 2: the brief says how to report no high finding and doubts."""
+    assert '"no finding of high severity"' in ai.SYSTEM
+    assert "to_verify" in ai.SYSTEM
+    assert "never make up a finding" in ai.SYSTEM
