@@ -1,4 +1,4 @@
-"""News channel client (ADR 075): the signature before parsing, the rules of the file.
+"""News channel client (ADR 075): signature before parsing, file rules, schedule, store.
 
 The vectors in ``news_vectors/`` were made with the ``minisign`` tool (0.11) and a
 throwaway key; the other signatures come from :class:`Signer`, which writes the same
@@ -10,19 +10,29 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
-from datetime import UTC, datetime
+import random
+import urllib.error
+import urllib.request
+from datetime import UTC, date, datetime, timedelta
+from email.message import Message
 from pathlib import Path
 from typing import Any
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from hacore import news
 from hacore.news import feed as nf
-from hacore.news import keys, minisign
+from hacore.news import fetch, keys, minisign, schedule
 
 VECTORS = Path(__file__).parent / "news_vectors"
 NOW = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+
+
+def rng(seed: int) -> random.Random:
+    return random.Random(seed)  # noqa: S311 - reproducible schedule, not a secret
 
 
 class Signer:
@@ -260,6 +270,13 @@ def test_huge_integer_is_a_feed_error() -> None:
         nf.accept(raw, K1.sign(raw, "xomtra-news-v1 seq=1"), KEYS, nf.Trust(), NOW)
 
 
+def test_duplicate_of_an_expired_item_is_dropped() -> None:
+    old = item(expires="2026-12-02T11:59:59Z")
+    feed = accept(doc(items=[old, item(severity="info")]))
+    assert feed.items == ()
+    assert (feed.dropped_items, feed.expired_items) == (1, 1)
+
+
 def test_rollback_and_replay() -> None:
     first = accept(doc(seq=5))
     trust = nf.trust_after(nf.Trust(), first)
@@ -293,3 +310,185 @@ def test_file_too_large() -> None:
     data = b" " * (nf.MAX_FEED_BYTES + 1)
     with pytest.raises(nf.FeedError, match="too large"):
         nf.accept(data, K1.sign(data, "xomtra-news-v1 seq=1"), KEYS, nf.Trust(), NOW)
+
+
+# -- download ----------------------------------------------------------------------------
+
+
+class FakeOpener(urllib.request.OpenerDirector):
+    def __init__(self, responses: dict[str, Any]) -> None:
+        super().__init__()
+        self.responses = responses
+        self.requests: list[urllib.request.Request] = []
+
+    def open(self, fullurl: Any, data: Any = None, timeout: Any = None) -> Any:
+        self.requests.append(fullurl)
+        value = self.responses[fullurl.full_url]
+        if isinstance(value, Exception):
+            raise value
+        response = io.BytesIO(value)
+        response.status = 200  # type: ignore[attr-defined]
+        return response
+
+
+def test_request_carries_only_version_edition_and_mark() -> None:
+    data, sig = signed(doc())
+    opener = FakeOpener({fetch.FEED_URL: data, fetch.SIGNATURE_URL: sig})
+    got = fetch.download("0.13.0", "addon", count=True, open_=opener)
+    assert got == fetch.Downloaded(data, sig)
+    feed_req, sig_req = opener.requests
+    assert feed_req.full_url == "https://news.xomtra.com/v1/feed.json"
+    assert dict(feed_req.header_items()) == {
+        "User-agent": "xomtra/0.13.0 (addon)",
+        "Accept": "application/json",
+        "X-xomtra-count": "1",
+    }
+    assert "X-xomtra-count" not in dict(sig_req.header_items())
+    fetch.download("0.13.0", "addon", count=False, open_=opener)
+    assert "X-xomtra-count" not in dict(opener.requests[2].header_items())
+
+
+def test_user_agent_takes_nothing_else() -> None:
+    for version, edition in (("0.13.0 (x) y", "addon"), ("0.13.0", "home-1")):
+        with pytest.raises(ValueError, match="not allowed"):
+            fetch.user_agent(version, edition)
+
+
+def test_download_errors() -> None:
+    http = urllib.error.HTTPError(fetch.FEED_URL, 503, "x", Message(), None)
+    with pytest.raises(fetch.FetchError) as exc:
+        fetch.download("0.13.0", "addon", count=True, open_=FakeOpener({fetch.FEED_URL: http}))
+    assert exc.value.responded
+    down = urllib.error.URLError("dns")
+    with pytest.raises(fetch.FetchError) as exc:
+        fetch.download("0.13.0", "addon", count=True, open_=FakeOpener({fetch.FEED_URL: down}))
+    assert not exc.value.responded
+    big = FakeOpener({fetch.FEED_URL: b"x" * (nf.MAX_FEED_BYTES + 1)})
+    with pytest.raises(fetch.FetchError, match="too large"):
+        fetch.download("0.13.0", "addon", count=False, open_=big)
+
+
+def test_real_opener_has_no_redirects_and_verifies_tls() -> None:
+    opener = fetch.opener()
+    handlers = {type(h).__name__ for h in opener.handlers}
+    assert "_NoRedirect" in handlers
+    assert "HTTPRedirectHandler" not in handlers
+    assert "HTTPCookieProcessor" not in handlers
+    https = next(h for h in opener.handlers if isinstance(h, urllib.request.HTTPSHandler))
+    ctx = https._context  # type: ignore[attr-defined]
+    assert ctx.check_hostname
+    assert ctx.verify_mode.name == "CERT_REQUIRED"
+
+
+# -- schedule ----------------------------------------------------------------------------
+
+
+def test_first_download_waits_1_to_24_hours() -> None:
+    start = datetime(2026, 12, 2, 10, 0, tzinfo=UTC)
+    for seed in range(50):
+        state = schedule.first_state(start, rng(seed))
+        assert start + timedelta(hours=1) <= state.first_due <= start + timedelta(hours=24)
+        _, at = schedule.next_attempt(state, start, rng(seed))
+        assert at >= state.first_due
+
+
+def test_daily_slot_is_new_every_day_and_in_the_window() -> None:
+    state = schedule.State(first_due=NOW - timedelta(days=10))
+    slots = set()
+    for day in range(20):
+        midnight = datetime(2026, 12, 1, 0, 1, tzinfo=UTC) + timedelta(days=day)
+        state, at = schedule.next_attempt(state, midnight, rng(day))
+        assert midnight.replace(hour=0, minute=30) <= at <= midnight.replace(hour=23, minute=30)
+        slots.add(at.time())
+    assert len(slots) == 20
+
+
+def test_started_after_the_slot() -> None:
+    state = schedule.State(first_due=NOW - timedelta(days=1))
+    late = datetime(2026, 12, 2, 23, 50, tzinfo=UTC)
+    _, at = schedule.next_attempt(state, late, rng(1))
+    assert late + timedelta(minutes=5) <= at <= late + timedelta(minutes=60)
+
+
+def test_retries_and_count_mark() -> None:
+    state = schedule.State(first_due=NOW - timedelta(days=1))
+    assert schedule.send_count_mark(state, NOW, enabled=True)
+    assert not schedule.send_count_mark(state, NOW, enabled=False)
+    # DNS failure: no answer, so the next attempt carries the mark again.
+    state = schedule.after_attempt(state, NOW, ok=False, responded=False, marked=True)
+    assert state.retry_at == NOW + timedelta(minutes=15)
+    assert schedule.send_count_mark(state, NOW, enabled=True)
+    # 503: the request was answered, counted; the retry goes without the mark.
+    t2 = NOW + timedelta(minutes=15)
+    state = schedule.after_attempt(state, t2, ok=False, responded=True, marked=True)
+    assert state.retry_at == t2 + timedelta(hours=1)
+    assert not schedule.send_count_mark(state, t2, enabled=True)
+    t3 = t2 + timedelta(hours=1)
+    state = schedule.after_attempt(state, t3, ok=False, responded=True, marked=False)
+    assert state.retry_at == t3 + timedelta(hours=4)
+    t4 = t3 + timedelta(hours=4)
+    state = schedule.after_attempt(state, t4, ok=False, responded=True, marked=False)
+    assert state.done_day == date(2026, 12, 2)
+    _, at = schedule.next_attempt(state, t4)
+    assert at == datetime(2026, 12, 3, 0, 30, tzinfo=UTC)
+    # A new day: the mark again.
+    assert schedule.send_count_mark(state, at, enabled=True)
+
+
+# -- one attempt and the store -------------------------------------------------------------
+
+
+class MemoryStore:
+    def __init__(self) -> None:
+        self.state: schedule.State | None = None
+        self.trust = nf.Trust()
+        self.results: list[str] = []
+        self.items: tuple[nf.Item, ...] = ()
+
+    def load(self, initial: schedule.State) -> tuple[schedule.State, nf.Trust]:
+        self.state = self.state or initial
+        return self.state, self.trust
+
+    def save_attempt(
+        self, state: schedule.State, now: datetime, result: str, feed: nf.Feed | None = None
+    ) -> None:
+        self.state = state
+        self.results.append(result)
+        if feed:
+            self.trust = nf.trust_after(self.trust, feed)
+            self.items = feed.items
+
+
+def test_attempt_keeps_the_last_valid_state() -> None:
+    store = MemoryStore()
+    initial = schedule.State(first_due=NOW - timedelta(days=1))
+    data, sig = signed(doc())
+    opener = FakeOpener({fetch.FEED_URL: data, fetch.SIGNATURE_URL: sig})
+    run = {"version": "0.13.0", "edition": "compose", "count_enabled": True, "keys": KEYS}
+    state, result = news.attempt(store, initial, NOW, open_=opener, **run)
+    assert result == "ok seq=5 key=k1"
+    assert state.counted_day == NOW.date()
+    assert [i.id for i in store.items] == ["a-1"]
+    # A forged file the next day is refused and the stored items stay.
+    tomorrow = NOW + timedelta(days=1)
+    bad = FakeOpener({fetch.FEED_URL: data + b" ", fetch.SIGNATURE_URL: sig})
+    _, result = news.attempt(store, initial, tomorrow, open_=bad, **run)
+    assert result == "refused: signature does not match"
+    assert [i.id for i in store.items] == ["a-1"]
+    assert "X-xomtra-count" in dict(bad.requests[0].header_items())
+
+
+def test_attempt_with_the_pinned_keys_refuses_a_test_key() -> None:
+    store = MemoryStore()
+    data, sig = signed(doc())
+    opener = FakeOpener({fetch.FEED_URL: data, fetch.SIGNATURE_URL: sig})
+    _, result = news.attempt(
+        store,
+        schedule.State(first_due=NOW),
+        NOW,
+        version="0.13.0",
+        edition="addon",
+        count_enabled=False,
+        open_=opener,
+    )
+    assert result == "refused: signed by a key that is not pinned"
