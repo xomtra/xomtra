@@ -8,6 +8,9 @@ of the stream's threads, locks or connections) and returns its result together w
 the peak resident memory of the child (``VmHWM``, read by the parent while it runs, and
 the child's own ``ru_maxrss`` at the end).
 
+The peak is sampled every ``POLL_SECONDS`` while the child runs and taken from the
+child's ``ru_maxrss`` when it finishes; after a kill it can miss the last second.
+
 When the child dies (``MemoryError``, the kernel's OOM killer, any signal), the parent
 raises :class:`IsolatedJobError`; the worker records the run as failed and the stream
 keeps running.
@@ -131,15 +134,21 @@ def run_isolated(
     ctx = mp.get_context("spawn")
     parent, child = ctx.Pipe(duplex=False)
     proc = ctx.Process(target=_child, args=(child, fn, args), name="xomtra-analysis")
-    proc.start()
-    child.close()
+    try:
+        proc.start()
+    except BaseException:
+        parent.close()
+        raise
+    finally:
+        child.close()
     try:
         message, peak_kib, stopped_for_memory = _watch(proc, parent, rss_limit_mib, poll_seconds)
         proc.join(RESULT_GRACE_SECONDS)
+    finally:
+        # Also when watching failed: no analysis keeps running without its parent.
         if proc.is_alive():
             proc.kill()
             proc.join()
-    finally:
         parent.close()
 
     peak = max(peak_kib / 1024, message[2] if message else 0.0) or None

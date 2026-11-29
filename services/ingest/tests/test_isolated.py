@@ -1,7 +1,9 @@
 """The nightly analysis in a child process (ADR 078 point 4)."""
 
 import asyncio
+import multiprocessing
 import os
+import pickle
 import signal
 import time
 from pathlib import Path
@@ -141,6 +143,39 @@ def test_scheduler_failure_in_the_child_is_a_failed_run() -> None:
     store = sched.store
     assert isinstance(store, worker.MemoryRunStore)
     assert store.results[1]["out_of_memory"] is False
+
+
+def test_registered_isolated_jobs_pickle_for_the_child() -> None:
+    # spawn pickles the job by reference: a lambda or closure would fail every night
+    for job in worker.ISOLATED_JOBS:
+        fn = worker.JOBS[job]
+        assert pickle.loads(pickle.dumps(fn)) is fn  # noqa: S301 - our own object
+    env_job = worker._with_env_settings
+    assert pickle.loads(pickle.dumps(env_job)) is env_job  # noqa: S301 - our own object
+
+
+def test_settings_do_not_cross_the_pipe(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[tuple[object, ...]] = []
+
+    def fake(fn: object, *args: object) -> isolated.IsolatedResult:
+        sent.append((fn, *args))
+        return isolated.IsolatedResult({"ok": 1}, 10.0)
+
+    monkeypatch.setattr(isolated, "run_isolated", fake)
+    sched = _scheduler(_job)
+    assert sched.run_job("catalog_daily")
+    assert sent == [(worker._with_env_settings, _job)]
+
+
+def test_watch_failure_stops_the_child(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*_a: object) -> None:
+        raise OSError("poll failed")
+
+    monkeypatch.setattr(isolated, "_watch", broken)
+    with pytest.raises(OSError, match="poll failed"):
+        isolated.run_isolated(_grows, None)
+    # the child was killed and reaped: no child of this process is left
+    assert multiprocessing.active_children() == []
 
 
 def test_only_the_analysis_is_isolated_by_default() -> None:
