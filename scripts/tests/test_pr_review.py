@@ -438,3 +438,10 @@ def test_the_review_runs_again_when_a_label_changes() -> None:
     types = next(line for line in workflow.splitlines() if "types:" in line)
     assert "labeled" in types
     assert "unlabeled" in types
+
+
+def test_the_brief_asks_for_the_sentence_and_keeps_doubts_apart() -> None:
+    """ADR 104 point 2: the brief says how to report no high finding and doubts."""
+    assert '"no finding of high severity"' in ai.SYSTEM
+    assert "to_verify" in ai.SYSTEM
+    assert "never make up a finding" in ai.SYSTEM
