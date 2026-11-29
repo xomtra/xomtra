@@ -115,7 +115,10 @@ temporary views that already exclude them, not filtered after the query.
 1. **SQL guard** (`sqlguard.py`, sqlglot): exactly one statement, only `SELECT`, set
    operations and CTEs, only views the role may read, no functions that read files or the
    network, run SQL from a string or expose configuration and secrets; the query is
-   re-rendered with a row limit.
+   re-rendered with a row limit. A CTE name counts only where the CTE is in scope (its
+   query's body, later CTEs of the same `WITH`, the recursive part of `WITH RECURSIVE`);
+   any other use of that name must be a permitted view, and CTEs cannot take the names of
+   DuckDB's catalog views (`duckdb_*`, `sqlite_*`, `pg_*`, `information_schema`).
 2. **Engine:** the lake is attached `READ_ONLY`; external file and network access is
    disabled, Python replacement scans are off and the configuration is locked
    (`data.py`).
