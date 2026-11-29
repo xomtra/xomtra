@@ -6,7 +6,9 @@ docs/security.md sections 1 and 8; ADR 098 N2), not from the implementation.
 Tests marked ``xfail(strict=True)`` record findings of the review of 2026-11-29
 (N1-N3, N8 of the coherence review) that the proposed ADR 107 ("read only
 enforced by permissions") would fix. They fail today; once a fix lands they pass, the
-strict xfail turns red and the marker must be removed in the same pull request.
+strict xfail turns red and the marker must be removed in the same pull request. Each
+xfail names the exception of its finding (``raises=``), so a broken harness is red, not
+an expected failure.
 """
 
 from __future__ import annotations
@@ -41,7 +43,7 @@ WRITE_COMMAND = re.compile(
     r"^(call_service|execute_script|fire_event|homeassistant/\w+|"
     r"auth/long_lived_access_token|auth/delete_all_refresh_tokens|"
     r"config/[\w/]*(create|update|delete|remove|change_password)|"
-    r"[\w/]+/(create|update|delete|remove|set|reload|restart))$"
+    r"[\w/]+/(create|update|delete|remove|set|reload|restart)|auth/delete_\w+)$"
 )
 #: The only command that changes something on purpose: xomtra revokes the HA token of
 #: the person who just signed in (ADR 084, 098).
@@ -51,6 +53,9 @@ TEST_HELPERS = {"onboarding.py", "testing.py"}
 
 
 def _write_commands(skip: set[str]) -> list[str]:
+    """String literals naming a write command. A scan of literals only: a command name
+    built at run time (f-string, concatenation) is not seen; the client-side allowlist
+    of proposed ADR 107 point 1 (test below) is the real guarantee."""
     found = []
     for base in RUNTIME_SOURCES:
         for path in sorted(base.rglob("*.py")):
@@ -73,6 +78,7 @@ def test_services_name_no_write_command_of_home_assistant() -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="Review 2026-11-29 N2/N8, proposed ADR 107 point 4: hacore/onboarding.py creates HA "
     "users and tokens and ships in the production images.",
 )
@@ -82,6 +88,7 @@ def test_runtime_package_has_no_write_command_of_home_assistant() -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="Review 2026-11-29 N8, proposed ADR 107 point 4: the fake HA and the onboarding are "
     "in the runtime package hacore.",
 )
@@ -92,6 +99,7 @@ def test_test_helpers_are_not_in_the_runtime_package() -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=pytest.fail.Exception,  # "DID NOT RAISE": the command was sent
     reason="Review 2026-11-29 N2, proposed ADR 107 point 1: HAClient.send_command sends any "
     "command; read only rests on what the callers send.",
 )
@@ -148,14 +156,23 @@ def test_compose_mcp_gets_no_secret_of_home_assistant_or_the_superuser() -> None
 
 
 def test_compose_mcp_service_gets_no_ha_token_in_its_environment() -> None:
+    """Every way compose hands values to the service: environment, env_file, secrets,
+    and the secrets volume, where the service may read only its own file."""
     compose = yaml.safe_load((ROOT / "deploy/compose/compose.yaml").read_text())
-    env = compose["services"]["mcp"].get("environment") or {}
+    mcp = compose["services"]["mcp"]
+    env = mcp.get("environment") or {}
     names = set(env) if isinstance(env, dict) else {e.split("=", 1)[0] for e in env}
     assert not names & NOT_FOR_MCP
+    assert "env_file" not in mcp
+    assert "secrets" not in mcp
+    assert dict(env)["XOMTRA_SECRETS_FILE"] == "/secrets/mcp.env"
+    mounts = [v for v in mcp.get("volumes", []) if str(v).startswith("secrets:")]
+    assert all(str(v).endswith(":ro") for v in mounts)
 
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="Review 2026-11-29 N3, proposed ADR 107 point 2: MCP gets the credentials of the "
     "DuckLake catalog owner and the S3 write keys (_LAKE); read only only in DuckDB.",
 )
@@ -205,7 +222,7 @@ def _run_addon_service(service: str, tmp_path: Path) -> dict[str, str]:
     container_env = {
         "PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
         "SUPERVISOR_TOKEN": "supervisor-token",
-        "TZ": "Europe/Prague",
+        "TZ": "Etc/UTC",
     }
     sh = shutil.which("sh")
     assert sh is not None
@@ -230,6 +247,7 @@ def test_addon_environment_harness_sees_what_the_services_get(tmp_path: Path) ->
 @needs_sh
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="Review 2026-11-29 N1, proposed ADR 107 point 3: the add-on's MCP inherits the "
     "Supervisor token, the Postgres superuser password and the admin keys (one xomtra-env).",
 )
@@ -245,6 +263,7 @@ def test_addon_mcp_gets_no_token_of_home_assistant_or_the_superuser(tmp_path: Pa
 @needs_sh
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="Review 2026-11-29 N1, proposed ADR 107 point 3: all services of the add-on run as "
     "one user; MCP can read /proc/<pid>/environ of the worker.",
 )

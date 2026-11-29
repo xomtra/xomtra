@@ -294,6 +294,22 @@ def test_every_table_function_is_refused_in_from() -> None:
 # ---- layer 2: the engine, should the guard ever let something through ---------------
 
 
+LOCKDOWN_REFUSAL = r"Permission Error|disabled|configuration has been locked"
+
+
+def test_lockdown_refusals_are_real_controls(tmp_path: Path) -> None:
+    """Positive control: without the lockdown the same kind of statement works."""
+    (tmp_path / "x.csv").write_text("a\n1\n")
+    con = duckdb.connect()
+    try:
+        assert con.execute(f"SELECT * FROM read_csv('{tmp_path}/x.csv')").fetchall() == [(1,)]
+        con.execute("SET memory_limit = '1GB'")
+        con.execute(f"COPY (SELECT 1) TO '{tmp_path}/out.csv'")
+        assert (tmp_path / "out.csv").exists()
+    finally:
+        con.close()
+
+
 @pytest.fixture
 def locked(tmp_path: Path) -> Any:
     allowed = tmp_path / "lake"
@@ -332,7 +348,8 @@ def locked(tmp_path: Path) -> Any:
 def test_locked_engine_refuses(locked: Any, sql: str) -> None:
     con, outside = locked
     (outside / "x.csv").write_text("a\n1\n")
-    with pytest.raises(duckdb.Error):
+    # Refused by the lockdown, not by a typo or a missing function.
+    with pytest.raises(duckdb.Error, match=LOCKDOWN_REFUSAL):
         con.execute(sql.format(outside=outside))
     assert not (outside / "out.csv").exists()
     assert not (outside / "export").exists()
@@ -340,6 +357,7 @@ def test_locked_engine_refuses(locked: Any, sql: str) -> None:
 
 def test_lake_is_attached_read_only(data: DataAccess) -> None:
     with data.trusted_cursor() as cur:
+        before = cur.execute("SELECT count(*) FROM lake.silver.states").fetchone()
         for sql in (
             "INSERT INTO lake.silver.states (entity_id) VALUES ('sensor.x')",
             "DELETE FROM lake.silver.states",
@@ -348,7 +366,10 @@ def test_lake_is_attached_read_only(data: DataAccess) -> None:
         ):
             with pytest.raises(duckdb.Error):
                 cur.execute(sql)
-        assert cur.execute("SELECT count(*) FROM lake.silver.states").fetchone()[0] > 0  # type: ignore[index]
+        # Nothing was written: the same rows as before, and the table is still there.
+        assert cur.execute("SELECT count(*) FROM lake.silver.states").fetchone() == before
+        assert before is not None
+        assert before[0] > 0
 
 
 # ---- layer 3: the views of the role, through the tool ---------------------------------
@@ -382,14 +403,30 @@ async def test_reader_never_reads_hidden_entities(data: DataAccess, sql: str) ->
     audit = MemoryAuditSink()
     result = await query(reader(data, audit), sql)
     text = " ".join(getattr(c, "text", "") for c in result.content)
+    assert not result.is_error, text
     assert "person.jana" not in text
     assert "device_tracker.phone" not in text
     assert len(audit.records) == 1
 
 
+async def test_hidden_entities_exist_for_the_admin(data: DataAccess) -> None:
+    """Positive control of the test above: the fixture has the hidden entities, the
+    Admin sees them, and the Reader gets the visible rows of the same query."""
+    settings = Settings(auth_mode="none", host="127.0.0.1", dev_roles=["xomtra.Admin"])  # type: ignore[arg-type]
+    admin = create_server(settings, data=data, audit=MemoryAuditSink())
+    sql = "SELECT DISTINCT entity_id FROM entities ORDER BY 1"
+    seen = (await query(admin, sql)).data
+    assert {"person.jana", "device_tracker.phone"} <= {r["entity_id"] for r in seen["rows"]}
+    visible = (await query(reader(data, MemoryAuditSink()), sql)).data
+    ids = {r["entity_id"] for r in visible["rows"]}
+    assert "sensor.temp" in ids
+    assert not ids & {"person.jana", "device_tracker.phone"}
+
+
 async def test_refused_queries_are_audited(data: DataAccess) -> None:
     audit = MemoryAuditSink()
     srv = reader(data, audit)
+    # The fixture's entities (person.jana, ...) are the shared test data of conftest.py.
     for sql in ("SELECT getenv('HOME')", "SELECT * FROM lake.silver.states", "DROP TABLE x"):
         result = await query(srv, sql)
         assert result.is_error

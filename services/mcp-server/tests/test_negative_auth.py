@@ -114,8 +114,10 @@ async def test_ingress_directory_error_fails_closed() -> None:
     app = ingress_app(Directory(RuntimeError("supervisor unavailable")))
     async with client(app) as c:
         resp = await c.get(ADMIN_PAGE, headers={**HEADERS, "x-remote-user-id": ADMIN_ID})
-    assert resp.status_code != 200
+    # Today the error surfaces as a server error (500); a 403 would be nicer, but either
+    # way the page is not served and nobody gets xomtra.Admin.
     assert resp.status_code in (403, 500, 502, 503)
+    assert "Retention" not in resp.text
 
 
 @pytest.mark.parametrize(
@@ -124,11 +126,11 @@ async def test_ingress_directory_error_fails_closed() -> None:
         {"x-forwarded-for": PROXY},
         {"x-real-ip": PROXY},
         {"forwarded": f"for={PROXY}"},
-        {"x-forwarded-for": f"{PROXY}, 10.0.0.9"},
+        {"x-forwarded-for": f"{PROXY}, 198.51.100.9"},
     ],
 )
 async def test_ingress_peer_address_cannot_be_spoofed_by_headers(spoof: dict[str, str]) -> None:
-    async with client(ingress_app(), peer="10.0.0.9") as c:
+    async with client(ingress_app(), peer="198.51.100.9") as c:
         resp = await c.get(
             ADMIN_PAGE,
             headers={
@@ -234,10 +236,17 @@ async def test_claude_access_tokens_are_short() -> None:
     """ADR 098: at most 60 minutes, however the setting is pushed."""
     p = provider()
     assert p._fastmcp_access_token_expiry_seconds <= 60 * 60
-    with pytest.raises(ValidationError):
-        Settings(auth_mode="ha", access_token_minutes=61, **AUDIT)  # type: ignore[arg-type]
-    with pytest.raises(ValidationError):
-        Settings(auth_mode="ha", access_token_minutes=0, **AUDIT)  # type: ignore[arg-type]
+    valid = {
+        "auth_mode": "ha",
+        "base_url": BASE,
+        "ha_url": "http://ha:8123",
+        "jwt_signing_key": SecretStr("k" * 40),
+        **AUDIT,
+    }
+    assert Settings(**valid, access_token_minutes=60).access_token_minutes == 60  # type: ignore[arg-type]
+    for minutes in (61, 0, 14):
+        with pytest.raises(ValidationError, match="access_token_minutes"):
+            Settings(**valid, access_token_minutes=minutes)  # type: ignore[arg-type]
 
 
 # ---- personal tokens -----------------------------------------------------------------
@@ -259,10 +268,10 @@ MCP_HEADERS = {"accept": "application/json, text/event-stream", "content-type": 
 async def test_only_the_exact_personal_token_is_accepted() -> None:
     store = MemoryTokenStore()
     a_info, a = store.issue(
-        owner="jana", description="a", role="xomtra.Admin", created_by=None, expires_at=None
+        owner="user-a", description="a", role="xomtra.Admin", created_by=None, expires_at=None
     )
     b_info, b = store.issue(
-        owner="petr", description="b", role="xomtra.Reader", created_by=None, expires_at=None
+        owner="user-b", description="b", role="xomtra.Reader", created_by=None, expires_at=None
     )
     a_secret = a.removeprefix(f"xmt_{a_info.id}_")
     variants = {
@@ -300,7 +309,7 @@ async def test_only_the_exact_personal_token_is_accepted() -> None:
 
 
 @pytest.mark.parametrize(
-    "host", ["0.0.0.0", "::", "192.168.1.10", "localhost.example.org", "127.0.0.1.nip.io", ""]
+    "host", ["0.0.0.0", "::", "192.0.2.10", "localhost.example.org", "127.0.0.1.nip.io", ""]
 )
 def test_no_sign_in_only_on_loopback(host: str) -> None:
     with pytest.raises(ValidationError):
@@ -341,6 +350,7 @@ def test_multi_tenant_entra_is_refused(tenant: str) -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=pytest.fail.Exception,  # "DID NOT RAISE": the tenant was accepted
     reason="Finding of the negative tests 2026-11-29: the multi-tenant check is case and "
     "space sensitive, Entra ID likely treats 'Common' as 'common' (unverified). A "
     "misconfiguration by the admin, not an outside attack.",
