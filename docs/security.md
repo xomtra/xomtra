@@ -119,6 +119,14 @@ functions do. A record of the sources `admin`, `upgrade` and `ha` must match the
 value; `env`, `os` and `fallback` exist only in the ingest process, which reports them
 (a false one would mislabel the log, not change the time zone in use).
 
+After the upgrade to 0.12, `setup.time_zone_upgrade(keep_utc, by)` (SECURITY DEFINER,
+executable by the ingest role only) decides once whether an older Docker installation
+stays on UTC: it consumes a marker table that no service role can read or write, takes
+no zone name (the pin is always `UTC`) and never replaces a choice of the admin GUI.
+Until it has run, `setup.time_zone()` reports no Home Assistant time zone, so no service
+leaves UTC before the decision. Names that are files of the zone directory but no zone
+(`localtime`, `posixrules`, `posix/…`, `right/…`) are refused.
+
 ## 4. `query_sql` in three layers (ADR 039)
 
 1. **SQL guard** (`sqlguard.py`, sqlglot): exactly one statement, only `SELECT`, set
