@@ -121,3 +121,55 @@ def test_memory_budget_setting_is_validated() -> None:
     assert IngestSettings(analysis_memory_budget="3GiB").analysis_memory_budget == "3GiB"
     with pytest.raises(ValueError, match="memory size"):
         IngestSettings(analysis_memory_budget="lots")
+
+
+def test_auto_never_goes_beyond_the_configured_window() -> None:
+    from xomtra_ingest import tasks
+
+    short = IngestSettings(edition="lite", correlation_windows_days=[90, 30])
+    windows, choice = tasks.correlation_windows(short, 80, 8192)
+    assert windows == [90, 30]
+    assert choice.window_days == 90
+    # a fixed window replaces the longest and caps the shorter ones
+    fixed = IngestSettings(correlation_windows_days=[365, 90, 30], analysis_window="60")
+    windows, _ = tasks.correlation_windows(fixed, 80, 8192)
+    assert windows == [60, 30]
+
+
+def test_find_correlations_wiring(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Counted series drive the choice; every window runs with the series cap and
+    keeps the choice; findings of other windows go only after the new ones."""
+    from contextlib import contextmanager
+
+    from xomtra_ingest import tasks
+
+    calls: list[tuple[str, object]] = []
+
+    @contextmanager
+    def lake():  # type: ignore[no-untyped-def]
+        yield "con"
+
+    class Result:
+        def __init__(self, days: int) -> None:
+            self.days = days
+
+        def as_dict(self) -> dict[str, int]:
+            return {"window_days": self.days}
+
+    def run(con: object, params: object) -> Result:
+        calls.append(("run", (params.window_days, params.max_series)))  # type: ignore[attr-defined]
+        return Result(params.window_days)  # type: ignore[attr-defined]
+
+    monkeypatch.setattr(tasks, "open_lake", lake)
+    monkeypatch.setattr(tasks.analysis_store, "with_overrides", lambda s: s)
+    monkeypatch.setattr(tasks, "_dismiss", lambda con, s: calls.append(("dismiss", None)))
+    monkeypatch.setattr(tasks.analysis_window, "mem_total_mib", lambda: 8192)
+    monkeypatch.setattr(tasks.correlations, "count_series", lambda con, params: 5000)
+    monkeypatch.setattr(tasks.correlations, "run", run)
+    monkeypatch.setattr(
+        tasks.correlations, "drop_other_windows", lambda con, w: calls.append(("drop", w))
+    )
+    out = tasks.find_correlations(IngestSettings(edition="lite"))
+    assert calls == [("run", (30, 1000)), ("drop", [30]), ("dismiss", None)]
+    assert out[0]["window"]["series"] == 5000
+    assert out[0]["window"]["series_dropped"] == 4000

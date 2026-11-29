@@ -211,18 +211,26 @@ def sync_outside_temperature(settings: IngestSettings | None = None) -> dict[str
 def correlation_windows(
     s: IngestSettings, series: int, ram_mib: int | None
 ) -> tuple[list[int], analysis_window.WindowChoice]:
-    """Windows of this run and the choice of the long one (ADR 078)."""
+    """Windows of this run and the choice of the long one (ADR 078).
+
+    The chosen window replaces the longest of ``correlation_windows_days``; ``auto``
+    never goes beyond that configured window, a fixed window is used as it is. The
+    shorter configured windows stay, capped at the chosen one.
+    """
     b = analysis_window.budget(s.edition.value, s.analysis_memory_budget, ram_mib)
+    longest = max(s.correlation_windows_days)
+    allowed = tuple(sorted({w for w in analysis_window.WINDOWS if w < longest} | {longest}))
     choice = analysis_window.choose(
         series,
         b,
         fixed=None if s.analysis_window == "auto" else int(s.analysis_window),
         max_series=correlations.MAX_SERIES,
+        windows=allowed,
     )
-    longest = max(s.correlation_windows_days)
-    windows = [choice.window_days if d == longest else d for d in s.correlation_windows_days]
-    if choice.mode == "auto":
-        windows = [min(d, choice.window_days) for d in windows]
+    windows = [
+        choice.window_days if d == longest else min(d, choice.window_days)
+        for d in s.correlation_windows_days
+    ]
     return sorted(set(windows), reverse=True), choice
 
 
@@ -237,6 +245,8 @@ def find_correlations(settings: IngestSettings | None = None) -> list[dict[str, 
             timezone=s.timezone,
             labels=s.labels,
         )
+        # Counted over 30 days, which is enough for every window: clean() keeps only
+        # series with data in the last 3 days, so a longer window never analyses more.
         series = correlations.count_series(con, base)
         windows, choice = correlation_windows(s, series, analysis_window.mem_total_mib())
         logger.info("Correlation windows %s: %s", windows, choice.as_dict())
@@ -248,7 +258,6 @@ def find_correlations(settings: IngestSettings | None = None) -> list[dict[str, 
                 choice.budget_mib,
                 choice.safe_mib,
             )
-        correlations.drop_other_windows(con, windows)
         for days in windows:
             params = correlations.CorrelationParams(
                 window_days=days,
@@ -265,6 +274,8 @@ def find_correlations(settings: IngestSettings | None = None) -> list[dict[str, 
                 structure_display=s.correlation_structure_display,
             )
             out.append({**correlations.run(con, params).as_dict(), "window": choice.as_dict()})
+        # Only once the new windows are written: a failed run keeps the old findings.
+        correlations.drop_other_windows(con, windows)
         _dismiss(con, s)
     return out
 
