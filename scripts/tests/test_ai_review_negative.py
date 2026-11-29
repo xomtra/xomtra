@@ -271,6 +271,9 @@ OUTAGES = [
     APIStatusError(502, "bad gateway"),
     APIStatusError(503, "unavailable"),
     APIStatusError(529, "Overloaded"),
+]
+# MD decided: a timeout or a lost connection fails every PR (a large diff could force one)
+NO_ANSWER = [
     APIConnectionError("Connection error."),
     APITimeoutError("Request timed out."),
     TimeoutError("timed out"),
@@ -287,6 +290,15 @@ def test_an_outage_passes_an_ordinary_pr_with_a_warning(monkeypatch, capsys, err
     assert "::warning::AI review did not run" in run.out
     assert run.comments
     assert "did not run" in run.comments[-1]
+
+
+@pytest.mark.parametrize("err", NO_ANSWER, ids=lambda e: type(e).__name__)
+@pytest.mark.parametrize("labels", [("analyzy",), ("security",), ()])
+def test_a_timeout_or_a_lost_connection_fails_every_pr(monkeypatch, capsys, err, labels) -> None:
+    run = drive(monkeypatch, capsys, labels=labels, model=err)
+    assert run.status == 1
+    assert "did not run" not in run.out
+    assert not any("did not run" in c for c in run.comments)
 
 
 @pytest.mark.parametrize("err", OUTAGES, ids=OUTAGE_IDS)
@@ -572,7 +584,7 @@ def _sdk_that_raises(monkeypatch: pytest.MonkeyPatch, err: Exception) -> None:
     [
         (APIStatusError(529, "Overloaded"), 0, ("analyzy",)),
         (APIStatusError(529, "Overloaded"), 1, ("security",)),
-        (APITimeoutError("t"), 0, ("analyzy",)),
+        (APITimeoutError("t"), 1, ("analyzy",)),
         (APIStatusError(401, "invalid x-api-key"), 1, ("analyzy",)),
         (APIStatusError(403, "credit balance"), 1, ("analyzy",)),
         (APIStatusError(400, "invalid request"), 1, ("analyzy",)),
@@ -584,9 +596,7 @@ def test_the_real_review_path_classifies_sdk_errors(monkeypatch, capsys, err, st
     _sdk_that_raises(monkeypatch, err)
     run = drive(monkeypatch, capsys, labels=labels, real_review=True)
     assert run.status == status
-    assert ("did not run" in run.out) == (
-        getattr(err, "status_code", 0) == 529 or isinstance(err, APITimeoutError)
-    )
+    assert ("did not run" in run.out) == (getattr(err, "status_code", 0) == 529)
 
 
 # --- 6. the workflow -------------------------------------------------------------------
