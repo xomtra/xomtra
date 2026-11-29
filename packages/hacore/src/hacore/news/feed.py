@@ -132,6 +132,7 @@ def _item(raw: Any) -> Item:
     if (
         not isinstance(raw["id"], str)
         or not _ID.fullmatch(raw["id"])
+        or not isinstance(raw["severity"], str)
         or raw["severity"] not in SEVERITIES
         or not isinstance(editions, list)
         or not editions
