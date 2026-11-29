@@ -48,7 +48,7 @@ OPS_PG_PASSWORD=<openssl rand -hex 32>   # role owning the Dagster + SQLMesh dat
 XOMTRA_STATES_RETENTION_DAYS=365            # state history
 XOMTRA_STATISTICS_5MIN_RETENTION_DAYS=365   # 5-minute statistics
 XOMTRA_STATISTICS_HOUR_RETENTION_DAYS=1825  # hourly statistics (5 years)
-XOMTRA_TIMEZONE=Europe/Prague           # time zone of the schedules
+# XOMTRA_TIMEZONE=Europe/Prague         # only to override Home Assistant's (ADR 108)
 XOMTRA_DAGSTER_BIND=127.0.0.1           # Dagster UI on loopback only
 ```
 

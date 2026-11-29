@@ -127,6 +127,16 @@ what you need, for example:
 | `ADMIN_CIDR` | all private ranges | limit the admin GUI to your admin machine's network |
 | `LAN_CIDR` | all private ranges | limit who may use the MCP endpoint |
 | `XOMTRA_HA_URL`, `XOMTRA_HA_TOKEN` | entered in the admin GUI | non-interactive install (they win over the GUI) |
+| `XOMTRA_TIMEZONE` | the time zone of the connected Home Assistant | another time zone than Home Assistant's (an IANA name such as `Europe/Prague`) |
+
+**Time zone (ADR 108).** The lake stores UTC. The time zone decides when the daily jobs
+run (retention 03:30, catalog 04:15, weekly findings Monday 07:00), where days and weeks
+of the MCP tools begin, and the hour of the day and day of the week in the analyses. The
+first of these wins: `XOMTRA_TIMEZONE`, the time zone of the connected Home Assistant
+(Settings → System → General), the container's `TZ` (not set by default), else UTC with
+a warning in the log. A change, also in Home Assistant, takes effect within 10 minutes
+without a restart. An installation upgraded from 0.11 or older without
+`XOMTRA_TIMEZONE` keeps UTC (a pin below `XOMTRA_TIMEZONE`, so setting it still wins).
 
 `./init-env.sh` asks these questions and writes `.env` for you (answer `local` to the
 access mode). After changing `.env`,

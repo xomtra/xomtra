@@ -1012,10 +1012,12 @@ class AdminApp:
         if not rows and not await asyncio.to_thread(status.catalog_profiled, data):
             # A new installation: the daily profile fills the catalog, not the ingest,
             # so explain the empty page instead of showing an empty table.
+            zone = await asyncio.to_thread(self.settings.time_zone)
             body += (
                 "<p class=muted>No profile yet. The catalog is profiled once a day at "
                 "04:15; a new installation shows its entities after the first night.</p>"
-                f"<p class=muted>Time zone: <bdi>{e(self.settings.timezone)}</bdi></p>"
+                f"<p class=muted>Time zone: <bdi>{e(zone.name)}</bdi> "
+                f"(source: {e(zone.source)})</p>"
             )
             return HTMLResponse(page("Catalog", body, user.get("username")))
         body += table(cols, [list(r.values()) for r in rows], numeric)

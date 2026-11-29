@@ -40,7 +40,9 @@ def main(argv: list[str] | None = None) -> None:
     )
     data = None
     try:
-        data = DataAccess.from_settings(LakeSettings.from_env(), timezone=settings.timezone)
+        data = DataAccess.from_settings(
+            LakeSettings.from_env(), timezone=lambda: settings.time_zone().name
+        )
     except ValueError as err:
         logger.warning("Lake pages disabled: %s", err)
     dsn = settings.audit_dsn

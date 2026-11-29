@@ -25,7 +25,7 @@ The two parts belong together. The catalog in Postgres lists the Parquet files o
 table; the files are in SeaweedFS. DuckLake never changes a Parquet file: inserts,
 deletes (as delete files), compaction (`merge_adjacent_files`) and rewrites
 (`rewrite_data_files`) always write new files. Old files are deleted only by the daily
-job `retention_daily` (03:30 in `XOMTRA_TIMEZONE`, UTC by default), and only files that
+job `retention_daily` (03:30 in the effective time zone: Home Assistant's unless set otherwise, see [docker.md](docker.md#optional-settings-env)), and only files that
 no snapshot still uses (snapshots are kept for 7 days) and that the previous run
 scheduled for deletion (at least 12 hours earlier). The same job deletes files that no catalog entry
 knows (orphans of aborted writes) once they are older than 7 days.

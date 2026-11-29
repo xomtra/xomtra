@@ -13,6 +13,7 @@ from typing import Annotated, Literal, Self
 from pydantic import AnyHttpUrl, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from hacore import timezone as tz
 from xomtra_mcp.access import DEFAULT_SESSION_DAYS
 from xomtra_mcp.ha_auth import DEFAULT_ACCESS_TOKEN_MINUTES, DEFAULT_ROLE_MAP, RoleMap
 
@@ -85,8 +86,9 @@ class Settings(BaseSettings):
     # Data tools over the lake (connection from XOMTRA_LAKE_* / XOMTRA_S3_*).
     data_enabled: bool = True
     query_timeout_seconds: float = Field(default=30.0, gt=0, le=300)
-    # Time zone of daily buckets in get_timeseries.
-    timezone: str = "UTC"
+    # Explicit time zone of daily buckets and weeks (ADR 108); empty: the admin GUI's
+    # choice, else Home Assistant's, else the OS's, else UTC (see time_zone_resolver).
+    timezone: str = ""
     # Answer guidelines: chosen on the admin page MCP setup and read from the audit
     # database (ADR 090); there are no environment variables for them.
 
@@ -183,6 +185,10 @@ class Settings(BaseSettings):
             "application_name": "xomtra-mcp",
         }
         return " ".join(f"{k}={_libpq(v)}" for k, v in parts.items())
+
+    def time_zone_resolver(self) -> tz.Resolver:
+        """Reads only ``setup.time_zone()``: the MCP role may call nothing else there."""
+        return tz.shared(self.timezone, self.audit_dsn)
 
 
 def _libpq(value: str) -> str:
