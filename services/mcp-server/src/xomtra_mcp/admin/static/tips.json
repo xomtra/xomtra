@@ -82,7 +82,9 @@
   "with area": "Podíl analyzovaných entit, které mají v Home Assistantu oblast.",
   "configured": "Počet dní z konfigurace instalace (volby doplňku nebo prostředí); platí, když tu není nic uloženo.",
   "current days": "Kolik dní se uchovává teď.",
-  "new days": "Kolik dní se bude uchovávat po změně."
+  "new days": "Kolik dní se bude uchovávat po změně.",
+  "Held by old snapshots": "Velikost souborů, které používají už jen starší snapshoty (cesta v čase, výchozí 7 dní) nebo zahozené tabulky. Až snapshoty vyprší, denní údržba soubory naplánuje ke smazání.",
+  "Files awaiting deletion": "Soubory, které už žádný snapshot nepoužívá. Denní údržba (03:30) je smaže při příštím běhu, do té doby zabírají místo v úložišti. Jejich velikost už katalog nezná, a proto není ani ve vedlejších kartách."
  },
  "de": {
   "Entities in HA": "Anzahl der Entitäten, die Home Assistant gerade meldet.",
@@ -167,7 +169,9 @@
   "with area": "Anteil der analysierten Entitäten mit einem Bereich in Home Assistant.",
   "configured": "Tage aus der Konfiguration der Installation (Optionen des Add-ons oder Umgebung); gilt, wenn hier nichts gespeichert ist.",
   "current days": "So viele Tage werden jetzt aufbewahrt.",
-  "new days": "So viele Tage werden nach der Änderung aufbewahrt."
+  "new days": "So viele Tage werden nach der Änderung aufbewahrt.",
+  "Held by old snapshots": "Größe der Dateien, die nur noch ältere Snapshots (Zeitreise, standardmäßig 7 Tage) oder gelöschte Tabellen nutzen. Wenn die Snapshots ablaufen, plant die tägliche Wartung die Dateien zum Löschen ein.",
+  "Files awaiting deletion": "Dateien, die kein Snapshot mehr nutzt. Die tägliche Wartung (03:30) löscht sie beim nächsten Lauf, bis dahin belegen sie Platz im Speicher. Ihre Größe steht nicht mehr im Katalog und daher auch nicht in den Karten daneben."
  },
  "en": {
   "Entities in HA": "Number of entities Home Assistant reports now.",
@@ -252,7 +256,9 @@
   "with area": "Share of analysed entities that have an area in Home Assistant.",
   "configured": "Days from the installation's configuration (the add-on's options or the environment); used when nothing is stored here.",
   "current days": "Days kept now.",
-  "new days": "Days kept after the change."
+  "new days": "Days kept after the change.",
+  "Held by old snapshots": "Size of the files that only older snapshots (time travel, 7 days by default) or dropped tables still use. When the snapshots expire, the daily maintenance schedules the files for deletion.",
+  "Files awaiting deletion": "Files that no snapshot uses any more. The daily maintenance (03:30) deletes them at its next run; until then they take space in the object storage. Their size is no longer in the catalog and not in the cards beside."
  },
  "nl": {
   "Entities in HA": "Aantal entiteiten dat Home Assistant nu meldt.",
@@ -337,7 +343,9 @@
   "with area": "Aandeel geanalyseerde entiteiten met een ruimte in Home Assistant.",
   "configured": "Dagen uit de configuratie van de installatie (opties van de add-on of de omgeving); geldt als hier niets is opgeslagen.",
   "current days": "Zoveel dagen worden nu bewaard.",
-  "new days": "Zoveel dagen worden na de wijziging bewaard."
+  "new days": "Zoveel dagen worden na de wijziging bewaard.",
+  "Held by old snapshots": "Grootte van de bestanden die alleen nog oudere snapshots (tijdreizen, standaard 7 dagen) of verwijderde tabellen gebruiken. Als de snapshots verlopen, plant het dagelijkse onderhoud de bestanden in voor verwijdering.",
+  "Files awaiting deletion": "Bestanden die geen snapshot meer gebruikt. Het dagelijkse onderhoud (03:30) verwijdert ze bij de volgende run; tot dan nemen ze ruimte in de opslag in. Hun grootte staat niet meer in de catalogus en dus ook niet in de kaarten ernaast."
  },
  "pl": {
   "Entities in HA": "Liczba encji, które Home Assistant teraz zgłasza.",
@@ -422,6 +430,8 @@
   "with area": "Udział analizowanych encji, które mają obszar w Home Assistant.",
   "configured": "Liczba dni z konfiguracji instalacji (opcje dodatku lub środowisko); obowiązuje, gdy nic tu nie zapisano.",
   "current days": "Liczba dni przechowywanych teraz.",
-  "new days": "Liczba dni przechowywanych po zmianie."
+  "new days": "Liczba dni przechowywanych po zmianie.",
+  "Held by old snapshots": "Rozmiar plików, których używają już tylko starsze snapshoty (podróż w czasie, domyślnie 7 dni) lub usunięte tabele. Gdy snapshoty wygasną, codzienna konserwacja planuje pliki do usunięcia.",
+  "Files awaiting deletion": "Pliki, których nie używa już żaden snapshot. Codzienna konserwacja (03:30) usuwa je przy następnym uruchomieniu, do tego czasu zajmują miejsce w magazynie. Ich rozmiaru nie ma już w katalogu, więc nie ma go też w kartach obok."
  }
 }
