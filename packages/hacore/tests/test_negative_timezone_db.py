@@ -248,6 +248,19 @@ def test_mcp_role_may_run_no_other_new_function_and_create_nothing(db: Db) -> No
     ) == [(False,)]
 
 
+def test_only_the_ingest_records_and_only_two_roles_store_the_ha_time_zone(db: Db) -> None:
+    grants = {
+        "setup.time_zone()": {"audit_user", "audit_admin_user", "ops_user"},
+        "setup.ha_instance_time_zone(uuid,text)": {"audit_admin_user", "ops_user"},
+        "setup.time_zone_effective(text,text,text)": {"ops_user"},
+        "setup.time_zone_valid(text)": set(),
+    }
+    for fn, allowed in grants.items():
+        for key, role in db.roles.items():
+            got = db.rows("SELECT has_function_privilege(%s, %s, 'EXECUTE')", (role, fn))[0][0]
+            assert got is (key in allowed), (fn, key)
+
+
 def test_no_new_function_is_open_to_public(db: Db) -> None:
     for fn in NEW_FUNCTIONS:
         assert db.rows("SELECT has_function_privilege('public', %s, 'EXECUTE')", (fn,)) == [
@@ -321,12 +334,23 @@ def test_the_ingest_cannot_forge_a_choice_or_a_source(db: Db, source: str) -> No
     assert db.rows("SELECT count(*) FROM setup.time_zone_change") == [(0,)]
 
 
-def test_an_effective_record_from_the_admin_source_is_no_choice(db: Db) -> None:
-    """Recording ``admin`` as the effective source must not create a setting."""
-    db.rows("SELECT setup.time_zone_effective('Asia/Tokyo', 'admin', 'ingest')", key="ops_user")
+def test_the_ingest_cannot_record_a_source_that_does_not_hold_the_value(db: Db) -> None:
+    """``admin`` without a choice, or ``ha`` with another zone than Home Assistant's, is refused."""
+    import psycopg2
+
+    _bind(db)  # Home Assistant: Europe/Prague
+    for tz_name, source in (("Asia/Tokyo", "admin"), ("Asia/Tokyo", "ha")):
+        with pytest.raises(psycopg2.errors.RaiseException, match="does not hold"):
+            db.rows(
+                "SELECT setup.time_zone_effective(%s, %s, 'ingest')", (tz_name, source), "ops_user"
+            )
     assert db.rows("SELECT setting, setting_source FROM setup.time_zone()", key="audit_user") == [
         (None, None)
     ]
+    assert db.rows("SELECT count(*) FROM setup.time_zone_change") == [(0,)]
+    assert db.rows(
+        "SELECT setup.time_zone_effective('Europe/Prague', 'ha', 'ingest')", key="ops_user"
+    ) == [(True,)]
 
 
 def test_the_ingest_cannot_write_a_choice_directly(db: Db) -> None:
@@ -343,7 +367,7 @@ def test_the_ingest_cannot_write_a_choice_directly(db: Db) -> None:
 def test_hostile_recorder_name_is_stored_literally_and_bounded(db: Db) -> None:
     by = "x'); DROP TABLE setup.time_zone_change; --" + "y" * 500
     assert db.rows(
-        "SELECT setup.time_zone_effective('Asia/Tokyo', 'ha', %s)", (by,), "ops_user"
+        "SELECT setup.time_zone_effective('Asia/Tokyo', 'os', %s)", (by,), "ops_user"
     ) == [(True,)]
     assert db.rows("SELECT changed_by FROM setup.time_zone_change") == [(by[:200],)]
 
@@ -365,7 +389,7 @@ def test_hostile_recorder_name_is_stored_literally_and_bounded(db: Db) -> None:
     ],
 )
 def test_the_log_is_append_only_for_every_service(db: Db, key: str, sql: str) -> None:
-    db.rows("SELECT setup.time_zone_effective('Asia/Tokyo', 'ha', 'ingest')", key="ops_user")
+    db.rows("SELECT setup.time_zone_effective('Asia/Tokyo', 'os', 'ingest')", key="ops_user")
     _refused(db, key, sql)
     assert db.rows("SELECT value FROM setup.time_zone_change") == [("Asia/Tokyo",)]
 
@@ -397,12 +421,6 @@ def test_a_released_instance_gives_no_time_zone(db: Db) -> None:
     ) == [(False,)]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="ADR 108 bod 1.3: Home Assistant's time zone only while the binding is valid; "
-    "setup.time_zone() still returns it during an unresolved conflict",
-)
 def test_no_ha_time_zone_during_an_unresolved_conflict(db: Db) -> None:
     inst = _bind(db)
     PostgresInstanceStore(db.dsn("ops_user")).conflict(
@@ -414,12 +432,6 @@ def test_no_ha_time_zone_during_an_unresolved_conflict(db: Db) -> None:
     assert db.rows("SELECT ha FROM setup.time_zone()", key="audit_user") == [(None,)]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="ADR 108 bod 1.3: Home Assistant's time zone only while no reset runs; "
-    "setup.time_zone() still returns it while a data reset is unfinished",
-)
 def test_no_ha_time_zone_while_a_reset_runs(db: Db) -> None:
     _bind(db)
     db.rows("INSERT INTO setup.data_reset (backup, requested_by) VALUES ('none', 'test')")
