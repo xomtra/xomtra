@@ -225,6 +225,17 @@ def prompt(pr: dict[str, Any], diff: str, fence: str | None = None) -> str:
     return "\n".join(parts)
 
 
+def parse(body: str) -> dict[str, Any]:
+    """The model's answer, refused when it is not JSON or lacks a required key."""
+    result = json.loads(body)
+    if not isinstance(result, dict):
+        raise TypeError("the answer is outside the schema (not an object)")
+    missing = [k for k in SCHEMA["required"] if k not in result]
+    if missing:
+        raise ValueError(f"the answer is outside the schema (missing {', '.join(missing)})")
+    return result
+
+
 def review(text: str) -> dict[str, Any]:
     import anthropic  # noqa: PLC0415 - only the CI run needs the SDK
 
@@ -250,11 +261,7 @@ def review(text: str) -> dict[str, Any]:
         raise RuntimeError("the model declined to review this pull request")
     if message.stop_reason == "max_tokens":
         raise RuntimeError("the review was cut off (max_tokens)")
-    body = next(b.text for b in message.content if b.type == "text")
-    result = json.loads(body)
-    missing = [k for k in SCHEMA["required"] if not isinstance(result, dict) or k not in result]
-    if missing:
-        raise ValueError(f"the answer is outside the schema (missing {', '.join(missing)})")
+    result = parse(next(b.text for b in message.content if b.type == "text"))
     result["model"] = message.model
     usage = message.usage
     result["tokens"] = (usage.input_tokens, usage.output_tokens)
@@ -408,13 +415,16 @@ def unavailable(err: BaseException) -> str | None:
 
 def strict(repo: str, number: int, labels: list[str]) -> str | None:
     """Why this PR may not pass without a review, or None for an ordinary PR."""
-    if "security" in labels:
+    if any(label.lower() == "security" for label in labels):
         return "it has the label security"
     for page in range(1, 31):  # the API lists at most 3000 files
         changed = github("GET", f"/repos/{repo}/pulls/{number}/files?per_page=100&page={page}")
         for f in changed:
-            if f["filename"].startswith(CI_PATHS):
-                return f"it changes {f['filename']} (checks and CI)"
+            # A rename names the new path; the old one counts too (moving a workflow out
+            # of .github/ changes the checks as much as editing it).
+            for name in (f["filename"], f.get("previous_filename") or ""):
+                if name.startswith(CI_PATHS):
+                    return f"it changes {name} (checks and CI)"
         if len(changed) < 100:
             break
     return None

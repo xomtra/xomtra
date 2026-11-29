@@ -1,6 +1,7 @@
 """PR rules and the rendering of the AI review (ADR 103); no network, no SDK."""
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -246,7 +247,7 @@ def test_only_an_outage_of_the_service_counts_as_one(err: Exception, outage: boo
 def outage_run(
     monkeypatch: pytest.MonkeyPatch,
     labels: list[str],
-    changed: list[str] | Exception,
+    changed: list[str] | list[dict[str, str]] | Exception,
     err: Exception | None = None,
 ) -> tuple[int, list[str]]:
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
@@ -261,7 +262,9 @@ def outage_run(
         if "/files" in path:
             if isinstance(changed, Exception):
                 raise changed
-            return [{"filename": f} for f in changed]
+            page = int(path.rsplit("page=", 1)[1])
+            items = [f if isinstance(f, dict) else {"filename": f} for f in changed]
+            return items[(page - 1) * 100 : page * 100]
         return {**pr_data, "head": {"sha": "0123456789abcdef"}}
 
     def down(_text: str) -> dict[str, Any]:
@@ -289,8 +292,11 @@ def test_an_outage_lets_an_ordinary_pr_pass_with_a_warning(
     ("labels", "changed"),
     [
         (["security"], ["docs/x.md"]),
+        (["Security"], ["docs/x.md"]),
+        (["infra"], [{"filename": "docs/ci.yml", "previous_filename": ".github/workflows/ci.yml"}]),
         (["infra"], [".github/workflows/ci.yml"]),
         (["infra"], ["scripts/ai_review.py.lock"]),
+        # the CI file is on the second page of the API's list
         (["analyzy"], [f"docs/{i}.md" for i in range(100)] + ["scripts/pr_rules.py"]),
     ],
 )
@@ -298,7 +304,7 @@ def test_an_outage_fails_security_and_ci_changes(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     labels: list[str],
-    changed: list[str],
+    changed: list[Any],
 ) -> None:
     status, posted = outage_run(monkeypatch, labels, changed, APIStatusError(529, "Overloaded"))
     assert status == 1
@@ -322,3 +328,38 @@ def test_doubts_are_listed_apart_from_findings() -> None:
     assert "### To verify (not findings)" in body
     assert "maybe &lt;b&gt;racy&lt;/b&gt;" in body
     assert "to_verify" in ai.SCHEMA["required"]
+
+
+def test_files_past_the_first_page_are_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without paging, the second page (and its CI file) would be missed."""
+    pages: list[str] = []
+
+    def fake_github(_method: str, path: str, body: Any = None, accept: str | None = None) -> Any:
+        pages.append(path)
+        first = [{"filename": f"docs/{i}.md"} for i in range(100)]
+        return first if path.endswith("page=1") else [{"filename": ".github/x.yml"}]
+
+    monkeypatch.setattr(ai, "github", fake_github)
+    assert ai.strict("o/r", 1, ["analyzy"]) == "it changes .github/x.yml (checks and CI)"
+    assert len(pages) == 2
+
+
+@pytest.mark.parametrize(
+    "answer",
+    ["not json", "[]", '{"summary": "s", "verdict": "approve", "findings": []}'],
+)
+def test_an_answer_outside_the_schema_fails_the_check(
+    monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    with pytest.raises((ValueError, TypeError), match=r"schema|Expecting"):
+        ai.parse(answer)
+
+    def review_via_parse(_text: str) -> dict[str, Any]:
+        return ai.parse(answer)
+
+    status, _ = outage_run(monkeypatch, ["analyzy"], ["docs/x.md"])
+    assert status == 0  # the outage case of the helper, for contrast
+    monkeypatch.setattr(ai, "review", review_via_parse)
+    assert ai.main() == 1
+    full = {k: [] for k in ai.SCHEMA["required"]} | {"summary": "s", "verdict": "approve"}
+    assert ai.parse(json.dumps(full)) == full
