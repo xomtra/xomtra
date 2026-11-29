@@ -11,7 +11,9 @@ import re
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-PATTERN = re.compile(r"hacore\.news|from hacore import[^\n]*\bnews\b|\bnews\.(item|feed_state)")
+PATTERN = re.compile(
+    r"hacore\.news|from hacore import[^\n]*\bnews\b|(\bnews|\"news\")\s*\.\s*(\w|\")"
+)
 
 
 def test_only_the_admin_imports_the_news_channel() -> None:
@@ -35,5 +37,9 @@ def test_the_check_finds_an_import() -> None:
         "from hacore.news.store import PostgresNewsStore",
         "from hacore import lake, news",
         "SELECT title FROM news.item",
+        "SELECT max_seq FROM news.key_state",
+        "DELETE FROM news.revoked_key",
+        'SELECT * FROM "news"."feed_state"',
+        "SELECT * FROM news . dismissal",
     ):
         assert PATTERN.search(line), line
