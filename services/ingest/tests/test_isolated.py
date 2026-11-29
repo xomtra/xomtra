@@ -165,7 +165,7 @@ def test_settings_do_not_cross_the_pipe(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(isolated, "run_isolated", fake)
     sched = _scheduler(_job)
     assert sched.run_job("catalog_daily")
-    assert sent == [(worker._with_env_settings, _job, (), 0)]
+    assert sent == [(worker._with_env_settings, _job, (), 0, False)]
 
 
 def test_watch_failure_stops_the_child(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -227,7 +227,7 @@ def test_the_retry_gets_the_history_and_one_step_down(monkeypatch: pytest.Monkey
     store.finish(store.start("catalog_daily", "schedule"), "success", None, _night(90, 700))
     assert sched.run_job("catalog_daily", "schedule")
     history = (analysis_window.PastRun(90, "auto", 1024, 700),)
-    assert sent == [(_job, history, 0), (_job, history, 1)]
+    assert sent == [(_job, history, 0, False), (_job, history, 1, True)]
     assert store.results[3]["peak_rss_mib"] == 500
 
 
@@ -294,6 +294,23 @@ def test_a_night_after_two_out_of_memory_runs_starts_one_step_shorter(
     assert not sched.run_job("catalog_daily", "schedule")  # both runs out of memory
     assert sched.run_job("catalog_daily", "schedule")  # the next night
     assert [a[2] for a in sent] == [0, 1, 1]
+
+
+def test_unreadable_past_runs_fall_back_to_the_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[tuple[object, ...]] = []
+
+    def fake(fn: object, *args: object) -> isolated.IsolatedResult:
+        sent.append(args)
+        return isolated.IsolatedResult({"ok": 1}, 10.0)
+
+    def broken(*_a: object) -> None:
+        raise OSError("database gone")
+
+    monkeypatch.setattr(isolated, "run_isolated", fake)
+    sched = _scheduler(_job)
+    monkeypatch.setattr(sched.store, "outcomes", broken)
+    assert sched.run_job("catalog_daily", "schedule")
+    assert sent == [(_job, (), 0, False)]
 
 
 async def test_event_loop_keeps_running_while_the_child_dies() -> None:

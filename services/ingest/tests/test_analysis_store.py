@@ -118,7 +118,7 @@ def test_correlation_windows_by_the_memory_budget() -> None:
 
 
 def test_correlation_windows_follow_the_past_nights() -> None:
-    from hacore.analysis_window import PastRun
+    from hacore.analysis_window import NoShorterWindow, PastRun
     from xomtra_ingest import tasks
 
     lite = IngestSettings(edition="lite")
@@ -138,8 +138,13 @@ def test_correlation_windows_follow_the_past_nights() -> None:
     windows, choice = tasks.correlation_windows(fixed, 80, 8192, step_down=1)
     assert windows == [270, 30]
     assert choice.reason == "retry after running out of memory"
-    # 30 days cannot get shorter
+    # 30 days cannot get shorter: a later night keeps it, the retry does not repeat it
     assert tasks.correlation_windows(lite, 5000, 8192, step_down=1)[0] == [30]
+    with pytest.raises(NoShorterWindow, match="30 days"):
+        tasks.correlation_windows(lite, 5000, 8192, step_down=1, retry=True)
+    with pytest.raises(NoShorterWindow):  # the night already started at the minimum
+        tasks.correlation_windows(fixed, 80, 8192, step_down=7, retry=True)
+    assert tasks.correlation_windows(fixed, 80, 8192, step_down=2, retry=True)[0] == [180, 30]
 
 
 def test_memory_budget_setting_is_validated() -> None:
