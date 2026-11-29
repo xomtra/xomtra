@@ -43,7 +43,9 @@ Add an entry under `[Unreleased]` in every pull request with a user-visible chan
 - **Upgrade test in CI** (ADR 101): the jobs `upgrade (compose)` and
   `upgrade (add-on)` start the previous release with data and upgrade it to the commit;
   `scripts/release.py prepare` requires an upgrade note recommending a backup when the
-  schema changed. Plan for a major upgrade of Postgres in docs/setup/backup.md.
+  schema changed. Plan for a major upgrade of Postgres in docs/setup/backup.md. The
+  compose job writes a sentinel finding and a dismissal before the upgrade and checks
+  that both are kept.
 
 ### Security
 

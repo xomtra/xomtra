@@ -22,6 +22,8 @@ if lost:
     problems.append(f"findings lost: {lost[:5]}")
 if after["lake_version"] != lake_version:
     problems.append(f"lake schema version {after['lake_version']}, expected {lake_version}")
+if "upgrade-sentinel" not in before["finding_ids"]:
+    problems.append("the sentinel finding was not written before the upgrade")
 if before["rows"].get("bronze.ha_states", 0) <= 0:
     problems.append("the previous version wrote no states: the test proves nothing")
 for p in problems:
