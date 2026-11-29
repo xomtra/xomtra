@@ -313,12 +313,6 @@ def test_the_python_store_refuses_no_zone_before_the_database(db: Db, name: str)
     assert all(v is None or tz.valid(v) == v for v, _, _ in db.settings())
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="F2: PostgresTimeZoneStore.choose checks valid(name) but sends the unstripped "
-    "name, so ' Asia/Tokyo ' ends as a database error (StoreError, '503 store "
-    "unavailable') instead of the stripped choice or a ValueError",
-)
 def test_the_python_store_chooses_the_name_valid_returns(db: Db) -> None:
     store = tz.PostgresTimeZoneStore(db.dsn("audit_admin_user"))
     assert tz.valid(" Asia/Tokyo ") == "Asia/Tokyo"

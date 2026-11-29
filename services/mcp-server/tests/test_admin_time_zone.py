@@ -165,3 +165,27 @@ async def test_a_failed_store_is_audited_as_an_error(db: Stored) -> None:
         )
     outcomes = [r.outcome for r in audit.records if r.tool == "admin:time_zone_setting"]
     assert outcomes == ["ok", "error"]
+
+
+async def test_a_name_the_database_does_not_know_is_refused(
+    db: Stored, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unknown(self: Any, name: str | None, by: str) -> bool:
+        raise ValueError("a time zone name the database does not know")
+
+    monkeypatch.setattr(AdminSettings, "choose_time_zone", unknown)
+    async with client(MemoryAuditSink()) as c:
+        bad = await c.post(
+            "/admin/analysis/time-zone", data={"action": "save", "time_zone": "UTC"}, headers=ORIGIN
+        )
+    assert bad.status_code == 400
+    assert "the database does not know" in bad.text
+
+
+def test_the_page_offers_zones_not_old_links() -> None:
+    from xomtra_mcp.admin.time_zone import zone_names
+
+    names = set(zone_names())
+    assert "Europe/Kyiv" in names
+    assert "Europe/Prague" in names
+    assert "US/Eastern" not in names
