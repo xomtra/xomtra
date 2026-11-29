@@ -119,8 +119,30 @@ def test_an_upgrade_fragment_is_the_upgrade_note(
     _fragment(tree, "7.changed.md", "- Upgrade test in CI, see docs/setup/backup.md.\n")
     with pytest.raises(release.ReleaseError, match=r"changelog\.d/<PR>\.upgrade\.md"):
         release.prepare(release.Version.parse("0.2.0"), lock=False)
-    _fragment(tree, "7.upgrade.md", "The audit schema changes: make a backup first.\n")
+    # An upgrade fragment that recommends no backup is no note either.
+    upgrade = _fragment(tree, "7.upgrade.md", "The audit schema changes.\n")
+    with pytest.raises(release.ReleaseError, match=r"changelog\.d/<PR>\.upgrade\.md"):
+        release.prepare(release.Version.parse("0.2.0"), lock=False)
+    upgrade.write_text("The audit schema changes: make a backup first.\n", encoding="utf-8")
     release.prepare(release.Version.parse("0.2.0"), lock=False)
+
+
+def test_a_duplicate_heading_under_unreleased_stops_the_release(tree: Path) -> None:
+    """Merging by heading must not drop the entries of a second block of the same name."""
+    changelog = (tree / "CHANGELOG.md").read_text(encoding="utf-8")
+    twice = "### Added\n\n- Something new.\n\n### Added\n\n- Again.\n\n"
+    (tree / "CHANGELOG.md").write_text(
+        changelog.replace("### Added\n\n- Something new.\n\n", twice, 1), encoding="utf-8"
+    )
+    _fragment(tree, "8.fixed.md", "- Fix.\n")
+    with pytest.raises(release.ReleaseError, match="twice"):
+        release.prepare(release.Version.parse("0.2.0"), lock=False)
+
+
+def test_pr_rules_knows_the_kinds_of_the_release() -> None:
+    for kind in release.FRAGMENT_KINDS:
+        assert rules.FRAGMENT.match(f"changelog.d/1.{kind}.md"), kind
+    assert not rules.FRAGMENT.match("changelog.d/1.other.md")
 
 
 def _changed(*names: str, status: str = "modified") -> list[dict[str, Any]]:
@@ -133,9 +155,22 @@ def test_only_the_release_branch_writes_the_changelogs() -> None:
     for name in ("CHANGELOG.md", "addon/xomtra/CHANGELOG.md"):
         errors, _ = rules.check(feature, _changed(name))
         assert any("release only" in e for e in errors)
-    release_pr = {**feature, "head": {"ref": "release-0.12.0"}}
+    # A rename or a deletion is an edit too.
+    renamed = [
+        {**_changed("NOTES.md")[0], "status": "renamed", "previous_filename": "CHANGELOG.md"}
+    ]
+    for edit in (renamed, _changed("CHANGELOG.md", status="removed")):
+        errors, _ = rules.check(feature, edit)
+        assert any("release only" in e for e in errors)
+    # Only release-X.Y.Z (or -rc.N) spares the release PR; it also gets no fragment warning.
+    for ref in ("release-foo", "release-0.12", "release-0.12.0x", "xrelease-0.12.0"):
+        errors, _ = rules.check({**feature, "head": {"ref": ref}}, _changed("CHANGELOG.md"))
+        assert any("release only" in e for e in errors), ref
     removed = _changed("changelog.d/7.fixed.md", status="removed")
-    assert rules.check(release_pr, _changed("CHANGELOG.md") + removed) == ([], [])
+    version = _changed("CHANGELOG.md", "packages/hacore/pyproject.toml", "addon/xomtra/config.yaml")
+    for ref in ("release-0.12.0", "release-0.12.0-rc.1"):
+        release_pr = {**feature, "head": {"ref": ref}}
+        assert rules.check(release_pr, version + removed) == ([], []), ref
 
 
 def test_fragment_names_are_checked() -> None:

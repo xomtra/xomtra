@@ -33,7 +33,7 @@ LINE_GOAL = 400
 # ADR 105 point 3: pull requests add changelog.d/<PR>.<kind>.md; only the release PR
 # (branch release-X.Y.Z, docs/releasing.md) writes the changelogs themselves.
 CHANGELOGS = ("CHANGELOG.md", "addon/xomtra/CHANGELOG.md")
-RELEASE_BRANCH = "release-"
+RELEASE_BRANCH = re.compile(r"^release-\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?$")
 FRAGMENTS = "changelog.d/"
 FRAGMENT = re.compile(
     r"^changelog\.d/(?:([1-9]\d*)\.(?:upgrade|added|changed|deprecated|removed|fixed|security)\.md"
@@ -66,16 +66,21 @@ def changelog_rules(pr: dict[str, Any], files: list[dict[str, Any]]) -> tuple[li
     """(errors, warnings) of the CHANGELOG fragments (ADR 105 point 3)."""
     errors: list[str] = []
     warnings: list[str] = []
-    branch = (pr.get("head") or {}).get("ref") or ""
-    changed = [f for f in files if f.get("status") != "removed"]
-    names = [f["filename"] for f in changed]
-    if not branch.startswith(RELEASE_BRANCH):
+    # The branch name is chosen by the author: it only spares the release PR the error.
+    # The maintainer's review of that PR is the gate.
+    release = bool(RELEASE_BRANCH.match((pr.get("head") or {}).get("ref") or ""))
+    # A rename or a deletion of a changelog counts as an edit of it.
+    touched = {f["filename"] for f in files} | {
+        f["previous_filename"] for f in files if f.get("previous_filename")
+    }
+    if not release:
         errors += [
             f"{n} is written by the release only: add changelog.d/<PR>.<kind>.md instead "
             "(changelog.d/README.md)."
-            for n in names
-            if n in CHANGELOGS
+            for n in CHANGELOGS
+            if n in touched
         ]
+    names = [f["filename"] for f in files if f.get("status") != "removed"]
     fragments = [n for n in names if n.startswith(FRAGMENTS)]
     for name in fragments:
         match = FRAGMENT.match(name)
@@ -86,7 +91,8 @@ def changelog_rules(pr: dict[str, Any], files: list[dict[str, Any]]) -> tuple[li
             )
         elif match.group(1) and int(match.group(1)) != pr.get("number"):
             warnings.append(f"{name}: the number is not this pull request (#{pr.get('number')}).")
-    if any(n.startswith(PRODUCT) and not not_counted(n) for n in names) and not fragments:
+    code = any(n.startswith(PRODUCT) and not not_counted(n) for n in names)
+    if code and not fragments and not release:
         warnings.append(
             "Product code changes without a fragment in changelog.d/: add one for a "
             "user-visible change (ADR 105)."
