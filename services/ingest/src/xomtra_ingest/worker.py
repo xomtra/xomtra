@@ -168,7 +168,8 @@ ISOLATED_JOBS = frozenset({"catalog_daily"})
 # The nightly analysis: its window follows the past runs and a run that runs out of
 # memory is retried once, one step shorter (ADR 078 point 4).
 ANALYSIS_JOB = "catalog_daily"
-HISTORY_NIGHTS = 14
+RETRY_TRIGGER = "retry-out-of-memory"
+HISTORY_RUNS = 30  # about 14 nights, with the retries
 
 
 def _mib(value: float | None) -> int | None:
@@ -182,8 +183,8 @@ def _with_env_settings(fn: Callable[..., Any], *args: Any) -> Any:
 
 
 def past_runs(results: Iterable[Any]) -> tuple[analysis_window.PastRun, ...]:
-    """The nightly analyses (newest first) from their results; stops at the first
-    record without a window (before ADR 078) or one it cannot read."""
+    """The successful nightly analyses (newest first) from their results; stops at the
+    first record without a window (before ADR 078) or one it cannot read."""
     out = []
     for r in results:
         try:
@@ -200,6 +201,19 @@ def past_runs(results: Iterable[Any]) -> tuple[analysis_window.PastRun, ...]:
         except (KeyError, IndexError, TypeError, ValueError, AttributeError):
             break
     return tuple(out)
+
+
+def failed_nights(outcomes: Iterable[tuple[str, str, Any]]) -> int:
+    """Nights since the last success whose retry ran out of memory too (newest first,
+    ``(trigger, status, result)``): the next night starts that many steps shorter, so
+    a window that fails twice is not tried again every night."""
+    n = 0
+    for trigger, status, result in outcomes:
+        if status == "success":
+            break
+        if trigger == RETRY_TRIGGER and isinstance(result, dict) and result.get("out_of_memory"):
+            n += 1
+    return n
 
 
 # ---- run store ----------------------------------------------------------------------
@@ -221,7 +235,7 @@ class RunStore(Protocol):
     def finish(self, run_id: int, status: str, error: str | None, result: Any) -> None: ...
     def last_success(self, job: str) -> datetime | None: ...
     def recent(self, limit: int = 50) -> list[Run]: ...
-    def successes(self, job: str, limit: int) -> list[Any]: ...
+    def outcomes(self, job: str, limit: int) -> list[tuple[str, str, Any]]: ...
     def get_cursor(self, name: str) -> str | None: ...
     def set_cursor(self, name: str, value: str) -> None: ...
 
@@ -256,10 +270,10 @@ class MemoryRunStore:
     def recent(self, limit: int = 50) -> list[Run]:
         return list(reversed(self.runs))[:limit]
 
-    def successes(self, job: str, limit: int) -> list[Any]:
-        """Results of the successful runs of ``job``, newest first."""
-        done = [r for r in reversed(self.runs) if r.job == job and r.status == "success"]
-        return [self.results.get(r.run_id) for r in done[:limit]]
+    def outcomes(self, job: str, limit: int) -> list[tuple[str, str, Any]]:
+        """``(trigger, status, result)`` of the finished runs of ``job``, newest first."""
+        done = [r for r in reversed(self.runs) if r.job == job and r.status != "running"]
+        return [(r.trigger, r.status, self.results.get(r.run_id)) for r in done[:limit]]
 
     def get_cursor(self, name: str) -> str | None:
         return self.cursors.get(name)
@@ -337,14 +351,14 @@ class PostgresRunStore:
             )
             return [Run(*row) for row in cur.fetchall()]
 
-    def successes(self, job: str, limit: int) -> list[Any]:
+    def outcomes(self, job: str, limit: int) -> list[tuple[str, str, Any]]:
         with self._lock, self._conn.cursor() as cur:
             cur.execute(
-                "SELECT result FROM worker.job_run WHERE job = %s AND status = 'success' "
-                "ORDER BY run_id DESC LIMIT %s",
+                "SELECT trigger, status, result FROM worker.job_run WHERE job = %s "
+                "AND status <> 'running' ORDER BY run_id DESC LIMIT %s",
                 (job, limit),
             )
-            return [row[0] for row in cur.fetchall()]
+            return [(str(t), str(st), res) for t, st, res in cur.fetchall()]
 
     def get_cursor(self, name: str) -> str | None:
         row = self._one("SELECT value FROM worker.cursor WHERE name = %s", (name,))
@@ -463,13 +477,17 @@ class Scheduler:
         step shorter when it runs out of memory (ADR 078 point 4)."""
         if job != ANALYSIS_JOB:
             return self._run_isolated(job, fn, run_id, started, ()) is True
-        history = past_runs(self.store.successes(job, HISTORY_NIGHTS))
-        done = self._run_isolated(job, fn, run_id, started, (history, 0))
+        outcomes = self.store.outcomes(job, HISTORY_RUNS)
+        history = past_runs(r for _t, status, r in outcomes if status == "success")
+        down = failed_nights(outcomes)
+        if down:
+            logger.warning("Job %s: %d nights out of memory, %d steps shorter", job, down, down)
+        done = self._run_isolated(job, fn, run_id, started, (history, down))
         if done is not None:
             return done
         logger.warning("Job %s ran out of memory: retry with a window one step shorter", job)
-        retry_id = self.store.start(job, "retry-out-of-memory")
-        return self._run_isolated(job, fn, retry_id, time.monotonic(), (history, 1)) is True
+        retry_id = self.store.start(job, RETRY_TRIGGER)
+        return self._run_isolated(job, fn, retry_id, time.monotonic(), (history, down + 1)) is True
 
     def _run_isolated(
         self,
