@@ -16,6 +16,7 @@ import pytest
 
 from hacore import migrations as mig
 from hacore import timezone as tz
+from hacore.ha_instance import Identity, PostgresInstanceStore, check, fingerprint
 
 DSN = os.environ.get("XOMTRA_TEST_PG_DSN")
 needs_pg = pytest.mark.skipif(not DSN, reason="needs XOMTRA_TEST_PG_DSN (a Postgres superuser)")
@@ -113,6 +114,11 @@ def test_time_zone_functions_and_grants(pg: tuple[Any, str]) -> None:
     assert _as(connect, "tz_ops", rec, ("UTC", "fallback")) == [(True,)]
     with pytest.raises(Exception, match="not allowed"):
         _as(connect, "tz_ops", rec, ("UTC", "upgrade"))
+    # A source must hold the time zone recorded for it: the ingest cannot log a choice
+    # of the admin GUI or Home Assistant's time zone that was never stored.
+    for forged_rec in (("UTC", "admin"), ("Europe/Vienna", "ha")):
+        with pytest.raises(Exception, match="does not hold"):
+            _as(connect, "tz_ops", rec, forged_rec)
     # Defense in depth: names Postgres does not know are refused or ignored.
     with pytest.raises(Exception, match="not a time zone name"):
         _as(connect, "tz_ops", rec, ("Mars/Base", "ha"))
@@ -146,8 +152,12 @@ def test_time_zone_functions_and_grants(pg: tuple[Any, str]) -> None:
         for sql in forged:
             with pytest.raises(Exception, match="permission denied"):
                 _as(connect, role, sql)
-    with pytest.raises(Exception, match="permission denied"):
-        _as(connect, "tz_audit_admin", "SELECT setup.time_zone_effective('UTC', 'env', 'x')")
+    for sql in (
+        "SELECT setup.time_zone_effective('UTC', 'env', 'x')",
+        "SELECT setup.time_zone_valid('UTC')",
+    ):
+        with pytest.raises(Exception, match="permission denied"):
+            _as(connect, "tz_audit_admin", sql)
     # A choice (written by part 2 through a validating function) wins in
     # setup.time_zone().
     with closing(connect()) as conn, conn, conn.cursor() as cur:
@@ -168,3 +178,57 @@ def test_time_zone_functions_and_grants(pg: tuple[Any, str]) -> None:
         "SELECT value, source FROM setup.time_zone_change WHERE kind = 'effective' "
         "ORDER BY id DESC LIMIT 1",
     ) == [("America/New_York", "admin")]
+
+
+@pytest.mark.postgres
+@needs_pg
+def test_instance_check_stores_the_time_zone_in_postgres(pg: tuple[Any, str]) -> None:
+    """The real store: bound and checked instances get it, a released one does not."""
+    connect, db = pg
+    run(connect, db)
+    assert DSN
+    store = PostgresInstanceStore(DSN.rsplit("/", 1)[0] + f"/{db}")
+    home = Identity(fingerprint(["dev-1", "ent-1"]), "Home", time_zone="Europe/Prague")
+    verdict = check(store, home, "http://ha:8123", by="test")
+    assert verdict.status == "bound"
+    assert rows(connect, "SELECT time_zone FROM setup.ha_instance") == [("Europe/Prague",)]
+    check(store, Identity(home.fingerprint, "Home", time_zone="Europe/Vienna"), None, by="test")
+    assert rows(connect, "SELECT time_zone FROM setup.ha_instance") == [("Europe/Vienna",)]
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        cur.execute("UPDATE setup.ha_instance SET released_at = now()")
+    assert _as(
+        connect,
+        "tz_ops",
+        "SELECT setup.ha_instance_time_zone(%s::uuid, 'UTC')",
+        (verdict.instance_id,),
+    ) == [(False,)]
+    assert rows(connect, "SELECT time_zone FROM setup.ha_instance") == [("Europe/Vienna",)]
+
+
+@pytest.mark.postgres
+@needs_pg
+def test_home_assistant_time_zone_only_while_the_binding_holds(pg: tuple[Any, str]) -> None:
+    """ADR 108: no Home Assistant time zone during a conflict or a running reset."""
+    connect, db = pg
+    run(connect, db)
+    inst = _bind(connect)
+    tz_sql = "SELECT ha FROM setup.time_zone()"
+    _as(connect, "tz_ops", "SELECT setup.ha_instance_time_zone(%s::uuid, 'Europe/Prague')", (inst,))
+    assert _as(connect, "tz_audit", tz_sql) == [("Europe/Prague",)]
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO setup.ha_instance_conflict (instance_id, fingerprint, seen_at) "
+            "VALUES (%s::uuid, ARRAY['b'], now() + interval '1 second')",
+            (inst,),
+        )
+    assert _as(connect, "tz_audit", tz_sql) == [(None,)]
+    with pytest.raises(Exception, match="does not hold"):
+        _as(connect, "tz_ops", "SELECT setup.time_zone_effective('Europe/Prague', 'ha', 'x')")
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        cur.execute("UPDATE setup.ha_instance SET checked_at = now() + interval '2 seconds'")
+    assert _as(connect, "tz_audit", tz_sql) == [("Europe/Prague",)]
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO setup.data_reset (old_instance, backup) VALUES (%s, 'none')", (inst,)
+        )
+    assert _as(connect, "tz_audit", tz_sql) == [(None,)]
