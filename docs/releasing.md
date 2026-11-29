@@ -63,8 +63,10 @@ final `prepare 0.2.0` merges the fragments, moves that section under the version
 removes the fragments; `check` fails when a fragment is left.
 
 If the release workflow fails before the images were tagged (for example the main CI was
-not finished), re-run it. After a release is published it is immutable: fix forward with
-a patch release, never move or delete a tag.
+not finished), re-run it. The upgrade tests of the main CI never take a release tag of the
+commit they test as the previous release (`scripts/ci/previous-release.sh`), so a tag pushed
+too early does not fail them. After a release is published it is immutable: fix forward
+with a patch release, never move or delete a tag.
 
 Every pull request with a user-visible change adds a fragment
 `changelog.d/<PR>.<kind>.md` ([changelog.d](../changelog.d/README.md)); only the release
