@@ -199,8 +199,11 @@ def _run_addon_service(service: str, tmp_path: Path) -> dict[str, str]:
     return the environment the service process would get (``s6-setuidgid`` stubbed).
 
     Paths of the image (/usr/local/bin, /data) are mapped into ``tmp_path``.
-    ASSUMPTION (unverified, review 2026-11-29 item (a)): s6 hands the container's
-    environment (with ``SUPERVISOR_TOKEN``) to the services (``S6_KEEP_ENV=1``).
+    The harness hands the container's environment (with ``SUPERVISOR_TOKEN``) to the
+    script. That is what s6-overlay does with ``S6_KEEP_ENV=1``, which the add-on's
+    Dockerfile sets (checked below); that s6 really does it in the built image is not
+    run here (review 2026-11-29 item (a)), so the findings below hold under that
+    documented behaviour of s6-overlay.
     """
     data = tmp_path / "data"
     (data / "home").mkdir(parents=True)
@@ -253,7 +256,10 @@ needs_sh = pytest.mark.skipif(
 
 @needs_sh
 def test_addon_environment_harness_sees_what_the_services_get(tmp_path: Path) -> None:
-    """The harness itself: the worker reads HA, so it must see the token."""
+    """The harness itself: the worker reads HA, so it must see the token, and the image
+    keeps the container's environment for its services as the harness assumes."""
+    dockerfile = (ROOT / "addon/xomtra/Dockerfile").read_text()
+    assert re.search(r"^\s*S6_KEEP_ENV=1\b", dockerfile, re.MULTILINE)
     worker = _run_addon_service("worker", tmp_path)
     assert worker["XOMTRA_HA_TOKEN"] == "supervisor-token"
 
@@ -262,8 +268,9 @@ def test_addon_environment_harness_sees_what_the_services_get(tmp_path: Path) ->
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
-    reason="Review 2026-11-29 N1, proposed ADR 107 point 3: the add-on's MCP inherits the "
-    "Supervisor token, the Postgres superuser password and the admin keys (one xomtra-env).",
+    reason="Review 2026-11-29 N1, proposed ADR 107 point 3: with S6_KEEP_ENV=1 the add-on's "
+    "MCP inherits the Supervisor token, the Postgres superuser password and the admin keys "
+    "(one xomtra-env).",
 )
 def test_addon_mcp_gets_no_token_of_home_assistant_or_the_superuser(tmp_path: Path) -> None:
     mcp = _run_addon_service("mcp", tmp_path)

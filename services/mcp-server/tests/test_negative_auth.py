@@ -36,7 +36,7 @@ from xomtra_mcp.audit import MemoryAuditSink
 from xomtra_mcp.config import Settings
 from xomtra_mcp.ha_auth import DirectoryUser, HomeAssistantProvider, RoleMap
 from xomtra_mcp.reader_filter import CachedReaderFilter
-from xomtra_mcp.server import create_server
+from xomtra_mcp.server import build_auth, create_server
 from xomtra_mcp.tokens import MemoryTokenStore
 
 # ---- Ingress of the add-on --------------------------------------------------------------
@@ -125,9 +125,20 @@ async def test_ingress_admin_is_served_and_the_user_refused_for_the_role() -> No
             },
         )
         user = await c.get(ADMIN_PAGE, headers={**HEADERS, "x-remote-user-id": USER_ID})
+        # The exact group alone makes the same plain user an administrator, so the
+        # look-alikes above are refused by the exact match, not for want of a role.
+        grouped = await c.get(
+            ADMIN_PAGE,
+            headers={
+                **HEADERS,
+                "x-remote-user-id": USER_ID,
+                "x-remote-user-groups": "system-admin",
+            },
+        )
     assert admin.status_code == 200
     assert "Retention" in admin.text
     assert user.status_code == 403
+    assert grouped.status_code == 200
 
 
 async def test_ingress_directory_error_fails_closed() -> None:
@@ -298,10 +309,9 @@ async def test_refresh_and_id_jag_tokens_are_refused_even_with_a_session() -> No
     assert await p.load_access_token(id_jag) is None
 
 
-async def test_claude_access_tokens_are_short() -> None:
-    """ADR 098: at most 60 minutes, however the setting is pushed."""
-    p = provider()
-    assert p._fastmcp_access_token_expiry_seconds <= 60 * 60
+def test_claude_access_tokens_are_short() -> None:
+    """ADR 098: at most 60 minutes, however the setting is pushed, and the setting is
+    what the server built from it issues."""
     valid = {
         "auth_mode": "ha",
         "base_url": BASE,
@@ -309,7 +319,15 @@ async def test_claude_access_tokens_are_short() -> None:
         "jwt_signing_key": SecretStr("k" * 40),
         **AUDIT,
     }
-    assert Settings(**valid, access_token_minutes=60).access_token_minutes == 60  # type: ignore[arg-type]
+    for minutes in (15, 60, None):
+        extra = {} if minutes is None else {"access_token_minutes": minutes}
+        settings = Settings(**valid, **extra)  # type: ignore[arg-type]
+        auth = build_auth(settings, access=MemoryAccessStore(), audit=MemoryAuditSink())
+        assert isinstance(auth, HomeAssistantProvider)
+        lifetime = auth._fastmcp_access_token_expiry_seconds
+        assert lifetime == settings.access_token_minutes * 60
+        assert lifetime is not None
+        assert lifetime <= 60 * 60
     for minutes in (61, 0, 14):
         with pytest.raises(ValidationError, match="access_token_minutes"):
             Settings(**valid, access_token_minutes=minutes)  # type: ignore[arg-type]
