@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -10,11 +11,15 @@ from urllib.parse import quote
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from hacore import analysis_window
+from hacore import timezone as tz
 from hacore.edition import PROFILES, Edition
 from hacore.exclusions import NO_ANALYSIS, NO_INGEST, ExclusionLabels
 from hacore.ha_connection import Resolver
 from hacore.ha_instance import InstanceStore, PostgresInstanceStore
 from hacore.maintenance import Retention
+
+logger = logging.getLogger(__name__)
 
 
 class HANotConnectedError(ValueError):
@@ -54,6 +59,13 @@ class IngestSettings(BaseSettings):
     # statistics, or a weather.* entity and its temperature attribute) is regressed out
     # as a common driver when set.
     correlation_windows_days: list[int] = Field(default_factory=lambda: [365, 30])
+    # Long window of the correlations by the memory budget (ADR 078): "auto" picks the
+    # longest window that fits, a number of days is used as it is. It replaces the
+    # longest of correlation_windows_days; shorter ones stay when they fit.
+    analysis_window: Literal["auto", "30", "60", "90", "120", "180", "270", "365"] = "auto"
+    # Memory budget of the analysis: "auto" = min(1 GiB lite / 2 GiB full, 25 % RAM),
+    # or a size such as "3GiB" that always wins (with a warning above the safe limit).
+    analysis_memory_budget: str = "auto"
     correlation_outside_temp: str = ""
     correlation_max_lag_hours: int = Field(default=24, ge=0, le=168)
     correlation_min_coverage: float = Field(default=0.7, gt=0, le=1)
@@ -119,8 +131,9 @@ class IngestSettings(BaseSettings):
     # history (at most stream_max_catchup_days).
     worker_stop_free_ratio: float = Field(default=0.03, ge=0, lt=1)
 
-    # Schedules of the Dagster jobs (cron, in ``timezone``).
-    timezone: str = "UTC"
+    # Explicit time zone (ADR 108); empty: the admin GUI's choice, else Home Assistant's,
+    # else the OS's, else UTC. Use :meth:`time_zone`, never this field directly.
+    timezone: str = ""
 
     @model_validator(mode="before")
     @classmethod
@@ -149,6 +162,13 @@ class IngestSettings(BaseSettings):
         if not v.startswith("https://"):
             raise ValueError("XOMTRA_OPEN_METEO_URL must use https")
         return v
+
+    @field_validator("analysis_memory_budget")
+    @classmethod
+    def _budget(cls, v: str) -> str:
+        if v.strip().lower() != "auto":
+            analysis_window.parse_size_mib(v)
+        return v.strip()
 
     @field_validator("correlation_windows_days")
     @classmethod
@@ -198,6 +218,10 @@ class IngestSettings(BaseSettings):
             return None
         return PostgresInstanceStore(self.ops_pg_uri(self.analysis_settings_db))
 
+    def time_zone(self) -> tz.Effective:
+        """The effective time zone (ADR 108), cached for 10 minutes per process."""
+        return _time_zone_resolver(self).get()
+
     def require_ha(self) -> tuple[str, str]:
         found = self.ha_resolver().get()
         if found is None:
@@ -211,3 +235,44 @@ class IngestSettings(BaseSettings):
         user = quote(self.ops_pg_user, safe="")
         password = quote(self.ops_pg_password.get_secret_value(), safe="")
         return f"postgresql://{user}:{password}@{self.ops_pg_host}:{self.ops_pg_port}/{database}"
+
+
+def _time_zone_resolver(s: IngestSettings) -> tz.Resolver:
+    dsn = (
+        s.ops_pg_uri(s.analysis_settings_db)
+        if s.analysis_settings_db and s.ops_pg_password.get_secret_value()
+        else None
+    )
+    created: list[tz.PostgresTimeZoneStore] = []
+    resolver = tz.shared(s.timezone, dsn, recorder="ingest", on_create=created.append)
+    if created:
+        _undecided[id(resolver)] = created[0]
+    store = _undecided.get(id(resolver))
+    # Asked again, when the resolver reads the database next, until it answers once (it
+    # may still be starting).
+    if store is not None and resolver.due() and _upgrade(store, s):
+        del _undecided[id(resolver)]
+        resolver.invalidate()
+    return resolver
+
+
+# Resolvers (shared, never freed) whose one-time upgrade decision (ADR 108) is still to
+# be asked.
+_undecided: dict[int, tz.PostgresTimeZoneStore] = {}
+
+
+def _upgrade(store: tz.PostgresTimeZoneStore, s: IngestSettings) -> bool:
+    """Once after the upgrade to ADR 108: an older compose installation without
+    XOMTRA_TIMEZONE keeps UTC (pinned, changeable in the admin GUI); the add-on keeps
+    Home Assistant's time zone (its TZ from the Supervisor)."""
+    keep_utc = s.edition is Edition.FULL and not s.timezone.strip()
+    try:
+        if store.upgrade(keep_utc=keep_utc, by="upgrade to ADR 108"):
+            logger.warning(
+                "Time zone kept at UTC after the upgrade (ADR 108); XOMTRA_TIMEZONE "
+                "still wins, and the admin GUI can remove the pin to use Home Assistant's"
+            )
+    except tz.StoreError as err:
+        logger.warning("%s; the upgrade decision is asked again", err)
+        return False
+    return True

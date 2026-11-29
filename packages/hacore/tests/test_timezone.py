@@ -199,3 +199,15 @@ async def test_time_zone_from_home_assistant_is_validated(fake_ha: tuple[FakeHA,
         # Untrusted: a value that is no IANA name is dropped.
         fake.results["get_config"] = {"location_name": "Home", "time_zone": "'; DROP --"}
         assert (await fetch_identity(ha)).time_zone is None
+
+
+def test_the_upgrade_pin_ranks_below_the_environment() -> None:
+    """ADR 108: an upgraded compose stays on UTC, but XOMTRA_TIMEZONE still wins."""
+    store = tz.MemoryTimeZoneStore(tz.Stored("UTC", "upgrade", "Europe/Prague"))
+    pinned = tz.Resolver("", store, os_tz=lambda: None).get()
+    assert (pinned.name, pinned.source) == ("UTC", "upgrade")
+    env = tz.Resolver("Europe/Berlin", store, os_tz=lambda: None).get()
+    assert (env.name, env.source) == ("Europe/Berlin", "env")
+    store.stored = tz.Stored("Asia/Tokyo", "admin", "Europe/Prague")
+    chosen = tz.Resolver("Europe/Berlin", store, os_tz=lambda: None).get()
+    assert (chosen.name, chosen.source) == ("Asia/Tokyo", "admin")

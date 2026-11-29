@@ -42,7 +42,7 @@ x-ingest-env: &ingest-env
   XOMTRA_STATES_RETENTION_DAYS: ${XOMTRA_STATES_RETENTION_DAYS:-365}
   XOMTRA_STATISTICS_5MIN_RETENTION_DAYS: ${XOMTRA_STATISTICS_5MIN_RETENTION_DAYS:-365}
   XOMTRA_STATISTICS_HOUR_RETENTION_DAYS: ${XOMTRA_STATISTICS_HOUR_RETENTION_DAYS:-1825}
-  XOMTRA_TIMEZONE: ${XOMTRA_TIMEZONE:-UTC}
+  XOMTRA_TIMEZONE: ${XOMTRA_TIMEZONE:-}
   XOMTRA_CATALOG_WINDOW_DAYS: ${XOMTRA_CATALOG_WINDOW_DAYS:-30}
   # Home Assistant label ids that leave entities out (ADR 044).
   XOMTRA_LABEL_NO_INGEST: ${XOMTRA_LABEL_NO_INGEST:-xomtra_no_ingest}
@@ -263,7 +263,7 @@ services:
       XOMTRA_AUDIT_PG_DB: ${AUDIT_PG_DB:-audit}
       XOMTRA_AUDIT_PG_USER: ${AUDIT_PG_USER:-xomtra_audit}
       XOMTRA_POLICY_FILE: ${XOMTRA_POLICY_FILE:-}
-      XOMTRA_TIMEZONE: ${XOMTRA_TIMEZONE:-UTC}
+      XOMTRA_TIMEZONE: ${XOMTRA_TIMEZONE:-}
       XOMTRA_QUERY_TIMEOUT_SECONDS: ${XOMTRA_QUERY_TIMEOUT_SECONDS:-30}
       # Default answer style and rules for the assistant (ADR 073, 080).
       # DuckDB of query_sql/get_timeseries; spills to /data beyond the memory limit.
@@ -395,7 +395,7 @@ services:
       XOMTRA_LOCAL_CA_URL: http://caddy:8081/xomtra-ca.crt
       XOMTRA_HA_URL: ${XOMTRA_HA_URL:-}
       XOMTRA_HA_TOKEN: ${XOMTRA_HA_TOKEN:-}
-      XOMTRA_TIMEZONE: ${XOMTRA_TIMEZONE:-UTC}
+      XOMTRA_TIMEZONE: ${XOMTRA_TIMEZONE:-}
       # Defaults of the page Hidden from Reader (ADR 097): the same file as for mcp.
       XOMTRA_POLICY_FILE: ${XOMTRA_POLICY_FILE:-}
       XOMTRA_AUDIT_PG_HOST: postgres

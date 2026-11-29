@@ -2,8 +2,8 @@
 
 It decides the schedules, the day buckets and weeks of the MCP tools and the hour and
 weekday in the analyses. The first valid source wins: ``admin`` (chosen in the admin
-GUI, or the ``upgrade`` pin that keeps an older compose installation on UTC), ``env``
-(``XOMTRA_TIMEZONE``), ``ha`` (the bound Home Assistant instance, ``/api/config``,
+GUI), ``env`` (``XOMTRA_TIMEZONE``), ``upgrade`` (the pin that keeps an older compose
+installation on UTC), ``ha`` (the bound Home Assistant instance, ``/api/config``,
 ADR 096), ``os`` (``TZ`` or ``/etc/localtime``, not the image's UTC; the add-on gets
 ``TZ`` from the Supervisor), ``fallback`` (UTC, with a warning).
 
@@ -27,7 +27,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 logger = logging.getLogger(__name__)
 
-Source = Literal["admin", "env", "ha", "os", "fallback"]
+Source = Literal["admin", "env", "upgrade", "ha", "os", "fallback"]
 FALLBACK = "UTC"
 MAX_LENGTH = 64
 CACHE_SECONDS = 600.0
@@ -35,6 +35,8 @@ CACHE_SECONDS = 600.0
 RETRY_SECONDS = 30.0
 # What a container image says without anyone choosing: not a choice of the user.
 _IMAGE_DEFAULTS = frozenset({"UTC", "Etc/UTC", "Etc/UCT", "UCT", "Universal", "Zulu"})
+# Files of the zoneinfo tree that are no zone name (the local time, rules, other trees).
+_NOT_ZONES = frozenset({"localtime", "posixrules", "Factory"})
 
 
 def valid(name: object) -> str | None:
@@ -43,6 +45,8 @@ def valid(name: object) -> str | None:
         return None
     name = name.strip()
     if not name or len(name) > MAX_LENGTH or name.startswith(("/", ".")) or ".." in name:
+        return None
+    if name in _NOT_ZONES or name.startswith(("posix/", "right/")):
         return None
     try:
         ZoneInfo(name)
@@ -79,11 +83,14 @@ class Effective:
         return ZoneInfo(self.name)
 
 
-def resolve(*, admin: str | None, env: str | None, ha: str | None, os_tz: str | None) -> Effective:
+def resolve(
+    *, admin: str | None, env: str | None, ha: str | None, os_tz: str | None, pin: str | None = None
+) -> Effective:
     skipped: list[str] = []
     candidates: tuple[tuple[Source, str | None], ...] = (
         ("admin", admin),
         ("env", env),
+        ("upgrade", pin),
         ("ha", ha),
         ("os", os_tz),
     )
@@ -146,6 +153,11 @@ class PostgresTimeZoneStore:
             "SELECT setup.time_zone_effective(%s, %s, %s)", (effective.name, effective.source, by)
         )
 
+    def upgrade(self, *, keep_utc: bool, by: str) -> bool:
+        """Once after the upgrade to ADR 108: pin UTC if ``keep_utc``; True if pinned."""
+        row = self._call("SELECT setup.time_zone_upgrade(%s, %s)", (keep_utc, by))
+        return bool(row and row[0])
+
 
 @dataclass
 class MemoryTimeZoneStore:
@@ -190,10 +202,18 @@ class Resolver:
         with self._lock:
             self._at = float("-inf")
 
+    def due(self) -> bool:
+        """True if the next :meth:`get` reads the store."""
+        with self._lock:
+            return self._due()
+
+    def _due(self) -> bool:
+        ttl = self._ttl if self._read_once else min(self._ttl, RETRY_SECONDS)
+        return self._current is None or self._clock() - self._at >= ttl
+
     def get(self) -> Effective:
         with self._lock:
-            ttl = self._ttl if self._read_once else min(self._ttl, RETRY_SECONDS)
-            if self._current is not None and self._clock() - self._at < ttl:
+            if self._current is not None and not self._due():
                 return self._current
         # The database is read outside the lock (up to the connect timeout).
         stored: Stored | None = None
@@ -205,8 +225,13 @@ class Resolver:
         with self._lock:
             if stored is not None:
                 self._stored, self._read_once = stored, True
+            pinned = self._stored.setting_source == "upgrade"
             found = resolve(
-                admin=self._stored.setting, env=self._env, ha=self._stored.ha, os_tz=self._os_tz()
+                admin=None if pinned else self._stored.setting,
+                env=self._env,
+                pin=self._stored.setting if pinned else None,
+                ha=self._stored.ha,
+                os_tz=self._os_tz(),
             )
             changed = self._current != found
             record = changed or self._unrecorded

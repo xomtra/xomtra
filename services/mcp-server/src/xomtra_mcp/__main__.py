@@ -15,13 +15,16 @@ logger = logging.getLogger("xomtra_mcp")
 def build_data(settings: Settings) -> DataAccess | None:
     if not settings.data_enabled:
         return None
+    resolver = settings.time_zone_resolver()
     try:
         lake = LakeSettings.from_env()
     except ValueError as err:
         logger.warning("Data tools disabled: %s", err)
         return None
     return DataAccess.from_settings(
-        lake, timezone=settings.timezone, query_timeout=settings.query_timeout_seconds
+        lake,
+        timezone=lambda: resolver.name,
+        query_timeout=settings.query_timeout_seconds,
     )
 
 

@@ -18,7 +18,8 @@ stream``), not a Dagster job. Runs are serialised by the queued run coordinator
 (``dagster.yaml``) so that heavy jobs never compete for DuckLake commits.
 """
 
-from datetime import UTC, datetime
+from collections.abc import Callable
+from datetime import UTC, datetime, time, timedelta
 
 from dagster import (
     Backoff,
@@ -27,11 +28,13 @@ from dagster import (
     DefaultSensorStatus,
     Definitions,
     In,
+    JobDefinition,
     Nothing,
     OpExecutionContext,
     RetryPolicy,
     RunRequest,
     ScheduleDefinition,
+    ScheduleEvaluationContext,
     SensorEvaluationContext,
     SensorResult,
     SkipReason,
@@ -186,8 +189,44 @@ def ha_connected(_context: object = None) -> bool:
     return IngestSettings().ha_resolver().get() is not None
 
 
-def build_definitions(settings: IngestSettings | None = None) -> Definitions:
-    tz = (settings or IngestSettings()).timezone
+def local_time(
+    hour: int, minute: int, weekday: int | None = None
+) -> Callable[[ScheduleEvaluationContext], bool]:
+    """``should_execute`` of a schedule ticking every 15 minutes in UTC: True only in the
+    quarter hour of ``hour``:``minute`` (on ``weekday``, 0 = Monday) in the effective time
+    zone (ADR 108). The time zone is read at every tick, so a change (or the first
+    connection to Home Assistant) needs no restart; in the hour repeated at the end of
+    daylight saving time only the first pass counts."""
+
+    def should_execute(context: ScheduleEvaluationContext) -> bool:
+        at = context.scheduled_execution_time or datetime.now(UTC)
+        zone = IngestSettings().time_zone().zone
+        # The quarter hour that starts at the local time of the day; fold 0 takes the first
+        # pass of a repeated hour and maps a skipped time to just after the gap.
+        due = datetime.combine(at.astimezone(zone).date(), time(hour, minute // 15 * 15), zone)
+        start = due.astimezone(UTC)
+        return start <= at < start + timedelta(minutes=15) and (
+            weekday is None or due.weekday() == weekday
+        )
+
+    return should_execute
+
+
+def _daily(
+    job: JobDefinition, hour: int, minute: int, weekday: int | None = None
+) -> ScheduleDefinition:
+    return ScheduleDefinition(
+        job=job,
+        cron_schedule="*/15 * * * *",
+        execution_timezone="UTC",
+        default_status=DefaultScheduleStatus.RUNNING,
+        should_execute=local_time(hour, minute, weekday),
+        # Read by the test that keeps the worker's schedules the same.
+        description=f"{minute} {hour} * * {'*' if weekday is None else (weekday + 1) % 7} local",
+    )
+
+
+def build_definitions() -> Definitions:
     return Definitions(
         jobs=[
             ingest_hourly,
@@ -202,31 +241,16 @@ def build_definitions(settings: IngestSettings | None = None) -> Definitions:
             ScheduleDefinition(
                 job=ingest_hourly,
                 cron_schedule="7 * * * *",
-                execution_timezone=tz,
+                execution_timezone="UTC",
                 default_status=DefaultScheduleStatus.RUNNING,
                 # No failed runs before Home Assistant is connected (ADR 077).
                 should_execute=ha_connected,
             ),
-            ScheduleDefinition(
-                job=retention_daily,
-                cron_schedule="30 3 * * *",
-                execution_timezone=tz,
-                default_status=DefaultScheduleStatus.RUNNING,
-            ),
+            _daily(retention_daily, 3, 30),
             # After retention and maintenance, before the morning.
-            ScheduleDefinition(
-                job=catalog_daily,
-                cron_schedule="15 4 * * *",
-                execution_timezone=tz,
-                default_status=DefaultScheduleStatus.RUNNING,
-            ),
+            _daily(catalog_daily, 4, 15),
             # Monday morning, after the daily findings of Monday.
-            ScheduleDefinition(
-                job=findings_weekly,
-                cron_schedule="0 7 * * 1",
-                execution_timezone=tz,
-                default_status=DefaultScheduleStatus.RUNNING,
-            ),
+            _daily(findings_weekly, 7, 0, weekday=0),
         ],
     )
 

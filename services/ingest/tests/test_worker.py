@@ -14,8 +14,11 @@ PRAGUE = ZoneInfo("Europe/Prague")
 def test_schedules_match_dagster() -> None:
     from xomtra_ingest.definitions import build_definitions
 
-    defs = build_definitions(IngestSettings())
-    crons = {s.job.name: s.cron_schedule for s in defs.schedules}
+    defs = build_definitions()
+    crons = {
+        s.job.name: (s.description or "").removesuffix(" local") or s.cron_schedule
+        for s in defs.schedules
+    }
     for s in worker.SCHEDULES:
         hour = "*" if s.hour is None else str(s.hour)
         weekday = "*" if s.weekday is None else str((s.weekday + 1) % 7)
@@ -218,3 +221,12 @@ def test_worker_settings_defaults() -> None:
     assert s.worker_pg_db == "ops"
     assert s.worker_min_free_ratio == 0.10
     assert s.worker_stop_free_ratio == 0.03
+
+
+def test_the_time_zone_is_read_again_without_restart() -> None:
+    """ADR 108: a change of the effective time zone reaches the scheduler's next pass."""
+    zone = [ZoneInfo("UTC")]
+    sched = _scheduler([], time_zone=lambda: zone[0])
+    assert str(sched.tz) == "UTC"
+    zone[0] = ZoneInfo("Europe/Prague")
+    assert str(sched.tz) == "Europe/Prague"

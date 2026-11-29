@@ -131,6 +131,16 @@ SPECS: tuple[Spec, ...] = (
     ),
     Spec("correlation_top", "int", 100, CORR, "Findings kept per window", lo=1, hi=1000),
     Spec(
+        "analysis_window",
+        "choice",
+        "auto",
+        CORR,
+        "Analysis window (days)",
+        "auto = the longest window the memory budget allows (ADR 078); a number of days "
+        "is used as it is, even above the budget.",
+        choices=("auto", "30", "60", "90", "120", "180", "270", "365"),
+    ),
+    Spec(
         "correlation_method",
         "choice",
         "v2",

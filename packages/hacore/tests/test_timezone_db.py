@@ -232,3 +232,47 @@ def test_home_assistant_time_zone_only_while_the_binding_holds(pg: tuple[Any, st
             "INSERT INTO setup.data_reset (old_instance, backup) VALUES (%s, 'none')", (inst,)
         )
     assert _as(connect, "tz_audit", tz_sql) == [(None,)]
+
+
+@pytest.mark.postgres
+@needs_pg
+@pytest.mark.parametrize(("keep_utc", "pinned"), [(True, True), (False, False), (None, False)])
+def test_time_zone_upgrade_decides_once(
+    pg: tuple[Any, str], keep_utc: bool | None, pinned: bool
+) -> None:
+    """An installation from before ADR 108 keeps UTC (compose without XOMTRA_TIMEZONE)."""
+    connect, db = pg
+    audit = mig.load("audit")
+    run(connect, db, mig.Component(audit.name, audit.migrations[:1], audit.repeatable))
+    _bind(connect)  # data of the older version
+    run(connect, db)
+    up = "SELECT setup.time_zone_upgrade(%s, 'test')"
+    assert _as(connect, "tz_ops", up, (keep_utc,)) == [(pinned,)]
+    # Decided once: removing XOMTRA_TIMEZONE later does not pin UTC again.
+    assert _as(connect, "tz_ops", up, (True,)) == [(False,)]
+    expected = ("UTC", "upgrade") if pinned else (None, None)
+    assert _as(connect, "tz_audit", "SELECT setting, setting_source FROM setup.time_zone()") == [
+        expected
+    ]
+    rec = "SELECT setup.time_zone_effective(%s, 'upgrade', 'test')"
+    if pinned:
+        assert _as(connect, "tz_ops", rec, ("UTC",)) == [(True,)]
+        with pytest.raises(Exception, match="does not hold"):
+            _as(connect, "tz_ops", rec, ("Asia/Tokyo",))
+    else:
+        with pytest.raises(Exception, match="not allowed"):
+            _as(connect, "tz_ops", rec, ("UTC",))
+    for role in ("tz_audit", "tz_audit_admin"):
+        with pytest.raises(Exception, match="permission denied"):
+            _as(connect, role, "SELECT setup.time_zone_upgrade(true, 'x')")
+
+
+@pytest.mark.postgres
+@needs_pg
+def test_a_new_installation_never_pins_utc(pg: tuple[Any, str]) -> None:
+    connect, db = pg
+    run(connect, db)
+    assert _as(connect, "tz_ops", "SELECT setup.time_zone_upgrade(true, 'test')") == [(False,)]
+    assert DSN
+    store = tz.PostgresTimeZoneStore(DSN.rsplit("/", 1)[0] + f"/{db}")
+    assert store.upgrade(keep_utc=True, by="test") is False
