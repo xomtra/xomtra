@@ -277,8 +277,28 @@ Since 0.8.0 (`XOMTRA_AUTH_MODE=ha` is the default; Entra ID stays an option with
   5 minutes into `access.ha_user`. With a token without admin rights xomtra cannot see
   them; disconnect such users on the page Access.
 
+## 13. Signed news (ADR 075, being built, not active yet)
+
+The admin GUI will download news and security notices from `news.xomtra.com`. The code
+that decides whether such a file is trusted is in `hacore.news`; nothing calls it yet,
+so no installation sends or receives anything.
+
+- **Signature before parsing.** A file is read only after its minisign signature
+  (Ed25519, prehashed) by one of two public keys pinned in the code, and so in the
+  signed image, has been verified, together with its trusted comment. `k1` signs; `k2`
+  is kept offline and may only revoke `k1`, for good. The private keys are kept offline
+  by the maintainer; CI, GitHub and Cloudflare have none, so a compromise there cannot
+  forge news.
+- **Strict file.** At most 128 KiB; strict JSON (no duplicate keys, no NaN); fixed fields
+  and limits; ASCII patterns; texts without control or invisible characters (bidi marks,
+  zero width, private use).
+- **No rollback, no freeze.** The sequence number must grow per key; a file expires at
+  most 14 days after it was issued; an older or expired file is refused and the last
+  valid state is kept.
+- **Nothing to the model (planned with the storage).** News will be shown only in the
+  admin GUI, and the MCP server's database role will get no privilege on it (ADR 075 §6,
+  ADR 090).
+
 ## Not decided yet
 
-Optional TLS for the add-on's MCP port (ADR 076); signed notices
-from xomtra.com verified with a pinned Ed25519 key, shown only in the admin GUI and never
-passed to the model (ADR 075 as changed by ADR 090).
+Optional TLS for the add-on's MCP port (ADR 076).
