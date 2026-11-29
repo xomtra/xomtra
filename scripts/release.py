@@ -181,6 +181,18 @@ def _previous_tag(changelog: str, version: Version) -> str | None:
     return None
 
 
+def _previous_stable_tag(changelog: str, version: Version) -> str | None:
+    """The last stable release before ``version``: what users upgrade from (ADR 101).
+
+    A pre-release is skipped, so a schema change that first shipped in an rc still
+    needs the upgrade note of the stable release.
+    """
+    for name in _sections(changelog):
+        if name not in ("Unreleased", version.semver) and "-" not in name:
+            return f"v{name}"
+    return None
+
+
 def _move_unreleased(changelog: str, version: Version, today: dt.date) -> str:
     sections = _sections(changelog)
     if version.semver in sections:
@@ -301,7 +313,7 @@ def require_upgrade_note(
     changelog: str, version: Version, previous: Callable[[str], dict[str, int]] | None = None
 ) -> list[str]:
     """A release that changes the schema needs an upgrade note recommending a backup."""
-    tag = _previous_tag(changelog, version)
+    tag = _previous_stable_tag(changelog, version)
     if tag is None:
         return []
     changes = schema_changes((previous or tag_schema)(tag), tree_schema())
@@ -421,7 +433,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "schema":
-            tag = _previous_tag(_read(CHANGELOG), Version.parse("0.0.0"))
+            tag = _previous_stable_tag(_read(CHANGELOG), Version.parse("0.0.0"))
             now = tree_schema()
             print("this tree:", now)
             if tag:

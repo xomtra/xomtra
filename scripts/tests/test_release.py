@@ -303,6 +303,28 @@ def test_upgrade_note_must_be_one_entry_with_a_backup() -> None:
     assert not note("")
 
 
+def test_schema_is_compared_with_the_last_stable_release(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A change first shipped in an rc still needs the note of the stable release."""
+    _migrations(tree, {"audit/0001_baseline.sql": "", "audit/0002_new.sql": ""})
+    asked: list[str] = []
+
+    def schema_of(tag: str) -> dict[str, int]:
+        asked.append(tag)
+        return {"audit": 2 if tag == "v0.2.0-rc.1" else 1}
+
+    monkeypatch.setattr(release, "tag_schema", schema_of)
+    changelog = (tree / "CHANGELOG.md").read_text(encoding="utf-8")
+    rc = "## [0.2.0-rc.1] - 2026-11-24\n\n### Added\n\n- New table.\n\n"
+    (tree / "CHANGELOG.md").write_text(
+        changelog.replace("## [0.1.0]", rc + "## [0.1.0]", 1), encoding="utf-8"
+    )
+    with pytest.raises(release.ReleaseError, match=r"since v0\.1\.0 \(audit 1 -> 2\)"):
+        release.prepare(release.Version.parse("0.2.0"), lock=False)
+    assert asked == ["v0.1.0"]
+
+
 def test_unchanged_schema_needs_no_note(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _migrations(tree, {"audit/0001_baseline.sql": ""})
     monkeypatch.setattr(release, "tag_schema", lambda tag: {"audit": 1})

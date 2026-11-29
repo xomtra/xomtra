@@ -171,8 +171,10 @@ docker compose up -d
 
 The databases run on Postgres 17. A major version (for example 18) cannot open the data
 directory of 17, so it is never switched by an ordinary upgrade of xomtra: a release
-that moves to a new major version says so in its upgrade notes, and its CI has tested
-the move first (ADR 101). The move is a dump and restore:
+that moves to a new major version says so in its upgrade notes. That release also adds
+a CI job that restores a backup of the old version into the new one, since the
+ordinary upgrade jobs keep the Postgres version (ADR 101). The move is a dump and
+restore:
 
 1. Take a [hot backup](#hot-backup-xomtra-keeps-running) with the old version.
 2. Stop the stack and keep the old volume `postgres-data` as the rollback (rename it, or
