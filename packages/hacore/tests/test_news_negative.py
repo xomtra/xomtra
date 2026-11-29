@@ -534,12 +534,6 @@ def test_valid_file_becomes_refused_once_expired() -> None:
     refused(data, sig, now=datetime(2026, 12, 15, 8, 0, 1, tzinfo=UTC))
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    strict=True,
-    reason="open: ADR 075 section 2 gives items their own expires; accept() or the display (PR 2) "
-    "must drop expired items. Remove the mark where it is decided.",
-)
 def test_expired_item_is_not_shown() -> None:
     assert item_ids(feed(items=[item(expires="2026-12-01T08:59:00Z")])) == []
 
