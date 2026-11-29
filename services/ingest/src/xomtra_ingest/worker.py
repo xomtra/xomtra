@@ -201,7 +201,7 @@ def past_runs(results: Iterable[Any]) -> tuple[analysis_window.PastRun, ...]:
                     mode=str(w["mode"]),
                     budget_mib=int(w["budget_mib"]),
                     peak_rss_mib=None if peak is None else int(peak),
-                    after_oom=w.get("reason") == analysis_window.RETRY_REASON,
+                    after_oom=w.get("reason") in analysis_window.AFTER_OOM_REASONS,
                 )
             )
         except (KeyError, IndexError, TypeError, ValueError, AttributeError):
