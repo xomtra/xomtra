@@ -18,7 +18,9 @@ BEFORE: dict[str, Any] = {
 }
 
 
-def compare(tmp_path: Path, after: dict[str, Any], before: dict[str, Any] = BEFORE) -> str:
+def compare(
+    tmp_path: Path, after: dict[str, Any], before: dict[str, Any] = BEFORE
+) -> subprocess.CompletedProcess[str]:
     (tmp_path / "before.json").write_text(json.dumps(before))
     (tmp_path / "after.json").write_text(json.dumps(after))
     result = subprocess.run(  # noqa: S603 - this repository's script, fixed arguments
@@ -28,12 +30,15 @@ def compare(tmp_path: Path, after: dict[str, Any], before: dict[str, Any] = BEFO
         text=True,
         check=False,
     )
-    return result.stdout if result.returncode else ""
+    assert not result.stderr, result.stderr  # a crash is not a verdict
+    return result
 
 
 def test_an_upgrade_that_keeps_everything_passes(tmp_path: Path) -> None:
     after = {**BEFORE, "rows": {"bronze.ha_states": 17, "catalog.finding": 1}}
-    assert compare(tmp_path, after) == ""
+    result = compare(tmp_path, after)
+    assert result.returncode == 0, result.stdout
+    assert "::error::" not in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -49,4 +54,7 @@ def test_an_upgrade_that_keeps_everything_passes(tmp_path: Path) -> None:
 def test_a_loss_fails(
     tmp_path: Path, after: dict[str, Any], before: dict[str, Any], message: str
 ) -> None:
-    assert message in compare(tmp_path, after, before)
+    result = compare(tmp_path, after, before)
+    assert result.returncode == 1
+    assert "::error::" in result.stdout
+    assert message in result.stdout
