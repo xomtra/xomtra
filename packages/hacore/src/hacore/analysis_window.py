@@ -218,6 +218,11 @@ def choose(
 
 # ---- safeguard from the nightly runs (ADR 078 points 4 and 6) ------------------------
 
+
+class NoShorterWindow(RuntimeError):  # noqa: N818 - a reason, not a failure of the code
+    """The retry after running out of memory cannot get shorter: it would repeat the run."""
+
+
 LOW_SHARE = 0.60  # peak under 60 % of the budget ...
 RAISE_NIGHTS = 7  # ... this many nights in a row: one step up
 

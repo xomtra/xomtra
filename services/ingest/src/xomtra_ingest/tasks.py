@@ -215,6 +215,7 @@ def correlation_windows(
     *,
     history: Sequence[analysis_window.PastRun] = (),
     step_down: int = 0,
+    retry: bool = False,
 ) -> tuple[list[int], analysis_window.WindowChoice]:
     """Windows of this run and the choice of the long one (ADR 078).
 
@@ -222,7 +223,9 @@ def correlation_windows(
     never goes beyond that configured window, a fixed window is used as it is. The
     shorter configured windows stay, capped at the chosen one. In ``auto`` the past
     nights (``history``, newest first) cap the window (point 4); ``step_down`` shortens
-    it in both modes, for the retry after running out of memory.
+    it in both modes, for the nights after running out of memory. A ``retry`` that
+    cannot get shorter raises :class:`~hacore.analysis_window.NoShorterWindow` instead
+    of repeating the run that just ran out of memory.
     """
     b = analysis_window.budget(s.edition.value, s.analysis_memory_budget, ram_mib)
     longest = max(s.correlation_windows_days)
@@ -240,6 +243,10 @@ def correlation_windows(
             choice = analysis_window.shorten(choice, cap, why)
     if step_down:
         shorter = analysis_window.step(choice.window_days, -step_down, allowed)
+        if retry and shorter >= analysis_window.step(choice.window_days, 1 - step_down, allowed):
+            raise analysis_window.NoShorterWindow(
+                f"the window is already {shorter} days: the retry would repeat the run"
+            )
         choice = analysis_window.shorten(choice, shorter, "retry after running out of memory")
     windows = [
         choice.window_days if d == longest else min(d, choice.window_days)
@@ -253,10 +260,11 @@ def find_correlations(
     *,
     history: Sequence[analysis_window.PastRun] = (),
     step_down: int = 0,
+    retry: bool = False,
 ) -> list[dict[str, Any]]:
     """Correlations for the windows the memory budget allows (ADR 042, 078), findings in
     catalog.finding; findings of windows no longer computed are removed. ``history``
-    and ``step_down``: see :func:`correlation_windows`."""
+    ``step_down`` and ``retry``: see :func:`correlation_windows`."""
     s = analysis_store.with_overrides(settings or IngestSettings())
     out = []
     with open_lake() as con:
@@ -269,7 +277,12 @@ def find_correlations(
         # series with data in the last 3 days, so a longer window never analyses more.
         series = correlations.count_series(con, base)
         windows, choice = correlation_windows(
-            s, series, analysis_window.mem_total_mib(), history=history, step_down=step_down
+            s,
+            series,
+            analysis_window.mem_total_mib(),
+            history=history,
+            step_down=step_down,
+            retry=retry,
         )
         logger.info("Correlation windows %s: %s", windows, choice.as_dict())
         if choice.over_safe_limit:
