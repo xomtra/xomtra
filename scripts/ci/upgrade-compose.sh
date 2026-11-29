@@ -80,7 +80,22 @@ psql_audit() { dc exec -T postgres psql -v ON_ERROR_STOP=1 -qtA -U postgres -d a
 psql_audit "INSERT INTO access.ha_user (ha_user_id, name, role) VALUES ('up-user', 'upgrade', 'xomtra.Reader')"
 psql_audit "INSERT INTO access.token (id, token_hash, owner, description, role, user_principal) VALUES ('up', sha256('xmt_upgrade_token'), 'upgrade', 'upgrade test', 'xomtra.Admin', 'ha:up-user')"
 psql_audit "INSERT INTO audit.tool_call (ts, tool, decision, outcome) VALUES (now(), 'upgrade', 'allowed', 'ok')"
+psql_audit "INSERT INTO analysis.finding_dismissal (finding_type, entity_id, reason) VALUES ('correlation', 'sensor.upgrade_test', 'upgrade test')"
 audit_before=$(psql_audit "SELECT count(*) FROM audit.tool_call")
+# A finding of the previous version, whatever the short history of the CI Home Assistant
+# lets the analyses find: the upgrade must keep it with its id (ADR 101 point 5).
+dc exec -T dagster-daemon python - <<'SENTINEL'
+from hacore import lake
+
+con = lake.connect(lake.LakeSettings.from_env())
+con.execute(
+    "INSERT INTO lake.catalog.finding (finding_id, finding_type, entity_id, "
+    "related_entity_id, score, window_days, detected_at) VALUES "
+    "('upgrade-sentinel', 'correlation', 'sensor.upgrade_test', 'sensor.upgrade_other', "
+    "0.9, 30, now())"
+)
+print("sentinel finding written")
+SENTINEL
 dc exec -T dagster-daemon python - < "$REPO/scripts/ci/upgrade_snapshot.py" | tail -n 1 > "$WORK/before.json"
 cat "$WORK/before.json" | cut -c1-400
 
@@ -104,6 +119,7 @@ dc exec -T dagster-daemon python - < "$REPO/scripts/ci/upgrade_snapshot.py" | ta
 python3 "$REPO/scripts/ci/upgrade_compare.py" "$WORK/before.json" "$WORK/after.json" "$expected_lake"
 test "$(psql_audit "SELECT count(*) FROM audit.tool_call WHERE tool = 'upgrade'")" = 1
 test "$(psql_audit "SELECT count(*) FROM audit.tool_call")" -ge "$audit_before"
+test "$(psql_audit "SELECT count(*) FROM analysis.finding_dismissal WHERE entity_id = 'sensor.upgrade_test'")" = 1
 dc exec -T mcp python - <<'PY'
 from xomtra_mcp.config import Settings
 from xomtra_mcp.tokens import PostgresTokenStore, token_hash
