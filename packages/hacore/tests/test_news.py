@@ -207,6 +207,10 @@ def test_seq_must_match_the_trusted_comment() -> None:
     [
         {"id": "Bad_ID"},
         {"severity": "critical"},
+        {"severity": ["security"]},
+        {"severity": {"x": 1}},
+        {"editions": [["addon"]]},
+        {"id": ["a"]},
         {"editions": ["vm"]},
         {"editions": []},
         {"versions": "latest"},
