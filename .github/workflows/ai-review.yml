@@ -1,0 +1,76 @@
+name: AI review
+
+# ADR 103: every pull request is reviewed by an AI session of its own (never the one that
+# wrote the code), as a comment and the status check `ai-review`.
+#
+# Fail-closed: without the secret ANTHROPIC_API_KEY the check fails. Only the repository
+# variable XOMTRA_REVIEW_OFF=true turns it off; the maintainer then reviews every PR
+# against the 7-point checklist (docs/development.md).
+#
+# Security:
+# - `pull_request`, never `pull_request_target`: a PR from a fork runs without secrets
+#   and with a read-only token. The review does not run for forks and fails instead
+#   (the maintainer reviews those).
+# - The reviewer runs no code of the PR: it sends the diff from the GitHub API to the
+#   model, which has no tools and answers in a fixed JSON schema.
+# - Only label and text changes do not start a review: a skipped run would count as a
+#   passed check. To review again after adding the label `security`, re-run the job
+#   (the script reads the labels when it runs).
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: ai-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  UV_VERSION: "0.13.9"
+
+jobs:
+  ai-review:
+    name: ai-review
+    # Drafts cannot be merged; marking one ready for review starts the review.
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write # the review comment
+    steps:
+      - name: Pull requests from forks get no secrets
+        if: github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo "::error::No automatic review for a pull request from a fork: the maintainer reviews it (ADR 103)."
+          exit 1
+      # The reviewer comes from the base branch: a PR cannot change the script that
+      # reviews it or see the key through it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+          sparse-checkout: scripts
+      # Never the PR's own copy with the key: without a reviewer on the base branch
+      # (only the PR that adds it) the check fails and the maintainer reviews.
+      - name: Reviewer on the base branch
+        if: hashFiles('base/scripts/ai_review.py') == ''
+        run: |
+          echo "::error::The base branch has no scripts/ai_review.py: the maintainer reviews this pull request."
+          exit 1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.13"
+      - name: Independent review
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          XOMTRA_REVIEW_MODEL: ${{ vars.XOMTRA_REVIEW_MODEL }}
+          XOMTRA_REVIEW_EFFORT: ${{ vars.XOMTRA_REVIEW_EFFORT }}
+          XOMTRA_REVIEW_OFF: ${{ vars.XOMTRA_REVIEW_OFF }}
+        run: uv run --locked --script base/scripts/ai_review.py
