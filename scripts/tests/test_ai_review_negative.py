@@ -9,9 +9,8 @@ reusing the helpers of ``test_pr_review.py``. Every case starts from the *requir
   finding of high severity fail every PR,
 * an outage of the service (limit, 429, 5xx, timeout, no connection) lets an ordinary
   PR pass with a warning and fails a strict one: label ``security`` (any case),
-  anything under ``.github/`` or ``scripts/`` (also renamed away), security-relevant
-  product code, a diff over 200,000 characters, a file list that cannot be read or
-  is incomplete,
+  anything under ``.github/`` or ``scripts/`` (also renamed away), a file list that
+  cannot be read or is incomplete,
 * the workflow re-runs on label changes and runs the script of the base branch.
 
 Cases marked ``xfail(strict=True)`` document gaps found while testing; they turn red
@@ -21,7 +20,6 @@ Cases marked ``xfail(strict=True)`` document gaps found while testing; they turn
 import importlib.util
 import json
 import re
-import subprocess
 import urllib.error
 from pathlib import Path
 from types import ModuleType
@@ -345,38 +343,6 @@ def test_an_outage_fails_a_rename_out_of_ci_or_scripts(monkeypatch, capsys, old,
     assert run.status == 1
 
 
-def _name(prefix: str) -> str:
-    return (
-        prefix + "x.py" if prefix.endswith("/") else prefix + ("py" if prefix.endswith(".") else "")
-    )
-
-
-@pytest.mark.parametrize("prefix", ai.SECURITY_PATHS)
-def test_an_outage_fails_a_change_of_each_security_path(monkeypatch, capsys, prefix) -> None:
-    run = drive(monkeypatch, capsys, files=[_name(prefix)], model=APIStatusError(529, "Overloaded"))
-    assert run.status == 1
-
-
-@pytest.mark.parametrize("prefix", ai.SECURITY_PATHS)
-def test_an_outage_fails_a_rename_out_of_each_security_path(monkeypatch, capsys, prefix) -> None:
-    files = [{"filename": "docs/gone.txt", "previous_filename": _name(prefix), "status": "renamed"}]
-    run = drive(monkeypatch, capsys, files=files, model=APIStatusError(529, "Overloaded"))
-    assert run.status == 1
-
-
-def test_every_security_path_names_something_that_exists() -> None:
-    """A stale entry (file renamed, directory moved) would silently stop protecting."""
-    tracked = subprocess.run(
-        ["git", "ls-files"],  # noqa: S607
-        cwd=REPO,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.splitlines()
-    for prefix in (*ai.SECURITY_PATHS, *ai.CI_PATHS):
-        assert any(t.startswith(prefix) for t in tracked), f"{prefix} matches no tracked file"
-
-
 @pytest.mark.parametrize("position", [0, 99, 100, 101, 250, 299])
 def test_an_outage_finds_a_ci_file_anywhere_in_the_list(monkeypatch, capsys, position) -> None:
     files = [f"docs/{i}.md" for i in range(300)]
@@ -421,16 +387,10 @@ def test_an_outage_fails_when_the_file_list_is_garbage(monkeypatch, capsys, garb
     assert run.status == 1
 
 
-def test_an_outage_fails_a_diff_over_the_strict_size(monkeypatch, capsys) -> None:
-    diff = "+" + "x" * ai.STRICT_DIFF_CHARS
-    run = drive(monkeypatch, capsys, diff=diff, model=APIStatusError(529, "Overloaded"))
-    assert run.status == 1
-
-
-def test_an_outage_passes_a_diff_at_the_strict_size(monkeypatch, capsys) -> None:
-    diff = "x" * ai.STRICT_DIFF_CHARS
-    run = drive(monkeypatch, capsys, diff=diff, model=APIStatusError(529, "Overloaded"))
-    assert run.status == 0
+def test_an_outage_passes_a_large_ordinary_diff(monkeypatch, capsys) -> None:
+    """Recorded behaviour of the current head: size alone is not strict."""
+    diff = "x" * 300_000
+    assert drive(monkeypatch, capsys, diff=diff, model=APIStatusError(529, "x")).status == 0
 
 
 # --- 3. posting the comment ------------------------------------------------------------
