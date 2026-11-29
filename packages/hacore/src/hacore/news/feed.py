@@ -40,8 +40,10 @@ _SEMVER = r"(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})(?:-[0-9A-
 _VERSION = re.compile(rf"^{_SEMVER}$")
 _RANGE = re.compile(rf"^(?:>=|<=|>|<|=)?{_SEMVER}(?:,(?:>=|<=|>|<|=)?{_SEMVER}){{0,3}}$")
 _COMMENT = re.compile(r"^xomtra-news-v1 seq=([1-9]\d{0,15})(?: [ -~]{0,200})?$")
-# Control characters other than newline and tab: nothing to show, a way to hide text.
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]")
+# Control characters other than newline and tab, line separators and bidi overrides:
+# nothing to show, a way to hide or reorder text.
+_INVISIBLE = "".join(map(chr, (0x2028, 0x2029, *range(0x202A, 0x202F), *range(0x2066, 0x206A))))
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f" + _INVISIBLE + "]")
 
 
 class FeedError(ValueError):
