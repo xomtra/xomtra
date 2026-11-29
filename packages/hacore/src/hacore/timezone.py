@@ -38,6 +38,8 @@ Source = Literal["admin", "env", "ha", "os", "fallback"]
 FALLBACK = "UTC"
 MAX_LENGTH = 64
 CACHE_SECONDS = 600.0
+# Before the first successful read of the database, ask it again this soon.
+RETRY_SECONDS = 30.0
 # What a container image says without anyone choosing: not a choice of the user.
 _IMAGE_DEFAULTS = frozenset({"UTC", "Etc/UTC", "Etc/UCT", "UCT", "Universal", "Zulu"})
 
@@ -171,7 +173,9 @@ class Resolver:
     """The effective time zone, read at most every ``ttl`` seconds (no restart needed).
 
     Without a store only the environment and the OS count. When the store cannot be
-    read, the last values read stay in use (or none, before the first read).
+    read, the last values read stay in use; before the first successful read it is asked
+    again after :data:`RETRY_SECONDS`. A change that ``on_change`` could not record is
+    recorded again at the next read.
     """
 
     def __init__(
@@ -187,7 +191,9 @@ class Resolver:
         self._env, self._store, self._ttl = env, store, ttl
         self._os_tz, self._on_change, self._clock = os_tz, on_change, clock
         self._stored = Stored()
+        self._read_once = store is None
         self._current: Effective | None = None
+        self._unrecorded = False
         self._at = float("-inf")
         self._lock = threading.Lock()
 
@@ -197,17 +203,24 @@ class Resolver:
 
     def get(self) -> Effective:
         with self._lock:
-            if self._current is not None and self._clock() - self._at < self._ttl:
+            ttl = self._ttl if self._read_once else min(self._ttl, RETRY_SECONDS)
+            if self._current is not None and self._clock() - self._at < ttl:
                 return self._current
-            if self._store is not None:
-                try:
-                    self._stored = self._store.read()
-                except StoreError as err:
-                    logger.warning("%s; the last known values stay in use", err)
+        # The database is read outside the lock (up to the connect timeout).
+        stored: Stored | None = None
+        if self._store is not None:
+            try:
+                stored = self._store.read()
+            except StoreError as err:
+                logger.warning("%s; the last known values stay in use", err)
+        with self._lock:
+            if stored is not None:
+                self._stored, self._read_once = stored, True
             found = resolve(
                 admin=self._stored.setting, env=self._env, ha=self._stored.ha, os_tz=self._os_tz()
             )
             changed = self._current != found
+            record = changed or self._unrecorded
             self._current, self._at = found, self._clock()
         if changed:
             for warning in found.skipped:
@@ -218,11 +231,13 @@ class Resolver:
                     "the admin GUI, page Analysis Parameters, or XOMTRA_TIMEZONE)"
                 )
             logger.info("Effective time zone: %s (source: %s)", found.name, found.source)
-            if self._on_change is not None:
-                try:
-                    self._on_change(found)
-                except StoreError as err:
-                    logger.warning("%s", err)
+        if record and self._on_change is not None:
+            try:
+                self._on_change(found)
+                self._unrecorded = False
+            except StoreError as err:
+                self._unrecorded = True
+                logger.warning("%s; recorded again at the next read", err)
         return found
 
     @property
@@ -234,7 +249,7 @@ class Resolver:
         return self.get().zone
 
 
-_shared: dict[tuple[str | None, str | None], Resolver] = {}
+_shared: dict[tuple[str | None, str | None, str | None], Resolver] = {}
 _shared_lock = threading.Lock()
 
 
@@ -245,12 +260,13 @@ def shared(
     recorder: str | None = None,
     on_create: Callable[[PostgresTimeZoneStore], None] | None = None,
 ) -> Resolver:
-    """One resolver per process for an ``XOMTRA_TIMEZONE`` and a database.
+    """One resolver per process for an ``XOMTRA_TIMEZONE``, a database and a recorder.
 
     ``recorder``: the name under which changes of the effective time zone are logged
-    (ingest and admin only; the MCP role may not). ``on_create`` runs once with the store.
+    (the ingest only; the MCP and admin roles may not). ``on_create`` runs once with the
+    store, when the resolver is created.
     """
-    key = (env, dsn)
+    key = (env, dsn, recorder)
     with _shared_lock:
         found = _shared.get(key)
         if found is None:
