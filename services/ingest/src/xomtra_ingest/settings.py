@@ -10,6 +10,7 @@ from urllib.parse import quote
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from hacore import analysis_window
 from hacore.edition import PROFILES, Edition
 from hacore.exclusions import NO_ANALYSIS, NO_INGEST, ExclusionLabels
 from hacore.ha_connection import Resolver
@@ -54,6 +55,13 @@ class IngestSettings(BaseSettings):
     # statistics, or a weather.* entity and its temperature attribute) is regressed out
     # as a common driver when set.
     correlation_windows_days: list[int] = Field(default_factory=lambda: [365, 30])
+    # Long window of the correlations by the memory budget (ADR 078): "auto" picks the
+    # longest window that fits, a number of days is used as it is. It replaces the
+    # longest of correlation_windows_days; shorter ones stay when they fit.
+    analysis_window: Literal["auto", "30", "60", "90", "120", "180", "270", "365"] = "auto"
+    # Memory budget of the analysis: "auto" = min(1 GiB lite / 2 GiB full, 25 % RAM),
+    # or a size such as "3GiB" that always wins (with a warning above the safe limit).
+    analysis_memory_budget: str = "auto"
     correlation_outside_temp: str = ""
     correlation_max_lag_hours: int = Field(default=24, ge=0, le=168)
     correlation_min_coverage: float = Field(default=0.7, gt=0, le=1)
@@ -149,6 +157,13 @@ class IngestSettings(BaseSettings):
         if not v.startswith("https://"):
             raise ValueError("XOMTRA_OPEN_METEO_URL must use https")
         return v
+
+    @field_validator("analysis_memory_budget")
+    @classmethod
+    def _budget(cls, v: str) -> str:
+        if v.strip().lower() != "auto":
+            analysis_window.parse_size_mib(v)
+        return v.strip()
 
     @field_validator("correlation_windows_days")
     @classmethod

@@ -13,6 +13,7 @@ from typing import Any
 import duckdb
 
 from hacore import (
+    analysis_window,
     anomalies,
     bronze,
     catalog,
@@ -207,14 +208,60 @@ def sync_outside_temperature(settings: IngestSettings | None = None) -> dict[str
     return result.as_dict()
 
 
+def correlation_windows(
+    s: IngestSettings, series: int, ram_mib: int | None
+) -> tuple[list[int], analysis_window.WindowChoice]:
+    """Windows of this run and the choice of the long one (ADR 078).
+
+    The chosen window replaces the longest of ``correlation_windows_days``; ``auto``
+    never goes beyond that configured window, a fixed window is used as it is. The
+    shorter configured windows stay, capped at the chosen one.
+    """
+    b = analysis_window.budget(s.edition.value, s.analysis_memory_budget, ram_mib)
+    longest = max(s.correlation_windows_days)
+    allowed = tuple(sorted({w for w in analysis_window.WINDOWS if w < longest} | {longest}))
+    choice = analysis_window.choose(
+        series,
+        b,
+        fixed=None if s.analysis_window == "auto" else int(s.analysis_window),
+        max_series=correlations.MAX_SERIES,
+        windows=allowed,
+    )
+    windows = [
+        choice.window_days if d == longest else min(d, choice.window_days)
+        for d in s.correlation_windows_days
+    ]
+    return sorted(set(windows), reverse=True), choice
+
+
 def find_correlations(settings: IngestSettings | None = None) -> list[dict[str, Any]]:
-    """Correlations for every configured window (ADR 042), findings in catalog.finding."""
+    """Correlations for the windows the memory budget allows (ADR 042, 078), findings in
+    catalog.finding; findings of windows no longer computed are removed."""
     s = analysis_store.with_overrides(settings or IngestSettings())
     out = []
     with open_lake() as con:
-        for days in s.correlation_windows_days:
+        base = correlations.CorrelationParams(
+            outside_temp=s.correlation_outside_temp or None,
+            timezone=s.timezone,
+            labels=s.labels,
+        )
+        # Counted over 30 days, which is enough for every window: clean() keeps only
+        # series with data in the last 3 days, so a longer window never analyses more.
+        series = correlations.count_series(con, base)
+        windows, choice = correlation_windows(s, series, analysis_window.mem_total_mib())
+        logger.info("Correlation windows %s: %s", windows, choice.as_dict())
+        if choice.over_safe_limit:
+            logger.warning(
+                "The analysis may use more memory than the host safely allows "
+                "(estimate %s MiB, budget %s MiB, safe limit %s MiB)",
+                choice.estimate_mib,
+                choice.budget_mib,
+                choice.safe_mib,
+            )
+        for days in windows:
             params = correlations.CorrelationParams(
                 window_days=days,
+                max_series=choice.max_series,
                 max_lag=s.correlation_max_lag_hours,
                 min_coverage=s.correlation_min_coverage,
                 min_r=s.correlation_min_r,
@@ -226,7 +273,9 @@ def find_correlations(settings: IngestSettings | None = None) -> list[dict[str, 
                 method=s.correlation_method,
                 structure_display=s.correlation_structure_display,
             )
-            out.append(correlations.run(con, params).as_dict())
+            out.append({**correlations.run(con, params).as_dict(), "window": choice.as_dict()})
+        # Only once the new windows are written: a failed run keeps the old findings.
+        correlations.drop_other_windows(con, windows)
         _dismiss(con, s)
     return out
 

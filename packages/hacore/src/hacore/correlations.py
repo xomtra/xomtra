@@ -38,7 +38,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -230,6 +230,9 @@ class CorrelationParams:
     # them like the other flags, show them "lower" than the unflagged ones, or "show"
     # them among the unflagged ones. They keep their flags either way.
     structure_display: str = "hide"
+    # Series kept by ``clean`` (the longest ones); the memory budget can lower it
+    # (ADR 078 point 5).
+    max_series: int = MAX_SERIES
 
 
 @dataclass(frozen=True, slots=True)
@@ -502,6 +505,24 @@ def load_grid(
     )
 
 
+def count_series(
+    con: duckdb.DuckDBPyConnection,
+    params: CorrelationParams,
+    *,
+    days: int = 30,
+    now: datetime | None = None,
+    alias: str = LAKE_ALIAS,
+) -> int:
+    """Candidate series of the last ``days`` (labels applied, before ``clean``): the
+    number the memory table of ADR 078 is measured by. A short grid, so it is cheap."""
+    short = replace(params, window_days=days)
+    grid = load_grid(con, short, now=now, alias=alias)
+    if grid is None:
+        return 0
+    grid, _ = _drop_excluded(grid, load_no_analysis(con, alias, params.labels), params.outside_temp)
+    return len(grid.series)
+
+
 # ---- 2. cleaning and residuals -----------------------------------------------------
 
 
@@ -543,7 +564,12 @@ def _drop_excluded(
     )
 
 
-def clean(grid: Grid, min_coverage: float, keep_entity: str | None = None) -> Grid:
+def clean(
+    grid: Grid,
+    min_coverage: float,
+    keep_entity: str | None = None,
+    max_series: int = MAX_SERIES,
+) -> Grid:
     """Keep series with enough, dense, current and changing data.
 
     Coverage is measured over the series' own span (first to last known hour), not the
@@ -577,11 +603,11 @@ def clean(grid: Grid, min_coverage: float, keep_entity: str | None = None) -> Gr
         & ((current & ~_clocks(values, grid.series)) | exempt)
     )
     keep = np.asarray(keep, dtype=bool)
-    if keep.sum() > MAX_SERIES:
+    if keep.sum() > max_series:
         # Keep the longest series; the order is stable (load order breaks ties).
         order = np.argsort(-n_known, kind="stable")
         chosen = np.zeros_like(keep)
-        chosen[order[keep[order]][:MAX_SERIES]] = True
+        chosen[order[keep[order]][:max_series]] = True
         keep = chosen
     idx = np.flatnonzero(keep)
     return Grid(
@@ -1380,7 +1406,7 @@ def run(
         )
     result.series_total = len(grid.series)
     temp_coverage = _coverage(grid, params.outside_temp)
-    grid = clean(grid, params.min_coverage, params.outside_temp)
+    grid = clean(grid, params.min_coverage, params.outside_temp, params.max_series)
     if temp_coverage < params.min_coverage:
         # The driver must cover the whole grid (hours without it are left out of the
         # regression); a short one is not used, nor taken as a candidate.
@@ -1452,6 +1478,31 @@ def run(
     )
     logger.info("Correlations: %s", result.as_dict())
     return result
+
+
+def drop_other_windows(
+    con: duckdb.DuckDBPyConnection, windows: list[int], *, alias: str = LAKE_ALIAS
+) -> int:
+    """Remove correlation findings and run records of windows not in ``windows``: when
+    the memory budget changes the window (ADR 078 point 6), MCP must not return the
+    findings of the old one next to the new ones. Dismissals match by type and entities,
+    not by window, so they stay."""
+    ensure_schema(con, alias)
+    keep = {"type": FINDING_TYPE, "windows": [int(w) for w in windows]}
+    where = "WHERE finding_type = $type AND NOT list_contains($windows, window_days)"
+    row = con.execute(f"SELECT count(*) FROM {alias}.{SCHEMA}.{FINDING} {where}", keep).fetchone()
+    removed = int(row[0]) if row else 0
+    con.execute("BEGIN TRANSACTION")
+    try:
+        con.execute(f"DELETE FROM {alias}.{SCHEMA}.{FINDING} {where}", keep)
+        con.execute(f"DELETE FROM {alias}.{SCHEMA}.{RUN} {where}", keep)
+        con.execute("COMMIT")
+    except Exception:
+        con.execute("ROLLBACK")
+        raise
+    if removed:
+        logger.info("Correlation findings of windows other than %s removed: %d", windows, removed)
+    return removed
 
 
 def write_run(
