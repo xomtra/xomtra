@@ -7,7 +7,7 @@ Label: <!-- one of: analyzy, gate-beta, security, infra (ADR 099 counts them) --
 ## Definition of done
 
 - [ ] ADR status updated (when this implements or changes an ADR), or not applicable
-- [ ] CHANGELOG entry under `[Unreleased]` for a user-visible change, or not applicable
+- [ ] CHANGELOG fragment `changelog.d/<PR>.<kind>.md` for a user-visible change, or not applicable
 - [ ] Tests; for a security change also negative tests (the forbidden case is refused)
 - [ ] Upgrade note when a database schema or a setting changes, or not applicable
 - [ ] Affected docs updated (README, docs/, add-on DOCS.md)

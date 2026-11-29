@@ -4,7 +4,9 @@
     python3 scripts/pr_rules.py "$GITHUB_EVENT_PATH"
 
 Fails when the PR has none of the work labels (ADR 099 counts them) or its description
-lacks the definition of done of the PR template. Warns (does not fail) when the change
+lacks the definition of done of the PR template, when it edits CHANGELOG.md outside a
+release branch or adds a fragment of changelog.d/ with a wrong name (ADR 105 point 3).
+Warns (does not fail) when product code changes without a fragment and when the change
 is larger than about 400 lines without tests, lock files and generated files.
 
 Reads only the event payload and the PR's file list; needs no secret.
@@ -28,6 +30,17 @@ RENOVATE = ("renovate[bot]", "mend-renovate[bot]")
 DOD_HEADING = re.compile(r"^#{2,3}\s*Definition of done\b", re.IGNORECASE | re.MULTILINE)
 SECURITY_HEADING = re.compile(r"^#{2,3}\s*Security impact\b", re.IGNORECASE | re.MULTILINE)
 LINE_GOAL = 400
+# ADR 105 point 3: pull requests add changelog.d/<PR>.<kind>.md; only the release PR
+# (branch release-X.Y.Z, docs/releasing.md) writes the changelogs themselves.
+CHANGELOGS = ("CHANGELOG.md", "addon/xomtra/CHANGELOG.md")
+RELEASE_BRANCH = "release-"
+FRAGMENTS = "changelog.d/"
+FRAGMENT = re.compile(
+    r"^changelog\.d/(?:([1-9]\d*)\.(?:upgrade|added|changed|deprecated|removed|fixed|security)\.md"
+    r"|README\.md)$"
+)
+# Product code: a change here is usually user-visible and wants a fragment.
+PRODUCT = ("services/", "packages/", "addon/", "deploy/")
 
 
 def not_counted(path: str) -> bool:
@@ -47,6 +60,38 @@ def changed_lines(files: list[dict[str, Any]]) -> int:
         for f in files
         if not not_counted(f["filename"])
     )
+
+
+def changelog_rules(pr: dict[str, Any], files: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
+    """(errors, warnings) of the CHANGELOG fragments (ADR 105 point 3)."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    branch = (pr.get("head") or {}).get("ref") or ""
+    changed = [f for f in files if f.get("status") != "removed"]
+    names = [f["filename"] for f in changed]
+    if not branch.startswith(RELEASE_BRANCH):
+        errors += [
+            f"{n} is written by the release only: add changelog.d/<PR>.<kind>.md instead "
+            "(changelog.d/README.md)."
+            for n in names
+            if n in CHANGELOGS
+        ]
+    fragments = [n for n in names if n.startswith(FRAGMENTS)]
+    for name in fragments:
+        match = FRAGMENT.match(name)
+        if not match:
+            errors.append(
+                f"{name}: name it changelog.d/<PR>.<kind>.md with kind upgrade, added, "
+                "changed, deprecated, removed, fixed or security."
+            )
+        elif match.group(1) and int(match.group(1)) != pr.get("number"):
+            warnings.append(f"{name}: the number is not this pull request (#{pr.get('number')}).")
+    if any(n.startswith(PRODUCT) and not not_counted(n) for n in names) and not fragments:
+        warnings.append(
+            "Product code changes without a fragment in changelog.d/: add one for a "
+            "user-visible change (ADR 105)."
+        )
+    return errors, warnings
 
 
 def check(pr: dict[str, Any], files: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
@@ -71,6 +116,9 @@ def check(pr: dict[str, Any], files: list[dict[str, Any]]) -> tuple[list[str], l
             "Unticked boxes in the description: the maintainer reviews PRs with the label "
             "`security` against the checklist before merge."
         )
+    more_errors, more_warnings = changelog_rules(pr, files)
+    errors += more_errors
+    warnings += more_warnings
     lines = changed_lines(files)
     if lines > LINE_GOAL:
         warnings.append(
