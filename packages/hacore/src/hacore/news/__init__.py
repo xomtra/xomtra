@@ -41,8 +41,16 @@ def attempt(
     keys: Mapping[bytes, PublicKey] | None = None,
     open_: urllib.request.OpenerDirector | None = None,
 ) -> tuple[State, str]:
-    """One attempt; returns the new state and its result (a rule, never content)."""
-    state, trust = store.load(initial)
+    """One attempt; returns the new state and its result (a rule, never content).
+
+    Nothing raises (ADR 075 §9). Without the stored trust nothing is downloaded: a
+    rollback could not be detected.
+    """
+    try:
+        state, trust = store.load(initial)
+    except Exception:
+        logger.exception("news: state not readable")
+        return initial, "store unavailable"
     marked = send_count_mark(state, now, enabled=count_enabled)
     feed: Feed | None = None
     responded = False
@@ -60,5 +68,9 @@ def attempt(
         logger.exception("news: unexpected error")
         result = "refused: internal error"
     state = after_attempt(state, now, ok=feed is not None, responded=responded, marked=marked)
-    store.save_attempt(state, now, result, feed)
+    try:
+        store.save_attempt(state, now, result, feed)
+    except Exception:  # the next attempt loads the last stored state again
+        logger.exception("news: state not stored")
+        return state, "store failed"
     return state, result

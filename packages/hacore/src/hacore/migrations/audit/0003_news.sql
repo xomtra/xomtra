@@ -47,7 +47,8 @@ CREATE TABLE IF NOT EXISTS news.item (
   published   timestamptz NOT NULL,
   expires     timestamptz NOT NULL,
   title       jsonb NOT NULL,
-  body_md     jsonb NOT NULL CHECK (pg_column_size(body_md) <= 65536),
+  -- 5 languages of 4000 characters of up to 4 bytes, with room for the JSON.
+  body_md     jsonb NOT NULL CHECK (pg_column_size(body_md) <= 131072),
   received_at timestamptz NOT NULL DEFAULT now()
 );
 

@@ -22,7 +22,7 @@ BASE_URL = "https://news.xomtra.com/v1/"
 FEED_URL = BASE_URL + "feed.json"
 SIGNATURE_URL = FEED_URL + ".minisig"
 TIMEOUT_SECONDS = 10
-_UA_VERSION = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$")
+_UA_VERSION = re.compile(r"\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?", re.ASCII)
 
 
 class FetchError(RuntimeError):
@@ -58,7 +58,7 @@ def opener() -> urllib.request.OpenerDirector:
 
 def user_agent(version: str, edition: str) -> str:
     """``xomtra/<version> (<edition>)``; anything else would add information."""
-    if not _UA_VERSION.match(version) or edition not in EDITIONS:
+    if not _UA_VERSION.fullmatch(version) or edition not in EDITIONS:
         raise ValueError("version or edition not allowed in the User-Agent")
     return f"xomtra/{version} ({edition})"
 
