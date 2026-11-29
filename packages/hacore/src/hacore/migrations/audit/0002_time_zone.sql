@@ -83,5 +83,5 @@ GRANT EXECUTE ON FUNCTION setup.time_zone() TO ${audit_admin_user}, ${audit_user
 GRANT EXECUTE ON FUNCTION setup.time_zone_valid(text) TO ${audit_admin_user};
 GRANT EXECUTE ON FUNCTION setup.ha_instance_time_zone(uuid, text) TO ${audit_admin_user}, ${ops_user};
 GRANT EXECUTE ON FUNCTION setup.time_zone_effective(text, text, text) TO ${ops_user};
--- The admin GUI reads the log and records a choice (PR 2 of ADR 108).
-GRANT SELECT, INSERT ON setup.time_zone_change TO ${audit_admin_user};
+-- No role writes setup.time_zone_change directly: a choice of the admin GUI will go
+-- through a validating function (part 2 of ADR 108), like the effective time zone.

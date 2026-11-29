@@ -133,25 +133,28 @@ def test_time_zone_functions_and_grants(pg: tuple[Any, str]) -> None:
     ):
         with pytest.raises(Exception, match="permission denied"):
             _as(connect, "tz_audit", sql)
-    # The admin GUI stores Home Assistant's time zone but does not record the effective
-    # one (the ingest does).
+    # Nobody writes the log directly: not an unchecked choice, not a forged effective
+    # row (the admin GUI stores Home Assistant's time zone only; the ingest records).
+    forged = (
+        "INSERT INTO setup.time_zone_change (kind, value, source) VALUES ('setting', "
+        "'Mars/Base', 'admin')",
+        "INSERT INTO setup.time_zone_change (kind, value, source) VALUES ('effective', "
+        "'UTC', 'ha')",
+        "SELECT * FROM setup.time_zone_change",
+    )
+    for role in ("tz_audit_admin", "tz_ops"):
+        for sql in forged:
+            with pytest.raises(Exception, match="permission denied"):
+                _as(connect, role, sql)
     with pytest.raises(Exception, match="permission denied"):
         _as(connect, "tz_audit_admin", "SELECT setup.time_zone_effective('UTC', 'env', 'x')")
-    # The ops role may not choose a time zone directly either.
-    with pytest.raises(Exception, match="permission denied"):
-        _as(
-            connect,
-            "tz_ops",
-            "INSERT INTO setup.time_zone_change (kind, value, source) "
-            "VALUES ('setting', 'UTC', 'admin')",
+    # A choice (written by part 2 through a validating function) wins in
+    # setup.time_zone().
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO setup.time_zone_change (kind, value, source, changed_by) "
+            "VALUES ('setting', 'America/New_York', 'admin', 'test')"
         )
-    # A choice of the admin GUI wins in setup.time_zone().
-    _as(
-        connect,
-        "tz_audit_admin",
-        "INSERT INTO setup.time_zone_change (kind, value, source, changed_by) "
-        "VALUES ('setting', 'America/New_York', 'admin', 'test')",
-    )
     assert _as(connect, "tz_audit", "SELECT * FROM setup.time_zone()") == [
         ("America/New_York", "admin", "Europe/Prague")
     ]
