@@ -231,17 +231,19 @@ def _time_zone_resolver(s: IngestSettings) -> tz.Resolver:
     created: list[tz.PostgresTimeZoneStore] = []
     resolver = tz.shared(s.timezone, dsn, recorder="ingest", on_create=created.append)
     if created:
-        _undecided[resolver] = created[0]
-    store = _undecided.get(resolver)
-    # Asked again until the database answers once (it may still be starting).
-    if store is not None and _upgrade(store, s):
-        del _undecided[resolver]
+        _undecided[id(resolver)] = created[0]
+    store = _undecided.get(id(resolver))
+    # Asked again, when the resolver reads the database next, until it answers once (it
+    # may still be starting).
+    if store is not None and resolver.due() and _upgrade(store, s):
+        del _undecided[id(resolver)]
         resolver.invalidate()
     return resolver
 
 
-# Resolvers whose one-time upgrade decision (ADR 108) is still to be asked.
-_undecided: dict[tz.Resolver, tz.PostgresTimeZoneStore] = {}
+# Resolvers (shared, never freed) whose one-time upgrade decision (ADR 108) is still to
+# be asked.
+_undecided: dict[int, tz.PostgresTimeZoneStore] = {}
 
 
 def _upgrade(store: tz.PostgresTimeZoneStore, s: IngestSettings) -> bool:
