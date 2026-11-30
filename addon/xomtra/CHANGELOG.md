@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.13.1 - 2026-11-30
+
+### Upgrade notes
+
+- Upgrade note: Statistical analysis parameters stored in the admin GUI before this version (for example a target q or a z threshold) are no longer applied: the analysis uses the defaults again, or the `XOMTRA_*` environment variable where one is set. The history of the admin page shows them as no longer applied. (#186)
+
+### Added
+
+- `python -m hacore.synthetic.anomaly_eval` measures false anomalies on synthetic households without events (per 100 scanned series-weeks, by season and archetype) and the recall of inserted spikes, dropouts, drifts and level shifts; the nightly validation reports it (Gate β point 2). (#182)
+- Admin GUI: **Download diagnostics** on the overview, and `xomtra-admin diagnostics`, save a JSON file for a support request: versions, memory and disk, operational settings, whether Home Assistant is reachable and the state of the Data Lake. It holds no tokens, passwords, addresses, users, entities or values, is sent nowhere, and is for admins only (ADR 114). (#189)
+
+### Changed
+
+- The Docker Compose guides (install, upgrade, backup, uninstall) are copy-paste blocks that run from any directory with nothing to fill in: the install goes to `~/xomtra`, the upgrade finds the installation and the latest version itself and checks that every xomtra service runs it, and the uninstall either only stops xomtra or, after typing `DELETE`, deletes it with its data. (#185)
+- The upgrade block replaces every `XOMTRA_*_IMAGE=` line in `.env` with the pins of the new release, also pins set on purpose. (#185)
+- The admin page *Analysis parameters* sets only operational settings: the window, anomalies on or off, findings kept, display of structural relations and the time zone (ADR 113). The statistical parameters (target false discovery rates, z thresholds, minimum |r|, coverage, lags, windows of the methods, the method) and their *Preview* are gone: the analysis core is fixed and calibrated. (#186)
+
+### Fixed
+
+- The nightly correlations no longer fail with "Unknown TimeZone ''" when `XOMTRA_TIMEZONE` is not set (the add-on, and compose without it) and the lake has hourly statistics: counting the series before the run now uses the effective time zone (ADR 108). The bug came with 0.12.0. (#188)
+
+### Security
+
+- The diagnostic bundle is built from a fixed allowlist of fields; any other field fails the download. Each download is written to the audit log (ADR 114). (#189)
+- The Home Assistant client no longer logs WebSocket frames, so the authentication frame with the access token stays out of the log also with `XOMTRA_LOG_LEVEL=DEBUG` (found by the negative tests of the diagnostics). (#189)
+- The page *Connect Home Assistant* sends the stored Home Assistant token only to the stored address. A changed address needs the token typed again, so an admin of xomtra who is not an administrator of Home Assistant cannot send the long-lived token elsewhere. A refused connection on that page is now audited with its address, never with the token. (#192)
+
 ## 0.13.0 - 2026-11-30
 
 **Security fix for the Docker edition, upgrade recommended:** in every earlier release of the Docker (compose) edition SeaweedFS's master, volume server and filer listened without authentication on the stack's internal network, so any container there could write or delete lake files. 0.13.0 closes this (#175); the Home Assistant add-on was not affected. The release also brings the new admin menu, the time zone chosen in the admin GUI and read only enforced by permissions (ADR 107).
@@ -278,82 +305,5 @@
 - `xomtra-ingest catalog` on a new installation before the first hourly ingest runs the
   ingest sync first (registries, statistics, SQLMesh) instead of failing with *Table
   silver.entities does not exist*.
-
-## 0.10.0 - 2026-11-28
-
-### Added
-
-- Admin: *Overview* shows the size of the data lake (its data files according to the
-  DuckLake catalog).
-- Admin: *Overview* shows the free space on the disk also in the Docker edition (the
-  `admin` container mounts the SeaweedFS volume read-only at `/disk`,
-  `XOMTRA_DISK_PATH`), with a warning below 10 %.
-- Docs: [backup and restore](docs/setup/backup.md) of the Docker Compose installation,
-  cold (volumes with the stack stopped) and hot (Postgres dump first, then the lake
-  files through S3 with rclone), with the reason for the order and what to restore.
-
-- Retention set in the admin GUI: the page Retention has a form for each of the three
-  periods (states, 5-minute statistics, hourly statistics; 1 to 3650 days), with a
-  reason, the history of changes and *Reset*. A saved period wins over the
-  installation's configuration and applies from the next retention run, without a
-  restart; a shorter period asks for a confirmation, because the next run deletes the
-  older data. Every change is in the audit (ADR 094). The page no longer tells you to
-  edit `.env` or restart containers.
-
-  Upgrade note: nothing to do. `XOMTRA_*_RETENTION_DAYS` in `.env` and the add-on's
-  options `*_retention_days` keep working and are now the default that a value saved in
-  the admin GUI overrides.
-- Docs: complete uninstall of the Docker Compose installation
-  ([docs/setup/uninstall.md](docs/setup/uninstall.md)): optional backup of the volumes,
-  `docker compose down -v --rmi all`, the Claude clients and the CA certificate, the
-  token and user in Home Assistant, and the public setup.
-- Release asset `xomtra-<version>-compose.tar.gz` with `xomtra/deploy/compose` of the
-  tag, covered by `SHA256SUMS`: Docker Compose installs and upgrades without git.
-- Docs: cosign runs in its official container pinned by digest, no installation needed.
-
-### Changed
-
-- Docs: the installation is split into two separate paths. **Local access** (LAN or
-  VPN, personal tokens) is the default and the first one in
-  [docker.md](docs/setup/docker.md) and [the setup overview](docs/setup/README.md);
-  **access from the internet** for claude.ai ([claude-connector.md](docs/setup/claude-connector.md))
-  is an advanced guide on top of it: requirements, the switch in `.env` with
-  `docker compose up -d --force-recreate`, what stops working (personal tokens) and the
-  way back. It states that an installation runs one access mode at a time and that the
-  admin GUI cannot switch it, and that the Home Assistant sign-in of the connector needs
-  `XOMTRA_HA_URL` in `.env`.
-
-- Docs: Docker Compose installs and upgrades from the release archive
-  `xomtra-<version>-compose.tar.gz` checked with `SHA256SUMS` (`curl` and `tar`, no
-  git); [docs/setup/docker.md](docs/setup/docker.md) has a new section *Upgrade*.
-- Admin: the Home Assistant card on *Overview* and after the setup shows the address
-  (FQDN or IP) of the connected Home Assistant instead of its version and response time;
-  in the add-on it says *this Home Assistant*.
-- Admin: the *Overview* card *Last state in lake* is now *Last data state change*; it is
-  the time of the newest state change stored in the lake, not of a page refresh.
-- Admin: *Last statistic* on *Overview* is now *Last hourly statistic* and shows the
-  newest hourly statistic only (before, a 5-minute one could be newer).
-
-### Removed
-
-- Docker compose: the lite override `deploy/compose/compose.lite.yaml` (ADR 095). The
-  Docker compose installation is the full edition only (SeaweedFS, Dagster); it is
-  meant for a machine with enough memory, not for a small server. The lite edition
-  (worker, lake on the local disk) stays in the Home Assistant add-on. Upgrade note:
-  installations started with `compose.lite.yaml` (or `COMPOSE_FILE=...:compose.lite.yaml`
-  in `.env`) keep the file from their current version; their lake is in the volume
-  `lake-data` and does not move to SeaweedFS. To move to the full edition, install it
-  anew (new volumes); it loads the history again from what Home Assistant still holds.
-
-### Fixed
-
-- Admin GUI: dates are written as the language of the admin writes them (for example
-  27. 11. 2025 in Czech, 27.11.2025 in German) already on the server, and the cut-off
-  date on Retention is formatted like every other date (it was ISO).
-- Admin GUI: the page Catalog of a new installation explains that the catalog is
-  profiled once a day at 04:15 (in `XOMTRA_TIMEZONE`) and shows its entities after the
-  first night, instead of an empty table; the empty choice of the kind filter reads
-  "all kinds". To profile right away: `docker compose exec dagster-daemon xomtra-ingest
-  catalog`.
 
 Older versions: https://github.com/xomtra/xomtra/blob/main/CHANGELOG.md
