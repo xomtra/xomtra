@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import random
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -261,3 +262,23 @@ def test_one_attempt_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
 
     asyncio.run(both())
     assert peak == 1
+
+
+def test_store_failing_inside_attempts_never_loops(monkeypatch: pytest.MonkeyPatch) -> None:
+    """hacore.news.attempt returns the old state on a store error (#162 review N1)."""
+    clock, store = Clock(START), MemoryStore()
+    audit: list[tuple[str, dict[str, Any]]] = []
+    job = make_job(store, clock, audit)
+    calls: list[datetime] = []
+
+    def failing_attempt(store_: Any, initial: State, now: datetime, **kw: Any) -> tuple[State, str]:
+        calls.append(now)
+        if len(calls) >= 5:
+            raise Stop
+        return initial, "store unavailable"
+
+    monkeypatch.setattr(job_mod.news, "attempt", failing_attempt)
+    with pytest.raises(Stop):
+        asyncio.run(job.run())
+    gaps = [b - a for a, b in itertools.pairwise(calls)]
+    assert all(g >= job_mod.ERROR_PAUSE for g in gaps)

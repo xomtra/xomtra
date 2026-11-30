@@ -92,6 +92,12 @@ class NewsJob:
                     await self.sleep(min(wait, MAX_SLEEP).total_seconds())
                     continue
                 state, _ = await self.check(state)
+                if schedule.next_attempt(state, self.clock(), self.rng)[1] <= self.clock():
+                    # No progress (the news store failed inside the attempt): never a
+                    # tight loop, pause and load the stored state again (#162 review N1).
+                    logger.warning("news: attempt made no progress; next try in %s", ERROR_PAUSE)
+                    state = None
+                    await self.sleep(ERROR_PAUSE.total_seconds())
             except asyncio.CancelledError:
                 raise
             except Exception:
