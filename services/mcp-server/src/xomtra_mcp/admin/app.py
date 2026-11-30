@@ -2065,11 +2065,11 @@ class AdminApp:
         return refused or RedirectResponse(f"{prefix()}/users", status_code=301)
 
     async def _connectors(self, user: dict[str, Any]) -> str:
-        """Signed-in Claude connectors (public mode with HA sign-in), for admins on the
+        """Signed-in Claude connectors (public mode with HA sign-in only), for admins on the
         page MCP tokens; empty otherwise."""
         if (
             self.settings.access_mode != "public"
-            or self.settings.auth_mode == "entra"
+            or self.settings.auth_mode != "ha"
             or ADMIN not in (user.get("roles") or [])
         ):
             return ""
