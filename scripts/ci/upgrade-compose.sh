@@ -192,10 +192,11 @@ for sql in (
 import socket
 
 # Master, volume server and filer have no authentication: from MCP only S3 answers.
+socket.create_connection(("seaweedfs", 8333), timeout=5).close()  # control: S3 answers
 for port in (9333, 19333, 8080, 18080, 8888, 18888):
     try:
         socket.create_connection(("seaweedfs", port), timeout=5).close()
-    except OSError:
+    except ConnectionRefusedError:
         continue
     raise SystemExit(f"MCP reaches seaweedfs:{port} (no authentication there)")
 print("from MCP, SeaweedFS answers only on S3")

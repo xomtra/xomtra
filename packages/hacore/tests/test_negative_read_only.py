@@ -302,10 +302,11 @@ def test_addon_mcp_runs_as_its_own_user(tmp_path: Path) -> None:
     assert mcp["__user__"] not in others.values()
 
 
-def test_compose_seaweedfs_without_authentication_is_not_on_the_backend_network() -> None:
+def test_compose_seaweedfs_binds_its_unauthenticated_servers_to_the_loopback() -> None:
     """Review of #175 P1 (ADR 107 point 2): master, volume server and filer of SeaweedFS
     need no credentials, so from the MCP container they would bypass the read-only S3
-    identity. They listen on the loopback only; S3 is the one listener outside it."""
+    identity. start.sh binds them to the loopback, S3 alone outside it; the upgrade test
+    of compose checks the effect from the MCP container."""
     start = (ROOT / "deploy/compose/seaweedfs/start.sh").read_text()
     for flag in ("-ip=127.0.0.1", "-ip.bind=127.0.0.1", "-s3.ip.bind=0.0.0.0"):
         assert re.search(rf"^\s*{re.escape(flag)}\s*\\?$", start, re.MULTILINE), flag
