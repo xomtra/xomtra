@@ -112,9 +112,8 @@ strongest pairs to `catalog.finding` (view `catalog_finding`, `finding_type =
    The run logs the histogram of p- and q-values (no entity names) for the
    calibration of `q`.
    Every run records its **confidence** (ADR 067), returned by `get_findings` per
-   window: `low` with fewer than 30 analysed series, less than 80 % of the analysed
-   entities in an area, or without an analysed presence entity (person, device
-   tracker, zone, presence sensor). The thresholds stay the same (false correlations of a small or
+   window: `low` with fewer than 30 analysed series or less than 80 % of the analysed
+   entities in an area. The thresholds stay the same (false correlations of a small or
    poorly described home are strong ones with a cause the analysis cannot see, a
    stricter threshold does not remove them); a low-power run's correlations are
    hypotheses, and assigning areas in Home Assistant raises the confidence.
