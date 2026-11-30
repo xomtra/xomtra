@@ -116,6 +116,7 @@ from hacore.lake import LakeSettings, connect
 try:
     connect(LakeSettings.from_env(), read_only=True)
 except duckdb.Error as err:
+    assert "password authentication failed" in str(err), err
     print("MCP cannot sign in as the catalog owner:", type(err).__name__)
 else:
     raise SystemExit("the MCP server signed in as the catalog owner")

@@ -120,6 +120,8 @@ def test_reader_selects_the_catalog_but_cannot_change_it(names: dict[str, str]) 
             with pytest.raises(psycopg2.Error, match=r"permission denied|must be owner"):
                 cur.execute(sql)
     reader.close()
-    # No other database: the audit and the runs stay closed to it.
-    with pytest.raises(psycopg2.OperationalError, match="permission denied"):
-        connect(names["reader"], "reader-pw", names["audit"])
+    # No other database of xomtra: the audit, the runs and the state stay closed to it.
+    s = names["lake"].split("_")[0]
+    for db in (names["audit"], f"{s}_dagster", f"{s}_sqlmesh", f"{s}_opsdb"):
+        with pytest.raises(psycopg2.OperationalError, match="permission denied"):
+            connect(names["reader"], "reader-pw", db)
