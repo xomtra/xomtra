@@ -164,13 +164,17 @@ test "$(dc exec -T mcp stat -c %u /data/upgrade-seed/x/f)" = 10003
 dc exec -T seaweedfs sh -c 'cat /proc/net/tcp; cat /proc/net/tcp6 2>/dev/null || true' | python3 -c '
 import sys
 allowed = {8333, 18333}
-loopback = ("0100007F", "00000000000000000000000001000000")
+def loopback(addr):  # 127.0.0.0/8 (Docker DNS: 127.0.0.11), ::1, ::ffff:127.x
+    if len(addr) == 8:
+        return addr.endswith("7F")
+    return addr == "00000000000000000000000001000000" or (
+        addr.startswith("0000000000000000FFFF0000") and addr.endswith("7F"))
 open_ports = set()
 for line in sys.stdin:
     f = line.split()
     if len(f) > 3 and f[3] == "0A":  # LISTEN
         addr, port = f[1].rsplit(":", 1)
-        if addr not in loopback:
+        if not loopback(addr):
             open_ports.add(int(port, 16))
 assert open_ports, "no listener found outside the loopback (S3 must listen)"
 assert open_ports <= allowed, f"SeaweedFS listens outside the loopback on {sorted(open_ports - allowed)}"
