@@ -4,10 +4,13 @@ False correlations in a small or poorly described installation are not weak pair
 the threshold but strong ones with a shared cause the analysis cannot see (measured on
 the synthetic households: a stricter q or minimum |r| did not lower the false discovery
 rate, a complete context did). So a low-power run keeps its thresholds and says so:
-``level`` is ``low`` with fewer than ``MIN_SERIES`` analysed series or less than
-``MIN_GROUP_COVERAGE`` of the analysed entities in a group (an area in Home Assistant).
-Readers treat its findings as hypotheses; the admin GUI lists the entities without a
-group, which the user can place.
+``level`` is ``low`` with fewer than ``MIN_SERIES`` analysed series, less than
+``MIN_GROUP_COVERAGE`` of the analysed entities in a group (an area in Home Assistant),
+or without an observed presence entity among them (ADR 099, R2: whether someone is at
+home drives most of a household, and without an entity that says so the analysis cannot
+tell such relations apart; it does not estimate the occupancy). Readers treat its
+findings as hypotheses; the admin GUI lists the entities without a group, which the
+user can place.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ MIN_SERIES = 30
 MIN_GROUP_COVERAGE = 0.8
 NORMAL = "normal"
 LOW = "low"
+NO_PRESENCE = "no presence entity (person, device tracker, zone, presence sensor) analysed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +72,10 @@ def assess(
             f"{grouped / len(entities):.0%} of the entities have an area "
             f"(< {MIN_GROUP_COVERAGE:.0%})"
         )
+    # The drivers of a household are its presence entities (hacore.areas.load_drivers:
+    # person, device_tracker, zone, binary_sensor of class presence).
+    if entities and not drivers:
+        reasons.append(NO_PRESENCE)
     return Confidence(
         series=len(items),
         entities=len(entities),
