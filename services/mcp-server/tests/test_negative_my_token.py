@@ -55,6 +55,8 @@ ADMIN_PAGES = (
     "/users",
     "/access",
     "/reader",
+    "/roles",
+    "/roles/xomtra.Reader",
     "/answers",
     "/catalog",
     "/drift",

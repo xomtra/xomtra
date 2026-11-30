@@ -2071,6 +2071,8 @@ class AdminApp:
             "<p class=muted>A user has one role; their MCP tokens and Claude connectors "
             "have the same role. An admin may limit a token to xomtra.Reader.</p>"
             + table(["role", "sees", ""], rows, trusted_html={2})
+            + "<p class=muted>As in the built-in policy; a policy file set with "
+            "XOMTRA_POLICY_FILE can change it.</p>"
         )
         return HTMLResponse(page("MCP roles", body, user.get("username")))
 

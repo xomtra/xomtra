@@ -253,7 +253,7 @@ async def test_reader_gets_neither_users_nor_the_redirect() -> None:
     # Their tokens page has no role choice and no link to the users or roles.
     assert "name=role value=xomtra.Admin" not in tokens.text
     assert f'href="{PREFIX}/users"' not in tokens.text
-    assert f"href='{PREFIX}/reader'" not in tokens.text
+    assert f"href='{PREFIX}/roles/xomtra.Reader'" not in tokens.text
 
 
 async def test_claude_connectors_only_for_admins() -> None:
