@@ -304,6 +304,8 @@ async def test_reader_my_token_page_is_short_and_own_only() -> None:
     assert own.status_code == 200
     assert "reader phone" in page.text  # their own token is listed
     assert "xomtra.Admin" not in page.text  # the asked Admin role was not given
+    stored = [t for t in admin.tokens.list() if t.description == "reader phone"]
+    assert [t.role for t in stored] == ["xomtra.Reader"]
     assert page.status_code == 200
     assert "<h1>My token</h1>" in page.text
     assert "admin laptop" not in page.text  # not the tokens of others
