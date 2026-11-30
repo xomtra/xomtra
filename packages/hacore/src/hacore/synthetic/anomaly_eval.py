@@ -27,7 +27,8 @@ The households start in four seasons, since the change of the season is what mov
 indoor series most. Gate β point 2 (ADR 079): at most 1.5 false anomalies per 100
 scanned series-weeks pooled, the upper bound of its 95 % interval (bootstrap over
 households, the cluster) at most 2, and no archetype x season cell above 3; ``--check``
-fails otherwise. Findings flagged ``weather`` need a stronger effect
+exits 1 otherwise, and 2 when they hold but a cell above 2 still needs the owner's
+consent in the gate report. Findings flagged ``weather`` need a stronger effect
 (``AnomalyParams.weather_min_effect_z``, ``weather_min_shift_lr``); the recall with
 that rule is reported beside the recall without it (the rule must not cost more than
 5 percentage points on events of at least 6 deviations). The measurement of the gate
@@ -72,6 +73,7 @@ TARGET_CELL = 3.0  # each archetype x season cell
 CELL_CONSENT = 2.0  # a cell above this needs the owner's consent in the gate report
 MAX_RECALL_LOSS = 0.05  # of the weather rule, events of at least 6 deviations
 BOOTSTRAP = 2000
+CONSENT_EXIT = 2  # --check: the conditions hold, a cell above 2 waits for consent
 
 
 @dataclass(slots=True)
@@ -263,7 +265,11 @@ def gate(out: dict[str, Any]) -> dict[str, Any]:
             "weather_rule_recall_loss": MAX_RECALL_LOSS,
         },
         "checks": checks,
-        "passed": all(checks.values()),
+        "cells_needing_consent": out["cells_above_consent"],
+        # the conditions hold and no cell is above 2; with such cells the gate passes
+        # only once the owner's consent is written in the gate report
+        "passed": all(checks.values()) and not out["cells_above_consent"],
+        "passed_with_consent": all(checks.values()),
     }
 
 
@@ -381,7 +387,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--check",
         action="store_true",
-        help="fail unless the conditions of Gate β point 2 (ADR 079) hold",
+        help="exit 1 unless the conditions of Gate β point 2 (ADR 079) hold, 2 when they "
+        "hold but a cell above 2 needs the owner's consent in the gate report",
     )
     args = parser.parse_args(argv)
     started = time.perf_counter()
@@ -393,7 +400,9 @@ def main(argv: list[str] | None = None) -> int:
     out["wall_seconds"] = round(time.perf_counter() - started, 1)
     json.dump(out, sys.stdout, indent=2)
     print()
-    return 1 if args.check and not out["gate"]["passed"] else 0
+    if not args.check or out["gate"]["passed"]:
+        return 0
+    return CONSENT_EXIT if out["gate"]["passed_with_consent"] else 1
 
 
 if __name__ == "__main__":

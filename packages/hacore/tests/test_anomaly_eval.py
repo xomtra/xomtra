@@ -61,6 +61,16 @@ def test_check_fails_unless_the_gate_holds(monkeypatch: pytest.MonkeyPatch) -> N
     assert ev.main([]) == 0  # without --check only reported
     monkeypatch.setattr(ev, "run", lambda **_k: ([_null(1)], [_planted()]))
     assert ev.main(["--check"]) == 0
+    # a cell above 2 (but at most 3) passes only with the owner's consent: exit 2
+    monkeypatch.setattr(
+        ev,
+        "run",
+        lambda **_k: (
+            [_null(0)] * 6 + [_null(3, start="2025-07-07"), _null(2, start="2025-07-07")],
+            [_planted()],
+        ),
+    )
+    assert ev.main(["--check"]) == ev.CONSENT_EXIT
     # the weather rule must not cost more than 5 points of recall from 6 deviations
     monkeypatch.setattr(ev, "run", lambda **_k: ([_null(1)], [_planted(9, 10)]))
     assert ev.main(["--check"]) == 1
@@ -82,6 +92,8 @@ def test_gate_conditions() -> None:
     assert out["gate"]["checks"]["pooled"]
     assert not out["gate"]["checks"]["cells"]
     assert not out["gate"]["passed"]
+    assert not out["gate"]["passed_with_consent"]
+    assert out["gate"]["cells_needing_consent"] == ["apartment 2025-01-06"]
 
 
 def test_no_events_of_6_deviations_fail_the_gate() -> None:

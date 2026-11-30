@@ -220,6 +220,24 @@ def test_weather_findings_need_a_stronger_effect(plain: duckdb.DuckDBPyConnectio
     assert res.anomalies == first.anomalies - len(weather)
 
 
+def test_weather_change_points_need_a_stronger_shift(
+    plain: duckdb.DuckDBPyConnection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR 079: a change point flagged ``weather`` is reported only from
+    ``weather_min_shift_lr``, not from the anomalies' ``weather_min_effect_z``."""
+    seed(plain)
+    monkeypatch.setattr(an, "_shift_at", lambda *_a: 10.0)  # the outside moved at every split
+    first = an.run(plain, params(weather_min_shift_lr=0.0, weather_min_effect_z=99.0), now=NOW)
+    found = rows(plain, "change_point")
+    assert [f["entity_id"] for f in found] == ["sensor.level"]
+    assert "weather" in found[0]["flags"]  # type: ignore[operator]
+    shift = abs(float(found[0]["score"]))  # type: ignore[arg-type]
+    assert first.significance[an.CHANGE_POINT]["weather_held"] == 0
+    held = an.run(plain, params(weather_min_shift_lr=shift + 0.01), now=NOW)
+    assert held.change_points == 0
+    assert held.significance[an.CHANGE_POINT]["weather_held"] == 1
+
+
 def test_held_for_weather() -> None:
     assert an._held_for_weather({"flags": ["weather"], "score": -5.9}, 6.0)
     assert not an._held_for_weather({"flags": ["weather"], "score": -6.0}, 6.0)
