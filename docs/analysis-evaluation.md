@@ -117,8 +117,9 @@ definitions:
 
 ## Gate β point 2: false anomalies on synthetic households
 
-`hacore.synthetic.anomaly_eval` runs the anomalies and change points through the same
-function as the nightly analysis (`hacore.anomalies.detect`, default `AnomalyParams`) on households of the five archetypes, starting
+`hacore.synthetic.anomaly_eval` runs the anomalies and change points through the
+same function as the nightly analysis (`hacore.anomalies.detect`, default
+`AnomalyParams`) on households of the five archetypes, starting
 in four seasons (January, April, July, October), each once without inserted events and
 once with them:
 
@@ -132,10 +133,14 @@ once with them:
   denominator and the threshold, until then the nightly job only reports.
 - **Recall of inserted events:** spikes, dropouts and drifts that end inside the scanned
   week (an anomaly on the series overlapping the event) and level shifts that start
-  inside the 30-day change-point window (a change point on the series in the direction
-  of the shift, within 7 days of the start). As in the null, only reported findings
-  count (anomalies of the scanned week, change points of the change-point window). An event on a series the cleaning drops counts as missed; the false rate
-  counts only the series the cleaning keeps, as the nightly run does.
+  inside the 30-day change-point window (a change point on the series in the
+  direction of the shift, within 7 days of the start). As in the null, only reported
+  findings count (anomalies of the scanned week, change points of the change-point
+  window). An event on a series the cleaning drops counts as missed; the false rate
+  counts only the series the cleaning keeps, as the nightly run does. The recall is
+  not netted against the null: a false anomaly that happens to overlap an event counts
+  as found. At about 1 false anomaly per 100 series-weeks and events of hours to days,
+  this adds well under a percentage point.
 
 ```sh
 uv run python -m hacore.synthetic.anomaly_eval --seeds 5 --series 100

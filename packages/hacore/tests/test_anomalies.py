@@ -327,3 +327,39 @@ def test_resolution() -> None:
     res = an._resolution(v, np.ones(4, dtype=bool))
     assert res[0] == pytest.approx(0.5)
     assert res[1] == 0.0
+
+
+@pytest.mark.parametrize("method", ["v1", "v2"])
+def test_run_reports_what_the_shared_detection_finds(
+    plain: duckdb.DuckDBPyConnection, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """``run`` stores exactly what :func:`hacore.anomalies.detect` returns, which the
+    synthetic evaluation (``hacore.synthetic.anomaly_eval``) measures."""
+    seed(plain)
+    calls: list[tuple[object, ...]] = []
+    real = an.detect
+
+    def spy(grid: object, p: an.AnomalyParams) -> tuple[object, ...]:
+        out = real(grid, p)  # type: ignore[arg-type]
+        calls.append(out)
+        return out
+
+    monkeypatch.setattr(an, "detect", spy)
+    res = an.run(plain, params(method=method), now=NOW)
+    assert len(calls) == 1
+    _, change_points, anomalies, significance = calls[0]
+    assert {f["finding_id"] for f in rows(plain, "anomaly")} == {
+        f["finding_id"]
+        for f in anomalies  # type: ignore[attr-defined]
+    }
+    assert {f["finding_id"] for f in rows(plain, "change_point")} == {
+        f["finding_id"]
+        for f in change_points  # type: ignore[attr-defined]
+    }
+    assert anomalies  # the seeded episode
+    assert change_points  # the level shift
+    assert res.series_used == 3  # the cleaned grid, without the outside temperature
+    if method == "v1":
+        assert significance is None
+    else:
+        assert res.significance == significance

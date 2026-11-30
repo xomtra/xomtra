@@ -148,14 +148,6 @@ def test_score_null_counts_the_kept_series_and_the_weather(
     assert r.weeks_scanned == r.series * PARAMS.recent_days / 7
 
 
-def test_the_run_uses_the_shared_detection(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``anomalies.run`` goes through :func:`hacore.anomalies.detect`, the function the
-    evaluation calls, so both measure the same pipeline."""
-    import inspect
-
-    assert "detect(grid, params)" in inspect.getsource(an.run)
-
-
 def _strong_events() -> tuple[Household, list[InsertedEvent]]:
     """A household without events and three strong ones put in by hand, in the scanned
     week, on three different indoor means."""
