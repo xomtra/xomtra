@@ -311,5 +311,10 @@ async def test_reader_my_token_page_is_short_and_own_only() -> None:
     assert "admin laptop" not in page.text  # not the tokens of others
     assert "<figure class='flow'>" not in page.text
     assert "name=role value=xomtra.Admin" not in page.text
-    links = set(re.findall(r'href="/admin(/[a-z]*)"', page.text))
-    assert links <= {"/", "/tokens"}
+    # Every href, whatever its quotes; only the static files besides the two pages.
+    hrefs = re.findall(r"""href=["']?([^"'\s>]+)""", page.text)
+    pages = {h.split("?")[0] for h in hrefs if h.startswith(PREFIX)}
+    assert pages - {f"{PREFIX}/static.css", f"{PREFIX}/favicon.svg"} <= {
+        f"{PREFIX}/",
+        f"{PREFIX}/tokens",
+    }
