@@ -214,3 +214,41 @@ async def test_reader_cannot_open_home_assistant() -> None:
         ha = await client.get(f"{PREFIX}/ha")
     assert ha.status_code == 403
     assert "Entities in HA" not in ha.text
+
+
+# ---- Users and MCP tokens (menu PR 4) -------------------------------------------------
+
+
+async def test_access_moves_to_users_for_admins_only() -> None:
+    admin, app = _session_app()
+    async with await _client(admin, app, "u-admin") as client:
+        old = await client.get(f"{PREFIX}/access")
+        users = await client.get(f"{PREFIX}/users")
+    assert old.status_code == 301
+    assert old.headers["location"] == f"{PREFIX}/users"
+    assert users.status_code == 200
+    assert "<h1>Users</h1>" in users.text
+    assert "u-reader" in users.text
+
+
+async def test_reader_gets_neither_users_nor_the_redirect() -> None:
+    admin, app = _session_app()
+    async with await _client(admin, app, "u-reader") as client:
+        old = await client.get(f"{PREFIX}/access")
+        users = await client.get(f"{PREFIX}/users")
+        tokens = await client.get(f"{PREFIX}/tokens")
+        role = await client.post(
+            f"{PREFIX}/access/role",
+            data={"id": "u-reader", "role": ""},
+            headers={"sec-fetch-site": "same-origin", "origin": BASE},
+        )
+    for resp in (old, users):
+        assert resp.status_code == 403
+        assert "location" not in resp.headers
+        assert "u-admin" not in resp.text
+    assert role.status_code == 403
+    assert "Your role may not open this page" in role.text
+    # Their tokens page has no role choice and no link to the users or roles.
+    assert "name=role value=xomtra.Admin" not in tokens.text
+    assert f'href="{PREFIX}/users"' not in tokens.text
+    assert f"href='{PREFIX}/reader'" not in tokens.text

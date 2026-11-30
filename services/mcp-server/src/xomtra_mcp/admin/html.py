@@ -246,7 +246,7 @@ SECTIONS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
             ("/instance", "HA instance", "Instance"),
         ),
     ),
-    ("Users", (("/access", "Access", "Users"),)),
+    ("Users", (("/users", "Users", "Users"),)),
     ("MCP roles", (("/reader", "Hidden from Reader", "xomtra.Reader"),)),
     (
         "MCP tokens",
@@ -275,7 +275,7 @@ USER_NAV = frozenset({"/tokens"})
 def _visible(path: str, v: view.View) -> bool:
     """Users exist only with own sign-in (Docker, HA or Entra); other roles see only
     USER_NAV. The routes check the role themselves, this only hides the links."""
-    return (v.access or path != "/access") and (v.admin or path in USER_NAV)
+    return (v.access or path != "/users") and (v.admin or path in USER_NAV)
 
 
 def _section(title: str) -> tuple[str, tuple[tuple[str, str, str], ...]] | None:

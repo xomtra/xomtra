@@ -522,7 +522,9 @@
    "Address": "Adresa",
    "reachable": "dostupný",
    "Back to Home Assistant": "Zpět na Home Assistant",
-   "The add-on reaches this Home Assistant through the Supervisor; there is no URL or token to set.": "Doplněk se k tomuto Home Assistantu připojuje přes Supervisor; URL ani token se nenastavují."
+   "The add-on reaches this Home Assistant through the Supervisor; there is no URL or token to set.": "Doplněk se k tomuto Home Assistantu připojuje přes Supervisor; URL ani token se nenastavují.",
+   "Claude connectors": "Konektory Claude",
+   "What the Reader sees": "Co Reader vidí"
   },
   "de": {
    "(max 300)": "(max. 300)",
@@ -1002,7 +1004,9 @@
    "Address": "Adresse",
    "reachable": "erreichbar",
    "Back to Home Assistant": "Zurück zu Home Assistant",
-   "The add-on reaches this Home Assistant through the Supervisor; there is no URL or token to set.": "Das Add-on erreicht dieses Home Assistant über den Supervisor; URL und Token musst du nicht einstellen."
+   "The add-on reaches this Home Assistant through the Supervisor; there is no URL or token to set.": "Das Add-on erreicht dieses Home Assistant über den Supervisor; URL und Token musst du nicht einstellen.",
+   "Claude connectors": "Claude-Konnektoren",
+   "What the Reader sees": "Was Reader sieht"
   },
   "nl": {
    "(max 300)": "(max. 300)",
@@ -1480,7 +1484,9 @@
    "Address": "Adres",
    "reachable": "bereikbaar",
    "Back to Home Assistant": "Terug naar Home Assistant",
-   "The add-on reaches this Home Assistant through the Supervisor; there is no URL or token to set.": "De add-on bereikt deze Home Assistant via de Supervisor; er is geen URL of token in te stellen."
+   "The add-on reaches this Home Assistant through the Supervisor; there is no URL or token to set.": "De add-on bereikt deze Home Assistant via de Supervisor; er is geen URL of token in te stellen.",
+   "Claude connectors": "Claude-connectoren",
+   "What the Reader sees": "Wat Reader ziet"
   },
   "pl": {
    "(max 300)": "(maks. 300)",
@@ -1960,7 +1966,9 @@
    "Address": "Adres",
    "reachable": "osiągalny",
    "Back to Home Assistant": "Wróć do Home Assistant",
-   "The add-on reaches this Home Assistant through the Supervisor; there is no URL or token to set.": "Dodatek łączy się z tym Home Assistant przez Supervisor; nie ustawia się URL ani tokenu."
+   "The add-on reaches this Home Assistant through the Supervisor; there is no URL or token to set.": "Dodatek łączy się z tym Home Assistant przez Supervisor; nie ustawia się URL ani tokenu.",
+   "Claude connectors": "Konektory Claude",
+   "What the Reader sees": "Co widzi Reader"
   }
  },
  "th": {

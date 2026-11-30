@@ -167,7 +167,8 @@ async def test_page_save_exceptions_and_reset() -> None:
     assert "admin:reader" in tools
 
 
-async def test_token_form_offers_reader_first_with_what_it_hides() -> None:
+async def test_token_form_offers_reader_first() -> None:
+    """The role choice is short; what the Reader sees is on its own page (MCP roles)."""
     store, audit = MemoryReaderFilterStore(), MemoryAuditSink()
     settings = AdminSettings(auth_mode="none", base_url=BASE, access_mode="local")
     app = AdminApp(
@@ -177,13 +178,9 @@ async def test_token_form_offers_reader_first_with_what_it_hides() -> None:
         page = (await c.get("/admin/tokens")).text
         assert "name=role value=xomtra.Reader checked" in page
         assert "name=role value=xomtra.Admin>" in page
-        assert "<code>person</code>" in page
-        assert "state attributes (free text)" in page
-        assert "Change what is hidden" in page
         assert "If it leaks, an Admin token reveals more." in page
-        store.save(ReaderFilter.build([], hide_attributes=False), "admin", None)
-        page = (await c.get("/admin/tokens")).text
-        assert "Nothing is hidden from the Reader." in page
+        assert "href='/admin/reader'>What the Reader sees</a>" in page
+        assert "<code>person</code>" not in page  # no list of hidden domains here
 
 
 async def test_mcp_fails_closed_until_the_settings_are_read() -> None:
