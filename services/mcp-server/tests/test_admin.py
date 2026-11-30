@@ -206,7 +206,7 @@ async def test_one_time_code_makes_the_first_admin() -> None:
         done = await sign_in(client, entra, code)
         assert done.status_code == 303
         assert done.headers["location"].endswith("/admin/")
-        users = await client.get("/admin/access")
+        users = await client.get("/admin/users")
         assert users.status_code == 200
         assert "Entra ID users" in users.text
         assert "(you)" in users.text

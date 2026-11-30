@@ -126,10 +126,10 @@ def test_every_page_title_belongs_to_one_item() -> None:
 # ---- findings on the overview (menu PR 2) ---------------------------------------------
 
 
-def _session_app() -> tuple[Any, Any]:
+def _session_app(access_mode: str = "local") -> tuple[Any, Any]:
     settings = AdminSettings(
         auth_mode="ha",
-        access_mode="local",
+        access_mode=access_mode,  # type: ignore[arg-type]
         base_url=BASE,  # type: ignore[arg-type]
         ha_url="http://ha.invalid:8123",
         ha_auth_url="https://ha.example.org",
@@ -214,3 +214,58 @@ async def test_reader_cannot_open_home_assistant() -> None:
         ha = await client.get(f"{PREFIX}/ha")
     assert ha.status_code == 403
     assert "Entities in HA" not in ha.text
+
+
+# ---- Users and MCP tokens (menu PR 4) -------------------------------------------------
+
+
+async def test_access_moves_to_users_for_admins_only() -> None:
+    admin, app = _session_app()
+    async with await _client(admin, app, "u-admin") as client:
+        old = await client.get(f"{PREFIX}/access")
+        users = await client.get(f"{PREFIX}/users")
+    assert old.status_code == 301
+    assert old.headers["location"] == f"{PREFIX}/users"
+    assert users.status_code == 200
+    assert "<h1>Users</h1>" in users.text
+    assert "u-reader" in users.text
+
+
+async def test_reader_gets_neither_users_nor_the_redirect() -> None:
+    admin, app = _session_app()
+    async with await _client(admin, app, "u-reader") as client:
+        old = await client.get(f"{PREFIX}/access")
+        users = await client.get(f"{PREFIX}/users")
+        tokens = await client.get(f"{PREFIX}/tokens")
+        role = await client.post(
+            f"{PREFIX}/access/role",
+            data={"id": "u-reader", "role": ""},
+            headers={"sec-fetch-site": "same-origin", "origin": BASE},
+        )
+    for resp in (old, users):
+        assert resp.status_code == 403
+        assert "location" not in resp.headers
+        assert "u-admin" not in resp.text
+    assert role.status_code == 403
+    assert "Your role may not open this page" in role.text
+    assert tokens.status_code == 200
+    assert "<form id=issue" in tokens.text
+    # Their tokens page has no role choice and no link to the users or roles.
+    assert "name=role value=xomtra.Admin" not in tokens.text
+    assert f'href="{PREFIX}/users"' not in tokens.text
+    assert f"href='{PREFIX}/reader'" not in tokens.text
+
+
+async def test_claude_connectors_only_for_admins() -> None:
+    """Public mode: the connector sign-ins are on MCP tokens, for admins only."""
+    admin, app = _session_app("public")
+    async with await _client(admin, app, "u-admin") as client:
+        mine = await client.get(f"{PREFIX}/tokens")
+    async with await _client(admin, app, "u-reader") as client:
+        theirs = await client.get(f"{PREFIX}/tokens")
+    assert mine.status_code == 200
+    assert "<h2>Claude connectors</h2>" in mine.text
+    assert theirs.status_code == 200
+    assert "only in the local access mode" in theirs.text
+    assert "Claude connectors" not in theirs.text
+    assert "/access/disconnect" not in theirs.text

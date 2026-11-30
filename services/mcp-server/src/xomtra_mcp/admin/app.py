@@ -105,7 +105,7 @@ from xomtra_mcp.admin.instance import RESET_PATH as INSTANCE_RESET_PATH
 from xomtra_mcp.admin.instance import TITLE as INSTANCE_TITLE
 from xomtra_mcp.admin.oidc import EntraOIDC, LoginError, LoginTransaction
 from xomtra_mcp.admin.reader import PATH as READER_PATH
-from xomtra_mcp.admin.reader import ReaderPage, hidden_label, hidden_summary
+from xomtra_mcp.admin.reader import ReaderPage
 from xomtra_mcp.admin.session import Signer
 from xomtra_mcp.admin.view import View, prefix
 from xomtra_mcp.answer_sets import AnswerSetStore, PostgresAnswerSetStore
@@ -119,7 +119,6 @@ from xomtra_mcp.policy import Policy
 from xomtra_mcp.reader_filter import (
     PostgresReaderFilterStore,
     ReaderFilterStore,
-    ReaderFilterStoreError,
 )
 from xomtra_mcp.tokens import PostgresTokenStore, TokenStore, TokenStoreError, expiry
 
@@ -777,7 +776,7 @@ class AdminApp:
             )
             return self._login_failed(
                 "Your account has no access to xomtra yet: an admin of xomtra gives it on "
-                "the page Access.",
+                "the page Users.",
                 status_code=403,
             )
         return await self._start_session(dict(user, roles=[role]))
@@ -813,7 +812,7 @@ class AdminApp:
             )
             return self._login_failed(
                 "Your Home Assistant account has no access to xomtra yet: an administrator "
-                "gives it on the page Access.",
+                "gives it on the page Users.",
                 status_code=403,
             )
         return await self._start_session(user)
@@ -1734,27 +1733,37 @@ class AdminApp:
     # ---- personal tokens and client setup (local access, ADR 056/059) ---------------
 
     def _entra_note(self) -> str:
-        """Who may use xomtra with Entra ID (there is no page Access then)."""
-        if self.settings.auth_mode != "entra":
+        """Who may use xomtra with Entra ID; for admins only, who give the roles."""
+        if self.settings.auth_mode != "entra" or not view.current.get().admin:
             return ""
         return (
             "<p class=muted>With Entra ID, Entra says who someone is and xomtra gives the "
-            f"role, on the page <a href='{prefix()}/access'>Access</a>.</p>"
+            f"role, on the page <a href='{prefix()}/users'>Users</a>.</p>"
         )
 
     def _local_only(self, user: dict[str, Any], title: str) -> Response | None:
         if self.settings.access_mode == "local" and self.tokens is not None:
             return None
-        body = (
+        return HTMLResponse(page(title, self._local_only_note(), user.get("username")))
+
+    def _local_only_note(self) -> str:
+        return (
             "<p class=warn>Personal tokens are used only in the local access mode "
             "(<code>XOMTRA_ACCESS_MODE=local</code>, see docs/setup/local-access.md). "
             "In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md)."
             "</p>" + self._entra_note()
         )
-        return HTMLResponse(page(title, body, user.get("username")))
+
+    async def _public_tokens(self, user: dict[str, Any]) -> Response | None:
+        """MCP tokens in the public mode: the note, and the connectors for admins."""
+        refused = self._local_only(user, "MCP tokens")
+        if refused is None:
+            return None
+        body = self._local_only_note() + await self._connectors(user)
+        return HTMLResponse(page("MCP tokens", body, user.get("username")))
 
     async def tokens_page(self, request: Request, user: dict[str, Any]) -> Response:
-        refused = self._local_only(user, "MCP tokens")
+        refused = await self._public_tokens(user)
         if refused is not None or self.tokens is None:
             return refused or Response(status_code=404)
         is_admin = ADMIN in (user.get("roles") or [])
@@ -1820,57 +1829,24 @@ class AdminApp:
         return HTMLResponse(page("MCP tokens", body, user.get("username")))
 
     async def _role_cards(self, is_admin: bool) -> str:
-        """The role of a new token (ADR 097): an admin limits it to Reader (the default,
-        with what the Reader does not see) or gives it the admin's own role, with a
-        warning. Everyone else's tokens have their own role."""
+        """The role of a new token (ADR 097): an admin limits it to Reader (the default)
+        or gives it the admin's own role. What a role sees is on the page MCP roles."""
         if not is_admin:
             return (
                 "<input type=hidden name=role value=xomtra.Reader>"
                 "<p class=muted>The token has your role, xomtra.Reader.</p>"
-            )
-        try:
-            setting = await asyncio.to_thread(self.reader.current)
-        except ReaderFilterStoreError:
-            setting = None
-        if setting is None:
-            hidden = "<p class=warn>What the Reader does not see cannot be read now.</p>"
-        else:
-            items, _ = await asyncio.to_thread(hidden_summary, setting, self.data)
-            lines = [
-                f"<li>{hidden_label(h)} <span class=muted>{e(h.entities)}</span></li>"
-                if h.entities is not None
-                else f"<li>{hidden_label(h)}</li>"
-                for h in items
-                if h.entities != 0  # a domain this installation does not have
-            ]
-            if setting.entities:
-                lines.append(
-                    f"<li><span>single entities</span> "
-                    f"<span class=muted>{len(setting.entities)}</span></li>"
-                )
-            if setting.hide_attributes:
-                lines.append("<li>state attributes (free text)</li>")
-            hidden = (
-                "<p class=muted>Hidden from it:</p><ul>" + "".join(lines) + "</ul>"
-                if lines
-                else "<p class=warn>Nothing is hidden from the Reader.</p>"
             )
         return (
             "<div class=rolecards>"
             "<label class=rolecard><span class=rolehead>"
             "<input type=radio name=role value=xomtra.Reader checked> "
             "<b>Limit to xomtra.Reader</b> <span class=badge>recommended</span></span>"
-            "<span class=muted>Measurements, statistics, the catalog and findings; "
-            "people, locations and security devices stay hidden.</span>"
-            f"{hidden}"
-            f"<a href='{prefix()}{READER_PATH}'>Change what is hidden</a></label>"
+            f"<a href='{prefix()}{READER_PATH}'>What the Reader sees</a></label>"
             "<label class=rolecard><span class=rolehead>"
             "<input type=radio name=role value=xomtra.Admin> <b>Your role, xomtra.Admin</b>"
             "</span>"
-            "<span class=muted>Sees everything, also people, locations, cameras, locks, "
-            "alarm panels and state attributes, and gets more rows per call.</span>"
-            "<p class=warn>A token is a long-lived key in the client. If it leaks, an "
-            "Admin token reveals more. Use it only on your own device.</p></label>"
+            "<span class=muted>A token is a long-lived key in the client. If it leaks, an "
+            "Admin token reveals more. Use it only on your own device.</span></label>"
             "</div>"
         )
 
@@ -2068,7 +2044,8 @@ class AdminApp:
             + table(["user", "account", "last seen", "role", ""], rows, trusted_html={3, 4})
         )
 
-    async def access_page(self, request: Request, user: dict[str, Any]) -> Response:
+    async def users_page(self, request: Request, user: dict[str, Any]) -> Response:
+        """Users: who may use xomtra and with which role (Docker with HA or Entra)."""
         refused = self._access_refused(user)
         if refused is not None:
             return refused
@@ -2077,22 +2054,30 @@ class AdminApp:
             users = (
                 await self._entra_users_section(user) if entra else await self._ha_users_section()
             )
-            sessions = (
-                await asyncio.to_thread(self.access.sessions)
-                if self.settings.access_mode == "public" and not entra
-                else None
-            )
         except AccessStoreError:
-            return self._unavailable("Access")
-        body = (
-            users + "<h2>What the Reader does not see</h2>"
-            "<p class=muted>Domains, single entities and state attributes hidden from "
-            "the role xomtra.Reader are set on their own page.</p>"
-            f"<p><a href='{prefix()}{READER_PATH}'>Hidden from Reader</a></p>"
-        )
-        if sessions is not None:
-            body += self._connectors_section(sessions)
-        return HTMLResponse(page("Access", body, user.get("username")))
+            return self._unavailable("Users")
+        return HTMLResponse(page("Users", users, user.get("username")))
+
+    async def access_page(self, request: Request, user: dict[str, Any]) -> Response:
+        """The page Access became Users (HLD kap. 12). The route checks the role first,
+        so another role gets 403, not where it leads."""
+        refused = self._access_refused(user)
+        return refused or RedirectResponse(f"{prefix()}/users", status_code=301)
+
+    async def _connectors(self, user: dict[str, Any]) -> str:
+        """Signed-in Claude connectors (public mode with HA sign-in only), for admins on the
+        page MCP tokens; empty otherwise."""
+        if (
+            self.settings.access_mode != "public"
+            or self.settings.auth_mode != "ha"
+            or ADMIN not in (user.get("roles") or [])
+        ):
+            return ""
+        try:
+            sessions = await asyncio.to_thread(self.access.sessions)
+        except AccessStoreError:
+            return "<p class=bad>The access store or audit is unavailable.</p>"
+        return self._connectors_section(sessions)
 
     def _connectors_section(self, sessions: list[Any]) -> str:
         now = datetime.now(UTC)
@@ -2122,7 +2107,7 @@ class AdminApp:
             "(XOMTRA_HA_REQUIRE_MFA=false)."
         )
         return (
-            "<h2>Connected Claude connectors</h2>"
+            "<h2>Claude connectors</h2>"
             "<p class=muted>Each sign-in of the Claude connector, newest first. xomtra "
             "keeps no Home Assistant token of the user: it is revoked right after the "
             "sign-in. Disconnect stops a sign-in within a minute.</p>"
@@ -2143,7 +2128,7 @@ class AdminApp:
         entra = self.settings.auth_mode == "entra"
         choices = ("", READER, ADMIN) if entra else ("", READER)
         if role not in choices or (entra and key == user.get("principal")):
-            return HTMLResponse(page("Access", "<p class=bad>Not allowed.</p>", None), 400)
+            return HTMLResponse(page("Users", "<p class=bad>Not allowed.</p>", None), 400)
         setter = self.access.set_entra_user_role if entra else self.access.set_ha_user_role
         try:
             done = await asyncio.to_thread(setter, key, role or None, user.get("username"))
@@ -2155,8 +2140,8 @@ class AdminApp:
                 error=None if done else "unknown user",
             )
         except (AccessStoreError, AuditError):
-            return self._unavailable("Access")
-        return RedirectResponse(f"{prefix()}/access", status_code=303)
+            return self._unavailable("Users")
+        return RedirectResponse(f"{prefix()}/users", status_code=303)
 
     async def access_disconnect(self, request: Request, user: dict[str, Any]) -> Response:
         refused = self._access_refused(user)
@@ -2175,8 +2160,8 @@ class AdminApp:
                 error=None if done else "not found or already disconnected",
             )
         except (AccessStoreError, AuditError):
-            return self._unavailable("Access")
-        return RedirectResponse(f"{prefix()}/access", status_code=303)
+            return self._unavailable("Users")
+        return RedirectResponse(f"{prefix()}/tokens", status_code=303)
 
     async def access_disconnect_user(self, request: Request, user: dict[str, Any]) -> Response:
         """Ends every session of a user: admin GUI and Claude connector (ADR 098 N1.1)."""
@@ -2198,8 +2183,8 @@ class AdminApp:
                 arguments={"subject": subject, "sessions": count},
             )
         except (AccessStoreError, AuditError):
-            return self._unavailable("Access")
-        return RedirectResponse(f"{prefix()}/access", status_code=303)
+            return self._unavailable("Users")
+        return RedirectResponse(f"{prefix()}/users", status_code=303)
 
     def _endpoint(self) -> str:
         """MCP endpoint for clients: the setting, else (Ingress) the HA host on :8000."""
@@ -2793,6 +2778,7 @@ class AdminApp:
                 p("token_revoke", self.token_revoke, audit=False, roles=EVERY_ROLE),
                 methods=["POST"],
             ),
+            Route(f"{PREFIX}/users", p("users", self.users_page)),
             Route(f"{PREFIX}/access", p("access", self.access_page)),
             Route(
                 f"{PREFIX}/access/role",
