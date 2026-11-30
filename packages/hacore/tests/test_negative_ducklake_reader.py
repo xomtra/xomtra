@@ -137,7 +137,7 @@ def test_seaweedfs_internals_listen_on_its_loopback_only() -> None:
 # by hand with `docker compose up -d` from 0.12.1, 2026-11-30). When start.sh changes,
 # raise XOMTRA_SEAWEEDFS_CONFIG and add its hash here.
 SEAWEEDFS_CONFIGS = {
-    "2": "00c627311ee869ce3a849df5503510367208f2b09b61fb4209f66aa52ee31a6e",
+    "3": "b620f2763935d286c042d1369b848b18f84d7e03bad984584c43169740982b06",
 }
 
 
@@ -297,12 +297,6 @@ def test_reader_cannot_connect_to_the_system_databases(cluster: dict[str, str], 
 
 
 @pg
-@pytest.mark.xfail(
-    strict=True,
-    raises=pytest.fail.Exception,
-    reason="finding N175-2 (low): any role may create large objects; the reader writes "
-    "into pg_largeobject of the catalog database (lo_from_bytea, lo_creat)",
-)
 def test_reader_cannot_store_large_objects_in_the_catalog(cluster: dict[str, str]) -> None:
     psycopg2 = pytest.importorskip("psycopg2")
     reader = _connect(cluster["reader"], "reader-pw", cluster["lake"])
@@ -486,13 +480,6 @@ def test_seaweedfs_listens_outside_its_loopback_only_on_s3(seaweedfs: tuple[str,
 
 
 @docker
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="finding N175-3 (low): Iceberg REST (8181) and Lance (9101) listen on the "
-    "backend network although xomtra does not use them (they refuse without keys); "
-    "-s3.port.iceberg=0 -s3.port.lance=0 would close them",
-)
 def test_seaweedfs_listens_only_where_xomtra_needs_it(seaweedfs: tuple[str, str]) -> None:
     container, _ = seaweedfs
     ports = _outside_listeners(container)

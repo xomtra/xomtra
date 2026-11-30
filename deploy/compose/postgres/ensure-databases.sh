@@ -44,6 +44,10 @@ psql -v ON_ERROR_STOP=1 -U postgres -d "$DUCKLAKE_DB" -v r="$DUCKLAKE_READER_USE
 SELECT format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), :'r') \gexec
 -- Postgres 15+ gives PUBLIC no CREATE on public; explicit for any server version.
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+-- Any role may create large objects; neither DuckLake nor xomtra uses them, so the
+-- reader cannot store data in the catalog's database this way either.
+REVOKE EXECUTE ON FUNCTION lo_from_bytea(oid, bytea), lo_creat(integer), lo_create(oid)
+  FROM PUBLIC;
 SELECT format('GRANT USAGE ON SCHEMA public TO %I', :'r') \gexec
 SELECT format('GRANT SELECT ON ALL TABLES IN SCHEMA public TO %I', :'r') \gexec
 SELECT format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public GRANT SELECT ON TABLES TO %I',

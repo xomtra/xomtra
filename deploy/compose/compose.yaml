@@ -198,8 +198,8 @@ services:
       # start.sh is mounted, so compose does not see when it changes: raise this when it
       # does (identities, listeners), so that `docker compose up -d` recreates the
       # container and renders s3.json again. 2: the reader identity and loopback-only
-      # master, volume and filer (ADR 107 point 2).
-      XOMTRA_SEAWEEDFS_CONFIG: "2"
+      # master, volume and filer (ADR 107 point 2); 3: Iceberg and Lance off.
+      XOMTRA_SEAWEEDFS_CONFIG: "3"
     volumes:
       - seaweedfs-data:/data
       - ./seaweedfs/start.sh:/start.sh:ro
