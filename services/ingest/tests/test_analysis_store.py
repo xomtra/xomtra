@@ -1,7 +1,7 @@
 import pytest
 from pydantic import SecretStr
 
-from hacore.analysis_settings import BY_KEY, SPECS, parse_stored
+from hacore.analysis_settings import BY_KEY, REMOVED_KEYS, SPECS, STORED_BY_KEY, parse_stored
 from xomtra_ingest import analysis_store
 from xomtra_ingest.settings import IngestSettings
 
@@ -25,35 +25,45 @@ def test_specs_match_ingest_settings() -> None:
 
 
 def test_spec_parse() -> None:
-    q = BY_KEY["correlation_max_q"]
-    assert q.parse("0,02") == pytest.approx(0.02)
-    for bad in ("0", "1.5", "x", "nan"):
-        with pytest.raises(ValueError, match="correlation_max_q"):
-            q.parse(bad)
-    assert BY_KEY["correlation_top"].parse("50") == 50
+    top = BY_KEY["correlation_top"]
+    assert top.parse("50") == 50
+    for bad in ("0", "1001", "x", "nan"):
+        with pytest.raises(ValueError, match="correlation_top"):
+            top.parse(bad)
     with pytest.raises(ValueError, match="whole number"):
-        BY_KEY["correlation_top"].parse("50.5")
+        top.parse("50.5")
     assert BY_KEY["anomalies_enabled"].parse("off") is False
     with pytest.raises(ValueError, match="one of"):
-        BY_KEY["correlation_method"].parse("v3")
+        BY_KEY["analysis_window"].parse("45")
 
 
-def test_parse_stored_skips_unknown_and_invalid() -> None:
+def test_parse_stored_skips_unknown_invalid_and_removed() -> None:
     values, problems = parse_stored(
-        [("correlation_min_r", 0.4), ("ha_token", "x"), ("anomaly_max_q", 7)]
+        [("anomaly_top", 40), ("ha_token", "x"), ("correlation_top", 0), ("anomaly_max_q", 0.2)]
     )
-    assert values == {"correlation_min_r": 0.4}
-    assert len(problems) == 2
+    assert values == {"anomaly_top": 40}
+    assert len(problems) == 3
+    assert any("anomaly_max_q" in p and "ADR 113" in p for p in problems)
+
+
+def test_the_statistical_parameters_are_not_stored() -> None:
+    # ADR 113: fixed core (ADR 090); the admin GUI cannot store them
+    for key in ("correlation_max_q", "correlation_min_r", "anomaly_max_q", "anomaly_z_cap"):
+        assert key not in STORED_BY_KEY
+        assert key in REMOVED_KEYS
 
 
 def test_stored_values_win_over_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("XOMTRA_CORRELATION_MIN_R", "0.35")
+    monkeypatch.setenv("XOMTRA_CORRELATION_TOP", "30")
     monkeypatch.setenv("XOMTRA_ANOMALY_MAX_Q", "0.1")
     s = IngestSettings()
-    out = analysis_store.with_overrides(s, {"correlation_min_r": 0.5, "ha_token": "x"})  # type: ignore[dict-item]
-    assert out.correlation_min_r == 0.5
+    out = analysis_store.with_overrides(s, {"correlation_top": 50, "ha_token": "x"})  # type: ignore[dict-item]
+    assert out.correlation_top == 50
     assert out.anomaly_max_q == 0.1  # environment, not stored
     assert out.ha_token.get_secret_value() == s.ha_token.get_secret_value()
+    # a statistical value stored before ADR 113 is not applied
+    kept = analysis_store.with_overrides(s, {"anomaly_max_q": 0.5})
+    assert kept.anomaly_max_q == 0.1
     assert analysis_store.with_overrides(s, {}) is s
 
 

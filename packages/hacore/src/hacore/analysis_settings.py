@@ -1,7 +1,9 @@
-"""Analysis settings an admin may change at run time (ADR 060).
+"""Analysis settings an admin may change at run time (ADR 060, ADR 113).
 
-The ingest reads its settings from the environment (``XOMTRA_*``). The analysis
-thresholds below can also be stored in the database by the admin GUI; a stored value
+The ingest reads its settings from the environment (``XOMTRA_*``). The operational
+settings below (window, on/off, how many findings, display, retention) can also be
+stored in the database by the admin GUI; the statistical parameters of the methods
+cannot (ADR 113: fixed core, ADR 090); a stored value
 wins over the environment, which wins over the default. ``SPECS`` is the one list of
 those keys with their bounds: the admin GUI validates with it, the ingest applies the
 stored values through its own settings model (a test keeps both in step).
@@ -86,49 +88,6 @@ ANOM = "Anomalies"
 CHANGE = "Change points"
 
 SPECS: tuple[Spec, ...] = (
-    Spec(
-        "correlation_max_q",
-        "float",
-        0.01,
-        CORR,
-        "Target false discovery rate (q)",
-        "Benjamini-Hochberg over all pairs: expected share of false findings.",
-        lo=0,
-        hi=1,
-        lo_open=True,
-    ),
-    Spec(
-        "correlation_min_r",
-        "float",
-        0.3,
-        CORR,
-        "Minimum |r|",
-        "Smallest correlation worth reporting, whatever the significance.",
-        lo=0,
-        hi=1,
-        lo_open=True,
-        hi_open=True,
-    ),
-    Spec(
-        "correlation_min_coverage",
-        "float",
-        0.7,
-        CORR,
-        "Minimum coverage",
-        "Share of known hours a series needs in the window (also used by anomalies).",
-        lo=0,
-        hi=1,
-        lo_open=True,
-    ),
-    Spec(
-        "correlation_max_lag_hours",
-        "int",
-        24,
-        CORR,
-        "Maximum lag (hours)",
-        lo=0,
-        hi=168,
-    ),
     Spec("correlation_top", "int", 100, CORR, "Findings kept per window", lo=1, hi=1000),
     Spec(
         "analysis_window",
@@ -141,15 +100,6 @@ SPECS: tuple[Spec, ...] = (
         choices=("auto", "30", "60", "90", "120", "180", "270", "365"),
     ),
     Spec(
-        "correlation_method",
-        "choice",
-        "v2",
-        CORR,
-        "Method",
-        "v2 = calibrated significance and structural flags; v1 = the original method.",
-        choices=("v2", "v1"),
-    ),
-    Spec(
         "correlation_structure_display",
         "choice",
         "hide",
@@ -160,87 +110,29 @@ SPECS: tuple[Spec, ...] = (
         choices=("hide", "lower", "show"),
     ),
     Spec("anomalies_enabled", "bool", True, ANOM, "Anomalies and change points"),
-    Spec(
-        "anomaly_max_q",
-        "float",
-        0.05,
-        ANOM,
-        "Target false discovery rate (q)",
-        "Benjamini-Hochberg over the episodes of all series (v2).",
-        lo=0,
-        hi=1,
-        lo_open=True,
-    ),
-    Spec(
-        "anomaly_z_cap",
-        "float",
-        50.0,
-        ANOM,
-        "z cap of the episode statistic",
-        "Nearly constant sensors cannot dominate the reference above this |z| (v2).",
-        lo=3,
-        hi=1000,
-        lo_open=True,
-    ),
-    Spec(
-        "anomaly_baseline_days",
-        "int",
-        56,
-        ANOM,
-        "Baseline (days)",
-        "Days before the recent week the expectation is learnt from.",
-        lo=14,
-        hi=365,
-    ),
-    Spec("anomaly_recent_days", "int", 7, ANOM, "Recent period (days)", lo=1, hi=30),
     Spec("anomaly_top", "int", 100, ANOM, "Findings kept", lo=1, hi=1000),
-    Spec(
+)
+# Statistical parameters of the methods: no longer set in the admin GUI (ADR 113). The
+# core is fixed (ADR 090) and calibrated for Gate β point 2, so the false-alarm rate holds
+# and results of installations can be compared. Values stored before stay in the
+# history but are ignored (``parse_stored``); the environment still sets them.
+REMOVED_KEYS: frozenset[str] = frozenset(
+    {
+        "correlation_max_q",
+        "correlation_min_r",
+        "correlation_min_coverage",
+        "correlation_max_lag_hours",
+        "correlation_method",
+        "anomaly_max_q",
+        "anomaly_z_cap",
+        "anomaly_baseline_days",
+        "anomaly_recent_days",
         "anomaly_z",
-        "float",
-        4.0,
-        ANOM,
-        "Fixed |z| threshold (v1 only)",
-        lo=2,
-        hi=20,
-    ),
-    Spec(
         "anomaly_method",
-        "choice",
-        "v2",
-        ANOM,
-        "Method",
-        "v2 = conformal p-values and FDR over series; v1 = the original method "
-        "(fixed |z| threshold).",
-        choices=("v2", "v1"),
-    ),
-    Spec(
         "changepoint_window_days",
-        "int",
-        90,
-        CHANGE,
-        "Window (days)",
-        lo=28,
-        hi=730,
-    ),
-    Spec(
         "changepoint_recent_days",
-        "int",
-        30,
-        CHANGE,
-        "Recent period (days)",
-        "Changes are looked for in these last days.",
-        lo=7,
-        hi=365,
-    ),
-    Spec(
         "changepoint_min_shift",
-        "float",
-        3.0,
-        CHANGE,
-        "Minimum shift (v1, deviations)",
-        lo=1,
-        hi=20,
-    ),
+    }
 )
 BY_KEY: dict[str, Spec] = {s.key: s for s in SPECS}
 
@@ -283,7 +175,12 @@ def parse_stored(rows: list[tuple[str, Any]]) -> tuple[dict[str, Value], list[st
     for key, raw in rows:
         spec = STORED_BY_KEY.get(key)
         if spec is None:
-            problems.append(f"{key}: unknown setting, ignored")
+            why = (
+                "no longer set in the admin GUI (ADR 113)"
+                if key in REMOVED_KEYS
+                else "unknown setting"
+            )
+            problems.append(f"{key}: {why}, ignored")
             continue
         try:
             out[key] = spec.parse(raw)

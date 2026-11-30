@@ -214,46 +214,8 @@ class PostgresSettingsStore:
         return bool(rows)
 
 
-# ---- impact preview (ADR 060 point 4) ------------------------------------------------
-
-# Keys whose effect on the stored findings is a filter: tightening is exact, loosening
-# only a lower bound (weaker candidates are not stored).
-PREVIEW_KEYS = ("correlation_max_q", "correlation_min_r", "anomaly_max_q")
 # Hidden by default (ADR 068 point 7); rows of older releases have no ``hidden``.
 HIDDEN = "coalesce(hidden, len(coalesce(flags, [])) > 0)"
-
-
-def preview(data: DataAccess, key: str, value: Value) -> dict[str, Any] | None:
-    """Findings of the last runs now and with ``key`` = ``value``."""
-    if key not in PREVIEW_KEYS:
-        return None
-    if key == "anomaly_max_q":
-        where, keep = "finding_type IN ('anomaly', 'change_point')", "q_value <= $v"
-    elif key == "correlation_max_q":
-        where, keep = "finding_type = 'correlation'", "q_value <= $v"
-    else:
-        where, keep = "finding_type = 'correlation'", "abs(score) >= $v"
-    sql = (
-        "SELECT count(*) AS now, count(*) FILTER (WHERE "  # noqa: S608 - fixed fragments
-        f"{keep}) AS kept, count(*) FILTER (WHERE {keep} AND NOT {HIDDEN}) AS kept_unflagged, "
-        f"count(*) FILTER (WHERE NOT {HIDDEN}) AS unflagged FROM lake.catalog.finding "
-        f"WHERE {where}"
-    )
-    with data.trusted_cursor() as cur:
-        try:
-            cur.execute(sql, {"v": float(value)})
-        except duckdb.Error:  # no findings table yet
-            return None
-        row = cur.fetchone()
-    if row is None:
-        return None
-    now, kept, kept_unflagged, unflagged = (int(x or 0) for x in row)
-    return {
-        "now": now,
-        "kept": kept,
-        "unflagged": unflagged,
-        "kept_unflagged": kept_unflagged,
-    }
 
 
 def current_findings(

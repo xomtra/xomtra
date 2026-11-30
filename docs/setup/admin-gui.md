@@ -23,7 +23,7 @@ role check, so other roles get a refusal, not the redirect.
 | MCP roles `/roles` | the built-in roles and what they see; tab **xomtra.Reader** (`/roles/xomtra.Reader`): hidden domains, location patterns, exceptions for single entities, state attributes, views and rows per call, with the history of changes |
 | MCP tokens `/tokens` | local access mode: issue and revoke personal tokens (admins all, limited to `xomtra.Reader` by default), tab **Connect client** (`/connect`) with the Claude Desktop extension ([local access](local-access.md)); public mode with Home Assistant sign-in: the sign-ins of the Claude connector, each with **Disconnect** |
 | MCP Guardrails `/answers` | the answer guidelines sets (ADR 090); not a security boundary, the MCP roles are |
-| Data | **Catalog** `/catalog`: entities per kind and the searchable entity profile (kind, change rate, value range, stale, range shift); **Entity changes** `/drift`: counts of the last 7 days and the changes of the last 30 days; **Retention** `/retention`: retention periods with their cut-off dates and history, the size of every lake table; **Analysis parameters** `/analysis`: thresholds of correlations, anomalies and change points with a preview and the history of changes |
+| Data | **Catalog** `/catalog`: entities per kind and the searchable entity profile (kind, change rate, value range, stale, range shift); **Entity changes** `/drift`: counts of the last 7 days and the changes of the last 30 days; **Retention** `/retention`: retention periods with their cut-off dates and history, the size of every lake table; **Analysis parameters** `/analysis`: the operational settings of the analysis (window, anomalies on or off, findings kept, display of structural relations, time zone) and the history of changes |
 | Audit log `/audit` | last 200 calls of MCP tools and of this GUI, with the identity provider (`entra`, `ha`, `token`) |
 | Dagster | the Dagster UI (`/admin/dagster/`, standard edition): runs, schedules, launching jobs |
 
@@ -77,10 +77,13 @@ Home Assistant still keeps). Changes are stored like the analysis settings (sche
 `analysis` of the audit database, with who, when, value and reason) and every change is
 in the audit (`admin:retention_setting`, with the previous value).
 
-### Analysis parameters (ADR 060)
+### Analysis parameters (ADR 060, ADR 113)
 
-A value saved on this page wins over the ingest's environment variable
-(`XOMTRA_CORRELATION_MAX_Q`, …), which wins over the default. The next analysis run
+The page sets only operational parameters: the analysis window (`auto` or a fixed number
+of days), anomalies and change points on or off, how many findings are kept, how
+structural relations are shown, and the time zone. A value saved on this page wins over
+the ingest's environment variable (`XOMTRA_ANALYSIS_WINDOW`, …), which wins over the
+default. The next analysis run
 (daily) uses it; nothing restarts. *Reset* hands the setting back to the environment or
 the default. Changes are kept as a history (who, when, value, reason) in the schema
 `analysis` of the audit database and every change is in the audit. The GUI's role may
@@ -88,10 +91,13 @@ only read and append there; the ingest's role may only call
 `analysis.current_settings()`. If the ingest cannot reach the database, it runs with the
 environment and logs a warning.
 
-*Preview* counts the current findings that would remain with a stricter target q or
-minimum |r|. It is exact when tightening; a looser value may also bring back weaker
-candidates that were not stored. The thresholds set the rate of false findings, not
-their number: a larger home rightly finds more (ADR 060, ADR 062).
+The statistical parameters of the methods (target false discovery rates, z thresholds,
+minimum |r|, coverage, lags, windows of the baseline and of the change points, the
+method) are not set here (ADR 113): the core is fixed (ADR 090) and calibrated for the
+rate of false findings of Gate β, and results of installations stay comparable. Values
+stored for them by an earlier version stay in the history, marked as no longer applied,
+and the analysis ignores them; the environment variables still set them for
+development and evaluation.
 
 ## Access (ADR 041)
 

@@ -44,7 +44,15 @@ from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from hacore import ha_instance, lake
-from hacore.analysis_settings import BY_KEY, RETENTION_BY_KEY, RETENTION_SPECS, SPECS, Spec, Value
+from hacore.analysis_settings import (
+    BY_KEY,
+    REMOVED_KEYS,
+    RETENTION_BY_KEY,
+    RETENTION_SPECS,
+    SPECS,
+    Spec,
+    Value,
+)
 from hacore.ha_connection import HAConnection, StoreError, normalize_url, seal, unseal
 from hacore.ha_connection import save as save_connection
 from hacore.ha_instance import Identity, InstanceStoreError
@@ -62,13 +70,11 @@ from xomtra_mcp.access import (
 from xomtra_mcp.admin import bootstrap, i18n, setup, status, view
 from xomtra_mcp.admin.analysis import (
     FINDING_TYPES,
-    PREVIEW_KEYS,
     Change,
     PostgresSettingsStore,
     SettingsStore,
     SettingsStoreError,
     current_findings,
-    preview,
     run_confidence,
 )
 from xomtra_mcp.admin.answers import AnswersPage
@@ -1343,8 +1349,6 @@ class AdminApp:
                 f"placeholder='{e(self._shown(spec, spec.default))}'>"
             )
         buttons = "<button name=action value=save>Save</button>"
-        if spec.key in PREVIEW_KEYS:
-            buttons += " <button name=action value=preview>Preview</button>"
         if stored is not None:
             buttons += " <button name=action value=reset>Reset</button>"
         form = (
@@ -1378,8 +1382,9 @@ class AdminApp:
             "</p>"
             "<p class=muted>A stored value wins over the ingest's environment variable, which "
             "wins over the default. The next analysis run (daily) uses it, without a "
-            "restart. The thresholds set the share of false findings, not their number: a "
-            "larger home rightly finds more.</p>"
+            "restart. The statistical thresholds of the methods (false discovery rates, "
+            "z thresholds, windows of the baseline) are fixed and calibrated, so they are "
+            "not set here (ADR 113).</p>"
         )
         body += await self.time_zone.html()
         if any(k in BY_KEY for k in current):
@@ -1408,6 +1413,8 @@ class AdminApp:
                     if c.value is None
                     else self._shown(BY_KEY[c.key], c.value)
                     if c.key in BY_KEY
+                    else f"{c.value} (no longer applied, ADR 113)"
+                    if c.key in REMOVED_KEYS
                     else c.value,
                     c.changed_by,
                     c.reason,
@@ -1424,7 +1431,7 @@ class AdminApp:
         reason = form.get("reason", "")[:200] or None
         if action == "reset_all" and self.analysis is not None:
             return await self._reset_all(request, user, form.get("confirm") == "1", reason)
-        if spec is None or action not in ("save", "reset", "preview") or self.analysis is None:
+        if spec is None or action not in ("save", "reset") or self.analysis is None:
             return await self.analysis_page(
                 request, user, note="<p class=bad>Unknown setting.</p>", status_code=400
             )
@@ -1436,24 +1443,6 @@ class AdminApp:
                 return await self.analysis_page(
                     request, user, note=f"<p class=bad>{e(err)}</p>", status_code=400
                 )
-        if action == "preview":
-            assert value is not None  # noqa: S101 - parsed above
-            result = (
-                await asyncio.to_thread(preview, self.data, spec.key, value)
-                if self.data is not None
-                else None
-            )
-            if result is None:
-                note = "<p class=warn>No findings to preview yet.</p>"
-            else:
-                note = (
-                    f"<p class=ok>With {e(spec.key)} = {e(self._shown(spec, value))}: "
-                    f"{result['kept']} of {result['now']} current findings remain "
-                    f"({result['kept_unflagged']} of {result['unflagged']} without flags). "
-                    "Exact when tightening; when loosening, weaker candidates that were not "
-                    "stored may also appear. Nothing was saved.</p>"
-                )
-            return await self.analysis_page(request, user, note=note)
         try:
             await asyncio.to_thread(
                 self.analysis.set, spec.key, value, by=user.get("username"), reason=reason

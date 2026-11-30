@@ -3,7 +3,7 @@ from typing import Any
 import httpx2
 import pytest
 
-from xomtra_mcp.admin.analysis import MemorySettingsStore, preview
+from xomtra_mcp.admin.analysis import MemorySettingsStore
 from xomtra_mcp.admin.app import AdminApp
 from xomtra_mcp.admin.config import AdminSettings
 from xomtra_mcp.audit import MemoryAuditSink
@@ -29,23 +29,27 @@ async def test_analysis_settings_save_validate_reset() -> None:
     async with client_for(dev_app(None, store, audit)) as client:
         page = await client.get("/admin/analysis")
         assert page.status_code == 200
-        assert "XOMTRA_CORRELATION_MAX_Q" in page.text
-        assert "XOMTRA_ANOMALY_Z_CAP" in page.text
+        assert "XOMTRA_CORRELATION_TOP" in page.text
+        assert "XOMTRA_ANALYSIS_WINDOW" in page.text
+        # ADR 113: the statistical parameters are not set in the admin GUI
+        assert "XOMTRA_CORRELATION_MAX_Q" not in page.text
+        assert "XOMTRA_ANOMALY_Z_CAP" not in page.text
+        assert "Preview" not in page.text
 
         post = {
-            "key": "correlation_max_q",
-            "value": "0,005",
+            "key": "correlation_top",
+            "value": "50",
             "reason": "too many",
             "action": "save",
         }
         done = await client.post("/admin/analysis", data=post, headers={"origin": BASE})
         assert done.status_code == 303
-        assert store.current()["correlation_max_q"].value == pytest.approx(0.005)
-        assert store.current()["correlation_max_q"].reason == "too many"
+        assert store.current()["correlation_top"].value == 50
+        assert store.current()["correlation_top"].reason == "too many"
 
         bad = await client.post(
             "/admin/analysis",
-            data={"key": "correlation_max_q", "value": "1.5", "action": "save"},
+            data={"key": "correlation_top", "value": "0", "action": "save"},
             headers={"origin": BASE},
         )
         assert bad.status_code == 400
@@ -56,6 +60,14 @@ async def test_analysis_settings_save_validate_reset() -> None:
             headers={"origin": BASE},
         )
         assert unknown.status_code == 400
+        for removed in ("correlation_max_q", "anomaly_max_q", "anomaly_z"):  # ADR 113
+            refused = await client.post(
+                "/admin/analysis",
+                data={"key": removed, "value": "0.5", "action": "save"},
+                headers={"origin": BASE},
+            )
+            assert refused.status_code == 400
+            assert removed not in store.current()
 
         flag = await client.post(
             "/admin/analysis",
@@ -67,31 +79,31 @@ async def test_analysis_settings_save_validate_reset() -> None:
 
         reset = await client.post(
             "/admin/analysis",
-            data={"key": "correlation_max_q", "action": "reset"},
+            data={"key": "correlation_top", "action": "reset"},
             headers={"origin": BASE},
         )
         assert reset.status_code == 303
-        assert "correlation_max_q" not in store.current()
+        assert "correlation_top" not in store.current()
         history = (await client.get("/admin/analysis")).text
         assert "back to default" in history
 
         cross = await client.post(
             "/admin/analysis",
-            data={"key": "correlation_max_q", "value": "0.02", "action": "save"},
+            data={"key": "correlation_top", "value": "20", "action": "save"},
             headers={"origin": "https://evil.example"},
         )
         assert cross.status_code == 403
     changes = [r for r in audit.records if r.tool == "admin:analysis_setting"]
     assert [c.arguments["key"] for c in changes] == [
-        "correlation_max_q",
+        "correlation_top",
         "anomalies_enabled",
-        "correlation_max_q",
+        "correlation_top",
     ]
 
 
 async def test_reset_all_settings_to_defaults() -> None:
     store, audit = MemorySettingsStore(), MemoryAuditSink()
-    store.set("correlation_max_q", 0.2, by="someone", reason=None)
+    store.set("correlation_top", 20, by="someone", reason=None)
     store.set("anomalies_enabled", False, by="someone", reason=None)
     origin = {"origin": BASE}
     async with client_for(dev_app(None, store, audit)) as client:
@@ -120,26 +132,16 @@ async def test_reset_all_settings_to_defaults() -> None:
         assert cross.status_code == 403
     assert [c.reason for c in store.history()[:2]] == ["messed up", "messed up"]
     (record,) = [r for r in audit.records if r.tool == "admin:analysis_setting_reset_all"]
-    assert record.arguments["keys"] == ["anomalies_enabled", "correlation_max_q"]
+    assert record.arguments["keys"] == ["anomalies_enabled", "correlation_top"]
 
 
-async def test_analysis_preview_without_findings_saves_nothing() -> None:
+async def test_a_value_stored_before_adr_113_is_shown_as_not_applied() -> None:
     store = MemorySettingsStore()
+    store.set("anomaly_max_q", 0.2, by="someone", reason=None)
     async with client_for(dev_app(None, store, MemoryAuditSink())) as client:
-        resp = await client.post(
-            "/admin/analysis",
-            data={"key": "correlation_min_r", "value": "0.5", "action": "preview"},
-            headers={"origin": BASE},
-        )
-    assert resp.status_code == 200
-    assert "No findings to preview" in resp.text
-    assert store.changes == []
-
-
-def test_preview_counts_stored_findings(data: DataAccess) -> None:
-    out = preview(data, "correlation_min_r", 0.55)
-    assert out == {"now": 3, "kept": 2, "unflagged": 2, "kept_unflagged": 1}
-    assert preview(data, "correlation_top", 5) is None
+        page = (await client.get("/admin/analysis")).text
+    assert "0.2 (no longer applied, ADR 113)" in page
+    assert "XOMTRA_ANOMALY_MAX_Q" not in page
 
 
 async def test_analysis_page_without_store() -> None:
