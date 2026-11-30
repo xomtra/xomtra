@@ -157,7 +157,8 @@ live stream and the history import start right away (within 15 seconds).
 Open `https://<address>/admin/` and sign in with your **Home Assistant administrator**
 account. The account needs **two-factor authentication** in Home Assistant (profile →
 Security → Multi-factor authentication modules, e.g. an authenticator app); without it
-the sign-in is refused with a hint: turn on 2FA, or (a security risk) the block below (ADR 115). Then continue with [local access](local-access.md#3-issue-a-token): issue a
+the sign-in is refused with a hint: turn on 2FA, or (a security risk) the block below
+(ADR 115). Then continue with [local access](local-access.md#3-issue-a-token): issue a
 personal token and connect Claude Desktop, Claude Code or another MCP client.
 
 > **Security risk: only if you cannot use two-factor authentication.** The block below
@@ -174,6 +175,7 @@ personal token and connect Claude Desktop, Claude Code or another MCP client.
 > case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" >&2; exit 1;; esac
 > cd "$D"
 > sed -i '/^XOMTRA_HA_REQUIRE_MFA=/d' .env
+> [ -z "$(tail -c 1 .env)" ] || echo >> .env
 > echo 'XOMTRA_HA_REQUIRE_MFA=false' >> .env
 > docker compose up -d --force-recreate
 > )
