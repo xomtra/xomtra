@@ -18,8 +18,8 @@ UNREPORTED_ANOMALIES = (
     "<p class=muted>Not every unusual event is reported. Anomalies are reported for the "
     f"last {AnomalyParams().recent_days} days only, and only deviations that stand out "
     "from the usual week of the series at a controlled rate of false findings: on "
-    "synthetic households about half of the short spikes and dropouts are found. A missing anomaly does not mean that "
-    "nothing happened.</p>"
+    "synthetic households about half of the short spikes and dropouts are found. "
+    "A missing anomaly does not mean that nothing happened.</p>"
 )
 
 _SHORTER = (
