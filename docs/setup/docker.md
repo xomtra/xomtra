@@ -62,9 +62,11 @@ both lines must end in `OK`; otherwise, or when a download fails, the block stop
 it changes anything. It also stops when xomtra is already installed on the machine (then
 use the upgrade below) or when the Docker volumes of an earlier installation are still
 there (restore them with [backup.md](backup.md#restore-a-cold-backup) or delete them
-with [uninstall.md](uninstall.md)). If the first start fails (for example the images
-cannot be pulled), fix the cause and paste the upgrade block below: it finds the
-unfinished installation and starts it. The stack is in
+with [uninstall.md](uninstall.md)). If the first start fails, fix the cause (network,
+disk) and paste the install block again; it unpacks over `~/xomtra` and keeps `.env`. If
+it then says that xomtra is already installed (the containers were created before the
+failure), paste the upgrade block below instead: it finds the unfinished installation
+and starts it. The stack is in
 `~/xomtra/deploy/compose` (the directory `xomtra/deploy/compose` of the release tag);
 the commands below find it themselves, so you do not have to `cd` there. The block
 installs the version written in it; the latest one is on the
