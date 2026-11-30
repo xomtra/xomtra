@@ -117,7 +117,8 @@ def test_first_attempt_waits_for_first_due_then_daily(monkeypatch: pytest.Monkey
     job = make_job(store, clock, audit)
     attempts: list[dict[str, Any]] = []
     run_until(job, attempts, 3, monkeypatch)
-    first_due = store.state.first_due if store.state else START
+    assert store.state is not None
+    first_due = store.state.first_due  # stored once, kept by every later attempt
     assert timedelta(hours=1) <= attempts[0]["now"] - START <= timedelta(hours=24)
     assert attempts[0]["now"] >= first_due
     days = [a["now"].date() for a in attempts]
