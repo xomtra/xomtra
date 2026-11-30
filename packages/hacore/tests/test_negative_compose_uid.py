@@ -398,7 +398,9 @@ def test_own_volumes_resists_a_directory_swapped_for_a_symlink(world: Path) -> N
             "--clear-groups",
             "--inh-caps=-all",
             "--bounding-set=-all",
-            sys.executable,
+            # Only stdlib: the system Python, since uid 10003 may not reach the venv
+            # under the CI runner's home directory.
+            shutil.which("python3", path="/usr/bin:/usr/local/bin") or sys.executable,
             "-c",
             _ATTACKER,
             str(volume),
