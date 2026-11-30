@@ -9,6 +9,7 @@ from pydantic import SecretStr
 
 from hacore.ha_connection import HAConnection
 from xomtra_mcp.access import ADMIN, READER
+from xomtra_mcp.admin import __main__ as admin_main
 from xomtra_mcp.admin import diagnostics, status
 from xomtra_mcp.admin.app import AdminApp
 from xomtra_mcp.admin.config import AdminSettings
@@ -18,12 +19,12 @@ from xomtra_mcp.tokens import MemoryTokenStore
 
 BASE = "https://xomtra.lan"
 # Planted secrets and private details that must never reach the bundle (T2).
-HA_URL = "http://192.168.77.12:8123"
+HA_URL = "http://192.0.2.12:8123"
 HA_TOKEN = "eyJhbGciOiJIUzI1NiJ9.planted-ha-token.c2lnbmF0dXJl"
 SESSION_KEY = "planted-session-key-0123456789abcdef"
 SETTINGS_KEY = "planted-settings-key-0123456789abcdef"
 AUDIT_PASSWORD = "planted-audit-password"
-PLANTED = (HA_URL, "192.168.77.12", HA_TOKEN, SESSION_KEY, SETTINGS_KEY, AUDIT_PASSWORD)
+PLANTED = (HA_URL, "192.0.2.12", HA_TOKEN, SESSION_KEY, SETTINGS_KEY, AUDIT_PASSWORD)
 
 
 class FakeResolver:
@@ -111,6 +112,9 @@ async def test_no_planted_secret_or_private_detail(ha_down: None) -> None:  # T2
         {"format": 1, "config": {"analysis": {"anomaly_z": 4.0}}},  # not operational (113)
         {"format": 1, "config": {"retention": {"states_retention_days": {"a": 1}}}},
         {"format": 1, "tokens": {"active_by_role": {ADMIN: "abc"}}},
+        {"format": 1, "lake": {"bytes": {"sensor.kitchen": 1}}},  # nested under a key
+        {"format": 1, "config": {"analysis": {"analysis_window": "x" * 500}}},
+        {"format": 1, "home_assistant": ["private"]},
     ],
 )
 def test_check_refuses_keys_outside_the_allowlist(bundle: dict[str, Any]) -> None:
@@ -152,6 +156,7 @@ async def test_download_is_audited_and_linked(ha_down: None) -> None:  # T3 (Adm
     assert got.headers["content-type"].startswith("application/json")
     assert 'filename="xomtra-diagnostics-' in got.headers["content-disposition"]
     assert got.json()["format"] == diagnostics.FORMAT
+    assert got.headers["cache-control"] == "no-store"
     assert any(r.tool == "admin:diagnostics" for r in audit.records)
 
 
@@ -184,3 +189,24 @@ async def test_a_failing_section_leaves_it_empty(
 def test_check_refuses_long_text() -> None:
     with pytest.raises(BundleError):
         check({"format": 1, "home_assistant": {"version": "x" * 500}})
+
+
+def test_cli_prints_only_with_an_audit_record(
+    ha_down: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sinks: list[MemoryAuditSink] = []
+
+    def audit(_: AdminSettings) -> MemoryAuditSink:
+        sinks.append(MemoryAuditSink())
+        return sinks[-1]
+
+    monkeypatch.setattr(admin_main, "_audit", audit)
+    monkeypatch.setattr(admin_main, "_data", lambda _: None)
+    assert admin_main.print_diagnostics(_settings()) == 0
+    assert json.loads(capsys.readouterr().out)["format"] == diagnostics.FORMAT
+    assert [r.tool for r in sinks[0].records] == ["admin:diagnostics"]
+    assert sinks[0].records[0].client_id == "cli"
+
+    monkeypatch.setattr(admin_main, "_audit", lambda _: FailingAudit())
+    assert admin_main.print_diagnostics(_settings()) == 1
+    assert capsys.readouterr().out == ""

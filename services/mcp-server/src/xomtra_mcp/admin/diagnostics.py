@@ -97,9 +97,11 @@ FIELDS: dict[str, frozenset[str]] = {
     ),
     "tokens": frozenset({"active_by_role"}),
 }
-_SETTINGS: dict[str, frozenset[str]] = {
-    "analysis": frozenset(s.key for s in SPECS),
-    "retention": frozenset(s.key for s in RETENTION_SPECS),
+# The only nested values: section, key -> allowed names (None: any name, e.g. roles).
+_MAPS: dict[tuple[str, str], frozenset[str] | None] = {
+    ("config", "analysis"): frozenset(s.key for s in SPECS),
+    ("config", "retention"): frozenset(s.key for s in RETENTION_SPECS),
+    ("tokens", "active_by_role"): None,
 }
 
 
@@ -108,25 +110,38 @@ class BundleError(ValueError):
 
 
 def check(bundle: dict[str, Any]) -> dict[str, Any]:
-    """Refuses any key outside :data:`FIELDS`; returns the bundle unchanged."""
+    """Refuses any key outside :data:`FIELDS` and any value that is not a short scalar
+    (counts per role and the settings maps are the only nested values); returns the
+    bundle unchanged."""
     _keys("", bundle)
     for section, value in bundle.items():
-        if isinstance(value, dict) and section in FIELDS:
-            _keys(section, value)
-    for name, allowed in _SETTINGS.items():
-        values = bundle.get("config", {}).get(name, {})
-        if extra := set(values) - allowed:
-            raise BundleError(f"config.{name}: not allowed {sorted(extra)}")
-        if any(not isinstance(v, bool | int | float | str | None) for v in values.values()):
-            raise BundleError(f"config.{name}: only plain values")
-    for section, value in bundle.items():
-        for key, leaf in value.items() if isinstance(value, dict) else ():
-            if isinstance(leaf, str) and len(leaf) > MAX_TEXT:
-                raise BundleError(f"{section}.{key}: text longer than {MAX_TEXT}")
-    roles = bundle.get("tokens", {}).get("active_by_role", {})
-    if any(not isinstance(n, int) for n in roles.values()):
-        raise BundleError("tokens: only counts")
+        if section not in FIELDS:  # format, created_at
+            _scalar(section, value)
+            continue
+        if not isinstance(value, dict):
+            raise BundleError(f"{section}: not a section")
+        _keys(section, value)
+        for key, leaf in value.items():
+            if (section, key) in _MAPS:
+                if not isinstance(leaf, dict):
+                    raise BundleError(f"{section}.{key}: not a map")
+                allowed = _MAPS[section, key]
+                if allowed is not None and (extra := set(leaf) - allowed):
+                    raise BundleError(f"{section}.{key}: not allowed {sorted(extra)}")
+                for name, item in leaf.items():
+                    _scalar(f"{section}.{key}.{name}", item)
+                    if section == "tokens" and not isinstance(item, int):
+                        raise BundleError("tokens: only counts")
+            else:
+                _scalar(f"{section}.{key}", leaf)
     return bundle
+
+
+def _scalar(where: str, value: object) -> None:
+    if not isinstance(value, bool | int | float | str | None):
+        raise BundleError(f"{where}: only plain values")
+    if isinstance(value, str) and len(value) > MAX_TEXT:
+        raise BundleError(f"{where}: text longer than {MAX_TEXT}")
 
 
 def _keys(section: str, value: dict[str, Any]) -> None:
