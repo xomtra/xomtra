@@ -224,6 +224,24 @@ async def test_setup_page_keeps_the_stored_token_only_for_the_same_address(
         assert [(s["url"], s["token"]) for s in gui.saved] == [(ha_url, VALID_TOKEN)]
         assert thief.tokens == []
 
+        # A stored address without a port that does not answer: the stored token is not
+        # tried again on the port 8123 (a typed token still is, test_admin_setup).
+        tried.clear()
+
+        async def refused(url: str | None, token: str | None) -> dict[str, Any]:
+            tried.append(str(url))
+            return {"ok": False, "error": "refused"}
+
+        monkeypatch.setattr(app_module.status, "ha_status", refused)
+        gui = Admin(auth_mode, "http://192.0.2.5", monkeypatch)
+        async with await gui.client() as client:
+            failed = await client.post(
+                "/admin/setup", data={"url": "http://192.0.2.5", "token": ""}, headers=SAME_ORIGIN
+            )
+        assert failed.status_code == 400
+        assert tried == ["http://192.0.2.5"]
+        assert gui.saved == []
+
 
 @pytest.mark.parametrize("auth_mode", ["entra", "ha"])
 async def test_setup_page_refuses_other_roles_and_cross_site_posts(
