@@ -167,7 +167,7 @@ async def test_findings_redirect_to_the_overview_for_admins() -> None:
     assert old.status_code == 301
     assert old.headers["location"] == f"{PREFIX}/?type=anomaly"
     assert "<h2>Current findings</h2>" in overview.text
-    assert "<details><summary>Dismissed (0)</summary>" in overview.text
+    assert "<details><summary>Dismissed</summary>" in overview.text
 
 
 async def test_reader_gets_no_findings_and_no_redirect() -> None:
@@ -179,7 +179,7 @@ async def test_reader_gets_no_findings_and_no_redirect() -> None:
         dismiss = await client.post(
             f"{PREFIX}/findings/dismiss",
             data={"type": "anomaly", "entity": "sensor.a", "days": "30"},
-            headers={"sec-fetch-site": "same-origin"},
+            headers={"sec-fetch-site": "same-origin", "origin": BASE},
         )
     assert old.status_code == 403
     assert "location" not in old.headers
@@ -188,3 +188,4 @@ async def test_reader_gets_no_findings_and_no_redirect() -> None:
     assert overview.headers["location"].endswith("/tokens")
     assert "Current findings" not in overview.text
     assert dismiss.status_code == 403
+    assert "Your role may not open this page" in dismiss.text  # the role, not the origin check

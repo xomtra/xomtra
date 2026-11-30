@@ -1559,7 +1559,7 @@ class AdminApp:
         body += self._confidence_html(
             await asyncio.to_thread(run_confidence, self.data) if self.data is not None else []
         )
-        body += f"<details><summary>Dismissed ({len(dismissed)})</summary>" + table(
+        body += "<details><summary>Dismissed</summary>" + table(
             ["type", "entity", "related", "reason", "until", "by", "when", ""],
             [
                 [
