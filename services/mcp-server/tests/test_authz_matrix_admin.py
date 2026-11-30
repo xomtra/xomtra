@@ -460,8 +460,11 @@ class SignInLogin:
         return self.user
 
 
-#: (HA user id, HA admin, 2FA on, XOMTRA_HA_REQUIRE_MFA) -> HTTP status of the callback
-SIGN_IN: dict[tuple[str, bool, bool, bool], int] = {
+#: (HA user id, HA admin, 2FA on, XOMTRA_HA_REQUIRE_MFA or None = not set) -> HTTP status
+SIGN_IN: dict[tuple[str, bool, bool, bool | None], int] = {
+    # Not set: the default must refuse (fail-closed, ADR 115).
+    ("u-admin", True, False, None): 403,
+    ("u-admin", True, True, None): 303,
     ("u-admin", True, True, True): 303,
     ("u-admin", True, False, True): 403,
     ("u-admin", True, False, False): 303,
@@ -474,7 +477,7 @@ SIGN_IN: dict[tuple[str, bool, bool, bool], int] = {
 
 
 @pytest.mark.parametrize(("case", "status"), SIGN_IN.items(), ids=str)
-async def test_ha_sign_in_matrix(case: tuple[str, bool, bool, bool], status: int) -> None:
+async def test_ha_sign_in_matrix(case: tuple[str, bool, bool, bool | None], status: int) -> None:
     user_id, is_admin, mfa, require = case
     access = MemoryAccessStore()
     if user_id == "u-reader":
@@ -489,7 +492,7 @@ async def test_ha_sign_in_matrix(case: tuple[str, bool, bool, bool], status: int
             ha_url="http://ha.invalid:8123",
             ha_auth_url="https://ha.example.org",
             admin_session_key=SecretStr("m" * 40),
-            ha_require_mfa=require,
+            **({} if require is None else {"ha_require_mfa": require}),
         ),
         data=None,
         audit=audit,
@@ -509,7 +512,7 @@ async def test_ha_sign_in_matrix(case: tuple[str, bool, bool, bool], status: int
     if status == 403 and user_id != "u-norole":
         assert logins[0].error == "no two-factor authentication"
         assert "two-factor" in done.text
-        # Both ways out (MD 2026-11-30): turn on 2FA, or the opt-out with its risk.
+        # Both ways out (ADR 115): turn on 2FA, or the opt-out with its risk.
         assert "XOMTRA_HA_REQUIRE_MFA=false" in done.text
         assert "security risk" in done.text
     # Refused or not, the user is listed so that an administrator sees who waits.
