@@ -915,7 +915,6 @@ class AdminApp:
                     if lake.get("files_awaiting_deletion") is not None
                     else []
                 ),
-                ("Entities in HA", ha.get("entities"), ""),
                 ("Last data state change", last_state, fresh_cls),
                 ("Last hourly statistic", lake.get("last_statistic"), ""),
             ]
@@ -923,15 +922,47 @@ class AdminApp:
         if ha.get("error"):
             body += connection_error(ha)
         body = self._instance_banner(await self.reset.state()) + body
-        if self.ha.storable:
-            body += (
-                f"<p class=muted><a href='{prefix()}{setup.PATH}'>Change the Home Assistant "
-                "URL or token</a></p>"
-            )
         if disk and disk[1]:
             body += disk[1]
         body = note + body + await self._findings(request)
         return HTMLResponse(page("Overview", body, user.get("username")), status_code)
+
+    async def ha_page(self, request: Request, user: dict[str, Any]) -> Response:
+        """Home Assistant > Connection: state of the connection and where it is set."""
+        conn = await asyncio.to_thread(self.ha.get)
+        ha = await status.ha_status(conn.url if conn else None, conn.token if conn else None)
+        if not ha.get("configured"):
+            state = ("Home Assistant", "not configured", "warn")
+        elif ha.get("ok"):
+            state = ("Home Assistant", "reachable", "ok")
+        else:
+            state = ("Home Assistant", "unreachable", "bad")
+        body = cards(
+            [
+                state,
+                ("Address", ha_host(conn.url if conn else None) if conn else None, ""),
+                ("Entities in HA", ha.get("entities"), ""),
+            ]
+        )
+        if ha.get("error"):
+            body += connection_error(ha)
+        if self.ingress:
+            body += (
+                "<p class=muted>The add-on reaches this Home Assistant through the "
+                "Supervisor; there is no URL or token to set.</p>"
+            )
+        elif self.ha.from_env:
+            body += (
+                "<p class=muted>The Home Assistant connection is set in the environment "
+                "(<code>XOMTRA_HA_URL</code>, <code>XOMTRA_HA_TOKEN</code> in .env). Change "
+                "it there and restart xomtra.</p>"
+            )
+        elif self.ha.storable:
+            body += (
+                f"<p><a class=button href='{prefix()}{setup.PATH}'>Change the Home Assistant "
+                "URL or token</a></p>"
+            )
+        return HTMLResponse(page("Home Assistant connection", body, user.get("username")))
 
     def _disk(self) -> tuple[tuple[str, Any, str], str] | None:
         """Card and note on the free space of the lake's disk (ADR 072)."""
@@ -2427,7 +2458,7 @@ class AdminApp:
             "Home Assistant %s connected at %s by %s", ha["version"], url, actor["username"]
         )
         next_step = (
-            f"<p><a href='{prefix()}/'>Back to the overview</a></p>"
+            f"<p><a href='{prefix()}/ha'>Back to Home Assistant</a></p>"
             if user
             else "<p>Now sign in with your Home Assistant administrator account: "
             f"<a href='{prefix()}/login'>Sign in</a></p>"
@@ -2623,7 +2654,7 @@ class AdminApp:
                 502,
             )
         back = (
-            f"<p><a href='{prefix()}/'>Back to the overview</a></p>"
+            f"<p><a href='{prefix()}/ha'>Back to Home Assistant</a></p>"
             if user
             else f"<p><a href='{prefix()}{setup.PATH}'>Connect Home Assistant</a></p>"
         )
@@ -2723,6 +2754,7 @@ class AdminApp:
                 methods=["POST"],
             ),
             Route(f"{PREFIX}/audit", p("audit", self.audit_page)),
+            Route(f"{PREFIX}/ha", p("ha", self.ha_page)),
             Route(f"{PREFIX}{INSTANCE_PATH}", p("instance", self.instance_page)),
             Route(f"{PREFIX}{INSTANCE_RESET_PATH}", self.instance_reset, methods=["POST"]),
             Route(f"{PREFIX}/analysis", p("analysis", self.analysis_page)),
