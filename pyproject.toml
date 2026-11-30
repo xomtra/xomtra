@@ -163,3 +163,28 @@ ignore_imports = [
   "xomtra_mcp.admin.news -> hacore.news",
   "xomtra_mcp.admin.news -> hacore.news.*",
 ]
+
+# ... and no path to it through the admin: the services outside the admin GUI do not
+# import the admin package at all (a new top-level module belongs on this list).
+[[tool.importlinter.contracts]]
+name = "The MCP server and the ingest do not import the admin GUI"
+type = "forbidden"
+source_modules = [
+  "xomtra_ingest",
+  "xomtra_mcp.server",
+  "xomtra_mcp.data",
+  "xomtra_mcp.guard",
+  "xomtra_mcp.sqlguard",
+  "xomtra_mcp.policy",
+  "xomtra_mcp.access",
+  "xomtra_mcp.audit",
+  "xomtra_mcp.tokens",
+  "xomtra_mcp.identity",
+  "xomtra_mcp.ha_auth",
+  "xomtra_mcp.guidelines",
+  "xomtra_mcp.answer_sets",
+  "xomtra_mcp.reader_filter",
+  "xomtra_mcp.desktop",
+  "xomtra_mcp.config",
+]
+forbidden_modules = ["xomtra_mcp.admin"]
