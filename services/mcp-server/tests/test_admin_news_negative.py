@@ -297,36 +297,34 @@ def test_news_false_starts_nothing_even_when_its_audit_record_fails(
 
 def test_only_start_news_builds_the_job_and_it_passes_the_configuration() -> None:
     """Static guard for later PRs (2b "check now"): no other code path in the admin
-    creates the job or runs an attempt, so ``XOMTRA_NEWS=false`` cannot be bypassed."""
+    creates the job or runs an attempt, so ``XOMTRA_NEWS=false`` cannot be bypassed.
+    Any call named like the channel's entry points counts, however it was imported."""
     names = {"NewsJob", "build_job", "attempt", "download"}
+    app_tree = ast.parse((SRC / "admin/app.py").read_text(encoding="utf-8"))
+    (start,) = [
+        n
+        for n in ast.walk(app_tree)
+        if isinstance(n, ast.AsyncFunctionDef | ast.FunctionDef) and n.name == "start_news"
+    ]
+    (call,) = [
+        n for n in ast.walk(start) if isinstance(n, ast.Call) and ast.unparse(n.func) == "build_job"
+    ]
+    kws = {k.arg: ast.unparse(k.value) for k in call.keywords}
+    assert kws.get("enabled") == "s.news"
+    assert kws.get("count_enabled") == "s.news_count"
+    allowed = {("admin/app.py", call.lineno)}
     offenders = []
     for path in SRC.rglob("*.py"):
         rel = path.relative_to(SRC).as_posix()
         if rel == "admin/news.py":
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        allowed: set[int] = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef) and (
-                rel == "admin/app.py" and node.name == "start_news"
-            ):
-                allowed |= {n.lineno for n in ast.walk(node) if hasattr(n, "lineno")}
-                kws = {
-                    k.arg: ast.unparse(k.value)
-                    for n in ast.walk(node)
-                    if isinstance(n, ast.Call) and ast.unparse(n.func) == "build_job"
-                    for k in n.keywords
-                }
-                assert kws.get("enabled") == "s.news"
-                assert kws.get("count_enabled") == "s.news_count"
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call):
-                fn = node.func
-                name = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", "")
-                base = ast.unparse(fn)
-                news_call = name in names and ("news" in base or name in {"NewsJob", "build_job"})
-                if news_call and node.lineno not in allowed:
-                    offenders.append(f"{rel}:{node.lineno} {base}")
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call):
+                continue
+            fn = node.func
+            name = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", "")
+            if name in names and (rel, node.lineno) not in allowed:
+                offenders.append(f"{rel}:{node.lineno} {ast.unparse(fn)}")
     assert offenders == []
 
 
@@ -507,6 +505,7 @@ def test_store_down_before_the_first_load_pauses_and_sends_nothing(net: Any) -> 
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="N1: store unreadable after the first load while the audit works -> the job "
     "loops without any sleep (attempt returns the same overdue state), flooding the audit "
     "table and the log; ADR 075 §9 'no storms'",
@@ -548,6 +547,7 @@ def test_store_unreadable_later_sends_nothing(net: Any) -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="N2: the attempt goes out before its audit record is written; with the audit "
     "down the request leaves unrecorded (checklist 6, fail-closed)",
 )
@@ -675,7 +675,8 @@ def test_rollback_to_an_older_signed_file_is_refused_by_the_running_job(net: Any
     assert store.trust.max_seq == {"k1": 9}
 
 
-# --- 8. Two admin processes on one database (restart overlap, a later "check now") ---
+# --- 8. Two admin jobs on one database (restart overlap, a later "check now") -------
+# Two jobs with their own stores and connections, in threads of one test process.
 
 pg = nf.pg  # the Postgres fixture of PR 1b: a fresh database with the audit migrations
 
