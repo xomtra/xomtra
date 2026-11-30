@@ -45,3 +45,4 @@ schema:
   statistics_5min_retention_days: int(1,3650)
   statistics_hour_retention_days: int(1,3650)
   mcp_url: url?
+  analysis_memory_budget: match(^\s*[0-9]+([.,][0-9]+)?\s*[KMGTkmgt]([iI]?[bB])?\s*$)?
