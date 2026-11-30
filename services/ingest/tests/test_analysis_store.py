@@ -240,6 +240,12 @@ def test_find_correlations_wiring(monkeypatch: pytest.MonkeyPatch) -> None:
             mode="auto",
             reason="too many series for the budget: only the longest ones are analysed",
             series_dropped=4000,
+            # the budget behind it, for the admin GUI (ADR 078 points 3a and 7)
+            series_candidates=5000,
+            budget_mib=1024,
+            estimate_mib=670,
+            safe_mib=2048,
+            over_safe_limit=False,
         )
     ]
     # The stored result (jsonb, as the worker writes it) reads back as history.
@@ -281,16 +287,23 @@ def test_find_correlations_records_why_each_window(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(tasks.correlations, "run", run)
     monkeypatch.setattr(tasks.correlations, "drop_other_windows", lambda con, w: 0)
     tasks.find_correlations(IngestSettings(edition="lite", analysis_window="120"))
-    limit = tasks.correlations.WindowLimit
-    assert limits == {
-        120: limit(mode="fixed", reason="fixed window"),
-        30: limit(mode="fixed", reason=tasks.correlations.CONFIGURED_WINDOW),
+
+    def why(d: dict[int, object]) -> dict[int, tuple[object, ...]]:
+        return {k: (v.mode, v.reason, v.series_dropped) for k, v in d.items()}  # type: ignore[attr-defined]
+
+    assert why(limits) == {
+        120: ("fixed", "fixed window", 0),
+        30: ("fixed", tasks.correlations.CONFIGURED_WINDOW, 0),
     }
+    # both windows of the run carry the same budget
+    budgets = {
+        (v.series_candidates, v.budget_mib, v.safe_mib)  # type: ignore[attr-defined]
+        for v in limits.values()
+    }
+    assert budgets == {(80, 1024, 2048)}
     # A configured window that the budget shortens is the chosen one, with its reason:
     # 365 and 180 configured, the budget allows 120 days for 700 series.
     limits.clear()
     monkeypatch.setattr(tasks.correlations, "count_series", lambda con, params: 700)
     tasks.find_correlations(IngestSettings(edition="lite", correlation_windows_days=[365, 180]))
-    assert limits == {
-        120: limit(mode="auto", reason="longer windows exceed the budget"),
-    }
+    assert why(limits) == {120: ("auto", "longer windows exceed the budget", 0)}
