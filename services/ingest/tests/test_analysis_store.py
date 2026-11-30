@@ -67,6 +67,22 @@ def test_stored_values_win_over_environment(monkeypatch: pytest.MonkeyPatch) -> 
     assert analysis_store.with_overrides(s, {}) is s
 
 
+def test_stored_rows_of_removed_keys_do_not_reach_the_analysis(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """ADR 113 on the path the ingest uses: rows from the store, parse_stored, the
+    settings of the run."""
+    monkeypatch.setenv("XOMTRA_ANOMALY_Z", "4.5")
+    rows = [("anomaly_max_q", 0.5), ("anomaly_z", 2.0), ("correlation_top", 40)]
+    monkeypatch.setattr(analysis_store, "_query", lambda *_a: rows)
+    s = IngestSettings()
+    out = analysis_store.with_overrides(s)
+    assert out.correlation_top == 40  # an operational setting still applies
+    assert out.anomaly_max_q == s.anomaly_max_q  # the default
+    assert out.anomaly_z == 4.5  # the environment, not the stored 2.0
+    assert "no longer set in the admin GUI (ADR 113)" in caplog.text
+
+
 def test_no_database_means_no_overrides() -> None:
     assert analysis_store.load_overrides(IngestSettings(ops_pg_password=SecretStr(""))) == {}
     assert analysis_store.load_overrides(IngestSettings(analysis_settings_db="")) == {}

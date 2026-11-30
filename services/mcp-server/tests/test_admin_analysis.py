@@ -141,7 +141,12 @@ async def test_a_value_stored_before_adr_113_is_shown_as_not_applied() -> None:
     async with client_for(dev_app(None, store, MemoryAuditSink())) as client:
         page = (await client.get("/admin/analysis")).text
     assert "0.2 (no longer applied, ADR 113)" in page
-    assert "XOMTRA_ANOMALY_MAX_Q" not in page
+    assert "anomaly_max_q" not in page.split("<h2>History</h2>")[0]  # not a setting row
+    assert "Reset all to defaults" not in page  # nothing settable is stored
+    async with client_for(dev_app(None, store, MemoryAuditSink())) as client:
+        client.cookies.set("xomtra_lang", "cs")
+        cs = (await client.get("/admin/analysis")).text
+    assert "0.2 (už se nepoužívá, ADR 113)" in cs
 
 
 async def test_analysis_page_without_store() -> None:
