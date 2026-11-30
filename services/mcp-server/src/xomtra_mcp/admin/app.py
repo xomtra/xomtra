@@ -776,7 +776,7 @@ class AdminApp:
             )
             return self._login_failed(
                 "Your account has no access to xomtra yet: an admin of xomtra gives it on "
-                "the page Access.",
+                "the page Users.",
                 status_code=403,
             )
         return await self._start_session(dict(user, roles=[role]))
@@ -812,7 +812,7 @@ class AdminApp:
             )
             return self._login_failed(
                 "Your Home Assistant account has no access to xomtra yet: an administrator "
-                "gives it on the page Access.",
+                "gives it on the page Users.",
                 status_code=403,
             )
         return await self._start_session(user)
@@ -1733,12 +1733,12 @@ class AdminApp:
     # ---- personal tokens and client setup (local access, ADR 056/059) ---------------
 
     def _entra_note(self) -> str:
-        """Who may use xomtra with Entra ID (there is no page Access then)."""
-        if self.settings.auth_mode != "entra":
+        """Who may use xomtra with Entra ID; for admins only, who give the roles."""
+        if self.settings.auth_mode != "entra" or not view.current.get().admin:
             return ""
         return (
             "<p class=muted>With Entra ID, Entra says who someone is and xomtra gives the "
-            f"role, on the page <a href='{prefix()}/access'>Access</a>.</p>"
+            f"role, on the page <a href='{prefix()}/users'>Users</a>.</p>"
         )
 
     def _local_only(self, user: dict[str, Any], title: str) -> Response | None:
@@ -2161,7 +2161,7 @@ class AdminApp:
             )
         except (AccessStoreError, AuditError):
             return self._unavailable("Users")
-        return RedirectResponse(f"{prefix()}/users", status_code=303)
+        return RedirectResponse(f"{prefix()}/tokens", status_code=303)
 
     async def access_disconnect_user(self, request: Request, user: dict[str, Any]) -> Response:
         """Ends every session of a user: admin GUI and Claude connector (ADR 098 N1.1)."""

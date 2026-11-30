@@ -345,12 +345,8 @@ async def test_public_reader_cannot_issue_or_revoke_tokens() -> None:
     assert SECRET_NAMES[1] not in issue.text
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="NEG-U1: in the public mode with Entra the Reader's tokens page links to the "
-    "former admin page Access (_entra_note); other roles should see only their tokens",
-)
 async def test_public_entra_reader_tokens_page_has_no_admin_link() -> None:
+    """NEG-U1 (fixed in #165): the Entra note is for admins only and links to Users."""
     s = Setup("entra", "public")
     async with await s.client("reader") as reader:
         page = await reader.get(f"{PREFIX}/tokens")
