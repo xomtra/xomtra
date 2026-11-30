@@ -881,7 +881,10 @@ class AdminApp:
         body = "<p class=warn>The lake is not configured for the admin GUI.</p>"
         return HTMLResponse(page(title, body, user.get("username")))
 
-    async def overview(self, request: Request, user: dict[str, Any]) -> Response:
+    async def overview(
+        self, request: Request, user: dict[str, Any], *, note: str = "", status_code: int = 200
+    ) -> Response:
+        """Is it running and what did xomtra find: the cards, then the findings."""
         conn = await asyncio.to_thread(self.ha.get)
         ha = await status.ha_status(conn.url if conn else None, conn.token if conn else None)
         lake: dict[str, Any] = {}
@@ -927,23 +930,8 @@ class AdminApp:
             )
         if disk and disk[1]:
             body += disk[1]
-        kinds = lake.get("kinds") or []
-        body += "<h2>Catalog</h2>"
-        if kinds:
-            body += f"<p class=muted>Profiled at {fmt(kinds[0]['profiled_at'])}</p>" + table(
-                ["entity kind", "entities", "stale entities"],
-                [(k["kind"], k["entities"], k["stale"]) for k in kinds],
-                {1, 2},
-            )
-        else:
-            body += "<p class=muted>No profile yet; the catalog is profiled once a day.</p>"
-        drift = lake.get("drift_7d") or []
-        body += "<h2>Entity changes, last 7 days</h2>" + (
-            table(["type", "count"], [(d["drift_type"], d["n"]) for d in drift], {1})
-            if drift
-            else "<p class=muted>None.</p>"
-        )
-        return HTMLResponse(page("Overview", body, user.get("username")))
+        body = note + body + await self._findings(request)
+        return HTMLResponse(page("Overview", body, user.get("username")), status_code)
 
     def _disk(self) -> tuple[tuple[str, Any, str], str] | None:
         """Card and note on the free space of the lake's disk (ADR 072)."""
@@ -1002,13 +990,25 @@ class AdminApp:
             f"<label><input type=checkbox name=stale value=1{' checked' if stale else ''}> "
             "stale only</label><button>Filter</button></form>"
         )
+        kinds = await asyncio.to_thread(status.catalog_kinds, data)
+        summary = (
+            f"<p class=muted>Profiled at {fmt(kinds[0]['profiled_at'])}</p>"
+            + table(
+                ["entity kind", "entities", "stale entities"],
+                [(k["kind"], k["entities"], k["stale"]) for k in kinds],
+                {1, 2},
+            )
+            + "<h2>Entities</h2>"
+            if kinds
+            else ""
+        )
         cols = list(rows[0]) if rows else ["entity_id"]
         numeric = {
             i
             for i, c in enumerate(cols)
             if c.startswith(("value_", "changes", "numeric", "missing"))
         }
-        body = form + f"<p class=muted>{len(rows)} entities (max 500)</p>"
+        body = summary + form + f"<p class=muted>{len(rows)} entities (max 500)</p>"
         if not rows and not await asyncio.to_thread(status.catalog_profiled, data):
             # A new installation: the daily profile fills the catalog, not the ingest,
             # so explain the empty page instead of showing an empty table.
@@ -1028,8 +1028,18 @@ class AdminApp:
         if data is None:
             return self._no_data(user, "Entity changes")
         rows = await asyncio.to_thread(status.drift_rows, data)
+        week = await asyncio.to_thread(status.drift_counts, data)
         cols = ["detected_at", "entity_id", "drift_type", "field", "old_value", "new_value"]
-        body = "<p class=muted>Last 30 days</p>" + table(cols, [[r[c] for c in cols] for r in rows])
+        body = (
+            "<h2>Entity changes, last 7 days</h2>"
+            + (
+                table(["type", "count"], [(d["drift_type"], d["n"]) for d in week], {1})
+                if week
+                else "<p class=muted>None.</p>"
+            )
+            + "<h2>Last 30 days</h2>"
+            + table(cols, [[r[c] for c in cols] for r in rows])
+        )
         return HTMLResponse(page("Entity changes", body, user.get("username")))
 
     def _configured_retention(self) -> dict[str, int]:
@@ -1457,21 +1467,26 @@ class AdminApp:
 
     # ---- dismissed findings (ADR 060 point 6) ---------------------------------------
 
-    async def findings_page(
-        self, request: Request, user: dict[str, Any], *, note: str = "", status_code: int = 200
-    ) -> Response:
-        title = "Findings"
+    async def findings_page(self, request: Request, user: dict[str, Any]) -> Response:
+        """The findings moved to the overview (HLD kap. 12); old links keep working. The
+        route checks the role first, so another role gets 403, not where it leads."""
+        query = f"?{request.url.query}" if request.url.query else ""
+        return RedirectResponse(f"{prefix()}/{query}", status_code=301)
+
+    async def _findings(self, request: Request) -> str:
+        """Current findings with the filter and the dismissal, for the overview."""
+        title = "<h2>Current findings</h2>"
         if self.analysis is None:
-            body = "<p class=warn>The audit database is not configured for the admin GUI.</p>"
-            return HTMLResponse(page(title, body, user.get("username")))
+            return (
+                title + "<p class=warn>The audit database is not configured for the admin GUI.</p>"
+            )
         ftype = request.query_params.get("type", "")
         ftype = ftype if ftype in FINDING_TYPES else ""
         flagged = request.query_params.get("flagged") == "1"
         try:
             dismissed = await asyncio.to_thread(self.analysis.dismissals, 200)
         except SettingsStoreError:
-            body = "<p class=bad>The settings store is unavailable.</p>"
-            return HTMLResponse(page(title, body, user.get("username")), 503)
+            return title + "<p class=bad>The settings store is unavailable.</p>"
         rows = (
             await asyncio.to_thread(current_findings, self.data, ftype, flagged)
             if self.data is not None
@@ -1481,7 +1496,7 @@ class AdminApp:
             f"<option value='{t}'{' selected' if t == ftype else ''}>{t or 'all types'}</option>"
             for t in ("", *FINDING_TYPES)
         )
-        body = note + (
+        body = title + (
             "<p class=muted>A dismissed finding is hidden from the next analysis run on, in "
             "every window, until you undo it or until the chosen date: for a correlation the "
             "pair of entities, for an anomaly or a change point the entity. Claude sees it "
@@ -1508,10 +1523,7 @@ class AdminApp:
                 f"<select name=days>{until}</select><button>Dismiss</button></form>"
             )
 
-        body += self._confidence_html(
-            await asyncio.to_thread(run_confidence, self.data) if self.data is not None else []
-        )
-        body += f"<h2>Current findings</h2><p class=muted>{len(rows)} (max 300)</p>" + table(
+        body += f"<p class=muted>{len(rows)} (max 300)</p>" + table(
             [
                 "type",
                 "entity",
@@ -1544,7 +1556,10 @@ class AdminApp:
             {3, 4, 5, 6},
             trusted_html={10},
         )
-        body += "<h2>Dismissed</h2>" + table(
+        body += self._confidence_html(
+            await asyncio.to_thread(run_confidence, self.data) if self.data is not None else []
+        )
+        body += f"<details><summary>Dismissed ({len(dismissed)})</summary>" + table(
             ["type", "entity", "related", "reason", "until", "by", "when", ""],
             [
                 [
@@ -1566,7 +1581,7 @@ class AdminApp:
             ],
             trusted_html={7},
         )
-        return HTMLResponse(page(title, body, user.get("username")), status_code)
+        return body + "</details>"
 
     @staticmethod
     def _confidence_html(runs: list[dict[str, Any]]) -> str:
@@ -1621,7 +1636,7 @@ class AdminApp:
         if ftype == "correlation" and not related:
             valid = False
         if not valid or self.analysis is None:
-            return await self.findings_page(
+            return await self.overview(
                 request, user, note="<p class=bad>Invalid finding.</p>", status_code=400
             )
         if ftype != "correlation":
@@ -1650,13 +1665,13 @@ class AdminApp:
                 },
             )
         except (SettingsStoreError, AuditError):
-            return await self.findings_page(
+            return await self.overview(
                 request,
                 user,
                 note="<p class=bad>Not saved: the settings store or audit is unavailable.</p>",
                 status_code=503,
             )
-        return RedirectResponse(f"{prefix()}/findings", status_code=303)
+        return RedirectResponse(f"{prefix()}/", status_code=303)
 
     async def finding_undo(self, request: Request, user: dict[str, Any]) -> Response:
         try:
@@ -1664,7 +1679,7 @@ class AdminApp:
         except ValueError:
             dismissal_id = -1
         if self.analysis is None or dismissal_id < 0:
-            return await self.findings_page(
+            return await self.overview(
                 request, user, note="<p class=bad>Invalid request.</p>", status_code=400
             )
         try:
@@ -1677,13 +1692,13 @@ class AdminApp:
                 error=None if done else "not found or already undone",
             )
         except (SettingsStoreError, AuditError):
-            return await self.findings_page(
+            return await self.overview(
                 request,
                 user,
                 note="<p class=bad>The settings store or audit is unavailable.</p>",
                 status_code=503,
             )
-        return RedirectResponse(f"{prefix()}/findings", status_code=303)
+        return RedirectResponse(f"{prefix()}/", status_code=303)
 
     # ---- personal tokens and client setup (local access, ADR 056/059) ---------------
 
