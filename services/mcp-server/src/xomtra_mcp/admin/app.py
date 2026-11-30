@@ -2463,6 +2463,8 @@ class AdminApp:
         if stored and current is not None:
             token = current.token
         if not token:
+            if current:
+                await self._setup_refused(user, url, "denied", "new address without a token")
             error = (
                 "A new address needs the access token again."
                 if current
@@ -2483,6 +2485,7 @@ class AdminApp:
                     "8123, for example http://192.168.1.10:8123."
                 )
         if not ha.get("ok"):
+            await self._setup_refused(user, url, "error", str(ha.get("error") or "not reached"))
             body = connection_error(ha) + self._setup_form(code, current, None)
             return HTMLResponse(page(title, body, who), 400, headers=self.headers)
         actor = self._setup_actor(user)
@@ -2521,6 +2524,23 @@ class AdminApp:
             "next nightly run.</p>" + next_step
         )
         return HTMLResponse(page(title, body, who), headers=self.headers)
+
+    async def _setup_refused(
+        self, user: dict[str, Any] | None, url: str, outcome: str, error: str
+    ) -> None:
+        """Audits a connection that was not saved (the address, never the token); an
+        unavailable audit only logs, the page still refuses."""
+        try:
+            await self._audit(
+                "setup",
+                self._setup_actor(user),
+                decision="denied" if outcome == "denied" else "allowed",
+                outcome=outcome,
+                error=error[:200],
+                arguments={"url": url},
+            )
+        except AuditError:
+            logger.warning("A refused Home Assistant connection was not audited")
 
     async def _store_connection(
         self, url: str, token: str, ha_version: str | None, actor: dict[str, Any]

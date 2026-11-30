@@ -187,7 +187,8 @@ async def test_setup_page_keeps_the_stored_token_only_for_the_same_address(
 ) -> None:
     """The other side of G1: an empty token still keeps the stored one for the stored
     address (also written with a trailing slash); a changed address asks for the token
-    and sends nothing anywhere, not even to the same host on the port 8123."""
+    and sends nothing anywhere, not even to the same host on the port 8123. A refused
+    connection is audited with its address, never with the token."""
     async with running_fake_ha() as (fake, ha_url), running_thief() as (thief, evil):
         fake.results.update(
             {
@@ -211,6 +212,14 @@ async def test_setup_page_keeps_the_stored_token_only_for_the_same_address(
             assert moved.status_code == 400
             assert "A new address needs the access token again." in moved.text
             assert tried == []
+            refused = gui.audit.records[-1]
+            assert (refused.tool, refused.decision, refused.outcome) == (
+                "admin:setup",
+                "denied",
+                "denied",
+            )
+            assert refused.arguments == {"url": evil}
+            assert refused.subject == gui.sub
             no_port = evil.rsplit(":", 1)[0]
             await client.post(
                 "/admin/setup", data={"url": no_port, "token": ""}, headers=SAME_ORIGIN
@@ -241,6 +250,10 @@ async def test_setup_page_keeps_the_stored_token_only_for_the_same_address(
         assert failed.status_code == 400
         assert tried == ["http://192.0.2.5"]
         assert gui.saved == []
+        failure = gui.audit.records[-1]
+        assert (failure.tool, failure.outcome) == ("admin:setup", "error")
+        assert failure.arguments == {"url": "http://192.0.2.5"}
+        assert VALID_TOKEN not in repr(gui.audit.records)
 
 
 @pytest.mark.parametrize("auth_mode", ["entra", "ha"])

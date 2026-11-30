@@ -218,7 +218,9 @@ stored, the caller gets an error instead of the data.
   code is answered after a delay. The Home Assistant token entered in the setup is stored
   encrypted with `XOMTRA_SETTINGS_KEY`. The stored token is sent only to the stored
   address: a changed address needs the token typed again, so an admin of xomtra who is
-  not an administrator of Home Assistant (Entra ID) cannot send it elsewhere.
+  not an administrator of Home Assistant (Entra ID) cannot send it elsewhere. A refused
+  connection (a changed address without a token, or one that does not answer) is
+  audited as `admin:setup` with its address, never with the token.
 
 ## 7. Network
 
