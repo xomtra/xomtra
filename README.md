@@ -1,25 +1,39 @@
 # xomtra
 
-xomtra turns the history of a [Home Assistant](https://www.home-assistant.io/) installation
-into a queryable data platform and exposes it to AI assistants (e.g. Claude) through the
-[Model Context Protocol](https://modelcontextprotocol.io/), with identity and roles from
-Microsoft Entra ID.
+Long-term memory and analytics for your Home Assistant AI. xomtra keeps years of
+[Home Assistant](https://www.home-assistant.io/) history in its own Data Lake, finds
+correlations and anomalies every night and lets AI assistants (e.g. Claude) ask about it
+through the [Model Context Protocol](https://modelcontextprotocol.io/). It works
+alongside ha-mcp and the built-in MCP server of Home Assistant and is read only by
+design: it never calls Home Assistant services. Website: [xomtra.com](https://xomtra.com).
 
-> **Status:** early development (phase 1b – analysis: correlations on top of the data ingest).
-> Nothing here is production ready yet. APIs, layout and configuration will change.
+> **Status:** pre-beta (phase 1c). The Home Assistant add-on (amd64, aarch64) and Docker
+> Compose (amd64) can be installed from the releases; a public beta follows. Expect
+> changes to settings and tools between minor versions; every release lists them in
+> [CHANGELOG.md](CHANGELOG.md) with upgrade notes.
+
+Tested AI assistants: Claude Desktop and Claude Code in your network (every
+installation), Claude.ai when the Docker installation is reachable from the internet.
+Other MCP clients with Streamable HTTP and a token header should work but are not tested
+yet; ChatGPT is not supported. See [choosing an installation](docs/setup/choose-edition.md).
+
+Sign-in: Home Assistant account (default) or Microsoft Entra ID; roles
+(`xomtra.Admin`, `xomtra.Reader`) are kept in xomtra's own database.
 
 ## Repository layout
 
 | Path | Contents |
 | --- | --- |
-| `packages/hacore` | Core library: Home Assistant WebSocket client, registries, history/statistics, bronze layer in DuckLake, live stream |
-| `services/mcp-server` | MCP server (FastMCP) with OAuth proxy to Entra ID |
-| `services/ingest` | Ingest service: live stream, Dagster jobs and schedules, SQLMesh models (bronze → silver) |
-| `deploy/compose` | Docker Compose stack: Caddy + MCP server + ingest + Postgres (DuckLake catalog, Dagster/SQLMesh state) + SeaweedFS (S3) |
-| `deploy/caddy` | Caddy image (TLS via ACME DNS-01) and Caddyfile with the public access rules |
-| `deploy/vm` | Bootstrap script for the Debian 13 host VM |
-| `docs/setup` | Step-by-step guides (Entra app registration, host VM, Claude connector) |
+| `packages/hacore` | Core library: Home Assistant WebSocket client, registries, history/statistics, DuckLake lake, analyses (catalog, correlations, anomalies, findings), migrations |
+| `services/mcp-server` | MCP server (FastMCP) with personal tokens or OAuth sign-in, and the admin pages |
+| `services/ingest` | Ingest: live stream, scheduled jobs (the worker in the add-on, Dagster in Docker Compose), SQLMesh models (bronze → silver) |
+| `addon/xomtra` | Home Assistant add-on: one container with Postgres, worker, MCP server and admin (Ingress) |
+| `deploy/compose` | Docker Compose stack: Caddy, MCP server, admin, ingest, Dagster, Postgres (DuckLake catalog, state), SeaweedFS (S3) |
+| `deploy/caddy` | Caddy image (local CA, or Let's Encrypt via ACME DNS-01 for access from the internet) and the access rules |
+| `deploy/vm` | Bootstrap script for a Debian 13 host VM |
+| `docs/setup` | Installation and setup guides |
 | `docs/security.md` | Security principles as the code implements them |
+| `docs/analysis-evaluation.md` | How the analyses are evaluated, with the measured results |
 
 ## Quick start (local development)
 
