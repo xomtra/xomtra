@@ -1,5 +1,6 @@
 """Secrets volume of the compose edition (ADR 077)."""
 
+import os
 import stat
 from pathlib import Path
 
@@ -148,33 +149,89 @@ def test_services_facing_clients_have_their_own_uid() -> None:
     assert len({uids["mcp"], uids["admin"], uids["ingest"], ss.UID_CADDY}) == 4
 
 
+class _FakeOwners:
+    """Owners by inode, as if every file belonged to 10001 until chowned."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.owner: dict[tuple[int, int], tuple[int, int]] = {}
+        self.calls: list[str] = []
+        monkeypatch.setattr(ss.os, "geteuid", lambda: 0)
+        monkeypatch.setattr(ss, "_ids", self.ids)
+        monkeypatch.setattr(ss.os, "chown", self.chown)
+
+    def _key(self, name: str | Path, dir_fd: int | None) -> tuple[int, int]:
+        st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        return st.st_dev, st.st_ino
+
+    def ids(self, name: str | Path, dir_fd: int | None = None) -> tuple[int, int]:
+        return self.owner.get(self._key(name, dir_fd), (ss.UID_XOMTRA, ss.UID_XOMTRA))
+
+    def chown(
+        self,
+        name: str | Path,
+        uid: int,
+        gid: int,
+        *,
+        dir_fd: int | None = None,
+        follow_symlinks: bool = True,
+    ) -> None:
+        assert follow_symlinks is False
+        self.owner[self._key(name, dir_fd)] = (uid, gid)
+        self.calls.append(str(name))
+
+
 def test_own_volumes_gives_an_old_volume_to_the_service(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     volume = tmp_path / "mcp-data"
-    (volume / "fastmcp").mkdir(parents=True)
-    (volume / "fastmcp" / "clients.json").write_text("{}")
-    owner = dict.fromkeys([volume, *volume.rglob("*")], (ss.UID_XOMTRA, ss.UID_XOMTRA))
-    calls: list[Path] = []
-
-    class Stat:
-        def __init__(self, ids: tuple[int, int]) -> None:
-            self.st_uid, self.st_gid = ids
-
-    def lchown(path: Path, uid: int, gid: int) -> None:
-        calls.append(Path(path))
-        owner[Path(path)] = (uid, gid)
-
-    monkeypatch.setattr(ss.os, "geteuid", lambda: 0)
-    monkeypatch.setattr(ss.os, "lchown", lchown)
-    monkeypatch.setattr(Path, "lstat", lambda self: Stat(owner[self]))
+    (volume / "fastmcp" / "x").mkdir(parents=True)
+    (volume / "fastmcp" / "x" / "clients.json").write_text("{}")
+    owners = _FakeOwners(monkeypatch)
     missing = tmp_path / "not-mounted"
-    assert ss.own_volumes({volume: ss.UID_MCP, missing: ss.UID_MCP}) == sorted(owner)
-    assert set(owner.values()) == {(ss.UID_MCP, ss.UID_MCP)}
+    changed = ss.own_volumes({volume: ss.UID_MCP, missing: ss.UID_MCP})
+    assert sorted(changed) == sorted([volume, *volume.rglob("*")])
+    assert set(owners.owner.values()) == {(ss.UID_MCP, ss.UID_MCP)}
     # A later start changes nothing.
-    calls.clear()
+    owners.calls.clear()
     assert ss.own_volumes({volume: ss.UID_MCP}) == []
-    assert calls == []
+    assert owners.calls == []
+
+
+def test_own_volumes_does_not_follow_a_symlink_out_of_the_volume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outside = tmp_path / "secrets"
+    outside.mkdir()
+    (outside / "master.env").write_text("x")
+    volume = tmp_path / "mcp-data"
+    volume.mkdir()
+    (volume / "link").symlink_to(outside)
+    (volume / "file-link").symlink_to(outside / "master.env")
+    owners = _FakeOwners(monkeypatch)
+    changed = ss.own_volumes({volume: ss.UID_MCP})
+    assert sorted(changed) == [volume, volume / "file-link", volume / "link"]
+    assert owners.ids(outside) == (ss.UID_XOMTRA, ss.UID_XOMTRA)
+    assert owners.ids(outside / "master.env") == (ss.UID_XOMTRA, ss.UID_XOMTRA)
+    # A symlinked volume root is not walked at all.
+    assert ss.own_volumes({volume / "link": ss.UID_MCP}) == []
+
+
+def test_own_volumes_skips_a_path_that_disappears(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    volume = tmp_path / "mcp-data"
+    volume.mkdir()
+    (volume / "spill.tmp").write_text("x")
+    (volume / "keep").write_text("x")
+    owners = _FakeOwners(monkeypatch)
+
+    def ids(name: str | Path, dir_fd: int | None = None) -> tuple[int, int]:
+        if str(name) == "spill.tmp":
+            raise FileNotFoundError(name)
+        return owners.ids(name, dir_fd)
+
+    monkeypatch.setattr(ss, "_ids", ids)
+    assert sorted(ss.own_volumes({volume: ss.UID_MCP})) == [volume, volume / "keep"]
 
 
 def test_own_volumes_does_nothing_without_root(

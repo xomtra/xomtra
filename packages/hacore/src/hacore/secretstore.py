@@ -278,21 +278,37 @@ def init(
     return master
 
 
+def _ids(name: str | Path, dir_fd: int | None = None) -> tuple[int, int]:
+    st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+    return st.st_uid, st.st_gid
+
+
 def own_volumes(volumes: Mapping[Path, int] = OWNED_VOLUMES) -> list[Path]:
     """Gives each data volume (all its files) to the uid of its service; returns the
     changed paths. Only as root and only where the owner differs, so later starts
-    touch nothing (migration of ADR 107 point 5)."""
+    touch nothing (migration of ADR 107 point 5).
+
+    Walks with directory file descriptors and never follows a symlink (a link is
+    changed itself, not its target), so a path swapped for a link during the walk
+    cannot lead outside the volume. A path that disappears meanwhile (a spill file of
+    a still running old MCP) is skipped."""
     changed: list[Path] = []
     if os.geteuid() != 0:
         return changed
     for root, uid in volumes.items():
-        if not root.is_dir():
+        if root.is_symlink() or not root.is_dir():
             continue
-        for path in [root, *sorted(root.rglob("*"))]:
-            st = path.lstat()
-            if (st.st_uid, st.st_gid) != (uid, uid):
-                os.lchown(path, uid, uid)
-                changed.append(path)
+        if _ids(root) != (uid, uid):
+            os.chown(root, uid, uid, follow_symlinks=False)
+            changed.append(root)
+        for dirpath, dirnames, filenames, dirfd in os.fwalk(root, follow_symlinks=False):
+            for name in [*dirnames, *filenames]:
+                try:
+                    if _ids(name, dirfd) != (uid, uid):
+                        os.chown(name, uid, uid, dir_fd=dirfd, follow_symlinks=False)
+                        changed.append(Path(dirpath) / name)
+                except FileNotFoundError:
+                    continue
     return changed
 
 

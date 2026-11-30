@@ -236,7 +236,8 @@ stored, the caller gets an error instead of the data.
   `secrets-init` sets; the upgrade test in CI checks on the running stack that MCP
   cannot read the other files.
 - `secrets-init` is the one service that runs as root: a one-shot on every start with
-  `CHOWN`, `FOWNER` and `DAC_READ_SEARCH` only. Besides the secrets volume it mounts
+  `CHOWN`, `FOWNER` and `DAC_OVERRIDE` only (not `DAC_READ_SEARCH`, which allows
+  `open_by_handle_at`); it never follows a symlink in the volume. Besides the secrets volume it mounts
   `mcp-data`, to give the volume of an older installation to uid 10003; on later starts
   it changes nothing there.
 - Dagster's web UI is bound to `127.0.0.1` by default and sits behind the admin sign-in.

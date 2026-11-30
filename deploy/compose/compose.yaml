@@ -103,9 +103,10 @@ services:
     restart: "no"
     read_only: true
     cap_drop: [ALL]
-    # Gives each file to the user of its service (chown) and sets its mode; reads the
-    # data volume of an older installation whose directories only their owner may list.
-    cap_add: [CHOWN, FOWNER, DAC_READ_SEARCH]
+    # Gives each file to the user of its service (chown) and sets its mode; walks the
+    # data volume of an older installation whose directories only their owner may list
+    # (DAC_OVERRIDE, in Docker's default set; not DAC_READ_SEARCH: open_by_handle_at).
+    cap_add: [CHOWN, FOWNER, DAC_OVERRIDE]
     security_opt: ["no-new-privileges:true"]
 
   postgres:
