@@ -107,9 +107,14 @@ def test_score_null_counts_the_kept_series_and_the_weather(
 ) -> None:
     h = generate(HouseholdSpec("apartment", 20, days=PARAMS.window_days + 1))
     grid = corr.clean(h.grid, PARAMS.min_coverage, h.outside_temp)
+    inside = [s.entity_id for s in grid.series if s.entity_id != h.outside_temp]
+    end = corr._to_dt(grid.hours[-1]) + timedelta(hours=1)
+    week, before = end - timedelta(days=2), end - timedelta(days=20)
     found = [
-        {"entity_id": grid.series[0].entity_id, "flags": ["weather"]},
-        {"entity_id": grid.series[1].entity_id, "flags": []},
+        {"entity_id": inside[0], "flags": ["weather"], "period_end": week},
+        {"entity_id": inside[1], "flags": [], "period_end": week},
+        {"entity_id": inside[2], "flags": [], "period_end": before},  # not scanned
+        {"entity_id": h.outside_temp, "flags": [], "period_end": week},  # not counted
     ]
     monkeypatch.setattr(ev, "detect", lambda *_a: (grid, found, [{"entity_id": "x"}]))
     r = ev.score_null(h)

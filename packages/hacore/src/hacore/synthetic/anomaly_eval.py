@@ -33,7 +33,7 @@ import json
 import sys
 import time
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -94,6 +94,10 @@ def score_null(h: Household, seed: int = 0) -> Result:
     r.series = sum(1 for s in grid.series if s.entity_id != h.outside_temp)
     r.weeks_scanned = r.series * params.recent_days / 7
     r.weeks_grid = r.series * len(grid.hours) / (24 * 7)
+    # Only what a run reports for the scanned week and the counted series (the
+    # detector reports the recent week only; this keeps the rate honest if that changes).
+    first = corr._to_dt(grid.hours[-1]) - timedelta(hours=params.recent_days * 24 - 1)
+    found = [f for f in found if f["period_end"] > first and f["entity_id"] != h.outside_temp]
     r.anomalies = len(found)
     r.anomalies_weather = sum(1 for f in found if "weather" in f.get("flags", ()))
     r.change_points = len(cps)
@@ -224,9 +228,7 @@ def run(
 
 
 def _with_events(spec: HouseholdSpec) -> HouseholdSpec:
-    return HouseholdSpec(
-        spec.archetype, spec.n_series, days=spec.days, seed=spec.seed, start=spec.start, events=True
-    )
+    return replace(spec, events=True)
 
 
 def main(argv: list[str] | None = None) -> int:
