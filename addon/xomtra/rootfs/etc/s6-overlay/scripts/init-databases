@@ -3,6 +3,10 @@
 # the databases (xomtra-migrate, ADR 101) and the DuckLake catalog.
 set -eu
 . /usr/local/bin/xomtra-env
+# The superuser and role passwords as shell variables (not exported); the migrations of
+# the lake run as the worker with its file (ADR 107 point 3).
+. /data/secrets.env
+umask 0002
 i=0
 until pg_isready -q -h 127.0.0.1; do
   i=$((i + 1))
@@ -34,4 +38,5 @@ AUDIT_ADMIN_USER=xomtra_audit_admin AUDIT_ADMIN_PASSWORD=$AUDIT_ADMIN_PG_PASSWOR
 # Refuses (and the add-on does not start) when a newer version migrated the databases.
 PGHOST=127.0.0.1 PGPASSWORD=$POSTGRES_PASSWORD \
   s6-setuidgid xomtra python -m hacore.migrations
-s6-setuidgid xomtra python -m hacore.migrations.lake
+XOMTRA_SECRETS_FILE=/run/xomtra-secrets/ingest.env \
+  s6-setuidgid xomtra python -m hacore.migrations.lake

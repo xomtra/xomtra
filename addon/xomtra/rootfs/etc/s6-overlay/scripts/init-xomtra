@@ -13,11 +13,29 @@ for key in POSTGRES_PASSWORD DUCKLAKE_PG_PASSWORD OPS_PG_PASSWORD AUDIT_PG_PASSW
 done
 chmod 600 "$SECRETS"
 
+# Each service reads only its own secrets (ADR 107 point 3, as secrets-init in compose):
+# one file per service, readable only by its user.
+python -m hacore.secrets_init addon "$SECRETS" /run/xomtra-secrets
+# The container's environment (SUPERVISOR_TOKEN) is for root: the run scripts hand it
+# on to the services that need it.
+chmod 0700 /run/s6/container_environment
+
 # Postgres and the services run as their own users: they may pass through /data, but
-# only into their own directories (secrets.env and options.json stay root's).
+# only into their own directories (secrets.env and options.json stay root's). Worker:
+# home, duckdb-tmp; MCP server and admin GUI: their homes (ADR 107 point 3).
 chmod 0711 /data
-mkdir -p /data/lake /data/duckdb-tmp /data/home
+mkdir -p /data/lake /data/duckdb-tmp /data/home /data/mcp /data/admin
 chown xomtra:xomtra /data/lake /data/duckdb-tmp /data/home
+# FastMCP's OAuth state moves out of the worker's home (installations before 0.13).
+if [ -d /data/home/fastmcp ] && [ ! -L /data/home/fastmcp ] && [ ! -e /data/mcp/fastmcp ]; then
+  mv /data/home/fastmcp /data/mcp/fastmcp
+fi
+chown -R -h xomtra-mcp:xomtra-mcp /data/mcp
+chown -R -h xomtra-admin:xomtra-admin /data/admin
+chmod 0700 /data/home /data/mcp /data/admin
+# The lake: written by the worker and the admin GUI (group xomtra, setgid directories),
+# only read by the MCP server. Nothing runs yet, find does not follow links.
+find /data/lake -type d ! -perm 2775 -exec chmod 2775 {} +
 
 PGDATA=/data/postgres
 if [ ! -s "$PGDATA/PG_VERSION" ]; then

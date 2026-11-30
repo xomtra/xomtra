@@ -70,6 +70,59 @@ docker exec "$NAME" test -s /data/secrets.env
 docker exec "$NAME" test -s /data/postgres/PG_VERSION
 test "$(docker exec "$NAME" stat -c %a /data/secrets.env)" = 600
 
+# ADR 107 point 3: every service under its own user; the MCP server holds neither the
+# token of Home Assistant nor the keys of the others, and cannot read them.
+docker exec -i "$NAME" python3 - <<'PY'
+import os
+
+def proc(script):  # pid of the console script (argv[1] of its python)
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            argv = open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")
+        except OSError:
+            continue
+        if len(argv) > 1 and os.path.basename(argv[1]) == script.encode():
+            return pid
+    raise SystemExit(f"{script} is not running")
+
+def status(pid, key):
+    return next(l.split()[1:] for l in open(f"/proc/{pid}/status") if l.startswith(key + ":"))
+
+def environ(pid):
+    raw = open(f"/proc/{pid}/environ", "rb").read().decode().split("\0")
+    return dict(item.split("=", 1) for item in raw if "=" in item)
+
+pids = {s: proc(s) for s in ("xomtra-mcp", "xomtra-admin", "xomtra-ingest")}
+uids = {s: status(p, "Uid")[0] for s, p in pids.items()}
+assert uids == {"xomtra-mcp": "10003", "xomtra-admin": "10004", "xomtra-ingest": "10001"}, uids
+assert "10001" in status(pids["xomtra-admin"], "Groups"), "admin is not in group xomtra"
+assert "10001" not in status(pids["xomtra-mcp"], "Groups"), "MCP is in group xomtra"
+assert environ(pids["xomtra-ingest"]).get("XOMTRA_HA_TOKEN") == "smoke-test"
+mcp = environ(pids["xomtra-mcp"])
+leaked = {
+    k for k in ("SUPERVISOR_TOKEN", "XOMTRA_HA_TOKEN", "POSTGRES_PASSWORD",
+                "XOMTRA_SETTINGS_KEY", "XOMTRA_ADMIN_SESSION_KEY", "XOMTRA_AUDIT_ADMIN_PASSWORD")
+    if mcp.get(k)
+}
+assert not leaked and "smoke-test" not in mcp.values(), leaked
+open("/tmp/xomtra-pids", "w").write(" ".join(pids.values()))
+PY
+docker exec -u xomtra-mcp "$NAME" python3 -c '
+import os, sys
+mcp, admin, worker = open("/tmp/xomtra-pids").read().split()
+for path in [f"/proc/{worker}/environ", f"/proc/{admin}/environ", "/proc/1/environ",
+             "/data/secrets.env", "/run/xomtra-secrets/admin.env",
+             "/run/xomtra-secrets/ingest.env", "/run/s6/container_environment/SUPERVISOR_TOKEN"]:
+    try:
+        open(path, "rb").read()
+    except PermissionError:
+        continue
+    sys.exit(f"the MCP user can read {path}")
+open("/run/xomtra-secrets/mcp.env").read()
+assert not os.access("/data/lake", os.W_OK), "the MCP user can write the lake"
+assert os.access("/data/lake", os.R_OK | os.X_OK), "the MCP user cannot read the lake"'
+echo "Services run as their own users; the MCP server cannot read the others' secrets"
+
 # psql as the cluster's superuser inside the add-on; prints the bare result.
 psql_q() { # DB SQL
   docker exec "$NAME" sh -c '. /data/secrets.env && PGPASSWORD=$POSTGRES_PASSWORD psql -qtA -h 127.0.0.1 -U postgres -d "$1" -c "$2"' sh "$1" "$2"
@@ -79,7 +132,7 @@ psql_q() { # DB SQL
 # plays a restore from a Home Assistant backup, which leaves the lake out
 # (backup_exclude): one Parquet file in the catalog, an empty /data/lake.
 echo "Writing a smoke table to the lake"
-docker exec "$NAME" sh -c '. xomtra-env && cd /data/home && HOME=/data/home s6-setuidgid xomtra python3 -c "
+docker exec "$NAME" sh -c '. xomtra-env && cd /data/home && HOME=/data/home XOMTRA_SECRETS_FILE=/run/xomtra-secrets/ingest.env s6-setuidgid xomtra python3 -c "
 from hacore.lake import LakeSettings, connect
 connect(LakeSettings.from_env()).execute(\"CREATE TABLE lake.smoke_restore AS SELECT 1 AS x\")"'
 files=$(psql_q ducklake 'SELECT count(*) FROM ducklake_data_file')

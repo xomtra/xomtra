@@ -278,6 +278,27 @@ def init(
     return master
 
 
+#: Consumers whose file the Home Assistant add-on writes (ADR 107 point 3): the worker
+#: reads the one of the ingest. Postgres there reads secrets.env itself (root, init).
+ADDON_CONSUMERS = ("ingest", "mcp", "admin")
+
+
+def addon(master_file: Path, directory: Path) -> None:
+    """The add-on's files per service, from its ``secrets.env`` (ADR 107 point 3).
+
+    The same consumers, owners and modes as in compose, so each service of the add-on
+    reads only its own secrets. The add-on has no object storage and no settings key: a
+    value whose master key is missing is left out. Written on every start (as root).
+    """
+    master = parse(master_file.read_text(encoding="utf-8"))
+    directory.mkdir(mode=0o711, parents=True, exist_ok=True)
+    directory.chmod(0o711)
+    for c in CONSUMERS:
+        if c.name in ADDON_CONSUMERS:
+            values = {var: master[key] for var, key in c.values.items() if key in master}
+            _write(directory / f"{c.name}.env", render(values), c.uid)
+
+
 def _ids(name: str | Path, dir_fd: int | None = None) -> tuple[int, int]:
     st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
     return st.st_uid, st.st_gid
@@ -326,9 +347,11 @@ def own_volumes(volumes: Mapping[Path, int] = OWNED_VOLUMES) -> list[Path]:
     directory that cannot be listed fails the run."""
     changed: list[Path] = []
     if os.geteuid() != 0:
+        logger.warning("Not root: owners of the data volumes are left as they are")
         return changed
     for root, uid in volumes.items():
         if root.is_symlink() or not root.is_dir():
+            logger.warning("%s is not mounted: its owner is left as it is", root)
             continue
         for attempt in range(_WALK_ATTEMPTS):
             try:
@@ -337,7 +360,7 @@ def own_volumes(volumes: Mapping[Path, int] = OWNED_VOLUMES) -> list[Path]:
             except _VANISHED:
                 if attempt == _WALK_ATTEMPTS - 1:
                     raise
-    return changed
+    return list(dict.fromkeys(changed))  # a repeated walk lists a path once
 
 
 def load_env(environ: os._Environ[str] | dict[str, str] | None = None) -> list[str]:
@@ -361,11 +384,36 @@ def load_env(environ: os._Environ[str] | dict[str, str] | None = None) -> list[s
     return list(values)
 
 
+def readable_foreign_files(environ: Mapping[str, str] | None = None) -> list[Path]:
+    """Files next to ``$XOMTRA_SECRETS_FILE`` that this process can read but are not its
+    own: the secrets of another service (ADR 107 points 3 and 5). An exposed service
+    refuses to start when this is not empty, instead of running with another service's
+    keys after a wrong uid or mode. Empty without the variable or a listable directory.
+    """
+    env = os.environ if environ is None else environ
+    path = env.get(ENV_VAR)
+    if not path:
+        return []
+    own = Path(path)
+    try:
+        siblings = sorted(own.parent.iterdir())
+    except OSError:
+        return []
+    return [
+        p
+        for p in siblings
+        if p.name != own.name and p.is_file() and not p.is_symlink() and os.access(p, os.R_OK)
+    ]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m hacore.secrets_init")
     sub = parser.add_subparsers(dest="command", required=True)
     p_init = sub.add_parser("init", help="create or complete the secrets volume")
     p_init.add_argument("--dir", type=Path, default=DEFAULT_DIR)
+    p_addon = sub.add_parser("addon", help="files per service of the Home Assistant add-on")
+    p_addon.add_argument("master", type=Path)
+    p_addon.add_argument("dir", type=Path)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="secrets-init: %(message)s")
     if args.command == "init":
@@ -373,4 +421,6 @@ def main(argv: list[str] | None = None) -> int:
         if changed := own_volumes():
             logger.info("Owner of %d paths of data volumes set to their service", len(changed))
         logger.info("Secrets are in place.")
+    elif args.command == "addon":
+        addon(args.master, args.dir)
     return 0

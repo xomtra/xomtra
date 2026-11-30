@@ -1,6 +1,10 @@
 #!/bin/sh
-# Live stream + scheduled jobs (ADR 050).
+# Live stream + scheduled jobs (ADR 050). The lake's directories stay writable for the
+# admin GUI (group xomtra, umask 0002).
 . /usr/local/bin/xomtra-env
 cd /data/home
-export HOME=/data/home XOMTRA_DUCKDB_MEMORY_LIMIT=512MB
+umask 0002
+export HOME=/data/home XOMTRA_SECRETS_FILE=/run/xomtra-secrets/ingest.env \
+  XOMTRA_HA_TOKEN="$(container_env SUPERVISOR_TOKEN)" \
+  XOMTRA_DUCKDB_TEMP_DIR=/data/duckdb-tmp XOMTRA_DUCKDB_MEMORY_LIMIT=512MB
 exec s6-setuidgid xomtra xomtra-ingest worker

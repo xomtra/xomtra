@@ -1,6 +1,7 @@
 """Secrets volume of the compose edition (ADR 077)."""
 
 import os
+import re
 import stat
 from pathlib import Path
 
@@ -276,3 +277,96 @@ def test_init_writes_each_file_with_the_owner_and_mode_of_its_service(
     assert owners[".ingest.env.tmp"] == ss.UID_XOMTRA
     for c in ss.CONSUMERS:
         assert stat.S_IMODE((tmp_path / f"{c.name}.env").stat().st_mode) == 0o400
+
+
+# ---- Home Assistant add-on (ADR 107 point 3) ------------------------------------------
+
+ROOT = Path(__file__).resolve().parents[3]
+ADDON = ROOT / "addon/xomtra"
+ADDON_MASTER = {
+    "POSTGRES_PASSWORD": "pg",
+    "DUCKLAKE_PG_PASSWORD": "lake",
+    "OPS_PG_PASSWORD": "ops",
+    "AUDIT_PG_PASSWORD": "audit",
+    "AUDIT_ADMIN_PG_PASSWORD": "audit-admin",
+    "XOMTRA_JWT_SIGNING_KEY": "jwt",
+    "XOMTRA_ADMIN_SESSION_KEY": "session",
+}
+
+
+def test_addon_writes_one_file_per_service_with_only_its_values(tmp_path: Path) -> None:
+    (tmp_path / "secrets.env").write_text(ss.render(ADDON_MASTER))
+    ss.addon(tmp_path / "secrets.env", tmp_path / "run")
+    assert sorted(p.name for p in (tmp_path / "run").iterdir()) == [
+        "admin.env",
+        "ingest.env",
+        "mcp.env",
+    ]
+    assert stat.S_IMODE((tmp_path / "run").stat().st_mode) == 0o711
+    assert read(tmp_path / "run/mcp.env") == {
+        "XOMTRA_LAKE_PG_PASSWORD": "lake",
+        "XOMTRA_AUDIT_PG_PASSWORD": "audit",
+        "XOMTRA_JWT_SIGNING_KEY": "jwt",
+    }
+    assert read(tmp_path / "run/admin.env") == {
+        "XOMTRA_LAKE_PG_PASSWORD": "lake",
+        "XOMTRA_AUDIT_ADMIN_PASSWORD": "audit-admin",
+        "XOMTRA_ADMIN_SESSION_KEY": "session",
+    }
+    assert read(tmp_path / "run/ingest.env") == {
+        "XOMTRA_LAKE_PG_PASSWORD": "lake",
+        "XOMTRA_OPS_PG_PASSWORD": "ops",
+    }
+    for name in ss.ADDON_CONSUMERS:
+        assert stat.S_IMODE((tmp_path / f"run/{name}.env").stat().st_mode) == 0o400
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="chown needs root")
+def test_addon_files_belong_to_the_users_of_compose(tmp_path: Path) -> None:
+    (tmp_path / "secrets.env").write_text(ss.render(ADDON_MASTER))
+    ss.addon(tmp_path / "secrets.env", tmp_path / "run")
+    owners = {p.stem: p.stat().st_uid for p in (tmp_path / "run").iterdir()}
+    assert owners == {"ingest": ss.UID_XOMTRA, "mcp": ss.UID_MCP, "admin": ss.UID_ADMIN}
+
+
+def _addon_users() -> dict[str, int]:
+    text = (ADDON / "Dockerfile").read_text()
+    return {name: int(uid) for uid, name in re.findall(r"--uid (\d+) .*?(xomtra[-\w]*)\s", text)}
+
+
+def test_addon_services_run_as_the_owner_of_their_secrets_file() -> None:
+    """Each s6 service runs as the user that owns the file it reads (and the Dockerfile
+    gives that user the uid of compose), so no service reads another's secrets."""
+    users = _addon_users()
+    assert users == {"xomtra": 10001, "xomtra-mcp": 10003, "xomtra-admin": 10004}
+    uids = {c.name: c.uid for c in ss.CONSUMERS}
+    for service, consumer in (("worker", "ingest"), ("mcp", "mcp"), ("admin", "admin")):
+        run = (ADDON / f"rootfs/etc/s6-overlay/s6-rc.d/{service}/run").read_text()
+        assert f"XOMTRA_SECRETS_FILE=/run/xomtra-secrets/{consumer}.env" in run
+        user = re.search(r"^exec s6-setuidgid (\S+) ", run, re.MULTILINE)
+        assert user, service
+        assert users[user.group(1)] == uids[consumer], service
+        assert ("SUPERVISOR_TOKEN" in run) == (service != "mcp"), service
+
+
+def test_addon_image_does_not_keep_the_container_environment() -> None:
+    text = (ADDON / "Dockerfile").read_text()
+    assert not re.search(r"^\s*S6_KEEP_ENV=", text, re.MULTILINE)
+    env = (ADDON / "rootfs/usr/local/bin/xomtra-env").read_text()
+    assert "secrets.env" not in env  # the common environment holds no secrets
+    init = (ADDON / "rootfs/etc/s6-overlay/scripts/init-xomtra").read_text()
+    assert "chmod 0700 /run/s6/container_environment" in init
+
+
+def test_readable_foreign_files_names_what_is_not_ours(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("mcp.env", "admin.env", "ingest.env", "master.env"):
+        (tmp_path / name).write_text("X=1\n")
+    (tmp_path / "link.env").symlink_to(tmp_path / "admin.env")
+    readable = {"mcp.env", "ingest.env", "link.env"}
+    monkeypatch.setattr(ss.os, "access", lambda p, mode: Path(p).name in readable)
+    env = {ss.ENV_VAR: str(tmp_path / "mcp.env")}
+    assert [p.name for p in ss.readable_foreign_files(env)] == ["ingest.env"]
+    assert ss.readable_foreign_files({}) == []
+    assert ss.readable_foreign_files({ss.ENV_VAR: str(tmp_path / "missing/x.env")}) == []

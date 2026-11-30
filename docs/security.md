@@ -49,8 +49,9 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   `XOMTRA_SETTINGS_KEY` (which decrypts the stored token), and its database role may
   read only the address and version of the connection (`setup.ha_status()`).
   `ha_overview` counts the registries stored in the lake. In the add-on all services
-  share one container and the Supervisor's token, and the MCP port is for the LAN
-  only.
+  share one container, but only the worker and the admin GUI get the Supervisor's
+  token; the MCP server runs as its own user without it (section 9), and the MCP port
+  is for the LAN only.
 - The data are bound to **one Home Assistant instance** (ADR 096): a fingerprint of
   salted hashes of random device and entity ids from the registries (Home Assistant
   does not give its instance UUID over the API). The setup page checks a new URL or
@@ -244,6 +245,21 @@ stored, the caller gets an error instead of the data.
   `open_by_handle_at`); it never follows a symlink in the volume. Besides the secrets volume it mounts
   `mcp-data`, to give the volume of an older installation to uid 10003; on later starts
   it changes nothing there.
+- The **add-on** (one container, s6-overlay, ADR 107 point 3) runs Postgres as
+  `postgres`, the worker as `xomtra` (10001), the MCP server as `xomtra-mcp` (10003)
+  and the admin GUI as `xomtra-admin` (10004, also in group `xomtra`, because it may
+  wipe the lake, ADR 096). The image does not set `S6_KEEP_ENV`, so the services do
+  not inherit the container's environment: `/run/s6/container_environment` is root's
+  only, and the run scripts of the worker and the admin GUI hand on
+  `SUPERVISOR_TOKEN` as `XOMTRA_HA_TOKEN`. On every start `init-xomtra` writes one
+  secrets file per service from `/data/secrets.env` (root only) into
+  `/run/xomtra-secrets`, with the consumers, owners and mode 0400 of compose. The MCP
+  server reads the lake (others: read and execute) but cannot write it, and it cannot
+  read `/proc/<pid>/environ` of the other services. The smoke test of the image checks
+  all of this on the running add-on. What is separated: users, environments and file
+  rights; not the network, the kernel or the container.
+- The MCP server refuses to start when it can read a secrets file next to its own
+  (`XOMTRA_SECRETS_FILE`), for example after a wrong `user:` override.
 - Dagster's web UI is bound to `127.0.0.1` by default and sits behind the admin sign-in.
 
 ## 10. Supply chain

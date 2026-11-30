@@ -55,7 +55,13 @@ RUN --mount=from=s6,target=/s6 \
  && python -m pip uninstall -y pip \
  && rm -rf /usr/local/lib/python3.13/ensurepip /usr/local/bin/pip* \
  && groupadd --system --gid 10001 xomtra \
- && useradd --system --uid 10001 --gid xomtra --home-dir /data --no-create-home xomtra
+ && useradd --system --uid 10001 --gid xomtra --home-dir /data --no-create-home xomtra \
+ && groupadd --system --gid 10003 xomtra-mcp \
+ && useradd --system --uid 10003 --gid xomtra-mcp --home-dir /data/mcp --no-create-home \
+      xomtra-mcp \
+ && groupadd --system --gid 10004 xomtra-admin \
+ && useradd --system --uid 10004 --gid xomtra-admin --groups xomtra --home-dir /data/admin \
+      --no-create-home xomtra-admin
 COPY --from=build /app /app
 COPY deploy/compose/postgres/ensure-databases.sh /usr/local/lib/xomtra/ensure-databases.sh
 COPY addon/xomtra/rootfs /
@@ -64,10 +70,12 @@ ENV PATH=/app/.venv/bin:/usr/lib/postgresql/17/bin:/command:$PATH \
     XOMTRA_DUCKDB_EXTENSION_DIR=/app/duckdb_extensions \
     S6_BEHAVIOUR_IF_STAGE2_FAILS=2 \
     S6_CMD_WAIT_FOR_SERVICES_MAXTIME=0 \
-    S6_KEEP_ENV=1
+    S6_GLOBAL_PATH=/app/.venv/bin:/usr/lib/postgresql/17/bin:/command:/usr/local/bin:/usr/bin:/bin
 HEALTHCHECK --interval=60s --timeout=5s --start-period=120s --retries=3 \
   CMD ["python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4).status == 200 else 1)"]
-# s6-overlay starts as root and runs Postgres as user postgres and the xomtra services
-# as user xomtra (s6-setuidgid); the Trivy finding DS-0002 is ignored for this file only
-# (.trivyignore.yaml).
+# s6-overlay starts as root and runs Postgres as user postgres, the worker as xomtra, the
+# MCP server as xomtra-mcp and the admin GUI as xomtra-admin (s6-setuidgid; uids as in
+# compose, ADR 107 points 3 and 5). Without S6_KEEP_ENV the services do not inherit the
+# container's environment (SUPERVISOR_TOKEN): each run script takes what it needs. The
+# Trivy finding DS-0002 is ignored for this file only (.trivyignore.yaml).
 ENTRYPOINT ["/init"]

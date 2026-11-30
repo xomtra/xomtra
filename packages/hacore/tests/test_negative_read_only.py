@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from hacore import HAClient, HACommandError
+from hacore import HAClient, HACommandError, secretstore
 from hacore.secretstore import CONSUMERS
 from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA
 
@@ -200,18 +200,19 @@ def test_compose_mcp_cannot_read_the_secret_files_of_other_services() -> None:
 
 
 def _run_addon_service(service: str, tmp_path: Path) -> dict[str, str]:
-    """Run an s6 ``run`` script of the add-on with the container's environment and
-    return the environment the service process would get (``s6-setuidgid`` stubbed).
+    """Run an s6 ``run`` script of the add-on and return what the service process gets:
+    its environment and the values of its ``XOMTRA_SECRETS_FILE`` (``s6-setuidgid``
+    stubbed; ``__user__`` = the user it runs as).
 
-    Paths of the image (/usr/local/bin, /data) are mapped into ``tmp_path``.
-    The harness hands the container's environment (with ``SUPERVISOR_TOKEN``) to the
-    script. That is what s6-overlay does with ``S6_KEEP_ENV=1``, which the add-on's
-    Dockerfile sets (checked below); that s6 really does it in the built image is not
-    run here (review 2026-11-29 item (a)), so the findings below hold under that
-    documented behaviour of s6-overlay.
+    Paths of the image (/usr/local/bin, /data, /run) are mapped into ``tmp_path``.
+    Without ``S6_KEEP_ENV`` (checked below) s6-overlay starts the run scripts with a
+    reset environment and keeps the container's (with ``SUPERVISOR_TOKEN``) in
+    ``/run/s6/container_environment``; the harness does the same. The secrets files are
+    written by ``hacore.secretstore.addon`` as ``init-xomtra`` does.
     """
     data = tmp_path / "data"
-    (data / "home").mkdir(parents=True)
+    for home in ("home", "mcp", "admin"):
+        (data / home).mkdir(parents=True)
     (data / "secrets.env").write_text(
         "\n".join(
             f"{k}=secret-{k.lower()}"
@@ -228,28 +229,37 @@ def _run_addon_service(service: str, tmp_path: Path) -> dict[str, str]:
         )
         + "\n"
     )
+    run_dir = tmp_path / "run"
+    secretstore.addon(data / "secrets.env", run_dir / "xomtra-secrets")
+    container = run_dir / "s6/container_environment"
+    container.mkdir(parents=True)
+    (container / "SUPERVISOR_TOKEN").write_text("supervisor-token")
+    (container / "TZ").write_text("Etc/UTC")
+
+    def mapped(text: str) -> str:
+        return text.replace("/data/", f"{data}/").replace("/run/", f"{run_dir}/")
+
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    env_script = (ADDON / "usr/local/bin/xomtra-env").read_text().replace("/data/", f"{data}/")
+    env_script = mapped((ADDON / "usr/local/bin/xomtra-env").read_text())
+    # The image's PATH, then the harness's tools (s6-setuidgid stub, sh, python3).
+    env_script = env_script.replace("\nPATH=", f"\nPATH={bin_dir}:{os.environ.get('PATH', '')}:")
     (bin_dir / "xomtra-env").write_text(env_script)
     out = tmp_path / f"{service}.env"
     stub = bin_dir / "s6-setuidgid"
     stub.write_text(f'#!/bin/sh\necho "$1" > {out}.user\nenv -0 > {out}\n')
     stub.chmod(0o755)
-    run = (ADDON / f"etc/s6-overlay/s6-rc.d/{service}/run").read_text()
+    run = mapped((ADDON / f"etc/s6-overlay/s6-rc.d/{service}/run").read_text())
     run = run.replace("/usr/local/bin/xomtra-env", str(bin_dir / "xomtra-env"))
-    run = run.replace("/data/", f"{data}/").replace("cd /data/home", f"cd {data}/home")
     script = tmp_path / f"{service}.run"
     script.write_text(run)
-    container_env = {
-        "PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
-        "SUPERVISOR_TOKEN": "supervisor-token",
-        "TZ": "Etc/UTC",
-    }
     sh = shutil.which("sh")
     assert sh is not None
-    subprocess.run([sh, str(script)], env=container_env, check=True, timeout=30)  # noqa: S603
+    reset_env = {"PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}"}
+    subprocess.run([sh, str(script)], env=reset_env, check=True, timeout=30)  # noqa: S603
     env = dict(item.split("=", 1) for item in out.read_text().split("\0") if "=" in item)
+    if secrets_file := env.get("XOMTRA_SECRETS_FILE"):
+        env.update(secretstore.parse(Path(secrets_file).read_text()))
     env["__user__"] = (tmp_path / f"{service}.env.user").read_text().strip()
     return env
 
@@ -262,21 +272,16 @@ needs_sh = pytest.mark.skipif(
 @needs_sh
 def test_addon_environment_harness_sees_what_the_services_get(tmp_path: Path) -> None:
     """The harness itself: the worker reads HA, so it must see the token, and the image
-    keeps the container's environment for its services as the harness assumes."""
+    resets the environment of its services as the harness assumes."""
     dockerfile = (ROOT / "addon/xomtra/Dockerfile").read_text()
-    assert re.search(r"^\s*S6_KEEP_ENV=1\b", dockerfile, re.MULTILINE)
+    assert not re.search(r"^\s*S6_KEEP_ENV=", dockerfile, re.MULTILINE)
     worker = _run_addon_service("worker", tmp_path)
     assert worker["XOMTRA_HA_TOKEN"] == "supervisor-token"
+    assert worker["XOMTRA_LAKE_PG_PASSWORD"] == "secret-ducklake_pg_password"
+    assert "SUPERVISOR_TOKEN" not in worker
 
 
 @needs_sh
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Review 2026-11-29 N1, ADR 107 point 3: with S6_KEEP_ENV=1 the add-on's "
-    "MCP inherits the Supervisor token, the Postgres superuser password and the admin keys "
-    "(one xomtra-env).",
-)
 def test_addon_mcp_gets_no_token_of_home_assistant_or_the_superuser(tmp_path: Path) -> None:
     mcp = _run_addon_service("mcp", tmp_path)
     leaked = {k for k, v in mcp.items() if k in NOT_FOR_MCP and v}
@@ -287,12 +292,6 @@ def test_addon_mcp_gets_no_token_of_home_assistant_or_the_superuser(tmp_path: Pa
 
 
 @needs_sh
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Review 2026-11-29 N1, ADR 107 point 3: all services of the add-on run as "
-    "one user; MCP can read /proc/<pid>/environ of the worker.",
-)
 def test_addon_mcp_runs_as_its_own_user(tmp_path: Path) -> None:
     mcp = _run_addon_service("mcp", tmp_path / "mcp")
     others = {s: _run_addon_service(s, tmp_path / s)["__user__"] for s in ("worker", "admin")}
