@@ -51,13 +51,28 @@ body:
       placeholder: "25"
     validations:
       required: false
-  - type: input
+  - type: dropdown
     id: assistant
     attributes:
       label: AI assistant
-      placeholder: "Claude Desktop"
+      options:
+        - Claude Desktop
+        - Claude Code
+        - Claude on the web (claude.ai)
+        - Another MCP client
     validations:
-      required: false
+      required: true
+  - type: dropdown
+    id: access
+    attributes:
+      label: Access mode
+      description: How the AI assistant reaches xomtra (Docker Compose only; the add-on is always local).
+      options:
+        - Local network with a personal token
+        - From the internet with Home Assistant sign-in
+        - Home Assistant add-on
+    validations:
+      required: true
   - type: textarea
     id: where
     attributes:
@@ -70,8 +85,9 @@ body:
     attributes:
       label: Log excerpt
       description: |
-        The add-on log or `docker compose logs <service> --tail 200`.
-        Remove IP addresses, hostnames and tokens first.
+        The add-on log or `docker compose logs <service> --tail 50`.
+        Include only the lines around the error, not the JSON audit lines of tool calls.
+        Remove user names, user and tenant IDs, IP addresses, hostnames and tokens.
       render: text
     validations:
       required: false
@@ -80,5 +96,5 @@ body:
     attributes:
       label: Before you submit
       options:
-        - label: I removed IP addresses, hostnames, tokens, passwords and other data of my installation.
+        - label: I removed user names, user and tenant IDs, IP addresses, hostnames, tokens, passwords and other data of my installation.
           required: true

@@ -5,8 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        One form per finding. Your answers help us measure how many findings are false alarms
-        and how useful the rest are before the public beta.
+        One form per finding. Your answers help us see how many findings are false alarms
+        and how useful the rest are.
 
         **This repository is public.** Describe the finding in your own words with generic names,
         for example "living room temperature" instead of an entity ID, and leave out anything

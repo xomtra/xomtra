@@ -7,7 +7,7 @@ body:
       value: |
         Thank you for testing xomtra. **This repository is public**: everything you write here
         can be read by anyone. Do not paste IP addresses, hostnames, tokens, passwords,
-        tenant or client IDs, entity IDs you would not publish, or exports from your Home Assistant.
+        user names, user, tenant or client IDs, entity IDs you would not publish, or exports from your Home Assistant.
         Rename such values to placeholders, for example `<ha-host>` or `sensor.<room>_temperature`.
 
         **A security vulnerability does not belong here.** Report it privately, see
@@ -34,7 +34,7 @@ body:
     attributes:
       label: Platform and hardware
       description: How Home Assistant and xomtra run, the CPU architecture and the memory.
-      placeholder: "Home Assistant OS on a Proxmox VM, amd64, 8 GB RAM"
+      placeholder: "Home Assistant OS on a mini PC, amd64, 8 GB RAM"
     validations:
       required: false
   - type: dropdown
@@ -75,8 +75,10 @@ body:
     attributes:
       label: Log excerpt
       description: |
-        The add-on log (Settings > Add-ons > xomtra > Log) or `docker compose logs <service> --tail 200`.
-        Check it line by line and remove IP addresses, hostnames and tokens first.
+        The add-on log (Settings > Add-ons > xomtra > Log) or `docker compose logs <service> --tail 50`.
+        Include only the lines around the error, not the JSON audit lines of tool calls (they name
+        users and when they ask). Remove user names, user and tenant IDs, IP addresses, hostnames
+        and tokens.
       render: text
     validations:
       required: false
@@ -85,7 +87,7 @@ body:
     attributes:
       label: Before you submit
       options:
-        - label: I removed IP addresses, hostnames, tokens, passwords and other data of my installation.
+        - label: I removed user names, user and tenant IDs, IP addresses, hostnames, tokens, passwords and other data of my installation.
           required: true
         - label: This is not a security vulnerability.
           required: true
