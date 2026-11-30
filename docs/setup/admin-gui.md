@@ -1,31 +1,31 @@
-# Admin GUI and Dagster UI (phase 1a.3)
+# Admin GUI and Dagster UI
 
 `https://<public-host>/admin/` (or `https://<local-host>/admin/` in [local access](local-access.md))
 shows the state of the installation. Sign-in with a
 [Home Assistant administrator account](ha-login.md) (default) or, with
-`XOMTRA_AUTH_MODE=entra`, with Entra ID. The page **Access** gives users their role in
-xomtra (ADR 097 B): Home Assistant users the role `xomtra.Reader` (HA administrators are
-always `xomtra.Admin`), Entra users `xomtra.Reader` or `xomtra.Admin`, each with
-**Disconnect everywhere**; in the public access mode it also lists the sign-ins of the
-Claude connector, each with **Disconnect**.
+`XOMTRA_AUTH_MODE=entra`, with Entra ID.
 
 Every page and action names the roles that may use it, checked on the server for every
-request; anything not named is for `xomtra.Admin` only. Users with the role
-`xomtra.Reader` see only **MCP tokens** (their own: issue, list, revoke) and how to
-connect clients; every other page is refused and the refusal is in the audit log.
+request; anything not named is for `xomtra.Admin` only. Users with any other role
+(`xomtra.Reader`) see one item, **My token**: their own tokens (issue, list, revoke),
+and the page of a new token shows how to connect the client; every other page is
+refused and the refusal is in the audit log.
 
-| Page | Content |
+The menu of an admin has eight items; pages of one item are tabs under its heading.
+Old addresses (`/findings`, `/access`, `/reader`) redirect to the new pages after the
+role check, so other roles get a refusal, not the redirect.
+
+| Item | Tabs and content |
 | --- | --- |
-| Overview | Home Assistant connection (version, latency, entities), last state and statistic in the lake, catalog by kind with stale entities, drift of the last 7 days |
-| Catalog | searchable entity profile (kind, change rate, value range, stale, range shift) |
-| Drift | changes between daily profiles, last 30 days |
-| Retention | retention periods of states, 5-minute and hourly statistics, each with its cut-off date, a form to change it and the history of changes; size of every lake table |
-| Findings | confidence of the last correlation runs (low power, area coverage, analysed entities without an area, ADR 067), current findings with *Dismiss* (for good or for 30/90/365 days, with a reason) and the list of dismissed findings with *Undo* |
-| Analysis parameters | thresholds of correlations, anomalies and change points (target q, minimum \|r\|, z cap, windows, method, display of indirect and common-factor relations), with a preview of their effect on the current findings and the history of changes |
-| HA instance | the Home Assistant instance the data belong to (name, data ID, bound since, last check), a conflict when another instance answers at the connection, the history of instances and of resets of the data (ADR 096) |
-| Audit log | last 200 calls of MCP tools and of this GUI, with the identity provider (`entra`, `ha`, `token`) |
-| MCP tokens | local access only: issue and revoke personal tokens (admins all, everyone else their own), connect instructions and the Claude Desktop extension ([local access](local-access.md)) |
-| Dagster | the Dagster UI (`/admin/dagster/`): runs, schedules, launching jobs |
+| Overview `/` | cards (Home Assistant, free disk, Data Lake size, last state and statistic), warnings (instance conflict, full disk, unreachable Home Assistant), the current findings with *Dismiss* (for good or for 30/90/365 days, with a reason), the confidence of the last correlation runs (low power, area coverage, ADR 067) and the dismissed findings with *Undo* |
+| Home Assistant | **Connection** `/ha`: state, address and entities of the connection and where it is set (the Supervisor in the add-on, `.env`, or *Change the Home Assistant URL or token*, which opens `/setup`); **Instance** `/instance`: the Home Assistant instance the data belong to (name, data ID, bound since, last check), a conflict when another instance answers, the history of instances and resets (ADR 096) |
+| Users `/users` | Docker with Home Assistant or Entra sign-in only: users and their role in xomtra (ADR 097 B): Home Assistant users the role `xomtra.Reader` (HA administrators are always `xomtra.Admin`), Entra users `xomtra.Reader` or `xomtra.Admin`, each with **Disconnect everywhere** |
+| MCP roles `/roles` | the built-in roles and what they see; tab **xomtra.Reader** (`/roles/xomtra.Reader`): hidden domains, location patterns, exceptions for single entities, state attributes, views and rows per call, with the history of changes |
+| MCP tokens `/tokens` | local access mode: issue and revoke personal tokens (admins all, limited to `xomtra.Reader` by default), tab **Connect client** (`/connect`) with the Claude Desktop extension ([local access](local-access.md)); public mode: the sign-ins of the Claude connector, each with **Disconnect** |
+| MCP Guardrails `/answers` | the answer guidelines sets (ADR 090); not a security boundary, the MCP roles are |
+| Data | **Catalog** `/catalog`: entities per kind and the searchable entity profile (kind, change rate, value range, stale, range shift); **Entity changes** `/drift`: counts of the last 7 days and the changes of the last 30 days; **Retention** `/retention`: retention periods with their cut-off dates and history, the size of every lake table; **Analysis parameters** `/analysis`: thresholds of correlations, anomalies and change points with a preview and the history of changes |
+| Audit log `/audit` | last 200 calls of MCP tools and of this GUI, with the identity provider (`entra`, `ha`, `token`) |
+| Dagster | the Dagster UI (`/admin/dagster/`, standard edition): runs, schedules, launching jobs |
 
 ### Home Assistant instance of the data (ADR 096)
 
@@ -48,7 +48,7 @@ When another instance answers:
   data and start over with the new instance. **No** stores nothing and nothing changes.
 - **Connection in the environment** (`XOMTRA_HA_URL`, the add-on restored into another
   Home Assistant) or an address that now reaches another instance: the ingest writes
-  nothing new and the *Overview* and **HA instance** show the conflict. Fix the
+  nothing new and the *Overview* and **Home Assistant › Instance** show the conflict. Fix the
   connection, or choose *Start over with the new instance*.
 
 Starting over asks, in this order: whether to back up the data first (an export to a

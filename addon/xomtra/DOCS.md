@@ -26,7 +26,7 @@ Home Assistant permission.
 
 xomtra gives your assistant guidelines for answering: by default the set **Default**,
 which looks for the relevant data first, answers first and then shows the evidence as a
-chart or a table, in a friendly tone. On the admin page **MCP setup** you can activate
+chart or a table, in a friendly tone. On the admin page **MCP Guardrails** you can activate
 another set (**Concise**, or **Core only** for no guidelines at all) or duplicate one and
 write your own; several named sets can be kept and one is active. A change applies within
 30 seconds, without a restart. The sets are kept in the add-on's database (and in Home
@@ -64,13 +64,13 @@ weekly summaries, tens of GB). After a restore xomtra starts a new lake and load
 history again from Home Assistant, only as far back as Home Assistant still keeps it,
 and computes the findings again.
 
-For a robust setup with backups of the whole history, run xomtra on its own virtual
-machine (Proxmox, VMware or Docker on Linux) and back up that machine.
+For a robust setup with backups of the whole history, run xomtra on its own machine with
+Docker on Linux and back up that machine.
 
 ## Restored into another Home Assistant
 
 xomtra keeps the data of one Home Assistant instance. When the add-on is restored into
-another instance, xomtra writes nothing new and the admin page *HA instance* asks
+another instance, xomtra writes nothing new and the admin page *Home Assistant › Instance* asks
 whether to drop the old data and start over with this instance (after a backup step
 and a typed confirmation word).
 

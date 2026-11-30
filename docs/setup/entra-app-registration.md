@@ -69,14 +69,14 @@ docker compose exec admin xomtra-admin setup-link
 
 It prints `https://<public-host>/admin/login?bootstrap=<code>`, valid once for 24 hours.
 Whoever signs in through it becomes `xomtra.Admin`. That admin then gives everyone else
-their role on the admin page **Access**: users appear there after their first sign-in
+their role on the admin page **Users**: users appear there after their first sign-in
 and have no access until then (only `whoami`). After the last admin left, issue a new
 link with `xomtra-admin setup-link --force`. A user is recognised by tenant id and object
 id (`entra:<tid>:<oid>`), never by e-mail.
 
 Installations from before 0.11 keep working: when a user signs in for the first time
 after the upgrade, their app role (`xomtra.Admin` or `xomtra.Reader`) becomes their first
-role in xomtra; afterwards only the page Access changes it. The `whoami` tool shows the
+role in xomtra; afterwards only the page Users changes it. The `whoami` tool shows the
 role xomtra gives. What each role may do is described in
 [Catalog and MCP data tools](mcp-tools.md).
 

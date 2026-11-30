@@ -1,7 +1,7 @@
 # Catalog, findings and MCP data tools (phases 1a.3, 1b)
 
 The MCP server answers questions about the history of Home Assistant from the lake.
-Every call passes a policy layer by the role of the caller in xomtra (page **Access** of
+Every call passes a policy layer by the role of the caller in xomtra (page **Users** of
 the admin GUI, ADR 097 B) and is audited.
 
 ## Tools
@@ -118,7 +118,7 @@ strongest pairs to `catalog.finding` (view `catalog_finding`, `finding_type =
    stricter threshold does not remove them); a low-power run's correlations are
    hypotheses, and assigning areas in Home Assistant raises the confidence.
    - `dismissed` (ADR 060): an admin dismissed the pair (correlation) or the entity
-     (anomaly, change point) on the admin page *Findings*; every type of finding can
+     (anomaly, change point) on the admin *Overview* (findings); every type of finding can
      carry it, from the next run on, until undone.
 
 Stored are at most `XOMTRA_CORRELATION_TOP` (100) findings per window: unflagged ones
@@ -368,8 +368,8 @@ for a hidden entity directly is refused and audited as `denied`. State attribute
 hidden from Reader because they carry free text (media titles, addresses, coordinates,
 e-mails) also outside the hidden domains.
 
-**What the Reader does not see is set in the admin GUI** on the page *Hidden from Reader*
-(`/admin/reader`, ADR 097): hidden domains, the location patterns, exceptions for single
+**What the Reader does not see is set in the admin GUI** on the page *MCP roles ›
+xomtra.Reader* (`/admin/roles/xomtra.Reader`, ADR 097): hidden domains, the location patterns, exceptions for single
 entities (an exception wins over its domain), the state attributes, the views and the
 rows per call. The table above is the default; a change applies within 30 seconds and is
 kept with who made it, when and why. *Back to defaults* returns to the policy file.
