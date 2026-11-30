@@ -60,7 +60,8 @@ history (catch-up, up to 10 days), and the hourly ingest picks up the statistics
 
 Copy the block into a terminal on the server, from any directory: it finds the
 installation, stops it, packs the four volumes and `.env` into
-`~/xomtra-backup/<date>` (readable only by you) and starts it again, also when a step
+`~/xomtra-backup/<date>` (the directory is yours with mode 0700; the archives are written
+by root with mode 0600, so the restore below and `sudo` can read them) and starts it again, also when a step
 fails.
 
 ```bash
