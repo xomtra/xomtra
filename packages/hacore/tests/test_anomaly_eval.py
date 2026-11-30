@@ -1,10 +1,14 @@
 """The synthetic evaluation of the anomalies (Gate β point 2)."""
 
 from collections import Counter
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from hacore import anomalies as an
+from hacore import correlations as corr
 from hacore.synthetic import anomaly_eval as ev
+from hacore.synthetic.generator import HouseholdSpec, InsertedEvent, generate
 
 
 def _null(anomalies: int, weather: int = 0, start: str = "2025-01-06") -> ev.Result:
@@ -48,3 +52,48 @@ def test_check_fails_above_the_target(monkeypatch: pytest.MonkeyPatch) -> None:
     assert ev.main([]) == 0  # without --check only reported
     monkeypatch.setattr(ev, "run", lambda **_k: ([_null(1)], []))
     assert ev.main(["--check"]) == 0
+
+
+HOURS = [datetime(2025, 1, 6, tzinfo=UTC) + timedelta(hours=i) for i in range(91 * 24)]
+T = len(HOURS)
+PARAMS = an.AnomalyParams()
+
+
+def _anomaly(entity: str, start: int, end: int) -> dict[str, object]:
+    return {"entity_id": entity, "period_start": HOURS[start], "period_end": HOURS[end]}
+
+
+def test_a_spike_is_found_by_an_overlapping_anomaly_on_its_series() -> None:
+    spike = InsertedEvent("sensor.a", "spike", T - 50, T - 47, 5.0)
+    assert ev.found_event(spike, "sensor.a", HOURS, [_anomaly("sensor.a", T - 48, T - 40)], [])
+    # another series, or the same series at another time, does not find it
+    assert not ev.found_event(spike, "sensor.a", HOURS, [_anomaly("sensor.b", T - 48, T - 40)], [])
+    assert not ev.found_event(spike, "sensor.a", HOURS, [_anomaly("sensor.a", T - 30, T - 20)], [])
+
+
+def test_a_level_shift_needs_a_change_point_near_its_start() -> None:
+    shift = InsertedEvent("sensor.a", "level_shift", T - 20 * 24, T, 3.0)
+    near = {"entity_id": "sensor.a", "period_start": HOURS[T - 18 * 24]}
+    far = {"entity_id": "sensor.a", "period_start": HOURS[T - 60 * 24]}
+    assert ev.found_event(shift, "sensor.a", HOURS, [], [near])
+    assert not ev.found_event(shift, "sensor.a", HOURS, [], [far])
+
+
+def test_only_events_a_run_can_report_count() -> None:
+    assert ev.scanned(InsertedEvent("k", "spike", T - 30, T - 20, 5.0), T, PARAMS)
+    assert not ev.scanned(InsertedEvent("k", "spike", T - 20 * 24, T - 19 * 24, 5.0), T, PARAMS)
+    assert ev.scanned(InsertedEvent("k", "level_shift", T - 20 * 24, T, 3.0), T, PARAMS)
+    assert not ev.scanned(InsertedEvent("k", "level_shift", T - 40 * 24, T, 3.0), T, PARAMS)
+
+
+def test_an_event_on_a_dropped_series_counts_as_missed(monkeypatch: pytest.MonkeyPatch) -> None:
+    h = generate(HouseholdSpec("apartment", 20, days=PARAMS.window_days + 1, events=True))
+    target = h.grid.series[0]
+    h.events[:] = [InsertedEvent(target.key, "spike", T - 30, T - 20, 5.0)]
+    others = [s for s in h.grid.series if s.entity_id != target.entity_id]
+    empty = corr.Grid(h.grid.hours, h.grid.local_hour, h.grid.local_dow, others, h.grid.values)
+    monkeypatch.setattr(ev, "detect", lambda *_a: (empty, [], []))
+    r = ev.score_planted(h)
+    assert r.planted["spike"] == 1
+    assert r.found["spike"] == 0
+    assert r.dropped == 1

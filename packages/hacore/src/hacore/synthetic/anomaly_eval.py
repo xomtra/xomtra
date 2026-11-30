@@ -16,11 +16,13 @@ anomalies v2, default ``AnomalyParams``) on generated households and reports:
 ``planted`` the same households with inserted events (``HouseholdSpec.events``):
             the recall of spikes, dropouts and drifts that end inside the scanned
             window (an anomaly on the same series overlapping the event), and of level
-            shifts (a change point on the same series).
+            shifts that start inside the change-point window (a change point on the
+            same series within 7 days of the start). An event on a series the
+            cleaning drops counts as missed.
 
 The households start in four seasons, since the change of the season is what moves an
-indoor series most. The working target of Gate β (Plán kap. 6) is at most 1 false
-anomaly per 100 series-weeks; ADR 079 fixes how it is measured, so ``--check`` is not
+indoor series most. The working target of Gate β is at most 1 false anomaly per 100
+series-weeks; ADR 079 fixes how it is measured, so ``--check`` is not
 used by CI yet: the nightly job only reports.
 """
 
@@ -32,12 +34,18 @@ import sys
 import time
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from hacore import anomalies as an
 from hacore import correlations as corr
-from hacore.synthetic.generator import ARCHETYPES, Household, HouseholdSpec, generate
+from hacore.synthetic.generator import (
+    ARCHETYPES,
+    Household,
+    HouseholdSpec,
+    InsertedEvent,
+    generate,
+)
 
 # Mondays at midnight UTC, one per season.
 STARTS = (
@@ -63,6 +71,7 @@ class Result:
     change_points: int = 0
     planted: Counter[str] = field(default_factory=Counter)
     found: Counter[str] = field(default_factory=Counter)
+    dropped: int = 0  # events on series the cleaning dropped (counted as missed)
     seconds: float = 0.0
 
 
@@ -92,30 +101,57 @@ def score_null(h: Household, seed: int = 0) -> Result:
     return r
 
 
+CHANGE_TOLERANCE = timedelta(days=7)  # a change point this close to a level shift finds it
+
+
+def scanned(ev: InsertedEvent, t: int, params: an.AnomalyParams) -> bool:
+    """Whether a run can report ``ev``: anomalies end inside the scanned week, level
+    shifts start inside the window the change points are looked for in."""
+    if ev.kind == "level_shift":
+        return ev.start >= t - params.changepoint_recent_days * 24
+    return ev.end > t - params.recent_days * 24
+
+
+def found_event(
+    ev: InsertedEvent,
+    entity: str,
+    hours: list[datetime],
+    found: list[dict[str, Any]],
+    cps: list[dict[str, Any]],
+) -> bool:
+    """An anomaly on ``entity`` overlapping a spike, dropout or drift; a change point on
+    ``entity`` within :data:`CHANGE_TOLERANCE` of the start of a level shift."""
+    if ev.kind == "level_shift":
+        at = hours[ev.start]
+        return any(
+            f["entity_id"] == entity and abs(f["period_start"] - at) <= CHANGE_TOLERANCE
+            for f in cps
+        )
+    lo, hi = hours[ev.start], hours[min(ev.end, len(hours)) - 1]
+    return any(
+        f["entity_id"] == entity and f["period_start"] <= hi and f["period_end"] > lo for f in found
+    )
+
+
 def score_planted(h: Household, seed: int = 0) -> Result:
+    """Recall of the events a run can report. An event on a series the cleaning drops
+    (too little coverage, a long dropout) counts as missed, not as left out."""
     params = an.AnomalyParams()
     r = Result(h.spec.archetype, h.spec.seed, h.spec.start.date().isoformat())
     grid, found, cps = detect(h, seed)
     t = len(h.grid.hours)
-    first_recent = t - params.recent_days * 24
     hours = [corr._to_dt(x) for x in h.grid.hours]
     entity = {s.key: s.entity_id for s in h.grid.series}
     kept = {s.entity_id for s in grid.series}
     for ev in h.events:
         e = entity.get(ev.key)
-        if e is None or e not in kept:
-            continue
-        if ev.kind == "level_shift":
-            r.planted[ev.kind] += 1
-            r.found[ev.kind] += any(f["entity_id"] == e for f in cps)
-            continue
-        if ev.end <= first_recent:  # before the scanned week: no run reports it
+        if e is None or not scanned(ev, t, params):
             continue
         r.planted[ev.kind] += 1
-        lo, hi = hours[ev.start], hours[min(ev.end, t) - 1]
-        r.found[ev.kind] += any(
-            f["entity_id"] == e and f["period_start"] <= hi and f["period_end"] > lo for f in found
-        )
+        if e not in kept:
+            r.dropped += 1
+            continue
+        r.found[ev.kind] += found_event(ev, e, hours, found, cps)
     return r
 
 
@@ -163,6 +199,7 @@ def summarise(null: list[Result], planted: list[Result]) -> dict[str, Any]:
         "per_100_by_archetype": by_archetype,
         "planted": dict(planted_n),
         "recall": {k: _ratio(found_n[k], planted_n[k]) for k in sorted(planted_n)},
+        "planted_on_dropped_series": sum(r.dropped for r in planted),
         "seconds_per_household": _ratio(sum(r.seconds for r in null), len(null)),
     }
 
