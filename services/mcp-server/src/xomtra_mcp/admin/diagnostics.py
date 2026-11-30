@@ -151,11 +151,9 @@ def _keys(section: str, value: dict[str, Any]) -> None:
 
 def address_class(url: str | None) -> str:
     """What kind of address Home Assistant has, never the address itself."""
-    host = urlparse(url or "").hostname
-    if not host:
-        return "none"
-    if host == "supervisor":
-        return "supervisor"
+    host = urlparse(url).hostname if url else None
+    if not host or host == "supervisor":
+        return host or ("unparseable" if url else "none")
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
@@ -220,14 +218,13 @@ def _environment(app: AdminApp) -> dict[str, Any]:
 
 
 def _config(app: AdminApp) -> dict[str, Any]:
-    stored: dict[str, Any] = {}
-    if app.analysis is not None:
-        try:
-            stored = {k: c.value for k, c in app.analysis.current().items()}
-        except Exception:
-            stored = {}
+    """The settings changed in the admin GUI (a stored value wins; the others are the
+    ingest's environment or default, which the admin GUI does not know)."""
+    if app.analysis is None:
+        raise LookupError("no settings store")
+    stored = {k: c.value for k, c in app.analysis.current().items()}
     return {
-        name: {s.key: stored.get(s.key, s.default) for s in specs}
+        name: {s.key: stored[s.key] for s in specs if s.key in stored}
         for name, specs in (("analysis", SPECS), ("retention", RETENTION_SPECS))
     }
 
@@ -273,8 +270,8 @@ def _lake(app: AdminApp) -> dict[str, Any]:
 
 
 def _tokens(app: AdminApp) -> dict[str, Any]:
-    if app.tokens is None:
-        return {"active_by_role": {}}
+    if app.tokens is None:  # public mode: no personal tokens
+        raise LookupError("no token store")
     now = datetime.now(UTC)
     active = Counter(t.role for t in app.tokens.list() if t.active(now))
     return {"active_by_role": dict(sorted(active.items()))}

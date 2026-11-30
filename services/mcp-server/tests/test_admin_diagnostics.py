@@ -11,6 +11,7 @@ from hacore.ha_connection import HAConnection
 from xomtra_mcp.access import ADMIN, READER
 from xomtra_mcp.admin import __main__ as admin_main
 from xomtra_mcp.admin import diagnostics, status
+from xomtra_mcp.admin.analysis import MemorySettingsStore
 from xomtra_mcp.admin.app import AdminApp
 from xomtra_mcp.admin.config import AdminSettings
 from xomtra_mcp.admin.diagnostics import BundleError, address_class, check
@@ -51,9 +52,21 @@ def _settings(**kw: Any) -> AdminSettings:
 
 
 def _app(audit: MemoryAuditSink | None = None, tokens: MemoryTokenStore | None = None) -> AdminApp:
-    app = AdminApp(_settings(), data=None, audit=audit or MemoryAuditSink(), tokens=tokens)
+    app = AdminApp(
+        _settings(),
+        data=None,
+        audit=audit or MemoryAuditSink(),
+        tokens=tokens,
+        analysis=_analysis(),
+    )
     app.ha = FakeResolver(HA_URL, HA_TOKEN)  # type: ignore[assignment]
     return app
+
+
+def _analysis() -> MemorySettingsStore:
+    store = MemorySettingsStore()
+    store.set("analysis_window", "90", by="alice", reason="planted reason")
+    return store
 
 
 @pytest.fixture
@@ -90,8 +103,7 @@ async def test_bundle_keys_are_the_allowlist(ha_down: None) -> None:  # T1, T5
     }
     assert bundle["lake"] == {}  # no lake: empty, not a failure (T5)
     assert bundle["tokens"] == {"active_by_role": {ADMIN: 1, READER: 1}}
-    assert bundle["config"]["analysis"]["analysis_window"] == "auto"
-    assert "states_retention_days" in bundle["config"]["retention"]
+    assert bundle["config"] == {"analysis": {"analysis_window": "90"}, "retention": {}}
 
 
 async def test_no_planted_secret_or_private_detail(ha_down: None) -> None:  # T2
@@ -100,7 +112,7 @@ async def test_no_planted_secret_or_private_detail(ha_down: None) -> None:  # T2
         owner="alice", description="laptop of Alice", role=READER, created_by="a", expires_at=None
     )
     text = json.dumps(await diagnostics.collect(_app(tokens=tokens)), default=str)
-    for secret in (*PLANTED, "alice", "laptop of Alice"):
+    for secret in (*PLANTED, "alice", "laptop of Alice", "planted reason"):
         assert secret not in text
 
 
@@ -126,6 +138,7 @@ def test_check_refuses_keys_outside_the_allowlist(bundle: dict[str, Any]) -> Non
     ("url", "kind"),
     [
         (None, "none"),
+        ("192.0.2.1:8123", "unparseable"),
         ("http://supervisor/core", "supervisor"),
         ("http://127.0.0.1:8123", "loopback"),
         ("http://localhost:8123", "loopback"),
@@ -210,3 +223,23 @@ def test_cli_prints_only_with_an_audit_record(
     monkeypatch.setattr(admin_main, "_audit", lambda _: FailingAudit())
     assert admin_main.print_diagnostics(_settings()) == 1
     assert capsys.readouterr().out == ""
+
+
+async def test_real_ha_status_leaks_neither_token_nor_address() -> None:
+    # The real status code, against a port that refuses: its detail carries the error
+    # text, which must not reach the bundle.
+    url = "http://127.0.0.1:9"
+    app = _app()
+    app.ha = FakeResolver(url, HA_TOKEN)  # type: ignore[assignment]
+    bundle = await diagnostics.collect(app)
+    assert bundle["home_assistant"]["reachable"] is False
+    assert bundle["home_assistant"]["address"] == "loopback"
+    text = json.dumps(bundle)
+    assert HA_TOKEN not in text
+    assert "127.0.0.1" not in text
+
+
+async def test_an_unlisted_key_fails_the_bundle(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(diagnostics, "_tokens", lambda app: {"owners": ["alice"]})
+    with pytest.raises(BundleError):
+        await diagnostics.collect(_app())

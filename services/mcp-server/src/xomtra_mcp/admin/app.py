@@ -942,7 +942,7 @@ class AdminApp:
         )
         return HTMLResponse(page("Overview", body, user.get("username")), status_code)
 
-    async def diagnostics(self, _: Request, user: dict[str, Any]) -> Response:
+    async def download_diagnostics(self, _: Request, user: dict[str, Any]) -> Response:
         """The diagnostic bundle as a download (ADR 114); the gate audits the view."""
         bundle = await diagnostics.collect(self)
         name = diagnostics.filename(bundle)
@@ -2779,7 +2779,7 @@ class AdminApp:
             Route(PREFIX, root),
             # The overview sends every other role to its tokens (see _role_refused).
             Route(f"{PREFIX}/", p("overview", self.overview)),
-            Route(f"{PREFIX}/diagnostics", p("diagnostics", self.diagnostics)),
+            Route(f"{PREFIX}/diagnostics", p("diagnostics", self.download_diagnostics)),
             Route(f"{PREFIX}/catalog", p("catalog", self.catalog)),
             Route(f"{PREFIX}/drift", p("drift", self.drift)),
             Route(f"{PREFIX}/retention", p("retention", self.retention)),

@@ -32,11 +32,12 @@ role check, so other roles get a refusal, not the redirect.
 **Download diagnostics** at the end of the overview saves
 `xomtra-diagnostics-<version>-<date>.json` for a support request: the versions and the
 edition, memory, CPUs and free disk, the access and sign-in modes, the time zone and
-its source, the analysis parameters and retention, whether Home Assistant is reachable
+its source, the analysis parameters and retention changed here, whether Home Assistant is reachable
 (only the kind of its address, such as `private` or `local-name`, its version and the
 number of areas, devices and entities), the size and freshness of the Data Lake and the
-number of active tokens per role. It holds no tokens, passwords, keys, addresses, users,
-entities, values or findings; the list of fields is fixed in the code and checked by a
+number of active tokens per role. It holds no tokens, passwords or keys, no address
+(only its kind), no users, no entity IDs or names (only counts), no values and no
+findings; the list of fields is fixed in the code and checked by a
 test. xomtra sends it nowhere: you attach it to a GitHub issue or send it to
 support@xomtra.com yourself, after reading it. Only `xomtra.Admin` can download it, and
 each download is in the audit log. When the GUI does not open:
