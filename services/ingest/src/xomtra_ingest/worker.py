@@ -533,10 +533,9 @@ class Scheduler:
     ) -> bool | None:
         """True on success, False on failure, None when the child ran out of memory in a
         step a shorter window helps."""
+        limit = self._memory_limit_mib()
         try:
-            out = isolated.run_isolated(
-                _with_env_settings, fn, *args, rss_limit_mib=self._memory_limit_mib()
-            )
+            out = isolated.run_isolated(_with_env_settings, fn, *args, rss_limit_mib=limit)
         except isolated.IsolatedJobError as err:
             phase = f" in {err.phase}" if err.phase else ""
             logger.error("Job %s failed%s: %s", job, phase, err)  # noqa: TRY400 - the child logged it
@@ -582,7 +581,11 @@ class Scheduler:
             return tasks.analysis_memory_limit_mib(self.settings)
         except Exception:
             logger.exception("Memory limit with the stored settings not readable")
+        try:
             return tasks.analysis_memory_limit_mib(self.settings, stored=False)
+        except Exception:  # the settings were validated at start: not expected
+            logger.exception("Memory limit not readable: the analysis runs without it")
+            return None
 
     def restate_caught_up(self) -> bool:
         """Restate silver for new catch-up gaps of the stream; False if none."""
