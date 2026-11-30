@@ -211,9 +211,9 @@ with the trigger `retry-out-of-memory`. There is no second retry, and 30 days ca
 shorter. The Dagster jobs of compose keep the table alone for now.
 
 When the retry fails too, the night stays failed and the findings of the last good
-night stay. Every failed night in a row makes the next night start two measured windows
-shorter than the window it would choose (after one failed night 180 → 90 days, after
-two 180 → 30 days), and in `auto` a successful night below a window that ran out
+night stay. The next night starts two measured windows shorter for every failed night
+in a row before it, counted from the window it would choose (with 180 days: after one
+failed night 90 days, 180 → 120 → 90; after two 30 days), and in `auto` a successful night below a window that ran out
 of memory never raises back to that window within the history of 30 runs. When even
 30 days run out of memory, the analysis fails every night; then, in this order:
 
