@@ -4,7 +4,7 @@ Written from the documented behaviour (HLD chapter 2 points 1 and 5, chapter 11;
 docs/security.md sections 1 and 8; ADR 098 N2), not from the implementation.
 
 Tests marked ``xfail(strict=True)`` record findings of the review of 2026-11-29
-(N1-N3, N8 of the coherence review) that the proposed ADR 107 ("read only
+(N1-N3, N8 of the coherence review) that the ADR 107 ("read only
 enforced by permissions") would fix. They fail today; once a fix lands they pass, the
 strict xfail turns red and the marker must be removed in the same pull request. Each
 xfail names the exception of its finding (``raises=``), so a broken harness is red, not
@@ -165,7 +165,7 @@ def test_compose_mcp_service_gets_no_ha_token_in_its_environment() -> None:
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
-    reason="Review 2026-11-29 N3, proposed ADR 107 point 2: MCP gets the credentials of the "
+    reason="Review 2026-11-29 N3, ADR 107 point 2: MCP gets the credentials of the "
     "DuckLake catalog owner and the S3 write keys (_LAKE); read only only in DuckDB.",
 )
 def test_compose_mcp_cannot_write_the_lake() -> None:
@@ -273,7 +273,7 @@ def test_addon_environment_harness_sees_what_the_services_get(tmp_path: Path) ->
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
-    reason="Review 2026-11-29 N1, proposed ADR 107 point 3: with S6_KEEP_ENV=1 the add-on's "
+    reason="Review 2026-11-29 N1, ADR 107 point 3: with S6_KEEP_ENV=1 the add-on's "
     "MCP inherits the Supervisor token, the Postgres superuser password and the admin keys "
     "(one xomtra-env).",
 )
@@ -290,7 +290,7 @@ def test_addon_mcp_gets_no_token_of_home_assistant_or_the_superuser(tmp_path: Pa
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
-    reason="Review 2026-11-29 N1, proposed ADR 107 point 3: all services of the add-on run as "
+    reason="Review 2026-11-29 N1, ADR 107 point 3: all services of the add-on run as "
     "one user; MCP can read /proc/<pid>/environ of the worker.",
 )
 def test_addon_mcp_runs_as_its_own_user(tmp_path: Path) -> None:

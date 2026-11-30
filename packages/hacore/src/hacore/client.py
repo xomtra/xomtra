@@ -302,7 +302,12 @@ class HAClient:
         return msg_id, future
 
     def _check_command(self, message: JSON) -> None:
-        check_command(message)
+        try:
+            check_command(message)
+        except HACommandNotAllowedError:
+            # Only the command name: a payload could hold anything.
+            logger.warning("Refused to send %r to Home Assistant (read only)", message.get("type"))
+            raise
 
     async def send_command(self, command_type: str, **payload: Any) -> Any:
         """Send a command and return its ``result`` payload."""

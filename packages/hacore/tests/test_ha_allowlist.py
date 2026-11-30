@@ -21,6 +21,7 @@ test ``test_admin_only_commands_are_refused``.
 from __future__ import annotations
 
 import ast
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -38,16 +39,38 @@ RUNTIME_SOURCES = [
 ]
 CLIENT = "packages/hacore/src/hacore/client.py"
 
-#: Calls whose command is not a string literal: (file, source of the argument) -> what it
-#: names. All of them iterate or index REGISTRY_COMMANDS, checked separately below.
+#: Calls whose command is not a string literal: (file, enclosing function, source of the
+#: argument) -> what it names. All of them iterate or index REGISTRY_COMMANDS, checked
+#: separately below. A new call with a variable, also in the same file, is not covered.
 DYNAMIC_CALLS = {
-    ("packages/hacore/src/hacore/exclusions.py", "REGISTRY_COMMANDS['entities']"): "registry",
-    ("packages/hacore/src/hacore/exclusions.py", "REGISTRY_COMMANDS['devices']"): "registry",
-    ("packages/hacore/src/hacore/ingest.py", "cmd"): "values of REGISTRY_COMMANDS",
-    ("packages/hacore/src/hacore/ingest.py", "REGISTRY_COMMANDS['entities']"): "registry",
-    ("packages/hacore/src/hacore/registry.py", "cmd"): "values of REGISTRY_COMMANDS",
+    (
+        "packages/hacore/src/hacore/exclusions.py",
+        "fetch_no_ingest",
+        "REGISTRY_COMMANDS['entities']",
+    ): "registry",
+    (
+        "packages/hacore/src/hacore/exclusions.py",
+        "fetch_no_ingest",
+        "REGISTRY_COMMANDS['devices']",
+    ): "registry",
+    (
+        "packages/hacore/src/hacore/ingest.py",
+        "sync_registries",
+        "cmd",
+    ): "values of REGISTRY_COMMANDS",
+    (
+        "packages/hacore/src/hacore/ingest.py",
+        "known_entity_ids",
+        "REGISTRY_COMMANDS['entities']",
+    ): "registry",
+    (
+        "packages/hacore/src/hacore/registry.py",
+        "fetch_registries",
+        "cmd",
+    ): "values of REGISTRY_COMMANDS",
 }
-#: Commands HAClient sends from its own methods (ping, subscribe, unsubscribe).
+#: Commands HAClient sends from its own methods (ping, subscribe, unsubscribe); derived
+#: from client.py by test_client_commands_are_what_the_client_sends.
 CLIENT_COMMANDS = {"ping", "subscribe_events", "unsubscribe_events"}
 
 
@@ -59,15 +82,25 @@ def _runtime_files() -> list[tuple[str, ast.Module]]:
     ]
 
 
-def _calls(name: str) -> list[tuple[str, ast.Call]]:
-    return [
-        (file, node)
-        for file, tree in _runtime_files()
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == name
-    ]
+def _calls(name: str) -> list[tuple[str, str, ast.Call]]:
+    """(file, enclosing function, call) of every ``.name(...)`` in the runtime code."""
+    found = []
+    for file, tree in _runtime_files():
+        functions = [
+            f for f in ast.walk(tree) if isinstance(f, ast.FunctionDef | ast.AsyncFunctionDef)
+        ]
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == name
+            ):
+                inner = [
+                    f for f in functions if f.lineno <= node.lineno <= (f.end_lineno or f.lineno)
+                ]
+                function = max(inner, key=lambda f: f.lineno).name if inner else "?"
+                found.append((file, function, node))
+    return found
 
 
 def _command_argument(call: ast.Call, position: int, keyword: str) -> ast.expr | None:
@@ -76,17 +109,17 @@ def _command_argument(call: ast.Call, position: int, keyword: str) -> ast.expr |
     return next((k.value for k in call.keywords if k.arg == keyword), None)
 
 
-def _sent_commands() -> tuple[set[str], list[tuple[str, str]]]:
+def _sent_commands() -> tuple[set[str], list[tuple[str, str, str]]]:
     """Literal commands of the runtime code, and the calls with a non-literal one."""
     literal: set[str] = set()
-    dynamic: list[tuple[str, str]] = []
-    for file, call in _calls("send_command"):
+    dynamic: list[tuple[str, str, str]] = []
+    for file, function, call in _calls("send_command"):
         arg = _command_argument(call, 0, "command_type")
         assert arg is not None, f"{file}:{call.lineno} send_command without a command"
         if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
             literal.add(arg.value)
         else:
-            dynamic.append((file, ast.unparse(arg)))
+            dynamic.append((file, function, ast.unparse(arg)))
         # A payload must not replace the command: send_command("get_states", type=...).
         assert all(k.arg not in {"type", None} for k in call.keywords), (
             f"{file}:{call.lineno} send_command with a payload that could set its type"
@@ -102,13 +135,14 @@ def test_every_command_of_the_runtime_code_is_allowed() -> None:
 
 
 def test_every_subscription_of_the_runtime_code_is_allowed() -> None:
-    for file, call in _calls("subscribe_events"):
+    for file, function, call in _calls("subscribe_events"):
         arg = _command_argument(call, 1, "event_type")
         if isinstance(arg, ast.Constant):
             assert arg.value in SUBSCRIBABLE_EVENTS, f"{file}:{call.lineno}"
         else:
             assert arg is not None, f"{file}:{call.lineno} subscription to all events"
-            assert (file, ast.unparse(arg)) in DYNAMIC_CALLS, f"{file}:{call.lineno}"
+            key = (file, function, ast.unparse(arg))
+            assert key in DYNAMIC_CALLS, f"{file}:{call.lineno}"
 
 
 def test_allowlist_has_no_unused_entry() -> None:
@@ -118,11 +152,51 @@ def test_allowlist_has_no_unused_entry() -> None:
     assert READ_COMMANDS - used == set()
 
 
+def test_client_commands_are_what_the_client_sends() -> None:
+    """CLIENT_COMMANDS is read from client.py (messages built as ``{"type": ...}`` and
+    its own ``send_command`` calls), so removing one there fails the unused-entry test."""
+    tree = ast.parse((ROOT / CLIENT).read_text())
+    sent = {
+        value.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Dict)
+        for key, value in zip(node.keys, node.values, strict=True)
+        if isinstance(key, ast.Constant)
+        and key.value == "type"
+        and isinstance(value, ast.Constant)
+        and isinstance(value.value, str)
+    }
+    sent |= {
+        c.args[0].value
+        for c in ast.walk(tree)
+        if isinstance(c, ast.Call)
+        and isinstance(c.func, ast.Attribute)
+        and c.func.attr == "send_command"
+        and c.args
+        and isinstance(c.args[0], ast.Constant)
+    }
+    # "auth" is the handshake before the allowlist applies (no command).
+    assert sent - {"auth", "get_config", "get_states"} == CLIENT_COMMANDS
+
+
+def test_runtime_sources_cover_every_workspace_member() -> None:
+    """A new package or service is scanned as well (its src/ must be listed)."""
+    members = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["uv"]["workspace"]
+    sources = {
+        package
+        for pattern in members["members"]
+        for member in ROOT.glob(pattern)
+        for package in (member / "src").glob("*")
+        if package.is_dir() and (package / "__init__.py").exists()
+    }
+    assert sources == set(RUNTIME_SOURCES)
+
+
 def test_documented_dynamic_calls_still_exist() -> None:
     _, dynamic = _sent_commands()
     subscriptions = {
-        (file, ast.unparse(arg))
-        for file, call in _calls("subscribe_events")
+        (file, function, ast.unparse(arg))
+        for file, function, call in _calls("subscribe_events")
         if (arg := _command_argument(call, 1, "event_type")) is not None
     }
     assert set(DYNAMIC_CALLS) - set(dynamic) - subscriptions == set()

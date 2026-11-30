@@ -134,6 +134,15 @@ print("token of the previous version works, role", info.effective_role)
 PY
 dc exec -T admin python -c \
   "import urllib.request as u; assert u.urlopen('http://127.0.0.1:8100/healthz').status == 200"
+# The test helpers (onboarding, client without the allowlist) are not in the images
+# (ADR 107 point 4).
+for module in xomtra_testing hacore.onboarding hacore.testing; do
+  if dc exec -T mcp python -c "import $module" 2>/dev/null ||
+    dc exec -T dagster-daemon python -c "import $module" 2>/dev/null; then
+    echo "$module is importable in an image" >&2
+    exit 1
+  fi
+done
 # The analyses run on the upgraded data.
 dc exec -T dagster-daemon xomtra-ingest sync
 dc exec -T dagster-daemon xomtra-ingest catalog
