@@ -98,11 +98,14 @@ services:
       XOMTRA_BASE_URL: ${XOMTRA_BASE_URL:-}
     volumes:
       - secrets:/secrets
+      # Its owner follows the uid of the service (ADR 107 point 5, own_volumes).
+      - mcp-data:/volumes/mcp-data
     restart: "no"
     read_only: true
     cap_drop: [ALL]
-    # Gives each file to the user of its service (chown) and sets its mode.
-    cap_add: [CHOWN, FOWNER]
+    # Gives each file to the user of its service (chown) and sets its mode; reads the
+    # data volume of an older installation whose directories only their owner may list.
+    cap_add: [CHOWN, FOWNER, DAC_READ_SEARCH]
     security_opt: ["no-new-privileges:true"]
 
   postgres:
@@ -235,6 +238,9 @@ services:
   mcp:
     <<: *hardening
     image: ${XOMTRA_MCP_IMAGE:-ghcr.io/xomtra/xomtra-mcp:0.12.1}
+    # Own uid (ADR 107 point 5): reads only /secrets/mcp.env, not the files of admin and
+    # ingest (settings key, admin keys). Must match hacore.secretstore.UID_MCP.
+    user: "10003:10003"
     environment:
       <<: *lake-env
       XOMTRA_SECRETS_FILE: /secrets/mcp.env
@@ -372,6 +378,8 @@ services:
     image: ${XOMTRA_MCP_IMAGE:-ghcr.io/xomtra/xomtra-mcp:0.12.1}
     # The image entrypoint is xomtra-mcp; the admin GUI is another program in it.
     entrypoint: ["xomtra-admin"]
+    # Own uid (ADR 107 point 5), hacore.secretstore.UID_ADMIN.
+    user: "10004:10004"
     environment:
       <<: *lake-env
       XOMTRA_SECRETS_FILE: /secrets/admin.env

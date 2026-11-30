@@ -4,6 +4,7 @@ import stat
 from pathlib import Path
 
 import pytest
+import yaml
 
 from hacore import secretstore as ss
 
@@ -112,3 +113,72 @@ def test_values_with_shell_characters_survive(tmp_path: Path) -> None:
         check=True,
     ).stdout
     assert out == odd
+
+
+# ---- own uid per service (ADR 107 point 5) --------------------------------------------
+
+COMPOSE = Path(__file__).resolve().parents[3] / "deploy/compose/compose.yaml"
+
+
+def _compose_services() -> dict[str, dict[str, object]]:
+    services: dict[str, dict[str, object]] = yaml.safe_load(COMPOSE.read_text())["services"]
+    return services
+
+
+def test_each_file_belongs_to_the_uid_its_service_runs_as() -> None:
+    """compose.yaml and the owners in secretstore agree: a service of the xomtra images
+    without `user:` runs as their USER (UID_CADDY for caddy, else UID_XOMTRA)."""
+    owners = {c.name: c.uid for c in ss.CONSUMERS}
+    checked = set()
+    for name, service in _compose_services().items():
+        env = service.get("environment") or {}
+        path = env.get("XOMTRA_SECRETS_FILE") if isinstance(env, dict) else None
+        if not path or not str(service.get("image", "")).startswith("${XOMTRA_"):
+            continue
+        consumer = Path(str(path)).stem
+        image_uid = ss.UID_CADDY if "CADDY" in str(service["image"]) else ss.UID_XOMTRA
+        uid = int(str(service.get("user", image_uid)).split(":")[0])
+        assert owners[consumer] == uid, name
+        checked.add(name)
+    assert {"mcp", "admin", "ingest-stream", "caddy"} <= checked
+
+
+def test_services_facing_clients_have_their_own_uid() -> None:
+    uids = {c.name: c.uid for c in ss.CONSUMERS}
+    assert len({uids["mcp"], uids["admin"], uids["ingest"], ss.UID_CADDY}) == 4
+
+
+def test_own_volumes_gives_an_old_volume_to_the_service(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    volume = tmp_path / "mcp-data"
+    (volume / "fastmcp").mkdir(parents=True)
+    (volume / "fastmcp" / "clients.json").write_text("{}")
+    owner = dict.fromkeys([volume, *volume.rglob("*")], (ss.UID_XOMTRA, ss.UID_XOMTRA))
+    calls: list[Path] = []
+
+    class Stat:
+        def __init__(self, ids: tuple[int, int]) -> None:
+            self.st_uid, self.st_gid = ids
+
+    def lchown(path: Path, uid: int, gid: int) -> None:
+        calls.append(Path(path))
+        owner[Path(path)] = (uid, gid)
+
+    monkeypatch.setattr(ss.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(ss.os, "lchown", lchown)
+    monkeypatch.setattr(Path, "lstat", lambda self: Stat(owner[self]))
+    missing = tmp_path / "not-mounted"
+    assert ss.own_volumes({volume: ss.UID_MCP, missing: ss.UID_MCP}) == sorted(owner)
+    assert set(owner.values()) == {(ss.UID_MCP, ss.UID_MCP)}
+    # A later start changes nothing.
+    calls.clear()
+    assert ss.own_volumes({volume: ss.UID_MCP}) == []
+    assert calls == []
+
+
+def test_own_volumes_does_nothing_without_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ss.os, "geteuid", lambda: 1000)
+    assert ss.own_volumes({tmp_path: ss.UID_MCP}) == []

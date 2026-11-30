@@ -145,6 +145,18 @@ for module in xomtra_testing hacore.onboarding hacore.testing; do
     test "$found" = missing || { echo "$module in $service: $found" >&2; exit 1; }
   done
 done
+# ADR 107 point 5: MCP and admin run as their own uid, MCP reads only its own file of the
+# secrets volume, and secrets-init gave the old mcp-data volume to the new uid.
+test "$(dc exec -T mcp id -u)" = 10003
+test "$(dc exec -T admin id -u)" = 10004
+dc exec -T mcp sh -c 'test -r /secrets/mcp.env && ! test -r /secrets/admin.env &&
+  ! test -r /secrets/ingest.env && ! head -c 0 /secrets/admin.env 2>/dev/null'
+dc exec -T mcp sh -c 'test "$(stat -c %u /data)" = 10003 && touch /data/.upgrade-check && rm /data/.upgrade-check'
+# A clean restart after the migration (ADR 107 condition 9) changes nothing.
+dc run --rm --no-deps secrets-init 2>&1 | tail -n 2
+# shellcheck disable=SC2086
+dc up -d --wait --wait-timeout 300 --force-recreate $SERVICES
+test "$(dc exec -T mcp id -u)" = 10003
 # The analyses run on the upgraded data.
 dc exec -T dagster-daemon xomtra-ingest sync
 dc exec -T dagster-daemon xomtra-ingest catalog
