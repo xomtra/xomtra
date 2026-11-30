@@ -203,6 +203,29 @@ def test_weather_flag(plain: duckdb.DuckDBPyConnection) -> None:
     assert "weather" in long["flags"]  # type: ignore[operator]
 
 
+def test_weather_findings_need_a_stronger_effect(plain: duckdb.DuckDBPyConnection) -> None:
+    """ADR 079: an anomaly flagged ``weather`` is reported only from
+    ``weather_min_effect_z``; the run counts the ones held back."""
+    series = seed(plain)
+    plain.execute("DELETE FROM lake.silver.statistics WHERE statistic_id = 'sensor.outside'")
+    outside = series["sensor.outside"].copy()
+    outside[-30:-25] -= 25
+    insert_stats(plain, {"sensor.outside": outside})
+    first = an.run(plain, params(weather_min_effect_z=0.0), now=NOW)
+    weather = [f for f in rows(plain, "anomaly") if "weather" in f["flags"]]  # type: ignore[operator]
+    assert weather
+    assert first.significance[an.ANOMALY]["weather_held"] == 0
+    res = an.run(plain, params(weather_min_effect_z=float("inf")), now=NOW)
+    assert res.significance[an.ANOMALY]["weather_held"] == len(weather)
+    assert res.anomalies == first.anomalies - len(weather)
+
+
+def test_held_for_weather() -> None:
+    assert an._held_for_weather({"flags": ["weather"], "score": -5.9}, 6.0)
+    assert not an._held_for_weather({"flags": ["weather"], "score": -6.0}, 6.0)
+    assert not an._held_for_weather({"flags": ["short"], "score": 3.1}, 6.0)
+
+
 def test_empty_lake(plain: duckdb.DuckDBPyConnection) -> None:
     res = an.run(plain, params(), now=NOW)
     assert res.notes == ["not enough data in the window"]
