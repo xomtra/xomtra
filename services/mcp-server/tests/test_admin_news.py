@@ -304,3 +304,28 @@ def test_store_failing_inside_attempts_never_loops(monkeypatch: pytest.MonkeyPat
         asyncio.run(job.run())
     gaps = [b - a for a, b in itertools.pairwise(calls)]
     assert all(g >= job_mod.ERROR_PAUSE for g in gaps)
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_lifespan_starts_the_job_only_when_on(
+    enabled: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from starlette.testclient import TestClient
+
+    started: list[NewsJob] = []
+    cancelled: list[NewsJob] = []
+
+    async def fake_run(self: NewsJob) -> None:
+        started.append(self)
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.append(self)
+            raise
+
+    monkeypatch.setattr(NewsJob, "run", fake_run)
+    app = AdminApp(admin_settings(news=enabled), data=None, audit=MemoryAudit()).build()
+    with TestClient(app):
+        pass
+    assert len(started) == (1 if enabled else 0)
+    assert cancelled == started  # cancelled on shutdown
