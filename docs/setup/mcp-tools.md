@@ -190,7 +190,7 @@ limit of the container itself is not taken into account.
 | Series | 1 GiB budget | 2 GiB budget |
 |---|---|---|
 | up to 300 | 365 days | 365 days |
-| 500 | 270 days | 365 days |
+| 500 | 180 days | 365 days |
 | 700 | 120 days | 365 days |
 | 1000 | 60 days | 365 days |
 | 1500 | 30 days, 1000 series | 270 days |

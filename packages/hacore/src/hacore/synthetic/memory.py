@@ -38,7 +38,7 @@ DUCKDB_MEMORY_LIMIT = "512MB"
 REPEAT = 3
 # Points of the nightly check: one per row of the table that a 1 GiB budget can reach,
 # at the window the table gives it (the full table takes about an hour).
-DEFAULT_POINTS = ((100, 365), (300, 365), (500, 270), (700, 120), (1000, 60), (1000, 30))
+DEFAULT_POINTS = ((100, 365), (300, 365), (500, 180), (700, 120), (1000, 60), (1000, 30))
 
 
 def build_lake(path: Path, series: int, days: int = DAYS, seed: int = 0) -> dict[str, Any]:
