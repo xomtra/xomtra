@@ -236,7 +236,8 @@ cd "$D"
 trap 'docker compose up -d' EXIT
 docker compose stop
 for v in secrets postgres-data seaweedfs-data caddy-data; do
-  docker run --rm -v "xomtra_$v":/v:ro -v "$B":/b alpine tar czf "/b/$v.tgz" -C /v .
+  docker run --rm -v "xomtra_$v":/v:ro -v "$B":/b alpine \
+    sh -c "umask 077 && tar czf /b/$v.tgz -C /v ."
 done
 [ ! -f .env ] || cp -p .env "$B/"
 ls -lh "$B"
@@ -278,7 +279,7 @@ docker compose ps --format 'table {{.Service}}\t{{.Image}}\t{{.Status}}'
 OLD=$(docker compose ps --format '{{.Service}} {{.Image}}' | grep ' ghcr.io/xomtra/' | grep -v ":$VERSION" || true)
 if [ -n "$OLD" ]; then echo "ERROR: still on an old image:" >&2; echo "$OLD" >&2; exit 1; fi
 BAD=$(docker compose ps -a --format '{{.Service}} {{.State}} {{.ExitCode}}' \
-  | awk '$2 == "restarting" || ($2 == "exited" && $3 != "0")')
+  | awk '$2 != "running" && !($2 == "exited" && $3 == "0")')
 if [ -n "$BAD" ]; then echo "ERROR: not running (see docker compose logs):" >&2; echo "$BAD" >&2; exit 1; fi
 echo "OK: xomtra $VERSION runs in $D"
 )
@@ -286,8 +287,8 @@ echo "OK: xomtra $VERSION runs in $D"
 
 At the end it lists every running service with its image, checks that each xomtra
 service (`ghcr.io/xomtra/…`) has the image of the new version (`postgres` and
-`seaweedfs` keep their own images) and that no service is restarting or has exited with
-an error (one-shot services such as `migrate` end with exit code 0). It ends with
+`seaweedfs` keep their own images) and that every service is running, except one-shot
+services such as `migrate` that have ended with exit code 0. It ends with
 `OK: xomtra <version> runs in …`, or with `ERROR` and the services concerned; then see
 `docker compose logs <service>` in the printed directory.
 

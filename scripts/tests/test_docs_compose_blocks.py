@@ -100,7 +100,9 @@ case "$1 $2" in
 esac
 if [ "$1 $2" = "compose ps" ]; then
   case "$*" in
-    *ExitCode*) [ -f "$STATE/crash" ] && echo "mcp restarting 1"; echo "migrate exited 0" ;;
+    *ExitCode*) [ -f "$STATE/crash" ] && echo "mcp restarting 1"
+                [ -f "$STATE/paused" ] && echo "admin paused 0"
+                echo "mcp running 0"; echo "migrate exited 0" ;;
     *) [ -f "$STATE/stale" ] && echo "mcp ghcr.io/xomtra/xomtra-mcp:0.0.1" && exit 0
        sed -n 's/^XOMTRA_\([A-Z]*\)_IMAGE=/svc /p' .env ;;
   esac
@@ -238,7 +240,10 @@ def test_upgrade_refuses_a_tampered_archive(env: dict[str, str]) -> None:
     assert ":1.0.0@" in (stack / ".env").read_text()
 
 
-@pytest.mark.parametrize(("flag", "message"), [("stale", "old image"), ("crash", "not running")])
+@pytest.mark.parametrize(
+    ("flag", "message"),
+    [("stale", "old image"), ("crash", "not running"), ("paused", "not running")],
+)
 def test_upgrade_reports_an_error(env: dict[str, str], flag: str, message: str) -> None:
     _install(env)
     (Path(env["STATE"]) / flag).touch()

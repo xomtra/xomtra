@@ -37,7 +37,8 @@ cd "$D"
 trap 'docker compose up -d' EXIT
 docker compose stop
 for v in secrets postgres-data seaweedfs-data caddy-data; do
-  docker run --rm -v "xomtra_$v":/v:ro -v "$B":/b alpine tar czf "/b/$v.tgz" -C /v .
+  docker run --rm -v "xomtra_$v":/v:ro -v "$B":/b alpine \
+    sh -c "umask 077 && tar czf /b/$v.tgz -C /v ."
 done
 [ ! -f .env ] || cp -p .env "$B/"
 ls -lh "$B"
@@ -76,8 +77,8 @@ networks, the volumes of the project `xomtra` (`secrets`, `postgres-data`,
 `seaweedfs-data`, `caddy-data`, `caddy-config`, `mcp-data`, `ingest-data`, in Docker
 named `xomtra_…`), the images it used (`ghcr.io/xomtra/xomtra-*`, `postgres`,
 `chrislusf/seaweedfs`; one that another container still uses is kept, and Docker says
-so), the directory `xomtra` of the installation with `.env` and its copies, and unused
-image layers. It ends with `Volumes left: 0`.
+so), the directory `xomtra` of the installation with `.env` and its copies, and the dangling
+image layers of the whole machine (`docker image prune -f`). It ends with `Volumes left: 0`.
 
 ```bash
 (

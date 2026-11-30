@@ -75,7 +75,8 @@ cd "$D"
 trap 'docker compose up -d' EXIT
 docker compose stop
 for v in secrets postgres-data seaweedfs-data caddy-data; do
-  docker run --rm -v "xomtra_$v":/v:ro -v "$B":/b alpine tar czf "/b/$v.tgz" -C /v .
+  docker run --rm -v "xomtra_$v":/v:ro -v "$B":/b alpine \
+    sh -c "umask 077 && tar czf /b/$v.tgz -C /v ."
 done
 [ ! -f .env ] || cp -p .env "$B/"
 ls -lh "$B"
