@@ -509,6 +509,9 @@ async def test_ha_sign_in_matrix(case: tuple[str, bool, bool, bool], status: int
     if status == 403 and user_id != "u-norole":
         assert logins[0].error == "no two-factor authentication"
         assert "two-factor" in done.text
+        # Both ways out (MD 2026-11-30): turn on 2FA, or the opt-out with its risk.
+        assert "XOMTRA_HA_REQUIRE_MFA=false" in done.text
+        assert "security risk" in done.text
     # Refused or not, the user is listed so that an administrator sees who waits.
     assert any(u.ha_user_id == user_id for u in access.ha_users())
 

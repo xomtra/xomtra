@@ -122,7 +122,13 @@ from xomtra_mcp.audit import AuditError, AuditRecord, AuditSink, LogAuditSink
 from xomtra_mcp.data import DataAccess
 from xomtra_mcp.desktop import FILENAME as MCPB_FILENAME
 from xomtra_mcp.desktop import build_mcpb, is_ca_pem
-from xomtra_mcp.ha_auth import HAUserDirectory, HomeAssistantLogin, RoleMap, roles_for
+from xomtra_mcp.ha_auth import (
+    NO_TWO_FACTOR_HINT,
+    HAUserDirectory,
+    HomeAssistantLogin,
+    RoleMap,
+    roles_for,
+)
 from xomtra_mcp.ha_auth import LoginError as HALoginError
 from xomtra_mcp.policy import Policy
 from xomtra_mcp.reader_filter import (
@@ -835,8 +841,8 @@ class AdminApp:
                 error="no two-factor authentication",
             )
             return self._login_failed(
-                "Your Home Assistant account has no two-factor authentication: turn it on "
-                "in your Home Assistant profile (Security) and sign in again.",
+                "Your Home Assistant account has no two-factor authentication. "
+                + NO_TWO_FACTOR_HINT,
                 status_code=403,
             )
         return await self._start_session(user)

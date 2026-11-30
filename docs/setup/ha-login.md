@@ -48,7 +48,8 @@ Home Assistant only says **who** someone is; the **role** is xomtra's own (ADR 0
   someone in Home Assistant, also click **Disconnect everywhere** for them.
 * For the Claude connector and the admin GUI the HA user needs **two-factor
   authentication** (Home Assistant → profile → Security → Multi-factor authentication
-  modules). Without it the sign-in is refused with a hint and the page Users still lists
+  modules). Without it the sign-in is refused with a hint naming both ways out (turn on
+  2FA, or `XOMTRA_HA_REQUIRE_MFA=false` with its risk) and the page Users still lists
   the user. In the Home Assistant add-on the admin GUI opens through Home Assistant
   itself, so there Home Assistant's own sign-in decides: turn on 2FA for its
   administrators.

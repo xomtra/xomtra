@@ -653,8 +653,9 @@ async def test_verifier_access_list_and_mfa(fake_ha: tuple[FakeHA, str]) -> None
     assert claims["roles"] == ["xomtra.Reader"]
     # Without two-factor authentication: refused, also for administrators.
     fake.results["auth/current_user"] = ADMIN_USER
-    with pytest.raises(ha_auth.RefusedError, match="two-factor"):
+    with pytest.raises(ha_auth.RefusedError, match="two-factor") as refused:
         await verifier.checked_claims(VALID_TOKEN)
+    assert "XOMTRA_HA_REQUIRE_MFA=false" in str(refused.value)  # both ways out (ADR 115)
     assert await verifier.verify_token(VALID_TOKEN) is None
 
 
