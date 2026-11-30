@@ -43,17 +43,9 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/release.py check "$TAG"
-          # main, or for a patch the maintenance branch of its line (release/X.Y); the
-          # images must then be signed by the CI on that branch.
-          line=$(sed -E 's/^v([0-9]+)\.([0-9]+)\..*/\1.\2/' <<<"$TAG")
-          if git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            branch=main
-          elif git rev-parse -q --verify "origin/release/$line" >/dev/null \
-            && git merge-base --is-ancestor "$GITHUB_SHA" "origin/release/$line"; then
-            branch="release/$line"
-          else
-            echo "::error::$TAG does not point to a commit of main or release/$line"; exit 1
-          fi
+          # main, or release/X.Y when the maintenance branch of the tag's line exists;
+          # the images must then be signed by the CI on that branch.
+          branch=$(scripts/ci/release-branch.sh "$TAG" "$GITHUB_SHA")
           echo "BRANCH=$branch" >> "$GITHUB_ENV"
           ref=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG")
           [ "$(jq -r .object.type <<<"$ref")" = tag ] \

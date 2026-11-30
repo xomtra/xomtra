@@ -91,7 +91,10 @@ def test_maintenance_branch_identity(tmp_path: Path) -> None:
     assert "refs/heads/main" not in args
 
 
-@pytest.mark.parametrize("branch", ["feature/x", "release-0.12.2", "release/", "mainx"])
+@pytest.mark.parametrize(
+    "branch",
+    ["feature/x", "release-0.12.2", "release/", "mainx", "release/0.12-evil", "release/0.12/x"],
+)
 def test_other_branch_is_refused(tmp_path: Path, branch: str) -> None:
     done, calls = _run(tmp_path, [(0, "")], branch)
     assert done.returncode != 0

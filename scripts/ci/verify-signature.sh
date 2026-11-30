@@ -11,10 +11,10 @@
 # signature of another identity or commit, fails at once.
 set -euo pipefail
 repo=$1 ref=$2 sha=$3 branch=${4:-main}
-case "$branch" in
-  main | release/[0-9]*.[0-9]*) ;;
-  *) echo "::error::not a release branch: $branch" >&2; exit 1 ;;
-esac
+if [[ $branch != main && ! $branch =~ ^release/[0-9]+\.[0-9]+$ ]]; then
+  echo "::error::not a release branch: $branch" >&2
+  exit 1
+fi
 tries=${VERIFY_TRIES:-30} pause=${VERIFY_SLEEP:-20}
 err=$(mktemp)
 trap 'rm -f "$err"' EXIT

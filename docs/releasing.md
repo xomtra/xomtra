@@ -72,9 +72,11 @@ released line is made on the maintenance branch `release/X.Y`, created from the 
 (`prepare X.Y.(Z+1)`) from `release-X.Y.(Z+1)` into `release/X.Y`. The CI publishes and
 signs the images of every commit of `release/*` as it does for `main`, and `release.yml`
 accepts a tag on `release/X.Y` with images signed by the CI on that branch. Protect
-`release/*` like `main` (ruleset). Port the fix to `main` in its own pull request. A
-patch moves `X.Y`, and `latest`/`beta` as for every stable release; do not release a
-patch of an older line after a newer minor is out without fixing that first.
+`release/*` like `main` (ruleset). Once `release/X.Y` exists, every tag of the line X.Y
+must be on it (`scripts/ci/release-branch.sh`). Port the fix to `main` in its own pull
+request. A patch moves `X.Y`, `latest` and `beta` like every stable release, so it is
+only for the newest released line: after a newer minor is out, release the fix as a
+patch of that minor instead.
 
 Every pull request with a user-visible change adds a fragment
 `changelog.d/<PR>.<kind>.md` ([changelog.d](../changelog.d/README.md)); only the release
