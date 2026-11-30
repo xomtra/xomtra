@@ -825,6 +825,20 @@ class AdminApp:
                 "gives it on the page Users.",
                 status_code=403,
             )
+        if s.ha_require_mfa and not ha_user.mfa:
+            # ADR 115: the same rule as for the Claude connector (XOMTRA_HA_REQUIRE_MFA).
+            await self._audit(
+                "login",
+                user,
+                decision="denied",
+                outcome="denied",
+                error="no two-factor authentication",
+            )
+            return self._login_failed(
+                "Your Home Assistant account has no two-factor authentication: turn it on "
+                "in your Home Assistant profile (Security) and sign in again.",
+                status_code=403,
+            )
         return await self._start_session(user)
 
     async def start_session(self, user: dict[str, Any]) -> str:
@@ -2134,7 +2148,8 @@ class AdminApp:
                 ]
             )
         mfa = (
-            "Two-factor authentication in Home Assistant is required for the Claude connector."
+            "Two-factor authentication in Home Assistant is required for the Claude "
+            "connector and the admin GUI."
             if self.settings.ha_require_mfa
             else "Two-factor authentication in Home Assistant is not required "
             "(XOMTRA_HA_REQUIRE_MFA=false)."
