@@ -576,7 +576,7 @@ class Scheduler:
     def _memory_limit_mib(self) -> int | None:
         """The memory limit of the analysis process (ADR 078 point 1b): the parent stops
         the child above it. Stored settings first, as the analysis reads them; when they
-        cannot be read, the environment's limit still applies."""
+        cannot be read, the environment's budget applies, also to a fixed window."""
         try:
             return tasks.analysis_memory_limit_mib(self.settings)
         except Exception:

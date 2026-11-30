@@ -374,6 +374,7 @@ def test_the_phase_survives_a_kill() -> None:
 
 def test_set_phase_outside_a_child_does_nothing() -> None:
     isolated.set_phase("correlations")  # the worker itself: no shared buffer
+    assert isolated._phase is None
 
 
 def test_out_of_memory_in_the_anomalies_is_not_retried() -> None:
@@ -459,9 +460,12 @@ def test_unreadable_stored_budget_keeps_the_environment_limit(
 
     monkeypatch.setattr(worker.tasks.analysis_store, "with_overrides", broken)
     sched = worker.Scheduler(
-        IngestSettings(timezone="Europe/Prague", analysis_memory_budget="600MiB"),
+        IngestSettings(
+            timezone="Europe/Prague", analysis_memory_budget="600MiB", analysis_window="365"
+        ),
         worker.MemoryRunStore(),
     )
+    # the stored window is unknown: the budget applies even to a fixed window here
     assert sched._memory_limit_mib() == 600
 
 
