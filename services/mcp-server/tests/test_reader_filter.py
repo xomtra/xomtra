@@ -100,7 +100,7 @@ async def post(client: httpx2.AsyncClient, **data: str) -> Any:
 async def test_page_save_exceptions_and_reset() -> None:
     store, audit = MemoryReaderFilterStore(), MemoryAuditSink()
     async with client_for(store, audit) as client:
-        shown = await client.get("/admin/reader")
+        shown = await client.get("/admin/roles/xomtra.Reader")
         assert shown.status_code == 200
         assert "The defaults are in force." in shown.text
         assert "name='d:person' value=1 aria-label" in shown.text  # hidden: not ticked
@@ -149,7 +149,7 @@ async def test_page_save_exceptions_and_reset() -> None:
         assert (await post(client, action="remove", entity="person.jana")).status_code == 303
         assert store.current().allow == ()  # type: ignore[union-attr]
 
-        page = await client.get("/admin/reader")
+        page = await client.get("/admin/roles/xomtra.Reader")
         assert "presence for the kids" in page.text
         assert "<code>sensor.secret</code>" in page.text
 
@@ -179,7 +179,7 @@ async def test_token_form_offers_reader_first() -> None:
         assert "name=role value=xomtra.Reader checked" in page
         assert "name=role value=xomtra.Admin>" in page
         assert "If it leaks, an Admin token reveals more." in page
-        assert "href='/admin/reader'>What the Reader sees</a>" in page
+        assert "href='/admin/roles/xomtra.Reader'>What the Reader sees</a>" in page
         assert "<code>person</code>" not in page  # no list of hidden domains here
 
 

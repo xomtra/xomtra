@@ -105,6 +105,7 @@ from xomtra_mcp.admin.instance import RESET_PATH as INSTANCE_RESET_PATH
 from xomtra_mcp.admin.instance import TITLE as INSTANCE_TITLE
 from xomtra_mcp.admin.oidc import EntraOIDC, LoginError, LoginTransaction
 from xomtra_mcp.admin.reader import PATH as READER_PATH
+from xomtra_mcp.admin.reader import ROLE_PATH as READER_ROLE_PATH
 from xomtra_mcp.admin.reader import ReaderPage
 from xomtra_mcp.admin.session import Signer
 from xomtra_mcp.admin.view import View, prefix
@@ -1847,7 +1848,7 @@ class AdminApp:
             "<label class=rolecard><span class=rolehead>"
             "<input type=radio name=role value=xomtra.Reader checked> "
             "<b>Limit to xomtra.Reader</b> <span class=badge>recommended</span></span>"
-            f"<a href='{prefix()}{READER_PATH}'>What the Reader sees</a></label>"
+            f"<a href='{prefix()}{READER_ROLE_PATH}'>What the Reader sees</a></label>"
             "<label class=rolecard><span class=rolehead>"
             "<input type=radio name=role value=xomtra.Admin> <b>Your role, xomtra.Admin</b>"
             "</span>"
@@ -2049,6 +2050,34 @@ class AdminApp:
             "role.</p>"
             + table(["user", "account", "last seen", "role", ""], rows, trusted_html={3, 4})
         )
+
+    async def roles_page(self, request: Request, user: dict[str, Any]) -> Response:
+        """MCP roles: the only place that says what a role may see over MCP. The roles
+        are built in (ADR 097); xomtra.Admin is fixed, xomtra.Reader is set on its tab."""
+        rows = [
+            [
+                "xomtra.Admin",
+                "Sees everything, also people, locations, security devices and state attributes.",
+                "fixed",
+            ],
+            [
+                "xomtra.Reader",
+                "Measurements, statistics, the catalog and findings; what is "
+                "hidden from it is set on its tab.",
+                f"<a href='{prefix()}{READER_ROLE_PATH}'>Change what is hidden</a>",
+            ],
+        ]
+        body = (
+            "<p class=muted>A user has one role; their MCP tokens and Claude connectors "
+            "have the same role. An admin may limit a token to xomtra.Reader.</p>"
+            + table(["role", "sees", ""], rows, trusted_html={2})
+        )
+        return HTMLResponse(page("MCP roles", body, user.get("username")))
+
+    async def reader_redirect(self, request: Request, user: dict[str, Any]) -> Response:
+        """The page Hidden from Reader became MCP roles > xomtra.Reader (HLD kap. 12);
+        behind the role check, so another role gets 403, not where it leads."""
+        return RedirectResponse(f"{prefix()}{READER_ROLE_PATH}", status_code=301)
 
     async def users_page(self, request: Request, user: dict[str, Any]) -> Response:
         """Users: who may use xomtra and with which role (Docker with HA or Entra)."""
@@ -2801,7 +2830,10 @@ class AdminApp:
                 p("access_disconnect_user", self.access_disconnect_user, audit=False),
                 methods=["POST"],
             ),
-            Route(f"{PREFIX}{READER_PATH}", p("reader", self.reader.show)),
+            Route(f"{PREFIX}/roles", p("roles", self.roles_page)),
+            # The gate name "reader" stays with the page, so the audit keeps its name.
+            Route(f"{PREFIX}{READER_ROLE_PATH}", p("reader", self.reader.show)),
+            Route(f"{PREFIX}{READER_PATH}", p("reader_redirect", self.reader_redirect)),
             Route(
                 f"{PREFIX}{READER_PATH}",
                 p("reader_filter", self.reader.post, audit=False),
