@@ -460,6 +460,7 @@ def test_own_volumes_does_not_descend_into_a_directory_swapped_for_a_symlink(
 def test_own_volumes_survives_a_directory_that_disappears(
     world: Path, monkeypatch: pytest.MonkeyPatch, swap: str
 ) -> None:
+    """Finding U3 (low), fixed in #159 bab154c: was a strict xfail here."""
     volume = world / "mcp-data"
     _old_mcp_data(volume)
     (volume / "gone").mkdir()
@@ -474,3 +475,63 @@ def test_own_volumes_survives_a_directory_that_disappears(
 
     monkeypatch.setattr(ss, "_ids", ids)
     ss.own_volumes({volume: ss.UID_MCP})
+
+
+@root
+@pytest.mark.parametrize("swap", ["removed", "file"])
+def test_own_volumes_migrates_the_rest_after_a_directory_vanishes(
+    world: Path, monkeypatch: pytest.MonkeyPatch, swap: str
+) -> None:
+    """Independent check of the U3 fix: the vanished path is skipped but nothing else
+    is left with the old owner, and a directory turned into a file is migrated too."""
+    volume = world / "mcp-data"
+    paths = _old_mcp_data(volume)
+    (volume / "gone").mkdir()
+    os.chown(volume / "gone", ss.UID_XOMTRA, ss.UID_XOMTRA)
+    real_ids = ss._ids
+    fired: list[str] = []
+
+    def ids(name: str | Path, dir_fd: int | None = None) -> tuple[int, int]:
+        if name == "gone" and dir_fd is not None and not fired:  # once, after listing
+            fired.append(swap)
+            os.rmdir(name, dir_fd=dir_fd)
+            if swap == "file":
+                os.close(os.open(name, os.O_CREAT | os.O_WRONLY, 0o600, dir_fd=dir_fd))
+                os.chown(name, ss.UID_XOMTRA, ss.UID_XOMTRA, dir_fd=dir_fd)
+        return real_ids(name, dir_fd)
+
+    monkeypatch.setattr(ss, "_ids", ids)
+    ss.own_volumes({volume: ss.UID_MCP})
+    assert fired
+    left = [*paths, *([volume / "gone"] if swap == "file" else [])]
+    assert {(p.lstat().st_uid, p.lstat().st_gid) for p in left} == {(ss.UID_MCP, ss.UID_MCP)}
+    assert (volume / "gone").exists() is (swap == "file")
+
+
+@root
+def test_own_volumes_gives_up_when_the_tree_never_settles(
+    world: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The retry is bounded: a tree that changes under every walk (a compromised MCP in
+    a loop) ends secrets-init with an error after a few attempts, not in an endless loop
+    and not with a silent partial migration."""
+    volume = world / "mcp-data"
+    _old_mcp_data(volume)
+    real_ids = ss._ids
+    walks: list[int] = []
+
+    def ids(name: str | Path, dir_fd: int | None = None) -> tuple[int, int]:
+        if dir_fd is None:  # the volume's root: a new walk starts, "gone" is a directory
+            walks.append(1)
+            with contextlib.suppress(FileNotFoundError):
+                (volume / "gone").unlink()
+            (volume / "gone").mkdir(exist_ok=True)
+        elif name == "gone":  # right after the listing it becomes a file
+            os.rmdir(name, dir_fd=dir_fd)
+            os.close(os.open(name, os.O_CREAT | os.O_WRONLY, 0o600, dir_fd=dir_fd))
+        return real_ids(name, dir_fd)
+
+    monkeypatch.setattr(ss, "_ids", ids)
+    with pytest.raises(NotADirectoryError):
+        ss.own_volumes({volume: ss.UID_MCP})
+    assert 1 < len(walks) <= 5
