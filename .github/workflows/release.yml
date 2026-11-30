@@ -1,6 +1,7 @@
 name: Release
 
-# A signed tag vX.Y.Z (or vX.Y.Z-rc.N) on a commit of main releases that commit
+# A signed tag vX.Y.Z (or vX.Y.Z-rc.N) on a commit of main, or a patch vX.Y.Z on a commit
+# of the maintenance branch release/X.Y, releases that commit
 # (docs/releasing.md, ADR 045). Nothing is rebuilt: the images the main CI built,
 # tested, scanned and signed for exactly this commit are promoted to the release tags,
 # signed again with the identity of this workflow and the tag, and listed with their
@@ -42,8 +43,18 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/release.py check "$TAG"
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
-            || { echo "::error::$TAG does not point to a commit of main"; exit 1; }
+          # main, or for a patch the maintenance branch of its line (release/X.Y); the
+          # images must then be signed by the CI on that branch.
+          line=$(sed -E 's/^v([0-9]+)\.([0-9]+)\..*/\1.\2/' <<<"$TAG")
+          if git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            branch=main
+          elif git rev-parse -q --verify "origin/release/$line" >/dev/null \
+            && git merge-base --is-ancestor "$GITHUB_SHA" "origin/release/$line"; then
+            branch="release/$line"
+          else
+            echo "::error::$TAG does not point to a commit of main or release/$line"; exit 1
+          fi
+          echo "BRANCH=$branch" >> "$GITHUB_ENV"
           ref=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG")
           [ "$(jq -r .object.type <<<"$ref")" = tag ] \
             || { echo "::error::$TAG is a lightweight tag; use git tag -s"; exit 1; }
@@ -86,7 +97,7 @@ jobs:
               || { echo "::error::$ref not found: did the main CI pass for this commit?"; exit 1; }
             # Built and signed by the CI workflow on main for exactly this commit; waits
             # while CI is still signing, any other failure fails at once.
-            scripts/ci/verify-signature.sh "$GH_REPO" "$REGISTRY/$image@$digest" "$GITHUB_SHA"
+            scripts/ci/verify-signature.sh "$GH_REPO" "$REGISTRY/$image@$digest" "$GITHUB_SHA" "$BRANCH"
             # A published version is immutable: never move X.Y.Z to another digest.
             existing=$(digest_of "$REGISTRY/$image:$VERSION" || true)
             if [ -n "$existing" ] && [ "$existing" != "$digest" ]; then

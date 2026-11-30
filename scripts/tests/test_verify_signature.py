@@ -12,7 +12,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "ci" / "verify-signature.sh"
 
 
 def _run(
-    tmp_path: Path, answers: list[tuple[int, str]]
+    tmp_path: Path, answers: list[tuple[int, str]], *extra: str
 ) -> tuple[subprocess.CompletedProcess[str], int]:
     """Runs the script with a cosign that gives ``answers`` in turn; returns the calls."""
     calls = tmp_path / "calls"
@@ -32,7 +32,7 @@ def _run(
         "VERIFY_SLEEP": "0",
     }
     done = subprocess.run(  # noqa: S603 - the script of this repo with fixed arguments
-        [str(SCRIPT), "xomtra/xomtra", "ghcr.io/xomtra/xomtra-mcp@sha256:abc", "deadbeef"],
+        [str(SCRIPT), "xomtra/xomtra", "ghcr.io/xomtra/xomtra-mcp@sha256:abc", "deadbeef", *extra],
         env=env,
         capture_output=True,
         text=True,
@@ -80,3 +80,20 @@ def test_checks_identity_and_commit(tmp_path: Path) -> None:
     args = (tmp_path / "calls").read_text()
     assert "ci.yml@refs/heads/main" in args
     assert "--certificate-github-workflow-sha deadbeef" in args
+
+
+def test_maintenance_branch_identity(tmp_path: Path) -> None:
+    """A patch of an older line is signed by the CI on its branch release/X.Y."""
+    done, _ = _run(tmp_path, [(0, "")], "release/0.12")
+    assert done.returncode == 0
+    args = (tmp_path / "calls").read_text()
+    assert "ci.yml@refs/heads/release/0.12 " in args
+    assert "refs/heads/main" not in args
+
+
+@pytest.mark.parametrize("branch", ["feature/x", "release-0.12.2", "release/", "mainx"])
+def test_other_branch_is_refused(tmp_path: Path, branch: str) -> None:
+    done, calls = _run(tmp_path, [(0, "")], branch)
+    assert done.returncode != 0
+    assert calls == 0
+    assert "not a release branch" in done.stderr

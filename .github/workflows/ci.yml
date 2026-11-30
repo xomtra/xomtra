@@ -3,7 +3,8 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    # release/X.Y: maintenance branch of an older line, its patch releases (docs/releasing.md).
+    branches: [main, "release/*"]
   workflow_dispatch:
 
 # Everything is read-only unless a job asks for more.

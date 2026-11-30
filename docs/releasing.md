@@ -66,6 +66,16 @@ If the release workflow fails before the images were tagged (for example the mai
 not finished), re-run it. After a release is published it is immutable: fix forward with
 a patch release, never move or delete a tag.
 
+**Patch of an older line.** When `main` already carries the next minor, a patch of the
+released line is made on the maintenance branch `release/X.Y`, created from the tag
+`vX.Y.Z`: the fix by pull request into `release/X.Y`, then the release pull request
+(`prepare X.Y.(Z+1)`) from `release-X.Y.(Z+1)` into `release/X.Y`. The CI publishes and
+signs the images of every commit of `release/*` as it does for `main`, and `release.yml`
+accepts a tag on `release/X.Y` with images signed by the CI on that branch. Protect
+`release/*` like `main` (ruleset). Port the fix to `main` in its own pull request. A
+patch moves `X.Y`, and `latest`/`beta` as for every stable release; do not release a
+patch of an older line after a newer minor is out without fixing that first.
+
 Every pull request with a user-visible change adds a fragment
 `changelog.d/<PR>.<kind>.md` ([changelog.d](../changelog.d/README.md)); only the release
 pull request edits [CHANGELOG.md](../CHANGELOG.md) (ADR 105).
