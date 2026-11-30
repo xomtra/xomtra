@@ -321,6 +321,12 @@ decides whether such a file is trusted is in `hacore.news`.
   the edition (`addon` or `compose`) in the User-Agent and, at most once a day, the
   anonymous count mark `X-Xomtra-Count: 1`; no identifier, no cookie, no data of the
   installation. The server sees the source IP address, as with any request. No redirect is followed; the whole attempt has a deadline.
+- **On by default, a recorded exception.** A missing `XOMTRA_NEWS` means on (opt-out).
+  This is a deliberate exception to the rule that a missing setting ends in a refusal,
+  decided by the maintainer in ADR 075 v2.1 §10 (confirmed 2026-11-30) so that security
+  notices reach installations; it is reviewed before the first paid service and at
+  Gate 1.0. The upgrade notes say so, and the overview shows the channel from the first
+  sign-in.
 - **Off in the configuration.** `XOMTRA_NEWS=false` (add-on option `news`) turns the
   channel off: no job runs and nothing is sent. `XOMTRA_NEWS_COUNT=false` (option
   `news_count`) only drops the count mark. `false` in the configuration cannot be
