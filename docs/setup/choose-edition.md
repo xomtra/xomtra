@@ -26,7 +26,7 @@ AI assistants that can connect (they run on a computer in your network):
 | --- | --- |
 | Claude Desktop (extension `xomtra.mcpb` from the admin pages) | tested |
 | Claude Code (`claude mcp add --transport http … --header "Authorization: Bearer …"`) | tested |
-| other MCP clients with Streamable HTTP and a custom header (e.g. VS Code with GitHub Copilot in agent mode, Cursor, Windsurf, Cline) | should work, not tested yet |
+| other MCP clients with Streamable HTTP and a custom header (e.g. VS Code with GitHub Copilot in agent mode, Cursor, Windsurf, Cline, Codex CLI, Gemini CLI) | should work, not tested yet |
 | **not possible:** Claude on the web and on phones (claude.ai), ChatGPT connectors, other cloud assistants | they connect from their provider's servers and cannot reach your network |
 
 The token travels unencrypted inside your network (HTTP). Away from home use a VPN
