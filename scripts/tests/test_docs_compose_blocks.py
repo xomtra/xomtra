@@ -35,20 +35,23 @@ def test_guides_have_the_blocks() -> None:
 @pytest.mark.parametrize(("name", "block"), BLOCKS)
 def test_block_is_a_strict_subshell(name: str, block: str) -> None:
     lines = block.splitlines()
-    assert lines[0] == "(" and lines[-1] == ")", name
+    assert lines[0] == "(", name
+    assert lines[-1] == ")", name
     assert lines[1] == "set -eu", name
     for shell in ("bash", "sh"):
-        if shutil.which(shell):
-            subprocess.run([shell, "-n"], input=block, text=True, check=True)
+        path = shutil.which(shell)
+        if path:
+            # The block is only parsed (-n), never run; it comes from this repository.
+            subprocess.run([path, "-n"], input=block, text=True, check=True)  # noqa: S603
 
 
 @pytest.mark.parametrize(("name", "block"), BLOCKS)
 def test_block_finds_the_installation_or_creates_it(name: str, block: str) -> None:
-    if "tar -xzf" in block and "-C \"$HOME\"" in block:
+    if "tar -xzf" in block and '-C "$HOME"' in block:
         assert 'cd "$HOME/xomtra/deploy/compose"' in block  # the install
     else:
         assert FIND in block, name
-        assert "case \"$D\" in */xomtra/deploy/compose)" in block, name
+        assert 'case "$D" in */xomtra/deploy/compose)' in block, name
 
 
 def test_version_is_set_in_every_block_that_downloads() -> None:
