@@ -1845,7 +1845,8 @@ class AdminApp:
             "<label class=rolecard><span class=rolehead>"
             "<input type=radio name=role value=xomtra.Admin> <b>Your role, xomtra.Admin</b>"
             "</span>"
-            "<span class=muted>If it leaks, an Admin token reveals more.</span></label>"
+            "<span class=muted>A token is a long-lived key in the client. If it leaks, an "
+            "Admin token reveals more. Use it only on your own device.</span></label>"
             "</div>"
         )
 
@@ -2068,7 +2069,7 @@ class AdminApp:
         page MCP tokens; empty otherwise."""
         if (
             self.settings.access_mode != "public"
-            or self.settings.auth_mode != "ha"
+            or self.settings.auth_mode == "entra"
             or ADMIN not in (user.get("roles") or [])
         ):
             return ""

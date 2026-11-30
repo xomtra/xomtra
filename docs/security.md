@@ -98,10 +98,10 @@ Home Assistant and Entra ID only say **who** a caller is: `ha:<user id>` or
 `entra:<tenant id>:<object id>`, never a name or e-mail address, which can change or
 repeat (ADR 098 N7; `XOMTRA_HA_ALLOWED_USERS` takes ids only). The **role** is xomtra's
 own, kept in the audit database (`access.role`, `access.ha_user`, `access.entra_user`)
-and given on the admin page **Access** (ADR 097 B); the table of roles is ready for
+and given on the admin page **Users** (ADR 097 B); the table of roles is ready for
 more roles than the two below. Home Assistant administrators are always `xomtra.Admin`.
 With Entra ID, the app role of a user's first sign-in seeds their role once (upgrade
-from older versions); after that only the page Access counts, and the MCP server reads
+from older versions); after that only the page Users counts, and the MCP server reads
 it through `access.principal_role()` (cached 30 seconds, fails closed).
 
 The policy (`xomtra_mcp/policy.yaml`, ADR 038) maps roles to tools, data views, hidden
@@ -179,12 +179,16 @@ stored, the caller gets an error instead of the data.
   section 3; the add-on and the Docker edition use the same roles.
 - **Every page and action names its roles** and the server checks them on every
   request (deny by default, ADR 097 B): anything not named is for `xomtra.Admin`. A
-  user with `xomtra.Reader` gets only their own MCP tokens and the connect instructions;
-  no settings, no audit log, no catalog or findings. A refusal is answered with 403 and
-  written to the audit log.
+  user with `xomtra.Reader` gets only the page My token (their own MCP tokens and the
+  connect instructions); no settings, no audit log, no catalog or findings. A refusal is
+  answered with 403 and written to the audit log. Old addresses of moved pages
+  (`/findings`, `/access`, `/reader`) redirect only after this check, so another role
+  gets 403 and not the new address. The sign-ins of the Claude connector are listed on
+  MCP tokens for admins only (the page is open to every role, the list checks the role
+  again).
 - Sessions live in the database (`access.session`, ADR 098 N5): the cookie carries only
   the session id, every request reads the user's current role, sign-out ends the session
-  and **Disconnect everywhere** on the page Access ends all sessions of a user.
+  and **Disconnect everywhere** on the page Users ends all sessions of a user.
 - With the Home Assistant sign-in the GUI asks Home Assistant who the user is and then
   **revokes the Home Assistant token right away**; it keeps no Home Assistant token of the
   person who signed in.
@@ -291,7 +295,7 @@ Since 0.8.0 (`XOMTRA_AUTH_MODE=ha` is the default; Entra ID stays an option with
 
 - By default only Home Assistant administrators may connect
   (`XOMTRA_HA_ROLE_MAP=admin=xomtra.Admin,user=`); other HA users need a role on the admin
-  page **Access**.
+  page **Users**.
 - The Claude connector requires two-factor authentication in Home Assistant
   (`XOMTRA_HA_REQUIRE_MFA`, default `true`).
 - Right after sign-in the connector **revokes the user's Home Assistant token**, like the
@@ -302,11 +306,11 @@ Since 0.8.0 (`XOMTRA_AUTH_MODE=ha` is the default; Entra ID stays an option with
   renewal never goes to Home Assistant: xomtra checks the session, the access list and
   the user's state and refuses it once any of them says no (ADR 098).
 - Every request is checked against the session and the access list; **Disconnect** on
-  the page Access ends a sign-in. Removed or deactivated HA users and changed admin
+  the page MCP tokens ends a sign-in. Removed or deactivated HA users and changed admin
   rights take effect within minutes when xomtra's own HA connection uses an
   administrator token: the admin GUI (not the MCP server) reads HA's user list every
   5 minutes into `access.ha_user`. With a token without admin rights xomtra cannot see
-  them; disconnect such users on the page Access.
+  them; disconnect such users on the page Users.
 
 ## 13. Signed news (ADR 075, being built, not active yet)
 
