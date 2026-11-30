@@ -46,9 +46,9 @@ start() { # image
 psql_q() { # DB SQL
   docker exec "$NAME" sh -c '. /data/secrets.env && PGPASSWORD=$POSTGRES_PASSWORD psql -v ON_ERROR_STOP=1 -qtA -h 127.0.0.1 -U postgres -d "$1" -c "$2"' sh "$1" "$2"
 }
-lake_py() { # [USER [SECRETS FILE]]: Python on stdin with the lake (default: the worker)
-  docker exec -i "$NAME" sh -c '. xomtra-env && cd /tmp && HOME=/tmp XOMTRA_SECRETS_FILE=/run/xomtra-secrets/$2.env s6-setuidgid "$1" python3 -' \
-    sh "${1:-xomtra}" "${2:-ingest}"
+lake_py() { # [USER [SECRETS FILE [CATALOG ROLE]]]: Python on stdin with the lake (default: the worker)
+  docker exec -i "$NAME" sh -c '. xomtra-env && cd /tmp && HOME=/tmp XOMTRA_SECRETS_FILE=/run/xomtra-secrets/$2.env XOMTRA_LAKE_PG_USER=$3 s6-setuidgid "$1" python3 -' \
+    sh "${1:-xomtra}" "${2:-ingest}" "${3:-ducklake}"
 }
 
 start "$PREV_IMAGE"
@@ -57,13 +57,17 @@ from hacore.lake import LakeSettings, connect
 connect(LakeSettings.from_env()).execute("CREATE TABLE lake.upgrade_kept AS SELECT 42 AS x")
 PY
 psql_q audit "INSERT INTO access.token (id, token_hash, owner, description, role) VALUES ('up', sha256('xmt_upgrade_token'), 'upgrade', 'upgrade test', 'xomtra.Reader')"
-secrets=$(docker exec "$NAME" md5sum /data/secrets.env)
+secrets=$(docker exec "$NAME" sh -c 'md5sum </data/secrets.env')
+secret_lines=$(docker exec "$NAME" sh -c 'wc -l </data/secrets.env')
 # FastMCP's state in the shared home moves to the MCP server's own (ADR 107 point 3).
 docker exec "$NAME" sh -c 'mkdir -p /data/home/fastmcp && echo seed >/data/home/fastmcp/upgrade-seed && chown -R xomtra:xomtra /data/home/fastmcp'
 docker stop "$NAME" >/dev/null
 
 start "$IMAGE"
-test "$secrets" = "$(docker exec "$NAME" md5sum /data/secrets.env)"
+# The secrets of N-1 stay as they were; this version only appends new ones (ADR 107
+# point 2: the password of ducklake_reader).
+test "$secrets" = "$(docker exec "$NAME" sh -c "head -n $secret_lines /data/secrets.env | md5sum")"
+docker exec "$NAME" grep -q '^DUCKLAKE_READER_PG_PASSWORD=' /data/secrets.env
 latest() { # COMPONENT: the schema version of the code in the image
   docker exec "$NAME" sh -c '. xomtra-env && python3 -c "from hacore import migrations; print(migrations.load(\"$1\").latest)"' sh "$1"
 }
@@ -82,24 +86,40 @@ print("lake kept, schema version", lake.LATEST)
 PY
 docker exec "$NAME" /command/s6-svstat /run/service/worker | grep -q '^up'
 
-# ADR 107 point 3: the MCP server (own user, only its own secrets) reads the lake
-# written by N-1 but cannot write its files; the admin GUI (the worker's user) can.
+# ADR 107 points 2 and 3: the MCP server (own user, only its own secrets, the catalog as
+# ducklake_reader like its run script) reads the lake written by N-1 but can change
+# neither the catalog nor the files; the admin GUI (the worker's user) can.
+docker exec "$NAME" grep -q 'XOMTRA_LAKE_PG_USER=ducklake_reader' /etc/s6-overlay/s6-rc.d/mcp/run
 test "$(docker exec "$NAME" stat -c %u /data/mcp/fastmcp/upgrade-seed)" = 10003
 docker exec "$NAME" test ! -e /data/home/fastmcp
-lake_py xomtra-mcp mcp <<'PY'
+lake_py xomtra-mcp mcp ducklake_reader <<'PY'
 import duckdb
 from hacore.lake import LakeSettings, connect
 
 con = connect(LakeSettings.from_env(), read_only=True)
 assert con.execute("SELECT x FROM lake.upgrade_kept").fetchall() == [(42,)]
-writer = connect(LakeSettings.from_env())  # the catalog opens: only the files are refused
+for sql in ("INSERT INTO lake.upgrade_kept VALUES (1)", "DROP TABLE lake.upgrade_kept"):
+    try:
+        writer = connect(LakeSettings.from_env())  # without DuckDB's read only
+        writer.execute(sql)
+    except duckdb.Error as err:
+        assert "permission denied" in str(err).lower(), err
+        print("MCP cannot change the lake:", sql.split()[0], type(err).__name__)
+    else:
+        raise SystemExit(f"the MCP server changed the lake: {sql}")
+PY
+# Its file has no password of the catalog owner: the owner role is refused.
+lake_py xomtra-mcp mcp ducklake <<'PY'
+import duckdb
+from hacore.lake import LakeSettings, connect
+
 try:
-    writer.execute("INSERT INTO lake.upgrade_kept VALUES (1)")
+    connect(LakeSettings.from_env(), read_only=True)
 except duckdb.Error as err:
-    assert "Permission denied" in str(err), err
-    print("MCP user cannot write the lake files:", type(err).__name__)
+    assert "password authentication failed" in str(err), err
+    print("MCP cannot sign in as the catalog owner:", type(err).__name__)
 else:
-    raise SystemExit("the MCP user wrote into the lake")
+    raise SystemExit("the MCP server signed in as the catalog owner")
 PY
 lake_py xomtra admin <<'PY'
 from hacore.lake import LakeSettings, connect

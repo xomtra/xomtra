@@ -194,6 +194,12 @@ services:
       - /bin/sh
       - -c
       - set -a && . /secrets/seaweedfs.env && set +a && exec /bin/sh /start.sh
+    environment:
+      # start.sh is mounted, so compose does not see when it changes: raise this when it
+      # does (identities, listeners), so that `docker compose up -d` recreates the
+      # container and renders s3.json again. 2: the reader identity and loopback-only
+      # master, volume and filer (ADR 107 point 2); 3: Iceberg and Lance off.
+      XOMTRA_SEAWEEDFS_CONFIG: "3"
     volumes:
       - seaweedfs-data:/data
       - ./seaweedfs/start.sh:/start.sh:ro
@@ -221,7 +227,8 @@ services:
     depends_on:
       seaweedfs: { condition: service_healthy }
     restart: "no"
-    networks: [backend]
+    # The master answers on the loopback of seaweedfs only (ADR 107 point 2).
+    network_mode: "service:seaweedfs"
 
   ducklake-init:
     image: ${XOMTRA_MCP_IMAGE:-ghcr.io/xomtra/xomtra-mcp:0.12.1}
@@ -248,6 +255,8 @@ services:
     user: "10003:10003"
     environment:
       <<: *lake-env
+      # Read only by permissions (ADR 107 point 2): its own catalog role and S3 identity.
+      XOMTRA_LAKE_PG_USER: ducklake_reader
       XOMTRA_SECRETS_FILE: /secrets/mcp.env
       XOMTRA_AUTH_MODE: ${XOMTRA_AUTH_MODE:-ha}
       XOMTRA_ACCESS_MODE: ${XOMTRA_ACCESS_MODE:-local}

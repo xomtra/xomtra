@@ -162,14 +162,13 @@ def test_compose_mcp_service_gets_no_ha_token_in_its_environment() -> None:
     assert all(mounts)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Review 2026-11-29 N3, ADR 107 point 2: MCP gets the credentials of the "
-    "DuckLake catalog owner and the S3 write keys (_LAKE); read only only in DuckDB.",
-)
 def test_compose_mcp_cannot_write_the_lake() -> None:
+    """Review 2026-11-29 N3, fixed by ADR 107 point 2: the reader role and S3 identity."""
     assert not set(_consumer("mcp").values()) & LAKE_WRITERS
+    compose = yaml.safe_load((ROOT / "deploy/compose/compose.yaml").read_text())
+    assert compose["services"]["mcp"]["environment"]["XOMTRA_LAKE_PG_USER"] == "ducklake_reader"
+    run = (ADDON / "etc/s6-overlay/s6-rc.d/mcp/run").read_text()
+    assert "XOMTRA_LAKE_PG_USER=ducklake_reader" in run
 
 
 def _image_uid(dockerfile: str) -> int:
@@ -301,3 +300,23 @@ def test_addon_mcp_runs_as_its_own_user(tmp_path: Path) -> None:
     mcp = _run_addon_service("mcp", tmp_path / "mcp")
     others = {s: _run_addon_service(s, tmp_path / s)["__user__"] for s in ("worker", "admin")}
     assert mcp["__user__"] not in others.values()
+
+
+def test_compose_seaweedfs_binds_its_unauthenticated_servers_to_the_loopback() -> None:
+    """Review of #175 P1 (ADR 107 point 2): master, volume server and filer of SeaweedFS
+    need no credentials, so from the MCP container they would bypass the read-only S3
+    identity. start.sh binds them to the loopback, S3 alone outside it; the upgrade test
+    of compose checks the effect from the MCP container."""
+    start = (ROOT / "deploy/compose/seaweedfs/start.sh").read_text()
+    for flag in (
+        "-ip=127.0.0.1",
+        "-ip.bind=127.0.0.1",
+        "-s3.ip.bind=0.0.0.0",
+        "-s3.port.iceberg=0",
+        "-s3.port.lance=0",
+    ):
+        assert re.search(rf"^\s*{re.escape(flag)}\s*\\?$", start, re.MULTILINE), flag
+    compose = yaml.safe_load((ROOT / "deploy/compose/compose.yaml").read_text())
+    init = compose["services"]["seaweedfs-init"]
+    assert init["network_mode"] == "service:seaweedfs"
+    assert "seaweedfs:9333" not in (ROOT / "deploy/compose/seaweedfs/create-bucket.sh").read_text()
