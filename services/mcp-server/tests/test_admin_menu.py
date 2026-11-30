@@ -63,7 +63,7 @@ def test_other_roles_see_only_their_tokens() -> None:
     """Same links as before the reorganisation: only /tokens, in Docker and add-on."""
     for access in (True, False):
         page = _render("MCP tokens", admin=False, access=access)
-        assert _menu(page) == ["MCP tokens"]
+        assert _menu(page) == ["My token"]
         assert _tabs(page) == []
         links = set(re.findall(r'href="/admin(/[a-z]*)"', page))
         assert links == {"/", "/tokens"}  # the brand link; "/" sends them to /tokens
@@ -269,3 +269,37 @@ async def test_claude_connectors_only_for_admins() -> None:
     assert "only in the local access mode" in theirs.text
     assert "Claude connectors" not in theirs.text
     assert "/access/disconnect" not in theirs.text
+
+
+# ---- My token (menu PR 5) -------------------------------------------------------------
+
+
+def test_other_roles_see_my_token() -> None:
+    for access in (True, False):
+        page = _render("MCP tokens", admin=False, access=access)
+        assert _menu(page) == ["My token"]
+        assert "<h1>My token</h1>" in page
+        assert "<title>My token · xomtra admin</title>" in page
+    admin = _render("MCP tokens")
+    assert "<h1>MCP tokens</h1>" in admin
+    assert "My token" not in admin
+
+
+async def test_reader_my_token_page_is_short_and_own_only() -> None:
+    admin, app = _session_app()
+    async with await _client(admin, app, "u-admin") as client:
+        issued = await client.post(
+            f"{PREFIX}/tokens/issue",
+            data={"description": "admin laptop", "role": "xomtra.Reader", "days": "30"},
+            headers={"sec-fetch-site": "same-origin", "origin": BASE},
+        )
+    assert issued.status_code == 200
+    async with await _client(admin, app, "u-reader") as client:
+        page = await client.get(f"{PREFIX}/tokens")
+    assert page.status_code == 200
+    assert "<h1>My token</h1>" in page.text
+    assert "admin laptop" not in page.text  # not the tokens of others
+    assert "<figure class='flow'>" not in page.text
+    assert "name=role value=xomtra.Admin" not in page.text
+    links = set(re.findall(r'href="/admin(/[a-z]*)"', page.text))
+    assert links <= {"/", "/tokens"}
