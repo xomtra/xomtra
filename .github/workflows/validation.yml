@@ -16,6 +16,8 @@ on:
       - packages/hacore/src/hacore/synthetic/benchmark.py
       - packages/hacore/src/hacore/synthetic/memory.py
       - packages/hacore/src/hacore/analysis_window.py
+      - packages/hacore/src/hacore/correlations.py
+      - uv.lock
   schedule:
     - cron: "17 2 * * *"
   workflow_dispatch:
@@ -99,10 +101,13 @@ jobs:
         env:
           CHECK: ${{ matrix.check }}
         run: |
-          set -o pipefail
           # shellcheck disable=SC2086 # CHECK is empty or one flag
-          uv run python -m hacore.synthetic.memory $CHECK | tee memory.jsonl
-          { echo "### Memory of the correlation run, ${{ matrix.runner }}"; echo '```json'; cat memory.jsonl; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          uv run python -m hacore.synthetic.memory $CHECK 2> memory.err | tee memory.jsonl
+          status=${PIPESTATUS[0]}
+          cat memory.err >&2
+          # the summary also when the check fails
+          { echo "### Memory of the correlation run, ${{ matrix.runner }}"; echo '```json'; cat memory.jsonl memory.err; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
   cross-household:
     name: cross-household null (IDEAL)

@@ -34,7 +34,8 @@ def test_verdict() -> None:
     assert "more than 10% above the table" in str(memory.verdict(high))
     failed = {**ok, "peak_rss_mib": None}
     assert "measurement failed" in str(memory.verdict(failed))
-    assert memory.verdict({"requested": 5000, "window": 30, "peak_rss_mib": 9999}) is None
+    outside = {"requested": 5000, "window": 30, "peak_rss_mib": 1}
+    assert "not in the table" in str(memory.verdict(outside))
 
 
 def test_a_small_household_is_measured(tmp_path: Path) -> None:

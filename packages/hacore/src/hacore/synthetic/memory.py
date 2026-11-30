@@ -167,8 +167,8 @@ def verdict(point: dict[str, Any], tolerance: float = TOLERANCE) -> str | None:
     """Why ``point`` fails the check, None when it passes. ``requested`` is the row of
     the table (the household may have a series more or less)."""
     want = expected(point["requested"], point["window"])
-    if want is None:
-        return None
+    if want is None:  # fail closed: a point the table cannot judge proves nothing
+        return f"{point['requested']} x {point['window']} d: not in the table"
     peak = point.get("peak_rss_mib")
     if peak is None:
         return f"{point['requested']} x {point['window']} d: the measurement failed"
