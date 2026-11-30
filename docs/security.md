@@ -232,7 +232,13 @@ stored, the caller gets an error instead of the data.
   admin 10004. All secret files lie in one volume mounted read only, but each file
   belongs to the uid of its service with mode 0400, so MCP cannot read the settings key
   (which decrypts the stored Home Assistant token) or the admin keys of `admin.env` and
-  `ingest.env` (`test_compose_mcp_cannot_read_the_secret_files_of_other_services`).
+  `ingest.env`. A unit test checks that `user:` in `compose.yaml` matches the owners
+  `secrets-init` sets; the upgrade test in CI checks on the running stack that MCP
+  cannot read the other files.
+- `secrets-init` is the one service that runs as root: a one-shot on every start with
+  `CHOWN`, `FOWNER` and `DAC_READ_SEARCH` only. Besides the secrets volume it mounts
+  `mcp-data`, to give the volume of an older installation to uid 10003; on later starts
+  it changes nothing there.
 - Dagster's web UI is bound to `127.0.0.1` by default and sits behind the admin sign-in.
 
 ## 10. Supply chain

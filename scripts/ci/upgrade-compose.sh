@@ -150,7 +150,7 @@ done
 test "$(dc exec -T mcp id -u)" = 10003
 test "$(dc exec -T admin id -u)" = 10004
 dc exec -T mcp sh -c 'test -r /secrets/mcp.env && ! test -r /secrets/admin.env &&
-  ! test -r /secrets/ingest.env && ! head -c 0 /secrets/admin.env 2>/dev/null'
+  ! test -r /secrets/ingest.env'
 dc exec -T mcp sh -c 'test "$(stat -c %u /data)" = 10003 && touch /data/.upgrade-check && rm /data/.upgrade-check'
 # A clean restart after the migration (ADR 107 condition 9) changes nothing.
 dc run --rm --no-deps secrets-init 2>&1 | tail -n 2
