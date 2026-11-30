@@ -182,3 +182,22 @@ def test_own_volumes_does_nothing_without_root(
 ) -> None:
     monkeypatch.setattr(ss.os, "geteuid", lambda: 1000)
     assert ss.own_volumes({tmp_path: ss.UID_MCP}) == []
+
+
+def test_init_writes_each_file_with_the_owner_and_mode_of_its_service(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The write path, not only the model: chown as root is captured."""
+    owners: dict[str, int] = {}
+    monkeypatch.setattr(ss.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(
+        ss.os, "chown", lambda path, uid, gid: owners.__setitem__(Path(path).name, uid)
+    )
+    ss.init(tmp_path, env={})
+    files = {f".{c.name}.env.tmp": c.uid for c in ss.CONSUMERS}
+    assert {k: v for k, v in owners.items() if k in files} == files
+    assert owners[".mcp.env.tmp"] == ss.UID_MCP
+    assert owners[".admin.env.tmp"] == ss.UID_ADMIN
+    assert owners[".ingest.env.tmp"] == ss.UID_XOMTRA
+    for c in ss.CONSUMERS:
+        assert stat.S_IMODE((tmp_path / f"{c.name}.env").stat().st_mode) == 0o400
