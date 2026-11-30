@@ -136,16 +136,25 @@ def world() -> Iterator[Path]:
 # ---- static: compose, secretstore and images agree ------------------------------------
 
 
+# Third-party images that mount the secrets volume without `user:`; they start as root
+# (postgres drops to 999 itself). Any other service whose uid cannot be determined fails.
+THIRD_PARTY = {"postgres": "postgres:", "seaweedfs": "chrislusf/seaweedfs:"}
+
+
 def test_no_other_service_runs_as_the_uid_of_mcp_or_admin() -> None:
     """Every service that mounts the secrets volume: only `mcp` has UID_MCP and only
-    `admin` has UID_ADMIN; third-party images (postgres, seaweedfs) never get them."""
+    `admin` has UID_ADMIN. A service whose uid is unknown (new image, no `user:`) fails
+    unless it is one of the listed third-party images."""
     seen: dict[int, set[str]] = {}
     for name, service in _services().items():
         if "secrets" not in _mounts(service).values():
             continue
         uid = _effective_uid(service)
-        if uid is not None:
-            seen.setdefault(uid, set()).add(name)
+        if uid is None:
+            assert name in THIRD_PARTY, f"{name}: mounts secrets, uid unknown"
+            assert str(service.get("image", "")).startswith(THIRD_PARTY[name]), name
+            continue
+        seen.setdefault(uid, set()).add(name)
     assert seen.get(ss.UID_MCP) == {"mcp"}
     assert seen.get(ss.UID_ADMIN) == {"admin"}
 
@@ -341,7 +350,6 @@ def test_own_volumes_does_not_follow_links_out_of_the_volume(world: Path) -> Non
     # Links left by the old uid, so the migration does touch them.
     for p in (volume, volume / "file-link", volume / "dir-link"):
         os.lchown(p, ss.UID_XOMTRA, ss.UID_XOMTRA)
-    # A hard link to /secrets fails with EXDEV in the containers (other mount).
     assert len(ss.own_volumes({volume: ss.UID_MCP})) == 3
     assert (volume / "file-link").lstat().st_uid == ss.UID_MCP
     assert (secrets / "admin.env").stat().st_uid == ss.UID_ADMIN
@@ -404,13 +412,45 @@ def test_own_volumes_resists_a_directory_swapped_for_a_symlink(world: Path) -> N
         assert attacker.stdout is not None
         assert attacker.stdout.readline().strip() == "ready"
         for _ in range(150):
-            with contextlib.suppress(FileNotFoundError):
+            # The renames also hit finding U3 (a vanished directory); that is tested
+            # below, here only the owners count.
+            with contextlib.suppress(FileNotFoundError, NotADirectoryError):
                 ss.own_volumes({volume: ss.UID_MCP})
             assert (secrets / "admin.env").stat().st_uid == ss.UID_ADMIN
             assert (secrets / "ingest.env").stat().st_uid == ss.UID_XOMTRA
     finally:
         attacker.kill()
         attacker.wait()
+
+
+@root
+def test_own_volumes_does_not_descend_into_a_directory_swapped_for_a_symlink(
+    world: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deterministic companion of the race test: right after the walk listed `d` (a
+    directory), MCP replaces it with a link to /secrets before the walk descends."""
+    secrets = world / "secrets"
+    ss.init(secrets, env={}, detected=None)
+    volume = world / "mcp-data"
+    (volume / "d").mkdir(parents=True)
+    (volume / "d" / "admin.env").write_text("planted")
+    os.chown(volume, ss.UID_XOMTRA, ss.UID_XOMTRA)
+    real_ids = ss._ids
+    swapped: list[str] = []
+
+    def ids(name: str | Path, dir_fd: int | None = None) -> tuple[int, int]:
+        if name == "d" and dir_fd is not None and not swapped:
+            os.unlink("d/admin.env", dir_fd=dir_fd)
+            os.rmdir(name, dir_fd=dir_fd)
+            os.symlink(str(secrets), name, dir_fd=dir_fd)
+            swapped.append(str(name))
+        return real_ids(name, dir_fd)
+
+    monkeypatch.setattr(ss, "_ids", ids)
+    ss.own_volumes({volume: ss.UID_MCP})
+    assert swapped  # the hook fired
+    assert (secrets / "admin.env").stat().st_uid == ss.UID_ADMIN
+    assert (secrets / "ingest.env").stat().st_uid == ss.UID_XOMTRA
 
 
 @root
