@@ -21,6 +21,7 @@ import ipaddress
 import logging
 import os
 import platform
+import re
 import shutil
 from collections import Counter
 from collections.abc import Awaitable, Callable
@@ -130,11 +131,32 @@ def check(bundle: dict[str, Any]) -> dict[str, Any]:
                     raise BundleError(f"{section}.{key}: not allowed {sorted(extra)}")
                 for name, item in leaf.items():
                     _scalar(f"{section}.{key}.{name}", item)
-                    if section == "tokens" and not isinstance(item, int):
-                        raise BundleError("tokens: only counts")
+                    if section == "tokens" and not (
+                        isinstance(item, int) and _full(_ROLE, name)
+                    ):
+                        raise BundleError("tokens: only counts per xomtra role")
             else:
                 _scalar(f"{section}.{key}", leaf)
+                shape = _SHAPES.get((section, key))
+                if shape is not None and leaf is not None and not shape(leaf):
+                    raise BundleError(f"{section}.{key}: not of the expected form")
     return bundle
+
+
+# Values from outside (Home Assistant, the access store) must also have a fixed shape.
+_VERSION = re.compile(r"[0-9][0-9A-Za-z.+-]{0,31}")
+_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+_ROLE = re.compile(r"xomtra\.[A-Za-z][A-Za-z0-9_-]{0,31}")
+_SENTENCES = frozenset(sentence for _, sentence in status.EXPLANATIONS) | {status.FALLBACK}
+_SHAPES: dict[tuple[str, str], Callable[[object], bool]] = {
+    ("home_assistant", "error"): lambda v: v in _SENTENCES,
+    ("home_assistant", "error_type"): lambda v: _full(_IDENTIFIER, v),
+    ("home_assistant", "version"): lambda v: _full(_VERSION, v),
+}
+
+
+def _full(pattern: re.Pattern[str], value: object) -> bool:
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
 
 
 def _scalar(where: str, value: object) -> None:
@@ -239,8 +261,10 @@ async def _home_assistant(app: AdminApp) -> dict[str, Any]:
         if not ha.get("ok"):
             out["error"] = ha.get("error")  # one of the fixed sentences of status.explain
             out["error_type"] = ha.get("error_type")
-        for key in ("version", "areas", "devices", "entities"):
-            if key in ha:
+        if _full(_VERSION, ha.get("version")):
+            out["version"] = ha["version"]
+        for key in ("areas", "devices", "entities"):
+            if isinstance(ha.get(key), int):
                 out[key] = ha[key]
     return out
 

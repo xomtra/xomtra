@@ -67,7 +67,7 @@ def _timed_out(c: BaseException) -> bool:
 
 
 # The first cause in the chain that matches decides the sentence (translated in the GUI).
-_EXPLANATIONS: list[tuple[Callable[[BaseException], bool], str]] = [
+EXPLANATIONS: list[tuple[Callable[[BaseException], bool], str]] = [
     (
         lambda c: isinstance(c, HAAuthError),
         "Home Assistant rejected the access token. Create a new long-lived access token "
@@ -113,16 +113,19 @@ _EXPLANATIONS: list[tuple[Callable[[BaseException], bool], str]] = [
 ]
 
 
+FALLBACK = "Home Assistant cannot be reached at this address."
+
+
 def explain(err: BaseException) -> str:
     """A sentence for the admin GUI on why Home Assistant cannot be reached (translated).
 
     The technical message stays next to it as a detail.
     """
     for cause in _causes(err):
-        for matches, sentence in _EXPLANATIONS:
+        for matches, sentence in EXPLANATIONS:
             if matches(cause):
                 return sentence
-    return "Home Assistant cannot be reached at this address."
+    return FALLBACK
 
 
 def _rows(cur: duckdb.DuckDBPyConnection, sql: str, params: Any = None) -> list[Row]:
