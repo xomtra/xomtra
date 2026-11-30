@@ -175,7 +175,8 @@ REPLIES: dict[str, tuple[Any, bool]] = {
 
 LOW_ENABLED_STRING = pytest.mark.xfail(
     strict=True,
-    reason="N193-1 nizka (zpevneni): HAUser.from_reply takes any truthy 'enabled' "
+    raises=AssertionError,
+    reason="N193-1 low (hardening): HAUser.from_reply takes any truthy 'enabled' "
     "(the string 'false', a number, a list) as two-factor authentication on. Home "
     "Assistant sends a boolean today, so this needs a changed or untrusted HA reply; "
     "fail-closed parsing would accept only `enabled is True`. Same rule for the "
@@ -365,8 +366,8 @@ async def test_signing_out_ends_the_session_from_before(fake_ha: tuple[FakeHA, s
         assert out.status_code == 303
     async with after.client(cookie) as client:
         page = await client.get("/admin/")
-    assert page.status_code != 200
-    assert "/login" in page.headers.get("location", "")
+    assert page.status_code == 303
+    assert page.headers["location"].endswith("/admin/login")
 
 
 # ---- Ingress stays an exception only behind Ingress -------------------------------------
@@ -390,8 +391,8 @@ async def test_forged_ingress_headers_do_not_sign_in_outside_the_add_on(
     site = Site(url)
     async with site.client() as client:
         resp = await client.get(path, headers=FORGED_INGRESS)
-    assert resp.status_code in {302, 303, 401, 403}, (path, resp.status_code)
-    assert "/login" in resp.headers.get("location", "/login")
+    assert resp.status_code in {302, 303}, (path, resp.status_code)
+    assert resp.headers["location"].endswith("/admin/login"), resp.headers
     assert _session(resp) is None
 
 
@@ -404,7 +405,7 @@ async def test_ingress_mode_refuses_headers_not_from_the_supervisor() -> None:
         access=MemoryAccessStore(),
     )
     async with httpx2.AsyncClient(
-        transport=httpx2.ASGITransport(app=admin.build(), client=("192.168.1.50", 40000)),
+        transport=httpx2.ASGITransport(app=admin.build(), client=("192.0.2.50", 40000)),
         base_url=BASE,
     ) as client:
         for path in ("/", "/tokens", "/auth/callback"):
