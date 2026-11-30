@@ -272,7 +272,8 @@ def test_news_false_starts_no_job_and_touches_neither_network_nor_news_store(
 
 def test_news_false_holds_whatever_the_news_store_says(monkeypatch: pytest.MonkeyPatch) -> None:
     """``env AND admin`` (§10): with ``false`` in the configuration nothing reads the
-    stored state (an overdue attempt, a toggle a later PR may store) at all."""
+    stored state (an overdue attempt, a toggle a later PR may store) at all. The guard
+    makes building the news store or connecting to it fail the test."""
     calls = _guard_network_and_db(monkeypatch)
     for count in (True, False):
         audit = MemoryAudit()
@@ -377,6 +378,8 @@ def test_compose_passes_both_switches_only_to_the_admin() -> None:
     holders = [s.split(":", 1)[0] for s in services if "XOMTRA_NEWS" in s]
     assert holders == ["admin"]
     # A value set in .env goes through unchanged; only an unset or empty one is "true".
+    # Default on is the recorded exception from fail-closed (ADR 075 v2.1 §10, confirmed
+    # by the maintainer, docs/security.md §13); this pins it so a change is deliberate.
     assert "XOMTRA_NEWS: ${XOMTRA_NEWS:-true}" in text
     assert "XOMTRA_NEWS_COUNT: ${XOMTRA_NEWS_COUNT:-true}" in text
 
@@ -573,12 +576,22 @@ def test_every_request_has_a_stored_attempt_record_before_it(net: Any, down: set
 
 
 def test_audit_down_at_check_does_not_repeat_the_attempt_the_same_day(net: Any) -> None:
-    """N2: the state was stored, so the failed audit causes no retry storm."""
+    """N2: the state was stored, so a failed result record causes no retry storm:
+    with an accepted file at most one attempt a UTC day, over several days."""
+    clock = Clock(on_sleep=fresh(net), stop_after=300)
     net.serve(nf.signed(doc(9, START)))
-    clock = Clock(stop_after=20)
-    run(job(MemoryStore(due_state()), Audit(fail={"news_check"}), clock))
-    days = {d.date() for d in [START, clock.now]}
-    assert len(feed_requests(net)) <= len(days) + 1
+    audit = Audit(fail={"news_check"})
+    days: list[Any] = []
+
+    async def recording(tool: str, arguments: dict[str, Any]) -> None:
+        if tool == "news_attempt":
+            days.append(clock.now.date())
+        await audit(tool, arguments)
+
+    run(job(MemoryStore(due_state()), recording, clock))
+    assert (clock.now.date() - START.date()).days >= 3
+    assert len(days) == len(set(days))  # one attempt per day
+    assert len(feed_requests(net)) == len(days)
 
 
 def test_audit_down_at_start_never_reaches_the_network(net: Any) -> None:
