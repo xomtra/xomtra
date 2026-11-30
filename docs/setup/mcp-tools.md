@@ -207,7 +207,8 @@ and in `auto` the next night's window follows the past nights with the same budg
 
 In `auto` the worker stops the analysis process once its resident memory passes the
 budget (it watches `VmRSS`; no `RLIMIT_AS`, which DuckDB's reserved address space would
-trip). A fixed window runs without this limit, as it is. A run that runs out of memory
+trip). A fixed window runs without this limit, as it is, except when the stored
+settings cannot be read: then the budget of the environment applies in both modes. A run that runs out of memory
 (over the budget, `MemoryError`, or killed like by the kernel's OOM killer) is retried at
 once, one step shorter, also with a fixed window; the retry is the run with the trigger
 `retry-out-of-memory`. There is no second retry, and 30 days cannot get shorter. The

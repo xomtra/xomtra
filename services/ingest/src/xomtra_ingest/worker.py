@@ -584,8 +584,9 @@ class Scheduler:
         try:
             return tasks.analysis_memory_limit_mib(self.settings, stored=False)
         except Exception:  # the settings were validated at start: not expected
-            logger.exception("Memory limit not readable: the analysis runs without it")
-            return None
+            fallback = analysis_window.DEFAULT_BUDGET_MIB["lite"]
+            logger.exception("Memory limit not readable: the analysis gets %d MiB", fallback)
+            return fallback
 
     def restate_caught_up(self) -> bool:
         """Restate silver for new catch-up gaps of the stream; False if none."""
