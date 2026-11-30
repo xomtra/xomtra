@@ -158,6 +158,24 @@ dc exec -T mcp sh -c 'test -r /secrets/mcp.env && test -e /secrets/admin.env &&
 dc exec -T mcp sh -c 'test "$(stat -c %u /data)" = 10003 && touch /data/.upgrade-check && rm /data/.upgrade-check'
 # Content of the previous version (a 0700 tree of 10001) was migrated, not only /data.
 test "$(dc exec -T mcp stat -c %u /data/upgrade-seed/x/f)" = 10003
+# ADR 107 point 2: outside its loopback SeaweedFS listens only on S3 (8333) and its gRPC
+# (18333). An allowlist of the sockets in LISTEN, so that a new listener after an update
+# of SeaweedFS fails here.
+dc exec -T seaweedfs sh -c 'cat /proc/net/tcp; cat /proc/net/tcp6 2>/dev/null || true' | python3 -c '
+import sys
+allowed = {8333, 18333}
+loopback = ("0100007F", "00000000000000000000000001000000")
+open_ports = set()
+for line in sys.stdin:
+    f = line.split()
+    if len(f) > 3 and f[3] == "0A":  # LISTEN
+        addr, port = f[1].rsplit(":", 1)
+        if addr not in loopback:
+            open_ports.add(int(port, 16))
+assert open_ports, "no listener found outside the loopback (S3 must listen)"
+assert open_ports <= allowed, f"SeaweedFS listens outside the loopback on {sorted(open_ports - allowed)}"
+print("SeaweedFS listens outside the loopback only on", sorted(open_ports))
+'
 # ADR 107 point 2: MCP reads the lake of N-1 as ducklake_reader with the read-only S3
 # identity; neither the catalog nor the object storage takes a write from it.
 dc exec -T mcp python - <<'PY'

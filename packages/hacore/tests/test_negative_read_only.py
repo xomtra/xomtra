@@ -308,7 +308,13 @@ def test_compose_seaweedfs_binds_its_unauthenticated_servers_to_the_loopback() -
     identity. start.sh binds them to the loopback, S3 alone outside it; the upgrade test
     of compose checks the effect from the MCP container."""
     start = (ROOT / "deploy/compose/seaweedfs/start.sh").read_text()
-    for flag in ("-ip=127.0.0.1", "-ip.bind=127.0.0.1", "-s3.ip.bind=0.0.0.0"):
+    for flag in (
+        "-ip=127.0.0.1",
+        "-ip.bind=127.0.0.1",
+        "-s3.ip.bind=0.0.0.0",
+        "-s3.port.iceberg=0",
+        "-s3.port.lance=0",
+    ):
         assert re.search(rf"^\s*{re.escape(flag)}\s*\\?$", start, re.MULTILINE), flag
     compose = yaml.safe_load((ROOT / "deploy/compose/compose.yaml").read_text())
     init = compose["services"]["seaweedfs-init"]
