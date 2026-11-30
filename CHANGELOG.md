@@ -46,6 +46,11 @@ fragments here (ADR 105). Only the release pull request edits this file.
 - The memory table of the analysis window (ADR 078) was measured again, three runs per point: one run varies by about 10 %, so each point now keeps the highest peak measured so far. About two thirds of the cells rose, most by under 10 %, a few by up to 25 %; with a 1 GiB budget 500 series now get 180 days instead of 270, every other window choice stays. (#169)
 - Admin GUI: MCP roles has two tabs, Roles (the built-in roles) and xomtra.Reader (what the Reader does not see); the old address /reader leads there. (#173)
 - Docs name the new admin pages; the backup note of the add-on recommends its own machine with Docker on Linux for backups of the whole history. (#174)
+- In `auto` the add-on's worker stops the nightly analysis once it uses more memory than its budget (ADR 078), checked every second, which lowers the risk that the analysis takes the memory of Home Assistant; the run is retried one window shorter. A fixed window runs without this limit. Only a run out of memory in the correlations (or before its first step) is retried; out of memory in the catalog profile, the outside temperature or the anomalies is a failed run without a retry, since a shorter correlation window does not help there. The run record names the step (`phase`). When the stored settings cannot be read, the budget of the environment applies, also to a fixed window. (#180)
+
+### Fixed
+
+- The peak memory of the nightly analysis (`peak_rss_mib`) included the memory of the worker that started it, so the window could shrink without need; it is now the analysis process's own peak. (#180)
 
 ### Security
 

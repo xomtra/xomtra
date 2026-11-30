@@ -208,6 +208,22 @@ def sync_outside_temperature(settings: IngestSettings | None = None) -> dict[str
     return result.as_dict()
 
 
+def analysis_memory_limit_mib(
+    settings: IngestSettings | None = None, *, stored: bool = True
+) -> int | None:
+    """The limit of the nightly analysis process in MiB: its memory budget (ADR 078
+    points 1b, 2) in ``auto``; None with a fixed window, which runs as it is, even above
+    the budget. Without the stored settings (``stored`` False: they could not be read)
+    the window they may set is unknown, so the budget applies in both modes."""
+    s = settings or IngestSettings()
+    if stored:
+        s = analysis_store.with_overrides(s)
+        if s.analysis_window != "auto":
+            return None
+    ram = analysis_window.mem_total_mib()
+    return analysis_window.budget(s.edition.value, s.analysis_memory_budget, ram).mib
+
+
 def correlation_windows(
     s: IngestSettings,
     series: int,
