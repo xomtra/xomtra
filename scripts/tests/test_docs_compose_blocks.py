@@ -351,6 +351,8 @@ worker-1  | 2026-11-30T21:00:06Z INFO x: HTTPS://HA.EXAMPLE.NET/api, wss://ha.ex
 worker-1  | 2026-11-30T21:00:07Z 2026-11-30 21:00:07,000 INFO xomtra_mcp.admin.app: started in 0.5 s
 worker-1  | 2026-11-30T21:00:08Z INFO xomtra_mcp.lock.store: held,sensor.attic_temp
 worker-1  | 2026-11-30T21:00:09Z INFO x: sun.sun, group.family_phones, image_processing.porch_cam
+admin-1  | 2026-11-30T21:00:10Z INFO x: token=plantedtok1 secret: plantedsec2 api_key="plantedkey3"
+admin-1  | 2026-11-30T21:00:11Z INFO x: {{"password": "plantedpw4", "SECRET_KEY": 'plantedsk5', "n": 1}}
 """  # noqa: E501 (real log lines)
 PLANTED = (
     "192.0.2.10",
@@ -370,6 +372,11 @@ PLANTED = (
     "attic",
     "family_phones",
     "porch_cam",
+    "plantedtok1",
+    "plantedsec2",
+    "plantedkey3",
+    "plantedpw4",
+    "plantedsk5",
     "fe80::1",
 )
 
@@ -401,6 +408,8 @@ def test_log_block_redacts_and_numbers_entities(env: dict[str, str]) -> None:
     assert "xomtra_mcp.lock.store: held,sensor.e4" in text  # whole entity IDs only
     assert "Basic <token>" in text
     assert "sun.e5, group.e6, image_processing.e7" in text
+    assert 'token=<redacted> secret: <redacted> api_key="<redacted>"' in text  # names stay
+    assert '{"password": "<redacted>", "SECRET_KEY": \'<redacted>\', "n": 1}' in text
     assert "HTTPS://<host>/api, wss://<host>/ws, [<ip6>]:8123, <ip6>" in text
     assert "docker compose logs --since 24h" in (Path(env["STATE"]) / "log").read_text()
 
