@@ -295,7 +295,15 @@ async def test_reader_my_token_page_is_short_and_own_only() -> None:
         )
     assert issued.status_code == 200
     async with await _client(admin, app, "u-reader") as client:
+        own = await client.post(
+            f"{PREFIX}/tokens/issue",
+            data={"description": "reader phone", "role": "xomtra.Admin", "days": "30"},
+            headers={"sec-fetch-site": "same-origin", "origin": BASE},
+        )
         page = await client.get(f"{PREFIX}/tokens")
+    assert own.status_code == 200
+    assert "reader phone" in page.text  # their own token is listed
+    assert "xomtra.Admin" not in page.text  # the asked Admin role was not given
     assert page.status_code == 200
     assert "<h1>My token</h1>" in page.text
     assert "admin laptop" not in page.text  # not the tokens of others

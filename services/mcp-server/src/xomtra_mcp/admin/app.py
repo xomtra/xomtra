@@ -1818,7 +1818,7 @@ class AdminApp:
             # shows how to connect the client.
             body = (
                 "<p class=muted>Each device or app gets its own token. It is shown once; "
-                "only its hash is stored.</p>" + self._entra_note() + form + listing
+                "only its hash is stored.</p>" + form + listing
             )
             return HTMLResponse(page("MCP tokens", body, user.get("username")))
         body = (
