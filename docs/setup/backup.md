@@ -90,8 +90,10 @@ echo "Backup in $B (it holds every key: keep it like a password)"
 On the same version of xomtra as the backup (upgrade afterwards). On a new machine
 download and unpack that release first with the block of [Docker Compose, step 1](docker.md#1-install),
 its `VERSION=` set to the version of the backup and without its last two `docker compose`
-lines, so that it does not start; on the same machine remove the old stack first with
-`docker compose down -v` in its directory (this deletes its volumes).
+lines, so that it does not start. On the same machine keep the stack directory (the
+install block refuses an existing `~/xomtra`): in it remove the old stack with
+`docker compose down -v` (this deletes its volumes), and in the block below `cd` to that
+directory instead of `~/xomtra/deploy/compose`.
 
 ```bash
 cd ~/xomtra/deploy/compose               # the stack directory
