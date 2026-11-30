@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.1 - 2026-11-30
+
+### Security
+
+- News channel: new pinned signing keys k1 `FBA6C10B9D1BA21C` and k2 `016B73492BEE2142`. The keys pinned in 0.12.0 were replaced before any news file was signed with them, so 0.12.0 shows no news; upgrade to receive them. (#148)
+
 ## 0.12.0 - 2026-11-29
 
 ### Upgrade notes
@@ -363,37 +369,5 @@
 - Docs (local access) and the Connect page: trusting xomtra's CA is required for Claude
   Desktop and Claude Code, with the commands for macOS, Windows and Linux and how to
   compare the fingerprint on both sides.
-
-## 0.9.1 - 2026-11-27
-
-### Added
-
-- Findings record their provenance in `catalog.finding` and the weekly snapshots:
-  `analyzer` (`correlations` or `anomalies`), `pack` and `pack_version` (the parameter
-  pack, `home`) and `source_instance` (`ha`). The columns are added to existing lakes on
-  the next analysis run; older rows stay empty (ADR 089, preparation for data plugins).
-- Development: `uv run lint-imports` checks the boundaries between the domain-neutral
-  modules and the Home Assistant modules (import-linter contracts, also in CI).
-
-### Changed
-
-- Docker compose: the installation ends with the one-time setup link on the terminal,
-  `docker compose up -d && docker compose exec admin xomtra-admin setup-link`, instead of
-  searching for it in `docker compose logs admin` (where it stays as well). The new
-  command `xomtra-admin setup-link` prints the link while Home Assistant is not
-  connected, and where to sign in once it is.
-- Docs (Docker compose): new step "0. Address" (the LAN address works without settings;
-  a name goes into `.env` before the first start and only has to resolve on the
-  clients). Changing the address later needs `docker compose up -d --force-recreate`,
-  not just `up -d`, so that every service takes the new address.
-
-### Fixed
-
-- Docker compose: the first `docker compose up -d` of a new installation could stop with
-  "dependency failed to start: container xomtra-seaweedfs-1 is unhealthy". SeaweedFS
-  started alongside `secrets-init`, exited before its S3 keys were written, and compose
-  gave up although the container came up healthy a few seconds later. SeaweedFS now
-  waits for `secrets-init`; a test checks that every service reading the secrets volume
-  does (full and lite edition).
 
 Older versions: https://github.com/xomtra/xomtra/blob/main/CHANGELOG.md
