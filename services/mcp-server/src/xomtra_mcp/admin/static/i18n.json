@@ -533,7 +533,9 @@
    "A user has one role; their MCP tokens and Claude connectors have the same role. An admin may limit a token to xomtra.Reader.": "Uživatel má jednu roli; jeho MCP tokeny a konektory Claude mají stejnou roli. Správce může token omezit na xomtra.Reader.",
    "For a robust setup with backups of the whole history, run xomtra on its own machine with Docker on Linux and back up that machine.": "Pro robustní řešení se zálohou celé historie provozujte xomtru na samostatném stroji s Dockerem na Linuxu a zálohujte celý stroj.",
    "A stored value wins over the ingest's environment variable, which wins over the default. The next analysis run (daily) uses it, without a restart. The statistical thresholds of the methods (false discovery rates, z thresholds, windows of the baseline) are fixed and calibrated, so they are not set here (ADR 113).": "Uložená hodnota má přednost před proměnnou prostředí ingestu a ta před výchozí hodnotou. Použije ji příští běh analýzy (denně), bez restartu. Statistické prahy metod (míry falešných objevů, prahy z, okna základny) jsou pevné a kalibrované, proto se zde nenastavují (ADR 113).",
-   "(no longer applied, ADR 113)": "(už se nepoužívá, ADR 113)"
+   "(no longer applied, ADR 113)": "(už se nepoužívá, ADR 113)",
+   "Download diagnostics": "Stáhnout diagnostiku",
+   "for a support request: versions, settings and status, without secrets, addresses or entities. It is not sent anywhere; check it before you share it.": "pro žádost o podporu: verze, nastavení a stav, bez tajemství, adres a entit. Nikam se neodesílá; před sdílením si ji prohlédněte."
   },
   "de": {
    "(max 300)": "(max. 300)",
@@ -1024,7 +1026,9 @@
    "A user has one role; their MCP tokens and Claude connectors have the same role. An admin may limit a token to xomtra.Reader.": "Ein Benutzer hat eine Rolle; seine MCP-Tokens und Claude-Konnektoren haben dieselbe Rolle. Ein Admin kann einen Token auf xomtra.Reader beschränken.",
    "For a robust setup with backups of the whole history, run xomtra on its own machine with Docker on Linux and back up that machine.": "Für eine robuste Lösung mit Backups des gesamten Verlaufs betreib xomtra auf einer eigenen Maschine mit Docker unter Linux und sichere die ganze Maschine.",
    "A stored value wins over the ingest's environment variable, which wins over the default. The next analysis run (daily) uses it, without a restart. The statistical thresholds of the methods (false discovery rates, z thresholds, windows of the baseline) are fixed and calibrated, so they are not set here (ADR 113).": "Ein gespeicherter Wert hat Vorrang vor der Umgebungsvariable des Ingest, diese vor dem Standard. Der nächste Analyselauf (täglich) verwendet ihn, ohne Neustart. Die statistischen Schwellen der Methoden (Falscherkennungsraten, z-Schwellen, Fenster der Basislinie) sind fest und kalibriert, deshalb stellst du sie hier nicht ein (ADR 113).",
-   "(no longer applied, ADR 113)": "(wird nicht mehr angewendet, ADR 113)"
+   "(no longer applied, ADR 113)": "(wird nicht mehr angewendet, ADR 113)",
+   "Download diagnostics": "Diagnose herunterladen",
+   "for a support request: versions, settings and status, without secrets, addresses or entities. It is not sent anywhere; check it before you share it.": "für eine Support-Anfrage: Versionen, Einstellungen und Status, ohne Geheimnisse, Adressen oder Entitäten. Sie wird nirgendwohin gesendet; prüfe sie, bevor du sie teilst."
   },
   "nl": {
    "(max 300)": "(max. 300)",
@@ -1513,7 +1517,9 @@
    "A user has one role; their MCP tokens and Claude connectors have the same role. An admin may limit a token to xomtra.Reader.": "Een gebruiker heeft één rol; zijn MCP-tokens en Claude-connectoren hebben dezelfde rol. Een beheerder kan een token beperken tot xomtra.Reader.",
    "For a robust setup with backups of the whole history, run xomtra on its own machine with Docker on Linux and back up that machine.": "Voor een robuuste opzet met back-ups van de hele geschiedenis draai je xomtra op een eigen machine met Docker op Linux en maak je een back-up van die hele machine.",
    "A stored value wins over the ingest's environment variable, which wins over the default. The next analysis run (daily) uses it, without a restart. The statistical thresholds of the methods (false discovery rates, z thresholds, windows of the baseline) are fixed and calibrated, so they are not set here (ADR 113).": "Een opgeslagen waarde gaat voor de omgevingsvariabele van de ingest, en die voor de standaard. De volgende analyse-run (dagelijks) gebruikt hem, zonder herstart. De statistische drempels van de methoden (false discovery rates, z-drempels, vensters van de basislijn) liggen vast en zijn gekalibreerd, daarom worden ze hier niet ingesteld (ADR 113).",
-   "(no longer applied, ADR 113)": "(wordt niet meer toegepast, ADR 113)"
+   "(no longer applied, ADR 113)": "(wordt niet meer toegepast, ADR 113)",
+   "Download diagnostics": "Diagnose downloaden",
+   "for a support request: versions, settings and status, without secrets, addresses or entities. It is not sent anywhere; check it before you share it.": "voor een supportvraag: versies, instellingen en status, zonder geheimen, adressen of entiteiten. Ze wordt nergens heen gestuurd; controleer ze voordat je ze deelt."
   },
   "pl": {
    "(max 300)": "(maks. 300)",
@@ -2004,7 +2010,9 @@
    "A user has one role; their MCP tokens and Claude connectors have the same role. An admin may limit a token to xomtra.Reader.": "Użytkownik ma jedną rolę; jego tokeny MCP i konektory Claude mają tę samą rolę. Administrator może ograniczyć token do xomtra.Reader.",
    "For a robust setup with backups of the whole history, run xomtra on its own machine with Docker on Linux and back up that machine.": "Aby mieć solidne rozwiązanie z kopią całej historii, uruchom xomtra na osobnej maszynie z Dockerem na Linuksie i rób kopię całej maszyny.",
    "A stored value wins over the ingest's environment variable, which wins over the default. The next analysis run (daily) uses it, without a restart. The statistical thresholds of the methods (false discovery rates, z thresholds, windows of the baseline) are fixed and calibrated, so they are not set here (ADR 113).": "Zapisana wartość ma pierwszeństwo przed zmienną środowiskową ingestu, a ta przed wartością domyślną. Używa jej następne uruchomienie analizy (codziennie), bez restartu. Statystyczne progi metod (odsetki fałszywych odkryć, progi z, okna linii bazowej) są stałe i skalibrowane, dlatego nie ustawia się ich tutaj (ADR 113).",
-   "(no longer applied, ADR 113)": "(już nie jest stosowane, ADR 113)"
+   "(no longer applied, ADR 113)": "(już nie jest stosowane, ADR 113)",
+   "Download diagnostics": "Pobierz diagnostykę",
+   "for a support request: versions, settings and status, without secrets, addresses or entities. It is not sent anywhere; check it before you share it.": "do zgłoszenia pomocy: wersje, ustawienia i stan, bez sekretów, adresów i encji. Nie jest nigdzie wysyłana; sprawdź ją przed udostępnieniem."
   }
  },
  "th": {

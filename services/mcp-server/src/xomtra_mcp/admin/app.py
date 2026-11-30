@@ -67,7 +67,7 @@ from xomtra_mcp.access import (
     PostgresAccessStore,
     principal,
 )
-from xomtra_mcp.admin import bootstrap, i18n, setup, status, view
+from xomtra_mcp.admin import bootstrap, diagnostics, i18n, setup, status, view
 from xomtra_mcp.admin.analysis import (
     FINDING_TYPES,
     Change,
@@ -954,7 +954,23 @@ class AdminApp:
         if disk and disk[1]:
             body += disk[1]
         body = note + body + await self._findings(request)
+        body += (
+            f"<p class=muted><a href='{prefix()}/diagnostics'>Download diagnostics</a> "
+            "for a support request: versions, settings and status, without secrets, "
+            "addresses or entities. It is not sent anywhere; check it before you share "
+            "it.</p>"
+        )
         return HTMLResponse(page("Overview", body, user.get("username")), status_code)
+
+    async def download_diagnostics(self, _: Request, user: dict[str, Any]) -> Response:
+        """The diagnostic bundle as a download (ADR 114); the gate audits the view."""
+        bundle = await diagnostics.collect(self)
+        name = diagnostics.filename(bundle)
+        return Response(
+            json.dumps(bundle, ensure_ascii=False, indent=2, default=str),
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        )
 
     async def ha_page(self, request: Request, user: dict[str, Any]) -> Response:
         """Home Assistant > Connection: state of the connection and where it is set."""
@@ -2784,6 +2800,7 @@ class AdminApp:
             Route(PREFIX, root),
             # The overview sends every other role to its tokens (see _role_refused).
             Route(f"{PREFIX}/", p("overview", self.overview)),
+            Route(f"{PREFIX}/diagnostics", p("diagnostics", self.download_diagnostics)),
             Route(f"{PREFIX}/catalog", p("catalog", self.catalog)),
             Route(f"{PREFIX}/drift", p("drift", self.drift)),
             Route(f"{PREFIX}/retention", p("retention", self.retention)),
