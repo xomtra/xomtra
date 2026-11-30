@@ -83,7 +83,7 @@ with spaces keeps its words after the first, entity IDs are recognised by the us
 Home Assistant domains only (a domain of a custom integration stays, and a file name
 such as `script.sh` is numbered too, an IPv6 pattern can also replace a `::` in
 other text), and names of people, rooms and devices, user names and the IDs of users and
-of the Entra tenant stay.
+of the Entra tenant stay, as do host names outside URLs.
 Read the file before you share it:
 
 ```bash
@@ -135,6 +135,7 @@ names, names of people, rooms and devices with placeholders, and leave out the l
 - Send the log rather by e-mail to **support@xomtra.com** than in the public issue, and
   write the issue number into the subject. We use it only to solve your problem.
 - Never send tokens, your `.env`, the files of `secrets` or of the databases.
+- Delete the saved diagnostics and log files once the problem is solved.
 
 xomtra sends nothing of this by itself: diagnostics and logs leave your machine only when
 you send them.
