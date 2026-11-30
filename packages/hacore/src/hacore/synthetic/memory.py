@@ -139,7 +139,7 @@ def measure_one(lake: Path, meta: dict[str, Any], window: int) -> dict[str, Any]
             }
         )
         con.execute("SET TimeZone = 'UTC'")
-        con.execute(f"ATTACH '{db}' AS lake")
+        con.execute("ATTACH ? AS lake", [str(db)])
         params = corr.CorrelationParams(
             window_days=window, outside_temp=meta["outside_temp"], timezone=meta["timezone"]
         )

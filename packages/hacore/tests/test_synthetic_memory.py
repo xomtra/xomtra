@@ -107,3 +107,16 @@ def test_a_failed_child_fails_the_check(
     )
     assert memory.main(["--points", "100x30", "--repeat", "1", "--check"]) == 1
     assert "the measurement failed" in capsys.readouterr().err
+
+
+def test_peak_is_this_process_not_the_parent() -> None:
+    """VmHWM of the child itself: ru_maxrss would keep the parent's peak."""
+    import subprocess
+    import sys
+
+    big = b"x" * (300 << 20)  # the parent grows by 300 MiB (written, so resident)
+    code = "from hacore.synthetic import memory; print(memory._peak_mib())"
+    child = subprocess.run(  # noqa: S603 - this interpreter
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+    assert int(child.stdout) < len(big) >> 20
