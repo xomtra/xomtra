@@ -498,6 +498,7 @@ def test_seaweedfs_iceberg_and_lance_refuse_without_keys(seaweedfs: tuple[str, s
         "curl -s -o /dev/null -m 3 -w '%{http_code}' 'http://seaweedfs:9101/v1/namespace/$/list'"
     )
     codes = _from_backend(network, image, script).split()
+    assert len(codes) == 3, codes
     assert all(c in {"401", "403", "000"} for c in codes), codes
 
 
