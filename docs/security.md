@@ -308,10 +308,11 @@ Since 0.8.0 (`XOMTRA_AUTH_MODE=ha` is the default; Entra ID stays an option with
   5 minutes into `access.ha_user`. With a token without admin rights xomtra cannot see
   them; disconnect such users on the page Access.
 
-## 13. Signed news (ADR 075, being built, not active yet)
+## 13. Signed news (ADR 075)
 
-The admin GUI will download news and security notices from `news.xomtra.com`. The code
-that decides whether such a file is trusted is in `hacore.news`.
+The admin GUI downloads news and security notices from `news.xomtra.com`; it is on by
+default (opt-out, ADR 075 §10) and shows on the overview what it sends. The code that
+decides whether such a file is trusted is in `hacore.news`.
 
 - **One request a day, from the admin only.** The admin process downloads
   `https://news.xomtra.com/v1/feed.json` and its signature once a day, at a random time
@@ -319,13 +320,22 @@ that decides whether such a file is trusted is in `hacore.news`.
   server and the ingest never connect there. The request carries only the version and
   the edition (`addon` or `compose`) in the User-Agent and, at most once a day, the
   anonymous count mark `X-Xomtra-Count: 1`; no identifier, no cookie, no data of the
-  installation. No redirect is followed; the whole attempt has a deadline.
+  installation. The server sees the source IP address, as with any request. No
+  redirect is followed; the whole attempt has a deadline.
+- **On by default, a recorded exception.** A missing `XOMTRA_NEWS` means on (opt-out).
+  This is a deliberate exception to the rule that a missing setting ends in a refusal,
+  decided by the maintainer in ADR 075 v2.1 §10 (confirmed 2026-11-30) so that security
+  notices reach installations; it is reviewed before the first paid service and at
+  Gate 1.0. The upgrade notes say so, and the overview shows the channel from the first
+  sign-in.
 - **Off in the configuration.** `XOMTRA_NEWS=false` (add-on option `news`) turns the
   channel off: no job runs and nothing is sent. `XOMTRA_NEWS_COUNT=false` (option
   `news_count`) only drops the count mark. `false` in the configuration cannot be
   turned on again in the admin GUI.
 - **Audit.** The configuration at start (`admin:news_config`) and every attempt
-  (`admin:news_check`, its result names a rule, never content) are written to the audit.
+  (`admin:news_attempt` before it starts, `admin:news_check` with its result, which
+  names a rule, never content) are written to the audit; with the audit down no attempt
+  is made.
 
 - **Signature before parsing.** A file is read only after its minisign signature
   (Ed25519, prehashed) by one of two public keys pinned in the code, and so in the

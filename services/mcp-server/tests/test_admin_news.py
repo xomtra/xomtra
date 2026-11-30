@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import random
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -116,7 +117,8 @@ def test_first_attempt_waits_for_first_due_then_daily(monkeypatch: pytest.Monkey
     job = make_job(store, clock, audit)
     attempts: list[dict[str, Any]] = []
     run_until(job, attempts, 3, monkeypatch)
-    first_due = store.state.first_due if store.state else START
+    assert store.state is not None
+    first_due = store.state.first_due  # stored once, kept by every later attempt
     assert timedelta(hours=1) <= attempts[0]["now"] - START <= timedelta(hours=24)
     assert attempts[0]["now"] >= first_due
     days = [a["now"].date() for a in attempts]
@@ -138,7 +140,28 @@ def test_every_attempt_is_audited_without_content(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(job_mod.news, "attempt", fake_attempt)
     _, result = asyncio.run(job.check(State(first_due=START)))
     assert result.startswith("refused:")
-    assert audit == [("news_check", {"result": ("refused: " + "x" * 200)[:80], "edition": "addon"})]
+    assert audit == [
+        ("news_attempt", {"edition": "addon", "count_enabled": False}),
+        ("news_check", {"result": ("refused: " + "x" * 200)[:80], "edition": "addon"}),
+    ]
+
+
+def test_audit_down_means_no_attempt(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock, store = Clock(START), MemoryStore()
+    job = make_job(store, clock, [])
+
+    async def down(tool: str, arguments: dict[str, Any]) -> None:
+        if tool == "news_attempt":
+            raise RuntimeError("audit down")
+
+    job.audit = down
+
+    def never(*a: Any, **kw: Any) -> tuple[State, str]:
+        raise AssertionError("attempted without an audit record")
+
+    monkeypatch.setattr(job_mod.news, "attempt", never)
+    with pytest.raises(RuntimeError):
+        asyncio.run(job.check(State(first_due=START)))
 
 
 def test_database_down_pauses_and_retries(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -164,7 +187,9 @@ def test_audit_down_at_start_retries_before_any_attempt(monkeypatch: pytest.Monk
     job.audit = write
     attempts: list[dict[str, Any]] = []
     run_until(job, attempts, 1, monkeypatch)
-    assert calls[:2] == ["news_config", "news_config"]
+    # The attempt stops the run, so both records were written before it.
+    assert calls == ["news_config", "news_config", "news_attempt"]
+    assert len(attempts) == 1
 
 
 class MemoryAudit:
@@ -205,3 +230,77 @@ def test_settings_read_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert job is not None
     assert (job.edition, job.count_enabled) == ("addon", False)
+
+
+def test_audit_down_after_an_attempt_pauses_and_goes_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock, store = Clock(START), MemoryStore()
+    calls: list[str] = []
+
+    async def write(tool: str, arguments: dict[str, Any]) -> None:
+        calls.append(tool)
+        if tool == "news_check" and calls.count("news_check") == 1:
+            raise RuntimeError("audit down")
+
+    job = make_job(store, clock, [])
+    job.audit = write
+    attempts: list[dict[str, Any]] = []
+    run_until(job, attempts, 2, monkeypatch)
+    assert job_mod.ERROR_PAUSE.total_seconds() in clock.slept
+    # The failed audit happened after the attempt was stored: no second attempt that day.
+    assert attempts[0]["now"].date() != attempts[1]["now"].date()
+
+
+def test_missing_settings_mean_the_documented_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("XOMTRA_NEWS", "XOMTRA_NEWS_COUNT", "XOMTRA_EDITION"):
+        monkeypatch.delenv(name, raising=False)
+    s = admin_settings()
+    # Opt-out by decision (ADR 075 v2.1 §10); the card in the admin GUI announces it.
+    assert (s.news, s.news_count, s.edition) == (True, True, "full")
+
+
+def test_one_attempt_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two checks at once (the job and, in 2b, a button) never overlap (#135 review)."""
+    import threading
+    import time
+
+    job = make_job(MemoryStore(), Clock(START), [])
+    running, peak = 0, 0
+    guard = threading.Lock()
+
+    def slow_attempt(*a: Any, **kw: Any) -> tuple[State, str]:
+        nonlocal running, peak
+        with guard:
+            running += 1
+            peak = max(peak, running)
+        time.sleep(0.05)
+        with guard:
+            running -= 1
+        return State(first_due=START), "ok"
+
+    monkeypatch.setattr(job_mod.news, "attempt", slow_attempt)
+
+    async def both() -> None:
+        await asyncio.gather(job.check(State(first_due=START)), job.check(State(first_due=START)))
+
+    asyncio.run(both())
+    assert peak == 1
+
+
+def test_store_failing_inside_attempts_never_loops(monkeypatch: pytest.MonkeyPatch) -> None:
+    """hacore.news.attempt returns the old state on a store error (#162 review N1)."""
+    clock, store = Clock(START), MemoryStore()
+    audit: list[tuple[str, dict[str, Any]]] = []
+    job = make_job(store, clock, audit)
+    calls: list[datetime] = []
+
+    def failing_attempt(store_: Any, initial: State, now: datetime, **kw: Any) -> tuple[State, str]:
+        calls.append(now)
+        if len(calls) >= 5:
+            raise Stop
+        return initial, "store unavailable"
+
+    monkeypatch.setattr(job_mod.news, "attempt", failing_attempt)
+    with pytest.raises(Stop):
+        asyncio.run(job.run())
+    gaps = [b - a for a, b in itertools.pairwise(calls)]
+    assert all(g >= job_mod.ERROR_PAUSE for g in gaps)

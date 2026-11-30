@@ -5,7 +5,8 @@ news file (``hacore.news.attempt``); only the admin does, never the MCP server o
 ingest. ``XOMTRA_NEWS=false`` turns the channel off and ``XOMTRA_NEWS_COUNT=false`` only
 the count mark; ``false`` in the configuration cannot be overridden in the admin GUI.
 
-Every attempt goes to the audit with its result, which names a rule and never content.
+Every attempt goes to the audit before it starts and again with its result, which names
+a rule and never content; with the audit down nothing is attempted.
 Nothing leaves the job: an error is logged and the job carries on (ADR 075 §9).
 """
 
@@ -92,6 +93,12 @@ class NewsJob:
                     await self.sleep(min(wait, MAX_SLEEP).total_seconds())
                     continue
                 state, _ = await self.check(state)
+                if schedule.next_attempt(state, self.clock(), self.rng)[1] <= self.clock():
+                    # No progress (the news store failed inside the attempt): never a
+                    # tight loop, pause and load the stored state again (#162 review N1).
+                    logger.warning("news: attempt made no progress; next try in %s", ERROR_PAUSE)
+                    state = None
+                    await self.sleep(ERROR_PAUSE.total_seconds())
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -107,6 +114,11 @@ class NewsJob:
     async def check(self, state: schedule.State) -> tuple[schedule.State, str]:
         """One attempt and its audit record."""
         async with self._lock:
+            # Recorded before anything can leave: with the audit down there is no attempt
+            # (the error reaches run(), which pauses) (#162 negative tests N2).
+            await self.audit(
+                "news_attempt", {"edition": self.edition, "count_enabled": self.count_enabled}
+            )
             now = self.clock()
             new, result = await asyncio.to_thread(
                 news.attempt,
