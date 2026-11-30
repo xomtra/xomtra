@@ -7,8 +7,9 @@ DuckDB file shaped like the silver layer, runs ``correlations.run`` for every po
 a fresh process (DuckDB ``memory_limit=512MB``, 2 threads, as the table was measured)
 and prints one JSON line per point with its peak resident memory. With ``--check`` it
 fails when a peak is more than 10 % above the upper envelope of
-``CORRELATION_PEAK_MIB`` that the window choice uses: the chosen window would then not
-fit the budget.
+``CORRELATION_PEAK_MIB`` that the window choice uses. It is a regression guard of the
+table: the choice keeps 10 % of the budget in reserve, which a peak within the
+tolerance may use up, but not exceed.
 """
 
 from __future__ import annotations
