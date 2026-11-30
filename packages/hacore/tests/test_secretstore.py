@@ -3,6 +3,9 @@
 import os
 import re
 import stat
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -302,7 +305,7 @@ def test_addon_writes_one_file_per_service_with_only_its_values(tmp_path: Path) 
         "ingest.env",
         "mcp.env",
     ]
-    assert stat.S_IMODE((tmp_path / "run").stat().st_mode) == 0o711
+    assert stat.S_IMODE((tmp_path / "run").stat().st_mode) == 0o755
     assert read(tmp_path / "run/mcp.env") == {
         "XOMTRA_LAKE_PG_PASSWORD": "lake",
         "XOMTRA_AUDIT_PG_PASSWORD": "audit",
@@ -369,4 +372,37 @@ def test_readable_foreign_files_names_what_is_not_ours(
     env = {ss.ENV_VAR: str(tmp_path / "mcp.env")}
     assert [p.name for p in ss.readable_foreign_files(env)] == ["ingest.env"]
     assert ss.readable_foreign_files({}) == []
-    assert ss.readable_foreign_files({ss.ENV_VAR: str(tmp_path / "missing/x.env")}) == []
+    missing = tmp_path / "missing"
+    assert ss.readable_foreign_files({ss.ENV_VAR: str(missing / "x.env")}) == [missing]
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="needs root to switch to another uid")
+def test_readable_foreign_files_as_the_mcp_user_in_the_addon_directory() -> None:
+    """The real case: the add-on's files, checked by a process of the MCP user."""
+    # pytest's own temporary directories are root's only: one the MCP user can reach.
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        tmp_path.chmod(0o755)
+        _check_as_mcp_user(tmp_path)
+
+
+def _check_as_mcp_user(tmp_path: Path) -> None:
+    (tmp_path / "secrets.env").write_text(ss.render(ADDON_MASTER))
+    ss.addon(tmp_path / "secrets.env", tmp_path / "run")
+    code = (
+        "import os, sys; from hacore import secretstore as ss; "
+        "os.setgid(ss.UID_MCP); os.setuid(ss.UID_MCP); "
+        "print(sorted(p.name for p in ss.readable_foreign_files({ss.ENV_VAR: sys.argv[1]})))"
+    )
+
+    def check(path: Path) -> str:
+        out = subprocess.run(  # noqa: S603
+            [sys.executable, "-c", code, str(path)], capture_output=True, text=True, check=True
+        )
+        return out.stdout.strip()
+
+    assert check(tmp_path / "run/mcp.env") == "[]"
+    (tmp_path / "run/admin.env").chmod(0o444)  # a wrong mode is caught
+    assert check(tmp_path / "run/mcp.env") == "['admin.env']"
+    (tmp_path / "run").chmod(0o711)  # a directory MCP cannot list fails closed
+    assert check(tmp_path / "run/mcp.env") == "['run']"

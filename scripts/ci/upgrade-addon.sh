@@ -92,10 +92,12 @@ from hacore.lake import LakeSettings, connect
 
 con = connect(LakeSettings.from_env(), read_only=True)
 assert con.execute("SELECT x FROM lake.upgrade_kept").fetchall() == [(42,)]
+writer = connect(LakeSettings.from_env())  # the catalog opens: only the files are refused
 try:
-    connect(LakeSettings.from_env()).execute("INSERT INTO lake.upgrade_kept VALUES (1)")
-except (duckdb.Error, OSError) as err:
-    print("MCP user cannot write the lake:", type(err).__name__)
+    writer.execute("INSERT INTO lake.upgrade_kept VALUES (1)")
+except duckdb.Error as err:
+    assert "Permission denied" in str(err), err
+    print("MCP user cannot write the lake files:", type(err).__name__)
 else:
     raise SystemExit("the MCP user wrote into the lake")
 PY

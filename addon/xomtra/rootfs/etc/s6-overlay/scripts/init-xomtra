@@ -27,8 +27,12 @@ chmod 0711 /data
 mkdir -p /data/lake /data/duckdb-tmp /data/home /data/mcp /data/admin
 chown xomtra:xomtra /data/lake /data/duckdb-tmp /data/home
 # FastMCP's OAuth state moves out of the worker's home (installations before 0.13).
-if [ -d /data/home/fastmcp ] && [ ! -L /data/home/fastmcp ] && [ ! -e /data/mcp/fastmcp ]; then
-  mv /data/home/fastmcp /data/mcp/fastmcp
+if [ -d /data/home/fastmcp ] && [ ! -L /data/home/fastmcp ]; then
+  if [ -e /data/mcp/fastmcp ]; then
+    echo "Left /data/home/fastmcp in place: /data/mcp/fastmcp exists already" >&2
+  else
+    mv /data/home/fastmcp /data/mcp/fastmcp
+  fi
 fi
 chown -R -h xomtra-mcp:xomtra-mcp /data/mcp
 chown -R -h xomtra-admin:xomtra-admin /data/admin

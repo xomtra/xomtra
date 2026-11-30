@@ -291,8 +291,10 @@ def addon(master_file: Path, directory: Path) -> None:
     value whose master key is missing is left out. Written on every start (as root).
     """
     master = parse(master_file.read_text(encoding="utf-8"))
-    directory.mkdir(mode=0o711, parents=True, exist_ok=True)
-    directory.chmod(0o711)
+    # Listable (names only, as the secrets volume of compose): the MCP server checks that
+    # it can read no file but its own (readable_foreign_files).
+    directory.mkdir(mode=0o755, parents=True, exist_ok=True)
+    directory.chmod(0o755)
     for c in CONSUMERS:
         if c.name in ADDON_CONSUMERS:
             values = {var: master[key] for var, key in c.values.items() if key in master}
@@ -388,7 +390,9 @@ def readable_foreign_files(environ: Mapping[str, str] | None = None) -> list[Pat
     """Files next to ``$XOMTRA_SECRETS_FILE`` that this process can read but are not its
     own: the secrets of another service (ADR 107 points 3 and 5). An exposed service
     refuses to start when this is not empty, instead of running with another service's
-    keys after a wrong uid or mode. Empty without the variable or a listable directory.
+    keys after a wrong uid or mode. Without the variable (no secrets file: development,
+    the VM) there is nothing to check; a directory that cannot be listed is returned
+    itself, so the check fails closed.
     """
     env = os.environ if environ is None else environ
     path = env.get(ENV_VAR)
@@ -398,7 +402,7 @@ def readable_foreign_files(environ: Mapping[str, str] | None = None) -> list[Pat
     try:
         siblings = sorted(own.parent.iterdir())
     except OSError:
-        return []
+        return [own.parent]
     return [
         p
         for p in siblings
