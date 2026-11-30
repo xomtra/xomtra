@@ -283,6 +283,12 @@ def _ids(name: str | Path, dir_fd: int | None = None) -> tuple[int, int]:
     return st.st_uid, st.st_gid
 
 
+def _raise(err: OSError) -> None:
+    # A directory that cannot be listed would leave its files with the old owner: fail
+    # (secrets-init exits, nothing starts) instead of a silent partial migration.
+    raise err
+
+
 def own_volumes(volumes: Mapping[Path, int] = OWNED_VOLUMES) -> list[Path]:
     """Gives each data volume (all its files) to the uid of its service; returns the
     changed paths. Only as root and only where the owner differs, so later starts
@@ -301,7 +307,9 @@ def own_volumes(volumes: Mapping[Path, int] = OWNED_VOLUMES) -> list[Path]:
         if _ids(root) != (uid, uid):
             os.chown(root, uid, uid, follow_symlinks=False)
             changed.append(root)
-        for dirpath, dirnames, filenames, dirfd in os.fwalk(root, follow_symlinks=False):
+        for dirpath, dirnames, filenames, dirfd in os.fwalk(
+            root, follow_symlinks=False, onerror=_raise
+        ):
             for name in [*dirnames, *filenames]:
                 try:
                     if _ids(name, dirfd) != (uid, uid):

@@ -234,6 +234,24 @@ def test_own_volumes_skips_a_path_that_disappears(
     assert sorted(ss.own_volumes({volume: ss.UID_MCP})) == [volume, volume / "keep"]
 
 
+def test_own_volumes_fails_when_a_directory_cannot_be_listed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    volume = tmp_path / "mcp-data"
+    (volume / "locked").mkdir(parents=True)
+    _FakeOwners(monkeypatch)
+    real_scandir = os.scandir
+
+    def scandir(path: object) -> object:
+        if isinstance(path, int) and os.readlink(f"/proc/self/fd/{path}").endswith("locked"):
+            raise PermissionError(path)
+        return real_scandir(path)  # type: ignore[call-overload]
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    with pytest.raises(PermissionError):
+        ss.own_volumes({volume: ss.UID_MCP})
+
+
 def test_own_volumes_does_nothing_without_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
