@@ -331,6 +331,11 @@ def find_correlations(
                     choice.reason if days == choice.window_days else correlations.CONFIGURED_WINDOW
                 ),
                 series_dropped=choice.series_dropped,
+                series_candidates=choice.series,
+                budget_mib=choice.budget_mib,
+                estimate_mib=choice.estimate_mib,
+                safe_mib=choice.safe_mib,
+                over_safe_limit=choice.over_safe_limit,
             )
             result = correlations.run(con, params, limit=limit)
             out.append({**result.as_dict(), "window": choice.as_dict()})

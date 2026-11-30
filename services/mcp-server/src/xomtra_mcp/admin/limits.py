@@ -1,0 +1,87 @@
+"""What the analysis leaves out, said in the admin GUI (ADR 078 points 3a and 7, Gate β
+point 7: truthful communication of the limits).
+
+The texts are English; ``i18n.json`` translates them. A value sits in its own tag, so
+the sentence around it is a text node the catalog can match.
+"""
+
+from __future__ import annotations
+
+from hacore import analysis_window
+from xomtra_mcp.admin.analysis import Limits
+from xomtra_mcp.admin.html import e
+
+# Under the current findings, always: a missing anomaly is not proof that nothing
+# happened (Gate β point 7, recall on synthetic households, docs/analysis-evaluation.md).
+UNREPORTED_ANOMALIES = (
+    "<p class=muted>Not every unusual event is reported. Anomalies are reported for the "
+    "last 7 days only, and only deviations that stand out from the usual week of the "
+    "series at a controlled rate of false findings: on synthetic households about half "
+    "of the short spikes and dropouts are found. A missing anomaly does not mean that "
+    "nothing happened.</p>"
+)
+
+_SHORTER = (
+    analysis_window.STARTED_SHORTER_REASON,
+    analysis_window.RETRY_REASON,
+)
+
+
+def _mib(mib: int | None) -> str:
+    if mib is None:
+        return "?"
+    return f"{mib / 1024:.1f} GiB" if mib >= 1024 else f"{mib} MiB"
+
+
+def over_safe_html(estimate_mib: int | None, ram_mib: int | None) -> str:
+    """The warning of ADR 078 point 3a: one text for every edition."""
+    return (
+        "<p class=bad>The analysis may use more memory than the host safely allows "
+        f"(estimate <b>{e(_mib(estimate_mib) if estimate_mib else 'beyond the measured table')}"
+        f"</b> of <b>{e(_mib(ram_mib))}</b> RAM). "
+        "This can slow down or stop other services on the same host. If it happens, "
+        "set the budget back to auto.</p>"
+    )
+
+
+def limits_html(limits: Limits | None) -> str:
+    """The box "Analysis limits" (ADR 078 point 7), only when the long window is shorter
+    than a year or the budget left series out."""
+    if limits is None or not limits.limited:
+        return ""
+    lines = [
+        f"Correlations are computed from the last <b>{limits.window_days}</b> days"
+        + (
+            f" (history in the lake: <b>{limits.history_days}</b> days)."
+            if limits.history_days is not None
+            else "."
+        )
+        + f" Anomalies and change points from the last <b>{limits.anomaly_days}</b> days."
+    ]
+    series = limits.series_candidates or limits.series
+    if limits.mode == "fixed":
+        lines.append("The window is set on the page Analysis parameters.")
+    elif limits.reason in _SHORTER:
+        lines.append("The last nights ran out of memory, so the window was made shorter.")
+    elif series is not None and limits.budget_mib is not None:
+        lines.append(
+            f"A longer window would need more memory for <b>{series}</b> analysed series "
+            f"than the analysis may use (budget <b>{e(_mib(limits.budget_mib))}</b>)."
+        )
+    if limits.series_dropped and series is not None:
+        lines.append(
+            f"Only the <b>{series - limits.series_dropped}</b> longest series of "
+            f"<b>{series}</b> are analysed."
+        )
+    lines.append("The whole history stays available for queries over MCP.")
+    body = "<h2>Analysis limits</h2><p class=warn>" + "".join(
+        f"<span class=more>{line}</span>" if i else line for i, line in enumerate(lines)
+    )
+    return body + (
+        "</p><details><summary>How to make the window longer</summary><ul>"
+        "<li>Give the host more RAM: the budget is at most a quarter of it.</li>"
+        "<li>Label the entities you do not need for the analysis with "
+        "<code>xomtra_no_analysis</code> in Home Assistant.</li>"
+        "<li>Run xomtra in a virtual machine of its own with a budget of 2 GiB.</li>"
+        "</ul></details>"
+    )
