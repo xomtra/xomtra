@@ -738,8 +738,9 @@ class DataAccess:
                     )
                     runs = self._rows(cur)
                     break
-                except duckdb.Error:
-                    continue  # older run table, or none yet (before the first run of 0.5)
+                except duckdb.Error as err:
+                    # older run table, or none yet (before the first run of 0.5)
+                    logger.debug("Run record not read with %s: %s", columns, err)
         return {
             "confidence": [_run_confidence(r) for r in runs],
             "windows": [self._compact(_run_window(r, longest=i == 0)) for i, r in enumerate(runs)],

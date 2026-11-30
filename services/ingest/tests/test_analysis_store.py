@@ -260,3 +260,11 @@ def test_find_correlations_records_why_each_window(monkeypatch: pytest.MonkeyPat
         120: limit(mode="fixed", reason="fixed window"),
         30: limit(mode="fixed", reason=tasks.correlations.CONFIGURED_WINDOW),
     }
+    # A configured window that the budget shortens is the chosen one, with its reason:
+    # 365 and 180 configured, the budget allows 120 days for 700 series.
+    limits.clear()
+    monkeypatch.setattr(tasks.correlations, "count_series", lambda con, params: 700)
+    tasks.find_correlations(IngestSettings(edition="lite", correlation_windows_days=[365, 180]))
+    assert limits == {
+        120: limit(mode="auto", reason="longer windows exceed the budget"),
+    }
