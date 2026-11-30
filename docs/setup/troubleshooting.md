@@ -62,7 +62,10 @@ case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" 
 cd "$D"
 F="$HOME/xomtra-diagnostics-$(date +%F-%H%M).json"
 umask 077
-docker compose exec -T admin xomtra-admin diagnostics > "$F"
+if ! docker compose exec -T admin xomtra-admin diagnostics > "$F.part"; then
+  rm -f "$F.part"; echo "ERROR: the diagnostics could not be saved" >&2; exit 1
+fi
+mv "$F.part" "$F"
 echo "Diagnostics in $F"
 )
 ```
@@ -73,7 +76,10 @@ echo "Diagnostics in $F"
 It saves the log of the last 24 hours to a file only you can read, and on the way
 replaces tokens, passwords, keys, e-mail and IP addresses and host names in URLs with
 placeholders, numbers the entity IDs (`sensor.e1`, `person.e2`; the same entity keeps
-its number within one file) and leaves out the audit lines, which name users:
+its number within one file) and leaves out the lines of `xomtra.audit` (the audit, which
+names users). The replacing works by patterns and cannot catch everything: a password
+with spaces keeps its words after the first, and names of people, rooms and devices stay.
+Read the file before you share it:
 
 ```bash
 (
@@ -85,27 +91,28 @@ cd "$D"
 F="$HOME/xomtra-logs-$(date +%F-%H%M).txt"
 umask 077
 docker compose logs --since 24h --no-color --timestamps 2>&1 \
-  | grep -v '"decision": "' \
+  | grep -v -e ' xomtra\.audit: ' -e '"decision": *"' \
   | sed -E \
-    -e 's/([Bb]earer )[A-Za-z0-9._~+\/=-]+/\1<token>/g' \
+    -e 's/([Bb]earer |BEARER |[Bb]asic |BASIC )[A-Za-z0-9._~+\/=-]+/\1<token>/g' \
     -e 's/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/<jwt>/g' \
     -e 's/xmt_[A-Za-z0-9_-]+/<token>/g' \
-    -e 's/(([Pp]assword|[Pp]asswd|[Ss]ecret|[Tt]oken|[Kk]ey)[A-Za-z_]*["'\'']?[=:] *["'\'']?)[^"'\'' ,&;]+/\1<redacted>/g' \
+    -e 's/(([Pp]assword|PASSWORD|[Pp]asswd|PASSWD|[Ss]ecret|SECRET|[Tt]oken|TOKEN|[Kk]ey|KEY)[A-Za-z_]*["'\'']?[=:] *["'\'']?)[^"'\'' ,&;]+/\1<redacted>/g' \
     -e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/<email>/g' \
-    -e 's#([a-z]+://)[^/ "'\'']+#\1<host>#g' \
+    -e 's#([A-Za-z][A-Za-z0-9+.-]*://)[^/ "'\'']+#\1<host>#g' \
     -e 's/([0-9]{1,3}\.){3}[0-9]{1,3}/<ip>/g' \
     -e 's/([0-9a-fA-F]{0,4}:){3,7}[0-9a-fA-F]{1,4}/<ip6>/g' \
-  | awk -v re='(alarm_control_panel|automation|binary_sensor|button|calendar|camera|climate|counter|cover|device_tracker|event|fan|humidifier|image|input_boolean|input_button|input_datetime|input_number|input_select|input_text|lawn_mower|light|lock|media_player|notify|number|person|remote|scene|schedule|script|select|sensor|siren|switch|text|timer|todo|update|vacuum|valve|water_heater|weather|zone)[.][a-z0-9_]+' '
-    { out = ""
+    -e 's/[0-9a-fA-F]{0,4}(:[0-9a-fA-F]{1,4})*::([0-9a-fA-F]{1,4}(:[0-9a-fA-F]{1,4})*)?/<ip6>/g' \
+  | awk -v re='[^A-Za-z0-9_.](alarm_control_panel|automation|binary_sensor|button|calendar|camera|climate|counter|cover|device_tracker|event|fan|humidifier|image|input_boolean|input_button|input_datetime|input_number|input_select|input_text|lawn_mower|light|lock|media_player|notify|number|person|remote|scene|schedule|script|select|sensor|siren|switch|text|timer|todo|update|vacuum|valve|water_heater|weather|zone)[.][a-z0-9_]+' '
+    { $0 = " " $0; out = ""
       while (match($0, re)) {
-        m = substr($0, RSTART, RLENGTH)
+        m = substr($0, RSTART + 1, RLENGTH - 1)
         if (!(m in id)) { n++; split(m, p, "."); id[m] = p[1] ".e" n }
-        out = out substr($0, 1, RSTART - 1) id[m]
+        out = out substr($0, 1, RSTART) id[m]
         $0 = substr($0, RSTART + RLENGTH)
       }
-      print out $0 }' > "$F"
+      print substr(out $0, 2) }' > "$F"
 echo "Log of the last 24 hours in $F ($(wc -l < "$F") lines)"
-echo "Read it before you share it: names of rooms and devices can still be in it."
+echo "Read it before you share it: names of people, rooms and devices can still be in it."
 )
 ```
 

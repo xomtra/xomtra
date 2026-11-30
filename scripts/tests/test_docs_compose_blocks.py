@@ -102,7 +102,10 @@ case "$1 $2" in
   "run --rm") [ -f "$STATE/fail_run" ] && exit 1; exit 0 ;;
 esac
 if [ "$1 $2" = "compose logs" ]; then cat "$STATE/logs"; exit 0; fi
-if [ "$1 $2" = "compose exec" ]; then echo '{"format": 1}'; exit 0; fi
+if [ "$*" = "compose exec -T admin xomtra-admin diagnostics" ]; then
+  [ -f "$STATE/fail_exec" ] && exit 1
+  echo '{"format": 1}'; exit 0
+fi
 if [ "$1 $2" = "compose ps" ]; then
   case "$*" in
     *ExitCode*) [ -f "$STATE/crash" ] && echo "mcp restarting 1"
@@ -333,15 +336,19 @@ LOGS = ("troubleshooting.md", "xomtra-logs-")
 DIAGNOSTICS = ("troubleshooting.md", "xomtra-admin diagnostics")
 JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJuZWcxIn0.c2lnbmF0dXJlLXBsYW50ZWQ"
 SAMPLE = f"""\
-ingest-1  | 2026-11-30T21:00:00Z INFO x: Connecting to http://192.0.2.10:8123/api/websocket
-ingest-1  | 2026-11-30T21:00:01Z DEBUG x: Authorization: Bearer {JWT}
-mcp-1  | 2026-11-30T21:00:02Z INFO xomtra.audit: {{"decision": "allowed", "username": "jana"}}
-mcp-1  | 2026-11-30T21:00:03Z WARNING x: token xmt_0123456789ab_SecretPart-123 refused
-admin-1  | 2026-11-30T21:00:04Z INFO x: password=hunter2planted mail jana.novak@example.org
+ingest-1  | 2026-11-30T21:00:00Z 2026-11-30 21:00:00,000 INFO x: Connecting to http://192.0.2.10:8123/api/websocket
+ingest-1  | 2026-11-30T21:00:01Z 2026-11-30 21:00:01,000 DEBUG x: Authorization: Bearer {JWT}
+mcp-1  | 2026-11-30T21:00:02Z 2026-11-30 21:00:02,000 INFO xomtra.audit: {{"ts": "2026-11-30T21:00:02Z", "username": "jana", "tool": "query_sql", "decision": "allowed"}}
+mcp-1  | 2026-11-30T21:00:02Z 2026-11-30 21:00:02,001 INFO xomtra.audit: {{"username":"jana","decision":"denied"}}
+mcp-1  | 2026-11-30T21:00:03Z 2026-11-30 21:00:03,000 WARNING x: token xmt_0123456789ab_SecretPart-123 refused
+admin-1  | 2026-11-30T21:00:04Z 2026-11-30 21:00:04,000 INFO x: password=hunter2planted mail jana.novak@example.org
+admin-1  | 2026-11-30T21:00:04Z 2026-11-30 21:00:04,001 INFO x: Authorization: Basic dXNlcjpwbGFudGVk
 w-1 | 2026-11-30T21:00:05Z x: person.jana_novak at sensor.bedroom_temp, again person.jana_novak
 worker-1  | 2026-11-30T21:00:06Z INFO x: binary_sensor.front_door from fe80::1:2:3:4 and https://ha.example.org/path
-worker-1  | 2026-11-30T21:00:07Z INFO xomtra_mcp.admin.app: started in 0.5 s
-"""
+worker-1  | 2026-11-30T21:00:06Z INFO x: HTTPS://HA.EXAMPLE.NET/api, wss://ha.example.com:8123/ws, [2001:db8::7]:8123, ::1
+worker-1  | 2026-11-30T21:00:07Z 2026-11-30 21:00:07,000 INFO xomtra_mcp.admin.app: started in 0.5 s
+worker-1  | 2026-11-30T21:00:08Z INFO xomtra_mcp.lock.store: held,sensor.attic_temp
+"""  # noqa: E501 (real log lines)
 PLANTED = (
     "192.0.2.10",
     JWT,
@@ -349,9 +356,15 @@ PLANTED = (
     "xmt_0123456789ab",
     "SecretPart",
     "hunter2planted",
+    "dXNlcjpwbGFudGVk",
     "example.org",
+    "EXAMPLE.NET",
+    "example.com",
+    "2001:db8",
+    "::1",
     "bedroom",
     "front_door",
+    "attic",
     "fe80::1",
 )
 
@@ -372,13 +385,17 @@ def test_log_block_redacts_and_numbers_entities(env: dict[str, str]) -> None:
     text = saved.read_text()
     for planted in PLANTED:
         assert planted not in text, planted
-    assert '"decision"' not in text  # audit lines left out
+    assert '"decision"' not in text  # audit lines left out, whatever their spacing
+    assert "xomtra.audit" not in text
     assert "person.e1 at sensor.e2, again person.e1" in text  # same entity, same number
     assert "binary_sensor.e3" in text
     assert "http://<host>/api/websocket" in text
     assert "Bearer <token>" in text
     assert "xomtra_mcp.admin.app: started in 0.5 s" in text  # module names stay
-    assert "2026-11-30T21:00:07Z" in text  # timestamps stay
+    assert "2026-11-30T21:00:07Z 2026-11-30 21:00:07,000" in text  # timestamps stay
+    assert "xomtra_mcp.lock.store: held,sensor.e4" in text  # whole entity IDs only
+    assert "Basic <token>" in text
+    assert "HTTPS://<host>/api, wss://<host>/ws, [<ip6>]:8123, <ip6>" in text
     assert "docker compose logs --since 24h" in (Path(env["STATE"]) / "log").read_text()
 
 
@@ -386,6 +403,18 @@ def test_diagnostics_block_saves_a_private_file(env: dict[str, str]) -> None:
     _installed(env)
     result = _run(_block(*DIAGNOSTICS), env, "1.0.0")
     assert result.returncode == 0, result.stderr
-    (saved,) = Path(env["HOME"]).glob("xomtra-diagnostics-*.json")
+    (saved,) = Path(env["HOME"]).glob("xomtra-diagnostics-*")
+    assert saved.suffix == ".json"
     assert saved.stat().st_mode & 0o777 == 0o600
     assert saved.read_text().strip() == '{"format": 1}'
+    log = (Path(env["STATE"]) / "log").read_text()
+    assert "docker compose exec -T admin xomtra-admin diagnostics" in log
+
+
+def test_failed_diagnostics_leave_no_file(env: dict[str, str]) -> None:
+    _installed(env)
+    (Path(env["STATE"]) / "fail_exec").touch()
+    result = _run(_block(*DIAGNOSTICS), env, "1.0.0")
+    assert result.returncode != 0
+    assert "ERROR" in result.stderr
+    assert not list(Path(env["HOME"]).glob("xomtra-diagnostics-*"))
