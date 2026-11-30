@@ -100,7 +100,7 @@ Two independent checks:
 1. **Network:** Caddy accepts `/admin` only from `ADMIN_CIDR` (the network of your admin
    machine); from anywhere else it answers `403`.
 2. **Identity:** the GUI signs you in with Home Assistant or Entra ID (OpenID Connect,
-   code flow with PKCE); the role is xomtra's own (page Access). The session is a row
+   code flow with PKCE); the role is xomtra's own (page Users). The session is a row
    in the database (`access.session`, ADR 098): the cookie (signed, `Secure`,
    `HttpOnly`, limited to `/admin`) carries only its id, the session ends after 8 hours,
    at sign-out or with **Disconnect everywhere**, and every request reads the user's
