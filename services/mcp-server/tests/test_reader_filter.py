@@ -126,7 +126,9 @@ async def test_page_save_exceptions_and_reset() -> None:
             "max_rows": "200",
             "reason": "presence for the kids",
         }
-        assert (await post(client, **form)).status_code == 303
+        saved_resp = await post(client, **form)
+        assert saved_resp.status_code == 303
+        assert saved_resp.headers["location"].endswith("/roles/xomtra.Reader")
         saved = store.current()
         assert saved is not None
         assert saved.domains == ("person", "zone")
