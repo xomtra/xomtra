@@ -47,6 +47,13 @@ SELECT format('GRANT SELECT ON ALL TABLES IN SCHEMA public TO %I', :'r') \gexec
 SELECT format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public GRANT SELECT ON TABLES TO %I',
               :'o', :'r') \gexec
 SQL
+# Every role may connect to "postgres" and "template1" by default (PUBLIC) and read the
+# names of roles and databases there; the services never use them (migrations run as
+# the superuser).
+psql -v ON_ERROR_STOP=1 -U postgres -d postgres <<'SQL'
+REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;
+REVOKE CONNECT ON DATABASE template1 FROM PUBLIC;
+SQL
 # OPS_DB: runs and cursors of the built-in worker (lite edition, ADR 050).
 ensure "$OPS_USER" "$OPS_PASSWORD" "$DAGSTER_DB" "$SQLMESH_DB" "${OPS_DB:-ops}"
 

@@ -22,8 +22,15 @@ cat > /etc/seaweedfs/s3.json <<JSON
 }
 JSON
 chown -R seaweed:seaweed /etc/seaweedfs 2>/dev/null || true
+# Master, volume server and filer have no authentication: they listen on the loopback
+# only, so that from the backend network (MCP) the lake is reachable through S3 alone,
+# with the rights of the identity (ADR 107 point 2). seaweedfs-init shares this
+# container's network to create the bucket.
 exec /entrypoint.sh server \
   -dir=/data \
+  -ip=127.0.0.1 \
+  -ip.bind=127.0.0.1 \
+  -s3.ip.bind=0.0.0.0 \
   -master.volumeSizeLimitMB=1024 \
   -volume.max=0 \
   -s3 \

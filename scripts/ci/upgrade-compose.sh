@@ -104,8 +104,10 @@ dc exec -T mcp sh -c 'mkdir -p /data/upgrade-seed/x && touch /data/upgrade-seed/
 dc exec -T dagster-daemon python - < "$REPO/scripts/ci/upgrade_snapshot.py" | tail -n 1 > "$WORK/before.json"
 cat "$WORK/before.json" | cut -c1-400
 
-# 2. The upgrade: the new compose directory over the old one; .env and volumes stay.
-dc stop
+# 2. The upgrade as docs/setup/docker.md describes it: the new compose directory over the
+# old one and `up -d` on the running stack; .env and volumes stay. (Without a stop, so
+# that a service compose does not recreate keeps its old configuration, as it would for
+# a user.)
 cp -a "$REPO/deploy/compose/." "$COMPOSE_DIR/"
 sed -i -E '/^XOMTRA_(MCP|INGEST|CADDY)_IMAGE=/d' "$COMPOSE_DIR/.env"
 {
@@ -187,6 +189,16 @@ for sql in (
         print("the lake refuses MCP:", sql.split()[0], type(err).__name__)
     else:
         raise SystemExit(f"MCP changed the catalog: {sql}")
+import socket
+
+# Master, volume server and filer have no authentication: from MCP only S3 answers.
+for port in (9333, 19333, 8080, 18080, 8888, 18888):
+    try:
+        socket.create_connection(("seaweedfs", port), timeout=5).close()
+    except OSError:
+        continue
+    raise SystemExit(f"MCP reaches seaweedfs:{port} (no authentication there)")
+print("from MCP, SeaweedFS answers only on S3")
 bucket = os.environ["XOMTRA_S3_BUCKET"]
 try:
     con.execute(f"COPY (SELECT 1 AS x) TO 's3://{bucket}/adr107-mcp-write.parquet'")

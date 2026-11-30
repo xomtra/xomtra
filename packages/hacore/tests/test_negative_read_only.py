@@ -300,3 +300,16 @@ def test_addon_mcp_runs_as_its_own_user(tmp_path: Path) -> None:
     mcp = _run_addon_service("mcp", tmp_path / "mcp")
     others = {s: _run_addon_service(s, tmp_path / s)["__user__"] for s in ("worker", "admin")}
     assert mcp["__user__"] not in others.values()
+
+
+def test_compose_seaweedfs_without_authentication_is_not_on_the_backend_network() -> None:
+    """Review of #175 P1 (ADR 107 point 2): master, volume server and filer of SeaweedFS
+    need no credentials, so from the MCP container they would bypass the read-only S3
+    identity. They listen on the loopback only; S3 is the one listener outside it."""
+    start = (ROOT / "deploy/compose/seaweedfs/start.sh").read_text()
+    for flag in ("-ip=127.0.0.1", "-ip.bind=127.0.0.1", "-s3.ip.bind=0.0.0.0"):
+        assert re.search(rf"^\s*{re.escape(flag)}\s*\\?$", start, re.MULTILINE), flag
+    compose = yaml.safe_load((ROOT / "deploy/compose/compose.yaml").read_text())
+    init = compose["services"]["seaweedfs-init"]
+    assert init["network_mode"] == "service:seaweedfs"
+    assert "seaweedfs:9333" not in (ROOT / "deploy/compose/seaweedfs/create-bucket.sh").read_text()

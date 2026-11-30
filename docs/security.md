@@ -234,7 +234,9 @@ stored, the caller gets an error instead of the data.
   tokens and insert audit records; the catalog only as `ducklake_reader`, `SELECT` on
   its tables, also on tables a newer DuckLake adds; ADR 107 point 2). In compose the
   object storage has two identities: the services that write the lake and one with only
-  `Read` and `List` for the MCP server. `secrets-init` generates the reader's password
+  `Read` and `List` for the MCP server. SeaweedFS's master, volume server and filer,
+  which need no credentials, listen on the container's loopback only; from the backend
+  network only S3 answers (the upgrade test checks this from the MCP container). `secrets-init` generates the reader's password
   and keys on the first start of a version that needs them; Postgres roles get their
   passwords and rights on every start (`ensure-databases.sh`).
 - Home Assistant backups of the add-on keep the keys and Postgres, not the lake.
