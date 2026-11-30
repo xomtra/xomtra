@@ -12,6 +12,26 @@ fragments here (ADR 105). Only the release pull request edits this file.
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-11-30
+
+### Upgrade notes
+
+- Upgrade note: Statistical analysis parameters stored in the admin GUI before this version (for example a target q or a z threshold) are no longer applied: the analysis uses the defaults again, or the `XOMTRA_*` environment variable where one is set. The history of the admin page shows them as no longer applied. (#186)
+
+### Added
+
+- `python -m hacore.synthetic.anomaly_eval` measures false anomalies on synthetic households without events (per 100 scanned series-weeks, by season and archetype) and the recall of inserted spikes, dropouts, drifts and level shifts; the nightly validation reports it (Gate β point 2). (#182)
+
+### Changed
+
+- The Docker Compose guides (install, upgrade, backup, uninstall) are copy-paste blocks that run from any directory with nothing to fill in: the install goes to `~/xomtra`, the upgrade finds the installation and the latest version itself and checks that every xomtra service runs it, and the uninstall either only stops xomtra or, after typing `DELETE`, deletes it with its data. (#185)
+- The upgrade block replaces every `XOMTRA_*_IMAGE=` line in `.env` with the pins of the new release, also pins set on purpose. (#185)
+- The admin page *Analysis parameters* sets only operational settings: the window, anomalies on or off, findings kept, display of structural relations and the time zone (ADR 113). The statistical parameters (target false discovery rates, z thresholds, minimum |r|, coverage, lags, windows of the methods, the method) and their *Preview* are gone: the analysis core is fixed and calibrated. (#186)
+
+### Fixed
+
+- The nightly correlations no longer fail with "Unknown TimeZone ''" when `XOMTRA_TIMEZONE` is not set (the add-on, and compose without it) and the lake has hourly statistics: counting the series before the run now uses the effective time zone (ADR 108). The bug came with 0.12.0. (#188)
+
 ## [0.13.0] - 2026-11-30
 
 **Security fix for the Docker edition, upgrade recommended:** in every earlier release of the Docker (compose) edition SeaweedFS's master, volume server and filer listened without authentication on the stack's internal network, so any container there could write or delete lake files. 0.13.0 closes this (#175); the Home Assistant add-on was not affected. The release also brings the new admin menu, the time zone chosen in the admin GUI and read only enforced by permissions (ADR 107).
@@ -973,7 +993,8 @@ with Entra ID as before.
 - Role `HAmmond.Reader` no longer sees state attributes; audit records are kept for
   90 days (`AUDIT_RETENTION_DAYS`) (#17).
 
-[Unreleased]: https://github.com/xomtra/xomtra/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/xomtra/xomtra/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/xomtra/xomtra/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/xomtra/xomtra/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/xomtra/xomtra/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/xomtra/xomtra/compare/v0.11.0...v0.12.0
