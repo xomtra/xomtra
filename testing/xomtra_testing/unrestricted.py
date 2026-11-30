@@ -15,5 +15,5 @@ from hacore.client import HAClient
 class UnrestrictedHAClient(HAClient):
     """:class:`hacore.HAClient` that sends any command."""
 
-    def _check_command(self, message: dict[str, Any]) -> None:
+    def _check_command(self, message: dict[str, Any], *, sign_in: bool = False) -> None:
         return

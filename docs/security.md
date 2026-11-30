@@ -12,10 +12,12 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   before sending it: `get_states`, `get_config`,
   `config/{area,floor,label,device,entity}_registry/list`, `history/history_during_period`, `recorder/list_statistic_ids`,
   `recorder/statistics_during_period`, `subscribe_events` only for `state_changed`,
-  `unsubscribe_events`, `ping`, and at sign-in `auth/current_user`, `config/auth/list`
-  (optional user directory) and `auth/delete_refresh_token`. The last one is the single
-  exception that changes something: it deletes the Home Assistant session issued for
-  the person signing in, so that xomtra keeps none (ADR 084). `call_service`, scripts,
+  `unsubscribe_events`, `ping`, and at sign-in `auth/current_user` and
+  `config/auth/list` (optional user directory). The single command that changes
+  something, `auth/delete_refresh_token`, is not on the list: only the method
+  `HAClient.delete_refresh_token` sends it, with nothing but the id, and only the sign-in
+  calls it, to delete the Home Assistant session issued for the person signing in, so
+  that xomtra keeps none (ADR 084). `call_service`, scripts,
   events and every `config/*/create|update|delete` are refused by xomtra itself
   (`test_ha_allowlist.py`, which also checks that every command in the code is on the
   list). Extending the list is a pull request labelled `security`.

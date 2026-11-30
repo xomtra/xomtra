@@ -212,6 +212,7 @@ CLIENT_INTERNALS = {
     "check_command",
     "READ_COMMANDS",
     "SUBSCRIBABLE_EVENTS",
+    "SIGN_IN_COMMAND",
 }
 
 
@@ -311,6 +312,28 @@ async def test_refused_before_any_connection() -> None:
     ha = HAClient("http://127.0.0.1:9", VALID_TOKEN)
     with pytest.raises(HACommandNotAllowedError):
         await ha.send_command("call_service", domain="lock", service="unlock")
+
+
+async def test_the_sign_in_revocation_is_its_own_method(fake_ha: tuple[FakeHA, str]) -> None:
+    """ADR 084: the one write is not on the allowlist; only delete_refresh_token sends it,
+    with exactly the id, and only the sign-in code calls it (negative tests, A4)."""
+    fake, url = fake_ha
+    async with HAClient(url, VALID_TOKEN) as ha:
+        with pytest.raises(HACommandNotAllowedError):
+            await ha.send_command("auth/delete_refresh_token", refresh_token_id="x")
+        with pytest.raises(HACommandNotAllowedError):
+            await ha.delete_refresh_token("")
+        await ha.delete_refresh_token("abc")
+    assert fake.received == [
+        {"type": "auth/delete_refresh_token", "refresh_token_id": "abc", "id": 1}
+    ]
+    assert "auth/delete_refresh_token" not in READ_COMMANDS
+    with pytest.raises(HACommandNotAllowedError):
+        check_command({"type": "call_service"}, sign_in=True)
+    with pytest.raises(HACommandNotAllowedError):
+        check_command(
+            {"type": "auth/delete_refresh_token", "refresh_token_id": "a", "x": 1}, sign_in=True
+        )
 
 
 @pytest.mark.parametrize(

@@ -179,19 +179,22 @@ async def test_refusal_does_not_disturb_the_connection(fake_ha: tuple[FakeHA, st
 
 
 def test_the_only_write_exception_is_sent_only_where_adr_084_decided() -> None:
-    """``auth/delete_refresh_token`` is allowed for every connection (finding A4, low):
-    today it is sent only by ``delete_ha_session`` with the token of the person signing
-    in. A literal anywhere else in the runtime code is a new write: not covered by 084."""
+    """``auth/delete_refresh_token`` was allowed for every connection (finding A4, low).
+    Fixed in #154: it is no longer on the allowlist; only the method
+    ``HAClient.delete_refresh_token`` sends it, and only ``delete_ha_session`` (the
+    token of the person signing in) calls that. The literal is only in client.py."""
     found = []
+    callers = []
     for base in RUNTIME_SOURCES:
         for path in sorted(base.rglob("*.py")):
+            name = str(path.relative_to(ROOT))
             for node in ast.walk(ast.parse(path.read_text())):
                 if isinstance(node, ast.Constant) and node.value == "auth/delete_refresh_token":
-                    found.append(str(path.relative_to(ROOT)))
-    assert sorted(found) == [
-        "packages/hacore/src/hacore/client.py",  # the allowlist itself
-        "services/mcp-server/src/xomtra_mcp/ha_auth.py",
-    ]
+                    found.append(name)
+                if isinstance(node, ast.Attribute) and node.attr == "delete_refresh_token":
+                    callers.append(name)
+    assert sorted(found) == ["packages/hacore/src/hacore/client.py"]
+    assert callers == ["services/mcp-server/src/xomtra_mcp/ha_auth.py"]
 
 
 # ---- the contract test of condition 7 on sample runtime files ----------------------
@@ -281,8 +284,9 @@ SEEN = {
     """,
 }
 
-#: Bypasses the contract test does not see (finding A1, low): each switches the
-#: allowlist off for the whole process or for one client without the words it scans for.
+#: Bypasses the contract test did not see before #154 fixed finding A1 (low): each
+#: switches the allowlist off for the whole process or for one client without the words
+#: it scanned for. Kept as regression tests.
 UNSEEN = {
     "module function rebound": """
         import hacore.client
