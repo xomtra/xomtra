@@ -351,9 +351,7 @@ async def test_unreachable_ha_with_credentials_in_url(env_secrets: None) -> None
     ha = bundle["home_assistant"]
     assert ha["address"] == "loopback"
     assert ha["reachable"] is False
-    sentences = {s for _, s in status._EXPLANATIONS} | {
-        "Home Assistant cannot be reached at this address."
-    }
+    sentences = {s for _, s in status.EXPLANATIONS} | {status.FALLBACK}
     assert ha["error"] in sentences
     assert ha["error_type"].isidentifier()
     assert_clean(json.dumps(bundle, default=str), (str(port), "127.0.0.1"))
@@ -492,7 +490,6 @@ def test_check_refuses(bundle: dict[str, Any]) -> None:
 # structure inside a section and the names in tokens.active_by_role pass unchecked, so a
 # future change that puts e.g. the HA detail (URL, token) under an allowed key is not
 # refused at run time. Only the content tests catch it.
-@pytest.mark.xfail(strict=True, reason="N189-1: check() does not constrain values")
 @pytest.mark.parametrize(
     "bundle",
     [
@@ -518,7 +515,6 @@ def test_check_refuses_values_outside_the_allowlist(bundle: dict[str, Any]) -> N
         check(bundle)
 
 
-@pytest.mark.xfail(strict=True, reason="N189-1: values from HA reach the bundle unchecked")
 async def test_value_sent_by_the_ha_address_is_not_copied(fake_ha: dict[str, Any]) -> None:
     """Whoever answers at the HA address decides home_assistant.version verbatim."""
     fake_ha["version"] = {"injected": "http://192.168.1.5/neg189"}

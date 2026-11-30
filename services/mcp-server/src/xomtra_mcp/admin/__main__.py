@@ -13,6 +13,7 @@ when the GUI does not open: ``docker compose exec admin xomtra-admin diagnostics
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import sys
@@ -76,24 +77,34 @@ def _audit(settings: AdminSettings) -> AuditSink:
     return PostgresAuditSink(dsn) if dsn else LogAuditSink()
 
 
+def _record(outcome: str, error: str | None = None) -> AuditRecord:
+    return AuditRecord(
+        tool="admin:diagnostics",
+        decision="allowed",
+        outcome=outcome,  # type: ignore[arg-type]
+        client_id="cli",
+        error=error,
+    )
+
+
 def print_diagnostics(settings: AdminSettings) -> int:
     """``xomtra-admin diagnostics``: the bundle as JSON on stdout, audited like a download."""
     logging.basicConfig(level=logging.WARNING, stream=sys.stderr)
     app = AdminApp(settings, data=_data(settings), audit=_audit(settings))
 
     async def run() -> int:
+        # The record comes first: nothing is read without it (ADR 114).
+        try:
+            await app.audit.write(_record("ok"))
+        except AuditError:
+            print("The audit is unavailable; no diagnostics without a record.", file=sys.stderr)
+            return 1
         try:
             bundle = await diagnostics.collect(app)
         except diagnostics.BundleError as err:
+            with contextlib.suppress(AuditError):
+                await app.audit.write(_record("error", type(err).__name__))
             print(f"No diagnostics: {err}", file=sys.stderr)
-            return 1
-        record = AuditRecord(
-            tool="admin:diagnostics", decision="allowed", outcome="ok", client_id="cli"
-        )
-        try:
-            await app.audit.write(record)
-        except AuditError:
-            print("The audit is unavailable; no diagnostics without a record.", file=sys.stderr)
             return 1
         print(json.dumps(bundle, ensure_ascii=False, indent=2, default=str))
         return 0

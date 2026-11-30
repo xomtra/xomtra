@@ -131,9 +131,7 @@ def check(bundle: dict[str, Any]) -> dict[str, Any]:
                     raise BundleError(f"{section}.{key}: not allowed {sorted(extra)}")
                 for name, item in leaf.items():
                     _scalar(f"{section}.{key}.{name}", item)
-                    if section == "tokens" and not (
-                        isinstance(item, int) and _full(_ROLE, name)
-                    ):
+                    if section == "tokens" and not (isinstance(item, int) and _full(_ROLE, name)):
                         raise BundleError("tokens: only counts per xomtra role")
             else:
                 _scalar(f"{section}.{key}", leaf)
