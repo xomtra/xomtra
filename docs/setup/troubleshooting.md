@@ -51,7 +51,8 @@ On the **Overview** of the admin GUI, **Download diagnostics** saves
 `xomtra-diagnostics-<version>-<date>.json`: versions, memory and disk, settings, whether
 Home Assistant is reachable, the state of the Data Lake. It holds no tokens, passwords,
 addresses, users or entities ([admin-gui.md](admin-gui.md#diagnostics-adr-114)). If the
-GUI does not open (Docker):
+GUI does not open (Docker), this block saves the same content as
+`xomtra-diagnostics-<date>-<time>.json` in your home directory:
 
 ```bash
 (
@@ -60,7 +61,7 @@ D=$(docker ps -a --filter label=com.docker.compose.project=xomtra \
   --format '{{.Label "com.docker.compose.project.working_dir"}}' | head -n 1)
 case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" >&2; exit 1;; esac
 cd "$D"
-F="$HOME/xomtra-diagnostics-$(date +%F-%H%M).json"
+F="$HOME/xomtra-diagnostics-$(date +%F-%H%M%S).json"
 umask 077
 if ! docker compose exec -T admin xomtra-admin diagnostics > "$F.part"; then
   rm -f "$F.part"; echo "ERROR: the diagnostics could not be saved" >&2; exit 1
@@ -80,7 +81,9 @@ its number within one file) and leaves out the lines of `xomtra.audit` (the audi
 names users). The replacing works by patterns and cannot catch everything: a password
 with spaces keeps its words after the first, entity IDs are recognised by the usual
 Home Assistant domains only (a domain of a custom integration stays, and a file name
-such as `script.sh` is numbered too), and names of people, rooms and devices stay.
+such as `script.sh` is numbered too, an IPv6 pattern can also replace a `::` in
+other text), and names of people, rooms and devices, user names and the IDs of users and
+of the Entra tenant stay.
 Read the file before you share it:
 
 ```bash
@@ -96,7 +99,7 @@ umask 077
 if ! docker compose logs --since 24h --no-color --timestamps 2>&1 \
   | sed -E '/ xomtra\.audit: |"decision": *"/d' \
   | sed -E \
-    -e 's/([Bb]earer |BEARER |[Bb]asic |BASIC )[A-Za-z0-9._~+\/=-]+/\1<token>/g' \
+    -e 's/([Bb]earer |BEARER |[Aa]uthorization: *[Bb]asic |AUTHORIZATION: *BASIC )[A-Za-z0-9._~+\/=-]+/\1<token>/g' \
     -e 's/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/<jwt>/g' \
     -e 's/xmt_[A-Za-z0-9_-]+/<token>/g' \
     -e 's/(([Pp]assword|PASSWORD|[Pp]asswd|PASSWD|[Ss]ecret|SECRET|[Tt]oken|TOKEN|[Kk]ey|KEY)[A-Za-z_]*["'\'']?[=:] *["'\'']?)[^"'\'' ,&;]+/\1<redacted>/g' \

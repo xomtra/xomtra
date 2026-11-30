@@ -405,6 +405,51 @@ def test_log_block_redacts_and_numbers_entities(env: dict[str, str]) -> None:
     assert "docker compose logs --since 24h" in (Path(env["STATE"]) / "log").read_text()
 
 
+def _real_audit_lines() -> str:
+    """Audit records as the product logs them: its sink, logger and log format."""
+    import asyncio
+    import io
+    import logging
+
+    from xomtra_mcp import audit
+
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    audit.logger.addHandler(handler)
+    level = audit.logger.level
+    audit.logger.setLevel(logging.INFO)
+    try:
+        for decision, outcome in (("allowed", "ok"), ("denied", "denied")):
+            record = audit.AuditRecord(
+                tool="query_sql",
+                decision=decision,  # type: ignore[arg-type]
+                outcome=outcome,  # type: ignore[arg-type]
+                arguments={"sql": "select 1"},
+                subject="planted-subject-id",
+                username="planted.user",
+                client_id="planted-client",
+            )
+            asyncio.run(audit.LogAuditSink().write(record))
+    finally:
+        audit.logger.removeHandler(handler)
+        audit.logger.setLevel(level)
+    return "".join(
+        f"mcp-1  | 2026-11-30T21:00:00Z {line}\n" for line in stream.getvalue().splitlines()
+    )
+
+
+def test_real_audit_records_are_left_out(env: dict[str, str]) -> None:
+    _installed(env)
+    lines = _real_audit_lines()
+    assert lines.count("planted.user") == 2
+    (Path(env["STATE"]) / "logs").write_text(lines + "mcp-1  | 2026-11-30T21:00:01Z kept\n")
+    result = _run(_block(*LOGS), env, "1.0.0")
+    assert result.returncode == 0, result.stderr
+    (saved,) = Path(env["HOME"]).glob("xomtra-logs-*.txt")
+    assert saved.read_text() == "mcp-1  | 2026-11-30T21:00:01Z kept\n"
+
+
 def test_failed_log_leaves_no_file(env: dict[str, str]) -> None:
     _installed(env)
     (Path(env["STATE"]) / "logs").write_text(SAMPLE)
