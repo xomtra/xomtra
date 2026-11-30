@@ -95,7 +95,7 @@ echo "docker $*" >> "$STATE/log"
 case "$1 $2" in
   "ps -aq") [ -f "$STATE/dir" ] && echo 0123456789ab; exit 0 ;;
   "ps -a") [ -f "$STATE/dir" ] && cat "$STATE/dir"; exit 0 ;;
-  "volume ls") exit 0 ;;
+  "volume ls") [ -f "$STATE/volumes" ] && echo xomtra_secrets; exit 0 ;;
   "run --rm") [ -f "$STATE/fail_run" ] && exit 1; exit 0 ;;
 esac
 if [ "$1 $2" = "compose ps" ]; then
@@ -298,13 +298,25 @@ def test_delete_without_delete_changes_nothing(env: dict[str, str]) -> None:
     assert "down -v" not in (Path(env["STATE"]) / "log").read_text()
 
 
-def test_install_can_be_repeated_after_a_failed_first_start(env: dict[str, str]) -> None:
-    stack = _install(env)
-    (Path(env["STATE"]) / "dir").unlink()  # the first start created no container
-    with (stack / ".env").open("a") as f:
-        f.write("XOMTRA_LOCAL_HOST=xomtra.home.arpa\n")
+def test_install_refuses_volumes_of_an_earlier_installation(env: dict[str, str]) -> None:
+    (Path(env["STATE"]) / "volumes").touch()
     result = _run(_block(*INSTALL), env, "1.0.0")
+    assert result.returncode != 0
+    assert "earlier xomtra" in result.stderr
+    assert not (Path(env["HOME"]) / "xomtra").exists()
+
+
+def test_upgrade_never_goes_back(env: dict[str, str]) -> None:
+    stack = _install(env)
+    result = _run(_block(*UPGRADE), env, "0.9.0")
+    assert result.returncode != 0
+    assert "newer" in result.stderr
+    assert ":1.0.0@" in (stack / ".env").read_text()
+    assert "# 1.0.0" in (stack / "compose.yaml").read_text()
+
+
+def test_upgrade_finishes_an_unfinished_install(env: dict[str, str]) -> None:
+    _install(env)  # containers exist (state dir), the first start may have failed
+    result = _run(_block(*UPGRADE), env, "1.0.0")
     assert result.returncode == 0, result.stderr
-    text = (stack / ".env").read_text()
-    assert "XOMTRA_LOCAL_HOST=xomtra.home.arpa" in text
-    assert text.count("XOMTRA_MCP_IMAGE=") == 1
+    assert "OK: xomtra 1.0.0 runs in" in result.stdout
