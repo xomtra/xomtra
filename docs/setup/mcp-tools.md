@@ -213,7 +213,8 @@ settings cannot be read: then the budget of the environment applies in both mode
 once, one step shorter, also with a fixed window; the retry is the run with the trigger
 `retry-out-of-memory`. There is no second retry, and 30 days cannot get shorter. The
 failed run records the step it was in (`phase`: `catalog`, `outside_temperature`,
-`correlations`, `anomalies`); only the correlations are retried, since a shorter
+`correlations`, `anomalies`); only the correlations (or a run that died before naming
+a step) are retried, since a shorter
 window does not lower the memory of the other steps. The Dagster jobs of compose keep the table alone for now.
 
 When the retry fails too, the night stays failed and the findings of the last good

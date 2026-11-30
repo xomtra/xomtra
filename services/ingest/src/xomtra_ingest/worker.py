@@ -584,7 +584,9 @@ class Scheduler:
         try:
             return tasks.analysis_memory_limit_mib(self.settings, stored=False)
         except Exception:  # the settings were validated at start: not expected
-            fallback = analysis_window.DEFAULT_BUDGET_MIB["lite"]
+            fallback = analysis_window.DEFAULT_BUDGET_MIB.get(
+                self.settings.edition.value, analysis_window.DEFAULT_BUDGET_MIB["lite"]
+            )
             logger.exception("Memory limit not readable: the analysis gets %d MiB", fallback)
             return fallback
 
