@@ -1,0 +1,289 @@
+"""Diagnostic bundle for support (ADR 114).
+
+One readable JSON file that an administrator downloads from the overview (or prints
+with ``xomtra-admin diagnostics``) and attaches to a report when they choose to. Nothing
+is sent anywhere.
+
+The content is an allowlist (:data:`FIELDS`): :func:`check` refuses any key that is not
+listed, so a new field needs a change here and in the tests. Never in the bundle:
+tokens, passwords, keys, the address of Home Assistant (only its class), users, the
+audit, entities, areas, devices, state values, findings or the ID of the HA instance.
+Logs are not in it either: the admin GUI cannot read the logs of the other services
+without the Docker socket or a Supervisor token (ADR 107); they are collected by the
+user with redaction (docs/setup/troubleshooting.md).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import functools
+import ipaddress
+import os
+import platform
+import shutil
+from collections import Counter
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
+
+import duckdb
+
+from hacore.analysis_settings import RETENTION_SPECS, SPECS
+from hacore.edition import edition_from_env
+from hacore.migrations import lake as lake_schema
+from xomtra_mcp import __version__
+from xomtra_mcp.admin import status
+
+if TYPE_CHECKING:
+    from xomtra_mcp.admin.app import AdminApp
+
+FORMAT = 1
+FILENAME = "xomtra-diagnostics-{version}-{date}.json"
+# Names that only a home network resolves; any other name is "name".
+_LOCAL_SUFFIXES = (".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain")
+
+#: The allowlist: section -> its keys. Maps of settings are checked against SPECS.
+FIELDS: dict[str, frozenset[str]] = {
+    "": frozenset(
+        {"format", "created_at", "version", "environment", "config", "home_assistant", "lake"}
+        | {"tokens"}
+    ),
+    "version": frozenset({"xomtra", "edition", "install", "arch", "python", "duckdb"}),
+    "environment": frozenset(
+        {
+            "memory_total_mib",
+            "memory_limit_mib",
+            "cpus",
+            "disk_free_gib",
+            "disk_total_gib",
+            "access_mode",
+            "auth_mode",
+            "time_zone",
+            "time_zone_source",
+        }
+    ),
+    "config": frozenset({"analysis", "retention"}),
+    "home_assistant": frozenset(
+        {
+            "configured",
+            "address",
+            "reachable",
+            "error",
+            "error_type",
+            "version",
+            "areas",
+            "devices",
+            "entities",
+        }
+    ),
+    "lake": frozenset(
+        {
+            "bytes",
+            "old_snapshot_bytes",
+            "files_awaiting_deletion",
+            "last_state",
+            "last_statistic",
+            "catalog_entities",
+            "schema_version",
+        }
+    ),
+    "tokens": frozenset({"active_by_role"}),
+}
+_SETTINGS: dict[str, frozenset[str]] = {
+    "analysis": frozenset(s.key for s in SPECS),
+    "retention": frozenset(s.key for s in RETENTION_SPECS),
+}
+
+
+class BundleError(ValueError):
+    """The bundle holds a key outside the allowlist (a bug, never shipped)."""
+
+
+def check(bundle: dict[str, Any]) -> dict[str, Any]:
+    """Refuses any key outside :data:`FIELDS`; returns the bundle unchanged."""
+    _keys("", bundle)
+    for section, value in bundle.items():
+        if isinstance(value, dict) and section in FIELDS:
+            _keys(section, value)
+    for name, allowed in _SETTINGS.items():
+        values = bundle.get("config", {}).get(name, {})
+        if extra := set(values) - allowed:
+            raise BundleError(f"config.{name}: not allowed {sorted(extra)}")
+        if any(not isinstance(v, bool | int | float | str | None) for v in values.values()):
+            raise BundleError(f"config.{name}: only plain values")
+    roles = bundle.get("tokens", {}).get("active_by_role", {})
+    if any(not isinstance(n, int) for n in roles.values()):
+        raise BundleError("tokens: only counts")
+    return bundle
+
+
+def _keys(section: str, value: dict[str, Any]) -> None:
+    if extra := set(value) - FIELDS[section]:
+        raise BundleError(f"{section or 'bundle'}: not allowed {sorted(extra)}")
+
+
+def address_class(url: str | None) -> str:
+    """What kind of address Home Assistant has, never the address itself."""
+    host = urlparse(url or "").hostname
+    if not host:
+        return "none"
+    if host == "supervisor":
+        return "supervisor"
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        if host == "localhost":
+            return "loopback"
+        return "local-name" if host.lower().endswith(_LOCAL_SUFFIXES) else "name"
+    if ip.is_loopback:
+        return "loopback"
+    return "public" if ip.is_global else "private"
+
+
+def _mib(n: int | None) -> int | None:
+    return None if n is None else n // 2**20
+
+
+def _memory_total() -> int | None:
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemTotal:"):
+                return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def _memory_limit() -> int | None:
+    """The cgroup limit of this container (v2, then v1); None without one."""
+    for path in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
+        try:
+            raw = Path(path).read_text().strip()
+        except OSError:
+            continue
+        if raw.isdigit() and int(raw) < 2**60:
+            return int(raw)
+        return None
+    return None
+
+
+def _environment(app: AdminApp) -> dict[str, Any]:
+    settings = app.settings
+    env: dict[str, Any] = {
+        "memory_total_mib": _mib(_memory_total()),
+        "memory_limit_mib": _mib(_memory_limit()),
+        "cpus": os.cpu_count(),
+        "access_mode": settings.access_mode,
+        "auth_mode": settings.auth_mode,
+    }
+    path = settings.lake_data_path or settings.disk_path
+    if path:
+        try:
+            usage = shutil.disk_usage(path)
+            env["disk_free_gib"] = round(usage.free / 2**30, 1)
+            env["disk_total_gib"] = round(usage.total / 2**30, 1)
+        except OSError:
+            pass
+    try:
+        zone = settings.time_zone()
+        env["time_zone"], env["time_zone_source"] = zone.name, zone.source
+    except Exception:  # a diagnostic must not fail on one source
+        env["time_zone"] = None
+    return env
+
+
+def _config(app: AdminApp) -> dict[str, Any]:
+    stored: dict[str, Any] = {}
+    if app.analysis is not None:
+        try:
+            stored = {k: c.value for k, c in app.analysis.current().items()}
+        except Exception:
+            stored = {}
+    return {
+        name: {s.key: stored.get(s.key, s.default) for s in specs}
+        for name, specs in (("analysis", SPECS), ("retention", RETENTION_SPECS))
+    }
+
+
+async def _home_assistant(app: AdminApp) -> dict[str, Any]:
+    conn = await asyncio.to_thread(app.ha.get)
+    url = conn.url if conn else None
+    ha = await status.ha_status(url, conn.token if conn else None)
+    out: dict[str, Any] = {"configured": bool(ha.get("configured")), "address": address_class(url)}
+    if out["configured"]:
+        out["reachable"] = bool(ha.get("ok"))
+        if not ha.get("ok"):
+            out["error"] = ha.get("error")  # one of the fixed sentences of status.explain
+            out["error_type"] = ha.get("error_type")
+        for key in ("version", "areas", "devices", "entities"):
+            if key in ha:
+                out[key] = ha[key]
+    return out
+
+
+def _lake(app: AdminApp) -> dict[str, Any]:
+    if app.data is None:
+        return {}
+    overview = status.lake_overview(app.data)
+    out: dict[str, Any] = {
+        "bytes": overview.get("lake_bytes"),
+        "old_snapshot_bytes": overview.get("old_snapshot_bytes"),
+        "files_awaiting_deletion": overview.get("files_awaiting_deletion"),
+        "last_state": overview.get("last_state"),
+        "last_statistic": overview.get("last_statistic"),
+    }
+    with app.data.trusted_cursor() as cur:
+        try:
+            row = cur.execute("SELECT count(*) FROM lake.catalog.entity").fetchone()
+            out["catalog_entities"] = int(row[0]) if row else 0
+        except duckdb.Error:
+            out["catalog_entities"] = None
+        try:
+            out["schema_version"] = lake_schema.current_version(cur, "lake")
+        except duckdb.Error:
+            out["schema_version"] = None
+    return out
+
+
+def _tokens(app: AdminApp) -> dict[str, Any]:
+    if app.tokens is None:
+        return {"active_by_role": {}}
+    now = datetime.now(UTC)
+    active = Counter(t.role for t in app.tokens.list() if t.active(now))
+    return {"active_by_role": dict(sorted(active.items()))}
+
+
+async def collect(app: AdminApp) -> dict[str, Any]:
+    """The bundle; each section that fails is left empty rather than failing it all."""
+    bundle: dict[str, Any] = {
+        "format": FORMAT,
+        "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "version": {
+            "xomtra": __version__,
+            "edition": str(edition_from_env()),
+            "install": "addon" if app.settings.auth_mode == "ingress" else "compose",
+            "arch": platform.machine(),
+            "python": platform.python_version(),
+            "duckdb": duckdb.__version__,
+        },
+        "environment": await asyncio.to_thread(_environment, app),
+    }
+    parts: tuple[tuple[str, Callable[[], Awaitable[dict[str, Any]]]], ...] = (
+        ("config", functools.partial(asyncio.to_thread, _config, app)),
+        ("home_assistant", functools.partial(_home_assistant, app)),
+        ("lake", functools.partial(asyncio.to_thread, _lake, app)),
+        ("tokens", functools.partial(asyncio.to_thread, _tokens, app)),
+    )
+    for name, part in parts:
+        try:
+            bundle[name] = await part()
+        except Exception:  # "unavailable" is itself a diagnosis
+            bundle[name] = {}
+    return check(bundle)
+
+
+def filename(bundle: dict[str, Any]) -> str:
+    date = str(bundle["created_at"])[:10]
+    return FILENAME.format(version=bundle["version"]["xomtra"], date=date)

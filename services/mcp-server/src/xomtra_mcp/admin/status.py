@@ -34,6 +34,7 @@ async def ha_status(url: str | None, token: str | None) -> Row:
             "configured": True,
             "ok": False,
             "error": explain(err),
+            "error_type": type(err).__name__,
             "detail": f"{type(err).__name__}: {err}"[:300],
         }
     return {

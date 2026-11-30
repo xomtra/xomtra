@@ -17,7 +17,7 @@ role check, so other roles get a refusal, not the redirect.
 
 | Item | Tabs and content |
 | --- | --- |
-| Overview `/` | cards (Home Assistant, free disk, Data Lake size, last state and statistic), warnings (instance conflict, full disk, unreachable Home Assistant), the current findings with *Dismiss* (for good or for 30/90/365 days, with a reason), the confidence of the last correlation runs (low power, area coverage, ADR 067) and the dismissed findings with *Undo* |
+| Overview `/` | cards (Home Assistant, free disk, Data Lake size, last state and statistic), warnings (instance conflict, full disk, unreachable Home Assistant), the current findings with *Dismiss* (for good or for 30/90/365 days, with a reason), the confidence of the last correlation runs (low power, area coverage, ADR 067), the dismissed findings with *Undo*, and **Download diagnostics** (`/diagnostics`, ADR 114: a JSON file for a support request; see below) |
 | Home Assistant | **Connection** `/ha`: state, address and entities of the connection and where it is set (the Supervisor in the add-on, `.env`, or *Change the Home Assistant URL or token*, which opens `/setup`); **Instance** `/instance`: the Home Assistant instance the data belong to (name, data ID, bound since, last check), a conflict when another instance answers, the history of instances and resets (ADR 096) |
 | Users `/users` | Docker with Home Assistant or Entra sign-in only: users and their role in xomtra (ADR 097 B): Home Assistant users the role `xomtra.Reader` (HA administrators are always `xomtra.Admin`), Entra users `xomtra.Reader` or `xomtra.Admin`, each with **Disconnect everywhere** |
 | MCP roles `/roles` | the built-in roles and what they see; tab **xomtra.Reader** (`/roles/xomtra.Reader`): hidden domains, location patterns, exceptions for single entities, state attributes, views and rows per call, with the history of changes |
@@ -26,6 +26,24 @@ role check, so other roles get a refusal, not the redirect.
 | Data | **Catalog** `/catalog`: entities per kind and the searchable entity profile (kind, change rate, value range, stale, range shift); **Entity changes** `/drift`: counts of the last 7 days and the changes of the last 30 days; **Retention** `/retention`: retention periods with their cut-off dates and history, the size of every lake table; **Analysis parameters** `/analysis`: the operational settings of the analysis (window, anomalies on or off, findings kept, display of structural relations, time zone) and the history of changes |
 | Audit log `/audit` | last 200 calls of MCP tools and of this GUI, with the identity provider (`entra`, `ha`, `token`) |
 | Dagster | the Dagster UI (`/admin/dagster/`, standard edition): runs, schedules, launching jobs |
+
+### Diagnostics (ADR 114)
+
+**Download diagnostics** at the end of the overview saves
+`xomtra-diagnostics-<version>-<date>.json` for a support request: the versions and the
+edition, memory, CPUs and free disk, the access and sign-in modes, the time zone and
+its source, the analysis parameters and retention, whether Home Assistant is reachable
+(only the kind of its address, such as `private` or `local-name`, its version and the
+number of areas, devices and entities), the size and freshness of the Data Lake and the
+number of active tokens per role. It holds no tokens, passwords, keys, addresses, users,
+entities, values or findings; the list of fields is fixed in the code and checked by a
+test. xomtra sends it nowhere: you attach it to a GitHub issue or send it to
+support@xomtra.com yourself, after reading it. Only `xomtra.Admin` can download it, and
+each download is in the audit log. When the GUI does not open:
+`docker compose exec admin xomtra-admin diagnostics > xomtra-diagnostics.json`.
+
+The bundle does not contain logs: the admin GUI cannot read the logs of the other
+services (that would need the Docker socket or a Supervisor token, ADR 107).
 
 ### Home Assistant instance of the data (ADR 096)
 
