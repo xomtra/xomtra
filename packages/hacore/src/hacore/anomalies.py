@@ -124,6 +124,10 @@ class AnomalyParams:
     min_effect_z: float = 3.0  # v2 anomalies: peak |z| at least this
     z_cap: float = Z_CAP  # v2 anomalies: |z| counted at most this in the statistic
     min_shift_lr: float = 2.0  # v2 change points: shift in long-run deviations
+    # v2, ADR 079: a finding flagged ``weather`` needs a stronger effect to be reported
+    # (peak |z| of an anomaly, long-run shift of a change point); applied after BH.
+    weather_min_effect_z: float = 6.0
+    weather_min_shift_lr: float = 3.0
     permutations: int = 200
     seed: int = 0
 
@@ -615,7 +619,8 @@ def detect_anomalies_v2(
     (0 if none) forms the reference sample, pooled over series (z is on one scale). The
     p-value of a recent episode is its exceedance probability in that sample, with a
     generalised Pareto tail beyond it; Benjamini-Hochberg over all candidate episodes;
-    an episode is reported with ``q <= max_q`` and a peak ``|z| >= min_effect_z``.
+    an episode is reported with ``q <= max_q`` and a peak ``|z| >= min_effect_z``
+    (``weather_min_effect_z`` when it is flagged ``weather``, ADR 079).
     The scale is at least the series' resolution and its tail floor (heavy-tailed
     series, ADR 066), and the statistic caps |z| at
     ``Z_CAP``: nearly constant series must not own the tail of the pooled reference.
@@ -701,12 +706,8 @@ def detect_anomalies_v2(
     p = null.pvalues(np.array(cand_stat))
     q = corr.benjamini_hochberg(p)
     stats |= _histograms(p, q)
-    out = []
-    for f, pv, qv in zip(cands, p, q, strict=True):
-        if qv <= params.max_q:
-            f["p_value"] = float(pv)
-            f["q_value"] = float(qv)
-            out.append(f)
+    significant = [qv <= params.max_q for qv in q]
+    out, stats["weather_held"] = _release(cands, p, q, significant, params.weather_min_effect_z)
     ranked = _rank(out, params.top, key=lambda f: (f["q_value"], -abs(float(f["score"]))))
     return ranked, stats
 
@@ -829,8 +830,9 @@ def detect_change_points_v2(
     days). The standardised null is pooled over series, with a generalised Pareto tail,
     so that a single series can reach the small p-values Benjamini-Hochberg over many
     series needs. A change is reported with ``q <= max_q``, a shift of at least
-    ``min_shift_lr`` long-run deviations and at least ``MIN_CONSISTENT`` of the days
-    after beyond the median before.
+    ``min_shift_lr`` long-run deviations (``weather_min_shift_lr`` when it is flagged
+    ``weather``, ADR 079) and at least ``MIN_CONSISTENT`` of the days after beyond the
+    median before.
     """
     stats: dict[str, Any] = {"tested": 0}
     starts, daily = daily_means(grid, params.timezone)
@@ -893,13 +895,43 @@ def detect_change_points_v2(
     p_arr = null.pvalues(np.array(observed))
     q_arr = corr.benjamini_hochberg(p_arr)
     stats |= _histograms(p_arr, q_arr)
-    out = []
-    for f, pv, qv in zip(cands, p_arr, q_arr, strict=True):
-        if f.pop("_effect") and qv <= params.max_q:
-            f["p_value"] = float(pv)
-            f["q_value"] = float(qv)
-            out.append(f)
+    significant = [
+        f.pop("_effect") and qv <= params.max_q for f, qv in zip(cands, q_arr, strict=True)
+    ]
+    out, stats["weather_held"] = _release(
+        cands, p_arr, q_arr, significant, params.weather_min_shift_lr
+    )
     return _rank(out, params.top, key=lambda f: -abs(float(f["score"]))), stats
+
+
+def _release(
+    cands: list[dict[str, Any]],
+    p: FloatArray,
+    q: FloatArray,
+    significant: list[bool],
+    weather_min: float,
+) -> tuple[list[dict[str, Any]], int]:
+    """The significant candidates with their p and q, without those held back for the
+    weather (ADR 079); returns them and how many were held back."""
+    out = []
+    held = 0
+    for f, pv, qv, ok in zip(cands, p, q, significant, strict=True):
+        if not ok:
+            continue
+        if _held_for_weather(f, weather_min):
+            held += 1
+            continue
+        f["p_value"] = float(pv)
+        f["q_value"] = float(qv)
+        out.append(f)
+    return out, held
+
+
+def _held_for_weather(finding: dict[str, Any], min_effect: float) -> bool:
+    """A significant finding flagged ``weather`` below the stronger effect it needs
+    (ADR 079): a warm or cold spell moves many indoor series a little, and a run
+    should not report each of them as a deviation."""
+    return "weather" in finding["flags"] and abs(float(finding["score"])) < min_effect
 
 
 # ---- common ------------------------------------------------------------------------

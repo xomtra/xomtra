@@ -126,11 +126,12 @@ once with them:
 - **False anomalies:** on the households without events every reported anomaly counts
   as false. The rate is per 100 series-weeks of the **scanned** window: a run reports
   anomalies of the last `recent_days` (7) only, so one household of 100 series gives
-  100 series-weeks per night. The rate over the whole grid of about 13 weeks (the way
-  the cross-household null below counts it) is reported beside it and is about 13
-  times lower; so are the rates without findings flagged `weather` and per season and
-  archetype. The working target is at most 1 per 100 series-weeks; ADR 079 fixes the
-  denominator and the threshold, until then the nightly job only reports.
+  100 series-weeks per night (ADR 079; the cross-household null below counts the same
+  way). The rate over the whole grid of about 13 weeks is reported beside it and is
+  about 13 times lower; so are the rates without findings flagged `weather`, per
+  season, per archetype and per archetype x season cell, and a 95 % interval of the
+  pooled rate from 2000 bootstrap resamples of whole households (the cluster: the
+  series of one household share its weather and its people).
 - **Recall of inserted events:** spikes, dropouts and drifts that end inside the scanned
   week (an anomaly on the series overlapping the event) and level shifts that start
   inside the 30-day change-point window (a change point on the series in the
@@ -140,11 +141,54 @@ once with them:
   counts only the series the cleaning keeps, as the nightly run does. The recall is
   not netted against the null: a false anomaly that happens to overlap an event counts
   as found. At about 1 false anomaly per 100 series-weeks and events of hours to days,
-  this adds well under a percentage point.
+  this adds well under a percentage point. The recall is reported per kind and size
+  (level shifts of 1-3 and 3-5 deviations, the other events below and from 6), with
+  and without the weather rule below.
+- **Weather rule (ADR 079):** the synthetic indoor climate follows the outside
+  temperature, and so does a real one: a warm or cold spell moves many indoor series a
+  little at once. A significant finding flagged `weather` is therefore reported only
+  with a stronger effect: an anomaly with a peak |z| of at least
+  `weather_min_effect_z` = 6 (others 3), a change point with a shift of at least
+  `weather_min_shift_lr` = 3 long-run deviations (others 2). The rule is applied after
+  Benjamini-Hochberg, so it only removes findings; the run counts them
+  (`significance.*.weather_held`). The values were chosen on the exploratory households
+  (seeds 0-9, 200 households): the rate fell from 1.95 to 1.23 per 100 scanned
+  series-weeks (interval 0.87-1.60), the worst cell from 7.34 to 3.11, and no event of
+  at least 6 deviations was lost (a peak of 5 lowers the rate to 1.62 only, 7 to 1.13
+  with the same recall).
 
 ```sh
-uv run python -m hacore.synthetic.anomaly_eval --seeds 5 --series 100
+uv run python -m hacore.synthetic.anomaly_eval --seeds 5 --series 100 --jobs 4
 ```
+
+### Preregistration of the gate measurement (ADR 079)
+
+Fixed before the measurement, on the commit that adds this section; any change after it
+needs a new preregistration with new seeds.
+
+- **Households:** the five archetypes x four seasons (starts 2025-01-06, -04-07,
+  -07-07, -10-06) x seeds 100-119: 400 households of 100 series, 20 per cell, default
+  `AnomalyParams` (the weather rule above included), each once without and once with
+  inserted events. Seeds 0-9 were used to choose the weather rule and are not reused.
+- **Run:** once, by the manual job `anomalies-gate` of the validation workflow
+  (`--seeds 20 --first-seed 100 --jobs 4 --check`); its job summary is the gate report.
+- **Conditions (all must hold):**
+  1. false anomalies at most **1.5** per 100 scanned series-weeks, pooled;
+  2. the upper bound of its 95 % household bootstrap interval at most **2**;
+  3. no archetype x season cell above **3**;
+  4. the weather rule costs at most **5 percentage points** of recall of the events of
+     at least 6 deviations (the largest loss over the kinds, rule against no rule on the
+     same households).
+- **Cells above 2** (but at most 3): the gate report lists them
+  (`cells_above_consent`) and the job ends with exit code 3 (red) instead of 0; they
+  pass only with the owner's consent written in the gate report, and the limits box of the admin says that the anomalies are less reliable
+  around the change of the heating season.
+- **Reported, not conditions:** the rate without `weather` findings, over the whole
+  grid, per season and archetype, the change points of the null households, and the
+  recall per kind and size.
+- **If a condition fails,** Gate β point 2 fails; the remedy is decided separately (a
+  new ADR, e.g. the baseline adjusted for temperature planned before Gate 1.0) and
+  measured with new seeds.
 
 ## Public datasets: cross-household null (layer 2, `hacore.public`)
 
@@ -171,8 +215,9 @@ Reported, summed over the runs: `fdr_all`, `fdr_gate` (without `same_area` /
 a pair between homes is unrelated by any reading), the number of null pairs tested,
 `cross_per_1000_pairs`, `context_share` and `cross_context` (must be 0). With one
 channel per home (`--channels 1`) every pair is null: `null_runs_with_findings` estimates
-the familywise error rate. Anomalies: findings per 100 series-weeks without planted
-events, then the recall of planted episodes of 4, 6 and 8 robust deviations (3-12 hours),
+the familywise error rate. Anomalies: findings per 100 series-weeks of the scanned week
+without planted events (ADR 079; until 0.13 the denominator was the whole grid, and the
+rate over it is still reported as `anomalies_per_100_series_weeks_of_grid`), then the recall of planted episodes of 4, 6 and 8 robust deviations (3-12 hours),
 split into heavy-tailed series (appliances that are idle most hours) and regular ones
 (`recall_by_shape`), and the findings that appear elsewhere only after planting. The
 diagnostics give the share of planted episodes among the candidates, their median p and
@@ -292,7 +337,7 @@ commit `0670ead`, hacore 0.5.1, IDEAL member list `b2de5006…`, 20 runs × 90 d
 | `fdr_all` / `fdr_gate` / `fdr_default_view` | 0.0072 / 0.0076 / 0 | – |
 | `cross_context` (must be 0) | 0 | 0 |
 | runs with any finding (FWER) | – | 0 of 20 |
-| anomalies per 100 series-weeks | 0.56 | 0.60 |
+| anomalies per 100 series-weeks of the whole grid (before ADR 079) | 0.56 | 0.60 |
 | recall of planted episodes, 4 / 6 / 8 SD | 0.12 / 0.44 / 0.77 | 0.11 / 0.50 / 0.71 |
 | recall, heavy-tailed / regular series | 0.33 / 0.47 | 0.28 / 0.48 |
 
