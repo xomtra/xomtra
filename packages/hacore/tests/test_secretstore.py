@@ -325,11 +325,12 @@ def test_addon_writes_one_file_per_service_with_only_its_values(tmp_path: Path) 
 
 
 @pytest.mark.skipif(os.geteuid() != 0, reason="chown needs root")
-def test_addon_files_belong_to_the_users_of_compose(tmp_path: Path) -> None:
+def test_addon_files_belong_to_the_users_of_the_addon(tmp_path: Path) -> None:
     (tmp_path / "secrets.env").write_text(ss.render(ADDON_MASTER))
     ss.addon(tmp_path / "secrets.env", tmp_path / "run")
     owners = {p.stem: p.stat().st_uid for p in (tmp_path / "run").iterdir()}
-    assert owners == {"ingest": ss.UID_XOMTRA, "mcp": ss.UID_MCP, "admin": ss.UID_ADMIN}
+    # The admin GUI runs as the worker in the add-on (it may wipe the lake, ADR 096).
+    assert owners == {"ingest": ss.UID_XOMTRA, "mcp": ss.UID_MCP, "admin": ss.UID_XOMTRA}
 
 
 def _addon_users() -> dict[str, int]:
@@ -338,11 +339,12 @@ def _addon_users() -> dict[str, int]:
 
 
 def test_addon_services_run_as_the_owner_of_their_secrets_file() -> None:
-    """Each s6 service runs as the user that owns the file it reads (and the Dockerfile
-    gives that user the uid of compose), so no service reads another's secrets."""
+    """Each s6 service runs as the user that owns the file it reads, the MCP server with
+    the uid of compose, so it reads no other service's secrets."""
     users = _addon_users()
-    assert users == {"xomtra": 10001, "xomtra-mcp": 10003, "xomtra-admin": 10004}
-    uids = {c.name: c.uid for c in ss.CONSUMERS}
+    assert users == {"xomtra": 10001, "xomtra-mcp": 10003}
+    uids = ss.ADDON_OWNERS
+    assert uids["mcp"] == next(c.uid for c in ss.CONSUMERS if c.name == "mcp")
     for service, consumer in (("worker", "ingest"), ("mcp", "mcp"), ("admin", "admin")):
         run = (ADDON / f"rootfs/etc/s6-overlay/s6-rc.d/{service}/run").read_text()
         assert f"XOMTRA_SECRETS_FILE=/run/xomtra-secrets/{consumer}.env" in run

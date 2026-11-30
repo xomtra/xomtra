@@ -6,7 +6,6 @@ set -eu
 # The superuser and role passwords as shell variables (not exported); the migrations of
 # the lake run as the worker with its file (ADR 107 point 3).
 . /data/secrets.env
-umask 0002
 i=0
 until pg_isready -q -h 127.0.0.1; do
   i=$((i + 1))

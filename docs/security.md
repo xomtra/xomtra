@@ -246,16 +246,18 @@ stored, the caller gets an error instead of the data.
   `mcp-data`, to give the volume of an older installation to uid 10003; on later starts
   it changes nothing there.
 - The **add-on** (one container, s6-overlay, ADR 107 point 3) runs Postgres as
-  `postgres`, the worker as `xomtra` (10001), the MCP server as `xomtra-mcp` (10003)
-  and the admin GUI as `xomtra-admin` (10004, also in group `xomtra`, because it may
-  wipe the lake, ADR 096). The image does not set `S6_KEEP_ENV`, so the services do
+  `postgres`, the worker and the admin GUI as `xomtra` (10001) and the MCP server as
+  `xomtra-mcp` (10003). The admin GUI shares the worker's user because it may wipe the
+  lake the worker writes (ADR 096) and DuckDB creates the lake's directories 0755;
+  both hold the Supervisor's token anyway. It still has its own secrets file and home. The image does not set `S6_KEEP_ENV`, so the services do
   not inherit the container's environment: `/run/s6/container_environment` is root's
   only, and the run scripts of the worker and the admin GUI hand on
   `SUPERVISOR_TOKEN` as `XOMTRA_HA_TOKEN`. On every start `init-xomtra` writes one
   secrets file per service from `/data/secrets.env` (root only) into
-  `/run/xomtra-secrets` (0711), with the consumers, owners and mode 0400 of compose. The MCP
-  server reads the lake (others: read and execute) but cannot write it, and it cannot
-  read `/proc/<pid>/environ` of the other services. The smoke test of the image checks
+  `/run/xomtra-secrets` (0711), with the consumers and mode 0400 of compose. The MCP
+  server reads the lake's files (others: read) but cannot write them; until ADR 107
+  point 2 it still holds the password of the catalog role `ducklake`. It cannot read
+  `/proc/<pid>/environ` of the other services or the worker's spill files. The smoke test of the image checks
   all of this on the running add-on. What is separated: users, environments and file
   rights; not the network, the kernel or the container.
 - The MCP server refuses to start when it can read a secrets file next to its own

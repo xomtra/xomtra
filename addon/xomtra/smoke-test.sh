@@ -70,9 +70,10 @@ docker exec "$NAME" test -s /data/secrets.env
 docker exec "$NAME" test -s /data/postgres/PG_VERSION
 test "$(docker exec "$NAME" stat -c %a /data/secrets.env)" = 600
 
-# ADR 107 point 3: every service under its own user; the MCP server holds neither the
-# token of Home Assistant nor the keys of the others, and cannot read them.
-docker exec -i "$NAME" python3 - <<'PY'
+# ADR 107 point 3: the MCP server under its own user, holding neither the token of Home
+# Assistant nor the keys of the others, and unable to read them. Reading the environ of
+# another uid needs CAP_SYS_PTRACE, which docker exec has only with --privileged.
+docker exec --privileged -i "$NAME" python3 - <<'PY'
 import os
 
 def proc(script):  # pid of the console script (argv[1] of its python)
@@ -94,8 +95,7 @@ def environ(pid):
 
 pids = {s: proc(s) for s in ("xomtra-mcp", "xomtra-admin", "xomtra-ingest")}
 uids = {s: status(p, "Uid")[0] for s, p in pids.items()}
-assert uids == {"xomtra-mcp": "10003", "xomtra-admin": "10004", "xomtra-ingest": "10001"}, uids
-assert "10001" in status(pids["xomtra-admin"], "Groups"), "admin is not in group xomtra"
+assert uids == {"xomtra-mcp": "10003", "xomtra-admin": "10001", "xomtra-ingest": "10001"}, uids
 assert "10001" not in status(pids["xomtra-mcp"], "Groups"), "MCP is in group xomtra"
 assert environ(pids["xomtra-ingest"]).get("XOMTRA_HA_TOKEN") == "smoke-test"
 mcp = environ(pids["xomtra-mcp"])
@@ -119,9 +119,20 @@ for path in [f"/proc/{worker}/environ", f"/proc/{admin}/environ", "/proc/1/envir
         continue
     sys.exit(f"the MCP user can read {path}")
 open("/run/xomtra-secrets/mcp.env").read()
-assert not os.access("/data/lake", os.W_OK), "the MCP user can write the lake"
-assert os.access("/data/lake", os.R_OK | os.X_OK), "the MCP user cannot read the lake"'
-echo "Services run as their own users; the MCP server cannot read the others' secrets"
+def fail(err):
+    raise err
+
+for root, dirs, files in os.walk("/data/lake", onerror=fail):
+    assert not os.access(root, os.W_OK), f"the MCP user can write {root}"
+    for name in files:
+        assert os.access(os.path.join(root, name), os.R_OK), f"cannot read {root}/{name}"
+try:
+    os.listdir("/data/duckdb-tmp")
+except PermissionError:
+    pass
+else:
+    sys.exit("the MCP user can list the spill files of the worker")'
+echo "The MCP server runs as its own user and cannot read the others' secrets"
 
 # psql as the cluster's superuser inside the add-on; prints the bare result.
 psql_q() { # DB SQL

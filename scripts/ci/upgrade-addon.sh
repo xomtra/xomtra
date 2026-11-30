@@ -83,7 +83,7 @@ PY
 docker exec "$NAME" /command/s6-svstat /run/service/worker | grep -q '^up'
 
 # ADR 107 point 3: the MCP server (own user, only its own secrets) reads the lake
-# written by N-1 but cannot write it; the admin GUI (group xomtra) still can.
+# written by N-1 but cannot write its files; the admin GUI (the worker's user) can.
 test "$(docker exec "$NAME" stat -c %u /data/mcp/fastmcp/upgrade-seed)" = 10003
 docker exec "$NAME" test ! -e /data/home/fastmcp
 lake_py xomtra-mcp mcp <<'PY'
@@ -101,12 +101,34 @@ except duckdb.Error as err:
 else:
     raise SystemExit("the MCP user wrote into the lake")
 PY
-lake_py xomtra-admin admin <<'PY'
+lake_py xomtra admin <<'PY'
 from hacore.lake import LakeSettings, connect
 
 con = connect(LakeSettings.from_env())
 con.execute("INSERT INTO lake.upgrade_kept VALUES (43)")
 assert sorted(con.execute("SELECT x FROM lake.upgrade_kept").fetchall()) == [(42,), (43,)]
-print("admin user writes into the lake of N-1")
+print("admin GUI writes into the lake of N-1")
 PY
+# R2 of the review of #171: a directory the worker creates while running (DuckDB makes it
+# 0755) does not stop the admin GUI from wiping the lake (ADR 096).
+lake_py <<'PY'
+from hacore.lake import LakeSettings, connect
+
+connect(LakeSettings.from_env()).execute(
+    "CREATE TABLE lake.upgrade_new AS SELECT range AS x FROM range(10)"
+)
+PY
+lake_py xomtra admin <<'PY'
+from hacore import lake
+from hacore.lake import LakeSettings, connect
+
+con = connect(LakeSettings.from_env())
+lake.wipe(con)
+print("admin GUI wiped the lake")
+PY
+# (The services write their health check table again at once: count the dropped tables.)
+left=$(docker exec "$NAME" find /data/lake -path '*upgrade_*' -name '*.parquet' | wc -l)
+test "$left" -eq 0 || { echo "$left Parquet files of dropped tables left" >&2; exit 1; }
+test "$(docker exec "$NAME" find /data/lake -path '*upgrade_new*' -type d | wc -l)" -eq 0 ||
+  echo "note: empty directories of dropped tables remain" >&2
 echo "Add-on upgrade $PREV_TAG -> $IMAGE: OK"

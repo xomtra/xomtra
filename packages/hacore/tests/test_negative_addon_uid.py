@@ -194,7 +194,7 @@ def test_only_worker_and_admin_take_the_supervisor_token() -> None:
 
 
 def test_mcp_user_is_in_no_group_of_the_lake() -> None:
-    """The lake is group xomtra 2775: a supplementary group would give MCP write access."""
+    """The lake belongs to xomtra: a supplementary group would give MCP more access."""
     text = DOCKERFILE.read_text().replace("\\\n", " ")
     useradd = re.search(r"useradd [^&]*\bxomtra-mcp\s*(?:&&|$)", text, re.M)
     assert useradd, "useradd of xomtra-mcp not found"
@@ -285,10 +285,10 @@ def test_mcp_and_admin_read_only_their_own_addon_file(world: Path) -> None:
     for other in ("admin.env", "ingest.env"):
         assert not _can_read(UID_MCP, secrets / other), other
     assert not _can_read(UID_MCP, master)
-    # The admin GUI is in group xomtra (the worker's): that must not open ingest.env.
-    assert _can_read(UID_ADMIN, secrets / "admin.env", groups=(UID_ADMIN, UID_WORKER))
-    assert not _can_read(UID_ADMIN, secrets / "ingest.env", groups=(UID_ADMIN, UID_WORKER))
-    assert not _can_read(UID_ADMIN, secrets / "mcp.env", groups=(UID_ADMIN, UID_WORKER))
+    # The admin GUI runs as the worker in the add-on (decision of MD 2026-11-30, it may
+    # wipe the lake): it reads its own file, never the MCP server's.
+    assert _can_read(UID_WORKER, secrets / "admin.env")
+    assert not _can_read(UID_WORKER, secrets / "mcp.env")
 
 
 # ---- /data: migration of FastMCP's state and the lake ---------------------------------
@@ -381,16 +381,18 @@ def test_mcp_reads_but_cannot_write_the_lake_and_admin_can(world: Path) -> None:
     _run_init(world)
     states = data / "lake/main/states"
     for d in (data / "lake", data / "lake/main", states):
-        assert stat.S_IMODE(d.stat().st_mode) == 0o2775, d
+        assert stat.S_IMODE(d.stat().st_mode) & 0o007 == 0o005, d
     assert _can_read(UID_MCP, states / "part-0.parquet")
     for d in (data / "lake", states):
         assert not _can_create_in(UID_MCP, d), d
     rm = _as(UID_MCP, "rm", "-f", str(states / "part-0.parquet"))
     assert rm.returncode != 0
     assert (states / "part-0.parquet").exists()
-    # The admin GUI (group xomtra) may wipe the lake (ADR 096).
-    assert _can_create_in(UID_ADMIN, states, groups=(UID_ADMIN, UID_WORKER))
-    assert (states / "probe").stat().st_gid == UID_WORKER, "setgid lost"
+    # The admin GUI (the worker's user in the add-on) may wipe the lake (ADR 096), also in
+    # a directory DuckDB created 0755 while running.
+    fresh = states / "month=12"
+    assert _as(UID_WORKER, "mkdir", "-m", "0755", str(fresh)).returncode == 0
+    assert _can_create_in(UID_WORKER, fresh)
 
 
 @root

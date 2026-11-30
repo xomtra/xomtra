@@ -1,10 +1,9 @@
 #!/bin/sh
 # Admin GUI in the Home Assistant sidebar (Ingress, ADR 070): HA signs the user in,
-# only the Supervisor's proxy may connect. Its own user in group xomtra: it may wipe
-# the lake (ADR 096), umask 0002 keeps new directories writable for the worker.
+# only the Supervisor's proxy may connect. It runs as the worker's user, because it may
+# wipe the lake the worker writes (ADR 096), but with its own secrets and home.
 . /usr/local/bin/xomtra-env
 cd /data/admin
-umask 0002
 export HOME=/data/admin XOMTRA_SECRETS_FILE=/run/xomtra-secrets/admin.env \
   XOMTRA_HA_TOKEN="$(container_env SUPERVISOR_TOKEN)" \
   XOMTRA_HOST=0.0.0.0 XOMTRA_ADMIN_PORT=8100 \
@@ -12,4 +11,4 @@ export HOME=/data/admin XOMTRA_SECRETS_FILE=/run/xomtra-secrets/admin.env \
   XOMTRA_AUDIT_ADMIN_USER=xomtra_audit_admin \
   XOMTRA_DUCKDB_TEMP_DIR=/data/admin/duckdb-tmp \
   XOMTRA_DUCKDB_MEMORY_LIMIT=256MB XOMTRA_DUCKDB_THREADS=1
-exec s6-setuidgid xomtra-admin xomtra-admin
+exec s6-setuidgid xomtra xomtra-admin

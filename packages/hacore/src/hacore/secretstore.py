@@ -278,17 +278,22 @@ def init(
     return master
 
 
-#: Consumers whose file the Home Assistant add-on writes (ADR 107 point 3): the worker
-#: reads the one of the ingest. Postgres there reads secrets.env itself (root, init).
-ADDON_CONSUMERS = ("ingest", "mcp", "admin")
+#: Consumers whose file the Home Assistant add-on writes, and their owners there (ADR 107
+#: point 3): the worker reads the one of the ingest. The admin GUI runs as the worker,
+#: because it may wipe the lake the worker writes (ADR 096) and DuckDB creates the lake's
+#: directories 0755; both hold the Supervisor's token anyway. The MCP server has its own
+#: uid. Postgres reads secrets.env itself (root, init).
+ADDON_OWNERS = {"ingest": UID_XOMTRA, "mcp": UID_MCP, "admin": UID_XOMTRA}
+ADDON_CONSUMERS = tuple(ADDON_OWNERS)
 
 
 def addon(master_file: Path, directory: Path) -> None:
     """The add-on's files per service, from its ``secrets.env`` (ADR 107 point 3).
 
-    The same consumers, owners and modes as in compose, so each service of the add-on
-    reads only its own secrets. The add-on has no object storage and no settings key: a
-    value whose master key is missing is left out. Written on every start (as root).
+    The same consumers and mode as in compose, owned by the user of the service in the
+    add-on (:data:`ADDON_OWNERS`), so the MCP server reads only its own secrets. The
+    add-on has no object storage and no settings key: a value whose master key is
+    missing is left out. Written on every start (as root).
     """
     master = parse(master_file.read_text(encoding="utf-8"))
     directory.mkdir(mode=0o711, parents=True, exist_ok=True)
@@ -296,7 +301,7 @@ def addon(master_file: Path, directory: Path) -> None:
     for c in CONSUMERS:
         if c.name in ADDON_CONSUMERS:
             values = {var: master[key] for var, key in c.values.items() if key in master}
-            _write(directory / f"{c.name}.env", render(values), c.uid)
+            _write(directory / f"{c.name}.env", render(values), ADDON_OWNERS[c.name])
 
 
 def _ids(name: str | Path, dir_fd: int | None = None) -> tuple[int, int]:
