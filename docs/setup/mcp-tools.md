@@ -175,8 +175,10 @@ cheaply and picks the long window:
   (`auto` never goes beyond it); shorter windows stay, capped at the chosen one. Once
   the new windows are written, findings of windows no longer computed are removed.
 
-The compose file and the add-on's options do not pass the two variables yet: until
-they do, the budget is `auto` and the window is set in the admin GUI.
+The compose file passes both variables from `.env` (default `auto`). The add-on has
+the option **Memory for the analysis** (`analysis_memory_budget`, empty = `auto`); its
+window is set in the admin GUI. A size the analysis would refuse (below 128 MiB) makes
+the add-on fall back to `auto` with a line in its log instead of stopping the worker.
 
 The choice (`window_days`, `mode`, `series`, `max_series`, `series_dropped`,
 `estimate_mib`, `budget_mib`, `over_safe_limit`, `reason`) is logged and stored with
@@ -209,9 +211,11 @@ with the trigger `retry-out-of-memory`. There is no second retry, and 30 days ca
 shorter. The Dagster jobs of compose keep the table alone for now.
 
 When the retry fails too, the night stays failed and the findings of the last good
-night stay. Every failed night in a row makes the next night start two steps shorter
-(say 180 → 90 → 30 days), and in `auto` a successful night below a window that ran out
-of memory never raises back to that window within the history of 30 runs. When even
+night stay. The next night starts two measured windows (30, 60, 90, 120, 180, 270, 365
+days) shorter for every failed night in a row before it, counted from the window it
+would choose: with 180 days, 90 days after one failed night and 30 days after two. In
+`auto` a successful night below a window that ran out of memory never raises back to
+that window within the history of 30 runs. When even
 30 days run out of memory, the analysis fails every night; then, in this order:
 
 1. look at the failed runs (`worker.job_run`, `error` and `peak_rss_mib`) and at the
