@@ -115,6 +115,29 @@ definitions:
   against the gate.
 - Planted direct relations must not be flagged (`direct_overflagged`).
 
+## Gate β point 2: false anomalies on synthetic households
+
+`hacore.synthetic.anomaly_eval` runs the anomalies and change points as the nightly
+analysis does (default `AnomalyParams`) on households of the five archetypes, starting
+in four seasons (January, April, July, October), each once without inserted events and
+once with them:
+
+- **False anomalies:** on the households without events every reported anomaly counts
+  as false. The rate is per 100 series-weeks of the **scanned** window: a run reports
+  anomalies of the last `recent_days` (7) only, so one household of 100 series gives
+  100 series-weeks per night. The rate over the whole grid of about 13 weeks (the way
+  the cross-household null below counts it) is reported beside it and is about 13
+  times lower; so are the rates without findings flagged `weather` and per season and
+  archetype. The working target is at most 1 per 100 series-weeks; ADR 079 fixes the
+  denominator and the threshold, until then the nightly job only reports.
+- **Recall of inserted events:** spikes, dropouts and drifts that end inside the scanned
+  week (an anomaly on the series overlapping the event) and level shifts (a change
+  point on the series).
+
+```sh
+uv run python -m hacore.synthetic.anomaly_eval --seeds 5 --series 100
+```
+
 ## Public datasets: cross-household null (layer 2, `hacore.public`)
 
 Real data have no known truth, but series of *different* homes cannot be related.

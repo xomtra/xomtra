@@ -2,7 +2,8 @@ name: Validation
 
 # Nightly validation of the analyses (ADR 062 point 8, ADR 065, Gate 1c point 6):
 # run time and memory on amd64 and arm64, the memory table of the window (ADR 078),
-# and the cross-household null on the IDEAL public dataset. Only aggregate metrics are
+# false anomalies and recall on synthetic households (Gate β point 2), and the
+# cross-household null on the IDEAL public dataset. Only aggregate metrics are
 # printed (job summary and log); nothing from the datasets is stored or uploaded, except
 # by the manual job usefulness-sample:
 # the findings sampled for the usefulness rating (CC BY 4.0, with the citation) as an
@@ -15,6 +16,8 @@ on:
       - packages/hacore/src/hacore/public/**
       - packages/hacore/src/hacore/synthetic/benchmark.py
       - packages/hacore/src/hacore/synthetic/memory.py
+      - packages/hacore/src/hacore/synthetic/anomaly_eval.py
+      - packages/hacore/src/hacore/anomalies.py
       - packages/hacore/src/hacore/analysis_window.py
       - packages/hacore/src/hacore/correlations.py
       - uv.lock
@@ -108,6 +111,30 @@ jobs:
           # the summary also when the check fails
           { echo "### Memory of the correlation run, ${{ matrix.runner }}"; echo '```json'; cat memory.jsonl memory.err; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+
+  anomalies:
+    # Gate β point 2: false anomalies on synthetic households without events, per 100
+    # scanned series-weeks, and the recall of inserted events. Only reported until
+    # ADR 079 fixes how the gate measures it (then --check).
+    name: anomalies on synthetic households
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.13"
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Null and inserted events, 5 archetypes x 4 seasons x 5 seeds, 100 series
+        run: |
+          uv run python -m hacore.synthetic.anomaly_eval --seeds 5 --series 100 | tee anomalies.json
+          { echo "### Anomalies on synthetic households"; echo '```json'; cat anomalies.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   cross-household:
     name: cross-household null (IDEAL)
