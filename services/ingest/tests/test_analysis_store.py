@@ -188,8 +188,11 @@ def test_find_correlations_wiring(monkeypatch: pytest.MonkeyPatch) -> None:
         def as_dict(self) -> dict[str, int]:
             return {"window_days": self.days}
 
-    def run(con: object, params: object) -> Result:
+    limits: list[object] = []
+
+    def run(con: object, params: object, *, limit: object = None) -> Result:
         calls.append(("run", (params.window_days, params.max_series)))  # type: ignore[attr-defined]
+        limits.append(limit)
         return Result(params.window_days)  # type: ignore[attr-defined]
 
     monkeypatch.setattr(tasks, "open_lake", lake)
@@ -205,6 +208,14 @@ def test_find_correlations_wiring(monkeypatch: pytest.MonkeyPatch) -> None:
     assert calls == [("run", (30, 1000)), ("drop", [30]), ("dismiss", None)]
     assert out[0]["window"]["series"] == 5000
     assert out[0]["window"]["series_dropped"] == 4000
+    # The run record keeps how the window was chosen (ADR 078 point 8).
+    assert limits == [
+        tasks.correlations.WindowLimit(
+            mode="auto",
+            reason="too many series for the budget: only the longest ones are analysed",
+            series_dropped=4000,
+        )
+    ]
     # The stored result (jsonb, as the worker writes it) reads back as history.
     import json
 
@@ -213,3 +224,47 @@ def test_find_correlations_wiring(monkeypatch: pytest.MonkeyPatch) -> None:
 
     stored = json.loads(json.dumps({"correlations": out, "peak_rss_mib": 500}, default=str))
     assert worker.past_runs([stored]) == (PastRun(30, "auto", 1024, 500),)
+
+
+def test_find_correlations_records_why_each_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The chosen window keeps the reason of the choice, a shorter configured window
+    says it is configured (ADR 078 point 8)."""
+    from contextlib import contextmanager
+
+    from xomtra_ingest import tasks
+
+    limits: dict[int, object] = {}
+
+    @contextmanager
+    def lake():  # type: ignore[no-untyped-def]
+        yield "con"
+
+    class Result:
+        def as_dict(self) -> dict[str, int]:
+            return {}
+
+    def run(con: object, params: object, *, limit: object = None) -> Result:
+        limits[params.window_days] = limit  # type: ignore[attr-defined]
+        return Result()
+
+    monkeypatch.setattr(tasks, "open_lake", lake)
+    monkeypatch.setattr(tasks.analysis_store, "with_overrides", lambda s: s)
+    monkeypatch.setattr(tasks, "_dismiss", lambda con, s: None)
+    monkeypatch.setattr(tasks.analysis_window, "mem_total_mib", lambda: 8192)
+    monkeypatch.setattr(tasks.correlations, "count_series", lambda con, params: 80)
+    monkeypatch.setattr(tasks.correlations, "run", run)
+    monkeypatch.setattr(tasks.correlations, "drop_other_windows", lambda con, w: 0)
+    tasks.find_correlations(IngestSettings(edition="lite", analysis_window="120"))
+    limit = tasks.correlations.WindowLimit
+    assert limits == {
+        120: limit(mode="fixed", reason="fixed window"),
+        30: limit(mode="fixed", reason=tasks.correlations.CONFIGURED_WINDOW),
+    }
+    # A configured window that the budget shortens is the chosen one, with its reason:
+    # 365 and 180 configured, the budget allows 120 days for 700 series.
+    limits.clear()
+    monkeypatch.setattr(tasks.correlations, "count_series", lambda con, params: 700)
+    tasks.find_correlations(IngestSettings(edition="lite", correlation_windows_days=[365, 180]))
+    assert limits == {
+        120: limit(mode="auto", reason="longer windows exceed the budget"),
+    }

@@ -446,6 +446,9 @@ def register_data_tools(mcp: FastMCP, data: DataAccess, guidelines: Guidelines) 
         the entity's unit.
         confidence: per correlation window, level 'low' when the installation has few
         series or few entities with an area: the correlations are then hypotheses.
+        windows: how each correlation window was chosen (mode auto or fixed, reason,
+        series_dropped); the memory budget can make the longest window shorter than a
+        year, so name the window you report and follow its note.
         A correlation is not a cause: present findings as hypotheses to check."""
         since = parse_time(new_since) if new_since else None
         result: dict[str, Any] = await run(
