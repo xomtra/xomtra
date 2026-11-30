@@ -9,8 +9,8 @@ decision. These tests attack the admin GUI path end to end: the real
 the setting, forged Ingress headers outside Ingress, the parsing of the variable in both
 services and the compose file, and what a refusal shows and records.
 
-Tests marked ``xfail(strict=True)`` are findings with their severity: they fail today
-and must pass once fixed; the fix removes the marker in the same pull request.
+The one finding, N193-1 (any truthy ``enabled`` counted as 2FA, low), was fixed in
+#193; its cases (``enabled-string``, ``enabled-one``) now pass without a marker.
 """
 
 from __future__ import annotations
@@ -400,6 +400,14 @@ async def test_ingress_mode_refuses_headers_not_from_the_supervisor() -> None:
             resp = await client.get(path, headers=FORGED_INGRESS)
             assert resp.status_code == 403, (path, resp.text)
             assert resp.text == "Only Home Assistant Ingress"
+    # Positive control: the same request from the Supervisor's proxy passes this gate.
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=admin.build(), client=("172.30.32.2", 40000)),
+        base_url=BASE,
+    ) as client:
+        for path in ("/", "/tokens"):
+            resp = await client.get(path, headers=FORGED_INGRESS)
+            assert resp.status_code == 200, (path, resp.text)
 
 
 # ---- the variable: one meaning in both services and in compose -------------------------
