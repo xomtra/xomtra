@@ -276,11 +276,23 @@ async def test_reader_cannot_reach_a_hidden_entity_by_its_spelling(
         args |= {"start": "3d", "resolution": "raw"}
     if tool == "get_findings":
         args |= {"include_flagged": True}
-    _, text = await _call(_server(data, "xomtra.Reader"), tool, args)
+    error, text = await _call(_server(data, "xomtra.Reader"), tool, args)
     assert not _leaks(text.replace(entity_id, "").replace(entity_id.strip(), "")), text
     # No data of the hidden entities either (their states and statistics values).
     assert '"away"' not in text
-    assert not re.search(r'"points":\s*\[\s*\{', text) or tool != "get_timeseries", text
+    if tool == "get_timeseries" and not error:
+        # Positive control of the shape: the visible entity has points in this answer.
+        assert '"points": []' in text or '"points":[]' in text, text
+
+
+async def test_visible_timeseries_has_points(data: DataAccess) -> None:
+    """Positive control of the shape checked for hidden ids above."""
+    _, text = await _call(
+        _server(data, "xomtra.Reader"),
+        "get_timeseries",
+        {"entity_id": "sensor.temp", "start": "3d", "resolution": "raw"},
+    )
+    assert re.search(r'"points":\s*\[\s*\{', text), text
 
 
 async def test_reader_overview_counts_only_what_it_may_see(data: DataAccess) -> None:
@@ -373,4 +385,5 @@ async def test_reader_never_reaches_the_lake_tables(data: DataAccess, sql: str) 
     error, text = await _call(_server(data, "xomtra.Reader", audit), "query_sql", {"sql": sql})
     assert error, text
     assert not _leaks(text.replace(sql, "")), text
-    assert [r.outcome for r in audit.records] != ["ok"]
+    assert audit.records, "a refused query must be audited"
+    assert all(r.outcome != "ok" and r.error for r in audit.records)

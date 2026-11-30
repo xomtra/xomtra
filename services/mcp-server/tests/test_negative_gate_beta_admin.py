@@ -247,6 +247,22 @@ async def test_instance_reset_takes_no_address_from_the_form(
         assert thief.tokens == []
 
 
+async def test_instance_reset_uses_a_connection_sealed_by_this_server(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Positive control of the test above: a ``pending`` value sealed with this
+    server's key is taken, so the forged ones are refused for their seal."""
+    async with running_fake_ha() as (_, ha_url), running_thief() as (thief, evil):
+        gui = Admin("entra", ha_url, monkeypatch)
+        sealed = seal("k" * 40, json.dumps({"url": evil, "token": NEW_TOKEN}))
+        async with await gui.client() as client:
+            resp = await client.post(
+                "/admin/instance/reset", data={"pending": sealed}, headers=SAME_ORIGIN
+            )
+        assert "expired" not in resp.text
+        assert NEW_TOKEN in thief.tokens
+
+
 # ---- sign-in through Home Assistant: two-factor authentication -------------------------
 
 
