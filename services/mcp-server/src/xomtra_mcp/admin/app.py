@@ -210,6 +210,18 @@ def _default_ha_port(url: str) -> str | None:
     return parts._replace(netloc=f"{host}:8123").geturl()
 
 
+def _same_ha_url(url: str, stored: str) -> bool:
+    """Whether a normalized URL from the form is the address of the stored connection.
+
+    Exact match after normalization: another spelling of the same host (a name instead
+    of an IP, another port) needs the token again, which is the safe side.
+    """
+    try:
+        return url == normalize_url(stored)
+    except ValueError:
+        return False
+
+
 def ha_host(url: str | None) -> str:
     """The FQDN or IP of the connected Home Assistant, shown instead of its version."""
     parts = urlparse(url or "")
@@ -2342,7 +2354,12 @@ class AdminApp:
 
     def _setup_form(self, code: str, current: HAConnection | None, error: str | None) -> str:
         url = current.url if current else ""
-        keep = "<p class=muted>Leave the token empty to keep the stored one.</p>" if current else ""
+        keep = (
+            "<p class=muted>Leave the token empty to keep the stored one. A changed address "
+            "needs the token again.</p>"
+            if current
+            else ""
+        )
         return (
             (f"<p class=bad>{e(error)}</p>" if error else "")
             + "<p>xomtra reads your Home Assistant with a long-lived access token of its own"
@@ -2433,17 +2450,28 @@ class AdminApp:
         who = user.get("username") if user else None
         # A token has no whitespace: a line break or space copied with it (a wrapped
         # terminal line, a trailing newline) would make Home Assistant reject it.
-        token = "".join(form.get("token", "").split()) or (current.token if current else "")
+        token = "".join(form.get("token", "").split())
         try:
             url = normalize_url(form.get("url", ""))
         except ValueError as err:
             body = self._setup_form(code, current, str(err))
             return HTMLResponse(page(title, body, who), 400, headers=self.headers)
+        # The stored token goes only to the address it is stored for: an admin of xomtra
+        # need not be an administrator of Home Assistant (Entra ID), and a changed
+        # address could take the long-lived token, which controls the house (G1).
+        stored = not token and current is not None and _same_ha_url(url, current.url)
+        if stored and current is not None:
+            token = current.token
         if not token:
-            body = self._setup_form(code, current, "Enter the access token.")
+            error = (
+                "A new address needs the access token again."
+                if current
+                else "Enter the access token."
+            )
+            body = self._setup_form(code, current, error)
             return HTMLResponse(page(title, body, who), 400, headers=self.headers)
         ha = await status.ha_status(url, token)
-        if not ha.get("ok") and (with_port := _default_ha_port(url)):
+        if not ha.get("ok") and not stored and (with_port := _default_ha_port(url)):
             # Without a port the address means 80/443, where often something else answers
             # (and may even refuse the token); Home Assistant itself listens on 8123.
             retry = await status.ha_status(with_port, token)

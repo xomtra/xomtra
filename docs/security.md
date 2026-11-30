@@ -216,7 +216,9 @@ stored, the caller gets an error instead of the data.
   it owns the server). A code has 160 random bits, only its SHA-256 hash is stored
   (`access.bootstrap`), it is valid for 24 hours and used up by its first use; a wrong
   code is answered after a delay. The Home Assistant token entered in the setup is stored
-  encrypted with `XOMTRA_SETTINGS_KEY`.
+  encrypted with `XOMTRA_SETTINGS_KEY`. The stored token is sent only to the stored
+  address: a changed address needs the token typed again, so an admin of xomtra who is
+  not an administrator of Home Assistant (Entra ID) cannot send it elsewhere.
 
 ## 7. Network
 
