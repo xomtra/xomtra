@@ -457,19 +457,6 @@ def test_own_volumes_does_not_descend_into_a_directory_swapped_for_a_symlink(
 
 @root
 @pytest.mark.parametrize("swap", ["removed", "file"])
-@pytest.mark.xfail(
-    strict=True,
-    raises=(FileNotFoundError, NotADirectoryError),
-    reason="Finding U3 (low): a file that disappears during the walk is skipped, but a "
-    "directory that disappears (or becomes a file) between the listing and os.fwalk's "
-    "descent goes to onerror=_raise: secrets-init exits non-zero and `docker compose up` "
-    "starts nothing. In Docker a looping MCP (10003) made 30 of 40 runs of secrets-init "
-    "fail; benign: an old MCP still running at the start of an upgrade removes a spill "
-    "directory. Rerunning up helps. Fix: onerror may ignore FileNotFoundError (the "
-    "'removed' case), but a directory swapped for a file raises NotADirectoryError from "
-    "inside os.fwalk (CPython 3.13), past onerror; so retry the idempotent walk a few "
-    "times before failing.",
-)
 def test_own_volumes_survives_a_directory_that_disappears(
     world: Path, monkeypatch: pytest.MonkeyPatch, swap: str
 ) -> None:
