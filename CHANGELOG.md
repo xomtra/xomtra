@@ -12,6 +12,52 @@ fragments here (ADR 105). Only the release pull request edits this file.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-11-30
+
+**Security fix for the Docker edition, upgrade recommended:** in every earlier release of the Docker (compose) edition SeaweedFS's master, volume server and filer listened without authentication on the stack's internal network, so any container there could write or delete lake files. 0.13.0 closes this (#175); the Home Assistant add-on was not affected. The release also brings the new admin menu, the time zone chosen in the admin GUI and read only enforced by permissions (ADR 107).
+
+### Upgrade notes
+
+- Upgrade note: Migration `audit/0005` adds the function for the time zone chosen in the admin GUI and stops accepting names such as `localtime` or `posix/…` as a time zone; nothing changes for an installation until an admin chooses a time zone. (#141)
+- Upgrade note: The lake table `catalog.analysis_run` gets the columns `window_mode`, `window_reason` and `series_dropped` at the first nightly analysis after the upgrade; nothing to do. Until that night `get_findings` returns the windows without mode and reason. (#153)
+- Upgrade note: Docker compose: the services `mcp` and `admin` run as their own users (uid 10003 and 10004) instead of 10001, so the MCP server can no longer read the secret files of the admin GUI and the ingest (ADR 107). Nothing to do: on the first start of this version `secrets-init` gives every secret file to the user of its service and the volume `mcp-data` to uid 10003 (`docker compose logs secrets-init` shows how many paths it changed). If you start the services with your own `user:` override, remove it for `mcp` and `admin`; files you bind-mount into them (for example `XOMTRA_POLICY_FILE`) must be readable by uid 10003 (mcp) and 10004 (admin). (#159)
+- Upgrade note: Rollback to the previous version: the secret files are rewritten by its `secrets-init` on start, but the volume `mcp-data` keeps uid 10003, which the previous MCP server cannot write. Before the first start of the previous version (otherwise its MCP server does not start) run `docker run --rm -v xomtra_mcp-data:/data busybox chown -R 10001:10001 /data` (the volume holds only temporary query files and the MCP client registrations). (#159)
+- Upgrade note: Home Assistant add-on: nothing to do. On the first start of this version the add-on moves the MCP server's OAuth state from `/data/home/fastmcp` to `/data/mcp/fastmcp`, gives `/data/mcp` to the MCP server's new user and makes the lake readable for it (read only; the worker and the admin GUI still write it). (#171)
+- Upgrade note: Rollback to the previous version: install it as usual (restore the backup taken before the update, or reinstall the previous version). It runs every service as `xomtra` again and reads the secrets from `/data/secrets.env`, which this version keeps unchanged. MCP clients that signed in with Home Assistant (OAuth) may have to connect again, because the previous version does not find its state in `/data/mcp`; personal tokens keep working. (#171)
+- Upgrade note: Docker (compose): run `docker compose up -d` as for every update; it must recreate the `seaweedfs` container (it does, the service's configuration changed). Home Assistant add-on: nothing to do. On the first start of this version `secrets-init` (compose) or the add-on generates the password of the new Postgres role `ducklake_reader` (and, in compose, a read-only key pair of the object storage), creates the role with `SELECT` on the DuckLake catalog and gives it to the MCP server. Stored secrets stay as they were; only new lines are added. In compose `docker compose up -d` recreates the `seaweedfs` container, which then listens for S3 only outside its own loopback (security fix for all previous versions of the Docker edition). (#175)
+- Upgrade note: Rollback to the previous version: install it as usual. Note that in compose the previous version's SeaweedFS listens on the stack's internal network again without authentication (the security fix above is undone), so roll back only if you must. It gives the MCP server the catalog owner's credentials again and ignores the new role and keys, which stay unused and do no harm. To remove the role, in the database `ducklake`: `DROP OWNED BY ducklake_reader;` and then `DROP ROLE ducklake_reader;`. (#175)
+
+### Added
+
+- The admin GUI shows the time zone in use and where it comes from (*Analysis parameters*, section *Time zone*), and an admin can choose one of the IANA zones there; it then wins over `XOMTRA_TIMEZONE` and Home Assistant (ADR 108). *Follow Home Assistant* removes the choice, and also the UTC that an upgraded Docker installation kept. The services use a change within 10 minutes, without a restart. (#141)
+- `get_findings` returns `windows`: for every correlation window how it was chosen (`auto` or fixed, the reason, series left out by the memory budget), with a note for the assistant when the longest window is shorter than a year (ADR 078 point 8). The run record `catalog.analysis_run` keeps the new columns `window_mode`, `window_reason` and `series_dropped`; they stay empty for runs before the upgrade. (#153)
+- Documentation of what to do when the nightly analysis keeps running out of memory. (#153)
+- Add-on option **Memory for the analysis** (`analysis_memory_budget`) for the memory budget of the nightly analysis (ADR 078); empty means `auto`, a size below 128 MiB falls back to `auto` with a line in the log. (#160)
+- The compose file passes `XOMTRA_ANALYSIS_MEMORY_BUDGET` and `XOMTRA_ANALYSIS_WINDOW` from `.env` (default `auto`). (#160)
+- Nightly memory check of the correlation run against the table of the analysis window (`python -m hacore.synthetic.memory --check`, ADR 078 point 10): fails on amd64 when a peak is more than 10 % above the table, reported on arm64. (#169)
+
+### Changed
+
+- Admin GUI: a new menu of eight items in the order of setting xomtra up (Overview, Home Assistant, Users, MCP roles, MCP tokens, MCP Guardrails, Data, Audit log); pages of one item are tabs under its heading. The page MCP setup is now MCP Guardrails. Addresses of the pages are unchanged. (#152)
+- Admin GUI: the current findings are on the Overview (filter, dismissal, dismissed findings folded); the old address of the page Findings leads there. The entity kinds are now on Data › Catalog and the entity changes of the last 7 days on Data › Entity changes. (#155)
+- Admin GUI: the item Home Assistant has the tabs Connection (state, address, entities and where the connection is set) and Instance. The Overview no longer shows the entity count and the link to change the Home Assistant URL or token; they are on Home Assistant › Connection. (#158)
+- Admin GUI: the page Access is now Users (users and their roles); its old address leads there. The signed-in Claude connectors are on MCP tokens, and the role of a new token is a short choice with a link to what the Reader sees. (#165)
+- Admin: every other role than Admin sees one menu item, My token, with a short page: the form and their own tokens. (#167)
+- The memory table of the analysis window (ADR 078) was measured again, three runs per point: one run varies by about 10 %, so each point now keeps the highest peak measured so far. About two thirds of the cells rose, most by under 10 %, a few by up to 25 %; with a 1 GiB budget 500 series now get 180 days instead of 270, every other window choice stays. (#169)
+- Admin GUI: MCP roles has two tabs, Roles (the built-in roles) and xomtra.Reader (what the Reader does not see); the old address /reader leads there. (#173)
+- Docs name the new admin pages; the backup note of the add-on recommends its own machine with Docker on Linux for backups of the whole history. (#174)
+
+### Security
+
+- The time zone chosen in the admin GUI is set or removed only through one checking database function, `setup.time_zone_choose()`, that the admin GUI's role alone may call, and the change goes to the audit log. The ingest still records which time zone is in effect, but a record of source `admin` must match the stored choice, so it cannot set or change one. Names that are files of the zone directory but no time zone (`localtime`, `posix/…`, `right/…`) are refused in the database too (ADR 108). (#141)
+- The Home Assistant client refuses every command outside a fixed read allowlist before sending it (`subscribe_events` only for `state_changed`); xomtra no longer relies on its callers to stay read only (ADR 107). The test helpers that create users and tokens in a throwaway Home Assistant are no longer part of the images. (#154)
+- Docker compose: each service reads only its own file of the secrets volume. The MCP server and the admin GUI run as their own users, so the MCP server cannot read the settings key that decrypts the stored Home Assistant token, nor the admin keys (ADR 107). (#159)
+- Admin GUI: the old addresses of moved pages (/access) redirect only after the role check, so another role gets 403 and not the new address; the sign-ins of the Claude connector are listed on MCP tokens for admins only. (#165)
+- Admin GUI: every other role than Admin sees only the item My token, with the form and its own tokens; no admin texts, links or role choice. (#167)
+- Home Assistant add-on: the MCP server runs as its own user (uid 10003, as in compose) and reads only its own secrets file (the worker and the admin GUI share a user and so can read each other's), and the services no longer inherit the container's environment (no `S6_KEEP_ENV`). The MCP server gets neither the Supervisor's token nor the Postgres superuser password nor the admin keys, and cannot read them from files or from other processes (ADR 107). The MCP server refuses to start when it can read another service's secrets file. (#171)
+- The MCP server can no longer write the lake, also without DuckDB's read-only mode: it signs in to the DuckLake catalog as the role `ducklake_reader` (`SELECT` only) and, in compose, to the object storage with an identity that may only read and list (ADR 107 point 2). The catalog owner's password and the write keys of the object storage are no longer in its secrets file. (#175)
+- Docker (compose): SeaweedFS's master, volume server and filer, which have no authentication, listened on the internal network of the stack, so any container there (including a compromised MCP server) could write or delete lake files without keys. They now listen on the SeaweedFS container's loopback only; the stack's network reaches only S3. Roles no longer connect to the databases `postgres` and `template1`. (#175)
+
 ## [0.12.1] - 2026-11-30
 
 ### Security
@@ -922,7 +968,8 @@ with Entra ID as before.
 - Role `HAmmond.Reader` no longer sees state attributes; audit records are kept for
   90 days (`AUDIT_RETENTION_DAYS`) (#17).
 
-[Unreleased]: https://github.com/xomtra/xomtra/compare/v0.12.1...HEAD
+[Unreleased]: https://github.com/xomtra/xomtra/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/xomtra/xomtra/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/xomtra/xomtra/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/xomtra/xomtra/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/xomtra/xomtra/compare/v0.10.0...v0.11.0
