@@ -56,7 +56,7 @@ Home Assistant only says **who** someone is; the **role** is xomtra's own (ADR 0
    sign in, with 2FA.
 2. xomtra exchanges the code at `XOMTRA_HA_URL/auth/token` and asks HA who you are
    (WebSocket `auth/current_user`): name, admin flag, two-factor authentication.
-3. If you may use xomtra, xomtra records a **session** (page MCP tokens) and **revokes your
+3. If you may use xomtra, xomtra records a **session** (sign-ins of the Claude connector are listed on the page MCP tokens) and **revokes your
    HA token right away**, for the admin GUI and for the Claude connector alike. No HA
    token of yours stays in xomtra; HA tokens have no scopes and would carry all your
    rights.
@@ -79,7 +79,7 @@ You connect again when:
 
 * the session ends (`XOMTRA_SESSION_DAYS`, default 180 days after the sign-in); in the
   last 14 days `server_info` asks the assistant to tell you,
-* an administrator disconnects it on the page MCP tokens, removes your access, or removes
+* an administrator disconnects it on the page MCP tokens, removes your role on the page Users, or removes
   or deactivates your HA user,
 * `XOMTRA_JWT_SIGNING_KEY` changes or the `/data` volume of the MCP server is lost,
 * you disconnect the connector in Claude or sign in with another Claude account.

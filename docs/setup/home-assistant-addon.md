@@ -57,9 +57,8 @@ audit with the Home Assistant user. Port 8100 is not published outside the add-o
 Menu: Overview (with the findings), Home Assistant, MCP roles, MCP tokens (with connecting
 clients and the Claude Desktop extension), MCP Guardrails, Data (catalog, entity changes,
 retention, analysis parameters) and Audit log; the page Users exists only in the Docker
-edition. The Dagster UI of the
-full edition does not exist here. Without the `mcp_url` option, the connect page assumes
-`http://<the host you opened Home Assistant on>:8000/mcp`.
+edition. The Dagster UI of the full edition does not exist here. Without the `mcp_url`
+option, the connect page assumes `http://<the host you opened Home Assistant on>:8000/mcp`.
 
 ## Data
 
