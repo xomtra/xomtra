@@ -283,10 +283,19 @@ def test_find_correlations_records_why_each_window(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(tasks.analysis_store, "with_overrides", lambda s: s)
     monkeypatch.setattr(tasks, "_dismiss", lambda con, s: None)
     monkeypatch.setattr(tasks.analysis_window, "mem_total_mib", lambda: 8192)
-    monkeypatch.setattr(tasks.correlations, "count_series", lambda con, params: 80)
+    zones: list[str] = []
+
+    def count(con: object, params: object) -> int:
+        zones.append(params.timezone)  # type: ignore[attr-defined]
+        return 80
+
+    monkeypatch.setattr(tasks.correlations, "count_series", count)
     monkeypatch.setattr(tasks.correlations, "run", run)
     monkeypatch.setattr(tasks.correlations, "drop_other_windows", lambda con, w: 0)
-    tasks.find_correlations(IngestSettings(edition="lite", analysis_window="120"))
+    tasks.find_correlations(IngestSettings(edition="lite", analysis_window="120", timezone=""))
+    # the count uses the effective zone, not the empty XOMTRA_TIMEZONE (ADR 108)
+    assert zones
+    assert zones[0]
 
     def why(d: dict[int, object]) -> dict[int, tuple[object, ...]]:
         return {k: (v.mode, v.reason, v.series_dropped) for k, v in d.items()}  # type: ignore[attr-defined]

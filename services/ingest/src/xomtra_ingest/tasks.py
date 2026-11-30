@@ -287,7 +287,8 @@ def find_correlations(
     with open_lake() as con:
         base = correlations.CorrelationParams(
             outside_temp=s.correlation_outside_temp or None,
-            timezone=s.timezone,
+            # the effective zone (ADR 108): XOMTRA_TIMEZONE is empty unless set
+            timezone=s.time_zone().name,
             labels=s.labels,
         )
         # Counted over 30 days, which is enough for every window: clean() keeps only
