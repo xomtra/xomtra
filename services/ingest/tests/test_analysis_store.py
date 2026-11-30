@@ -295,12 +295,12 @@ def test_find_correlations_records_why_each_window(monkeypatch: pytest.MonkeyPat
         120: ("fixed", "fixed window", 0),
         30: ("fixed", tasks.correlations.CONFIGURED_WINDOW, 0),
     }
-    # both windows of the run carry the same budget
+    # both windows of the run carry the same budget, estimate and verdict
     budgets = {
-        (v.series_candidates, v.budget_mib, v.safe_mib)  # type: ignore[attr-defined]
+        (v.series_candidates, v.budget_mib, v.estimate_mib, v.safe_mib, v.over_safe_limit)  # type: ignore[attr-defined]
         for v in limits.values()
     }
-    assert budgets == {(80, 1024, 2048)}
+    assert budgets == {(80, 1024, 240, 2048, False)}
     # A configured window that the budget shortens is the chosen one, with its reason:
     # 365 and 180 configured, the budget allows 120 days for 700 series.
     limits.clear()

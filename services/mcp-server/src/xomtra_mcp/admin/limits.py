@@ -8,6 +8,7 @@ the sentence around it is a text node the catalog can match.
 from __future__ import annotations
 
 from hacore import analysis_window
+from hacore.anomalies import AnomalyParams
 from xomtra_mcp.admin.analysis import Limits
 from xomtra_mcp.admin.html import e
 
@@ -15,8 +16,8 @@ from xomtra_mcp.admin.html import e
 # happened (Gate β point 7, recall on synthetic households, docs/analysis-evaluation.md).
 UNREPORTED_ANOMALIES = (
     "<p class=muted>Not every unusual event is reported. Anomalies are reported for the "
-    "last 7 days only, and only deviations that stand out from the usual week of the "
-    "series at a controlled rate of false findings: on synthetic households about half "
+    f"last {AnomalyParams().recent_days} days only, and only deviations that stand out "
+    "from the usual week of the series at a controlled rate of false findings: on synthetic households about half "
     "of the short spikes and dropouts are found. A missing anomaly does not mean that "
     "nothing happened.</p>"
 )
@@ -25,6 +26,16 @@ _SHORTER = (
     analysis_window.STARTED_SHORTER_REASON,
     analysis_window.RETRY_REASON,
 )
+# Reasons of ``analysis_window.choose`` for a window the memory budget shortened (a test
+# checks them against it); any other reason means the window was configured.
+BUDGET_REASONS = frozenset(
+    {
+        "longer windows exceed the budget",
+        "too many series for the budget: only the longest ones are analysed",
+        "the budget is below every measured run",
+    }
+)
+CONFIGURED = "The window is set in the configuration (Analysis parameters or the environment)."
 
 
 def _mib(mib: int | None) -> str:
@@ -59,10 +70,10 @@ def limits_html(limits: Limits | None) -> str:
         + f" Anomalies and change points from the last <b>{limits.anomaly_days}</b> days."
     ]
     series = limits.series_candidates or limits.series
-    if limits.mode == "fixed":
-        lines.append("The window is set on the page Analysis parameters.")
-    elif limits.reason in _SHORTER:
+    if limits.reason in _SHORTER:
         lines.append("The last nights ran out of memory, so the window was made shorter.")
+    elif limits.mode == "fixed" or (limits.reason and limits.reason not in BUDGET_REASONS):
+        lines.append(CONFIGURED)
     elif series is not None and limits.budget_mib is not None:
         lines.append(
             f"A longer window would need more memory for <b>{series}</b> analysed series "

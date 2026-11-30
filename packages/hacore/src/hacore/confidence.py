@@ -25,7 +25,7 @@ MIN_SERIES = 30
 MIN_GROUP_COVERAGE = 0.8
 NORMAL = "normal"
 LOW = "low"
-NO_PRESENCE = "no presence entity (person, device tracker, presence sensor) analysed"
+NO_PRESENCE = "no presence entity (person, device tracker, zone, presence sensor) analysed"
 
 
 @dataclass(frozen=True, slots=True)

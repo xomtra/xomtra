@@ -11,7 +11,13 @@ from hacore import analysis_window, confidence, correlations
 from hacore.context import Context
 from xomtra_mcp.admin import i18n
 from xomtra_mcp.admin.analysis import Limits, fixed_window_over_safe, run_limits
-from xomtra_mcp.admin.limits import UNREPORTED_ANOMALIES, limits_html, over_safe_html
+from xomtra_mcp.admin.limits import (
+    BUDGET_REASONS,
+    CONFIGURED,
+    UNREPORTED_ANOMALIES,
+    limits_html,
+    over_safe_html,
+)
 
 NOW = datetime(2026, 6, 1, 12, tzinfo=UTC)
 
@@ -59,8 +65,12 @@ def test_the_box_shows_only_when_the_analysis_is_limited() -> None:
 
 def test_the_box_names_a_fixed_window_and_nights_out_of_memory() -> None:
     fixed = limits_html(_limits(mode="fixed", reason="fixed window"))
-    assert "set on the page Analysis parameters" in fixed
+    assert CONFIGURED in fixed
     assert "would need more memory" not in fixed
+    # auto, but the configured windows end below a year: not the budget's doing
+    configured = limits_html(_limits(reason="fits the budget"))
+    assert CONFIGURED in configured
+    assert "would need more memory" not in configured
     oom = limits_html(_limits(reason=analysis_window.RETRY_REASON))
     assert "ran out of memory" in oom
     old = limits_html(_limits(mode=None, reason=None, budget_mib=None, history_days=None))
@@ -181,3 +191,62 @@ def test_the_texts_are_translated() -> None:
             "may use more memory",
         ):
             assert english not in out, (lang, english)
+
+
+def test_the_budget_reasons_are_those_of_the_window_choice() -> None:
+    """Every reason ``choose`` gives for a window the budget shortened is one the box
+    blames on the budget, and the reason of a window that fits is not."""
+    tight = analysis_window.Budget(256, "manual", None)
+    roomy = analysis_window.Budget(8192, "manual", None)
+    reasons = {
+        analysis_window.choose(n, b, max_series=correlations.MAX_SERIES).reason
+        for n in (100, 700, 2000)
+        for b in (tight, analysis_window.Budget(1024, "auto", None))
+    }
+    assert reasons - {"fits the budget"} <= BUDGET_REASONS
+    assert "longer windows exceed the budget" in reasons
+    fits = analysis_window.choose(100, roomy, max_series=correlations.MAX_SERIES)
+    assert fits.reason not in BUDGET_REASONS
+
+
+async def test_the_pages_show_the_limits(
+    monkeypatch: pytest.MonkeyPatch, con: duckdb.DuckDBPyConnection
+) -> None:
+    """The wiring: the overview shows the box and the warning from the last run, the
+    analysis parameters warn about a stored fixed window over the safe limit."""
+    import httpx2
+
+    from xomtra_mcp.admin import app as app_module
+    from xomtra_mcp.admin.analysis import MemorySettingsStore
+    from xomtra_mcp.admin.config import AdminSettings
+    from xomtra_mcp.audit import MemoryAuditSink
+
+    base = "https://xomtra.lan"
+    store = MemorySettingsStore()
+    over = _limits(over_safe_limit=True, estimate_mib=1700, safe_mib=1024)
+    monkeypatch.setattr(app_module, "run_limits", lambda *_a: over)
+    monkeypatch.setattr(app_module.status, "lake_overview", lambda *_a: {})
+    monkeypatch.setattr(app_module, "current_findings", lambda *_a: [])
+    monkeypatch.setattr(app_module, "run_confidence", lambda *_a: [])
+    admin = app_module.AdminApp(
+        AdminSettings(auth_mode="none", base_url=base),
+        data=_Data(con),  # type: ignore[arg-type]
+        audit=MemoryAuditSink(),
+        analysis=store,
+    ).build()
+    transport = httpx2.ASGITransport(app=admin)
+    async with httpx2.AsyncClient(transport=transport, base_url=base) as client:
+        overview = (await client.get("/admin/")).text
+        assert "<h2>Analysis limits</h2>" in overview
+        assert "(estimate <b>1.7 GiB</b> of <b>4.0 GiB</b> RAM)" in overview
+        assert "Not every unusual event is reported" in overview
+        page = (await client.get("/admin/analysis")).text
+        assert "may use more memory" not in page  # no fixed window stored
+        store.set("analysis_window", "365", by="admin", reason=None)
+        big = _limits(series_candidates=2000, budget_mib=1024, safe_mib=1024)
+        monkeypatch.setattr(app_module, "run_limits", lambda *_a: big)
+        page = (await client.get("/admin/analysis")).text
+        assert "<p class=bad>The analysis may use more memory" in page
+        monkeypatch.setattr(app_module, "run_limits", lambda *_a: None)  # no run yet
+        page = (await client.get("/admin/analysis")).text
+        assert "may use more memory" not in page
