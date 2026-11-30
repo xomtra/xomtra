@@ -11,7 +11,7 @@ import sys
 
 MIN_MIB = 128
 UNIT_MIB = {"K": 1 / 1024, "M": 1, "G": 1024, "T": 1024 * 1024}
-SIZE = re.compile(r"(\d+(?:[.,]\d+)?)\s*([KMGT])(?:i?B)?", re.IGNORECASE)
+SIZE = re.compile(r"(\d+(?:[.,]\d+)?)[ \t]*([KMGT])(?:i?B)?", re.IGNORECASE)
 
 
 def budget(value: str) -> str:

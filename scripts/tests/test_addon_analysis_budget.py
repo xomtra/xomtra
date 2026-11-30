@@ -33,7 +33,7 @@ def schema_pattern() -> re.Pattern[str]:
 
 
 SIZES = ["1536MiB", "2G", "2GiB", "1,5 GiB", "512mib", "1.5GB", "128M", " 3GiB "]
-NOT_SIZES = ["abc", "auto", "", "1.5.5G", "-1G", "2 X", "1536", "GiB"]
+NOT_SIZES = ["abc", "auto", "", "1.5.5G", "-1G", "2 X", "1536", "GiB", "2\nGiB"]
 TOO_SMALL = ["100M", "127MiB", "0G", "64K"]
 
 
@@ -60,7 +60,7 @@ def test_too_small_falls_back_to_auto(value: str, capsys: pytest.CaptureFixture[
     assert "using auto" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("value", ["", "auto", "AUTO", "abc"])
+@pytest.mark.parametrize("value", ["", "auto", "AUTO", "abc", "2\nGiB"])
 def test_empty_auto_and_garbage_print_auto(value: str) -> None:
     assert fallback.budget(value) == "auto"
 
