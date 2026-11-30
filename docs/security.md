@@ -230,8 +230,20 @@ stored, the caller gets an error instead of the data.
 
 ## 9. Containers
 
-- Services run as non-root users (`USER 10001` / `10002`), with a read-only root
-  filesystem, `cap_drop: [ALL]` and `no-new-privileges` in `compose.yaml`.
+- Services run as non-root users, with a read-only root filesystem, `cap_drop: [ALL]`
+  and `no-new-privileges` in `compose.yaml`. In compose each service that reads secrets
+  has its own uid (ADR 107 point 5): ingest and worker 10001, Caddy 10002, MCP 10003,
+  admin 10004. All secret files lie in one volume mounted read only, but each file
+  belongs to the uid of its service with mode 0400, so MCP cannot read the settings key
+  (which decrypts the stored Home Assistant token) or the admin keys of `admin.env` and
+  `ingest.env`. A unit test checks that `user:` in `compose.yaml` matches the owners
+  `secrets-init` sets; the upgrade test in CI checks on the running stack that MCP
+  cannot read the other files.
+- `secrets-init` is the one service that runs as root: a one-shot on every start with
+  `CHOWN`, `FOWNER` and `DAC_OVERRIDE` only (not `DAC_READ_SEARCH`, which allows
+  `open_by_handle_at`); it never follows a symlink in the volume. Besides the secrets volume it mounts
+  `mcp-data`, to give the volume of an older installation to uid 10003; on later starts
+  it changes nothing there.
 - Dagster's web UI is bound to `127.0.0.1` by default and sits behind the admin sign-in.
 
 ## 10. Supply chain

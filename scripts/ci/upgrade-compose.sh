@@ -98,6 +98,9 @@ con.execute(
 )
 print("sentinel finding written")
 SENTINEL
+# A 0700 tree in mcp-data owned by the previous uid, for the migration of ADR 107 point 5.
+dc exec -T mcp sh -c 'mkdir -p /data/upgrade-seed/x && touch /data/upgrade-seed/x/f &&
+  chmod 700 /data/upgrade-seed /data/upgrade-seed/x'
 dc exec -T dagster-daemon python - < "$REPO/scripts/ci/upgrade_snapshot.py" | tail -n 1 > "$WORK/before.json"
 cat "$WORK/before.json" | cut -c1-400
 
@@ -144,6 +147,25 @@ for module in xomtra_testing hacore.onboarding hacore.testing; do
     test "$found" = missing || { echo "$module in $service: $found" >&2; exit 1; }
   done
 done
+# ADR 107 point 5: MCP and admin run as their own uid, MCP reads only its own file of the
+# secrets volume, and secrets-init gave the old mcp-data volume to the new uid.
+test "$(dc exec -T mcp id -u)" = 10003
+test "$(dc exec -T admin id -u)" = 10004
+dc exec -T mcp sh -c 'test -r /secrets/mcp.env && test -e /secrets/admin.env &&
+  test -e /secrets/ingest.env && ! test -r /secrets/admin.env && ! test -r /secrets/ingest.env'
+dc exec -T mcp sh -c 'test "$(stat -c %u /data)" = 10003 && touch /data/.upgrade-check && rm /data/.upgrade-check'
+# Content of the previous version (a 0700 tree of 10001) was migrated, not only /data.
+test "$(dc exec -T mcp stat -c %u /data/upgrade-seed/x/f)" = 10003
+# A clean restart after the migration (ADR 107 condition 9) changes nothing.
+rerun=$(dc run --rm --no-deps secrets-init 2>&1) # set -e: a failure stops the script
+echo "$rerun" | tail -n 2
+if echo "$rerun" | grep -q "Owner of"; then
+  echo "secrets-init changed owners again on a later start" >&2
+  exit 1
+fi
+# shellcheck disable=SC2086
+dc up -d --wait --wait-timeout 300 --force-recreate $SERVICES
+test "$(dc exec -T mcp id -u)" = 10003
 # The analyses run on the upgraded data.
 dc exec -T dagster-daemon xomtra-ingest sync
 dc exec -T dagster-daemon xomtra-ingest catalog

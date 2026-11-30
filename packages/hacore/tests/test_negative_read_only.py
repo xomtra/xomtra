@@ -178,19 +178,19 @@ def _image_uid(dockerfile: str) -> int:
     return int(users[-1])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Negative tests 2026-11-29: all secret files lie on one volume, mounted read only "
-    "into MCP; admin.env and ingest.env (XOMTRA_SETTINGS_KEY, admin keys) belong to uid "
-    "10001, the uid MCP runs as, so MCP can read them (0400 does not separate them).",
-)
 def test_compose_mcp_cannot_read_the_secret_files_of_other_services() -> None:
     """The mounted volume holds every service's file (secretstore writes them all into
-    one directory); only the owner's uid and mode 0400 keep MCP out of the others."""
+    one directory); only the owner's uid and mode 0400 keep MCP out of the others
+    (ADR 107 point 5: MCP runs as its own uid)."""
     compose = yaml.safe_load((ROOT / "deploy/compose/compose.yaml").read_text())
-    assert "user" not in compose["services"]["mcp"]  # runs as the image's USER
-    mcp_uid = _image_uid("services/mcp-server/Dockerfile")
+    user = compose["services"]["mcp"].get("user")
+    mcp_uid = (
+        int(str(user).split(":")[0])
+        if user is not None
+        else _image_uid("services/mcp-server/Dockerfile")
+    )
+    assert mcp_uid != 0
+    assert next(c for c in CONSUMERS if c.name == "mcp").uid == mcp_uid
     readable = sorted(
         c.name
         for c in CONSUMERS

@@ -10,7 +10,8 @@ every ``docker compose up``, before everything else:
 - later starts: keeps every value, only adds keys introduced by a newer version;
 - every start: writes one file per consumer with only the values it needs, under the
   variable names it reads, owned by the user it runs as and readable only by it
-  (mode 0400). Non-secret values derived at start (the server's address in the LAN)
+  (mode 0400; MCP and admin have their own uid, ADR 107 point 5). Non-secret values
+  derived at start (the server's address in the LAN)
   go there too.
 
 The services read their file with :func:`load_env` (``XOMTRA_SECRETS_FILE``), which
@@ -61,8 +62,17 @@ PLACEHOLDERS = {"", "change-me"}
 
 UID_ROOT = 0
 UID_POSTGRES = 999  # postgres image
-UID_XOMTRA = 10001  # xomtra-mcp and xomtra-ingest images
+UID_XOMTRA = 10001  # USER of the xomtra-mcp and xomtra-ingest images: ingest, worker
 UID_CADDY = 10002  # xomtra-caddy image
+# Own users of the services that face clients (ADR 107 point 5): each reads only its own
+# file of the volume, so MCP cannot read the settings key or the admin keys. Set by
+# `user:` in compose.yaml (test_secretstore checks they match).
+UID_MCP = 10003
+UID_ADMIN = 10004
+
+#: Data volumes whose service got its own uid (ADR 107 point 5), where secrets-init mounts
+#: them -> owner. Installations before that have them owned by UID_XOMTRA.
+OWNED_VOLUMES = {Path("/volumes/mcp-data"): UID_MCP}
 
 _LAKE = {
     "XOMTRA_LAKE_PG_PASSWORD": "DUCKLAKE_PG_PASSWORD",
@@ -99,7 +109,7 @@ CONSUMERS = (
     ),
     Consumer(
         "mcp",
-        UID_XOMTRA,
+        UID_MCP,
         {
             **_LAKE,
             "XOMTRA_AUDIT_PG_PASSWORD": "AUDIT_PG_PASSWORD",
@@ -111,7 +121,7 @@ CONSUMERS = (
     ),
     Consumer(
         "admin",
-        UID_XOMTRA,
+        UID_ADMIN,
         {
             **_LAKE,
             "XOMTRA_AUDIT_ADMIN_PASSWORD": "AUDIT_ADMIN_PG_PASSWORD",
@@ -268,6 +278,68 @@ def init(
     return master
 
 
+def _ids(name: str | Path, dir_fd: int | None = None) -> tuple[int, int]:
+    st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+    return st.st_uid, st.st_gid
+
+
+#: A path that vanished or changed type while being walked (a spill file or directory
+#: of an MCP server still running): skipped, the walk is idempotent.
+_VANISHED = (FileNotFoundError, NotADirectoryError)
+_WALK_ATTEMPTS = 3
+
+
+def _raise(err: OSError) -> None:
+    # A directory that cannot be listed would leave its files with the old owner: fail
+    # (secrets-init exits, nothing starts) instead of a silent partial migration. Only a
+    # directory that vanished meanwhile is skipped.
+    if not isinstance(err, _VANISHED):
+        raise err
+
+
+def _own_tree(root: Path, uid: int, changed: list[Path]) -> None:
+    if _ids(root) != (uid, uid):
+        os.chown(root, uid, uid, follow_symlinks=False)
+        changed.append(root)
+    for dirpath, dirnames, filenames, dirfd in os.fwalk(
+        root, follow_symlinks=False, onerror=_raise
+    ):
+        for name in [*dirnames, *filenames]:
+            try:
+                if _ids(name, dirfd) != (uid, uid):
+                    os.chown(name, uid, uid, dir_fd=dirfd, follow_symlinks=False)
+                    changed.append(Path(dirpath) / name)
+            except _VANISHED:
+                continue
+
+
+def own_volumes(volumes: Mapping[Path, int] = OWNED_VOLUMES) -> list[Path]:
+    """Gives each data volume (all its files) to the uid of its service; returns the
+    changed paths. Only as root and only where the owner differs, so later starts
+    touch nothing (migration of ADR 107 point 5).
+
+    Walks with directory file descriptors and never follows a symlink (a link is
+    changed itself, not its target), so a path swapped for a link during the walk
+    cannot lead outside the volume. A path that vanishes or changes type meanwhile (a
+    spill file or directory of a still running old MCP) is skipped; when os.fwalk
+    itself trips over such a change, the idempotent walk is repeated a few times. A
+    directory that cannot be listed fails the run."""
+    changed: list[Path] = []
+    if os.geteuid() != 0:
+        return changed
+    for root, uid in volumes.items():
+        if root.is_symlink() or not root.is_dir():
+            continue
+        for attempt in range(_WALK_ATTEMPTS):
+            try:
+                _own_tree(root, uid, changed)
+                break
+            except _VANISHED:
+                if attempt == _WALK_ATTEMPTS - 1:
+                    raise
+    return changed
+
+
 def load_env(environ: os._Environ[str] | dict[str, str] | None = None) -> list[str]:
     """Puts the values of ``$XOMTRA_SECRETS_FILE`` into the environment (if set).
 
@@ -298,5 +370,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="secrets-init: %(message)s")
     if args.command == "init":
         init(args.dir, detected=detect_host_address())
+        if changed := own_volumes():
+            logger.info("Owner of %d paths of data volumes set to their service", len(changed))
         logger.info("Secrets are in place.")
     return 0
