@@ -19,6 +19,8 @@ def test_points_and_the_table() -> None:
     # the household has a series more than asked: the row asked for counts
     assert memory.expected(100, 365) == table[100][365]
     assert memory.expected(5000, 30) is None  # above the table: nothing to check
+    # the envelope: 700 x 120 is checked against the higher 700 x 90, as the choice is
+    assert memory.expected(700, 120) == max(table[700][w] for w in (30, 60, 90, 120))
     for series, window in memory.DEFAULT_POINTS:
         assert memory.expected(series, window) is not None
 

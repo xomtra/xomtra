@@ -6,8 +6,9 @@ Builds a synthetic household (``power_user``, 366 days) per number of series int
 DuckDB file shaped like the silver layer, runs ``correlations.run`` for every point in
 a fresh process (DuckDB ``memory_limit=512MB``, 2 threads, as the table was measured)
 and prints one JSON line per point with its peak resident memory. With ``--check`` it
-fails when a peak is more than 10 % above ``CORRELATION_PEAK_MIB``: the window the
-analysis chooses from the table would then not fit the budget.
+fails when a peak is more than 10 % above the upper envelope of
+``CORRELATION_PEAK_MIB`` that the window choice uses: the chosen window would then not
+fit the budget.
 """
 
 from __future__ import annotations
@@ -154,9 +155,11 @@ def measure_one(lake: Path, meta: dict[str, Any], window: int) -> dict[str, Any]
 
 
 def expected(series: int, window: int) -> int | None:
-    """The table's value for the point (the series rounded up to a measured row)."""
-    row = analysis_window.row_for(series, analysis_window.CORRELATION_PEAK_MIB)
-    return None if row is None else analysis_window.CORRELATION_PEAK_MIB[row].get(window)
+    """What the window choice expects for the point: the upper envelope of the table
+    (the maximum over the window and every shorter one, series rounded up to a measured
+    row). A single cell can be lower than a shorter window (the curve is not monotonic),
+    but the choice never relies on it."""
+    return analysis_window.envelope(series, window)
 
 
 def verdict(point: dict[str, Any], tolerance: float = TOLERANCE) -> str | None:
