@@ -43,6 +43,7 @@ INGRESS_PATH = "/api/hassio_ingress/matrix"
 ADMIN_ONLY = frozenset({ADMIN})
 PROTECTED: dict[str, frozenset[str]] = {
     "overview": ADMIN_ONLY,
+    "diagnostics": ADMIN_ONLY,
     "catalog": ADMIN_ONLY,
     "drift": ADMIN_ONLY,
     "retention": ADMIN_ONLY,
