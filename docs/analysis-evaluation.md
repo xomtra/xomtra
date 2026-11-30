@@ -180,7 +180,7 @@ needs a new preregistration with new seeds.
      at least 6 deviations (the largest loss over the kinds, rule against no rule on the
      same households).
 - **Cells above 2** (but at most 3): the gate report lists them
-  (`cells_above_consent`) and the job ends with exit code 2 (red) instead of 0; they
+  (`cells_above_consent`) and the job ends with exit code 3 (red) instead of 0; they
   pass only with the owner's consent written in the gate report, and the limits box of the admin says that the anomalies are less reliable
   around the change of the heating season.
 - **Reported, not conditions:** the rate without `weather` findings, over the whole

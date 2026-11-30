@@ -61,7 +61,7 @@ def test_check_fails_unless_the_gate_holds(monkeypatch: pytest.MonkeyPatch) -> N
     assert ev.main([]) == 0  # without --check only reported
     monkeypatch.setattr(ev, "run", lambda **_k: ([_null(1)], [_planted()]))
     assert ev.main(["--check"]) == 0
-    # a cell above 2 (but at most 3) passes only with the owner's consent: exit 2
+    # a cell above 2 (but at most 3) passes only with the owner's consent: exit 3
     monkeypatch.setattr(
         ev,
         "run",
@@ -115,6 +115,7 @@ def test_size_bins() -> None:
     assert ev.size_bin(InsertedEvent("k", "dropout", 0, 1, 5.9)) == "dropout <6"
     assert ev.size_bin(InsertedEvent("k", "level_shift", 0, 1, -2.5)) == "level_shift 1-3"
     assert ev.size_bin(InsertedEvent("k", "level_shift", 0, 1, 3.0)) == "level_shift 3-5"
+    assert ev.size_bin(InsertedEvent("k", "level_shift", 0, 1, 7.0)) == "level_shift >=6"
 
 
 def test_without_weather_rule_keeps_everything_else() -> None:

@@ -27,7 +27,7 @@ The households start in four seasons, since the change of the season is what mov
 indoor series most. Gate β point 2 (ADR 079): at most 1.5 false anomalies per 100
 scanned series-weeks pooled, the upper bound of its 95 % interval (bootstrap over
 households, the cluster) at most 2, and no archetype x season cell above 3; ``--check``
-exits 1 otherwise, and 2 when they hold but a cell above 2 still needs the owner's
+exits 1 otherwise, and 3 when they hold but a cell above 2 still needs the owner's
 consent in the gate report. Findings flagged ``weather`` need a stronger effect
 (``AnomalyParams.weather_min_effect_z``, ``weather_min_shift_lr``); the recall with
 that rule is reported beside the recall without it (the rule must not cost more than
@@ -73,7 +73,7 @@ TARGET_CELL = 3.0  # each archetype x season cell
 CELL_CONSENT = 2.0  # a cell above this needs the owner's consent in the gate report
 MAX_RECALL_LOSS = 0.05  # of the weather rule, events of at least 6 deviations
 BOOTSTRAP = 2000
-CONSENT_EXIT = 2  # --check: the conditions hold, a cell above 2 waits for consent
+CONSENT_EXIT = 3  # --check: the conditions hold, a cell above 2 waits for consent (argparse uses 2)
 
 
 @dataclass(slots=True)
@@ -113,12 +113,15 @@ def without_weather_rule(params: an.AnomalyParams) -> an.AnomalyParams:
 
 
 def size_bin(ev: InsertedEvent) -> str:
-    """``kind size``: level shifts of 1-3 and 3-5 deviations, the other events below
-    and from 6 deviations (the events the weather rule must not lose)."""
+    """``kind size``: level shifts of 1-3 and 3-5 deviations (the generator inserts
+    1-5), the other events below and from 6 deviations (the events the weather rule
+    must not lose); a larger level shift would count from 6 too."""
     size = abs(ev.size)
+    if size >= 6:
+        return f"{ev.kind} >=6"
     if ev.kind == "level_shift":
         return f"{ev.kind} {'1-3' if size < 3 else '3-5'}"
-    return f"{ev.kind} {'<6' if size < 6 else '>=6'}"
+    return f"{ev.kind} <6"
 
 
 def detect(
@@ -387,7 +390,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--check",
         action="store_true",
-        help="exit 1 unless the conditions of Gate β point 2 (ADR 079) hold, 2 when they "
+        help="exit 1 unless the conditions of Gate β point 2 (ADR 079) hold, 3 when they "
         "hold but a cell above 2 needs the owner's consent in the gate report",
     )
     args = parser.parse_args(argv)
