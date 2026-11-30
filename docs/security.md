@@ -217,7 +217,7 @@ stored, the caller gets an error instead of the data.
   (`access.bootstrap`), it is valid for 24 hours and used up by its first use; a wrong
   code is answered after a delay. The Home Assistant token entered in the setup is stored
   encrypted with `XOMTRA_SETTINGS_KEY`.
-- **Diagnostics (ADR 114):** `/diagnostics` (Admin only, audited; also
+- **Diagnostics (ADR 114):** `/admin/diagnostics` (Admin only, audited; also
   `xomtra-admin diagnostics` in the container) returns a JSON file built from an
   allowlist of fields (`xomtra_mcp.admin.diagnostics.FIELDS`); any other key fails the
   download. No secrets, Home Assistant address (only its class), users, entities, values,
