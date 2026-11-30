@@ -58,7 +58,7 @@ def over_safe_html(estimate_mib: int | None, ram_mib: int | None) -> str:
         f"(estimate <b>{e(_mib(estimate_mib) if estimate_mib else 'beyond the measured table')}"
         f"</b> of <b>{e(_mib(ram_mib))}</b> RAM). "
         "This can slow down or stop other services on the same host. If it happens, "
-        "set the budget back to auto.</p>"
+        "set the budget or the window back to auto.</p>"
     )
 
 

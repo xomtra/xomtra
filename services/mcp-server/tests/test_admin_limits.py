@@ -133,7 +133,7 @@ def test_the_warning_of_point_3a() -> None:
     html = over_safe_html(1700, 4096)
     assert html.startswith("<p class=bad>The analysis may use more memory")
     assert "(estimate <b>1.7 GiB</b> of <b>4.0 GiB</b> RAM)" in html
-    assert "set the budget back to auto" in html
+    assert "set the budget or the window back to auto" in html
     assert "beyond the measured table" in over_safe_html(None, 4096)
 
 
@@ -288,7 +288,7 @@ async def test_the_pages_show_the_limits(
     from xomtra_mcp.admin.config import AdminSettings
     from xomtra_mcp.audit import MemoryAuditSink
 
-    base = "https://xomtra.lan"
+    base = "https://xomtra.example.org"
     store = MemorySettingsStore()
     over = _limits(over_safe_limit=True, estimate_mib=1700, safe_mib=1024)
     monkeypatch.setattr(app_module, "run_limits", lambda *_a: over)
