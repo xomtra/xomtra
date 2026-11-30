@@ -205,3 +205,29 @@ def test_settings_read_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert job is not None
     assert (job.edition, job.count_enabled) == ("addon", False)
+
+
+def test_audit_down_after_an_attempt_pauses_and_goes_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock, store = Clock(START), MemoryStore()
+    calls: list[str] = []
+
+    async def write(tool: str, arguments: dict[str, Any]) -> None:
+        calls.append(tool)
+        if tool == "news_check" and calls.count("news_check") == 1:
+            raise RuntimeError("audit down")
+
+    job = make_job(store, clock, [])
+    job.audit = write
+    attempts: list[dict[str, Any]] = []
+    run_until(job, attempts, 2, monkeypatch)
+    assert job_mod.ERROR_PAUSE.total_seconds() in clock.slept
+    # The failed audit happened after the attempt was stored: no second attempt that day.
+    assert attempts[0]["now"].date() != attempts[1]["now"].date()
+
+
+def test_missing_settings_mean_the_documented_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("XOMTRA_NEWS", "XOMTRA_NEWS_COUNT", "XOMTRA_EDITION"):
+        monkeypatch.delenv(name, raising=False)
+    s = admin_settings()
+    # Opt-out by decision (ADR 075 v2.1 §10); the card in the admin GUI announces it.
+    assert (s.news, s.news_count, s.edition) == (True, True, "full")

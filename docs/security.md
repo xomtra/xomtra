@@ -308,10 +308,11 @@ Since 0.8.0 (`XOMTRA_AUTH_MODE=ha` is the default; Entra ID stays an option with
   5 minutes into `access.ha_user`. With a token without admin rights xomtra cannot see
   them; disconnect such users on the page Access.
 
-## 13. Signed news (ADR 075, being built, not active yet)
+## 13. Signed news (ADR 075)
 
-The admin GUI will download news and security notices from `news.xomtra.com`. The code
-that decides whether such a file is trusted is in `hacore.news`.
+The admin GUI downloads news and security notices from `news.xomtra.com`; it is on by
+default (opt-out, ADR 075 §10) and shows on the overview what it sends. The code that
+decides whether such a file is trusted is in `hacore.news`.
 
 - **One request a day, from the admin only.** The admin process downloads
   `https://news.xomtra.com/v1/feed.json` and its signature once a day, at a random time
@@ -319,7 +320,7 @@ that decides whether such a file is trusted is in `hacore.news`.
   server and the ingest never connect there. The request carries only the version and
   the edition (`addon` or `compose`) in the User-Agent and, at most once a day, the
   anonymous count mark `X-Xomtra-Count: 1`; no identifier, no cookie, no data of the
-  installation. No redirect is followed; the whole attempt has a deadline.
+  installation. The server sees the source IP address, as with any request. No redirect is followed; the whole attempt has a deadline.
 - **Off in the configuration.** `XOMTRA_NEWS=false` (add-on option `news`) turns the
   channel off: no job runs and nothing is sent. `XOMTRA_NEWS_COUNT=false` (option
   `news_count`) only drops the count mark. `false` in the configuration cannot be

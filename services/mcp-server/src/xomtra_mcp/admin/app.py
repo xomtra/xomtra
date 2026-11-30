@@ -2804,8 +2804,8 @@ class AdminApp:
 
         @contextlib.asynccontextmanager
         async def lifespan(_: Starlette) -> AsyncIterator[None]:
+            job = await self.start_news()  # before any task, so nothing leaks if it fails
             tasks = [asyncio.create_task(self._directory_loop())] if self.syncs_directory() else []
-            job = await self.start_news()
             if job is not None:
                 tasks.append(asyncio.create_task(job.run()))
             try:
