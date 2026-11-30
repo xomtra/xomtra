@@ -468,12 +468,13 @@ def test_unreadable_stored_budget_keeps_the_environment_limit(
     # the stored window is unknown: the budget applies even to a fixed window here
     assert sched._memory_limit_mib() == 600
 
-    # neither readable: the smallest default budget, never no limit
+    # neither readable: the default budget of the edition, never no limit
     def no_ram() -> None:
         raise RuntimeError("meminfo broken")
 
     monkeypatch.setattr(worker.tasks.analysis_window, "mem_total_mib", no_ram)
-    assert sched._memory_limit_mib() == analysis_window.DEFAULT_BUDGET_MIB["lite"]
+    edition = sched.settings.edition.value
+    assert sched._memory_limit_mib() == analysis_window.DEFAULT_BUDGET_MIB[edition]
 
 
 async def test_event_loop_keeps_running_while_the_child_dies() -> None:
