@@ -146,7 +146,12 @@ continue to the page. Enter:
 - **Home Assistant URL** as this machine reaches it, e.g. `http://192.168.1.10:8123`;
 - a **long-lived access token** of a user for xomtra. In Home Assistant create a user
   (it does not need to be an administrator), sign in as that user, open its profile →
-  Security → Long-lived access tokens → Create token.
+  Security → Long-lived access tokens → Create token. Preferably turn on two-factor
+  authentication for this user too (Security → Multi-factor authentication modules):
+  the token keeps working, and the password alone no longer signs in to Home Assistant.
+  It also works without 2FA: xomtra only uses this user's token and never signs in as
+  it, so `XOMTRA_HA_REQUIRE_MFA` does not apply to it (that setting is about the people
+  who sign in, step 4).
 
 xomtra checks the connection before it saves it; the token is stored encrypted in its
 database, not in a file. The code stops working once Home Assistant is connected. The
