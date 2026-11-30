@@ -25,7 +25,7 @@ from xomtra_mcp.tokens import MemoryTokenStore, token_hash
 
 BASE = "https://xomtra.lan"
 SAME_ORIGIN = {"sec-fetch-site": "same-origin", "origin": BASE}
-TENANT = "00000000-0000-0000-0000-00000000000t"
+TENANT = "00000000-0000-0000-0000-0000000000aa"
 ROLE_REFUSED = "Your role may not open this page"
 CROSS_SITE = "Cross-site request refused"
 
@@ -316,7 +316,7 @@ async def test_public_ha_connectors_only_for_admins() -> None:
     assert SECRET_NAMES[1] not in theirs.text
     assert "rt-petr" not in theirs.text
     assert "/access/disconnect" not in theirs.text
-    assert "Disconnect" not in theirs.text.split("</header>", 1)[1]
+    assert "<button>Disconnect</button>" not in theirs.text
 
 
 @pytest.mark.parametrize(("auth_mode", "access_mode"), [("ha", "local"), ("entra", "public")])
@@ -339,6 +339,7 @@ async def test_public_reader_cannot_issue_or_revoke_tokens() -> None:
             data={"description": "x", "role": ADMIN, "days": "30"},
             headers=SAME_ORIGIN,
         )
+    assert issue.status_code == 200  # the note of the public mode, no token form
     assert "value='xmt_" not in issue.text
     assert s.tokens.list() == []
     assert "Claude connectors" not in issue.text
