@@ -109,8 +109,9 @@ con.execute("INSERT INTO lake.upgrade_kept VALUES (43)")
 assert sorted(con.execute("SELECT x FROM lake.upgrade_kept").fetchall()) == [(42,), (43,)]
 print("admin GUI writes into the lake of N-1")
 PY
-# R2 of the review of #171: a directory the worker creates while running (DuckDB makes it
-# 0755) does not stop the admin GUI from wiping the lake (ADR 096).
+# R2 of the review of #171: the admin GUI wipes a lake the worker wrote to while running
+# (ADR 096). It runs as the worker's user for this reason (DuckDB makes directories 0755),
+# so this guards the decision against a later split of the two uids.
 lake_py <<'PY'
 from hacore.lake import LakeSettings, connect
 
