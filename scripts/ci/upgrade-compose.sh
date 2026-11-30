@@ -136,12 +136,14 @@ dc exec -T admin python -c \
   "import urllib.request as u; assert u.urlopen('http://127.0.0.1:8100/healthz').status == 200"
 # The test helpers (onboarding, client without the allowlist) are not in the images
 # (ADR 107 point 4).
+# Each service must answer "missing": a failed exec does not count as proof.
 for module in xomtra_testing hacore.onboarding hacore.testing; do
-  if dc exec -T mcp python -c "import $module" 2>/dev/null ||
-    dc exec -T dagster-daemon python -c "import $module" 2>/dev/null; then
-    echo "$module is importable in an image" >&2
-    exit 1
-  fi
+  for service in mcp dagster-daemon; do
+    found=$(dc exec -T "$service" python -c \
+      "import importlib.util as u; print('missing' if u.find_spec('$module') is None else 'found')" |
+      tail -n 1)
+    test "$found" = missing || { echo "$module in $service: $found" >&2; exit 1; }
+  done
 done
 # The analyses run on the upgraded data.
 dc exec -T dagster-daemon xomtra-ingest sync
