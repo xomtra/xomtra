@@ -290,7 +290,10 @@ service (`ghcr.io/xomtra/…`) has the image of the new version (`postgres` and
 `seaweedfs` keep their own images) and that every service is running, except one-shot
 services such as `migrate` that have ended with exit code 0. It ends with
 `OK: xomtra <version> runs in …`, or with `ERROR` and the services concerned; then see
-`docker compose logs <service>` in the printed directory.
+`docker compose logs <service>` in the printed directory. The block can be pasted again: when a
+download, `docker compose pull` or the start fails, fix the cause (network, disk) and
+run it again; it unpacks and pins the same release once more. To go back to the old
+version instead, see [Schema versions and going back](#schema-versions-and-going-back).
 
 The block always replaces the lines `XOMTRA_*_IMAGE=` in `.env` with the pins of the new
 release, also lines you set on purpose. The copies `.env.bak-<date>` are readable only
