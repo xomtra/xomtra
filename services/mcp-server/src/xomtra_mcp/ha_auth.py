@@ -130,7 +130,7 @@ class HAUser:
             is_owner=bool(reply.get("is_owner")),
             is_admin=bool(reply.get("is_admin")),
             mfa=isinstance(modules, list)
-            and any(isinstance(m, dict) and m.get("enabled") for m in modules),
+            and any(isinstance(m, dict) and m.get("enabled") is True for m in modules),
         )
 
     @property
