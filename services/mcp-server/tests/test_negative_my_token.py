@@ -8,8 +8,8 @@ and a token id of someone else cannot be revoked (IDOR). A user without a role g
 page at all. In every mode (HA, Entra; local, public; add-on Ingress) and with names
 and descriptions as text, not markup. The admin's page stays as it was.
 
-These tests came as a PR against the code of #167. Findings are kept as strict xfail
-(``NEG-T<n>``).
+These tests came as xomtra#168 against the code of #167 and found nothing; a later
+finding would be kept as strict xfail (``NEG-T<n>``).
 """
 
 import hashlib
@@ -98,6 +98,7 @@ class Setup:
         self.access = MemoryAccessStore()
         self.audit = MemoryAuditSink()
         self.tokens = MemoryTokenStore(role_of=self.access.principal_role)
+        self.secrets: dict[str, str] = {}
         if auth_mode == "entra":
             self.ids = {w: f"{TENANT}:o-{w}" for w in ("admin", "reader", "other", "norole")}
             self.principals = {w: f"entra:{i}" for w, i in self.ids.items()}
@@ -119,6 +120,7 @@ class Setup:
         # A token from before ADR 097 B: no principal, the owner is only a name.
         self.legacy_token = self._issue("Rita Reader", LEGACY_DESC, READER, None)
         self.mine_token = self._issue("Rita Reader", MINE_DESC, READER, "reader")
+        self.mine_secret = self.secrets[self.mine_token.id]
         self.admin = AdminApp(
             _settings(auth_mode, access_mode),
             data=None,
@@ -129,7 +131,7 @@ class Setup:
         self.app = self.admin.build()
 
     def _issue(self, owner: str, desc: str, role: str, who: str | None) -> TokenInfo:
-        info, _ = self.tokens.issue(
+        info, secret = self.tokens.issue(
             owner=owner,
             description=desc,
             role=role,
@@ -137,6 +139,7 @@ class Setup:
             expires_at=None,
             user_principal=self.principals[who] if who else None,
         )
+        self.secrets[info.id] = secret
         return info
 
     def revoked(self, info: TokenInfo) -> bool:
@@ -328,8 +331,10 @@ async def test_forged_admin_role_issues_a_reader_token(auth_mode: str, access_mo
         bare = await client.post(
             f"{PREFIX}/tokens/issue", data={"description": "f", "role": ADMIN, "days": "30"}
         )
-        if bare.status_code == 200:
-            tokens.append(bare.text.split("value='", 1)[1].split("'", 1)[0])
+        # Without Sec-Fetch-Site and Origin the origin check passes (a non-browser
+        # client); the role must still cap the token.
+        assert bare.status_code == 200
+        tokens.append(bare.text.split("value='", 1)[1].split("'", 1)[0])
     for token in tokens:
         info = s.tokens.verify(token_hash(token))
         assert info is not None
@@ -421,6 +426,7 @@ async def test_reader_cannot_revoke_tokens_of_others(auth_mode: str, access_mode
 
 async def test_reader_revokes_own_token() -> None:
     s = Setup("ha", "local")
+    assert s.tokens.verify(token_hash(s.mine_secret)) is not None
     async with await s.client("reader") as client:
         resp = await client.post(
             f"{PREFIX}/tokens/revoke", data={"id": s.mine_token.id}, headers=SAME_ORIGIN
@@ -428,7 +434,7 @@ async def test_reader_revokes_own_token() -> None:
         page = await client.get(f"{PREFIX}/tokens")
     assert resp.status_code == 303
     assert s.revoked(s.mine_token)
-    assert s.tokens.verify(token_hash("x")) is None
+    assert s.tokens.verify(token_hash(s.mine_secret)) is None  # the secret no longer works
     assert "revoked" in page.text
     assert "<button>Revoke</button>" not in page.text
 
@@ -567,7 +573,9 @@ async def test_add_on_reader_forged_admin_role_and_foreign_revoke() -> None:
     assert info.role == READER
     assert info.effective_role == READER
     assert revoke.status_code == 303
-    assert swapped.status_code in {303, 403}
+    # The CSRF token is bound to the user: the admin's one is a cross-site refusal.
+    assert swapped.status_code == 403
+    assert "Cross-site request refused" in swapped.text
     assert not s.revoked(s.admin_token)
 
 
@@ -581,7 +589,7 @@ async def test_add_on_user_without_role_is_refused() -> None:
             data={"description": "x", "role": ADMIN, "days": "30", "csrf": s.csrf("u-norole")},
         )
     for r in (resp, issue):
-        assert r.status_code in {401, 403}
+        assert r.status_code == 403
         assert MINE_DESC not in r.text
         assert ADMIN_DESC not in r.text
     assert not [t for t in s.tokens.list() if t.description == "x"]
