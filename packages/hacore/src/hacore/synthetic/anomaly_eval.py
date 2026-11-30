@@ -55,7 +55,6 @@ STARTS = (
     datetime(2025, 10, 6, tzinfo=UTC),
 )
 TARGET_PER_100 = 1.0  # false anomalies per 100 series-weeks (Gate β point 2)
-ANOMALY_KINDS = ("spike", "dropout", "drift")
 
 
 @dataclass(slots=True)
@@ -119,7 +118,8 @@ def found_event(
     found: list[dict[str, Any]],
     cps: list[dict[str, Any]],
 ) -> bool:
-    """An anomaly on ``entity`` overlapping a spike, dropout or drift; a change point on
+    """Any anomaly on ``entity`` overlapping a spike, dropout or drift (an anomaly has no
+    kind: the detector reports a deviation, not its shape); a change point on
     ``entity`` within :data:`CHANGE_TOLERANCE` of the start of a level shift."""
     if ev.kind == "level_shift":
         at = hours[ev.start]
@@ -135,7 +135,8 @@ def found_event(
 
 def score_planted(h: Household, seed: int = 0) -> Result:
     """Recall of the events a run can report. An event on a series the cleaning drops
-    (too little coverage, a long dropout) counts as missed, not as left out."""
+    (too little coverage, a long dropout), or on a key the grid does not have, counts
+    as missed, not as left out."""
     params = an.AnomalyParams()
     r = Result(h.spec.archetype, h.spec.seed, h.spec.start.date().isoformat())
     grid, found, cps = detect(h, seed)
@@ -144,11 +145,11 @@ def score_planted(h: Household, seed: int = 0) -> Result:
     entity = {s.key: s.entity_id for s in h.grid.series}
     kept = {s.entity_id for s in grid.series}
     for ev in h.events:
-        e = entity.get(ev.key)
-        if e is None or not scanned(ev, t, params):
+        if not scanned(ev, t, params):
             continue
         r.planted[ev.kind] += 1
-        if e not in kept:
+        e = entity.get(ev.key)
+        if e is None or e not in kept:
             r.dropped += 1
             continue
         r.found[ev.kind] += found_event(ev, e, hours, found, cps)

@@ -89,14 +89,17 @@ def test_only_events_a_run_can_report_count() -> None:
 def test_an_event_on_a_dropped_series_counts_as_missed(monkeypatch: pytest.MonkeyPatch) -> None:
     h = generate(HouseholdSpec("apartment", 20, days=PARAMS.window_days + 1, events=True))
     target = h.grid.series[0]
-    h.events[:] = [InsertedEvent(target.key, "spike", T - 30, T - 20, 5.0)]
+    h.events[:] = [
+        InsertedEvent(target.key, "spike", T - 30, T - 20, 5.0),
+        InsertedEvent("sensor.not_in_the_grid", "drift", T - 30, T - 20, 5.0),
+    ]
     others = [s for s in h.grid.series if s.entity_id != target.entity_id]
     empty = corr.Grid(h.grid.hours, h.grid.local_hour, h.grid.local_dow, others, h.grid.values)
     monkeypatch.setattr(ev, "detect", lambda *_a: (empty, [], []))
     r = ev.score_planted(h)
-    assert r.planted["spike"] == 1
-    assert r.found["spike"] == 0
-    assert r.dropped == 1
+    assert (r.planted["spike"], r.planted["drift"]) == (1, 1)
+    assert sum(r.found.values()) == 0
+    assert r.dropped == 2
 
 
 def test_score_null_counts_the_kept_series_and_the_weather(
