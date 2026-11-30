@@ -48,11 +48,17 @@ def test_add_on_has_no_users_item() -> None:
 
 
 def test_other_roles_see_only_their_tokens() -> None:
-    page = _render("MCP tokens", admin=False, access=True)
-    assert _menu(page) == ["MCP tokens"]
-    assert _tabs(page) == ["Tokens", "Connect client"]
-    for path in ("/findings", "/answers", "/access", "/reader", "/catalog", "/audit"):
-        assert f'href="/admin{path}"' not in page
+    """Same links as before the reorganisation: only /tokens, in Docker and add-on."""
+    for access in (True, False):
+        page = _render("MCP tokens", admin=False, access=access)
+        assert _menu(page) == ["MCP tokens"]
+        assert _tabs(page) == []
+        links = set(re.findall(r'href="/admin(/[a-z]*)"', page))
+        assert links == {"/", "/tokens"}  # the brand link; "/" sends them to /tokens
+        for _, tabs in html.SECTIONS:
+            for path, _, _ in tabs:
+                if path not in ("/", "/tokens"):
+                    assert f'href="/admin{path}"' not in page
 
 
 def test_data_pages_are_tabs_of_one_item() -> None:

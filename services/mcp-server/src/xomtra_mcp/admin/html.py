@@ -260,8 +260,10 @@ SECTIONS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
 )
 
 
-# What every other role sees (ADR 097 B7): its own tokens and how to connect a client.
-USER_NAV = frozenset({"/tokens", "/connect"})
+# What every other role sees (ADR 097 B7): its own tokens. The page My token (menu PR 5,
+# label security) decides what else they get; until then the menu shows them no more
+# than before the reorganisation.
+USER_NAV = frozenset({"/tokens"})
 
 
 def _visible(path: str, v: view.View) -> bool:
