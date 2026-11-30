@@ -220,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--points", type=parse_points, default=list(DEFAULT_POINTS))
     parser.add_argument(
         "--repeat",
-        type=int,
+        type=lambda v: max(1, int(v)),
         default=REPEAT,
         help="runs per point; the highest peak counts (one run varies by about 10 %%)",
     )
