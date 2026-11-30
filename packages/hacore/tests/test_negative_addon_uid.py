@@ -106,7 +106,7 @@ def _data_section() -> str:
     """The part of init-xomtra that lays out /data (from ``chmod 0711 /data`` to the
     ``find`` over the lake), with the users as numbers so it runs without the image."""
     text = INIT_XOMTRA.read_text()
-    match = re.search(r"^chmod 0711 /data$.*?^find /data/lake .*?$", text, re.M | re.S)
+    match = re.search(r"^chmod 0711 /data$.*^find /data/lake .*?$", text, re.M | re.S)
     assert match, "init-xomtra changed: update the harness of this test"
     section = match.group(0)
     for name, uid in (("xomtra-admin", UID_ADMIN), ("xomtra-mcp", UID_MCP), ("xomtra", UID_WORKER)):
@@ -405,3 +405,18 @@ def test_lake_chmod_does_not_follow_a_symlink_out_of_the_lake(world: Path) -> No
     os.lchown(link, UID_WORKER, UID_WORKER)
     _run_init(world)
     assert stat.S_IMODE(private.stat().st_mode) == 0o700
+
+
+@root
+def test_lake_chmod_does_not_open_a_hard_linked_private_file(world: Path) -> None:
+    """A worker could hard link one of its private files into the lake: the start must
+    not make it readable for MCP (review of #171)."""
+    data = _n1_data(world)
+    private = data / "home/private"
+    private.write_text("secret")
+    private.chmod(0o600)
+    os.lchown(private, UID_WORKER, UID_WORKER)
+    os.link(private, data / "lake/main/states/linked.parquet")
+    _run_init(world)
+    assert stat.S_IMODE(private.stat().st_mode) == 0o600
+    assert not _can_read(UID_MCP, data / "lake/main/states/linked.parquet")

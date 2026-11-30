@@ -130,6 +130,4 @@ PY
 # (The services write their health check table again at once: count the dropped tables.)
 left=$(docker exec "$NAME" find /data/lake -path '*upgrade_*' -name '*.parquet' | wc -l)
 test "$left" -eq 0 || { echo "$left Parquet files of dropped tables left" >&2; exit 1; }
-test "$(docker exec "$NAME" find /data/lake -path '*upgrade_new*' -type d | wc -l)" -eq 0 ||
-  echo "note: empty directories of dropped tables remain" >&2
 echo "Add-on upgrade $PREV_TAG -> $IMAGE: OK"

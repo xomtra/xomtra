@@ -47,7 +47,8 @@ chmod 0700 /data/home /data/duckdb-tmp /data/mcp /data/admin
 # The lake: written by the worker and the admin GUI, only read by the MCP server (others:
 # read, directories also search). Nothing runs yet, find does not follow links.
 find /data/lake -type d ! -perm -0005 -exec chmod o+rx {} +
-find /data/lake -type f ! -perm -0004 -exec chmod o+r {} +
+# A file with more than one link is left as it is (it could be one outside the lake).
+find /data/lake -type f -links 1 ! -perm -0004 -exec chmod o+r {} +
 
 PGDATA=/data/postgres
 if [ ! -s "$PGDATA/PG_VERSION" ]; then
