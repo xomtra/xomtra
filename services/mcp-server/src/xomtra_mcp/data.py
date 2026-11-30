@@ -726,15 +726,20 @@ class DataAccess:
           does not say "over the last year" when the long window is shorter.
         """
         with self.trusted_cursor() as cur:
-            try:
-                cur.execute(
-                    "SELECT * FROM lake.catalog.analysis_run "
-                    "WHERE finding_type = 'correlation' ORDER BY window_days DESC"
-                )
-            except duckdb.Error:
-                # no run table yet (before the first run of 0.5)
-                return {"confidence": [], "windows": []}
-            runs = self._rows(cur)
+            runs: list[Row] = []
+            # Named columns only, so a later column of the run record is not read by
+            # every reader without review; the window columns are missing in a lake
+            # whose last analysis ran before the upgrade.
+            for columns in (RUN_COLUMNS + RUN_WINDOW_COLUMNS, RUN_COLUMNS):
+                try:
+                    cur.execute(
+                        f"SELECT {', '.join(columns)} FROM lake.catalog.analysis_run "
+                        "WHERE finding_type = 'correlation' ORDER BY window_days DESC"
+                    )
+                    runs = self._rows(cur)
+                    break
+                except duckdb.Error:
+                    continue  # older run table, or none yet (before the first run of 0.5)
         return {
             "confidence": [_run_confidence(r) for r in runs],
             "windows": [self._compact(_run_window(r, longest=i == 0)) for i, r in enumerate(runs)],
@@ -785,6 +790,17 @@ class DataAccess:
 
 
 YEAR_DAYS = 365
+# Columns of catalog.analysis_run that get_findings reads (aggregate counts only).
+RUN_COLUMNS = (
+    "window_days",
+    "run_at",
+    "confidence",
+    "reasons",
+    "series",
+    "entities",
+    "group_coverage",
+)
+RUN_WINDOW_COLUMNS = ("window_mode", "window_reason", "series_dropped")
 
 
 def _run_confidence(run: Row) -> Row:
