@@ -5,7 +5,7 @@ set -eu
 umask 077
 SECRETS=/data/secrets.env
 touch "$SECRETS"
-for key in POSTGRES_PASSWORD DUCKLAKE_PG_PASSWORD OPS_PG_PASSWORD AUDIT_PG_PASSWORD \
+for key in POSTGRES_PASSWORD DUCKLAKE_PG_PASSWORD DUCKLAKE_READER_PG_PASSWORD OPS_PG_PASSWORD AUDIT_PG_PASSWORD \
            AUDIT_ADMIN_PG_PASSWORD XOMTRA_JWT_SIGNING_KEY XOMTRA_ADMIN_SESSION_KEY; do
   if ! grep -q "^$key=" "$SECRETS"; then
     printf '%s=%s\n' "$key" "$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 40)" >>"$SECRETS"

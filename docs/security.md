@@ -160,7 +160,11 @@ leaves UTC before the decision. Names that are files of the zone directory but n
    DuckDB's catalog views (`duckdb_*`, `sqlite_*`, `pg_*`, `information_schema`).
 2. **Engine:** the lake is attached `READ_ONLY`; external file and network access is
    disabled, Python replacement scans are off and the configuration is locked
-   (`data.py`).
+   (`data.py`). Below the engine the MCP server has no right to write the lake
+   (ADR 107 point 2): it signs in to the DuckLake catalog as `ducklake_reader`, which may
+   only `SELECT` the catalog's tables, and to the object storage (compose) with an
+   identity that may only read and list. In the add-on the lake's files belong to the
+   worker's user and the MCP server may only read them (section 9).
 3. **Policy views:** the query can only name the per-call views from section 3.
 
 Each query has a timeout (`XOMTRA_QUERY_TIMEOUT_SECONDS`).
@@ -227,7 +231,12 @@ stored, the caller gets an error instead of the data.
   signing key, session key, settings key, database passwords) at install; nothing secret
   has a default in the code (`config.py`).
 - Each service has its own database role with the least rights it needs (MCP: verify
-  tokens and insert audit records).
+  tokens and insert audit records; the catalog only as `ducklake_reader`, `SELECT` on
+  its tables, also on tables a newer DuckLake adds; ADR 107 point 2). In compose the
+  object storage has two identities: the services that write the lake and one with only
+  `Read` and `List` for the MCP server. `secrets-init` generates the reader's password
+  and keys on the first start of a version that needs them; Postgres roles get their
+  passwords and rights on every start (`ensure-databases.sh`).
 - Home Assistant backups of the add-on keep the keys and Postgres, not the lake.
 
 ## 9. Containers
@@ -258,8 +267,8 @@ stored, the caller gets an error instead of the data.
   `SUPERVISOR_TOKEN` as `XOMTRA_HA_TOKEN`. On every start `init-xomtra` writes one
   secrets file per service from `/data/secrets.env` (root only) into
   `/run/xomtra-secrets` (0711), with the consumers and mode 0400 of compose. The MCP
-  server reads the lake's files (others: read) but cannot write them; until ADR 107
-  point 2 it still holds the password of the catalog role `ducklake`. It cannot read
+  server reads the lake's files (others: read) but cannot write them, and it signs in to
+  the catalog as `ducklake_reader` (ADR 107 point 2). It cannot read
   `/proc/<pid>/environ` of the other services or the worker's spill files. The smoke test of the image checks
   all of this on the running add-on. What is separated: the MCP server's user, environment
   and file rights from the others; not the network, the kernel or the container.

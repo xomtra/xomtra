@@ -48,11 +48,15 @@ ALPHABET = string.ascii_letters + string.digits
 KEYS = (
     "POSTGRES_PASSWORD",
     "DUCKLAKE_PG_PASSWORD",
+    # Read-only catalog role and S3 identity of the MCP server (ADR 107 point 2).
+    "DUCKLAKE_READER_PG_PASSWORD",
     "OPS_PG_PASSWORD",
     "AUDIT_PG_PASSWORD",
     "AUDIT_ADMIN_PG_PASSWORD",
     "S3_ACCESS_KEY",
     "S3_SECRET_KEY",
+    "S3_READ_ACCESS_KEY",
+    "S3_READ_SECRET_KEY",
     "XOMTRA_JWT_SIGNING_KEY",
     "XOMTRA_ADMIN_SESSION_KEY",
     "XOMTRA_SETTINGS_KEY",
@@ -79,6 +83,13 @@ _LAKE = {
     "XOMTRA_S3_ACCESS_KEY": "S3_ACCESS_KEY",
     "XOMTRA_S3_SECRET_KEY": "S3_SECRET_KEY",
 }
+# The MCP server only reads the lake (ADR 107 point 2): the catalog role ducklake_reader
+# (SELECT only, XOMTRA_LAKE_PG_USER) and an S3 identity with Read and List only.
+_LAKE_READ = {
+    "XOMTRA_LAKE_PG_PASSWORD": "DUCKLAKE_READER_PG_PASSWORD",
+    "XOMTRA_S3_ACCESS_KEY": "S3_READ_ACCESS_KEY",
+    "XOMTRA_S3_SECRET_KEY": "S3_READ_SECRET_KEY",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,19 +110,27 @@ CONSUMERS = (
         {
             "PGPASSWORD": "POSTGRES_PASSWORD",
             "DUCKLAKE_PASSWORD": "DUCKLAKE_PG_PASSWORD",
+            "DUCKLAKE_READER_PASSWORD": "DUCKLAKE_READER_PG_PASSWORD",
             "OPS_PASSWORD": "OPS_PG_PASSWORD",
             "AUDIT_PASSWORD": "AUDIT_PG_PASSWORD",
             "AUDIT_ADMIN_PASSWORD": "AUDIT_ADMIN_PG_PASSWORD",
         },
     ),
     Consumer(
-        "seaweedfs", UID_ROOT, {"S3_ACCESS_KEY": "S3_ACCESS_KEY", "S3_SECRET_KEY": "S3_SECRET_KEY"}
+        "seaweedfs",
+        UID_ROOT,
+        {
+            "S3_ACCESS_KEY": "S3_ACCESS_KEY",
+            "S3_SECRET_KEY": "S3_SECRET_KEY",
+            "S3_READ_ACCESS_KEY": "S3_READ_ACCESS_KEY",
+            "S3_READ_SECRET_KEY": "S3_READ_SECRET_KEY",
+        },
     ),
     Consumer(
         "mcp",
         UID_MCP,
         {
-            **_LAKE,
+            **_LAKE_READ,
             "XOMTRA_AUDIT_PG_PASSWORD": "AUDIT_PG_PASSWORD",
             "XOMTRA_JWT_SIGNING_KEY": "XOMTRA_JWT_SIGNING_KEY",
             # No XOMTRA_SETTINGS_KEY: the MCP server, exposed to the internet in the

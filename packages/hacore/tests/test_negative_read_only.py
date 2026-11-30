@@ -162,14 +162,13 @@ def test_compose_mcp_service_gets_no_ha_token_in_its_environment() -> None:
     assert all(mounts)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Review 2026-11-29 N3, ADR 107 point 2: MCP gets the credentials of the "
-    "DuckLake catalog owner and the S3 write keys (_LAKE); read only only in DuckDB.",
-)
 def test_compose_mcp_cannot_write_the_lake() -> None:
+    """Review 2026-11-29 N3, fixed by ADR 107 point 2: the reader role and S3 identity."""
     assert not set(_consumer("mcp").values()) & LAKE_WRITERS
+    compose = yaml.safe_load((ROOT / "deploy/compose/compose.yaml").read_text())
+    assert compose["services"]["mcp"]["environment"]["XOMTRA_LAKE_PG_USER"] == "ducklake_reader"
+    run = (ADDON / "etc/s6-overlay/s6-rc.d/mcp/run").read_text()
+    assert "XOMTRA_LAKE_PG_USER=ducklake_reader" in run
 
 
 def _image_uid(dockerfile: str) -> int:

@@ -1,11 +1,12 @@
 #!/bin/sh
 # MCP server for the LAN with personal access tokens (ADR 056, 059). Its own user, no
-# token of Home Assistant and only its own secrets (ADR 098, ADR 107 point 3).
+# token of Home Assistant and only its own secrets (ADR 098, ADR 107 point 3); the
+# catalog through a role that may only read it (ADR 107 point 2).
 . /usr/local/bin/xomtra-env
 cd /data/mcp
 export HOME=/data/mcp FASTMCP_HOME=/data/mcp/fastmcp \
   XOMTRA_SECRETS_FILE=/run/xomtra-secrets/mcp.env \
   XOMTRA_HOST=0.0.0.0 XOMTRA_PORT=8000 XOMTRA_AUTH_MODE=ha \
-  XOMTRA_AUDIT_PG_USER=xomtra_audit \
+  XOMTRA_AUDIT_PG_USER=xomtra_audit XOMTRA_LAKE_PG_USER=ducklake_reader \
   XOMTRA_DUCKDB_TEMP_DIR=/data/mcp/duckdb-tmp XOMTRA_DUCKDB_MEMORY_LIMIT=768MB
 exec s6-setuidgid xomtra-mcp xomtra-mcp

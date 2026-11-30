@@ -105,6 +105,8 @@ leaked = {
     if mcp.get(k)
 }
 assert not leaked and "smoke-test" not in mcp.values(), leaked
+# ADR 107 point 2: the catalog as the role that may only read it.
+assert mcp.get("XOMTRA_LAKE_PG_USER") == "ducklake_reader", mcp.get("XOMTRA_LAKE_PG_USER")
 open("/tmp/xomtra-pids", "w").write(" ".join(pids.values()))
 PY
 docker exec -u xomtra-mcp "$NAME" python3 -c '

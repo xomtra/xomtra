@@ -2,7 +2,7 @@
 # Renders the S3 identity config from environment variables (so that keys never live in
 # the repository or in the container command line) and starts SeaweedFS.
 set -eu
-: "${S3_ACCESS_KEY:?}" "${S3_SECRET_KEY:?}"
+: "${S3_ACCESS_KEY:?}" "${S3_SECRET_KEY:?}" "${S3_READ_ACCESS_KEY:?}" "${S3_READ_SECRET_KEY:?}"
 umask 077
 mkdir -p /etc/seaweedfs
 cat > /etc/seaweedfs/s3.json <<JSON
@@ -12,6 +12,11 @@ cat > /etc/seaweedfs/s3.json <<JSON
       "name": "xomtra",
       "credentials": [{"accessKey": "${S3_ACCESS_KEY}", "secretKey": "${S3_SECRET_KEY}"}],
       "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    },
+    {
+      "name": "xomtra-reader",
+      "credentials": [{"accessKey": "${S3_READ_ACCESS_KEY}", "secretKey": "${S3_READ_SECRET_KEY}"}],
+      "actions": ["Read", "List"]
     }
   ]
 }

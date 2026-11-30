@@ -27,7 +27,16 @@ def test_first_start_generates_everything(tmp_path: Path) -> None:
     for name in ("postgres-init", "seaweedfs", "mcp", "admin", "ingest", "caddy"):
         assert stat.S_IMODE((tmp_path / f"{name}.env").stat().st_mode) == 0o400
     mcp = read(tmp_path / "mcp.env")
-    assert mcp["XOMTRA_LAKE_PG_PASSWORD"] == master["DUCKLAKE_PG_PASSWORD"]
+    # Read only by permissions (ADR 107 point 2): the reader role and S3 identity.
+    assert mcp["XOMTRA_LAKE_PG_PASSWORD"] == master["DUCKLAKE_READER_PG_PASSWORD"]
+    assert mcp["XOMTRA_S3_ACCESS_KEY"] == master["S3_READ_ACCESS_KEY"]
+    assert mcp["XOMTRA_S3_SECRET_KEY"] == master["S3_READ_SECRET_KEY"]
+    assert master["DUCKLAKE_READER_PG_PASSWORD"] != master["DUCKLAKE_PG_PASSWORD"]
+    assert master["S3_READ_ACCESS_KEY"] != master["S3_ACCESS_KEY"]
+    seaweedfs = read(tmp_path / "seaweedfs.env")
+    assert seaweedfs["S3_READ_ACCESS_KEY"] == master["S3_READ_ACCESS_KEY"]
+    pg_init = read(tmp_path / "postgres-init.env")
+    assert pg_init["DUCKLAKE_READER_PASSWORD"] == master["DUCKLAKE_READER_PG_PASSWORD"]
     assert mcp["XOMTRA_AUDIT_PG_PASSWORD"] == master["AUDIT_PG_PASSWORD"]
     assert mcp["XOMTRA_BASE_URL"] == "https://192.0.2.10"
     assert "XOMTRA_AUDIT_ADMIN_PASSWORD" not in mcp  # only what the MCP server needs
@@ -289,6 +298,7 @@ ADDON = ROOT / "addon/xomtra"
 ADDON_MASTER = {
     "POSTGRES_PASSWORD": "pg",
     "DUCKLAKE_PG_PASSWORD": "lake",
+    "DUCKLAKE_READER_PG_PASSWORD": "lake-reader",
     "OPS_PG_PASSWORD": "ops",
     "AUDIT_PG_PASSWORD": "audit",
     "AUDIT_ADMIN_PG_PASSWORD": "audit-admin",
@@ -306,8 +316,9 @@ def test_addon_writes_one_file_per_service_with_only_its_values(tmp_path: Path) 
         "mcp.env",
     ]
     assert stat.S_IMODE((tmp_path / "run").stat().st_mode) == 0o711
+    # The MCP server reads the catalog as ducklake_reader (ADR 107 point 2).
     assert read(tmp_path / "run/mcp.env") == {
-        "XOMTRA_LAKE_PG_PASSWORD": "lake",
+        "XOMTRA_LAKE_PG_PASSWORD": "lake-reader",
         "XOMTRA_AUDIT_PG_PASSWORD": "audit",
         "XOMTRA_JWT_SIGNING_KEY": "jwt",
     }

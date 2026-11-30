@@ -248,6 +248,8 @@ services:
     user: "10003:10003"
     environment:
       <<: *lake-env
+      # Read only by permissions (ADR 107 point 2): its own catalog role and S3 identity.
+      XOMTRA_LAKE_PG_USER: ducklake_reader
       XOMTRA_SECRETS_FILE: /secrets/mcp.env
       XOMTRA_AUTH_MODE: ${XOMTRA_AUTH_MODE:-ha}
       XOMTRA_ACCESS_MODE: ${XOMTRA_ACCESS_MODE:-local}

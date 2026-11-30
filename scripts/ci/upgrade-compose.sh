@@ -156,6 +156,46 @@ dc exec -T mcp sh -c 'test -r /secrets/mcp.env && test -e /secrets/admin.env &&
 dc exec -T mcp sh -c 'test "$(stat -c %u /data)" = 10003 && touch /data/.upgrade-check && rm /data/.upgrade-check'
 # Content of the previous version (a 0700 tree of 10001) was migrated, not only /data.
 test "$(dc exec -T mcp stat -c %u /data/upgrade-seed/x/f)" = 10003
+# ADR 107 point 2: MCP reads the lake of N-1 as ducklake_reader with the read-only S3
+# identity; neither the catalog nor the object storage takes a write from it.
+dc exec -T mcp python - <<'PY'
+import os
+
+import duckdb
+from hacore.lake import LakeSettings, connect
+
+settings = LakeSettings.from_env()
+assert settings.pg_user == "ducklake_reader", settings.pg_user
+con = connect(settings, read_only=True)
+tables = con.execute(
+    "SELECT schema_name, table_name FROM duckdb_tables() WHERE database_name = 'lake'"
+).fetchall()
+assert tables, "MCP sees no table of the lake"
+schema, table = tables[0]
+con.execute(f'SELECT count(*) FROM lake."{schema}"."{table}"').fetchone()
+print("MCP reads the lake as ducklake_reader:", len(tables), "tables")
+for sql in (
+    f'DELETE FROM lake."{schema}"."{table}"',
+    f'DROP TABLE lake."{schema}"."{table}"',
+):
+    try:
+        connect(settings).execute(sql)  # without DuckDB's read only
+    except duckdb.Error as err:
+        # A DELETE may stop at the object storage (delete file) before the catalog.
+        msg = str(err).lower()
+        assert "permission denied" in msg or "403" in msg or "access denied" in msg, err
+        print("the lake refuses MCP:", sql.split()[0], type(err).__name__)
+    else:
+        raise SystemExit(f"MCP changed the catalog: {sql}")
+bucket = os.environ["XOMTRA_S3_BUCKET"]
+try:
+    con.execute(f"COPY (SELECT 1 AS x) TO 's3://{bucket}/adr107-mcp-write.parquet'")
+except duckdb.Error as err:
+    assert "403" in str(err) or "denied" in str(err).lower(), err
+    print("object storage refuses MCP:", type(err).__name__)
+else:
+    raise SystemExit("MCP wrote into the object storage")
+PY
 # A clean restart after the migration (ADR 107 condition 9) changes nothing.
 rerun=$(dc run --rm --no-deps secrets-init 2>&1) # set -e: a failure stops the script
 echo "$rerun" | tail -n 2
