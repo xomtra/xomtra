@@ -1808,6 +1808,19 @@ class AdminApp:
                     action,
                 ]
             )
+        listing = table(
+            ["id", "user", "description", "role", "created", "expires", "last used", ""],
+            rows,
+            trusted_html={3, 7},
+        )
+        if not is_admin:
+            # My token (HLD kap. 12): the form and the own tokens; the page of a new token
+            # shows how to connect the client.
+            body = (
+                "<p class=muted>Each device or app gets its own token. It is shown once; "
+                "only its hash is stored.</p>" + form + listing
+            )
+            return HTMLResponse(page("MCP tokens", body, user.get("username")))
         body = (
             "<p class=muted>Each device or app gets its own token. A token has your role in "
             "xomtra, like a long-lived token in Home Assistant; you can limit it to the role "
@@ -1817,14 +1830,7 @@ class AdminApp:
             + "<p class=muted>Only assistants on a computer in your local network can "
             "connect, such as Claude Desktop and Claude Code; claude.ai on the web and ChatGPT "
             f"cannot. <a href='{prefix()}/connect'>How to connect Claude and other MCP "
-            "clients</a></p>"
-            + token_flow()
-            + form
-            + table(
-                ["id", "user", "description", "role", "created", "expires", "last used", ""],
-                rows,
-                trusted_html={3, 7},
-            )
+            "clients</a></p>" + token_flow() + form + listing
         )
         return HTMLResponse(page("MCP tokens", body, user.get("username")))
 

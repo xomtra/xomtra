@@ -272,6 +272,10 @@ SECTIONS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
 USER_NAV = frozenset({"/tokens"})
 
 
+# The one item of every other role: its own tokens (the page MCP tokens).
+OTHER_ROLES_ITEM = "My token"
+
+
 def _visible(path: str, v: view.View) -> bool:
     """Users exist only with own sign-in (Docker, HA or Entra); other roles see only
     USER_NAV. The routes check the role themselves, this only hides the links."""
@@ -327,12 +331,15 @@ def page(title: str, body: str, user: str | None) -> str:
         shown_tabs = [t for t in tabs if _visible(t[0], v)]
         if shown_tabs:
             here = " aria-current=page" if current and current[0] == label else ""
-            links += f'<a href="{v.prefix}{shown_tabs[0][0]}"{here}>{escape(label)}</a>'
+            name = label if v.admin else OTHER_ROLES_ITEM
+            links += f'<a href="{v.prefix}{shown_tabs[0][0]}"{here}>{escape(name)}</a>'
     heading, browser_title, tab_bar = title, title, ""
     if current:
-        heading = current[0]
+        heading = current[0] if v.admin else OTHER_ROLES_ITEM
         own_tabs = [t for t in current[1] if _visible(t[0], v)]
-        if title != heading:
+        if not v.admin:
+            browser_title = heading
+        elif title != heading:
             browser_title = f"{title} · {heading}"
         if len(own_tabs) > 1:
             tab_bar = (

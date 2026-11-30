@@ -179,8 +179,9 @@ stored, the caller gets an error instead of the data.
   section 3; the add-on and the Docker edition use the same roles.
 - **Every page and action names its roles** and the server checks them on every
   request (deny by default, ADR 097 B): anything not named is for `xomtra.Admin`. A
-  user with `xomtra.Reader` gets only the page My token (their own MCP tokens and the
-  connect instructions); no settings, no audit log, no catalog or findings. A refusal is
+  user with `xomtra.Reader` gets only the page My token (the form and their own MCP
+  tokens, no role choice, no links to admin pages; the page of a new token shows how to
+  connect the client); no settings, no audit log, no catalog or findings. A refusal is
   answered with 403 and written to the audit log. Old addresses of moved pages
   (`/findings`, `/access`, `/reader`) redirect only after this check, so another role
   gets 403 and not the new address. The sign-ins of the Claude connector are listed on

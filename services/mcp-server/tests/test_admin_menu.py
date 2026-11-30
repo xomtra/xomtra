@@ -63,7 +63,7 @@ def test_other_roles_see_only_their_tokens() -> None:
     """Same links as before the reorganisation: only /tokens, in Docker and add-on."""
     for access in (True, False):
         page = _render("MCP tokens", admin=False, access=access)
-        assert _menu(page) == ["MCP tokens"]
+        assert _menu(page) == ["My token"]
         assert _tabs(page) == []
         links = set(re.findall(r'href="/admin(/[a-z]*)"', page))
         assert links == {"/", "/tokens"}  # the brand link; "/" sends them to /tokens
@@ -269,3 +269,52 @@ async def test_claude_connectors_only_for_admins() -> None:
     assert "only in the local access mode" in theirs.text
     assert "Claude connectors" not in theirs.text
     assert "/access/disconnect" not in theirs.text
+
+
+# ---- My token (menu PR 5) -------------------------------------------------------------
+
+
+def test_other_roles_see_my_token() -> None:
+    for access in (True, False):
+        page = _render("MCP tokens", admin=False, access=access)
+        assert _menu(page) == ["My token"]
+        assert "<h1>My token</h1>" in page
+        assert "<title>My token · xomtra admin</title>" in page
+    admin = _render("MCP tokens")
+    assert "<h1>MCP tokens</h1>" in admin
+    assert "My token" not in admin
+
+
+async def test_reader_my_token_page_is_short_and_own_only() -> None:
+    admin, app = _session_app()
+    async with await _client(admin, app, "u-admin") as client:
+        issued = await client.post(
+            f"{PREFIX}/tokens/issue",
+            data={"description": "admin laptop", "role": "xomtra.Reader", "days": "30"},
+            headers={"sec-fetch-site": "same-origin", "origin": BASE},
+        )
+    assert issued.status_code == 200
+    async with await _client(admin, app, "u-reader") as client:
+        own = await client.post(
+            f"{PREFIX}/tokens/issue",
+            data={"description": "reader phone", "role": "xomtra.Admin", "days": "30"},
+            headers={"sec-fetch-site": "same-origin", "origin": BASE},
+        )
+        page = await client.get(f"{PREFIX}/tokens")
+    assert own.status_code == 200
+    assert "reader phone" in page.text  # their own token is listed
+    assert "xomtra.Admin" not in page.text  # the asked Admin role was not given
+    stored = [t for t in admin.tokens.list() if t.description == "reader phone"]
+    assert [t.role for t in stored] == ["xomtra.Reader"]
+    assert page.status_code == 200
+    assert "<h1>My token</h1>" in page.text
+    assert "admin laptop" not in page.text  # not the tokens of others
+    assert "<figure class='flow'>" not in page.text
+    assert "name=role value=xomtra.Admin" not in page.text
+    # Every href, whatever its quotes; only the static files besides the two pages.
+    hrefs = re.findall(r"""href=["']?([^"'\s>]+)""", page.text)
+    pages = {h.split("?")[0] for h in hrefs if h.startswith(PREFIX)}
+    assert pages - {f"{PREFIX}/static.css", f"{PREFIX}/favicon.svg"} <= {
+        f"{PREFIX}/",
+        f"{PREFIX}/tokens",
+    }
