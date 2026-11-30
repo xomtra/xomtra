@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/xomtra/xomtra/security/advisories/new
+    about: Report it privately, never in a public issue (SECURITY.md).
+  - name: Questions and beta discussion
+    url: https://github.com/xomtra/xomtra/discussions
+    about: Ask how something works, share an idea or read the beta updates.
+  - name: Join the beta
+    url: https://xomtra.com/beta/
+    about: Who the beta is for and how to sign up.
