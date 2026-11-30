@@ -19,6 +19,17 @@ import yaml
 TEMPLATES = Path(__file__).resolve().parents[2] / ".github" / "ISSUE_TEMPLATE"
 FORMS = sorted(p for p in TEMPLATES.glob("*.yml") if p.name != "config.yml")
 TYPES = {"markdown", "textarea", "input", "dropdown", "checkboxes"}
+# Keys GitHub's form schema allows per element type; a misspelt key (validation instead of
+# validations) would otherwise silently make a required field optional.
+ELEMENT_KEYS = {"type", "id", "attributes", "validations"}
+ATTRIBUTES = {
+    "markdown": {"value"},
+    "textarea": {"label", "description", "placeholder", "value", "render"},
+    "input": {"label", "description", "placeholder", "value"},
+    "dropdown": {"label", "description", "multiple", "options", "default"},
+    "checkboxes": {"label", "description", "options"},
+}
+FORM_KEYS = {"name", "description", "body", "assignees", "labels", "title", "type", "projects"}
 # Labels the forms may use; they exist in the repository (a missing one is silently dropped).
 LABELS = {"bug", "beta", "installation", "analysis-feedback"}
 
@@ -34,6 +45,7 @@ def test_there_are_forms() -> None:
 @pytest.mark.parametrize("path", FORMS, ids=lambda p: p.name)
 def test_form_follows_the_schema(path: Path) -> None:
     form = load(path)
+    assert set(form) <= FORM_KEYS
     assert isinstance(form["name"], str)
     assert form["name"]
     assert isinstance(form["description"], str)
@@ -42,7 +54,13 @@ def test_form_follows_the_schema(path: Path) -> None:
     ids: list[str] = []
     for element in form["body"]:
         assert element["type"] in TYPES
+        assert set(element) <= ELEMENT_KEYS
         attrs = element["attributes"]
+        assert set(attrs) <= ATTRIBUTES[element["type"]], attrs
+        if "validations" in element:
+            assert element["type"] != "markdown"
+            assert set(element["validations"]) == {"required"}
+            assert isinstance(element["validations"]["required"], bool)
         if element["type"] == "markdown":
             assert "id" not in element
             assert isinstance(attrs["value"], str)
@@ -58,7 +76,10 @@ def test_form_follows_the_schema(path: Path) -> None:
             assert all(isinstance(o, str) for o in options), options
             assert len(options) == len(set(options))
         if element["type"] == "checkboxes":
-            assert all(isinstance(o["label"], str) for o in attrs["options"])
+            for option in attrs["options"]:
+                assert set(option) <= {"label", "required"}
+                assert isinstance(option["label"], str)
+                assert isinstance(option.get("required", False), bool)
     assert len(ids) == len(set(ids))
 
 
