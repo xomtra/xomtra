@@ -230,6 +230,11 @@ def test_run_limits_reads_the_longest_window_of_the_last_run(
     later = run_limits(data, NOW)  # type: ignore[arg-type]
     assert later is not None
     assert (later.window_days, later.mode) == (90, "fixed")
+    # a record from before the column estimated nothing, so it warns of nothing
+    con.execute("UPDATE lake.catalog.analysis_run SET over_safe_limit = NULL")
+    old = run_limits(data, NOW)  # type: ignore[arg-type]
+    assert old is not None
+    assert old.over_safe_limit is False
 
 
 def test_the_texts_are_translated() -> None:
@@ -317,3 +322,17 @@ async def test_the_pages_show_the_limits(
         monkeypatch.setattr(app_module, "run_limits", lambda *_a: None)  # no run yet
         page = (await client.get("/admin/analysis")).text
         assert "may use more memory" not in page
+        within = _limits(window_days=120)  # limited, but within the safe limit
+        monkeypatch.setattr(app_module, "run_limits", lambda *_a: within)
+        overview = (await client.get("/admin/")).text
+        assert "<h2>Analysis limits</h2>" in overview
+        assert "may use more memory" not in overview
+
+        def broken(*_a: object) -> Limits:
+            raise ValueError("odd run record")
+
+        monkeypatch.setattr(app_module, "run_limits", broken)
+        response = await client.get("/admin/")
+        assert response.status_code == 200  # the page stays, without the box
+        assert "<h2>Analysis limits</h2>" not in response.text
+        assert "Not every unusual event is reported" in response.text

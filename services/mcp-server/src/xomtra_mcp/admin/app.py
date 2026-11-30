@@ -955,7 +955,7 @@ class AdminApp:
         body = self._instance_banner(await self.reset.state()) + body
         if disk and disk[1]:
             body += disk[1]
-        limits = await asyncio.to_thread(run_limits, self.data) if self.data is not None else None
+        limits = await self._run_limits()
         if limits is not None and limits.over_safe_limit:
             body += over_safe_html(limits.estimate_mib, limits.ram_mib)
         body = note + body + await self._findings(request, limits)
@@ -1429,7 +1429,7 @@ class AdminApp:
         )
         stored_window = current.get("analysis_window")
         if stored_window is not None and self.data is not None:
-            limits = await asyncio.to_thread(run_limits, self.data)
+            limits = await self._run_limits()
             over, estimate = fixed_window_over_safe(limits, stored_window.value)
             if over and limits is not None:
                 body += over_safe_html(estimate, limits.ram_mib)
@@ -2675,6 +2675,17 @@ class AdminApp:
         )
         body = self.reset.ask(state, Target(identity, url, pending, code), from_setup=True)
         return HTMLResponse(page(title, body, who), 409, headers=self.headers)
+
+    async def _run_limits(self) -> Limits | None:
+        """The limits of the last analysis run, or ``None`` (no lake, no run, or an
+        error: the page then shows no box instead of failing)."""
+        if self.data is None:
+            return None
+        try:
+            return await asyncio.to_thread(run_limits, self.data)
+        except Exception:  # the box must not take the page down
+            logger.warning("reading the analysis limits failed", exc_info=True)
+            return None
 
     def _instance_banner(self, state: ha_instance.Binding | None) -> str:
         if state is None:

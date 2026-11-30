@@ -353,7 +353,8 @@ def run_limits(data: DataAccess, now: datetime | None = None) -> Limits | None:
         budget_mib=num("budget_mib"),
         estimate_mib=num("estimate_mib"),
         safe_mib=num("safe_mib"),
-        over_safe_limit=bool(run.get("over_safe_limit")),
+        # a run before the column (None) estimated nothing, so it warns of nothing
+        over_safe_limit=run.get("over_safe_limit") is True,
         history_days=history,
         anomaly_days=AnomalyParams().window_days,
     )
