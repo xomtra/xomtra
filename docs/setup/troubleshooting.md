@@ -13,7 +13,7 @@ Security problems go to private vulnerability reporting, never to a public issue
 | What you see | Likely cause | What to do |
 | --- | --- | --- |
 | Admin GUI: *Home Assistant rejected the access token* | The token is incomplete or was revoked | Create a new long-lived access token in Home Assistant and paste it whole ([docker.md](docker.md#3-connect-home-assistant)) |
-| Admin GUI: *This server does not trust the certificate of Home Assistant* | Self-signed certificate, or issued for another name | Use the `http://` address in your network, or the name the certificate was issued for |
+| Admin GUI: *This server does not trust the certificate of Home Assistant* | Self-signed certificate, or issued for another name | Use the name the certificate was issued for; plain `http://` only inside a network you trust, as it carries the token unencrypted |
 | Admin GUI: Home Assistant *unreachable* (Docker) | The container cannot resolve or reach the address (`homeassistant.local` often does not resolve inside Docker; firewall) | Use the IP address of Home Assistant; `docker compose logs ingest-stream` says `Authenticated to Home Assistant` when it works |
 | Add-on: the xomtra panel refuses you | You are not a Home Assistant administrator, or Home Assistant's user list cannot be read | Sign in to Home Assistant as an administrator; otherwise see the add-on log ([home-assistant-addon.md](home-assistant-addon.md#admin-gui-ingress)) |
 | Claude does not show xomtra's tools | Wrong MCP address, missing token, or a cloud assistant with a local installation | [local-access.md](local-access.md); claude.ai on the web needs the public mode ([claude-connector.md](claude-connector.md)) |
