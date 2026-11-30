@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import duckdb
+import pytest
 
 from hacore import analysis_window
 from hacore.synthetic import memory
@@ -47,3 +49,41 @@ def test_a_small_household_is_measured(tmp_path: Path) -> None:
     assert point["series_used"] > 0
     assert point["peak_rss_mib"] > 0
     assert sorted(p.name for p in tmp_path.iterdir()) == ["lake.duckdb"]  # copy removed
+
+
+def test_docs_table_follows_the_memory_table() -> None:
+    """The table of docs/setup/mcp-tools.md is what choose() gives for 1 and 2 GiB."""
+    import re
+
+    docs = (Path(__file__).resolve().parents[3] / "docs/setup/mcp-tools.md").read_text()
+    rows = re.findall(r"^\| (up to )?(\d+) \| ([^|]+) \| ([^|]+) \|$", docs, re.MULTILINE)
+    assert len(rows) == 6
+    for _, series, *cells in rows:
+        for budget, cell in zip((1024, 2048), cells, strict=True):
+            c = analysis_window.choose(
+                int(series), analysis_window.Budget(budget, "manual", None), max_series=2000
+            )
+            text = f"{c.window_days} days"
+            if c.max_series < int(series):
+                text += f", {c.max_series} series"
+            assert cell.strip() == text, (series, budget)
+    # the one choice the re-measurement of 0.12.1 changed: 500 series at 1 GiB
+    c = analysis_window.choose(500, analysis_window.Budget(1024, "manual", None), max_series=2000)
+    assert c.window_days == 180
+
+
+def test_main_measures_in_a_fresh_process_and_checks(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The nightly path: --measure-one in a child, JSON back, exit code of --check."""
+    monkeypatch.setattr(memory, "DAYS", 40)
+    assert memory.main(["--points", "20x30", "--repeat", "2", "--check"]) == 0
+    point = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert point["requested"] == 20
+    assert len(point["peaks_mib"]) == 2
+    assert point["peak_rss_mib"] == max(point["peaks_mib"])
+    assert point["table_mib"] == memory.expected(100, 30)
+    monkeypatch.setattr(memory, "expected", lambda series, window: 1)
+    assert memory.main(["--points", "20x30", "--repeat", "1", "--check"]) == 1
+    assert "more than 10% above the table" in capsys.readouterr().err
+    assert memory.main(["--points", "20x30", "--repeat", "1"]) == 0  # report only

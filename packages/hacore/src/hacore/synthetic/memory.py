@@ -37,7 +37,7 @@ TOLERANCE = 0.10  # a peak more than 10 % above the table fails the check
 DUCKDB_MEMORY_LIMIT = "512MB"
 REPEAT = 3
 # Points of the nightly check: one per row of the table that a 1 GiB budget can reach,
-# at the window the table gives it (the full table takes about an hour).
+# at the window the table gives it (the full table, 3 runs per point, about 35 min).
 DEFAULT_POINTS = ((100, 365), (300, 365), (500, 180), (700, 120), (1000, 60), (1000, 30))
 
 
@@ -229,7 +229,7 @@ def main(argv: list[str] | None = None) -> int:
     with tempfile.TemporaryDirectory() as tmp:
         for series in sorted({s for s, _ in args.points}):
             lake = Path(tmp) / f"lake-{series}.duckdb"
-            meta = build_lake(lake, series)
+            meta = build_lake(lake, series, DAYS)
             for window in [w for s, w in args.points if s == series]:
                 runs = [_measure(lake, meta, series, window) for _ in range(args.repeat)]
                 peaks = [r["peak_rss_mib"] for r in runs if "peak_rss_mib" in r]
