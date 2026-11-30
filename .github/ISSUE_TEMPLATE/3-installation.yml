@@ -1,0 +1,84 @@
+name: Installation problem
+description: Installation took too long, a step was unclear or it did not finish.
+labels: ["installation", "beta"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Our goal is a working installation, including the connection of your AI assistant,
+        within 15 minutes. Tell us where it took longer or where you got stuck.
+
+        **This repository is public.** Do not paste IP addresses, hostnames, tokens or passwords.
+  - type: input
+    id: version
+    attributes:
+      label: xomtra version
+      placeholder: "0.12.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: edition
+    attributes:
+      label: Edition
+      options:
+        - Home Assistant add-on
+        - Docker Compose
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform and hardware
+      description: How Home Assistant and xomtra run, the CPU architecture, the memory and the disk.
+      placeholder: "Docker on Debian 13, amd64, 16 GB RAM, SSD"
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Did the installation finish?
+      options:
+        - Yes, within 15 minutes
+        - Yes, but it took longer than 15 minutes
+        - "No"
+    validations:
+      required: true
+  - type: input
+    id: minutes
+    attributes:
+      label: Minutes until it worked
+      description: From the first step of the guide to the first answer of your AI assistant. Leave empty when it did not finish.
+      placeholder: "25"
+    validations:
+      required: false
+  - type: input
+    id: assistant
+    attributes:
+      label: AI assistant
+      placeholder: "Claude Desktop"
+    validations:
+      required: false
+  - type: textarea
+    id: where
+    attributes:
+      label: Where did it take long or get stuck?
+      description: The step of the guide and what you saw.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log excerpt
+      description: |
+        The add-on log or `docker compose logs <service> --tail 200`.
+        Remove IP addresses, hostnames and tokens first.
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Before you submit
+      options:
+        - label: I removed IP addresses, hostnames, tokens, passwords and other data of my installation.
+          required: true

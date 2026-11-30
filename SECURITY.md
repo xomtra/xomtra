@@ -2,9 +2,15 @@
 
 ## Reporting a vulnerability
 
-Please **do not** open a public issue. Use GitHub's
+Please **do not** open a public issue or discussion. Use GitHub's
 [private vulnerability reporting](https://github.com/xomtra/xomtra/security/advisories/new)
-instead. We aim to acknowledge reports within 7 days.
+(the tab Security > Report a vulnerability) instead. Only the maintainers see the report.
+If you cannot use it, write to support@xomtra.com with "security" in the subject.
+We aim to acknowledge reports within 7 days.
+
+Useful in a report: the xomtra version and edition (add-on or Docker Compose), what an
+attacker needs (network position, role, token) and what they gain, and the steps to
+reproduce it.
 
 ## Supported versions
 
