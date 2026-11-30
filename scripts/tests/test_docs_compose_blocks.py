@@ -101,7 +101,9 @@ case "$1 $2" in
   "volume ls") [ -f "$STATE/volumes" ] && echo xomtra_secrets; exit 0 ;;
   "run --rm") [ -f "$STATE/fail_run" ] && exit 1; exit 0 ;;
 esac
-if [ "$1 $2" = "compose logs" ]; then cat "$STATE/logs"; exit 0; fi
+if [ "$1 $2" = "compose logs" ]; then
+  cat "$STATE/logs"; [ -f "$STATE/fail_logs" ] && exit 1; exit 0
+fi
 if [ "$*" = "compose exec -T admin xomtra-admin diagnostics" ]; then
   [ -f "$STATE/fail_exec" ] && exit 1
   echo '{"format": 1}'; exit 0
@@ -348,6 +350,7 @@ worker-1  | 2026-11-30T21:00:06Z INFO x: binary_sensor.front_door from fe80::1:2
 worker-1  | 2026-11-30T21:00:06Z INFO x: HTTPS://HA.EXAMPLE.NET/api, wss://ha.example.com:8123/ws, [2001:db8::7]:8123, ::1
 worker-1  | 2026-11-30T21:00:07Z 2026-11-30 21:00:07,000 INFO xomtra_mcp.admin.app: started in 0.5 s
 worker-1  | 2026-11-30T21:00:08Z INFO xomtra_mcp.lock.store: held,sensor.attic_temp
+worker-1  | 2026-11-30T21:00:09Z INFO x: sun.sun, group.family_phones, image_processing.porch_cam
 """  # noqa: E501 (real log lines)
 PLANTED = (
     "192.0.2.10",
@@ -365,6 +368,8 @@ PLANTED = (
     "bedroom",
     "front_door",
     "attic",
+    "family_phones",
+    "porch_cam",
     "fe80::1",
 )
 
@@ -395,8 +400,37 @@ def test_log_block_redacts_and_numbers_entities(env: dict[str, str]) -> None:
     assert "2026-11-30T21:00:07Z 2026-11-30 21:00:07,000" in text  # timestamps stay
     assert "xomtra_mcp.lock.store: held,sensor.e4" in text  # whole entity IDs only
     assert "Basic <token>" in text
+    assert "sun.e5, group.e6, image_processing.e7" in text
     assert "HTTPS://<host>/api, wss://<host>/ws, [<ip6>]:8123, <ip6>" in text
     assert "docker compose logs --since 24h" in (Path(env["STATE"]) / "log").read_text()
+
+
+def test_failed_log_leaves_no_file(env: dict[str, str]) -> None:
+    _installed(env)
+    (Path(env["STATE"]) / "logs").write_text(SAMPLE)
+    (Path(env["STATE"]) / "fail_logs").touch()
+    result = _run(_block(*LOGS), env, "1.0.0")
+    assert result.returncode != 0
+    assert "ERROR" in result.stderr
+    assert "Log of the last" not in result.stdout
+    assert not list(Path(env["HOME"]).glob("xomtra-logs-*"))
+
+
+def test_empty_log_is_not_an_error(env: dict[str, str]) -> None:
+    _installed(env)
+    (Path(env["STATE"]) / "logs").write_text(SAMPLE.splitlines()[2] + "\n")  # audit only
+    result = _run(_block(*LOGS), env, "1.0.0")
+    assert result.returncode == 0, result.stderr
+    (saved,) = Path(env["HOME"]).glob("xomtra-logs-*.txt")
+    assert saved.read_text() == ""
+
+
+@pytest.mark.parametrize("marker", [LOGS, DIAGNOSTICS])
+def test_no_installation_no_file(env: dict[str, str], marker: tuple[str, str]) -> None:
+    result = _run(_block(*marker), env, "1.0.0")
+    assert result.returncode != 0
+    assert "No xomtra installation found" in result.stderr
+    assert not list(Path(env["HOME"]).glob("xomtra-*"))
 
 
 def test_diagnostics_block_saves_a_private_file(env: dict[str, str]) -> None:

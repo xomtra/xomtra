@@ -78,7 +78,9 @@ replaces tokens, passwords, keys, e-mail and IP addresses and host names in URLs
 placeholders, numbers the entity IDs (`sensor.e1`, `person.e2`; the same entity keeps
 its number within one file) and leaves out the lines of `xomtra.audit` (the audit, which
 names users). The replacing works by patterns and cannot catch everything: a password
-with spaces keeps its words after the first, and names of people, rooms and devices stay.
+with spaces keeps its words after the first, entity IDs are recognised by the usual
+Home Assistant domains only (a domain of a custom integration stays, and a file name
+such as `script.sh` is numbered too), and names of people, rooms and devices stay.
 Read the file before you share it:
 
 ```bash
@@ -89,9 +91,10 @@ D=$(docker ps -a --filter label=com.docker.compose.project=xomtra \
 case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" >&2; exit 1;; esac
 cd "$D"
 F="$HOME/xomtra-logs-$(date +%F-%H%M).txt"
+set -o pipefail
 umask 077
-docker compose logs --since 24h --no-color --timestamps 2>&1 \
-  | grep -v -e ' xomtra\.audit: ' -e '"decision": *"' \
+if ! docker compose logs --since 24h --no-color --timestamps 2>&1 \
+  | sed -E '/ xomtra\.audit: |"decision": *"/d' \
   | sed -E \
     -e 's/([Bb]earer |BEARER |[Bb]asic |BASIC )[A-Za-z0-9._~+\/=-]+/\1<token>/g' \
     -e 's/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/<jwt>/g' \
@@ -102,7 +105,7 @@ docker compose logs --since 24h --no-color --timestamps 2>&1 \
     -e 's/([0-9]{1,3}\.){3}[0-9]{1,3}/<ip>/g' \
     -e 's/([0-9a-fA-F]{0,4}:){3,7}[0-9a-fA-F]{1,4}/<ip6>/g' \
     -e 's/[0-9a-fA-F]{0,4}(:[0-9a-fA-F]{1,4})*::([0-9a-fA-F]{1,4}(:[0-9a-fA-F]{1,4})*)?/<ip6>/g' \
-  | awk -v re='[^A-Za-z0-9_.](alarm_control_panel|automation|binary_sensor|button|calendar|camera|climate|counter|cover|device_tracker|event|fan|humidifier|image|input_boolean|input_button|input_datetime|input_number|input_select|input_text|lawn_mower|light|lock|media_player|notify|number|person|remote|scene|schedule|script|select|sensor|siren|switch|text|timer|todo|update|vacuum|valve|water_heater|weather|zone)[.][a-z0-9_]+' '
+  | awk -v re='[^A-Za-z0-9_.](ai_task|air_quality|alarm_control_panel|alert|assist_satellite|automation|binary_sensor|button|calendar|camera|climate|conversation|counter|cover|date|datetime|device_tracker|event|fan|geo_location|group|humidifier|image|image_processing|input_boolean|input_button|input_datetime|input_number|input_select|input_text|lawn_mower|light|lock|media_player|notify|number|person|plant|proximity|remote|scene|schedule|script|select|sensor|siren|stt|sun|switch|tag|text|time|timer|todo|tts|update|vacuum|valve|wake_word|water_heater|weather|zone)[.][a-z0-9_]+' '
     { $0 = " " $0; out = ""
       while (match($0, re)) {
         m = substr($0, RSTART + 1, RLENGTH - 1)
@@ -110,7 +113,9 @@ docker compose logs --since 24h --no-color --timestamps 2>&1 \
         out = out substr($0, 1, RSTART) id[m]
         $0 = substr($0, RSTART + RLENGTH)
       }
-      print substr(out $0, 2) }' > "$F"
+      print substr(out $0, 2) }' > "$F"; then
+  rm -f "$F"; echo "ERROR: the log could not be saved" >&2; exit 1
+fi
 echo "Log of the last 24 hours in $F ($(wc -l < "$F") lines)"
 echo "Read it before you share it: names of people, rooms and devices can still be in it."
 )
