@@ -276,7 +276,7 @@ rm -rf "$T"
 docker compose pull --quiet
 docker compose up -d
 docker compose ps --format 'table {{.Service}}\t{{.Image}}\t{{.Status}}'
-OLD=$(docker compose ps --format '{{.Service}} {{.Image}}' | grep ' ghcr.io/xomtra/' | grep -v ":$VERSION" || true)
+OLD=$(docker compose ps --format '{{.Service}} {{.Image}}' | grep ' ghcr.io/xomtra/' | grep -Ev ":$VERSION(@|\$)" || true)
 if [ -n "$OLD" ]; then echo "ERROR: still on an old image:" >&2; echo "$OLD" >&2; exit 1; fi
 BAD=$(docker compose ps -a --format '{{.Service}} {{.State}} {{.ExitCode}}' \
   | awk '$2 != "running" && !($2 == "exited" && $3 == "0")')
