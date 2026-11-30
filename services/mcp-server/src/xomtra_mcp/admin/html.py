@@ -247,7 +247,13 @@ SECTIONS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
         ),
     ),
     ("Users", (("/users", "Users", "Users"),)),
-    ("MCP roles", (("/reader", "Hidden from Reader", "xomtra.Reader"),)),
+    (
+        "MCP roles",
+        (
+            ("/roles", "MCP roles", "Roles"),
+            ("/roles/xomtra.Reader", "xomtra.Reader", "xomtra.Reader"),
+        ),
+    ),
     (
         "MCP tokens",
         (("/tokens", "MCP tokens", "Tokens"), ("/connect", "Connect clients", "Connect client")),

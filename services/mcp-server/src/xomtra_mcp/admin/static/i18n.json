@@ -526,7 +526,13 @@
    "Claude connectors": "Konektory Claude",
    "What the Reader sees": "Co Reader vidí",
    "My token": "Můj token",
-   "Each device or app gets its own token. It is shown once; only its hash is stored.": "Každé zařízení nebo aplikace dostane vlastní token. Zobrazí se jen jednou; uloží se jen jeho otisk."
+   "Each device or app gets its own token. It is shown once; only its hash is stored.": "Každé zařízení nebo aplikace dostane vlastní token. Zobrazí se jen jednou; uloží se jen jeho otisk.",
+   "Roles": "Role",
+   "fixed": "pevná",
+   "Sees everything, also people, locations, security devices and state attributes.": "Vidí vše, i osoby, polohy, zabezpečovací zařízení a atributy stavů.",
+   "Measurements, statistics, the catalog and findings; what is hidden from it is set on its tab.": "Měření, statistiky, katalog a nálezy; co před ní skrýt, nastavíš na její záložce.",
+   "As in the built-in policy; a policy file set with XOMTRA_POLICY_FILE can change it.": "Podle vestavěné politiky; soubor politiky nastavený přes XOMTRA_POLICY_FILE ji může změnit.",
+   "A user has one role; their MCP tokens and Claude connectors have the same role. An admin may limit a token to xomtra.Reader.": "Uživatel má jednu roli; jeho MCP tokeny a konektory Claude mají stejnou roli. Správce může token omezit na xomtra.Reader."
   },
   "de": {
    "(max 300)": "(max. 300)",
@@ -1010,7 +1016,13 @@
    "Claude connectors": "Claude-Konnektoren",
    "What the Reader sees": "Was Reader sieht",
    "My token": "Mein Token",
-   "Each device or app gets its own token. It is shown once; only its hash is stored.": "Jedes Gerät und jede App bekommt einen eigenen Token. Er wird nur einmal angezeigt; gespeichert wird nur sein Hash."
+   "Each device or app gets its own token. It is shown once; only its hash is stored.": "Jedes Gerät und jede App bekommt einen eigenen Token. Er wird nur einmal angezeigt; gespeichert wird nur sein Hash.",
+   "Roles": "Rollen",
+   "fixed": "fest",
+   "Sees everything, also people, locations, security devices and state attributes.": "Sieht alles, auch Personen, Standorte, Sicherheitsgeräte und Zustandsattribute.",
+   "Measurements, statistics, the catalog and findings; what is hidden from it is set on its tab.": "Messwerte, Statistiken, Katalog und Befunde; was vor ihr verborgen ist, stellst du auf ihrem Tab ein.",
+   "As in the built-in policy; a policy file set with XOMTRA_POLICY_FILE can change it.": "So in der eingebauten Richtlinie; eine mit XOMTRA_POLICY_FILE gesetzte Richtliniendatei kann sie ändern.",
+   "A user has one role; their MCP tokens and Claude connectors have the same role. An admin may limit a token to xomtra.Reader.": "Ein Benutzer hat eine Rolle; seine MCP-Tokens und Claude-Konnektoren haben dieselbe Rolle. Ein Admin kann einen Token auf xomtra.Reader beschränken."
   },
   "nl": {
    "(max 300)": "(max. 300)",
@@ -1492,7 +1504,13 @@
    "Claude connectors": "Claude-connectoren",
    "What the Reader sees": "Wat Reader ziet",
    "My token": "Mijn token",
-   "Each device or app gets its own token. It is shown once; only its hash is stored.": "Elk apparaat of elke app krijgt een eigen token. Het wordt maar één keer getoond; alleen de hash wordt opgeslagen."
+   "Each device or app gets its own token. It is shown once; only its hash is stored.": "Elk apparaat of elke app krijgt een eigen token. Het wordt maar één keer getoond; alleen de hash wordt opgeslagen.",
+   "Roles": "Rollen",
+   "fixed": "vast",
+   "Sees everything, also people, locations, security devices and state attributes.": "Ziet alles, ook personen, locaties, beveiligingsapparaten en statusattributen.",
+   "Measurements, statistics, the catalog and findings; what is hidden from it is set on its tab.": "Metingen, statistieken, de catalogus en bevindingen; wat ervoor verborgen is, stel je in op het tabblad.",
+   "As in the built-in policy; a policy file set with XOMTRA_POLICY_FILE can change it.": "Volgens het ingebouwde beleid; een beleidsbestand ingesteld met XOMTRA_POLICY_FILE kan het wijzigen.",
+   "A user has one role; their MCP tokens and Claude connectors have the same role. An admin may limit a token to xomtra.Reader.": "Een gebruiker heeft één rol; zijn MCP-tokens en Claude-connectoren hebben dezelfde rol. Een beheerder kan een token beperken tot xomtra.Reader."
   },
   "pl": {
    "(max 300)": "(maks. 300)",
@@ -1976,7 +1994,13 @@
    "Claude connectors": "Konektory Claude",
    "What the Reader sees": "Co widzi Reader",
    "My token": "Mój token",
-   "Each device or app gets its own token. It is shown once; only its hash is stored.": "Każde urządzenie lub aplikacja dostaje własny token. Jest pokazywany tylko raz; zapisywany jest tylko jego skrót."
+   "Each device or app gets its own token. It is shown once; only its hash is stored.": "Każde urządzenie lub aplikacja dostaje własny token. Jest pokazywany tylko raz; zapisywany jest tylko jego skrót.",
+   "Roles": "Role",
+   "fixed": "stała",
+   "Sees everything, also people, locations, security devices and state attributes.": "Widzi wszystko, także osoby, lokalizacje, urządzenia bezpieczeństwa i atrybuty stanów.",
+   "Measurements, statistics, the catalog and findings; what is hidden from it is set on its tab.": "Pomiary, statystyki, katalog i wyniki; co jest przed nią ukryte, ustawia się na jej karcie.",
+   "As in the built-in policy; a policy file set with XOMTRA_POLICY_FILE can change it.": "Według wbudowanej polityki; plik polityki ustawiony przez XOMTRA_POLICY_FILE może ją zmienić.",
+   "A user has one role; their MCP tokens and Claude connectors have the same role. An admin may limit a token to xomtra.Reader.": "Użytkownik ma jedną rolę; jego tokeny MCP i konektory Claude mają tę samą rolę. Administrator może ograniczyć token do xomtra.Reader."
   }
  },
  "th": {
@@ -2064,7 +2088,8 @@
    "domain": "doména",
    "for Reader": "pro Readera",
    "may read": "smí číst",
-   "account": "účet"
+   "account": "účet",
+   "sees": "vidí"
   },
   "de": {
    "allowed": "erlaubt",
@@ -2150,7 +2175,8 @@
    "domain": "Domäne",
    "for Reader": "für Reader",
    "may read": "darf lesen",
-   "account": "Konto"
+   "account": "Konto",
+   "sees": "sieht"
   },
   "nl": {
    "allowed": "toegestaan",
@@ -2236,7 +2262,8 @@
    "domain": "domein",
    "for Reader": "voor Reader",
    "may read": "mag lezen",
-   "account": "account"
+   "account": "account",
+   "sees": "ziet"
   },
   "pl": {
    "allowed": "dozwolone",
@@ -2322,7 +2349,8 @@
    "domain": "domena",
    "for Reader": "dla Readera",
    "may read": "może czytać",
-   "account": "konto"
+   "account": "konto",
+   "sees": "widzi"
   }
  }
 }

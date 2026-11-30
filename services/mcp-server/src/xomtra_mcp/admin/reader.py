@@ -1,4 +1,4 @@
-"""Admin page Hidden from Reader (/reader, ADR 097).
+"""Admin page MCP roles > xomtra.Reader (/roles/xomtra.Reader, ADR 097).
 
 What the role xomtra.Reader may not see through MCP: whole domains, other patterns of the
 policy (location sensors), single entities (exceptions both ways), the state attributes,
@@ -40,8 +40,9 @@ from xomtra_mcp.reader_filter import (
 
 logger = logging.getLogger(__name__)
 
-TITLE = "Hidden from Reader"
-PATH = "/reader"
+TITLE = "xomtra.Reader"
+PATH = "/reader"  # POST target of the form; GET redirects to ROLE_PATH
+ROLE_PATH = "/roles/xomtra.Reader"
 SEARCH_LIMIT = 20
 
 Audit = Callable[..., Awaitable[None]]
@@ -475,7 +476,7 @@ class ReaderPage:
                 note="<p class=bad>Not saved: the settings store or audit is unavailable.</p>",
                 status_code=503,
             )
-        return RedirectResponse(f"{prefix()}{PATH}", status_code=303)
+        return RedirectResponse(f"{prefix()}{ROLE_PATH}", status_code=303)
 
     def _apply(
         self, current: ReaderFilter, action: str, form: dict[str, str]

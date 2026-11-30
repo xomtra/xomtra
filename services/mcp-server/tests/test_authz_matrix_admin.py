@@ -64,6 +64,8 @@ PROTECTED: dict[str, frozenset[str]] = {
     "access_disconnect": ADMIN_ONLY,
     "access_disconnect_user": ADMIN_ONLY,
     "reader": ADMIN_ONLY,
+    "roles": ADMIN_ONLY,
+    "reader_redirect": ADMIN_ONLY,
     "reader_filter": ADMIN_ONLY,
     # Every role: only their own tokens and how to connect (ADR 097 B7).
     "tokens": EVERY_ROLE,

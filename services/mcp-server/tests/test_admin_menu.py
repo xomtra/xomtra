@@ -253,7 +253,7 @@ async def test_reader_gets_neither_users_nor_the_redirect() -> None:
     # Their tokens page has no role choice and no link to the users or roles.
     assert "name=role value=xomtra.Admin" not in tokens.text
     assert f'href="{PREFIX}/users"' not in tokens.text
-    assert f"href='{PREFIX}/reader'" not in tokens.text
+    assert f"href='{PREFIX}/roles/xomtra.Reader'" not in tokens.text
 
 
 async def test_claude_connectors_only_for_admins() -> None:
@@ -318,3 +318,35 @@ async def test_reader_my_token_page_is_short_and_own_only() -> None:
         f"{PREFIX}/",
         f"{PREFIX}/tokens",
     }
+
+
+# ---- MCP roles (menu PR 6) ------------------------------------------------------------
+
+
+async def test_mcp_roles_list_and_reader_tab() -> None:
+    admin, app = _session_app()
+    async with await _client(admin, app, "u-admin") as client:
+        roles = await client.get(f"{PREFIX}/roles")
+        old = await client.get(f"{PREFIX}/reader")
+    assert roles.status_code == 200
+    assert "<h1>MCP roles</h1>" in roles.text
+    assert _tabs(roles.text) == ["Roles", "xomtra.Reader"]
+    assert "xomtra.Admin" in roles.text
+    assert f"href='{PREFIX}/roles/xomtra.Reader'" in roles.text
+    assert old.status_code == 301
+    assert old.headers["location"] == f"{PREFIX}/roles/xomtra.Reader"
+    async with await _client(admin, app, "u-admin") as client:
+        await client.get(f"{PREFIX}/roles/xomtra.Reader")
+    tools = [r.tool for r in admin.audit.records]
+    # The editor keeps the audit name of the former page; the old address has its own.
+    assert tools[-3:] == ["admin:roles", "admin:reader_redirect", "admin:reader"]
+
+
+async def test_reader_gets_no_roles_and_no_redirect() -> None:
+    admin, app = _session_app()
+    async with await _client(admin, app, "u-reader") as client:
+        for path in ("/roles", "/roles/xomtra.Reader", "/reader"):
+            resp = await client.get(f"{PREFIX}{path}")
+            assert resp.status_code == 403, path
+            assert "location" not in resp.headers
+            assert "hidden domains" not in resp.text
