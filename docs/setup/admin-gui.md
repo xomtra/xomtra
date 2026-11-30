@@ -11,7 +11,7 @@ request; anything not named is for `xomtra.Admin` only. Users with any other rol
 and the page of a new token shows how to connect the client; every other page is
 refused and the refusal is in the audit log.
 
-The menu of an admin has eight items; pages of one item are tabs under its heading.
+The menu of an admin has eight items (the Dagster UI of the standard edition, last row, is opened by its address, not from the menu); pages of one item are tabs under its heading.
 Old addresses (`/findings`, `/access`, `/reader`) redirect to the new pages after the
 role check, so other roles get a refusal, not the redirect.
 
