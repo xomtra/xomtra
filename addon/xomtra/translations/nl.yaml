@@ -29,5 +29,11 @@ configuration:
       MCP-endpoint zoals clients in je netwerk het bereiken, bijvoorbeeld
       http://homeassistant.local:8000/mcp. Leeg: het beheer leidt het af uit het adres
       waarop je Home Assistant hebt geopend.
+  analysis_memory_budget:
+    name: Geheugen voor de analyse
+    description: >-
+      Hoeveel geheugen de nachtelijke analyse mag gebruiken, bijvoorbeeld 1536MiB of
+      2GiB (minstens 128MiB). Leeg: de kleinste van 1 GiB en een kwart van het RAM.
+      Past de analyse er niet in, dan kiest ze een korter venster.
 network:
   8000/tcp: MCP-endpoint in het LAN (persoonlijke toegangstokens)

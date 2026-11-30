@@ -49,3 +49,4 @@ schema:
   news: bool
   news_count: bool
   mcp_url: url?
+  analysis_memory_budget: match(^[ \t]*[0-9]+([.,][0-9]+)?[ \t]*[KMGTkmgt]([iI]?[bB])?[ \t]*$)?

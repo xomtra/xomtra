@@ -29,5 +29,11 @@ configuration:
       MCP-Endpunkt, wie Clients in deinem Netz ihn erreichen, zum Beispiel
       http://homeassistant.local:8000/mcp. Leer: Die Verwaltung leitet ihn aus der
       Adresse ab, unter der du Home Assistant geöffnet hast.
+  analysis_memory_budget:
+    name: Speicher für die Analyse
+    description: >-
+      Wie viel Speicher die nächtliche Analyse nutzen darf, zum Beispiel 1536MiB oder
+      2GiB (mindestens 128MiB). Leer: der kleinere Wert aus 1 GiB und einem Viertel
+      des RAM. Passt die Analyse nicht hinein, wählt sie ein kürzeres Zeitfenster.
 network:
   8000/tcp: MCP-Endpunkt im LAN (persönliche Zugriffstokens)

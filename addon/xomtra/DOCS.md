@@ -51,6 +51,11 @@ page **Retention** of xomtra's admin. The add-on's options of the same name are 
 default; a value saved in the admin wins, applies from the next nightly run and needs no
 restart.
 
+The nightly analysis uses at most the smaller of 1 GiB and a quarter of the RAM and picks
+the longest window of the correlations that fits (up to a year). With many entities the
+window gets shorter; the option **Memory for the analysis** (for example `2GiB`) gives it
+more where Home Assistant's host has the memory to spare.
+
 ## Backups
 
 Home Assistant backups do not include xomtra's analytics. They keep the tokens, the

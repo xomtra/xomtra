@@ -28,5 +28,11 @@ configuration:
       Endpoint MCP tak, jak ho vidí klienti ve vaší síti, například
       http://homeassistant.local:8000/mcp. Prázdné: administrace ho odvodí z adresy,
       na které jste otevřeli Home Assistant.
+  analysis_memory_budget:
+    name: Paměť pro analýzu
+    description: >-
+      Kolik paměti smí použít noční analýza, například 1536MiB nebo 2GiB (aspoň
+      128MiB). Prázdné: menší z 1 GiB a čtvrtiny RAM. Když by se analýza nevešla,
+      zvolí kratší okno.
 network:
   8000/tcp: Endpoint MCP v LAN (osobní přístupové tokeny)

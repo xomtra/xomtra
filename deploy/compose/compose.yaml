@@ -51,6 +51,10 @@ x-ingest-env: &ingest-env
   # common driver) and the analysed windows in days.
   XOMTRA_CORRELATION_OUTSIDE_TEMP: ${XOMTRA_CORRELATION_OUTSIDE_TEMP:-}
   XOMTRA_CORRELATION_WINDOWS_DAYS: ${XOMTRA_CORRELATION_WINDOWS_DAYS:-[365, 30]}
+  # Memory budget and window of the nightly analysis (ADR 078): auto, or a size such as
+  # 3GiB; auto, or 30..365 days (the admin page of the analysis parameters wins).
+  XOMTRA_ANALYSIS_MEMORY_BUDGET: ${XOMTRA_ANALYSIS_MEMORY_BUDGET:-auto}
+  XOMTRA_ANALYSIS_WINDOW: ${XOMTRA_ANALYSIS_WINDOW:-auto}
   # Outside temperature history from the Open-Meteo archive (ADR 043); sends the HA
   # home coordinates rounded to ~1 km to archive-api.open-meteo.com.
   XOMTRA_OPEN_METEO_ENABLED: ${XOMTRA_OPEN_METEO_ENABLED:-false}
