@@ -11,6 +11,17 @@ configuration:
   statistics_hour_retention_days:
     name: Hourly statistics (days)
     description: Days of hourly statistics kept in the lake. Default; the page Retention in xomtra's admin can override it.
+  news:
+    name: News from xomtra
+    description: >-
+      Once a day xomtra downloads signed news (security notices, new versions) from
+      news.xomtra.com and shows them in its admin page. It sends only the version and
+      the edition, no ID and nothing from Home Assistant. Off: nothing is downloaded.
+  news_count:
+    name: Count this installation anonymously
+    description: >-
+      Once a day the news request carries a mark, so that xomtra can count active
+      installations per version without any ID. Off: the news still comes, without the mark.
   mcp_url:
     name: MCP address
     description: >-

@@ -11,6 +11,17 @@ configuration:
   statistics_hour_retention_days:
     name: Hodinové statistiky (dny)
     description: Kolik dní hodinových statistik se drží v lake. Výchozí hodnota; stránka Uchovávání v administraci xomtry ji může přepsat.
+  news:
+    name: Novinky xomtry
+    description: >-
+      xomtra jednou denně stáhne z news.xomtra.com podepsané novinky (bezpečnostní
+      upozornění, nové verze) a ukáže je v administraci. Posílá jen verzi a edici, žádné
+      ID a nic z Home Assistantu. Vypnuto: nic se nestahuje.
+  news_count:
+    name: Započítat instalaci anonymně
+    description: >-
+      Jednou denně nese požadavek na novinky značku, aby šlo bez jakéhokoli ID spočítat
+      aktivní instalace podle verze. Vypnuto: novinky chodí dál, jen bez značky.
   mcp_url:
     name: Adresa MCP
     description: >-

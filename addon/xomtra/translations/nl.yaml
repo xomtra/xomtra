@@ -11,6 +11,18 @@ configuration:
   statistics_hour_retention_days:
     name: Uurstatistieken (dagen)
     description: Hoeveel dagen uurstatistieken in het lake blijven. Standaardwaarde; de pagina Bewaartermijn in het beheer van xomtra kan die overschrijven.
+  news:
+    name: Nieuws van xomtra
+    description: >-
+      Eén keer per dag downloadt xomtra ondertekend nieuws (beveiligingsmeldingen, nieuwe
+      versies) van news.xomtra.com en toont het op de beheerpagina. Alleen de versie en de
+      editie worden verstuurd, geen ID en niets uit Home Assistant. Uit: er wordt niets
+      gedownload.
+  news_count:
+    name: Deze installatie anoniem tellen
+    description: >-
+      Eén keer per dag draagt het verzoek een markering, zodat xomtra actieve installaties
+      per versie zonder ID kan tellen. Uit: het nieuws komt nog steeds, zonder markering.
   mcp_url:
     name: MCP-adres
     description: >-

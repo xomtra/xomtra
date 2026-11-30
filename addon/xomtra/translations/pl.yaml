@@ -11,6 +11,19 @@ configuration:
   statistics_hour_retention_days:
     name: Statystyki godzinowe (dni)
     description: Ile dni statystyk godzinowych jest przechowywanych w lake. Wartość domyślna; strona Retencja w panelu xomtry może ją nadpisać.
+  news:
+    name: Nowości xomtra
+    description: >-
+      Raz dziennie xomtra pobiera z news.xomtra.com podpisane nowości (ostrzeżenia
+      bezpieczeństwa, nowe wersje) i pokazuje je w panelu administracyjnym. Wysyła tylko
+      wersję i edycję, bez identyfikatora i bez danych z Home Assistanta. Wyłączone: nic
+      nie jest pobierane.
+  news_count:
+    name: Licz tę instalację anonimowo
+    description: >-
+      Raz dziennie żądanie nowości niesie znacznik, aby można było policzyć aktywne
+      instalacje według wersji bez żadnego identyfikatora. Wyłączone: nowości przychodzą
+      dalej, bez znacznika.
   mcp_url:
     name: Adres MCP
     description: >-

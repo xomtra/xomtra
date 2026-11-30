@@ -61,6 +61,12 @@ class AdminSettings(BaseSettings):
     local_ca_url: AnyHttpUrl | None = None
     # Explicit time zone (ADR 108); empty: stored choice, Home Assistant, OS, UTC.
     timezone: str = ""
+    # News channel (ADR 075 §10): false turns it off for good (the admin GUI cannot
+    # turn it on again); news_count=false only stops the anonymous daily count mark.
+    news: bool = True
+    news_count: bool = True
+    # Edition (ADR 050), lite in the add-on; names the edition in the news request.
+    edition: str = "full"
     # Access policy of the MCP server (same file as there): defaults of the page
     # Hidden from Reader (ADR 097); default: the packaged policy.yaml.
     policy_file: Path | None = None
