@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from hacore.onboarding import OnboardedTokens, onboard
+from xomtra_testing.onboarding import OnboardedTokens, onboard
 
 HA_URL = os.environ.get("XOMTRA_CONTRACT_HA_URL", "").rstrip("/")
 # Onboarding works only once per instance; keep tokens for repeated local runs.

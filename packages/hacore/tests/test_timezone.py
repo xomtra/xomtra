@@ -10,7 +10,7 @@ import pytest
 from hacore import timezone as tz
 from hacore.client import HAClient
 from hacore.ha_instance import Identity, MemoryInstanceStore, check, fetch_identity, fingerprint
-from hacore.testing import VALID_TOKEN, FakeHA
+from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA
 
 
 def test_valid_accepts_only_iana_names() -> None:

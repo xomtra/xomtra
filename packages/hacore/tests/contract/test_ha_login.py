@@ -13,8 +13,7 @@ from typing import Any
 import httpx2
 import pytest
 
-from hacore import HAClient, HAError
-from hacore.onboarding import OnboardedTokens
+from hacore import HAError
 from xomtra_mcp.ha_auth import (
     HAUserDirectory,
     HomeAssistantLogin,
@@ -24,6 +23,8 @@ from xomtra_mcp.ha_auth import (
     fetch_current_user,
     session_id,
 )
+from xomtra_testing.onboarding import OnboardedTokens
+from xomtra_testing.unrestricted import UnrestrictedHAClient
 
 CLIENT_ID = "https://xomtra.example.org/"
 REDIRECT = "https://xomtra.example.org/admin/auth/callback"
@@ -32,7 +33,7 @@ REDIRECT = "https://xomtra.example.org/admin/auth/callback"
 async def create_user(ha_url: str, admin_token: str, admin: bool) -> tuple[str, str]:
     username = f"login-{secrets.token_hex(4)}"
     password = secrets.token_urlsafe(16)
-    async with HAClient(ha_url, admin_token) as ha:
+    async with UnrestrictedHAClient(ha_url, admin_token) as ha:
         user = await ha.send_command(
             "config/auth/create",
             name=username,
@@ -145,7 +146,8 @@ async def test_session_id_mfa_flag_and_delete(ha_url: str, tokens: OnboardedToke
     )
     issued: dict[str, Any] = reply.json()
     access = issued["access_token"]
-    async with HAClient(ha_url, access) as ha:
+    # auth/refresh_tokens only checks the test's premise; xomtra itself does not send it.
+    async with UnrestrictedHAClient(ha_url, access) as ha:
         user = await ha.send_command("auth/current_user")
         refresh_tokens = await ha.send_command("auth/refresh_tokens")
     assert isinstance(user.get("mfa_modules"), list)

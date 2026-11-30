@@ -2,11 +2,13 @@
 
 Creates the owner account through the onboarding API, then a dedicated non-admin user
 the way production uses xomtra, and returns a long-lived token for each. Only meant for
-throwaway instances in containers: credentials are generated, not configured.
+throwaway instances in containers: credentials are generated, not configured. It sends
+write commands of Home Assistant, so it is a test helper outside the runtime packages
+(ADR 107 point 4).
 
 CLI::
 
-    python -m hacore.onboarding http://127.0.0.1:8123 > tokens.json
+    python -m xomtra_testing.onboarding http://127.0.0.1:8123 > tokens.json
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ import urllib.request
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from hacore.client import HAClient
+from xomtra_testing.unrestricted import UnrestrictedHAClient
 
 NON_ADMIN_USERNAME = "xomtra"
 
@@ -98,7 +100,7 @@ def _login(base_url: str, client_id: str, username: str, password: str) -> str:
 
 
 async def _long_lived_token(base_url: str, access_token: str, name: str) -> str:
-    async with HAClient(base_url, access_token) as ha:
+    async with UnrestrictedHAClient(base_url, access_token) as ha:
         token: str = await ha.send_command(
             "auth/long_lived_access_token", client_name=name, lifespan=30
         )
@@ -106,7 +108,7 @@ async def _long_lived_token(base_url: str, access_token: str, name: str) -> str:
 
 
 async def _create_user(base_url: str, admin_token: str, username: str, password: str) -> None:
-    async with HAClient(base_url, admin_token) as ha:
+    async with UnrestrictedHAClient(base_url, admin_token) as ha:
         user = await ha.send_command(
             "config/auth/create", name="xomtra", group_ids=["system-users"], local_only=False
         )
@@ -154,7 +156,7 @@ def onboard(base_url: str) -> OnboardedTokens:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m hacore.onboarding")
+    parser = argparse.ArgumentParser(prog="python -m xomtra_testing.onboarding")
     parser.add_argument("base_url")
     args = parser.parse_args(argv)
     json.dump(asdict(onboard(args.base_url)), sys.stdout)

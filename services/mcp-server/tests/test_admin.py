@@ -10,7 +10,6 @@ from joserfc import jwt
 from joserfc.jwk import RSAKey
 from pydantic import SecretStr
 
-from hacore.testing import VALID_TOKEN, running_fake_ha
 from xomtra_mcp.access import MemoryAccessStore
 from xomtra_mcp.admin import bootstrap, status
 from xomtra_mcp.admin.app import SESSION_COOKIE, AdminApp, ha_host, lake_size
@@ -20,6 +19,7 @@ from xomtra_mcp.admin.oidc import EntraOIDC
 from xomtra_mcp.admin.session import Signer
 from xomtra_mcp.audit import MemoryAuditSink
 from xomtra_mcp.data import DataAccess
+from xomtra_testing.fake_ha import VALID_TOKEN, running_fake_ha
 
 TENANT = "00000000-0000-0000-0000-000000000001"
 CLIENT = "00000000-0000-0000-0000-000000000002"

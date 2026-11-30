@@ -56,8 +56,11 @@ cat "$COMPOSE_DIR/.env"
 dc up --no-start ingest-stream
 docker run -d --name "$HA" --network "${COMPOSE_PROJECT_NAME}_egress" --network-alias ha \
   -v "$REPO/packages/hacore/tests/contract/ha-config:/config" "$HA_IMAGE" >/dev/null
-token=$(dc run --rm --no-deps -T ingest-stream python -c \
-  "from hacore.onboarding import onboard; print(onboard('http://ha:8123').user_token)" | tail -n 1)
+# Onboarding is a test helper outside the images (ADR 107 point 4), mounted only here; it
+# works with the image of the previous release as well.
+token=$(dc run --rm --no-deps -T -v "$REPO/testing:/opt/xomtra-testing:ro" \
+  -e PYTHONPATH=/opt/xomtra-testing ingest-stream python -c \
+  "from xomtra_testing.onboarding import onboard; print(onboard('http://ha:8123').user_token)" | tail -n 1)
 echo "::add-mask::$token"
 {
   echo "XOMTRA_HA_URL=http://ha:8123"

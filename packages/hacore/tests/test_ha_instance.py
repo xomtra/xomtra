@@ -23,7 +23,7 @@ from hacore.ha_instance import (
     verify_connection,
 )
 from hacore.lake import ensure_meta, wipe
-from hacore.testing import VALID_TOKEN, FakeHA
+from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA
 
 HOME = Identity(fingerprint(["dev-a", "dev-b", "ent-1", "ent-2"]), "Home", "2026.11.0")
 # The same instance a while later: a device gone, an entity added.

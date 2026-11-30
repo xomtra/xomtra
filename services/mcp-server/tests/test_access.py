@@ -22,7 +22,6 @@ from fastmcp.server.auth import TokenVerificationError
 from mcp.server.auth.provider import TokenError
 from pydantic import SecretStr, ValidationError
 
-from hacore.testing import VALID_TOKEN, FakeHA, running_fake_ha
 from xomtra_mcp import desktop, ha_auth
 from xomtra_mcp.access import (
     AccessStoreError,
@@ -51,6 +50,7 @@ from xomtra_mcp.tokens import (
     expiry,
     token_hash,
 )
+from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA, running_fake_ha
 
 BASE = "https://xomtra.example.org"
 AUDIT = {"audit_pg_host": "postgres", "audit_pg_password": SecretStr("pw")}

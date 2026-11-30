@@ -1,0 +1,208 @@
+"""Contract of the read only allowlist of HAClient (ADR 107 points 1, 4 and condition 7).
+
+The allowlist ``hacore.client.READ_COMMANDS`` is what keeps xomtra read only towards
+Home Assistant, which has no read-only tokens. These tests check both directions:
+
+- every command the runtime code sends (``send_command``/``subscribe_events``) is in the
+  allowlist, and every entry of the allowlist is used by the runtime code, so the list
+  is complete and has no dead entries;
+- a command name the scan cannot read (a variable) is allowed only when listed in
+  ``DYNAMIC_CALLS`` with what it names; nothing in the runtime code bypasses the check
+  (no subclass of HAClient, no override of ``_check_command``, no other ``_send``);
+- the runtime code does not import the test helpers (``xomtra_testing``).
+
+The client side (refusal before sending, every read passes) is tested against the fake
+Home Assistant; that Home Assistant itself refuses a non-admin token is the contract
+test ``test_admin_only_commands_are_refused``.
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import pytest
+
+from hacore import HAClient, HACommandNotAllowedError
+from hacore.client import READ_COMMANDS, SUBSCRIBABLE_EVENTS, check_command
+from hacore.registry import REGISTRY_COMMANDS
+from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA
+
+ROOT = Path(__file__).resolve().parents[3]
+RUNTIME_SOURCES = [
+    ROOT / "packages/hacore/src/hacore",
+    ROOT / "services/ingest/src/xomtra_ingest",
+    ROOT / "services/mcp-server/src/xomtra_mcp",
+]
+CLIENT = "packages/hacore/src/hacore/client.py"
+
+#: Calls whose command is not a string literal: (file, source of the argument) -> what it
+#: names. All of them iterate or index REGISTRY_COMMANDS, checked separately below.
+DYNAMIC_CALLS = {
+    ("packages/hacore/src/hacore/exclusions.py", "REGISTRY_COMMANDS['entities']"): "registry",
+    ("packages/hacore/src/hacore/exclusions.py", "REGISTRY_COMMANDS['devices']"): "registry",
+    ("packages/hacore/src/hacore/ingest.py", "cmd"): "values of REGISTRY_COMMANDS",
+    ("packages/hacore/src/hacore/ingest.py", "REGISTRY_COMMANDS['entities']"): "registry",
+    ("packages/hacore/src/hacore/registry.py", "cmd"): "values of REGISTRY_COMMANDS",
+}
+#: Commands HAClient sends from its own methods (ping, subscribe, unsubscribe).
+CLIENT_COMMANDS = {"ping", "subscribe_events", "unsubscribe_events"}
+
+
+def _runtime_files() -> list[tuple[str, ast.Module]]:
+    return [
+        (str(path.relative_to(ROOT)), ast.parse(path.read_text()))
+        for base in RUNTIME_SOURCES
+        for path in sorted(base.rglob("*.py"))
+    ]
+
+
+def _calls(name: str) -> list[tuple[str, ast.Call]]:
+    return [
+        (file, node)
+        for file, tree in _runtime_files()
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == name
+    ]
+
+
+def _command_argument(call: ast.Call, position: int, keyword: str) -> ast.expr | None:
+    if len(call.args) > position:
+        return call.args[position]
+    return next((k.value for k in call.keywords if k.arg == keyword), None)
+
+
+def _sent_commands() -> tuple[set[str], list[tuple[str, str]]]:
+    """Literal commands of the runtime code, and the calls with a non-literal one."""
+    literal: set[str] = set()
+    dynamic: list[tuple[str, str]] = []
+    for file, call in _calls("send_command"):
+        arg = _command_argument(call, 0, "command_type")
+        assert arg is not None, f"{file}:{call.lineno} send_command without a command"
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+            literal.add(arg.value)
+        else:
+            dynamic.append((file, ast.unparse(arg)))
+        # A payload must not replace the command: send_command("get_states", type=...).
+        assert all(k.arg not in {"type", None} for k in call.keywords), (
+            f"{file}:{call.lineno} send_command with a payload that could set its type"
+        )
+    return literal, dynamic
+
+
+def test_every_command_of_the_runtime_code_is_allowed() -> None:
+    literal, dynamic = _sent_commands()
+    assert literal - READ_COMMANDS == set()
+    assert sorted(set(dynamic) - set(DYNAMIC_CALLS)) == []
+    assert set(REGISTRY_COMMANDS.values()) <= READ_COMMANDS
+
+
+def test_every_subscription_of_the_runtime_code_is_allowed() -> None:
+    for file, call in _calls("subscribe_events"):
+        arg = _command_argument(call, 1, "event_type")
+        if isinstance(arg, ast.Constant):
+            assert arg.value in SUBSCRIBABLE_EVENTS, f"{file}:{call.lineno}"
+        else:
+            assert arg is not None, f"{file}:{call.lineno} subscription to all events"
+            assert (file, ast.unparse(arg)) in DYNAMIC_CALLS, f"{file}:{call.lineno}"
+
+
+def test_allowlist_has_no_unused_entry() -> None:
+    """An entry nobody sends is a permission nobody needs: remove it."""
+    literal, _ = _sent_commands()
+    used = literal | set(REGISTRY_COMMANDS.values()) | CLIENT_COMMANDS
+    assert READ_COMMANDS - used == set()
+
+
+def test_documented_dynamic_calls_still_exist() -> None:
+    _, dynamic = _sent_commands()
+    subscriptions = {
+        (file, ast.unparse(arg))
+        for file, call in _calls("subscribe_events")
+        if (arg := _command_argument(call, 1, "event_type")) is not None
+    }
+    assert set(DYNAMIC_CALLS) - set(dynamic) - subscriptions == set()
+
+
+def test_nothing_in_the_runtime_code_bypasses_the_allowlist() -> None:
+    for file, tree in _runtime_files():
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef):
+                bases = {ast.unparse(b).rsplit(".", 1)[-1] for b in node.bases}
+                assert "HAClient" not in bases, f"{file}:{node.lineno} subclass of HAClient"
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and file != CLIENT:
+                assert node.name != "_check_command", f"{file}:{node.lineno}"
+            if (
+                isinstance(node, ast.Attribute)
+                and node.attr in {"_send", "_check_command", "_ws"}
+                and file != CLIENT
+            ):
+                pytest.fail(f"{file}:{node.lineno} uses HAClient.{node.attr}")
+
+
+def test_runtime_code_does_not_import_the_test_helpers() -> None:
+    for file, tree in _runtime_files():
+        for node in ast.walk(tree):
+            names = []
+            if isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                names = [node.module or ""]
+            for name in names:
+                assert not name.startswith("xomtra_testing"), f"{file}:{node.lineno}"
+                assert name not in {"hacore.testing", "hacore.onboarding"}, f"{file}"
+
+
+# ---- the client itself --------------------------------------------------------------
+
+
+@pytest.mark.parametrize("command", sorted(READ_COMMANDS - CLIENT_COMMANDS))
+async def test_every_allowed_read_reaches_home_assistant(
+    fake_ha: tuple[FakeHA, str], command: str
+) -> None:
+    fake, url = fake_ha
+    async with HAClient(url, VALID_TOKEN) as ha:
+        await ha.send_command(command)
+        await ha.ping()
+        unsubscribe = await ha.subscribe_events(lambda _: None, "state_changed")
+        await unsubscribe()
+    assert [m["type"] for m in fake.received] == [
+        command,
+        "ping",
+        "subscribe_events",
+        "unsubscribe_events",
+    ]
+
+
+@pytest.mark.parametrize("event_type", [None, "call_service", "homeassistant_stop"])
+async def test_subscription_to_other_events_is_refused(
+    fake_ha: tuple[FakeHA, str], event_type: str | None
+) -> None:
+    fake, url = fake_ha
+    async with HAClient(url, VALID_TOKEN) as ha:
+        with pytest.raises(HACommandNotAllowedError):
+            await ha.subscribe_events(lambda _: None, event_type)
+    assert fake.received == []
+
+
+async def test_payload_cannot_replace_the_command(fake_ha: tuple[FakeHA, str]) -> None:
+    fake, url = fake_ha
+    async with HAClient(url, VALID_TOKEN) as ha:
+        with pytest.raises(HACommandNotAllowedError):
+            await ha.send_command("get_states", type="call_service", domain="lock")
+    assert fake.received == []
+
+
+async def test_refused_before_any_connection() -> None:
+    """Fail-closed even without a connection: refusal comes before the send."""
+    ha = HAClient("http://127.0.0.1:9", VALID_TOKEN)
+    with pytest.raises(HACommandNotAllowedError):
+        await ha.send_command("call_service", domain="lock", service="unlock")
+
+
+def test_refusal_is_a_permission_error_of_hacore() -> None:
+    with pytest.raises(PermissionError):
+        check_command({"type": "config/auth/create"})
+    check_command({"type": "subscribe_events", "event_type": "state_changed"})

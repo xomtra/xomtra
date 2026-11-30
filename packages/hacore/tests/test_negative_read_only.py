@@ -25,7 +25,7 @@ import yaml
 
 from hacore import HAClient, HACommandError
 from hacore.secretstore import CONSUMERS
-from hacore.testing import VALID_TOKEN, FakeHA
+from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA
 
 ROOT = Path(__file__).resolve().parents[3]
 RUNTIME_SOURCES = [
@@ -48,24 +48,18 @@ WRITE_COMMAND = re.compile(
 #: The only command that changes something on purpose: xomtra revokes the HA token of
 #: the person who just signed in (ADR 084, 098).
 DECIDED_EXCEPTIONS = {"auth/delete_refresh_token"}
-#: Test helpers in the runtime package (proposed ADR 107 point 4 moves them out).
+#: Test helpers that used to ship in the runtime package (ADR 107 point 4 moved them to
+#: ``testing/xomtra_testing``).
 TEST_HELPERS = {
     ROOT / "packages/hacore/src/hacore/onboarding.py",
     ROOT / "packages/hacore/src/hacore/testing.py",
 }
-#: The write commands those helpers send today (onboarding of a test HA), each one by
-#: file and literal: a new write command, also in a helper, is not exempt.
-HELPER_WRITES = {
-    ("packages/hacore/src/hacore/onboarding.py", "auth/long_lived_access_token"),
-    ("packages/hacore/src/hacore/onboarding.py", "config/auth/create"),
-    ("packages/hacore/src/hacore/onboarding.py", "config/auth_provider/homeassistant/create"),
-}
 
 
-def _write_commands(exempt: set[tuple[str, str]]) -> list[str]:
+def _write_commands() -> list[str]:
     """String literals naming a write command. A scan of literals only: a command name
     built at run time (f-string, concatenation) is not seen; the client-side allowlist
-    of proposed ADR 107 point 1 (test below) is the real guarantee."""
+    of ADR 107 point 1 (test below) is the real guarantee."""
     found = []
     for base in RUNTIME_SOURCES:
         for path in sorted(base.rglob("*.py")):
@@ -76,43 +70,20 @@ def _write_commands(exempt: set[tuple[str, str]]) -> list[str]:
                     and isinstance(node.value, str)
                     and WRITE_COMMAND.match(node.value)
                     and node.value not in DECIDED_EXCEPTIONS
-                    and (name, node.value) not in exempt
                 ):
                     found.append(f"{name}:{node.lineno} {node.value}")
     return found
 
 
-def test_services_name_no_write_command_of_home_assistant() -> None:
-    assert _write_commands(HELPER_WRITES) == []
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Review 2026-11-29 N2/N8, proposed ADR 107 point 4: hacore/onboarding.py creates HA "
-    "users and tokens and ships in the production images.",
-)
 def test_runtime_package_has_no_write_command_of_home_assistant() -> None:
-    assert _write_commands(set()) == []
+    assert _write_commands() == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Review 2026-11-29 N8, proposed ADR 107 point 4: the fake HA and the onboarding are "
-    "in the runtime package hacore.",
-)
 def test_test_helpers_are_not_in_the_runtime_package() -> None:
     package = ROOT / "packages/hacore/src/hacore"
     assert sorted(p.name for p in package.iterdir() if p in TEST_HELPERS) == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=pytest.fail.Exception,  # "DID NOT RAISE": the command was sent
-    reason="Review 2026-11-29 N2, proposed ADR 107 point 1: HAClient.send_command sends any "
-    "command; read only rests on what the callers send.",
-)
 @pytest.mark.parametrize(
     ("command", "payload"),
     [
