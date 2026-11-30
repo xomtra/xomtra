@@ -283,10 +283,34 @@ def _ids(name: str | Path, dir_fd: int | None = None) -> tuple[int, int]:
     return st.st_uid, st.st_gid
 
 
+#: A path that vanished or changed type while being walked (a spill file or directory
+#: of an MCP server still running): skipped, the walk is idempotent.
+_VANISHED = (FileNotFoundError, NotADirectoryError)
+_WALK_ATTEMPTS = 3
+
+
 def _raise(err: OSError) -> None:
     # A directory that cannot be listed would leave its files with the old owner: fail
-    # (secrets-init exits, nothing starts) instead of a silent partial migration.
-    raise err
+    # (secrets-init exits, nothing starts) instead of a silent partial migration. Only a
+    # directory that vanished meanwhile is skipped.
+    if not isinstance(err, _VANISHED):
+        raise err
+
+
+def _own_tree(root: Path, uid: int, changed: list[Path]) -> None:
+    if _ids(root) != (uid, uid):
+        os.chown(root, uid, uid, follow_symlinks=False)
+        changed.append(root)
+    for dirpath, dirnames, filenames, dirfd in os.fwalk(
+        root, follow_symlinks=False, onerror=_raise
+    ):
+        for name in [*dirnames, *filenames]:
+            try:
+                if _ids(name, dirfd) != (uid, uid):
+                    os.chown(name, uid, uid, dir_fd=dirfd, follow_symlinks=False)
+                    changed.append(Path(dirpath) / name)
+            except _VANISHED:
+                continue
 
 
 def own_volumes(volumes: Mapping[Path, int] = OWNED_VOLUMES) -> list[Path]:
@@ -296,27 +320,23 @@ def own_volumes(volumes: Mapping[Path, int] = OWNED_VOLUMES) -> list[Path]:
 
     Walks with directory file descriptors and never follows a symlink (a link is
     changed itself, not its target), so a path swapped for a link during the walk
-    cannot lead outside the volume. A path that disappears meanwhile (a spill file of
-    a still running old MCP) is skipped."""
+    cannot lead outside the volume. A path that vanishes or changes type meanwhile (a
+    spill file or directory of a still running old MCP) is skipped; when os.fwalk
+    itself trips over such a change, the idempotent walk is repeated a few times. A
+    directory that cannot be listed fails the run."""
     changed: list[Path] = []
     if os.geteuid() != 0:
         return changed
     for root, uid in volumes.items():
         if root.is_symlink() or not root.is_dir():
             continue
-        if _ids(root) != (uid, uid):
-            os.chown(root, uid, uid, follow_symlinks=False)
-            changed.append(root)
-        for dirpath, dirnames, filenames, dirfd in os.fwalk(
-            root, follow_symlinks=False, onerror=_raise
-        ):
-            for name in [*dirnames, *filenames]:
-                try:
-                    if _ids(name, dirfd) != (uid, uid):
-                        os.chown(name, uid, uid, dir_fd=dirfd, follow_symlinks=False)
-                        changed.append(Path(dirpath) / name)
-                except FileNotFoundError:
-                    continue
+        for attempt in range(_WALK_ATTEMPTS):
+            try:
+                _own_tree(root, uid, changed)
+                break
+            except _VANISHED:
+                if attempt == _WALK_ATTEMPTS - 1:
+                    raise
     return changed
 
 
