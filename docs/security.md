@@ -320,7 +320,8 @@ decides whether such a file is trusted is in `hacore.news`.
   server and the ingest never connect there. The request carries only the version and
   the edition (`addon` or `compose`) in the User-Agent and, at most once a day, the
   anonymous count mark `X-Xomtra-Count: 1`; no identifier, no cookie, no data of the
-  installation. The server sees the source IP address, as with any request. No redirect is followed; the whole attempt has a deadline.
+  installation. The server sees the source IP address, as with any request. No
+  redirect is followed; the whole attempt has a deadline.
 - **On by default, a recorded exception.** A missing `XOMTRA_NEWS` means on (opt-out).
   This is a deliberate exception to the rule that a missing setting ends in a refusal,
   decided by the maintainer in ADR 075 v2.1 §10 (confirmed 2026-11-30) so that security
@@ -332,7 +333,9 @@ decides whether such a file is trusted is in `hacore.news`.
   `news_count`) only drops the count mark. `false` in the configuration cannot be
   turned on again in the admin GUI.
 - **Audit.** The configuration at start (`admin:news_config`) and every attempt
-  (`admin:news_check`, its result names a rule, never content) are written to the audit.
+  (`admin:news_attempt` before it starts, `admin:news_check` with its result, which
+  names a rule, never content) are written to the audit; with the audit down no attempt
+  is made.
 
 - **Signature before parsing.** A file is read only after its minisign signature
   (Ed25519, prehashed) by one of two public keys pinned in the code, and so in the

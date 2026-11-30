@@ -140,7 +140,28 @@ def test_every_attempt_is_audited_without_content(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(job_mod.news, "attempt", fake_attempt)
     _, result = asyncio.run(job.check(State(first_due=START)))
     assert result.startswith("refused:")
-    assert audit == [("news_check", {"result": ("refused: " + "x" * 200)[:80], "edition": "addon"})]
+    assert audit == [
+        ("news_attempt", {"edition": "addon", "count_enabled": False}),
+        ("news_check", {"result": ("refused: " + "x" * 200)[:80], "edition": "addon"}),
+    ]
+
+
+def test_audit_down_means_no_attempt(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock, store = Clock(START), MemoryStore()
+    job = make_job(store, clock, [])
+
+    async def down(tool: str, arguments: dict[str, Any]) -> None:
+        if tool == "news_attempt":
+            raise RuntimeError("audit down")
+
+    job.audit = down
+
+    def never(*a: Any, **kw: Any) -> tuple[State, str]:
+        raise AssertionError("attempted without an audit record")
+
+    monkeypatch.setattr(job_mod.news, "attempt", never)
+    with pytest.raises(RuntimeError):
+        asyncio.run(job.check(State(first_due=START)))
 
 
 def test_database_down_pauses_and_retries(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -167,7 +188,7 @@ def test_audit_down_at_start_retries_before_any_attempt(monkeypatch: pytest.Monk
     attempts: list[dict[str, Any]] = []
     run_until(job, attempts, 1, monkeypatch)
     # The attempt stops the run, so both records were written before it.
-    assert calls == ["news_config", "news_config"]
+    assert calls == ["news_config", "news_config", "news_attempt"]
     assert len(attempts) == 1
 
 
