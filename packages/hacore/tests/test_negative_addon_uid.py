@@ -230,13 +230,6 @@ def test_addon_mcp_file_has_no_value_of_the_others(tmp_path: Path) -> None:
     assert stat.S_IMODE((tmp_path / "run").stat().st_mode) == 0o711
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="finding N171-2 (low): init-xomtra runs `chown -R` over /data/mcp and "
-    "/data/admin, which their service can write; a hard link there gives the service the "
-    "file it points to (see test_migration_does_not_give_mcp_a_hard_linked_lake_file)",
-)
 def test_init_does_not_chown_recursively_what_a_service_can_write() -> None:
     init = INIT_XOMTRA.read_text()
     assert not re.search(r"chown -R\S* .* /data/(mcp|admin)\b", init)
@@ -246,13 +239,6 @@ def test_init_does_not_chown_recursively_what_a_service_can_write() -> None:
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file; see the root variant")
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="finding N171-1 (medium): readable_foreign_files lists the directory; the "
-    "add-on's /run/xomtra-secrets is 0711, so MCP cannot list it and the check is empty "
-    "even when admin.env is readable",
-)
 def test_refusal_sees_a_readable_foreign_file_in_a_directory_it_cannot_list(
     tmp_path: Path,
 ) -> None:
@@ -270,12 +256,6 @@ def test_refusal_sees_a_readable_foreign_file_in_a_directory_it_cannot_list(
 
 
 @root
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="finding N171-1 (medium): in the add-on layout the MCP user cannot list "
-    "/run/xomtra-secrets (0711), so a readable admin.env does not stop the start",
-)
 def test_refusal_in_the_addon_layout_as_the_mcp_user(world: Path) -> None:
     master = world / "secrets.env"
     master.write_text(ss.render(ADDON_MASTER))
@@ -384,14 +364,6 @@ def test_a_symlink_inside_fastmcp_gives_mcp_nothing(world: Path) -> None:
 
 
 @root
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="finding N171-2 (low): `chown -R -h` changes the inode of a hard link; a hard "
-    "link the MCP server of N-1 (uid of the worker) left in its state makes a lake file "
-    "MCP's after the upgrade, and with fs.protected_hardlinks=0 MCP of N could link "
-    "/data/secrets.env into /data/mcp and get it at the next start",
-)
 def test_migration_does_not_give_mcp_a_hard_linked_lake_file(world: Path) -> None:
     data = _n1_data(world)
     lake_file = data / "lake/main/states/part-0.parquet"

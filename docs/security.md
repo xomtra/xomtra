@@ -253,15 +253,14 @@ stored, the caller gets an error instead of the data.
   only, and the run scripts of the worker and the admin GUI hand on
   `SUPERVISOR_TOKEN` as `XOMTRA_HA_TOKEN`. On every start `init-xomtra` writes one
   secrets file per service from `/data/secrets.env` (root only) into
-  `/run/xomtra-secrets` (0755, names only), with the consumers, owners and mode 0400 of compose. The MCP
+  `/run/xomtra-secrets` (0711), with the consumers, owners and mode 0400 of compose. The MCP
   server reads the lake (others: read and execute) but cannot write it, and it cannot
   read `/proc/<pid>/environ` of the other services. The smoke test of the image checks
   all of this on the running add-on. What is separated: users, environments and file
   rights; not the network, the kernel or the container.
 - The MCP server refuses to start when it can read a secrets file next to its own
-  (`XOMTRA_SECRETS_FILE`), for example after a wrong `user:` override, or when it cannot
-  list that directory (fail-closed; the directory is listable, the files are 0400).
-  Without `XOMTRA_SECRETS_FILE` (development, the VM) there is nothing to check.
+  (`XOMTRA_SECRETS_FILE`), for example after a wrong `user:` override; it checks every
+  known name, also where it cannot list the directory (the add-on's is 0711). Without `XOMTRA_SECRETS_FILE` (development, the VM) there is nothing to check.
 - Dagster's web UI is bound to `127.0.0.1` by default and sits behind the admin sign-in.
 
 ## 10. Supply chain

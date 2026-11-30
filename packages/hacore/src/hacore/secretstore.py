@@ -291,10 +291,8 @@ def addon(master_file: Path, directory: Path) -> None:
     value whose master key is missing is left out. Written on every start (as root).
     """
     master = parse(master_file.read_text(encoding="utf-8"))
-    # Listable (names only, as the secrets volume of compose): the MCP server checks that
-    # it can read no file but its own (readable_foreign_files).
-    directory.mkdir(mode=0o755, parents=True, exist_ok=True)
-    directory.chmod(0o755)
+    directory.mkdir(mode=0o711, parents=True, exist_ok=True)
+    directory.chmod(0o711)
     for c in CONSUMERS:
         if c.name in ADDON_CONSUMERS:
             values = {var: master[key] for var, key in c.values.items() if key in master}
@@ -386,27 +384,29 @@ def load_env(environ: os._Environ[str] | dict[str, str] | None = None) -> list[s
     return list(values)
 
 
+#: Names a secrets directory holds besides the consumers' files (compose).
+_OTHER_SECRET_FILES = (MASTER, "postgres.password")
+
+
 def readable_foreign_files(environ: Mapping[str, str] | None = None) -> list[Path]:
-    """Files next to ``$XOMTRA_SECRETS_FILE`` that this process can read but are not its
-    own: the secrets of another service (ADR 107 points 3 and 5). An exposed service
-    refuses to start when this is not empty, instead of running with another service's
-    keys after a wrong uid or mode. Without the variable (no secrets file: development,
-    the VM) there is nothing to check; a directory that cannot be listed is returned
-    itself, so the check fails closed.
+    """Secrets files next to ``$XOMTRA_SECRETS_FILE`` that this process can read but are
+    not its own (ADR 107 points 3 and 5). An exposed service refuses to start when this
+    is not empty, instead of running with another service's keys after a wrong uid or
+    mode. Checks every known name (the add-on's directory is 0711, so it cannot be
+    listed) and whatever else a listing shows; a link counts by its target. Without the
+    variable (no secrets file: development, the VM) there is nothing to check.
     """
     env = os.environ if environ is None else environ
     path = env.get(ENV_VAR)
     if not path:
         return []
     own = Path(path)
-    try:
-        siblings = sorted(own.parent.iterdir())
-    except OSError:
-        return [own.parent]
+    names = {f"{c.name}.env" for c in CONSUMERS} | set(_OTHER_SECRET_FILES)
+    with contextlib.suppress(OSError):
+        names |= {p.name for p in own.parent.iterdir()}
+    names.discard(own.name)
     return [
-        p
-        for p in siblings
-        if p.name != own.name and p.is_file() and not p.is_symlink() and os.access(p, os.R_OK)
+        p for p in (own.parent / n for n in sorted(names)) if p.is_file() and os.access(p, os.R_OK)
     ]
 
 

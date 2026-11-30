@@ -305,7 +305,7 @@ def test_addon_writes_one_file_per_service_with_only_its_values(tmp_path: Path) 
         "ingest.env",
         "mcp.env",
     ]
-    assert stat.S_IMODE((tmp_path / "run").stat().st_mode) == 0o755
+    assert stat.S_IMODE((tmp_path / "run").stat().st_mode) == 0o711
     assert read(tmp_path / "run/mcp.env") == {
         "XOMTRA_LAKE_PG_PASSWORD": "lake",
         "XOMTRA_AUDIT_PG_PASSWORD": "audit",
@@ -370,10 +370,10 @@ def test_readable_foreign_files_names_what_is_not_ours(
     readable = {"mcp.env", "ingest.env", "link.env"}
     monkeypatch.setattr(ss.os, "access", lambda p, mode: Path(p).name in readable)
     env = {ss.ENV_VAR: str(tmp_path / "mcp.env")}
-    assert [p.name for p in ss.readable_foreign_files(env)] == ["ingest.env"]
+    # A link counts by its target; master.env is a known name.
+    assert [p.name for p in ss.readable_foreign_files(env)] == ["ingest.env", "link.env"]
     assert ss.readable_foreign_files({}) == []
-    missing = tmp_path / "missing"
-    assert ss.readable_foreign_files({ss.ENV_VAR: str(missing / "x.env")}) == [missing]
+    assert ss.readable_foreign_files({ss.ENV_VAR: str(tmp_path / "missing/x.env")}) == []
 
 
 @pytest.mark.skipif(os.geteuid() != 0, reason="needs root to switch to another uid")
@@ -401,8 +401,7 @@ def _check_as_mcp_user(tmp_path: Path) -> None:
         )
         return out.stdout.strip()
 
+    # The directory is 0711: MCP cannot list it, the known names are checked anyway.
     assert check(tmp_path / "run/mcp.env") == "[]"
     (tmp_path / "run/admin.env").chmod(0o444)  # a wrong mode is caught
     assert check(tmp_path / "run/mcp.env") == "['admin.env']"
-    (tmp_path / "run").chmod(0o711)  # a directory MCP cannot list fails closed
-    assert check(tmp_path / "run/mcp.env") == "['run']"

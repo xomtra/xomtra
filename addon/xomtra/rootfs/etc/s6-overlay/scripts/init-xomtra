@@ -34,8 +34,14 @@ if [ -d /data/home/fastmcp ] && [ ! -L /data/home/fastmcp ]; then
     mv /data/home/fastmcp /data/mcp/fastmcp
   fi
 fi
-chown -R -h xomtra-mcp:xomtra-mcp /data/mcp
-chown -R -h xomtra-admin:xomtra-admin /data/admin
+# Only directories and files with a single link change owner: the service can write its
+# home, and a hard link there would hand it the file it points to. Never through a link.
+own_home() { # DIR UID: give a service its home, as described above
+  find "$1" ! -user "$2" ! -type l \( -type d -o -links 1 \) -exec chown -h "$2:$2" {} +
+  find "$1" -type f -links +1 ! -user "$2" -exec echo "Left the hard link {} as it is" \; >&2
+}
+own_home /data/mcp 10003   # xomtra-mcp
+own_home /data/admin 10004 # xomtra-admin
 chmod 0700 /data/home /data/mcp /data/admin
 # The lake: written by the worker and the admin GUI (group xomtra, setgid directories),
 # only read by the MCP server. Nothing runs yet, find does not follow links.
