@@ -238,7 +238,7 @@ MARK = (
 # An item is (label, tabs); a tab is (path, page title, tab label). The item links to its
 # first tab the user may open; a page shows the tabs of its item above its content.
 SECTIONS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
-    ("Overview", (("/", "Overview", "Overview"), ("/findings", "Findings", "Findings"))),
+    ("Overview", (("/", "Overview", "Overview"),)),
     ("Home Assistant", (("/instance", "HA instance", "Instance"),)),
     ("Users", (("/access", "Access", "Users"),)),
     ("MCP roles", (("/reader", "Hidden from Reader", "xomtra.Reader"),)),

@@ -181,16 +181,6 @@ def lake_overview(data: DataAccess) -> Row:
             "FROM ducklake_table_info('lake')",
         )
         awaiting, catalog_bytes = _storage(cur)
-        kinds = _rows(
-            cur,
-            "SELECT kind, count(*) AS entities, count(*) FILTER (WHERE stale) AS stale, "
-            "max(profiled_at) AS profiled_at FROM lake.catalog.entity GROUP BY ALL ORDER BY 2 DESC",
-        )
-        drift = _rows(
-            cur,
-            "SELECT drift_type, count(*) AS n FROM lake.catalog.drift "
-            "WHERE detected_at >= now() - INTERVAL 7 DAY GROUP BY ALL ORDER BY 2 DESC",
-        )
     lake_bytes = size[0]["lake_bytes"] if size else None
     old_bytes = None
     if catalog_bytes is not None:
@@ -201,9 +191,28 @@ def lake_overview(data: DataAccess) -> Row:
         "lake_bytes": lake_bytes,
         "old_snapshot_bytes": old_bytes,
         "files_awaiting_deletion": awaiting,
-        "kinds": kinds,
-        "drift_7d": drift,
     }
+
+
+def catalog_kinds(data: DataAccess) -> list[Row]:
+    """Entities per kind from the daily profile (top of the catalog)."""
+    with data.trusted_cursor() as cur:
+        return _rows(
+            cur,
+            "SELECT kind, count(*) AS entities, count(*) FILTER (WHERE stale) AS stale, "
+            "max(profiled_at) AS profiled_at FROM lake.catalog.entity GROUP BY ALL ORDER BY 2 DESC",
+        )
+
+
+def drift_counts(data: DataAccess, days: int = 7) -> list[Row]:
+    """Entity changes per type in the last ``days`` (top of Entity changes)."""
+    with data.trusted_cursor() as cur:
+        return _rows(
+            cur,
+            "SELECT drift_type, count(*) AS n FROM lake.catalog.drift "
+            "WHERE detected_at >= now() - to_days(?) GROUP BY ALL ORDER BY 2 DESC",
+            [days],
+        )
 
 
 def table_sizes(data: DataAccess) -> list[Row]:

@@ -1,8 +1,20 @@
 """The admin menu (HLD kap. 12): eight items with tabs, other roles see only their tokens."""
 
 import re
+from typing import Any
 
+import httpx2
+from pydantic import SecretStr
+
+from xomtra_mcp.access import READER, MemoryAccessStore
 from xomtra_mcp.admin import html, view
+from xomtra_mcp.admin.analysis import MemorySettingsStore
+from xomtra_mcp.admin.app import SESSION_COOKIE, AdminApp
+from xomtra_mcp.admin.config import PREFIX, AdminSettings
+from xomtra_mcp.audit import MemoryAuditSink
+from xomtra_mcp.tokens import MemoryTokenStore
+
+BASE = "https://xomtra.lan"
 
 ADMIN_MENU = [
     "Overview",
@@ -109,3 +121,71 @@ def test_data_lake_is_not_translated_as_data() -> None:
 def test_every_page_title_belongs_to_one_item() -> None:
     titles = [t[1] for _, tabs in html.SECTIONS for t in tabs]
     assert len(titles) == len(set(titles))
+
+
+# ---- findings on the overview (menu PR 2) ---------------------------------------------
+
+
+def _session_app() -> tuple[Any, Any]:
+    settings = AdminSettings(
+        auth_mode="ha",
+        access_mode="local",
+        base_url=BASE,  # type: ignore[arg-type]
+        ha_url="http://ha.invalid:8123",
+        ha_auth_url="https://ha.example.org",
+        admin_session_key=SecretStr("m" * 40),
+    )
+    access = MemoryAccessStore()
+    access.ha_user_seen("u-admin", "u-admin", True)
+    access.ha_user_seen("u-reader", "u-reader", False)
+    access.set_ha_user_role("u-reader", READER, "test")
+    admin = AdminApp(
+        settings,
+        data=None,
+        audit=MemoryAuditSink(),
+        tokens=MemoryTokenStore(),
+        access=access,
+        analysis=MemorySettingsStore(),
+    )
+    return admin, admin.build()
+
+
+async def _client(admin: Any, app: Any, user_id: str) -> httpx2.AsyncClient:
+    cookie = await admin.start_session({"idp": "ha", "sub": user_id, "username": user_id})
+    return httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app),
+        base_url=BASE,
+        cookies={SESSION_COOKIE: cookie},
+    )
+
+
+async def test_findings_redirect_to_the_overview_for_admins() -> None:
+    admin, app = _session_app()
+    async with await _client(admin, app, "u-admin") as client:
+        old = await client.get(f"{PREFIX}/findings?type=anomaly")
+        overview = await client.get(f"{PREFIX}/")
+    assert old.status_code == 301
+    assert old.headers["location"] == f"{PREFIX}/?type=anomaly"
+    assert "<h2>Current findings</h2>" in overview.text
+    assert "<details><summary>Dismissed</summary>" in overview.text
+
+
+async def test_reader_gets_no_findings_and_no_redirect() -> None:
+    """The redirect sits behind the role check: a Reader learns nothing about it."""
+    admin, app = _session_app()
+    async with await _client(admin, app, "u-reader") as client:
+        old = await client.get(f"{PREFIX}/findings")
+        overview = await client.get(f"{PREFIX}/")
+        dismiss = await client.post(
+            f"{PREFIX}/findings/dismiss",
+            data={"type": "anomaly", "entity": "sensor.a", "days": "30"},
+            headers={"sec-fetch-site": "same-origin", "origin": BASE},
+        )
+    assert old.status_code == 403
+    assert "location" not in old.headers
+    assert "Current findings" not in old.text
+    assert overview.status_code == 303
+    assert overview.headers["location"].endswith("/tokens")
+    assert "Current findings" not in overview.text
+    assert dismiss.status_code == 403
+    assert "Your role may not open this page" in dismiss.text  # the role, not the origin check

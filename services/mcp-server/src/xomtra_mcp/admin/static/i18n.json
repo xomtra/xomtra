@@ -515,7 +515,8 @@
    "Data Lake": "Data Lake",
    "Instance": "Instance",
    "Tokens": "Tokeny",
-   "Connect client": "Připojit klienta"
+   "Connect client": "Připojit klienta",
+   "Entities": "Entity"
   },
   "de": {
    "(max 300)": "(max. 300)",
@@ -988,7 +989,8 @@
    "Data Lake": "Data Lake",
    "Instance": "Instanz",
    "Tokens": "Tokens",
-   "Connect client": "Client verbinden"
+   "Connect client": "Client verbinden",
+   "Entities": "Entitäten"
   },
   "nl": {
    "(max 300)": "(max. 300)",
@@ -1459,7 +1461,8 @@
    "Data Lake": "Data Lake",
    "Instance": "Instantie",
    "Tokens": "Tokens",
-   "Connect client": "Client verbinden"
+   "Connect client": "Client verbinden",
+   "Entities": "Entiteiten"
   },
   "pl": {
    "(max 300)": "(maks. 300)",
@@ -1932,7 +1935,8 @@
    "Data Lake": "Data Lake",
    "Instance": "Instancja",
    "Tokens": "Tokeny",
-   "Connect client": "Podłącz klienta"
+   "Connect client": "Podłącz klienta",
+   "Entities": "Encje"
   }
  },
  "th": {
