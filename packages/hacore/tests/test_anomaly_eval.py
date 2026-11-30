@@ -3,12 +3,13 @@
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 
+import numpy as np
 import pytest
 
 from hacore import anomalies as an
 from hacore import correlations as corr
 from hacore.synthetic import anomaly_eval as ev
-from hacore.synthetic.generator import HouseholdSpec, InsertedEvent, generate
+from hacore.synthetic.generator import Household, HouseholdSpec, InsertedEvent, generate
 
 
 def _null(anomalies: int, weather: int = 0, start: str = "2025-01-06") -> ev.Result:
@@ -73,8 +74,8 @@ def test_a_spike_is_found_by_an_overlapping_anomaly_on_its_series() -> None:
 
 def test_a_level_shift_needs_a_change_point_near_its_start() -> None:
     shift = InsertedEvent("sensor.a", "level_shift", T - 20 * 24, T, 3.0)
-    near = {"entity_id": "sensor.a", "period_start": HOURS[T - 18 * 24]}
-    far = {"entity_id": "sensor.a", "period_start": HOURS[T - 60 * 24]}
+    near = {"entity_id": "sensor.a", "period_start": HOURS[T - 18 * 24], "score": 3.0}
+    far = {"entity_id": "sensor.a", "period_start": HOURS[T - 60 * 24], "score": 3.0}
     assert ev.found_event(shift, "sensor.a", HOURS, [], [near])
     assert not ev.found_event(shift, "sensor.a", HOURS, [], [far])
 
@@ -102,9 +103,7 @@ def test_an_event_on_a_dropped_series_counts_as_missed(monkeypatch: pytest.Monke
     assert r.dropped == 2
 
 
-def test_score_null_counts_the_kept_series_and_the_weather(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_detect_keeps_what_a_run_reports(monkeypatch: pytest.MonkeyPatch) -> None:
     h = generate(HouseholdSpec("apartment", 20, days=PARAMS.window_days + 1))
     grid = corr.clean(h.grid, PARAMS.min_coverage, h.outside_temp)
     inside = [s.entity_id for s in grid.series if s.entity_id != h.outside_temp]
@@ -116,6 +115,30 @@ def test_score_null_counts_the_kept_series_and_the_weather(
         {"entity_id": inside[2], "flags": [], "period_end": before},  # not scanned
         {"entity_id": h.outside_temp, "flags": [], "period_end": week},  # not counted
     ]
+    cps = [
+        {"entity_id": inside[0], "period_start": end - timedelta(days=10)},
+        {"entity_id": inside[1], "period_start": end - timedelta(days=45)},  # too early
+    ]
+    seen = []
+
+    def fake(g: corr.Grid, p: an.AnomalyParams) -> tuple[object, ...]:
+        seen.append((g, p))
+        return grid, cps, found, None
+
+    monkeypatch.setattr(an, "detect", fake)
+    params = ev.params_of(h, seed=3)
+    _, kept, kept_cps = ev.detect(h, params)
+    assert seen == [(h.grid, params)]  # the raw grid goes to the function the run calls
+    assert [f["entity_id"] for f in kept] == inside[:2]
+    assert [f["entity_id"] for f in kept_cps] == [inside[0]]
+
+
+def test_score_null_counts_the_kept_series_and_the_weather(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    h = generate(HouseholdSpec("apartment", 20, days=PARAMS.window_days + 1))
+    grid = corr.clean(h.grid, PARAMS.min_coverage, h.outside_temp)
+    found = [{"flags": ["weather"]}, {"flags": []}]
     monkeypatch.setattr(ev, "detect", lambda *_a: (grid, found, [{"entity_id": "x"}]))
     r = ev.score_null(h)
     outside = sum(1 for s in grid.series if s.entity_id == h.outside_temp)
@@ -123,6 +146,71 @@ def test_score_null_counts_the_kept_series_and_the_weather(
     assert r.series == len(grid.series) - 1
     assert (r.anomalies, r.anomalies_weather, r.change_points) == (2, 1, 1)
     assert r.weeks_scanned == r.series * PARAMS.recent_days / 7
+
+
+def test_the_run_uses_the_shared_detection(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``anomalies.run`` goes through :func:`hacore.anomalies.detect`, the function the
+    evaluation calls, so both measure the same pipeline."""
+    import inspect
+
+    assert "detect(grid, params)" in inspect.getsource(an.run)
+
+
+def _strong_events() -> tuple[Household, list[InsertedEvent]]:
+    """A household without events and three strong ones put in by hand, in the scanned
+    week, on three different indoor means."""
+    h = generate(HouseholdSpec("apartment", 30, days=PARAMS.window_days + 1, seed=1))
+    t = len(h.grid.hours)
+    means = [
+        j
+        for j, s in enumerate(h.grid.series)
+        if s.metric == "mean" and s.entity_id != h.outside_temp
+    ][:3]
+    assert len(means) == 3
+    events = []
+    for j, (kind, start, end) in zip(
+        means,
+        (("spike", t - 60, t - 54), ("drift", t - 100, t - 28), ("dropout", t - 90, t - 30)),
+        strict=True,
+    ):
+        x = h.grid.values[:, j]
+        sd = float(np.nanstd(x))
+        if kind == "spike":
+            x[start:end] += 10 * sd
+        elif kind == "drift":
+            x[start:end] += np.linspace(0, 10 * sd, end - start)
+        else:
+            x[start:end] = 0.0
+        events.append(InsertedEvent(h.grid.series[j].key, kind, start, end, 10.0))
+    return h, events
+
+
+def test_strong_spike_drift_and_dropout_are_found() -> None:
+    h, events = _strong_events()
+    h.events[:] = events
+    r = ev.score_planted(h)
+    assert r.planted == Counter({"spike": 1, "drift": 1, "dropout": 1})
+    assert r.dropped == 0
+    assert r.found == r.planted
+
+
+def test_events_without_a_change_in_the_data_are_not_found() -> None:
+    """The same events listed but not put in the data: what the run reports there would
+    be false positives that the recall must not count."""
+    _, events = _strong_events()
+    clean = generate(HouseholdSpec("apartment", 30, days=PARAMS.window_days + 1, seed=1))
+    clean.events[:] = events
+    r = ev.score_planted(clean)
+    assert sum(r.planted.values()) == 3
+    assert sum(r.found.values()) == 0
+
+
+def test_a_level_shift_needs_a_change_point_in_its_direction() -> None:
+    shift = InsertedEvent("sensor.a", "level_shift", T - 20 * 24, T, 3.0)
+    up = {"entity_id": "sensor.a", "period_start": HOURS[T - 19 * 24], "score": 2.5}
+    down = {**up, "score": -2.5}
+    assert ev.found_event(shift, "sensor.a", HOURS, [], [up])
+    assert not ev.found_event(shift, "sensor.a", HOURS, [], [down])
 
 
 def test_check_fails_without_households(monkeypatch: pytest.MonkeyPatch) -> None:

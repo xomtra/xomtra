@@ -938,6 +938,24 @@ def _round(x: float) -> float | None:
     return float(f"{x:.4g}")
 
 
+def detect(
+    grid: corr.Grid, params: AnomalyParams
+) -> tuple[corr.Grid, list[dict[str, Any]], list[dict[str, Any]], dict[str, Any] | None]:
+    """The detection of a run on a loaded grid: cleaning, change points, then anomalies
+    with the level shifts taken out. Returns the cleaned grid, the change points, the
+    anomalies and the significance statistics (``None`` for v1). The nightly run and the
+    synthetic evaluation (``hacore.synthetic.anomaly_eval``) both call it, so the
+    evaluation measures the same pipeline."""
+    grid = corr.clean(grid, params.min_coverage, params.outside_temp)
+    if params.method == "v1":
+        change_points = detect_change_points(grid, params)
+        anomalies = detect_anomalies(grid, params, _shift_hours(grid, change_points))
+        return grid, change_points, anomalies, None
+    change_points, cp_stats = detect_change_points_v2(grid, params)
+    anomalies, an_stats = detect_anomalies_v2(grid, params, _shift_hours(grid, change_points))
+    return grid, change_points, anomalies, {ANOMALY: an_stats, CHANGE_POINT: cp_stats}
+
+
 def _shift_hours(grid: corr.Grid, change_points: list[dict[str, Any]]) -> dict[int, int]:
     """Series index -> grid hour of its change point."""
     index = {(s.entity_id, s.metric, s.state): j for j, s in enumerate(grid.series)}
@@ -1008,19 +1026,12 @@ def run(
         )
         if params.outside_temp:
             corr.fill_from_archive(con, grid, params.outside_temp, alias=alias)
-        grid = corr.clean(grid, params.min_coverage, params.outside_temp)
+        grid, change_points, anomalies, significance = detect(grid, params)
         result.series_used = sum(1 for s in grid.series if s.entity_id != params.outside_temp)
         result.period_start = corr._to_dt(grid.hours[0])
         result.period_end = corr._to_dt(grid.hours[-1]) + timedelta(hours=1)
-        if params.method == "v1":
-            change_points = detect_change_points(grid, params)
-            anomalies = detect_anomalies(grid, params, _shift_hours(grid, change_points))
-        else:
-            change_points, cp_stats = detect_change_points_v2(grid, params)
-            anomalies, an_stats = detect_anomalies_v2(
-                grid, params, _shift_hours(grid, change_points)
-            )
-            result.significance = {ANOMALY: an_stats, CHANGE_POINT: cp_stats}
+        if significance is not None:
+            result.significance = significance
             logger.info("Anomalies significance: %s", result.significance)
     if anomalies or change_points:
         sc = actionability.load_scorer(con, alias) if scorer is None else scorer

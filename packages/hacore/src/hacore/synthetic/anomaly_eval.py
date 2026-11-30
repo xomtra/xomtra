@@ -2,8 +2,9 @@
 
     python -m hacore.synthetic.anomaly_eval --seeds 2 --series 100
 
-Runs the detection as the nightly analysis does it (clean -> change points v2 ->
-anomalies v2, default ``AnomalyParams``) on generated households and reports:
+Runs the detection of the nightly analysis (:func:`hacore.anomalies.detect`, which
+``anomalies.run`` calls: clean -> change points v2 -> anomalies v2, default
+``AnomalyParams``) on generated households and reports:
 
 ``null``    households without inserted events: every reported anomaly is counted as
             false. The rate is per 100 series-weeks of the **scanned** window (the
@@ -17,7 +18,9 @@ anomalies v2, default ``AnomalyParams``) on generated households and reports:
             the recall of spikes, dropouts and drifts that end inside the scanned
             window (an anomaly on the same series overlapping the event), and of level
             shifts that start inside the change-point window (a change point on the
-            same series within 7 days of the start). An event on a series the
+            same series in the direction of the shift, within 7 days of its
+            start). Only reported findings count (the scanned week, the
+            change-point window), as in the null. An event on a series the
             cleaning drops counts as missed.
 
 The households start in four seasons, since the change of the season is what moves an
@@ -74,33 +77,40 @@ class Result:
     seconds: float = 0.0
 
 
+def params_of(h: Household, seed: int = 0) -> an.AnomalyParams:
+    """The default parameters of a nightly run on ``h``; the scanned windows and the
+    detection both come from this one object."""
+    return an.AnomalyParams(timezone=h.spec.timezone, outside_temp=h.outside_temp, seed=seed)
+
+
 def detect(
-    h: Household, seed: int = 0
+    h: Household, params: an.AnomalyParams
 ) -> tuple[corr.Grid, list[dict[str, Any]], list[dict[str, Any]]]:
-    """Anomalies and change points of ``h`` as the nightly run finds them."""
-    params = an.AnomalyParams(timezone=h.spec.timezone, outside_temp=h.outside_temp, seed=seed)
-    grid = corr.clean(h.grid, params.min_coverage, h.outside_temp)
-    cps, _ = an.detect_change_points_v2(grid, params)
-    found, _ = an.detect_anomalies_v2(grid, params, an._shift_hours(grid, cps))
+    """Anomalies and change points of ``h`` as the nightly run finds them
+    (:func:`hacore.anomalies.detect`, the function ``anomalies.run`` calls), limited to
+    what a run reports: anomalies ending in the scanned week, change points starting in
+    the change-point window, on the counted series (not the outside temperature)."""
+    grid, cps, found, _ = an.detect(h.grid, params)
+    end = corr._to_dt(grid.hours[-1]) + timedelta(hours=1)
+    first = end - timedelta(days=params.recent_days)
+    first_cp = end - timedelta(days=params.changepoint_recent_days)
+    found = [f for f in found if f["period_end"] > first and f["entity_id"] != h.outside_temp]
+    cps = [f for f in cps if f["period_start"] >= first_cp and f["entity_id"] != h.outside_temp]
     return grid, found, cps
 
 
 def score_null(h: Household, seed: int = 0) -> Result:
-    params = an.AnomalyParams()
+    params = params_of(h, seed)
     r = Result(h.spec.archetype, h.spec.seed, h.spec.start.date().isoformat())
     started = time.perf_counter()
-    grid, found, cps = detect(h, seed)
+    grid, found, cps = detect(h, params)
     r.seconds = round(time.perf_counter() - started, 2)
     r.series = sum(1 for s in grid.series if s.entity_id != h.outside_temp)
     r.weeks_scanned = r.series * params.recent_days / 7
     r.weeks_grid = r.series * len(grid.hours) / (24 * 7)
-    # Only what a run reports for the scanned week and the counted series (the
-    # detector reports the recent week only; this keeps the rate honest if that changes).
-    first = corr._to_dt(grid.hours[-1]) - timedelta(hours=params.recent_days * 24 - 1)
-    found = [f for f in found if f["period_end"] > first and f["entity_id"] != h.outside_temp]
     r.anomalies = len(found)
     r.anomalies_weather = sum(1 for f in found if "weather" in f.get("flags", ()))
-    r.change_points = len(cps)
+    r.change_points = len(cps)  # in the change-point window (changepoint_recent_days)
     return r
 
 
@@ -122,13 +132,16 @@ def found_event(
     found: list[dict[str, Any]],
     cps: list[dict[str, Any]],
 ) -> bool:
-    """Any anomaly on ``entity`` overlapping a spike, dropout or drift (an anomaly has no
-    kind: the detector reports a deviation, not its shape); a change point on
-    ``entity`` within :data:`CHANGE_TOLERANCE` of the start of a level shift."""
+    """Any reported anomaly on ``entity`` overlapping a spike, dropout or drift (an
+    anomaly has no kind: the detector reports a deviation, not its shape); a reported
+    change point on ``entity`` in the direction of a level shift and within
+    :data:`CHANGE_TOLERANCE` of its start."""
     if ev.kind == "level_shift":
         at = hours[ev.start]
         return any(
-            f["entity_id"] == entity and abs(f["period_start"] - at) <= CHANGE_TOLERANCE
+            f["entity_id"] == entity
+            and abs(f["period_start"] - at) <= CHANGE_TOLERANCE
+            and float(f["score"]) * ev.size > 0
             for f in cps
         )
     lo, hi = hours[ev.start], hours[min(ev.end, len(hours)) - 1]
@@ -141,9 +154,9 @@ def score_planted(h: Household, seed: int = 0) -> Result:
     """Recall of the events a run can report. An event on a series the cleaning drops
     (too little coverage, a long dropout), or on a key the grid does not have, counts
     as missed, not as left out."""
-    params = an.AnomalyParams()
+    params = params_of(h, seed)
     r = Result(h.spec.archetype, h.spec.seed, h.spec.start.date().isoformat())
-    grid, found, cps = detect(h, seed)
+    grid, found, cps = detect(h, params)
     t = len(h.grid.hours)
     hours = [corr._to_dt(x) for x in h.grid.hours]
     entity = {s.key: s.entity_id for s in h.grid.series}
