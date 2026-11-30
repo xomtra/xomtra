@@ -36,9 +36,6 @@ VERSION=0.13.0
 if [ -n "$(docker ps -aq --filter label=com.docker.compose.project=xomtra)" ]; then
   echo "xomtra is already installed on this machine; use the upgrade" >&2; exit 1
 fi
-if [ -e "$HOME/xomtra" ]; then
-  echo "$HOME/xomtra already exists; move it away or delete it first" >&2; exit 1
-fi
 T=$(mktemp -d)
 for f in SHA256SUMS "xomtra-$VERSION-compose.tar.gz" "xomtra-$VERSION-images.env"; do
   curl -fsSL -o "$T/$f" "https://github.com/xomtra/xomtra/releases/download/v$VERSION/$f"
@@ -59,8 +56,10 @@ docker compose exec admin xomtra-admin setup-link
 
 The archive and `xomtra-<version>-images.env` must both be listed in `SHA256SUMS` and
 both lines must end in `OK`; otherwise, or when a download fails, the block stops before
-it changes anything. It also stops when xomtra is already installed on the machine or
-`~/xomtra` exists. The stack is in
+it changes anything. It also stops when xomtra is already installed on the machine (then
+use the upgrade below). If the first start fails (for example the images cannot be
+pulled), fix the cause and paste the block again: it unpacks over `~/xomtra` and keeps
+your `.env`. The stack is in
 `~/xomtra/deploy/compose` (the directory `xomtra/deploy/compose` of the release tag);
 the commands below find it themselves, so you do not have to `cd` there. The block
 installs the version written in it; the latest one is on the

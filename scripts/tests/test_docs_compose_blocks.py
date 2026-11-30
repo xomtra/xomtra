@@ -296,3 +296,15 @@ def test_delete_without_delete_changes_nothing(env: dict[str, str]) -> None:
     assert result.returncode != 0
     assert (Path(env["HOME"]) / "xomtra/deploy/compose/.env").exists()
     assert "down -v" not in (Path(env["STATE"]) / "log").read_text()
+
+
+def test_install_can_be_repeated_after_a_failed_first_start(env: dict[str, str]) -> None:
+    stack = _install(env)
+    (Path(env["STATE"]) / "dir").unlink()  # the first start created no container
+    with (stack / ".env").open("a") as f:
+        f.write("XOMTRA_LOCAL_HOST=xomtra.home.arpa\n")
+    result = _run(_block(*INSTALL), env, "1.0.0")
+    assert result.returncode == 0, result.stderr
+    text = (stack / ".env").read_text()
+    assert "XOMTRA_LOCAL_HOST=xomtra.home.arpa" in text
+    assert text.count("XOMTRA_MCP_IMAGE=") == 1

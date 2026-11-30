@@ -90,15 +90,14 @@ echo "Backup in $B (it holds every key: keep it like a password)"
 On the same version of xomtra as the backup (upgrade afterwards). On a new machine
 download and unpack that release first with the block of [Docker Compose, step 1](docker.md#1-install),
 its `VERSION=` set to the version of the backup and without its last two `docker compose`
-lines, so that it does not start. On the same machine keep the stack directory (the
-install block refuses an existing `~/xomtra`): in it remove the old stack with
+lines, so that it does not start. On the same machine keep the stack directory: in it remove the old stack with
 `docker compose down -v` (this deletes its volumes), and in the block below `cd` to that
 directory instead of `~/xomtra/deploy/compose`.
 
 ```bash
 cd ~/xomtra/deploy/compose               # the stack directory
 B=~/xomtra-backup/<date>                 # the backup to restore
-[ ! -f "$B/.env" ] || cp "$B/.env" .    # if the backup has one
+[ ! -f "$B/.env" ] || cp -p "$B/.env" .  # if the backup has one (mode 0600)
 docker compose create                    # creates the containers and empty volumes
 for v in secrets postgres-data seaweedfs-data caddy-data; do
   docker run --rm -v xomtra_$v:/v -v "$B":/b:ro alpine tar xzf /b/$v.tgz -C /v
@@ -158,7 +157,7 @@ without starting it, on the same machine after `docker compose down -v`. Define 
 `RCLONE` and `lake_rclone` as above, with `B` pointing to the backup.
 
 ```bash
-[ ! -f "$B/.env" ] || cp "$B/.env" .    # if the backup has one
+[ ! -f "$B/.env" ] || cp -p "$B/.env" .  # if the backup has one (mode 0600)
 docker compose create                    # creates the containers and empty volumes
 for v in secrets caddy-data; do
   docker run --rm -v xomtra_$v:/v -v "$B":/b:ro alpine tar xzf /b/$v.tgz -C /v
