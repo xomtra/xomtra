@@ -32,6 +32,10 @@ from hacore.errors import (
 )
 
 logger = logging.getLogger(__name__)
+# The websockets library logs every frame at DEBUG, the auth frame with the access token
+# included (N189-2); its logger here never goes below INFO, whatever XOMTRA_LOG_LEVEL is.
+_ws_logger = logging.getLogger(f"{__name__}.websocket")
+_ws_logger.setLevel(logging.INFO)
 
 type JSON = dict[str, Any]
 type EventCallback = Callable[[JSON], Awaitable[None] | None]
@@ -185,6 +189,7 @@ class HAClient:
                 self._url,
                 max_size=self._max_message_size,
                 open_timeout=self._timeout,
+                logger=_ws_logger,
             )
         except (OSError, TimeoutError, WebSocketException) as err:
             # WebSocketException: an answer that is not a WebSocket upgrade (wrong address,

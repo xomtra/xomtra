@@ -448,11 +448,10 @@ async def test_collect_logs_no_secret(
     assert_clean(_client_side(caplog))
 
 
-# N189-2 (low, pre-existing, not from #189): with XOMTRA_LOG_LEVEL=DEBUG the websockets
-# client logs every frame, the auth frame included. It shortens long frames in the
+# N189-2 (low, pre-existing, fixed in #189): with XOMTRA_LOG_LEVEL=DEBUG the websockets
+# client logged every frame, the auth frame included. It shortens long frames in the
 # middle, so the start of the token and its last characters (the end of the JWT
 # signature) end up in the log the user is asked to share.
-@pytest.mark.xfail(strict=True, reason="N189-2: websockets DEBUG logs the auth frame")
 async def test_collect_logs_no_token_part_at_debug(
     fake_ha: dict[str, Any], caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -486,10 +485,9 @@ def test_check_refuses(bundle: dict[str, Any]) -> None:
         check(bundle)
 
 
-# N189-1 (low): check() compares keys only. A section that is not a dict, a nested
-# structure inside a section and the names in tokens.active_by_role pass unchecked, so a
-# future change that puts e.g. the HA detail (URL, token) under an allowed key is not
-# refused at run time. Only the content tests catch it.
+# N189-1 (low, fixed in #189): check() compared keys only. It now also refuses a section
+# that is not a map, nested values, names in tokens.active_by_role that are not xomtra
+# roles and values of an unexpected form (HA error, exception name, HA version).
 @pytest.mark.parametrize(
     "bundle",
     [
