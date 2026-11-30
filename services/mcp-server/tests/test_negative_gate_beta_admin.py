@@ -29,7 +29,7 @@ from xomtra_mcp.admin.app import SESSION_COOKIE, AdminApp
 from xomtra_mcp.admin.bootstrap import MemoryBootstrapStore
 from xomtra_mcp.admin.config import AdminSettings
 from xomtra_mcp.admin.instance import MemoryAdminInstanceStore
-from xomtra_mcp.audit import MemoryAuditSink
+from xomtra_mcp.audit import AuditError, MemoryAuditSink
 from xomtra_mcp.ha_auth import HAUser
 from xomtra_testing.fake_ha import VALID_TOKEN, running_fake_ha
 
@@ -163,20 +163,13 @@ async def test_setup_page_sends_a_typed_token_only_to_the_typed_address(
         assert gui.saved == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="G1 (stredni u Entra, nizka u HA): the setup page keeps the stored HA token "
-    "when only the address changes, and checks it at the new address first. A xomtra "
-    "admin who is not an HA administrator (Entra ID), or anyone with an admin's session, "
-    "gets the long-lived HA token, which can control the house (HA has no read-only "
-    "tokens, ADR 107). Nothing is audited when the check fails. Fix: a changed address "
-    "needs the token again (or the old address must answer first).",
-)
 @pytest.mark.parametrize("auth_mode", ["entra", "ha"])
 async def test_setup_page_never_sends_the_stored_token_to_a_new_address(
     auth_mode: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """G1, fixed: a changed address needs the token again, so the stored long-lived HA
+    token never goes to an address typed by a xomtra admin who need not be an HA
+    administrator (Entra ID)."""
     async with running_fake_ha() as (_, ha_url), running_thief() as (thief, evil):
         gui = Admin(auth_mode, ha_url, monkeypatch)
         async with await gui.client() as client:
@@ -186,6 +179,94 @@ async def test_setup_page_never_sends_the_stored_token_to_a_new_address(
                 )
         assert gui.saved == []
         assert VALID_TOKEN not in thief.tokens
+
+
+@pytest.mark.parametrize("auth_mode", ["entra", "ha"])
+async def test_setup_page_keeps_the_stored_token_only_for_the_same_address(
+    auth_mode: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other side of G1: an empty token still keeps the stored one for the stored
+    address (also written with a trailing slash); a changed address asks for the token
+    and sends nothing anywhere, not even to the same host on the port 8123. A refused
+    connection is audited with its address, never with the token."""
+    async with running_fake_ha() as (fake, ha_url), running_thief() as (thief, evil):
+        fake.results.update(
+            {
+                f"config/{kind}_registry/list": []
+                for kind in ("floor", "area", "label", "device", "entity")
+            }
+        )
+        tried: list[str] = []
+        real = app_module.status.ha_status
+
+        async def ha_status(url: str | None, token: str | None) -> dict[str, Any]:
+            tried.append(str(url))
+            return await real(url, token)
+
+        monkeypatch.setattr(app_module.status, "ha_status", ha_status)
+        gui = Admin(auth_mode, ha_url, monkeypatch)
+        async with await gui.client() as client:
+            moved = await client.post(
+                "/admin/setup", data={"url": evil, "token": ""}, headers=SAME_ORIGIN
+            )
+            assert moved.status_code == 400
+            assert "A new address needs the access token again." in moved.text
+            assert tried == []
+            refused = gui.audit.records[-1]
+            assert (refused.tool, refused.decision, refused.outcome) == (
+                "admin:setup",
+                "denied",
+                "denied",
+            )
+            assert refused.arguments == {"url": evil}
+            assert refused.subject == gui.sub
+            no_port = evil.rsplit(":", 1)[0]
+            await client.post(
+                "/admin/setup", data={"url": no_port, "token": ""}, headers=SAME_ORIGIN
+            )
+            assert tried == []
+            kept = await client.post(
+                "/admin/setup", data={"url": f"{ha_url}/", "token": ""}, headers=SAME_ORIGIN
+            )
+        assert kept.status_code == 200, kept.text
+        assert tried == [ha_url]
+        assert [(s["url"], s["token"]) for s in gui.saved] == [(ha_url, VALID_TOKEN)]
+        assert thief.tokens == []
+
+        # A stored address without a port that does not answer: the stored token is not
+        # tried again on the port 8123 (a typed token still is, test_admin_setup).
+        tried.clear()
+
+        async def refused(url: str | None, token: str | None) -> dict[str, Any]:
+            tried.append(str(url))
+            return {"ok": False, "error": "refused"}
+
+        monkeypatch.setattr(app_module.status, "ha_status", refused)
+        gui = Admin(auth_mode, "http://192.0.2.5", monkeypatch)
+        async with await gui.client() as client:
+            failed = await client.post(
+                "/admin/setup", data={"url": "http://192.0.2.5", "token": ""}, headers=SAME_ORIGIN
+            )
+        assert failed.status_code == 400
+        assert tried == ["http://192.0.2.5"]
+        assert gui.saved == []
+        failure = gui.audit.records[-1]
+        assert (failure.tool, failure.outcome) == ("admin:setup", "error")
+        assert failure.arguments == {"url": "http://192.0.2.5"}
+        assert VALID_TOKEN not in repr(gui.audit.records)
+
+        # An unavailable audit does not turn the refusal into anything else.
+        async def broken(record: Any) -> None:
+            raise AuditError("audit down")
+
+        monkeypatch.setattr(gui.audit, "write", broken)
+        async with await gui.client() as client:
+            moved = await client.post(
+                "/admin/setup", data={"url": evil, "token": ""}, headers=SAME_ORIGIN
+            )
+        assert moved.status_code == 400
+        assert gui.saved == []
+        assert thief.tokens == []
 
 
 @pytest.mark.parametrize("auth_mode", ["entra", "ha"])
