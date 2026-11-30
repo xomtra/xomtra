@@ -160,6 +160,20 @@ class AdminSettings(BaseSettings):
         """The effective time zone and its source (ADR 108), cached for 10 minutes."""
         return tz.shared(self.timezone, self.audit_dsn).get()
 
+    def time_zone_stored(self) -> tz.Stored | None:
+        """The stored choice and Home Assistant's time zone; None without a database."""
+        dsn = self.audit_dsn
+        return tz.PostgresTimeZoneStore(dsn).read() if dsn else None
+
+    def choose_time_zone(self, name: str | None, by: str) -> bool:
+        """Record the admin GUI's choice (None: follow Home Assistant again) and use it now."""
+        dsn = self.audit_dsn
+        if dsn is None:
+            raise tz.StoreError("Stored time zone unavailable: no database")
+        changed = tz.PostgresTimeZoneStore(dsn).choose(name, by=by)
+        tz.shared(self.timezone, dsn).invalidate()
+        return changed
+
     @property
     def audit_dsn(self) -> str | None:
         if not (self.audit_pg_host and self.audit_admin_password):

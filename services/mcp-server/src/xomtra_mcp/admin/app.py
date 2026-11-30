@@ -108,6 +108,8 @@ from xomtra_mcp.admin.reader import PATH as READER_PATH
 from xomtra_mcp.admin.reader import ROLE_PATH as READER_ROLE_PATH
 from xomtra_mcp.admin.reader import ReaderPage
 from xomtra_mcp.admin.session import Signer
+from xomtra_mcp.admin.time_zone import PATH as TIME_ZONE_PATH
+from xomtra_mcp.admin.time_zone import TimeZoneSection
 from xomtra_mcp.admin.view import View, prefix
 from xomtra_mcp.answer_sets import AnswerSetStore, PostgresAnswerSetStore
 from xomtra_mcp.audit import AuditError, AuditRecord, AuditSink, LogAuditSink
@@ -362,6 +364,7 @@ class AdminApp:
         self.answers = AnswersPage(answer_sets, self._audit, self._form)
         if reader_filter is None and dsn:
             reader_filter = PostgresReaderFilterStore(dsn)
+        self.time_zone = TimeZoneSection(settings, self._audit, self._form)
         self.reader = ReaderPage(
             reader_filter,
             data,
@@ -1378,6 +1381,7 @@ class AdminApp:
             "restart. The thresholds set the share of false findings, not their number: a "
             "larger home rightly finds more.</p>"
         )
+        body += await self.time_zone.html()
         if any(k in BY_KEY for k in current):
             body += (
                 f"<form class=filters method=post action='{prefix()}/analysis'>"
@@ -1467,6 +1471,9 @@ class AdminApp:
                 status_code=503,
             )
         return RedirectResponse(f"{prefix()}/analysis", status_code=303)
+
+    async def time_zone_post(self, request: Request, user: dict[str, Any]) -> Response:
+        return await self.time_zone.post(request, user, self.analysis_page)
 
     async def _reset_all(
         self, request: Request, user: dict[str, Any], confirmed: bool, reason: str | None
@@ -2783,6 +2790,11 @@ class AdminApp:
             Route(
                 f"{PREFIX}/analysis",
                 p("analysis_setting", self.analysis_post, audit=False),
+                methods=["POST"],
+            ),
+            Route(
+                f"{PREFIX}{TIME_ZONE_PATH}",
+                p("time_zone_setting", self.time_zone_post, audit=False),
                 methods=["POST"],
             ),
             Route(f"{PREFIX}/answers", p("answers", self.answers.show)),

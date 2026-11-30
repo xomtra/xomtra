@@ -276,3 +276,69 @@ def test_a_new_installation_never_pins_utc(pg: tuple[Any, str]) -> None:
     assert DSN
     store = tz.PostgresTimeZoneStore(DSN.rsplit("/", 1)[0] + f"/{db}")
     assert store.upgrade(keep_utc=True, by="test") is False
+
+
+CHOOSE = "SELECT setup.time_zone_choose(%s, 'admin')"
+READ = "SELECT setting, setting_source, ha FROM setup.time_zone()"
+
+
+@pytest.mark.postgres
+@needs_pg
+def test_the_admin_chooses_a_time_zone(pg: tuple[Any, str]) -> None:
+    """ADR 108 part 2: only the admin role chooses, only a zone name, once per change."""
+    connect, db = pg
+    run(connect, db)
+    assert _as(connect, "tz_audit_admin", CHOOSE, ("Asia/Tokyo",)) == [(True,)]
+    assert _as(connect, "tz_audit_admin", CHOOSE, ("Asia/Tokyo",)) == [(False,)]
+    assert _as(connect, "tz_audit", READ) == [("Asia/Tokyo", "admin", None)]
+    # The ingest may log the choice as source admin now, and the pin never replaces it.
+    rec = "SELECT setup.time_zone_effective(%s, 'admin', 'test')"
+    assert _as(connect, "tz_ops", rec, ("Asia/Tokyo",)) == [(True,)]
+    assert _as(connect, "tz_ops", "SELECT setup.time_zone_upgrade(true, 'test')") == [(False,)]
+    # Removed: follow Home Assistant again; removing twice records nothing.
+    assert _as(connect, "tz_audit_admin", CHOOSE, (None,)) == [(True,)]
+    assert _as(connect, "tz_audit_admin", CHOOSE, (None,)) == [(False,)]
+    assert _as(connect, "tz_audit", READ) == [(None, "admin", None)]
+    for role in ("tz_audit", "tz_ops"):
+        with pytest.raises(Exception, match="permission denied"):
+            _as(connect, role, CHOOSE, ("UTC",))
+
+
+@pytest.mark.postgres
+@needs_pg
+@pytest.mark.parametrize(
+    "name",
+    ["Mars/Olympus", "localtime", "posixrules", "Factory", "posix/Europe/Prague", "right/UTC", ""],
+)
+def test_the_admin_cannot_choose_what_is_no_zone(pg: tuple[Any, str], name: str) -> None:
+    connect, db = pg
+    run(connect, db)
+    with pytest.raises(Exception, match="not a time zone name"):
+        _as(connect, "tz_audit_admin", CHOOSE, (name,))
+    assert _as(connect, "tz_audit", READ) == [(None, None, None)]
+    inst = _bind(connect)
+    set_ha = "SELECT setup.ha_instance_time_zone(%s::uuid, %s)"
+    assert _as(connect, "tz_ops", set_ha, (inst, name)) == [(False,)]
+
+
+@pytest.mark.postgres
+@needs_pg
+def test_removing_the_pin_follows_home_assistant(pg: tuple[Any, str]) -> None:
+    connect, db = pg
+    audit = mig.load("audit")
+    run(connect, db, mig.Component(audit.name, audit.migrations[:1], audit.repeatable))
+    inst = _bind(connect)
+    run(connect, db)
+    _as(connect, "tz_ops", "SELECT setup.ha_instance_time_zone(%s::uuid, 'Europe/Prague')", (inst,))
+    assert _as(connect, "tz_ops", "SELECT setup.time_zone_upgrade(true, 'test')") == [(True,)]
+    assert DSN
+    dsn = DSN.rsplit("/", 1)[0] + f"/{db}"
+    assert tz.Resolver("", tz.PostgresTimeZoneStore(dsn), os_tz=lambda: None).get() == (
+        tz.Effective("UTC", "upgrade")
+    )
+    assert _as(connect, "tz_audit_admin", CHOOSE, (None,)) == [(True,)]
+    found = tz.Resolver("", tz.PostgresTimeZoneStore(dsn), os_tz=lambda: None).get()
+    assert found == tz.Effective("Europe/Prague", "ha")
+    # Choosing UTC itself is a choice of the admin, no longer the pin.
+    assert _as(connect, "tz_audit_admin", CHOOSE, ("UTC",)) == [(True,)]
+    assert _as(connect, "tz_audit", READ) == [("UTC", "admin", "Europe/Prague")]

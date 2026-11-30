@@ -147,7 +147,13 @@ stays on UTC: it consumes a marker table that no service role can read or write,
 no zone name (the pin is always `UTC`) and never replaces a choice of the admin GUI.
 Until it has run, `setup.time_zone()` reports no Home Assistant time zone, so no service
 leaves UTC before the decision. Names that are files of the zone directory but no zone
-(`localtime`, `posixrules`, `posix/…`, `right/…`) are refused.
+(`localtime`, `posixrules`, `posix/…`, `right/…`) are refused, in Python and in
+`setup.time_zone_valid()`.
+
+A time zone chosen in the admin GUI is written only through
+`setup.time_zone_choose(tz, by)` (SECURITY DEFINER, executable by the admin GUI's role
+only), which accepts a zone name or NULL (follow Home Assistant again) and nothing else;
+the choice is appended to `setup.time_zone_change` and written to the audit log.
 
 ## 4. `query_sql` in three layers (ADR 039)
 
