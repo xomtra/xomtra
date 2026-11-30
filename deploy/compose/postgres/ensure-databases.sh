@@ -42,6 +42,8 @@ ensure "$DUCKLAKE_READER_USER" "$DUCKLAKE_READER_PASSWORD"
 psql -v ON_ERROR_STOP=1 -U postgres -d "$DUCKLAKE_DB" -v r="$DUCKLAKE_READER_USER" \
   -v o="$DUCKLAKE_USER" <<'SQL'
 SELECT format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), :'r') \gexec
+-- Postgres 15+ gives PUBLIC no CREATE on public; explicit for any server version.
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 SELECT format('GRANT USAGE ON SCHEMA public TO %I', :'r') \gexec
 SELECT format('GRANT SELECT ON ALL TABLES IN SCHEMA public TO %I', :'r') \gexec
 SELECT format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public GRANT SELECT ON TABLES TO %I',
