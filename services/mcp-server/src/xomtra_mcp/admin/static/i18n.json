@@ -318,7 +318,6 @@
    "change_point": "bod zlomu",
    "dismissed": "odmítnuto",
    "If the findings work for you, leave these settings as they are.": "Když vám nálezy vyhovují, nechte tato nastavení, jak jsou.",
-   "A stored value wins over the ingest's environment variable, which wins over the default. The next analysis run (daily) uses it, without a restart. The thresholds set the share of false findings, not their number: a larger home rightly finds more.": "Uložená hodnota má přednost před proměnnou prostředí ingestu a ta před výchozí hodnotou. Použije ji příští běh analýzy (denně), bez restartu. Prahy určují podíl falešných nálezů, ne jejich počet: větší domácnost právem najde víc.",
    "v2 = calibrated significance and structural flags; v1 = the original method.": "v2 = kalibrovaná významnost a strukturní příznaky; v1 = původní metoda.",
    "v2 = conformal p-values and FDR over series; v1 = the original method (fixed |z| threshold).": "v2 = konformní p-hodnoty a FDR přes řady; v1 = původní metoda (pevný práh |z|).",
    "hide = like the other flags; lower = shown after the findings without flags; show = among them.": "hide = jako ostatní příznaky; lower = zobrazí se za nálezy bez příznaků; show = mezi nimi.",
@@ -532,7 +531,9 @@
    "Measurements, statistics, the catalog and findings; what is hidden from it is set on its tab.": "Měření, statistiky, katalog a nálezy; co před ní skrýt, nastavíš na její záložce.",
    "As in the built-in policy; a policy file set with XOMTRA_POLICY_FILE can change it.": "Podle vestavěné politiky; soubor politiky nastavený přes XOMTRA_POLICY_FILE ji může změnit.",
    "A user has one role; their MCP tokens and Claude connectors have the same role. An admin may limit a token to xomtra.Reader.": "Uživatel má jednu roli; jeho MCP tokeny a konektory Claude mají stejnou roli. Správce může token omezit na xomtra.Reader.",
-   "For a robust setup with backups of the whole history, run xomtra on its own machine with Docker on Linux and back up that machine.": "Pro robustní řešení se zálohou celé historie provozujte xomtru na samostatném stroji s Dockerem na Linuxu a zálohujte celý stroj."
+   "For a robust setup with backups of the whole history, run xomtra on its own machine with Docker on Linux and back up that machine.": "Pro robustní řešení se zálohou celé historie provozujte xomtru na samostatném stroji s Dockerem na Linuxu a zálohujte celý stroj.",
+   "A stored value wins over the ingest's environment variable, which wins over the default. The next analysis run (daily) uses it, without a restart. The statistical thresholds of the methods (false discovery rates, z thresholds, windows of the baseline) are fixed and calibrated, so they are not set here (ADR 113).": "Uložená hodnota má přednost před proměnnou prostředí ingestu a ta před výchozí hodnotou. Použije ji příští běh analýzy (denně), bez restartu. Statistické prahy metod (míry falešných objevů, prahy z, okna základny) jsou pevné a kalibrované, proto se zde nenastavují (ADR 113).",
+   "(no longer applied, ADR 113)": "(už se nepoužívá, ADR 113)"
   },
   "de": {
    "(max 300)": "(max. 300)",
@@ -808,7 +809,6 @@
    "change_point": "Strukturbruch",
    "dismissed": "verworfen",
    "If the findings work for you, leave these settings as they are.": "Wenn die Befunde für dich passen, lass diese Einstellungen, wie sie sind.",
-   "A stored value wins over the ingest's environment variable, which wins over the default. The next analysis run (daily) uses it, without a restart. The thresholds set the share of false findings, not their number: a larger home rightly finds more.": "Ein gespeicherter Wert hat Vorrang vor der Umgebungsvariable des Ingest, diese vor dem Standard. Der nächste Analyselauf (täglich) verwendet ihn, ohne Neustart. Die Schwellen bestimmen den Anteil falscher Befunde, nicht ihre Anzahl: Ein größeres Zuhause findet zu Recht mehr.",
    "v2 = calibrated significance and structural flags; v1 = the original method.": "v2 = kalibrierte Signifikanz und strukturelle Markierungen; v1 = die ursprüngliche Methode.",
    "v2 = conformal p-values and FDR over series; v1 = the original method (fixed |z| threshold).": "v2 = konforme p-Werte und FDR über Reihen; v1 = die ursprüngliche Methode (feste |z|-Schwelle).",
    "hide = like the other flags; lower = shown after the findings without flags; show = among them.": "hide = wie die anderen Markierungen; lower = nach den unmarkierten Befunden; show = zwischen ihnen.",
@@ -1022,7 +1022,9 @@
    "Measurements, statistics, the catalog and findings; what is hidden from it is set on its tab.": "Messwerte, Statistiken, Katalog und Befunde; was vor ihr verborgen ist, stellst du auf ihrem Tab ein.",
    "As in the built-in policy; a policy file set with XOMTRA_POLICY_FILE can change it.": "So in der eingebauten Richtlinie; eine mit XOMTRA_POLICY_FILE gesetzte Richtliniendatei kann sie ändern.",
    "A user has one role; their MCP tokens and Claude connectors have the same role. An admin may limit a token to xomtra.Reader.": "Ein Benutzer hat eine Rolle; seine MCP-Tokens und Claude-Konnektoren haben dieselbe Rolle. Ein Admin kann einen Token auf xomtra.Reader beschränken.",
-   "For a robust setup with backups of the whole history, run xomtra on its own machine with Docker on Linux and back up that machine.": "Für eine robuste Lösung mit Backups des gesamten Verlaufs betreib xomtra auf einer eigenen Maschine mit Docker unter Linux und sichere die ganze Maschine."
+   "For a robust setup with backups of the whole history, run xomtra on its own machine with Docker on Linux and back up that machine.": "Für eine robuste Lösung mit Backups des gesamten Verlaufs betreib xomtra auf einer eigenen Maschine mit Docker unter Linux und sichere die ganze Maschine.",
+   "A stored value wins over the ingest's environment variable, which wins over the default. The next analysis run (daily) uses it, without a restart. The statistical thresholds of the methods (false discovery rates, z thresholds, windows of the baseline) are fixed and calibrated, so they are not set here (ADR 113).": "Ein gespeicherter Wert hat Vorrang vor der Umgebungsvariable des Ingest, diese vor dem Standard. Der nächste Analyselauf (täglich) verwendet ihn, ohne Neustart. Die statistischen Schwellen der Methoden (Falscherkennungsraten, z-Schwellen, Fenster der Basislinie) sind fest und kalibriert, deshalb stellst du sie hier nicht ein (ADR 113).",
+   "(no longer applied, ADR 113)": "(wird nicht mehr angewendet, ADR 113)"
   },
   "nl": {
    "(max 300)": "(max. 300)",
@@ -1296,7 +1298,6 @@
    "change_point": "omslagpunt",
    "dismissed": "afgewezen",
    "If the findings work for you, leave these settings as they are.": "Als de bevindingen voor je werken, laat deze instellingen dan zoals ze zijn.",
-   "A stored value wins over the ingest's environment variable, which wins over the default. The next analysis run (daily) uses it, without a restart. The thresholds set the share of false findings, not their number: a larger home rightly finds more.": "Een opgeslagen waarde gaat voor de omgevingsvariabele van de ingest, die gaat voor de standaard. De volgende analyserun (dagelijks) gebruikt hem, zonder herstart. De drempels bepalen het aandeel valse bevindingen, niet hun aantal: een groter huis vindt terecht meer.",
    "v2 = calibrated significance and structural flags; v1 = the original method.": "v2 = gekalibreerde significantie en structurele markeringen; v1 = de oorspronkelijke methode.",
    "v2 = conformal p-values and FDR over series; v1 = the original method (fixed |z| threshold).": "v2 = conforme p-waarden en FDR over reeksen; v1 = de oorspronkelijke methode (vaste |z|-drempel).",
    "hide = like the other flags; lower = shown after the findings without flags; show = among them.": "hide = zoals de andere markeringen; lower = na de ongemarkeerde bevindingen; show = ertussen.",
@@ -1510,7 +1511,9 @@
    "Measurements, statistics, the catalog and findings; what is hidden from it is set on its tab.": "Metingen, statistieken, de catalogus en bevindingen; wat ervoor verborgen is, stel je in op het tabblad.",
    "As in the built-in policy; a policy file set with XOMTRA_POLICY_FILE can change it.": "Volgens het ingebouwde beleid; een beleidsbestand ingesteld met XOMTRA_POLICY_FILE kan het wijzigen.",
    "A user has one role; their MCP tokens and Claude connectors have the same role. An admin may limit a token to xomtra.Reader.": "Een gebruiker heeft één rol; zijn MCP-tokens en Claude-connectoren hebben dezelfde rol. Een beheerder kan een token beperken tot xomtra.Reader.",
-   "For a robust setup with backups of the whole history, run xomtra on its own machine with Docker on Linux and back up that machine.": "Voor een robuuste opzet met back-ups van de hele geschiedenis draai je xomtra op een eigen machine met Docker op Linux en maak je een back-up van die hele machine."
+   "For a robust setup with backups of the whole history, run xomtra on its own machine with Docker on Linux and back up that machine.": "Voor een robuuste opzet met back-ups van de hele geschiedenis draai je xomtra op een eigen machine met Docker op Linux en maak je een back-up van die hele machine.",
+   "A stored value wins over the ingest's environment variable, which wins over the default. The next analysis run (daily) uses it, without a restart. The statistical thresholds of the methods (false discovery rates, z thresholds, windows of the baseline) are fixed and calibrated, so they are not set here (ADR 113).": "Een opgeslagen waarde gaat voor de omgevingsvariabele van de ingest, en die voor de standaard. De volgende analyse-run (dagelijks) gebruikt hem, zonder herstart. De statistische drempels van de methoden (false discovery rates, z-drempels, vensters van de basislijn) liggen vast en zijn gekalibreerd, daarom worden ze hier niet ingesteld (ADR 113).",
+   "(no longer applied, ADR 113)": "(wordt niet meer toegepast, ADR 113)"
   },
   "pl": {
    "(max 300)": "(maks. 300)",
@@ -1787,7 +1790,6 @@
    "change_point": "punkt zmiany",
    "dismissed": "odrzucony",
    "If the findings work for you, leave these settings as they are.": "Jeśli wyniki ci odpowiadają, zostaw te ustawienia bez zmian.",
-   "A stored value wins over the ingest's environment variable, which wins over the default. The next analysis run (daily) uses it, without a restart. The thresholds set the share of false findings, not their number: a larger home rightly finds more.": "Zapisana wartość ma pierwszeństwo przed zmienną środowiskową ingest, a ta przed wartością domyślną. Użyje jej następne uruchomienie analizy (codziennie), bez restartu. Progi określają odsetek fałszywych wyników, nie ich liczbę: większy dom słusznie znajdzie więcej.",
    "v2 = calibrated significance and structural flags; v1 = the original method.": "v2 = skalibrowana istotność i oznaczenia strukturalne; v1 = pierwotna metoda.",
    "v2 = conformal p-values and FDR over series; v1 = the original method (fixed |z| threshold).": "v2 = konformalne wartości p i FDR po seriach; v1 = pierwotna metoda (stały próg |z|).",
    "hide = like the other flags; lower = shown after the findings without flags; show = among them.": "hide = jak inne oznaczenia; lower = po wynikach bez oznaczeń; show = wśród nich.",
@@ -2000,7 +2002,9 @@
    "Measurements, statistics, the catalog and findings; what is hidden from it is set on its tab.": "Pomiary, statystyki, katalog i wyniki; co jest przed nią ukryte, ustawia się na jej karcie.",
    "As in the built-in policy; a policy file set with XOMTRA_POLICY_FILE can change it.": "Według wbudowanej polityki; plik polityki ustawiony przez XOMTRA_POLICY_FILE może ją zmienić.",
    "A user has one role; their MCP tokens and Claude connectors have the same role. An admin may limit a token to xomtra.Reader.": "Użytkownik ma jedną rolę; jego tokeny MCP i konektory Claude mają tę samą rolę. Administrator może ograniczyć token do xomtra.Reader.",
-   "For a robust setup with backups of the whole history, run xomtra on its own machine with Docker on Linux and back up that machine.": "Aby mieć solidne rozwiązanie z kopią całej historii, uruchom xomtra na osobnej maszynie z Dockerem na Linuksie i rób kopię całej maszyny."
+   "For a robust setup with backups of the whole history, run xomtra on its own machine with Docker on Linux and back up that machine.": "Aby mieć solidne rozwiązanie z kopią całej historii, uruchom xomtra na osobnej maszynie z Dockerem na Linuksie i rób kopię całej maszyny.",
+   "A stored value wins over the ingest's environment variable, which wins over the default. The next analysis run (daily) uses it, without a restart. The statistical thresholds of the methods (false discovery rates, z thresholds, windows of the baseline) are fixed and calibrated, so they are not set here (ADR 113).": "Zapisana wartość ma pierwszeństwo przed zmienną środowiskową ingestu, a ta przed wartością domyślną. Używa jej następne uruchomienie analizy (codziennie), bez restartu. Statystyczne progi metod (odsetki fałszywych odkryć, progi z, okna linii bazowej) są stałe i skalibrowane, dlatego nie ustawia się ich tutaj (ADR 113).",
+   "(no longer applied, ADR 113)": "(już nie jest stosowane, ADR 113)"
   }
  },
  "th": {
