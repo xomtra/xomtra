@@ -309,7 +309,15 @@ def find_correlations(
                 method=s.correlation_method,
                 structure_display=s.correlation_structure_display,
             )
-            out.append({**correlations.run(con, params).as_dict(), "window": choice.as_dict()})
+            limit = correlations.WindowLimit(
+                mode=choice.mode,
+                reason=(
+                    choice.reason if days == choice.window_days else correlations.CONFIGURED_WINDOW
+                ),
+                series_dropped=choice.series_dropped,
+            )
+            result = correlations.run(con, params, limit=limit)
+            out.append({**result.as_dict(), "window": choice.as_dict()})
         # Only once the new windows are written: a failed run keeps the old findings.
         correlations.drop_other_windows(con, windows)
         _dismiss(con, s)

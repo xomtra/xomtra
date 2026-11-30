@@ -674,6 +674,7 @@ class DataAccess:
                     "flagged_hidden": not include_flagged,
                     "methods": [],
                     "confidence": [],
+                    "windows": [],
                     "note": CATALOG_NOT_READY,
                 }
             select = self._finding_select(
@@ -711,40 +712,33 @@ class DataAccess:
                         )
                         for t, w, m, r in methods
                     ],
-                    "confidence": self._run_confidence(),
+                    **self._last_runs(),
                 }
 
             return self._timed(cur, run)
 
-    def _run_confidence(self) -> list[Row]:
-        """Confidence of the last correlation runs (ADR 067): aggregate counts only, so
-        every reader may see it; read with the trusted cursor (no view)."""
+    def _last_runs(self) -> Row:
+        """The last correlation runs, read with the trusted cursor (no view): aggregate
+        counts only, so every reader may see them.
+
+        - ``confidence`` per window (ADR 067);
+        - ``windows``: how each window was chosen (ADR 078 point 8), so the assistant
+          does not say "over the last year" when the long window is shorter.
+        """
         with self.trusted_cursor() as cur:
             try:
-                rows = cur.execute(
-                    "SELECT window_days, confidence, reasons, series, entities, "
-                    "group_coverage FROM lake.catalog.analysis_run "
+                cur.execute(
+                    "SELECT * FROM lake.catalog.analysis_run "
                     "WHERE finding_type = 'correlation' ORDER BY window_days DESC"
-                ).fetchall()
+                )
             except duckdb.Error:
-                return []  # no run table yet (before the first run of 0.5)
-        return [
-            {
-                "window_days": w,
-                "level": level,
-                "reasons": list(reasons or []),
-                "series": series,
-                "entities": entities,
-                "group_coverage": coverage,
-                "note": (
-                    "low power: treat the correlations as hypotheses; complete the HA "
-                    "areas to raise it"
-                    if level == "low"
-                    else None
-                ),
-            }
-            for w, level, reasons, series, entities, coverage in rows
-        ]
+                # no run table yet (before the first run of 0.5)
+                return {"confidence": [], "windows": []}
+            runs = self._rows(cur)
+        return {
+            "confidence": [_run_confidence(r) for r in runs],
+            "windows": [self._compact(_run_window(r, longest=i == 0)) for i, r in enumerate(runs)],
+        }
 
     def get_weekly_summary(self, access: Access, *, week: date | None = None, top: int = 10) -> Row:
         access.require_view("catalog_finding_weekly")
@@ -788,6 +782,53 @@ class DataAccess:
                 return _summarise(rows, chosen, previous, tz, top)
 
             return self._timed(cur, run)
+
+
+YEAR_DAYS = 365
+
+
+def _run_confidence(run: Row) -> Row:
+    level = run.get("confidence")
+    return {
+        "window_days": run.get("window_days"),
+        "level": level,
+        "reasons": list(run.get("reasons") or []),
+        "series": run.get("series"),
+        "entities": run.get("entities"),
+        "group_coverage": run.get("group_coverage"),
+        "note": (
+            "low power: treat the correlations as hypotheses; complete the HA areas to raise it"
+            if level == "low"
+            else None
+        ),
+    }
+
+
+def _run_window(run: Row, *, longest: bool) -> Row:
+    """How the window of a correlation run was chosen (ADR 078 point 8). Runs before
+    0.13 have no mode nor reason; their window is the configured one."""
+    days = run.get("window_days")
+    dropped = run.get("series_dropped") or 0
+    notes = []
+    if longest and isinstance(days, int) and days < YEAR_DAYS:
+        notes.append(
+            f"the longest correlation window is {days} days, not a year: do not say "
+            "'over the last year' and do not present seasonal patterns from it"
+        )
+    if dropped:
+        notes.append(
+            f"{dropped} candidate series were left out by the memory budget: only the "
+            "longest series were analysed, so a missing relation proves nothing"
+        )
+    return {
+        "window_days": days,
+        "mode": run.get("window_mode"),
+        "reason": run.get("window_reason"),
+        "series": run.get("series"),
+        "series_dropped": dropped or None,
+        "run_at": run.get("run_at"),
+        "note": "; ".join(notes) or None,
+    }
 
 
 def _is_trivial(row: Row) -> bool:

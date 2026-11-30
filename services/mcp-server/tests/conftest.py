@@ -157,6 +157,10 @@ def _seed(catalog_path: str, data_path: str) -> None:
                 ["sensor.temp", "sensor.energy", "binary_sensor.door", "person.jana"],
                 Context(groups={"sensor.temp": "living"}),
             ),
+            # How the window was chosen (ADR 078 point 8): the budget cut it to 30 days.
+            limit=correlations.WindowLimit(
+                mode="auto", reason="longer windows exceed the budget", series_dropped=2
+            ),
         )
         week = datetime.combine(
             findings_mod.last_week_start(NOW, TZ), datetime.min.time(), ZoneInfo(TZ)

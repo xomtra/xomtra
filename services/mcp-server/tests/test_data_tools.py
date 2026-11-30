@@ -173,6 +173,14 @@ async def test_get_findings(data: DataAccess) -> None:
     assert conf["group_coverage"] == 0.25
     assert "hypotheses" in conf["note"]
     assert "ungrouped" not in conf
+    # How the window was chosen (ADR 078 point 8): shorter than a year, series left out.
+    (window,) = corr["windows"]
+    assert window["window_days"] == 30
+    assert window["mode"] == "auto"
+    assert window["reason"] == "longer windows exceed the budget"
+    assert window["series_dropped"] == 2
+    assert "not a year" in window["note"]
+    assert "2 candidate series" in window["note"]
     with pytest.raises(ToolError, match="denied"):
         await call(server(data, READER), "get_findings", entity_id="person.jana")
 

@@ -74,8 +74,20 @@ RUN_COLUMNS = """
     entities INTEGER,
     group_coverage DOUBLE,
     drivers INTEGER,
-    ungrouped VARCHAR[]
+    ungrouped VARCHAR[],
+    window_mode VARCHAR,
+    window_reason VARCHAR,
+    series_dropped INTEGER
 """
+# Columns of the run record added after its first release: how the window was chosen
+# (ADR 078 point 8). Empty in the records of older runs.
+RUN_ADDED_COLUMNS = (
+    ("window_mode", "VARCHAR"),
+    ("window_reason", "VARCHAR"),
+    ("series_dropped", "INTEGER"),
+)
+# Reason of a shorter configured window (say 30 days next to the long one).
+CONFIGURED_WINDOW = "configured window"
 FINDING_TYPE = "correlation"
 # Analyzer that writes the correlation findings (ADR 089: provenance of a finding).
 ANALYZER = "correlations"
@@ -255,6 +267,16 @@ class Grid:
     values: FloatArray  # hours x series, NaN = missing
 
 
+@dataclass(frozen=True, slots=True)
+class WindowLimit:
+    """How the window of a run was chosen (ADR 078 point 8), kept in its run record so
+    MCP can say that the long window is shorter than a year, and why."""
+
+    mode: str  # auto | fixed
+    reason: str
+    series_dropped: int = 0  # candidate series left out by the memory budget
+
+
 @dataclass(slots=True)
 class CorrelationResult:
     window_days: int
@@ -299,6 +321,8 @@ def ensure_schema(con: duckdb.DuckDBPyConnection, alias: str = LAKE_ALIAS) -> No
         con.execute(
             f"ALTER TABLE {alias}.{SCHEMA}.{FINDING} ADD COLUMN IF NOT EXISTS {column} {type_}"
         )
+    for column, type_ in RUN_ADDED_COLUMNS:
+        con.execute(f"ALTER TABLE {alias}.{SCHEMA}.{RUN} ADD COLUMN IF NOT EXISTS {column} {type_}")
 
 
 # ---- 1. hourly grid ----------------------------------------------------------------
@@ -1385,10 +1409,12 @@ def run(
     alias: str = LAKE_ALIAS,
     context: Context | None = None,
     scorer: usefulness.Scorer | None = None,
+    limit: WindowLimit | None = None,
 ) -> CorrelationResult:
     """Compute correlations for one window and replace its findings. ``context`` (ADR
     064) and ``scorer`` (ADR 068) default to the Home Assistant ones from the lake
-    (areas, presence; entity families of the actionability rulebook)."""
+    (areas, presence; entity families of the actionability rulebook). ``limit`` (how the
+    window was chosen) goes to the run record."""
     now = (now or datetime.now(UTC)).astimezone(UTC)
     result = CorrelationResult(window_days=params.window_days)
     ensure_schema(con, alias)
@@ -1475,6 +1501,7 @@ def run(
         result=result,
         conf=conf,
         alias=alias,
+        limit=limit,
     )
     logger.info("Correlations: %s", result.as_dict())
     return result
@@ -1514,8 +1541,10 @@ def write_run(
     result: CorrelationResult,
     conf: confidence.Confidence,
     alias: str = LAKE_ALIAS,
+    limit: WindowLimit | None = None,
 ) -> None:
-    """Replace the run record of ``finding_type`` and ``window_days`` (ADR 067)."""
+    """Replace the run record of ``finding_type`` and ``window_days`` (ADR 067; how the
+    window was chosen, ADR 078 point 8)."""
     t = f"{alias}.{SCHEMA}.{RUN}"
     con.execute("BEGIN TRANSACTION")
     try:
@@ -1524,8 +1553,11 @@ def write_run(
             {"type": finding_type, "window": window_days},
         )
         con.execute(
-            f"INSERT INTO {t} VALUES ($type, $window, $now, $series, $pairs, $findings, "
-            "$level, $reasons, $entities, $coverage, $drivers, $ungrouped)",
+            f"INSERT INTO {t} (finding_type, window_days, run_at, series, pairs_tested, "
+            "findings, confidence, reasons, entities, group_coverage, drivers, ungrouped, "
+            "window_mode, window_reason, series_dropped) VALUES ($type, $window, $now, "
+            "$series, $pairs, $findings, $level, $reasons, $entities, $coverage, $drivers, "
+            "$ungrouped, $mode, $why, $dropped)",
             {
                 "type": finding_type,
                 "window": window_days,
@@ -1539,6 +1571,9 @@ def write_run(
                 "coverage": conf.group_coverage,
                 "drivers": conf.drivers,
                 "ungrouped": conf.ungrouped,
+                "mode": limit.mode if limit else None,
+                "why": limit.reason if limit else None,
+                "dropped": limit.series_dropped if limit else None,
             },
         )
         con.execute("COMMIT")

@@ -208,6 +208,30 @@ is retried at once, one step shorter, also with a fixed window; the retry is the
 with the trigger `retry-out-of-memory`. There is no second retry, and 30 days cannot get
 shorter. The Dagster jobs of compose keep the table alone for now.
 
+When the retry fails too, the night stays failed and the findings of the last good
+night stay. Every failed night in a row makes the next night start two steps shorter
+(say 180 → 90 → 30 days), and in `auto` a successful night below a window that ran out
+of memory never raises back to that window within the history of 30 runs. When even
+30 days run out of memory, the analysis fails every night; then, in this order:
+
+1. look at the failed runs (`worker.job_run`, `error` and `peak_rss_mib`) and at the
+   memory of the host or the add-on;
+2. leave out entities that need no analysis (label `xomtra_no_analysis` in Home
+   Assistant), which lowers the number of series;
+3. the host or the add-on has less free memory than the budget: give it more memory,
+   or set `XOMTRA_ANALYSIS_MEMORY_BUDGET` lower (say `512MiB`), so that 30 days keep
+   fewer series (a larger budget would keep more and run out sooner);
+4. report it to support@xomtra.com with the number of series and the run records
+   (aggregate counts only, no entity names).
+
+Every correlation run records how its window was chosen in `catalog.analysis_run`
+(`window_mode`, `window_reason`, `series_dropped`; empty for runs before 0.13; a
+shorter configured window has the reason `configured window`). `get_findings` returns
+it as `windows`, one item per correlation window, longest first. When the longest window
+is shorter than a year, or the budget left series out, the item has a `note` for the
+assistant: it should name the window it reports and not say "over the last year". It
+is an extension of the result, not a new tool.
+
 ## Anomalies and change points (phase 1b.2)
 
 After the correlations, `catalog_daily` looks at every series of the same hourly grid
