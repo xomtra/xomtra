@@ -79,13 +79,30 @@ def test_main_measures_in_a_fresh_process_and_checks(
 ) -> None:
     """The nightly path: --measure-one in a child, JSON back, exit code of --check."""
     monkeypatch.setattr(memory, "DAYS", 40)
+    # the peak of this machine does not matter here (the nightly job checks it)
+    monkeypatch.setattr(memory, "expected", lambda series, window: 1 << 20)
     assert memory.main(["--points", "20x30", "--repeat", "2", "--check"]) == 0
     point = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert point["requested"] == 20
+    assert point["series_used"] > 0
     assert len(point["peaks_mib"]) == 2
     assert point["peak_rss_mib"] == max(point["peaks_mib"])
-    assert point["table_mib"] == memory.expected(100, 30)
+    assert point["table_mib"] == 1 << 20
     monkeypatch.setattr(memory, "expected", lambda series, window: 1)
     assert memory.main(["--points", "20x30", "--repeat", "1", "--check"]) == 1
     assert "more than 10% above the table" in capsys.readouterr().err
     assert memory.main(["--points", "20x30", "--repeat", "1"]) == 0  # report only
+
+
+def test_a_failed_child_fails_the_check(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A measurement that does not finish (killed, error) is a failure, not a pass."""
+    monkeypatch.setattr(memory, "DAYS", 40)
+    monkeypatch.setattr(
+        memory,
+        "_measure",
+        lambda lake, meta, series, window: {"series": series, "window": window, "error": "x"},
+    )
+    assert memory.main(["--points", "100x30", "--repeat", "1", "--check"]) == 1
+    assert "the measurement failed" in capsys.readouterr().err
