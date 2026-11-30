@@ -49,10 +49,10 @@ What changes when you switch to public:
   Caddy lets `/mcp` through only from Claude's IP ranges. Use the claude.ai connector
   instead (it also appears in Claude Desktop when you are signed in with the same
   account).
-- The page **MCP tokens** only explains that tokens belong to the local mode; issued tokens
-  stay stored and work again if you switch back (unless they expired or you revoked
-  them).
-- The page **Access** appears: who may use the connector and their sessions.
+- The page **MCP tokens** explains that tokens belong to the local mode and lists the
+  sign-ins of the Claude connector with **Disconnect**; issued tokens stay stored and work
+  again if you switch back (unless they expired or you revoked them).
+- The page **Users** shows who may use the connector.
 
 ## 0. Requirements
 
@@ -161,7 +161,7 @@ In a new chat with the connector enabled, ask Claude to call `whoami` and
 
 - `whoami` shows your name and `xomtra.Admin` in `roles` (HA administrator),
 - a Home Assistant user without two-factor authentication, or without a role on the
-  page **Access**, cannot finish the sign-in,
+  page **Users**, cannot finish the sign-in,
 - disconnecting the connector and reconnecting works; restarting the `mcp` container
   does not force a new sign-in (stable `XOMTRA_JWT_SIGNING_KEY` + `/data` volume),
 - the Caddy access log shows `/mcp` requests only from `CLAUDE_IP_RANGES`.

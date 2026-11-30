@@ -96,7 +96,7 @@ async def test_ingress_page_uses_the_ingress_path() -> None:
     assert "Home Assistant backups do not include" not in root.text
     lake = retention.text.split("<h2>Data Lake</h2>", 1)[1]
     assert "Home Assistant backups do not include" in lake
-    assert "its own virtual machine" in lake
+    assert "its own machine with Docker on Linux" in lake
     assert "class='warn loud'" in lake
     record = next(r for r in audit.records if r.tool == "admin:tokens")
     assert (record.subject, record.username, record.idp) == ("8f0c2a", "jana", "ha-ingress")

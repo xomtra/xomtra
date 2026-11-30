@@ -95,7 +95,6 @@
    "Findings kept": "Uchovaných nálezů",
    "Findings kept per window": "Uchovaných nálezů na okno",
    "Fixed |z| threshold (v1 only)": "Pevný práh |z| (jen v1)",
-   "For a robust setup with backups of the whole history, run xomtra on its own virtual machine (Proxmox, VMware or Docker on Linux) and back up that machine.": "Pro robustní řešení se zálohou celé historie provozujte xomtru na samostatném virtuálním stroji (Proxmox, VMware nebo Docker na Linuxu) a zálohujte celý stroj.",
    "Free disk": "Volné místo",
    "Little free space on the disk with the data. Free some space or shorten the retention, before Postgres and SeaweedFS stop writing.": "Na disku s daty dochází místo. Uvolněte místo nebo zkraťte uchovávání, než Postgres a SeaweedFS přestanou zapisovat.",
    "Data lake size": "Velikost data lake",
@@ -532,7 +531,8 @@
    "Sees everything, also people, locations, security devices and state attributes.": "Vidí vše, i osoby, polohy, zabezpečovací zařízení a atributy stavů.",
    "Measurements, statistics, the catalog and findings; what is hidden from it is set on its tab.": "Měření, statistiky, katalog a nálezy; co před ní skrýt, nastavíš na její záložce.",
    "As in the built-in policy; a policy file set with XOMTRA_POLICY_FILE can change it.": "Podle vestavěné politiky; soubor politiky nastavený přes XOMTRA_POLICY_FILE ji může změnit.",
-   "A user has one role; their MCP tokens and Claude connectors have the same role. An admin may limit a token to xomtra.Reader.": "Uživatel má jednu roli; jeho MCP tokeny a konektory Claude mají stejnou roli. Správce může token omezit na xomtra.Reader."
+   "A user has one role; their MCP tokens and Claude connectors have the same role. An admin may limit a token to xomtra.Reader.": "Uživatel má jednu roli; jeho MCP tokeny a konektory Claude mají stejnou roli. Správce může token omezit na xomtra.Reader.",
+   "For a robust setup with backups of the whole history, run xomtra on its own machine with Docker on Linux and back up that machine.": "Pro robustní řešení se zálohou celé historie provozujte xomtru na samostatném stroji s Dockerem na Linuxu a zálohujte celý stroj."
   },
   "de": {
    "(max 300)": "(max. 300)",
@@ -584,7 +584,6 @@
    "Findings kept": "Behaltene Befunde",
    "Findings kept per window": "Behaltene Befunde je Fenster",
    "Fixed |z| threshold (v1 only)": "Feste |z|-Schwelle (nur v1)",
-   "For a robust setup with backups of the whole history, run xomtra on its own virtual machine (Proxmox, VMware or Docker on Linux) and back up that machine.": "Für eine robuste Lösung mit Backups des gesamten Verlaufs betreib xomtra auf einer eigenen virtuellen Maschine (Proxmox, VMware oder Docker unter Linux) und sichere diese Maschine.",
    "Free disk": "Freier Speicher",
    "Little free space on the disk with the data. Free some space or shorten the retention, before Postgres and SeaweedFS stop writing.": "Auf dem Datenträger mit den Daten wird der Platz knapp. Gib Platz frei oder verkürze die Aufbewahrung, bevor Postgres und SeaweedFS nicht mehr schreiben können.",
    "Data lake size": "Größe des Data Lake",
@@ -1022,7 +1021,8 @@
    "Sees everything, also people, locations, security devices and state attributes.": "Sieht alles, auch Personen, Standorte, Sicherheitsgeräte und Zustandsattribute.",
    "Measurements, statistics, the catalog and findings; what is hidden from it is set on its tab.": "Messwerte, Statistiken, Katalog und Befunde; was vor ihr verborgen ist, stellst du auf ihrem Tab ein.",
    "As in the built-in policy; a policy file set with XOMTRA_POLICY_FILE can change it.": "So in der eingebauten Richtlinie; eine mit XOMTRA_POLICY_FILE gesetzte Richtliniendatei kann sie ändern.",
-   "A user has one role; their MCP tokens and Claude connectors have the same role. An admin may limit a token to xomtra.Reader.": "Ein Benutzer hat eine Rolle; seine MCP-Tokens und Claude-Konnektoren haben dieselbe Rolle. Ein Admin kann einen Token auf xomtra.Reader beschränken."
+   "A user has one role; their MCP tokens and Claude connectors have the same role. An admin may limit a token to xomtra.Reader.": "Ein Benutzer hat eine Rolle; seine MCP-Tokens und Claude-Konnektoren haben dieselbe Rolle. Ein Admin kann einen Token auf xomtra.Reader beschränken.",
+   "For a robust setup with backups of the whole history, run xomtra on its own machine with Docker on Linux and back up that machine.": "Für eine robuste Lösung mit Backups des gesamten Verlaufs betreib xomtra auf einer eigenen Maschine mit Docker unter Linux und sichere die ganze Maschine."
   },
   "nl": {
    "(max 300)": "(max. 300)",
@@ -1073,7 +1073,6 @@
    "Findings kept": "Bewaarde bevindingen",
    "Findings kept per window": "Bewaarde bevindingen per venster",
    "Fixed |z| threshold (v1 only)": "Vaste |z|-drempel (alleen v1)",
-   "For a robust setup with backups of the whole history, run xomtra on its own virtual machine (Proxmox, VMware or Docker on Linux) and back up that machine.": "Voor een robuuste opzet met back-ups van de hele geschiedenis draai je xomtra op een eigen virtuele machine (Proxmox, VMware of Docker op Linux) en maak je een back-up van die machine.",
    "Free disk": "Vrije schijfruimte",
    "Little free space on the disk with the data. Free some space or shorten the retention, before Postgres and SeaweedFS stop writing.": "Er is weinig vrije ruimte op de schijf met de gegevens. Maak ruimte vrij of verkort de bewaartermijn, voordat Postgres en SeaweedFS niet meer kunnen schrijven.",
    "Data lake size": "Grootte van het data lake",
@@ -1510,7 +1509,8 @@
    "Sees everything, also people, locations, security devices and state attributes.": "Ziet alles, ook personen, locaties, beveiligingsapparaten en statusattributen.",
    "Measurements, statistics, the catalog and findings; what is hidden from it is set on its tab.": "Metingen, statistieken, de catalogus en bevindingen; wat ervoor verborgen is, stel je in op het tabblad.",
    "As in the built-in policy; a policy file set with XOMTRA_POLICY_FILE can change it.": "Volgens het ingebouwde beleid; een beleidsbestand ingesteld met XOMTRA_POLICY_FILE kan het wijzigen.",
-   "A user has one role; their MCP tokens and Claude connectors have the same role. An admin may limit a token to xomtra.Reader.": "Een gebruiker heeft één rol; zijn MCP-tokens en Claude-connectoren hebben dezelfde rol. Een beheerder kan een token beperken tot xomtra.Reader."
+   "A user has one role; their MCP tokens and Claude connectors have the same role. An admin may limit a token to xomtra.Reader.": "Een gebruiker heeft één rol; zijn MCP-tokens en Claude-connectoren hebben dezelfde rol. Een beheerder kan een token beperken tot xomtra.Reader.",
+   "For a robust setup with backups of the whole history, run xomtra on its own machine with Docker on Linux and back up that machine.": "Voor een robuuste opzet met back-ups van de hele geschiedenis draai je xomtra op een eigen machine met Docker op Linux en maak je een back-up van die hele machine."
   },
   "pl": {
    "(max 300)": "(maks. 300)",
@@ -1562,7 +1562,6 @@
    "Findings kept": "Zachowane wyniki",
    "Findings kept per window": "Zachowane wyniki na okno",
    "Fixed |z| threshold (v1 only)": "Stały próg |z| (tylko v1)",
-   "For a robust setup with backups of the whole history, run xomtra on its own virtual machine (Proxmox, VMware or Docker on Linux) and back up that machine.": "Aby mieć solidne rozwiązanie z kopią całej historii, uruchom xomtra na osobnej maszynie wirtualnej (Proxmox, VMware lub Docker na Linuksie) i rób kopię tej maszyny.",
    "Free disk": "Wolne miejsce",
    "Little free space on the disk with the data. Free some space or shorten the retention, before Postgres and SeaweedFS stop writing.": "Na dysku z danymi kończy się miejsce. Zwolnij miejsce lub skróć retencję, zanim Postgres i SeaweedFS przestaną zapisywać.",
    "Data lake size": "Rozmiar data lake",
@@ -2000,7 +1999,8 @@
    "Sees everything, also people, locations, security devices and state attributes.": "Widzi wszystko, także osoby, lokalizacje, urządzenia bezpieczeństwa i atrybuty stanów.",
    "Measurements, statistics, the catalog and findings; what is hidden from it is set on its tab.": "Pomiary, statystyki, katalog i wyniki; co jest przed nią ukryte, ustawia się na jej karcie.",
    "As in the built-in policy; a policy file set with XOMTRA_POLICY_FILE can change it.": "Według wbudowanej polityki; plik polityki ustawiony przez XOMTRA_POLICY_FILE może ją zmienić.",
-   "A user has one role; their MCP tokens and Claude connectors have the same role. An admin may limit a token to xomtra.Reader.": "Użytkownik ma jedną rolę; jego tokeny MCP i konektory Claude mają tę samą rolę. Administrator może ograniczyć token do xomtra.Reader."
+   "A user has one role; their MCP tokens and Claude connectors have the same role. An admin may limit a token to xomtra.Reader.": "Użytkownik ma jedną rolę; jego tokeny MCP i konektory Claude mają tę samą rolę. Administrator może ograniczyć token do xomtra.Reader.",
+   "For a robust setup with backups of the whole history, run xomtra on its own machine with Docker on Linux and back up that machine.": "Aby mieć solidne rozwiązanie z kopią całej historii, uruchom xomtra na osobnej maszynie z Dockerem na Linuksie i rób kopię całej maszyny."
   }
  },
  "th": {

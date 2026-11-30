@@ -235,8 +235,8 @@ BACKUP_NOTE = (
     "GB. After a restore xomtra starts a new lake and loads the history again from "
     "Home Assistant, only as far back as Home Assistant still keeps it, and computes "
     "the findings again.<span class=more>For a robust setup with backups of the whole "
-    "history, run xomtra on its own virtual machine (Proxmox, VMware or Docker on "
-    "Linux) and back up that machine.</span></p>"
+    "history, run xomtra on its own machine with Docker on Linux and back up that "
+    "machine.</span></p>"
 )
 
 
