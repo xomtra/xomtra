@@ -12,6 +12,12 @@ fragments here (ADR 105). Only the release pull request edits this file.
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-11-30
+
+### Security
+
+- News channel: new pinned signing keys k1 `FBA6C10B9D1BA21C` and k2 `016B73492BEE2142`. The keys pinned in 0.12.0 were replaced before any news file was signed with them, so 0.12.0 shows no news; upgrade to receive them. (#148)
+
 ## [0.12.0] - 2026-11-29
 
 ### Upgrade notes
@@ -916,7 +922,8 @@ with Entra ID as before.
 - Role `HAmmond.Reader` no longer sees state attributes; audit records are kept for
   90 days (`AUDIT_RETENTION_DAYS`) (#17).
 
-[Unreleased]: https://github.com/xomtra/xomtra/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/xomtra/xomtra/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/xomtra/xomtra/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/xomtra/xomtra/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/xomtra/xomtra/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/xomtra/xomtra/compare/v0.9.2...v0.10.0
