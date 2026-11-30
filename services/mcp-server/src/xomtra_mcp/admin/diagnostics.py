@@ -260,8 +260,11 @@ async def _home_assistant(app: AdminApp) -> dict[str, Any]:
     if out["configured"]:
         out["reachable"] = bool(ha.get("ok"))
         if not ha.get("ok"):
-            out["error"] = ha.get("error")  # one of the fixed sentences of status.explain
-            out["error_type"] = ha.get("error_type")
+            # Only a fixed sentence of status.explain and a bare exception name.
+            error = ha.get("error")
+            out["error"] = error if error in _SENTENCES else status.FALLBACK
+            if _full(_IDENTIFIER, ha.get("error_type")):
+                out["error_type"] = ha["error_type"]
         if _full(_VERSION, ha.get("version")):
             out["version"] = ha["version"]
         for key in ("areas", "devices", "entities"):
