@@ -145,8 +145,8 @@ def test_pinned_keys_are_k1_and_k2() -> None:
     pinned = keys.pinned()
     # Key ids as minisign prints them (little-endian hex).
     assert {k.name: k.key_id[::-1].hex().upper() for k in pinned.values()} == {
-        "k1": "4F3075F354B0C5DF",
-        "k2": "3B5D355BD8B3F471",
+        "k1": "FBA6C10B9D1BA21C",
+        "k2": "016B73492BEE2142",
     }
     # A file signed by a test key is refused by the pinned keys.
     data, sig = signed(doc())
