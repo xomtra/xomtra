@@ -288,7 +288,12 @@ def test_addon_mcp_gets_no_token_of_home_assistant_or_the_superuser(tmp_path: Pa
     values = {v for k, v in mcp.items() if k != "__user__"}
     assert leaked == set()
     assert "supervisor-token" not in values
-    assert "secret-postgres_password" not in values
+    # By value: whatever name a secret got, only the MCP server's own may reach it.
+    own = {"DUCKLAKE_PG_PASSWORD", "AUDIT_PG_PASSWORD", "XOMTRA_JWT_SIGNING_KEY"}
+    secrets = (tmp_path / "data/secrets.env").read_text().splitlines()
+    foreign = {line.split("=", 1)[1] for line in secrets if line.split("=", 1)[0] not in own}
+    assert "secret-postgres_password" in foreign
+    assert values & foreign == set()
 
 
 @needs_sh
