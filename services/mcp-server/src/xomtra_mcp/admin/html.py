@@ -83,6 +83,10 @@ nav a { color:var(--muted); text-decoration:none; font-size:14px; padding:5px 9p
   border-radius:7px; }
 nav a:hover { color:var(--ink); }
 nav a[aria-current=page] { color:var(--ink); background:var(--raise); }
+nav.tabs { gap:2px; border-bottom:1px solid var(--line); margin:-4px 0 22px; }
+nav.tabs a { padding:8px 12px; border-radius:0; border-bottom:2px solid transparent;
+  margin-bottom:-1px; }
+nav.tabs a[aria-current=page] { background:none; border-bottom-color:var(--accent); }
 header form, header .who { margin-left:auto; display:flex; gap:10px; align-items:center;
   font:400 12.5px/1 var(--mono); }
 main { padding:28px 20px 56px; max-width:1300px; margin:0 auto; }
@@ -229,26 +233,45 @@ MARK = (
     'stroke="var(--surface)" stroke-width="2"/></svg>'
 )
 
-# Most used first: what xomtra found, how it answers and who may ask; then the data
-# behind it and the settings.
-NAV = (
-    ("/", "Overview"),
-    ("/findings", "Findings"),
-    ("/answers", "MCP setup"),
-    ("/tokens", "MCP tokens"),
-    ("/access", "Access"),
-    ("/reader", "Hidden from Reader"),
-    ("/catalog", "Catalog"),
-    ("/drift", "Entity changes"),
-    ("/retention", "Retention"),
-    ("/instance", "HA instance"),
-    ("/analysis", "Analysis parameters"),
-    ("/audit", "Audit log"),
+# The menu (HLD kap. 12): one item per area, in the order of setting xomtra up (Home
+# Assistant, who may ask, what they see, keys, how the AI answers), data and audit last.
+# An item is (label, tabs); a tab is (path, page title, tab label). The item links to its
+# first tab the user may open; a page shows the tabs of its item above its content.
+SECTIONS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
+    ("Overview", (("/", "Overview", "Overview"), ("/findings", "Findings", "Findings"))),
+    ("Home Assistant", (("/instance", "HA instance", "Instance"),)),
+    ("Users", (("/access", "Access", "Users"),)),
+    ("MCP roles", (("/reader", "Hidden from Reader", "xomtra.Reader"),)),
+    (
+        "MCP tokens",
+        (("/tokens", "MCP tokens", "Tokens"), ("/connect", "Connect clients", "Connect client")),
+    ),
+    ("MCP Guardrails", (("/answers", "MCP Guardrails", "MCP Guardrails"),)),
+    (
+        "Data",
+        (
+            ("/catalog", "Catalog", "Catalog"),
+            ("/drift", "Entity changes", "Entity changes"),
+            ("/retention", "Retention", "Retention"),
+            ("/analysis", "Analysis parameters", "Analysis parameters"),
+        ),
+    ),
+    ("Audit log", (("/audit", "Audit log", "Audit log"),)),
 )
 
 
-# What every other role sees (ADR 097 B7): its own tokens.
-USER_NAV = frozenset({"/tokens"})
+# What every other role sees (ADR 097 B7): its own tokens and how to connect a client.
+USER_NAV = frozenset({"/tokens", "/connect"})
+
+
+def _visible(path: str, v: view.View) -> bool:
+    """Users exist only with own sign-in (Docker, HA or Entra); other roles see only
+    USER_NAV. The routes check the role themselves, this only hides the links."""
+    return (v.access or path != "/access") and (v.admin or path in USER_NAV)
+
+
+def _section(title: str) -> tuple[str, tuple[tuple[str, str, str], ...]] | None:
+    return next((s for s in SECTIONS if any(t[1] == title for t in s[1])), None)
 
 
 def e(value: Any) -> str:
@@ -290,16 +313,29 @@ FOOTER = (
 
 def page(title: str, body: str, user: str | None) -> str:
     v = view.current.get()
-    nav = (
-        item
-        for item in NAV
-        if (v.access or item[0] != "/access") and (v.admin or item[0] in USER_NAV)
-    )
-    links = "".join(
-        f'<a href="{v.prefix}{path}"{" aria-current=page" if label == title else ""}>'
-        f"{escape(label)}</a>"
-        for path, label in nav
-    )
+    current = _section(title)
+    links = ""
+    for label, tabs in SECTIONS:
+        shown_tabs = [t for t in tabs if _visible(t[0], v)]
+        if shown_tabs:
+            here = " aria-current=page" if current and current[0] == label else ""
+            links += f'<a href="{v.prefix}{shown_tabs[0][0]}"{here}>{escape(label)}</a>'
+    heading, browser_title, tab_bar = title, title, ""
+    if current:
+        heading = current[0]
+        own_tabs = [t for t in current[1] if _visible(t[0], v)]
+        if title != heading:
+            browser_title = f"{title} · {heading}"
+        if len(own_tabs) > 1:
+            tab_bar = (
+                '<nav class="tabs">'
+                + "".join(
+                    f'<a href="{v.prefix}{path}"{" aria-current=page" if name == title else ""}>'
+                    f"{escape(tab)}</a>"
+                    for path, name, tab in own_tabs
+                )
+                + "</nav>"
+            )
     logout = (
         f'<form method="post" action="{v.prefix}/logout"><span class="muted">{e(user)}</span> '
         '<button type="submit">Sign out</button></form>'
@@ -308,17 +344,18 @@ def page(title: str, body: str, user: str | None) -> str:
         if user
         else ""
     )
-    shown = escape(i18n.translate(title, v.lang))
+    shown = escape(i18n.translate(heading, v.lang))
+    in_tab = escape(" · ".join(i18n.translate(t, v.lang) for t in browser_title.split(" · ")))
     return i18n.translate(
         f"<!doctype html><html lang={v.lang}><head><meta charset=utf-8>"
         '<meta name=viewport content="width=device-width, initial-scale=1">'
-        f"<title>{shown} · xomtra admin</title>"
+        f"<title>{in_tab} · xomtra admin</title>"
         f'<link rel=icon href="{v.prefix}/favicon.svg?v={ASSET_VERSION}" type="image/svg+xml">'
         f'<script src="{v.prefix}/ui.js?v={ASSET_VERSION}"></script>'
         f'<link rel=stylesheet href="{v.prefix}/static.css?v={ASSET_VERSION}"></head><body>'
         f'<header><a class=brand href="{v.prefix}/">{MARK}<b>xomtra</b><small>admin</small></a>'
         f"<nav>{links}</nav>{logout}</header>"
-        f"<main><h1>{shown}</h1>{body}</main>{FOOTER}</body></html>",
+        f"<main><h1>{shown}</h1>{tab_bar}{body}</main>{FOOTER}</body></html>",
         v.lang,
     )
 

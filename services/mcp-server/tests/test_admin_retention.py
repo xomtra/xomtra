@@ -39,9 +39,11 @@ async def test_retention_says_it_is_the_xomtra_data_lake() -> None:
     async with client_for(app_with(MemorySettingsStore(), MemoryAuditSink())) as client:
         en = (await client.get("/admin/retention")).text
         cs = (await client.get("/admin/retention", headers={"cookie": "xomtra_lang=cs"})).text
-    assert "<h1>Retention</h1>" in en
+    assert "<h1>Data</h1>" in en
+    assert '<a href="/admin/retention" aria-current=page>Retention</a>' in en
     assert "retention periods of the xomtra Data Lake, not of Home Assistant." in en
-    assert "<h1>Uchovávání</h1>" in cs
+    assert "<h1>Data</h1>" in cs
+    assert '<a href="/admin/retention" aria-current=page>Uchovávání</a>' in cs
     assert "nastavení retence v Data Lake xomtry, nikoli v Home Assistantu." in cs
     # The standard (Docker) edition: the section Data Lake points to its own backups.
     lake = en.split("<h2>Data Lake</h2>", 1)[1]
