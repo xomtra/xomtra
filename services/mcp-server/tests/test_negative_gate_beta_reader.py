@@ -332,6 +332,7 @@ def test_no_accepted_query_calls_a_denied_function_after_rendering() -> None:
     )
     assert len(names) > 500  # the engine's catalog, not an empty list
     slipped = []
+    accepted = 0
     for name in names:
         for sql in (f"SELECT {name}(1)", f"SELECT {name}('a', 'b')", f"SELECT * FROM {name}()"):
             try:
@@ -340,10 +341,13 @@ def test_no_accepted_query_calls_a_denied_function_after_rendering() -> None:
                 continue
             except Exception:  # noqa: S112 - sqlglot cannot render it: not run
                 continue
+            accepted += 1
             called = re.findall(r"([A-Za-z_][A-Za-z0-9_]*)\s*\(", guarded.sql)
             slipped += [
                 (name, guarded.sql) for c in called if sqlguard._DENIED_FUNCTION.match(c.lower())
             ]
+    # Positive control: most functions are accepted and rendered, so the sweep checks them.
+    assert accepted > 500, accepted
     assert slipped == []
 
 

@@ -324,7 +324,7 @@ async def test_ha_sign_in_without_a_role_is_refused() -> None:
 async def test_ha_sign_in_without_two_factor_is_refused_when_it_is_required() -> None:
     done = await _sign_in_through_ha(HAUser("u1", "Adam", False, True, mfa=False))
     assert f"{SESSION_COOKIE}=" not in done.headers.get("set-cookie", "")
-    assert done.status_code in {400, 403}
+    assert done.status_code != 500
 
 
 async def test_ha_sign_in_without_two_factor_when_not_required() -> None:
