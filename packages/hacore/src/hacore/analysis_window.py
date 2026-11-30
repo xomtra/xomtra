@@ -34,7 +34,8 @@ from typing import Any
 # Highest peak of the measurement on 0.12.0-rc.1 (34ca2ca, one run per point) and of
 # hacore.synthetic.memory on 0.12.1 (e598bf6, three runs per point), x86_64, 4 vCPU,
 # Python 3.13, DuckDB 2 (ADR 078 point c); 300 x 365 keeps 898 MiB of 0.6.1 and
-# 700 x 120 the 717 MiB of the first CI run of the check (GitHub ubuntu-26.04). One run varies by about 10 %, so a point
+# 700 x 120 the 717 MiB of the first CI run of the check (GitHub ubuntu-26.04).
+# One run varies by about 10 %, so a point
 # keeps the highest peak measured. The nightly job memory of validation.yml re-measures
 # a point per row and fails when a peak is more than 10 % above this table (point 10).
 CORRELATION_PEAK_MIB: Mapping[int, Mapping[int, int]] = {
