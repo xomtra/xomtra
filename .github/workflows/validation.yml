@@ -134,7 +134,9 @@ jobs:
       - name: Null and inserted events, 5 archetypes x 4 seasons x 5 seeds, 100 series
         run: |
           uv run python -m hacore.synthetic.anomaly_eval --seeds 5 --series 100 | tee anomalies.json
+          status=${PIPESTATUS[0]}
           { echo "### Anomalies on synthetic households"; echo '```json'; cat anomalies.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
   cross-household:
     name: cross-household null (IDEAL)

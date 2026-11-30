@@ -162,7 +162,7 @@ def _ratio(a: float, b: float) -> float | None:
 def summarise(null: list[Result], planted: list[Result]) -> dict[str, Any]:
     anomalies = sum(r.anomalies for r in null)
     weather = sum(r.anomalies_weather for r in null)
-    scanned = sum(r.weeks_scanned for r in null)
+    weeks = sum(r.weeks_scanned for r in null)
     grid = sum(r.weeks_grid for r in null)
     by_start: dict[str, dict[str, Any]] = {}
     for start in sorted({r.start for r in null}):
@@ -187,12 +187,12 @@ def summarise(null: list[Result], planted: list[Result]) -> dict[str, Any]:
         found_n.update(r.found)
     return {
         "households": len(null),
-        "series_weeks_scanned": round(scanned, 1),
+        "series_weeks_scanned": round(weeks, 1),
         "null_anomalies": anomalies,
         "null_anomalies_weather": weather,
         "null_change_points": sum(r.change_points for r in null),
-        "per_100_series_weeks": _ratio(100 * anomalies, scanned),
-        "per_100_series_weeks_without_weather": _ratio(100 * (anomalies - weather), scanned),
+        "per_100_series_weeks": _ratio(100 * anomalies, weeks),
+        "per_100_series_weeks_without_weather": _ratio(100 * (anomalies - weather), weeks),
         "per_100_series_weeks_of_grid": _ratio(100 * anomalies, grid),
         "target_per_100": TARGET_PER_100,
         "per_100_by_start": by_start,

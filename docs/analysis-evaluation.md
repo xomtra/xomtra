@@ -131,8 +131,10 @@ once with them:
   archetype. The working target is at most 1 per 100 series-weeks; ADR 079 fixes the
   denominator and the threshold, until then the nightly job only reports.
 - **Recall of inserted events:** spikes, dropouts and drifts that end inside the scanned
-  week (an anomaly on the series overlapping the event) and level shifts (a change
-  point on the series).
+  week (an anomaly on the series overlapping the event) and level shifts that start
+  inside the 30-day change-point window (a change point on the series within 7 days of
+  the start). An event on a series the cleaning drops counts as missed; the false rate
+  counts only the series the cleaning keeps, as the nightly run does.
 
 ```sh
 uv run python -m hacore.synthetic.anomaly_eval --seeds 5 --series 100

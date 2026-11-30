@@ -97,3 +97,26 @@ def test_an_event_on_a_dropped_series_counts_as_missed(monkeypatch: pytest.Monke
     assert r.planted["spike"] == 1
     assert r.found["spike"] == 0
     assert r.dropped == 1
+
+
+def test_score_null_counts_the_kept_series_and_the_weather(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    h = generate(HouseholdSpec("apartment", 20, days=PARAMS.window_days + 1))
+    grid = corr.clean(h.grid, PARAMS.min_coverage, h.outside_temp)
+    found = [
+        {"entity_id": grid.series[0].entity_id, "flags": ["weather"]},
+        {"entity_id": grid.series[1].entity_id, "flags": []},
+    ]
+    monkeypatch.setattr(ev, "detect", lambda *_a: (grid, found, [{"entity_id": "x"}]))
+    r = ev.score_null(h)
+    outside = sum(1 for s in grid.series if s.entity_id == h.outside_temp)
+    assert outside == 1  # the outside temperature is in the grid, not counted
+    assert r.series == len(grid.series) - 1
+    assert (r.anomalies, r.anomalies_weather, r.change_points) == (2, 1, 1)
+    assert r.weeks_scanned == r.series * PARAMS.recent_days / 7
+
+
+def test_check_fails_without_households(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ev, "run", lambda **_k: ([], []))
+    assert ev.main(["--check"]) == 1
