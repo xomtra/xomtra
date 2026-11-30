@@ -173,21 +173,9 @@ REPLIES: dict[str, tuple[Any, bool]] = {
     "nested-list": ([[{"id": "totp", "enabled": True}]], False),
 }
 
-LOW_ENABLED_STRING = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N193-1 low (hardening): HAUser.from_reply takes any truthy 'enabled' "
-    "(the string 'false', a number, a list) as two-factor authentication on. Home "
-    "Assistant sends a boolean today, so this needs a changed or untrusted HA reply; "
-    "fail-closed parsing would accept only `enabled is True`. Same rule for the "
-    "connector and the admin GUI, both admit.",
-)
-
 PARAMS = [pytest.param(*value, id=name) for name, value in REPLIES.items()] + [
-    pytest.param(
-        [{"id": "totp", "enabled": "false"}], False, id="enabled-string", marks=LOW_ENABLED_STRING
-    ),
-    pytest.param([{"id": "totp", "enabled": 1}], False, id="enabled-one", marks=LOW_ENABLED_STRING),
+    pytest.param([{"id": "totp", "enabled": "false"}], False, id="enabled-string"),
+    pytest.param([{"id": "totp", "enabled": 1}], False, id="enabled-one"),
 ]
 
 
