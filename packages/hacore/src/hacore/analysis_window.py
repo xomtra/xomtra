@@ -31,17 +31,21 @@ from itertools import takewhile
 from pathlib import Path
 from typing import Any
 
-# Measured on 0.12.0-rc.1 (34ca2ca), x86_64, 4 vCPU, Python 3.13, DuckDB 2 (ADR 078
-# point c). The measurement moves into the repository with the CI memory test (ADR 078
-# point 10), which re-measures this table and fails when it grows by more than 10 %.
+# Highest peak of the measurement on 0.12.0-rc.1 (34ca2ca, one run per point) and of
+# hacore.synthetic.memory on 0.12.1 (e598bf6, three runs per point), x86_64, 4 vCPU,
+# Python 3.13, DuckDB 2 (ADR 078 point c); 300 x 365 keeps 898 MiB of 0.6.1 and
+# 700 x 120 the 717 MiB of the first CI run of the check (GitHub ubuntu-26.04).
+# One run varies by about 10 %, so a point
+# keeps the highest peak measured. The nightly job memory of validation.yml re-measures
+# a point per row and fails when a peak is more than 10 % above this table (point 10).
 CORRELATION_PEAK_MIB: Mapping[int, Mapping[int, int]] = {
-    100: {30: 162, 60: 186, 90: 201, 120: 234, 180: 267, 270: 344, 365: 419},
-    300: {30: 226, 60: 282, 90: 342, 120: 374, 180: 549, 270: 548, 365: 717},
-    500: {30: 318, 60: 392, 90: 523, 120: 567, 180: 782, 270: 783, 365: 1106},
-    700: {30: 443, 60: 506, 90: 695, 120: 605, 180: 1075, 270: 947, 365: 1500},
-    1000: {30: 667, 60: 758, 90: 924, 120: 957, 180: 1109, 270: 1321, 365: 1674},
-    1500: {30: 1213, 60: 1216, 90: 1367, 120: 1286, 180: 1677, 270: 1407, 365: 2450},
-    2000: {30: 1867, 60: 1773, 90: 1858, 120: 1962, 180: 1803, 270: 2011, 365: 3254},
+    100: {30: 165, 60: 186, 90: 211, 120: 240, 180: 268, 270: 346, 365: 430},
+    300: {30: 227, 60: 282, 90: 342, 120: 376, 180: 549, 270: 635, 365: 898},
+    500: {30: 318, 60: 392, 90: 539, 120: 578, 180: 786, 270: 927, 365: 1188},
+    700: {30: 443, 60: 530, 90: 709, 120: 717, 180: 1075, 270: 956, 365: 1535},
+    1000: {30: 670, 60: 768, 90: 928, 120: 957, 180: 1146, 270: 1324, 365: 1674},
+    1500: {30: 1213, 60: 1259, 90: 1380, 120: 1286, 180: 1678, 270: 1407, 365: 2450},
+    2000: {30: 1867, 60: 1926, 90: 1858, 120: 2004, 180: 1808, 270: 2063, 365: 3258},
 }
 WINDOWS: tuple[int, ...] = (30, 60, 90, 120, 180, 270, 365)
 SHORT_WINDOW = 30  # always computed next to the long window
