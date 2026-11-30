@@ -335,6 +335,11 @@ async def test_mcp_roles_list_and_reader_tab() -> None:
     assert f"href='{PREFIX}/roles/xomtra.Reader'" in roles.text
     assert old.status_code == 301
     assert old.headers["location"] == f"{PREFIX}/roles/xomtra.Reader"
+    async with await _client(admin, app, "u-admin") as client:
+        await client.get(f"{PREFIX}/roles/xomtra.Reader")
+    tools = [r.tool for r in admin.audit.records]
+    # The editor keeps the audit name of the former page; the old address has its own.
+    assert tools[-3:] == ["admin:roles", "admin:reader_redirect", "admin:reader"]
 
 
 async def test_reader_gets_no_roles_and_no_redirect() -> None:
