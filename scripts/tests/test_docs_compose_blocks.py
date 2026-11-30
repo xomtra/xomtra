@@ -405,6 +405,20 @@ def test_log_block_redacts_and_numbers_entities(env: dict[str, str]) -> None:
     assert "docker compose logs --since 24h" in (Path(env["STATE"]) / "log").read_text()
 
 
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+SERVICES = (
+    "mcp-server/src/xomtra_mcp",
+    "mcp-server/src/xomtra_mcp/admin",
+    "ingest/src/xomtra_ingest",
+)
+
+
+def test_services_log_in_the_format_the_block_expects() -> None:
+    for service in SERVICES:
+        main = (REPO / "services" / service / "__main__.py").read_text(encoding="utf-8")
+        assert f'format="{LOG_FORMAT}"' in main, service
+
+
 def _real_audit_lines() -> str:
     """Audit records as the product logs them: its sink, logger and log format."""
     import asyncio
@@ -415,7 +429,7 @@ def _real_audit_lines() -> str:
 
     stream = io.StringIO()
     handler = logging.StreamHandler(stream)
-    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    handler.setFormatter(logging.Formatter(LOG_FORMAT))
     audit.logger.addHandler(handler)
     level = audit.logger.level
     audit.logger.setLevel(logging.INFO)
