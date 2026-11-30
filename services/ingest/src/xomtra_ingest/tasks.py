@@ -213,12 +213,13 @@ def analysis_memory_limit_mib(
 ) -> int | None:
     """The limit of the nightly analysis process in MiB: its memory budget (ADR 078
     points 1b, 2) in ``auto``; None with a fixed window, which runs as it is, even above
-    the budget. With the stored settings unless ``stored`` is False."""
+    the budget. Without the stored settings (``stored`` False: they could not be read)
+    the window they may set is unknown, so the budget applies in both modes."""
     s = settings or IngestSettings()
     if stored:
         s = analysis_store.with_overrides(s)
-    if s.analysis_window != "auto":
-        return None
+        if s.analysis_window != "auto":
+            return None
     ram = analysis_window.mem_total_mib()
     return analysis_window.budget(s.edition.value, s.analysis_memory_budget, ram).mib
 
