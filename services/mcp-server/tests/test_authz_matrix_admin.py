@@ -49,6 +49,7 @@ PROTECTED: dict[str, frozenset[str]] = {
     "retention_setting": ADMIN_ONLY,
     "audit": ADMIN_ONLY,
     "instance": ADMIN_ONLY,
+    "ha": ADMIN_ONLY,
     "analysis": ADMIN_ONLY,
     "analysis_setting": ADMIN_ONLY,
     "answers": ADMIN_ONLY,

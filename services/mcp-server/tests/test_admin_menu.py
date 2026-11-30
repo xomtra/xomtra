@@ -189,3 +189,28 @@ async def test_reader_gets_no_findings_and_no_redirect() -> None:
     assert "Current findings" not in overview.text
     assert dismiss.status_code == 403
     assert "Your role may not open this page" in dismiss.text  # the role, not the origin check
+
+
+# ---- Home Assistant > Connection (menu PR 3) ------------------------------------------
+
+
+async def test_home_assistant_has_connection_and_instance_tabs() -> None:
+    admin, app = _session_app()
+    async with await _client(admin, app, "u-admin") as client:
+        ha = await client.get(f"{PREFIX}/ha")
+        overview = await client.get(f"{PREFIX}/")
+    assert ha.status_code == 200
+    assert "<h1>Home Assistant</h1>" in ha.text
+    assert _tabs(ha.text) == ["Connection", "Instance"]
+    assert "Entities in HA" in ha.text
+    # The overview no longer carries the connection settings.
+    assert "Entities in HA" not in overview.text
+    assert "/setup" not in overview.text
+
+
+async def test_reader_cannot_open_home_assistant() -> None:
+    admin, app = _session_app()
+    async with await _client(admin, app, "u-reader") as client:
+        ha = await client.get(f"{PREFIX}/ha")
+    assert ha.status_code == 403
+    assert "Entities in HA" not in ha.text

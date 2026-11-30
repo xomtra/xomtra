@@ -239,7 +239,13 @@ MARK = (
 # first tab the user may open; a page shows the tabs of its item above its content.
 SECTIONS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
     ("Overview", (("/", "Overview", "Overview"),)),
-    ("Home Assistant", (("/instance", "HA instance", "Instance"),)),
+    (
+        "Home Assistant",
+        (
+            ("/ha", "Home Assistant connection", "Connection"),
+            ("/instance", "HA instance", "Instance"),
+        ),
+    ),
     ("Users", (("/access", "Access", "Users"),)),
     ("MCP roles", (("/reader", "Hidden from Reader", "xomtra.Reader"),)),
     (
