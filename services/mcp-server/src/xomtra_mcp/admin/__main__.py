@@ -82,6 +82,11 @@ def print_diagnostics(settings: AdminSettings) -> int:
     app = AdminApp(settings, data=_data(settings), audit=_audit(settings))
 
     async def run() -> int:
+        try:
+            bundle = await diagnostics.collect(app)
+        except diagnostics.BundleError as err:
+            print(f"No diagnostics: {err}", file=sys.stderr)
+            return 1
         record = AuditRecord(
             tool="admin:diagnostics", decision="allowed", outcome="ok", client_id="cli"
         )
@@ -90,7 +95,6 @@ def print_diagnostics(settings: AdminSettings) -> int:
         except AuditError:
             print("The audit is unavailable; no diagnostics without a record.", file=sys.stderr)
             return 1
-        bundle = await diagnostics.collect(app)
         print(json.dumps(bundle, ensure_ascii=False, indent=2, default=str))
         return 0
 

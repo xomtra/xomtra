@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import ipaddress
+import logging
 import os
 import platform
 import shutil
@@ -39,7 +40,12 @@ from xomtra_mcp.admin import status
 if TYPE_CHECKING:
     from xomtra_mcp.admin.app import AdminApp
 
+logger = logging.getLogger(__name__)
+
 FORMAT = 1
+# Longest text value: versions, time zones, timestamps and the fixed sentences of
+# status.explain fit; a value that does not is not what the allowlist intends.
+MAX_TEXT = 200
 FILENAME = "xomtra-diagnostics-{version}-{date}.json"
 # Names that only a home network resolves; any other name is "name".
 _LOCAL_SUFFIXES = (".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain")
@@ -113,6 +119,10 @@ def check(bundle: dict[str, Any]) -> dict[str, Any]:
             raise BundleError(f"config.{name}: not allowed {sorted(extra)}")
         if any(not isinstance(v, bool | int | float | str | None) for v in values.values()):
             raise BundleError(f"config.{name}: only plain values")
+    for section, value in bundle.items():
+        for key, leaf in value.items() if isinstance(value, dict) else ():
+            if isinstance(leaf, str) and len(leaf) > MAX_TEXT:
+                raise BundleError(f"{section}.{key}: text longer than {MAX_TEXT}")
     roles = bundle.get("tokens", {}).get("active_by_role", {})
     if any(not isinstance(n, int) for n in roles.values()):
         raise BundleError("tokens: only counts")
@@ -255,22 +265,26 @@ def _tokens(app: AdminApp) -> dict[str, Any]:
     return {"active_by_role": dict(sorted(active.items()))}
 
 
+def _version(app: AdminApp) -> dict[str, Any]:
+    return {
+        "xomtra": __version__,
+        "edition": str(edition_from_env()),
+        "install": "addon" if app.settings.auth_mode == "ingress" else "compose",
+        "arch": platform.machine(),
+        "python": platform.python_version(),
+        "duckdb": duckdb.__version__,
+    }
+
+
 async def collect(app: AdminApp) -> dict[str, Any]:
     """The bundle; each section that fails is left empty rather than failing it all."""
     bundle: dict[str, Any] = {
         "format": FORMAT,
         "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
-        "version": {
-            "xomtra": __version__,
-            "edition": str(edition_from_env()),
-            "install": "addon" if app.settings.auth_mode == "ingress" else "compose",
-            "arch": platform.machine(),
-            "python": platform.python_version(),
-            "duckdb": duckdb.__version__,
-        },
-        "environment": await asyncio.to_thread(_environment, app),
     }
     parts: tuple[tuple[str, Callable[[], Awaitable[dict[str, Any]]]], ...] = (
+        ("version", functools.partial(asyncio.to_thread, _version, app)),
+        ("environment", functools.partial(asyncio.to_thread, _environment, app)),
         ("config", functools.partial(asyncio.to_thread, _config, app)),
         ("home_assistant", functools.partial(_home_assistant, app)),
         ("lake", functools.partial(asyncio.to_thread, _lake, app)),
@@ -279,11 +293,13 @@ async def collect(app: AdminApp) -> dict[str, Any]:
     for name, part in parts:
         try:
             bundle[name] = await part()
-        except Exception:  # "unavailable" is itself a diagnosis
+        except Exception as err:  # "unavailable" is itself a diagnosis
+            # Only the class: a message may hold an address or a token.
+            logger.warning("Diagnostics: section %s unavailable (%s)", name, type(err).__name__)
             bundle[name] = {}
     return check(bundle)
 
 
 def filename(bundle: dict[str, Any]) -> str:
     date = str(bundle["created_at"])[:10]
-    return FILENAME.format(version=bundle["version"]["xomtra"], date=date)
+    return FILENAME.format(version=bundle.get("version", {}).get("xomtra", "unknown"), date=date)

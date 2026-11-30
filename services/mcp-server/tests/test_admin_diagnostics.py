@@ -163,5 +163,24 @@ class FailingAudit(MemoryAuditSink):
 async def test_no_bundle_without_audit(ha_down: None) -> None:
     async with _client(_app(FailingAudit())) as client:
         got = await client.get("/admin/diagnostics")
-    assert got.status_code != 200
-    assert "format" not in got.text
+    assert got.status_code == 503
+    assert not got.headers["content-type"].startswith("application/json")
+    assert "content-disposition" not in got.headers
+
+
+async def test_a_failing_section_leaves_it_empty(
+    ha_down: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(app: AdminApp) -> dict[str, Any]:
+        raise RuntimeError(f"secret {HA_TOKEN}")
+
+    monkeypatch.setattr(diagnostics, "_environment", boom)
+    bundle = await diagnostics.collect(_app())
+    assert bundle["environment"] == {}
+    assert bundle["version"]["xomtra"]
+    assert HA_TOKEN not in json.dumps(bundle)
+
+
+def test_check_refuses_long_text() -> None:
+    with pytest.raises(BundleError):
+        check({"format": 1, "home_assistant": {"version": "x" * 500}})
