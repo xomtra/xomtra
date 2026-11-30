@@ -99,8 +99,10 @@ SENTINEL
 dc exec -T dagster-daemon python - < "$REPO/scripts/ci/upgrade_snapshot.py" | tail -n 1 > "$WORK/before.json"
 cat "$WORK/before.json" | cut -c1-400
 
-# 2. The upgrade: the new compose directory over the old one; .env and volumes stay.
-dc stop
+# 2. The upgrade as docs/setup/docker.md describes it: the new compose directory over the
+# old one and `up -d` on the running stack; .env and volumes stay. (Without a stop, so
+# that a service compose does not recreate keeps its old configuration, as it would for
+# a user.)
 cp -a "$REPO/deploy/compose/." "$COMPOSE_DIR/"
 sed -i -E '/^XOMTRA_(MCP|INGEST|CADDY)_IMAGE=/d' "$COMPOSE_DIR/.env"
 {
@@ -131,6 +133,20 @@ print("token of the previous version works, role", info.effective_role)
 PY
 dc exec -T admin python -c \
   "import urllib.request as u; assert u.urlopen('http://127.0.0.1:8100/healthz').status == 200"
+# Master, volume server and filer of SeaweedFS have no authentication: from another
+# container of the backend network (MCP) only S3 answers.
+dc exec -T mcp python - <<'PY'
+import socket
+
+for port in (9333, 19333, 8080, 18080, 8888, 18888):
+    try:
+        socket.create_connection(("seaweedfs", port), timeout=5).close()
+    except OSError:
+        continue
+    raise SystemExit(f"MCP reaches seaweedfs:{port} (no authentication there)")
+socket.create_connection(("seaweedfs", 8333), timeout=5).close()
+print("from MCP, SeaweedFS answers only on S3")
+PY
 # The analyses run on the upgraded data.
 dc exec -T dagster-daemon xomtra-ingest sync
 dc exec -T dagster-daemon xomtra-ingest catalog

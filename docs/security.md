@@ -193,6 +193,10 @@ stored, the caller gets an error instead of the data.
   and `/.well-known/*` only from Claude's published IP ranges (`CLAUDE_IP_RANGES`);
   `/healthz` and everything else is refused. HSTS, `nosniff`, `Referrer-Policy:
   no-referrer`, no `Server` header.
+- **Object storage (Docker):** SeaweedFS answers in the internal network on S3 (8333) only,
+  with its keys. Its master, volume server and filer have no authentication and listen on
+  the container's loopback (from 0.12.2; before, any container of the internal network
+  could read, write and delete lake files through them).
 
 ## 8. Secrets
 
