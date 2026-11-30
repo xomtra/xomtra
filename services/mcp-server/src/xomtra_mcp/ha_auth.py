@@ -181,7 +181,7 @@ async def delete_ha_session(ha_url: str, access_token: str, refresh_token_id: st
     """Delete the HA refresh token (the whole HA session) as its own user; best effort."""
     try:
         async with HAClient(ha_url, access_token, timeout=10) as ha:
-            await ha.send_command("auth/delete_refresh_token", refresh_token_id=refresh_token_id)
+            await ha.delete_refresh_token(refresh_token_id)
     except (HAError, TimeoutError):
         logger.warning("Could not delete the Home Assistant session of a closed sign-in")
 

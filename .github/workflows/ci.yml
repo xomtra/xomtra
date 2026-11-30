@@ -302,8 +302,12 @@ jobs:
           docker run -d --name ha --network xomtra_egress \
             -v "$GITHUB_WORKSPACE/packages/hacore/tests/contract/ha-config:/config" \
             "$HA_IMAGE_CURRENT"
-          XOMTRA_HA_TOKEN=$(docker compose run --rm --no-deps -T ingest-stream \
-            python -c "from hacore.onboarding import onboard; print(onboard('http://ha:8123').user_token)" \
+          # Onboarding is a test helper outside the image (ADR 107 point 4): mounted only
+          # into this throwaway container.
+          XOMTRA_HA_TOKEN=$(docker compose run --rm --no-deps -T \
+            -v "$GITHUB_WORKSPACE/testing:/opt/xomtra-testing:ro" \
+            -e PYTHONPATH=/opt/xomtra-testing ingest-stream \
+            python -c "from xomtra_testing.onboarding import onboard; print(onboard('http://ha:8123').user_token)" \
             | tail -n 1)
           export XOMTRA_HA_TOKEN
           echo "::add-mask::$XOMTRA_HA_TOKEN"

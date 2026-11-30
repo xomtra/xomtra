@@ -24,3 +24,7 @@ class HACommandError(HAError):
         super().__init__(f"{code}: {message}")
         self.code = code
         self.message = message
+
+
+class HACommandNotAllowedError(HAError, PermissionError):
+    """xomtra refused to send a command outside its read only allowlist (ADR 107)."""

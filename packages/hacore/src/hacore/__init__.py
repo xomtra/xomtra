@@ -4,6 +4,7 @@ from hacore.client import HAClient, websocket_url
 from hacore.errors import (
     HAAuthError,
     HACommandError,
+    HACommandNotAllowedError,
     HAConnectionError,
     HAError,
     HAProtocolError,
@@ -27,6 +28,7 @@ __all__ = [
     "HAAuthError",
     "HAClient",
     "HACommandError",
+    "HACommandNotAllowedError",
     "HAConnectionError",
     "HAError",
     "HAProtocolError",

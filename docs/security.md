@@ -7,18 +7,39 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 ## 1. Read only towards Home Assistant
 
 - xomtra reads states, history, registries and statistics over the Home Assistant
-  WebSocket API (`packages/hacore`). The only commands it sends are reads
-  (`get_states`, `get_config`, `config/*_registry/list`, `recorder/list_statistic_ids`,
-  `recorder/statistics_during_period`, `history/history_during_period`,
-  `subscribe_events` for `state_changed`) and
-  `auth/current_user` at sign-in. It never calls a service.
+  WebSocket API (`packages/hacore`). The client `HAClient` sends only the commands of a
+  fixed **allowlist** (`hacore.client.READ_COMMANDS`, ADR 107) and refuses any other
+  before sending it: `get_states`, `get_config`,
+  `config/{area,floor,label,device,entity}_registry/list`, `history/history_during_period`, `recorder/list_statistic_ids`,
+  `recorder/statistics_during_period`, `subscribe_events` only for `state_changed`,
+  `unsubscribe_events`, `ping`, and at sign-in `auth/current_user` and
+  `config/auth/list` (optional user directory). The single command that changes
+  something, `auth/delete_refresh_token`, is not on the list: only the method
+  `HAClient.delete_refresh_token` sends it, with nothing but the id, and only the sign-in
+  calls it, to delete the Home Assistant session issued for the person signing in, so
+  that xomtra keeps none (ADR 084). `call_service`, scripts,
+  events and every `config/*/create|update|delete` are refused by xomtra itself
+  (`test_ha_allowlist.py`, which also checks that every command in the code is on the
+  list). Extending the list is a pull request labelled `security`.
+- The allowlist covers the WebSocket API. Over HTTP xomtra talks to Home Assistant only
+  for the sign-in with a Home Assistant account (OAuth): it sends the browser to
+  `/auth/authorize`, exchanges the code at `/auth/token` and revokes the refresh token
+  it got at `/auth/revoke` (ADR 084); the negative tests check that the runtime code
+  names none of the known REST endpoints of Home Assistant that change something (a
+  list, not a proof). A refused WebSocket command is logged as a warning with its name;
+  it is a bug of xomtra, not an action of a user, so it is not an audit record.
+- Test helpers that create users and tokens in a throwaway Home Assistant
+  (`testing/xomtra_testing`) are not part of the images; an import-linter contract keeps
+  the runtime code from importing them.
 - Home Assistant has no read-only tokens: a token carries all rights of its user. The
   guarantee is xomtra's code, not a permission in Home Assistant. Hence:
   - with Docker or the VM, give xomtra a **separate Home Assistant user without admin
     rights** ([docker.md](setup/docker.md)); the contract tests check that such a token
-    cannot change anything (`test_admin_only_commands_are_refused`);
+    cannot change the configuration of Home Assistant
+    (`test_admin_only_commands_are_refused`), and xomtra's own allowlist prevents
+    service calls;
   - the add-on uses the token the Supervisor gives it (`homeassistant_api: true`); that
-    token could do more, and xomtra still only reads.
+    token could do more; the allowlist in `HAClient` limits what xomtra sends with it.
 - The AI client never talks to Home Assistant. It gets MCP tools that read xomtra's own
   copy of the data (the lake); there is no tool that writes or controls anything.
 - The **MCP server holds no Home Assistant token** (ADR 098). It is the service that

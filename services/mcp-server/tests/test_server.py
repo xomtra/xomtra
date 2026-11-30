@@ -5,10 +5,10 @@ from fastmcp import Client
 from fastmcp.server.auth.providers.azure import AzureProvider
 from pydantic import SecretStr
 
-from hacore.testing import VALID_TOKEN, FakeHA, running_fake_ha
 from xomtra_mcp.config import Settings
 from xomtra_mcp.identity import identity_from_claims
 from xomtra_mcp.server import build_auth, create_server
+from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA, running_fake_ha
 
 
 @pytest.fixture

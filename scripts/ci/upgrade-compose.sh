@@ -56,8 +56,11 @@ cat "$COMPOSE_DIR/.env"
 dc up --no-start ingest-stream
 docker run -d --name "$HA" --network "${COMPOSE_PROJECT_NAME}_egress" --network-alias ha \
   -v "$REPO/packages/hacore/tests/contract/ha-config:/config" "$HA_IMAGE" >/dev/null
-token=$(dc run --rm --no-deps -T ingest-stream python -c \
-  "from hacore.onboarding import onboard; print(onboard('http://ha:8123').user_token)" | tail -n 1)
+# Onboarding is a test helper outside the images (ADR 107 point 4), mounted only here; it
+# works with the image of the previous release as well.
+token=$(dc run --rm --no-deps -T -v "$REPO/testing:/opt/xomtra-testing:ro" \
+  -e PYTHONPATH=/opt/xomtra-testing ingest-stream python -c \
+  "from xomtra_testing.onboarding import onboard; print(onboard('http://ha:8123').user_token)" | tail -n 1)
 echo "::add-mask::$token"
 {
   echo "XOMTRA_HA_URL=http://ha:8123"
@@ -131,6 +134,17 @@ print("token of the previous version works, role", info.effective_role)
 PY
 dc exec -T admin python -c \
   "import urllib.request as u; assert u.urlopen('http://127.0.0.1:8100/healthz').status == 200"
+# The test helpers (onboarding, client without the allowlist) are not in the images
+# (ADR 107 point 4).
+# Each service must answer "missing": a failed exec does not count as proof.
+for module in xomtra_testing hacore.onboarding hacore.testing; do
+  for service in mcp dagster-daemon; do
+    found=$(dc exec -T "$service" python -c \
+      "import importlib.util as u; print('missing' if u.find_spec('$module') is None else 'found')" |
+      tail -n 1)
+    test "$found" = missing || { echo "$module in $service: $found" >&2; exit 1; }
+  done
+done
 # The analyses run on the upgraded data.
 dc exec -T dagster-daemon xomtra-ingest sync
 dc exec -T dagster-daemon xomtra-ingest catalog

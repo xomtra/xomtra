@@ -8,7 +8,7 @@ import pytest_asyncio
 
 from hacore.bronze import ensure_schema
 from hacore.lake import connect_local, install_extensions
-from hacore.testing import FakeHA, running_fake_ha
+from xomtra_testing.fake_ha import FakeHA, running_fake_ha
 
 
 @pytest_asyncio.fixture

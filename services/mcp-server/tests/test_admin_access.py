@@ -12,12 +12,12 @@ import httpx2
 import pytest
 from pydantic import SecretStr
 
-from hacore.testing import VALID_TOKEN, FakeHA, running_fake_ha
 from xomtra_mcp.admin.app import SESSION_COOKIE, AdminApp
 from xomtra_mcp.admin.config import AdminSettings
 from xomtra_mcp.audit import MemoryAuditSink
 from xomtra_mcp.ha_auth import HomeAssistantLogin
 from xomtra_mcp.tokens import MemoryTokenStore, token_hash
+from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA, running_fake_ha
 
 BASE = "https://xomtra.lan"
 

@@ -9,7 +9,7 @@ from hacore import bronze
 from hacore.ha_instance import Identity, InstanceGate, MemoryInstanceStore, fingerprint
 from hacore.history import StateRow, iso_to_us
 from hacore.stream import StateStream, StreamSettings
-from hacore.testing import VALID_TOKEN, FakeHA
+from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA
 
 FAST = StreamSettings(flush_interval=0.1, ping_interval=0.5, reconnect_min=0.05, reconnect_max=0.1)
 

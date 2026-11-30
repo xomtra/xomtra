@@ -10,7 +10,7 @@ from hacore import (
     HAConnectionError,
     websocket_url,
 )
-from hacore.testing import VALID_TOKEN, FakeHA
+from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA
 
 
 @pytest.mark.parametrize(
