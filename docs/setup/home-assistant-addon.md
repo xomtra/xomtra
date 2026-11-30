@@ -49,8 +49,8 @@ the user in and its Ingress proxy (the Supervisor, `172.30.32.2`) passes the use
 (`XOMTRA_AUTH_MODE=ingress`) and refuses everything else. The sidebar entry only hides
 the panel from other users; the GUI itself checks that the user is a Home Assistant
 administrator (the groups the Supervisor sends, or else Home Assistant's user list) and
-refuses other users unless xomtra's database already gives them a role (the add-on has
-no page *Users* to give one). If Home Assistant's user list cannot be read, nobody is an admin of
+refuses every other user for whom xomtra's database holds no role. The add-on has no
+page *Users* to set one, so normally only Home Assistant administrators get in. If Home Assistant's user list cannot be read, nobody is an admin of
 xomtra until it can. Every page view is in the
 audit with the Home Assistant user. Port 8100 is not published outside the add-on.
 
