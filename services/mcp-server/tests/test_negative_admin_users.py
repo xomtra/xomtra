@@ -6,8 +6,8 @@ the former page Access, cannot change roles or disconnect anyone, do not see the
 connectors on their tokens page and cannot issue a token above their role; behind
 Home Assistant Ingress (add-on) there are no users at all.
 
-Findings were kept as strict xfail (``NEG-U<n>``) until the code changed; NEG-U1 failed
-on the code of #165 before its fix (xomtra#166) and the marker was removed with the fix.
+These tests came as xomtra#166 against the code of #165. Findings were kept as strict
+xfail (``NEG-U<n>``); NEG-U1 failed there, was fixed in #165 and lost its marker.
 """
 
 import hashlib
