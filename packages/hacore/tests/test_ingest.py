@@ -4,7 +4,7 @@ from typing import Any
 import duckdb
 
 from hacore import HAClient, ingest
-from hacore.testing import VALID_TOKEN, FakeHA
+from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA
 
 NOW = datetime(2026, 3, 1, 12, tzinfo=UTC)
 

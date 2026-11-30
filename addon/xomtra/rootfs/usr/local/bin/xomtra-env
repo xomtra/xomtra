@@ -1,10 +1,13 @@
 #!/bin/sh
-# Prints the environment of the xomtra services (sourced by every s6 service):
-# generated secrets from /data/secrets.env and the add-on options from
-# /data/options.json. Run by `. xomtra-env`.
+# The common environment of the xomtra services (sourced by every s6 run script, as
+# root): the add-on options from /data/options.json, no secrets. Each service reads its
+# own secrets from XOMTRA_SECRETS_FILE (ADR 107 point 3). Run by `. xomtra-env`.
 set -eu
-SECRETS=/data/secrets.env
 OPTIONS=/data/options.json
+
+container_env() { # NAME: a variable of the container's environment (root only)
+  cat "/run/s6/container_environment/$1" 2>/dev/null || true
+}
 
 opt() { # KEY DEFAULT
   python3 -c 'import json,sys
@@ -13,8 +16,22 @@ except FileNotFoundError: v = None
 print(sys.argv[3] if v in (None, "") else v)' "$OPTIONS" "$1" "$2"
 }
 
+budget() { # VALUE: the memory budget of the analysis (ADR 078). The Supervisor refuses
+  # what is not a size; a size the ingest would refuse (below 128 MiB) prints auto and
+  # a line on stderr instead of stopping the worker.
+  python3 -c 'import re,sys
+v = sys.argv[1].strip()
+m = re.fullmatch(r"(\d+(?:[.,]\d+)?)[ \t]*([KMGT])(?:i?B)?", v, re.IGNORECASE)
+mib = float(m.group(1).replace(",", ".")) * {"K": 1 / 1024, "M": 1, "G": 1024, "T": 1048576}[m.group(2).upper()] if m else 0
+if v.lower() not in ("", "auto") and mib < 128:
+    print(f"xomtra: analysis_memory_budget {v!r} is not a size of at least 128MiB, using auto", file=sys.stderr)
+print(v if mib >= 128 else "auto")' "$1"
+}
+
 set -a
-. "$SECRETS"
+PATH=/app/.venv/bin:/usr/lib/postgresql/17/bin:/command:/usr/local/bin:/usr/bin:/bin
+PYTHONUNBUFFERED=1
+XOMTRA_DUCKDB_EXTENSION_DIR=/app/duckdb_extensions
 PGHOST=127.0.0.1
 XOMTRA_EDITION=lite
 XOMTRA_ACCESS_MODE=local
@@ -22,28 +39,26 @@ XOMTRA_LAKE_DATA_PATH=/data/lake
 XOMTRA_LAKE_PG_HOST=127.0.0.1
 XOMTRA_LAKE_PG_DB=ducklake
 XOMTRA_LAKE_PG_USER=ducklake
-XOMTRA_LAKE_PG_PASSWORD=$DUCKLAKE_PG_PASSWORD
 XOMTRA_OPS_PG_HOST=127.0.0.1
 XOMTRA_OPS_PG_USER=xomtra_ops
-XOMTRA_OPS_PG_PASSWORD=$OPS_PG_PASSWORD
 XOMTRA_SQLMESH_PG_DB=sqlmesh
 XOMTRA_WORKER_PG_DB=ops
 XOMTRA_ANALYSIS_SETTINGS_DB=audit
 XOMTRA_AUDIT_PG_HOST=127.0.0.1
 XOMTRA_AUDIT_PG_DB=audit
-# Home Assistant through the Supervisor proxy, with the add-on's own token.
+# Home Assistant through the Supervisor proxy; its token (the add-on's own) only for
+# the worker and the admin GUI (XOMTRA_HA_TOKEN in their run scripts).
 XOMTRA_HA_URL=http://supervisor/core
-XOMTRA_HA_TOKEN=${SUPERVISOR_TOKEN:-}
 # Time zone (ADR 108): no XOMTRA_TIMEZONE, so a choice in the admin GUI wins; else
 # Home Assistant's, and before the first connection TZ, which the Supervisor sets to
 # Home Assistant's too (kept by s6 in the container environment).
-TZ=${TZ:-$(cat /run/s6/container_environment/TZ 2>/dev/null || true)}
+TZ=${TZ:-$(container_env TZ)}
 XOMTRA_LOG_LEVEL=$(opt log_level info | tr '[:lower:]' '[:upper:]')
 XOMTRA_STATES_RETENTION_DAYS=$(opt states_retention_days 90)
 XOMTRA_STATISTICS_5MIN_RETENTION_DAYS=$(opt statistics_5min_retention_days 90)
 XOMTRA_STATISTICS_HOUR_RETENTION_DAYS=$(opt statistics_hour_retention_days 1825)
 XOMTRA_MCP_URL=$(opt mcp_url "")
+XOMTRA_ANALYSIS_MEMORY_BUDGET=$(budget "$(opt analysis_memory_budget auto)")
 XOMTRA_DUCKDB_THREADS=2
-XOMTRA_DUCKDB_TEMP_DIR=/data/duckdb-tmp
 XOMTRA_DUCKDB_MAX_TEMP_SIZE=8GB
 set +a

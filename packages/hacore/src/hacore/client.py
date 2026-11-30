@@ -26,6 +26,7 @@ from websockets.exceptions import ConnectionClosed, WebSocketException
 from hacore.errors import (
     HAAuthError,
     HACommandError,
+    HACommandNotAllowedError,
     HAConnectionError,
     HAProtocolError,
 )
@@ -39,6 +40,73 @@ DEFAULT_TIMEOUT = 30.0
 # Registry and history responses of larger installations easily exceed the websockets
 # default (1 MiB).
 DEFAULT_MAX_MESSAGE_SIZE = 64 * 1024 * 1024
+
+#: The only WebSocket commands xomtra sends to Home Assistant (ADR 107 point 1). Home
+#: Assistant has no read-only tokens, so this list in the client is what keeps xomtra
+#: read only: a command outside it is refused before it is sent, whatever the caller.
+#: Extending it needs a pull request labelled ``security``; the contract test
+#: ``test_ha_allowlist.py`` checks that every call in the runtime code is covered.
+READ_COMMANDS: frozenset[str] = frozenset(
+    {
+        # Live states and configuration (ingest, setup check, instance identity).
+        "get_states",
+        "get_config",
+        # Registries (ingest, exclusions, instance identity ADR 096).
+        "config/area_registry/list",
+        "config/floor_registry/list",
+        "config/label_registry/list",
+        "config/device_registry/list",
+        "config/entity_registry/list",
+        # Backfill from the recorder.
+        "history/history_during_period",
+        "recorder/list_statistic_ids",
+        "recorder/statistics_during_period",
+        # Live stream; subscribe_events only for state_changed (check_command).
+        "subscribe_events",
+        "unsubscribe_events",
+        "ping",
+        # Sign-in with a Home Assistant account (ADR 081, 084): who signed in, and the
+        # optional user directory (admins only, ADR 098).
+        "auth/current_user",
+        "config/auth/list",
+    }
+)
+#: The only command that changes something (ADR 084): it deletes the refresh token Home
+#: Assistant just issued for the person signing in, so that xomtra holds no Home
+#: Assistant session of theirs. Not on READ_COMMANDS: only
+#: :meth:`HAClient.delete_refresh_token` sends it, with that one field, and only the
+#: sign-in code calls that method (contract test).
+SIGN_IN_COMMAND = "auth/delete_refresh_token"
+#: Event types the live stream may subscribe to (ADR 107 point 1).
+SUBSCRIBABLE_EVENTS: frozenset[str] = frozenset({"state_changed"})
+
+
+def check_command(message: JSON, *, sign_in: bool = False) -> None:
+    """Raise :class:`HACommandNotAllowedError` unless ``message`` is an allowed read (or,
+    with ``sign_in``, the revocation of the session of the person signing in)."""
+    command = message.get("type")
+    if sign_in:
+        if (
+            type(command) is not str
+            or command != SIGN_IN_COMMAND
+            or set(message)
+            != {
+                "type",
+                "refresh_token_id",
+            }
+        ):
+            raise HACommandNotAllowedError(f"Command {command!r} is not allowed (read only)")
+        return
+    # Exactly str: a subclass could compare equal to an allowed name and still be sent
+    # as another one; anything else (list, dict) is refused, not a TypeError.
+    if type(command) is not str or command not in READ_COMMANDS:
+        raise HACommandNotAllowedError(f"Command {command!r} is not allowed (read only)")
+    if command == "subscribe_events":
+        event_type = message.get("event_type")
+        if type(event_type) is not str or event_type not in SUBSCRIBABLE_EVENTS:
+            raise HACommandNotAllowedError(
+                f"Subscription to {event_type!r} is not allowed (read only)"
+            )
 
 
 def websocket_url(base_url: str) -> str:
@@ -228,8 +296,10 @@ class HAClient:
     # -- commands --------------------------------------------------------------------
 
     async def _send(
-        self, message: JSON, *, subscription: EventCallback | None = None
+        self, message: JSON, *, subscription: EventCallback | None = None, sign_in: bool = False
     ) -> tuple[int, asyncio.Future[Any]]:
+        # Before anything else: a refused command is never sent, connected or not.
+        self._check_command(message, sign_in=sign_in)
         if not self.connected or self._ws is None:
             raise HAConnectionError("Not connected to Home Assistant")
         msg_id = next(self._ids)
@@ -246,11 +316,30 @@ class HAClient:
             raise HAConnectionError("Connection to Home Assistant lost") from err
         return msg_id, future
 
+    def _check_command(self, message: JSON, *, sign_in: bool = False) -> None:
+        try:
+            check_command(message, sign_in=sign_in)
+        except HACommandNotAllowedError:
+            # Only the command name: a payload could hold anything.
+            logger.warning("Refused to send %r to Home Assistant (read only)", message.get("type"))
+            raise
+
     async def send_command(self, command_type: str, **payload: Any) -> Any:
         """Send a command and return its ``result`` payload."""
         _, future = await self._send({"type": command_type, **payload})
         async with asyncio.timeout(self._timeout):
             return await future
+
+    async def delete_refresh_token(self, refresh_token_id: str) -> None:
+        """Delete the Home Assistant session (refresh token) of the person signing in,
+        with their own access token (ADR 084). The one write xomtra sends; only the
+        sign-in code may call it (contract test)."""
+        if type(refresh_token_id) is not str or not refresh_token_id:
+            raise HACommandNotAllowedError("A refresh token id is required")
+        message = {"type": SIGN_IN_COMMAND, "refresh_token_id": refresh_token_id}
+        _, future = await self._send(message, sign_in=True)
+        async with asyncio.timeout(self._timeout):
+            await future
 
     async def ping(self) -> None:
         _, future = await self._send({"type": "ping"})

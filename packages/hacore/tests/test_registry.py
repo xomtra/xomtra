@@ -1,7 +1,7 @@
 import pytest
 
 from hacore import HAClient, fetch_registries
-from hacore.testing import VALID_TOKEN, FakeHA
+from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA
 
 FLOORS = [{"floor_id": "ground", "name": "Ground floor", "level": 0}]
 AREAS = [

@@ -47,7 +47,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["hacore", "xomtra_ingest", "xomtra_mcp"]
+known-first-party = ["hacore", "xomtra_ingest", "xomtra_mcp", "xomtra_testing"]
 
 [tool.ruff.lint.per-file-ignores]
 "**/tests/**" = ["S101", "S104", "S105", "S106", "S608", "PLR2004", "PLC0415", "ASYNC109", "ASYNC110"]
@@ -62,6 +62,7 @@ python_version = "3.13"
 strict = true
 files = [
   "packages/hacore/src", "services/mcp-server/src", "services/ingest/src", "scripts/release.py",
+  "testing/xomtra_testing",
 ]
 warn_unused_ignores = true
 
@@ -76,6 +77,8 @@ testpaths = [
   "packages/hacore/tests", "services/mcp-server/tests", "services/ingest/tests", "scripts/tests",
 ]
 addopts = "--import-mode=importlib -ra"
+# Test helpers outside the runtime packages (ADR 107 point 4).
+pythonpath = ["testing"]
 markers = [
   "contract: needs a real Home Assistant (XOMTRA_CONTRACT_HA_URL)",
   "postgres: needs a Postgres superuser (XOMTRA_TEST_PG_DSN)",
@@ -124,8 +127,6 @@ forbidden_modules = [
   "hacore.ingest",
   "hacore.bronze",
   "hacore.ha_connection",
-  "hacore.onboarding",
-  "hacore.testing",
   "hacore.areas",
   "hacore.exclusions",
   "hacore.actionability",
@@ -142,3 +143,11 @@ source_modules = [
   "hacore.analysis_settings",
 ]
 forbidden_modules = ["hacore.lake", "duckdb", "psycopg2", "httpx", "aiohttp", "websockets"]
+
+# Test helpers (fake Home Assistant, onboarding, client without the allowlist) stay out
+# of the runtime code (ADR 107 point 4); they are not even installed in the images.
+[[tool.importlinter.contracts]]
+name = "Runtime code does not import the test helpers"
+type = "forbidden"
+source_modules = ["hacore", "xomtra_mcp", "xomtra_ingest"]
+forbidden_modules = ["xomtra_testing"]

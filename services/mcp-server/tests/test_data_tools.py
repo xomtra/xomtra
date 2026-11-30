@@ -173,6 +173,14 @@ async def test_get_findings(data: DataAccess) -> None:
     assert conf["group_coverage"] == 0.25
     assert "hypotheses" in conf["note"]
     assert "ungrouped" not in conf
+    # How the window was chosen (ADR 078 point 8): shorter than a year, series left out.
+    (window,) = corr["windows"]
+    assert window["window_days"] == 30
+    assert window["mode"] == "auto"
+    assert window["reason"] == "longer windows exceed the budget"
+    assert window["series_dropped"] == 2
+    assert "not a year" in window["note"]
+    assert "2 candidate series" in window["note"]
     with pytest.raises(ToolError, match="denied"):
         await call(server(data, READER), "get_findings", entity_id="person.jana")
 
@@ -275,6 +283,7 @@ async def test_empty_lake(tmp_path: Path) -> None:
         findings = await call(srv, "get_findings")
         assert findings["findings"] == []
         assert "not built yet" in findings["note"]
+        assert findings["windows"] == []
         with pytest.raises(ToolError, match="not built yet"):
             await call(srv, "describe_entity", entity_id="sensor.x")
     finally:
@@ -352,3 +361,46 @@ async def test_reader_setting_from_the_admin_page(data: DataAccess) -> None:
     default = reader_server(data, None)
     found = await call(default, "query_sql", sql="SELECT entity_id FROM entities")
     assert "device_tracker.phone" not in {r["entity_id"] for r in found["rows"]}
+
+
+def test_windows_of_runs_before_the_upgrade() -> None:
+    """ADR 078 point 8: a run table from before the window columns still returns the
+    confidence and the windows (without mode and reason); no table returns nothing."""
+    from contextlib import contextmanager
+    from datetime import UTC, datetime
+
+    import duckdb
+
+    from xomtra_mcp.data import DataAccess
+
+    con = duckdb.connect()
+    con.execute("ATTACH ':memory:' AS lake")
+
+    class Stub:
+        _rows = staticmethod(DataAccess._rows)
+        _compact = staticmethod(DataAccess._compact)
+
+        @contextmanager
+        def trusted_cursor(self):  # type: ignore[no-untyped-def]
+            yield con.cursor()
+
+    assert DataAccess._last_runs(Stub()) == {"confidence": [], "windows": []}  # type: ignore[arg-type]
+    con.execute("CREATE SCHEMA lake.catalog")
+    con.execute(
+        "CREATE TABLE lake.catalog.analysis_run (finding_type VARCHAR, window_days INTEGER, "
+        "run_at TIMESTAMPTZ, series INTEGER, pairs_tested BIGINT, findings INTEGER, "
+        "confidence VARCHAR, reasons VARCHAR[], entities INTEGER, group_coverage DOUBLE, "
+        "drivers INTEGER, ungrouped VARCHAR[])"
+    )
+    con.execute(
+        "INSERT INTO lake.catalog.analysis_run VALUES ('correlation', 90, $now, 40, 780, 3, "
+        "'ok', [], 20, 0.9, 1, ['sensor.secret'])",
+        {"now": datetime(2026, 6, 1, tzinfo=UTC)},
+    )
+    runs = DataAccess._last_runs(Stub())  # type: ignore[arg-type]
+    (window,) = runs["windows"]
+    assert window["window_days"] == 90
+    assert not {"mode", "reason", "series_dropped"} & window.keys()
+    assert "not a year" in window["note"]  # the window itself says it is short
+    assert runs["confidence"][0]["level"] == "ok"
+    assert "sensor.secret" not in str(runs)  # entity names never leave the run record

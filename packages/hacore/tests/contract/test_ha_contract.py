@@ -10,14 +10,15 @@ import pytest
 from hacore import HAClient, HACommandError, fetch_registries, ingest
 from hacore.ha_instance import fetch_identity, same_instance, sample
 from hacore.history import StateRow, history_during_period, statistics_during_period
-from hacore.onboarding import OnboardedTokens
+from xomtra_testing.onboarding import OnboardedTokens
+from xomtra_testing.unrestricted import UnrestrictedHAClient
 
 SETPOINT = "input_number.xomtra_test_setpoint"
 SENSOR = "sensor.test_temperature"
 
 
 async def set_setpoint(ha_url: str, admin_token: str, value: float) -> None:
-    async with HAClient(ha_url, admin_token) as admin:
+    async with UnrestrictedHAClient(ha_url, admin_token) as admin:
         await admin.send_command(
             "call_service",
             domain="input_number",
@@ -58,8 +59,9 @@ async def test_instance_identity_with_a_non_admin_token(
 
 
 async def test_admin_only_commands_are_refused(ha_url: str, tokens: OnboardedTokens) -> None:
-    # The ingest token must not be able to change anything.
-    async with HAClient(ha_url, tokens.user_token) as ha:
+    # The ingest token must not be able to change the configuration, also past xomtra's
+    # own allowlist (ADR 107), which HAClient would apply before Home Assistant.
+    async with UnrestrictedHAClient(ha_url, tokens.user_token) as ha:
         with pytest.raises(HACommandError):
             await ha.send_command("config/area_registry/create", name="Nope")
 
@@ -108,7 +110,7 @@ async def test_live_event_and_history_share_the_key(ha_url: str, tokens: Onboard
 
 async def test_statistics_api(ha_url: str, tokens: OnboardedTokens) -> None:
     hour = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(hours=3)
-    async with HAClient(ha_url, tokens.admin_token) as admin:
+    async with UnrestrictedHAClient(ha_url, tokens.admin_token) as admin:
         await admin.send_command(
             "recorder/import_statistics",
             metadata={

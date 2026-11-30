@@ -12,12 +12,12 @@ import httpx2
 import pytest
 from pydantic import SecretStr
 
-from hacore.testing import VALID_TOKEN, FakeHA, running_fake_ha
 from xomtra_mcp.admin.app import SESSION_COOKIE, AdminApp
 from xomtra_mcp.admin.config import AdminSettings
 from xomtra_mcp.audit import MemoryAuditSink
 from xomtra_mcp.ha_auth import HomeAssistantLogin
 from xomtra_mcp.tokens import MemoryTokenStore, token_hash
+from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA, running_fake_ha
 
 BASE = "https://xomtra.lan"
 
@@ -301,12 +301,18 @@ async def test_access_page_roles_and_disconnect(fake_ha: tuple[FakeHA, str]) -> 
     origin = {"origin": BASE, "sec-fetch-site": "same-origin"}
     async with client_for(app) as client:
         await sign_in(client)
-        page = await client.get("/admin/access")
+        old = await client.get("/admin/access")
+        assert old.status_code == 301
+        assert old.headers["location"] == "/admin/users"
+        page = await client.get("/admin/users")
         assert page.status_code == 200
-        assert 'href="/admin/access"' in page.text  # in the menu in the public mode
+        assert 'href="/admin/users"' in page.text  # in the menu in the public mode
         assert "Home Assistant administrator" in page.text
         assert "Petr" in page.text
-        assert "Disconnect" in page.text
+        assert "Claude connectors" not in page.text  # on MCP tokens now
+        tokens = await client.get("/admin/tokens")
+        assert "Claude connectors" in tokens.text
+        assert "/admin/access/disconnect" in tokens.text
         cross = await client.post(
             "/admin/access/role",
             data={"id": "u2", "role": "xomtra.Reader"},
@@ -325,8 +331,8 @@ async def test_access_page_roles_and_disconnect(fake_ha: tuple[FakeHA, str]) -> 
         gone = await client.post("/admin/access/disconnect", data={"id": "rt-1"}, headers=origin)
         assert gone.status_code == 303
         assert access.rows["rt-1"].revoked_by == "Jana"
-        page = await client.get("/admin/access")
-        assert "disconnected" in page.text
+        tokens = await client.get("/admin/tokens")
+        assert "disconnected" in tokens.text
     tools = [r.tool for r in audit.records]
     assert "admin:access_role" in tools
     assert "admin:access_disconnect" in tools
@@ -339,14 +345,14 @@ async def test_access_page_in_the_local_mode(fake_ha: tuple[FakeHA, str]) -> Non
     app, _, _ = make_app(url, FakeHAHttp())  # local access mode
     async with client_for(app) as client:
         await sign_in(client)
-        page = await client.get("/admin/access")
+        page = await client.get("/admin/users")
         assert page.status_code == 200
         assert "Home Assistant users" in page.text
         assert "Jana" in page.text  # recorded at the sign-in
         assert "does not see the users of Home Assistant" in page.text  # N1.1
-        assert "Connected Claude connectors" not in page.text
         tokens = await client.get("/admin/tokens")
-        assert "/admin/access" in tokens.text  # in the menu
+        assert "Claude connectors" not in tokens.text  # local mode: personal tokens
+        assert "/admin/users" in tokens.text  # in the menu
 
 
 async def test_reader_has_own_tokens_with_their_role(fake_ha: tuple[FakeHA, str]) -> None:  # noqa: PLR0915

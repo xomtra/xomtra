@@ -11,7 +11,7 @@ the user (no scopes): xomtra uses them only for that call.
 * Admin GUI: :class:`HomeAssistantLogin` (code -> token -> user -> token revoked).
 
 Roles: HA administrators (and the owner) get the admin role. Other HA users get the role
-an admin gave them on the admin page Access (ADR 081), else the user role of
+an admin gave them on the admin page Users (ADR 081), else the user role of
 ``XOMTRA_HA_ROLE_MAP`` (default: none). An optional allow-list limits who may sign in at
 all. For the Claude connector xomtra also requires two-factor authentication in HA
 (``XOMTRA_HA_REQUIRE_MFA``) and ends a sign-in after ``XOMTRA_SESSION_DAYS`` (ADR 081).
@@ -181,7 +181,7 @@ async def delete_ha_session(ha_url: str, access_token: str, refresh_token_id: st
     """Delete the HA refresh token (the whole HA session) as its own user; best effort."""
     try:
         async with HAClient(ha_url, access_token, timeout=10) as ha:
-            await ha.send_command("auth/delete_refresh_token", refresh_token_id=refresh_token_id)
+            await ha.delete_refresh_token(refresh_token_id)
     except (HAError, TimeoutError):
         logger.warning("Could not delete the Home Assistant session of a closed sign-in")
 
@@ -359,7 +359,7 @@ class HomeAssistantTokenVerifier(TokenVerifier):
         if not roles:
             raise RefusedError(
                 f"Home Assistant user {user.name or user.id} has no access to xomtra yet: "
-                "an administrator gives access on the admin page Access"
+                "an administrator gives access on the admin page Users"
             )
         if self.require_mfa and not user.mfa:
             raise RefusedError(

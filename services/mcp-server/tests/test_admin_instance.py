@@ -10,7 +10,6 @@ from pydantic import SecretStr
 
 from hacore.ha_connection import HAConnection
 from hacore.ha_instance import Identity, fingerprint
-from hacore.testing import VALID_TOKEN, FakeHA, running_fake_ha
 from xomtra_mcp.access import MemoryAccessStore
 from xomtra_mcp.admin import app as app_module
 from xomtra_mcp.admin import bootstrap, i18n
@@ -25,6 +24,7 @@ from xomtra_mcp.admin.instance import (
     confirmed,
 )
 from xomtra_mcp.audit import MemoryAuditSink
+from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA, running_fake_ha
 
 BASE = "https://192.0.2.10"
 SESSION_KEY = "s" * 40

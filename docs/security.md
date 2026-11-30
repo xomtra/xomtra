@@ -7,18 +7,39 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 ## 1. Read only towards Home Assistant
 
 - xomtra reads states, history, registries and statistics over the Home Assistant
-  WebSocket API (`packages/hacore`). The only commands it sends are reads
-  (`get_states`, `get_config`, `config/*_registry/list`, `recorder/list_statistic_ids`,
-  `recorder/statistics_during_period`, `history/history_during_period`,
-  `subscribe_events` for `state_changed`) and
-  `auth/current_user` at sign-in. It never calls a service.
+  WebSocket API (`packages/hacore`). The client `HAClient` sends only the commands of a
+  fixed **allowlist** (`hacore.client.READ_COMMANDS`, ADR 107) and refuses any other
+  before sending it: `get_states`, `get_config`,
+  `config/{area,floor,label,device,entity}_registry/list`, `history/history_during_period`, `recorder/list_statistic_ids`,
+  `recorder/statistics_during_period`, `subscribe_events` only for `state_changed`,
+  `unsubscribe_events`, `ping`, and at sign-in `auth/current_user` and
+  `config/auth/list` (optional user directory). The single command that changes
+  something, `auth/delete_refresh_token`, is not on the list: only the method
+  `HAClient.delete_refresh_token` sends it, with nothing but the id, and only the sign-in
+  calls it, to delete the Home Assistant session issued for the person signing in, so
+  that xomtra keeps none (ADR 084). `call_service`, scripts,
+  events and every `config/*/create|update|delete` are refused by xomtra itself
+  (`test_ha_allowlist.py`, which also checks that every command in the code is on the
+  list). Extending the list is a pull request labelled `security`.
+- The allowlist covers the WebSocket API. Over HTTP xomtra talks to Home Assistant only
+  for the sign-in with a Home Assistant account (OAuth): it sends the browser to
+  `/auth/authorize`, exchanges the code at `/auth/token` and revokes the refresh token
+  it got at `/auth/revoke` (ADR 084); the negative tests check that the runtime code
+  names none of the known REST endpoints of Home Assistant that change something (a
+  list, not a proof). A refused WebSocket command is logged as a warning with its name;
+  it is a bug of xomtra, not an action of a user, so it is not an audit record.
+- Test helpers that create users and tokens in a throwaway Home Assistant
+  (`testing/xomtra_testing`) are not part of the images; an import-linter contract keeps
+  the runtime code from importing them.
 - Home Assistant has no read-only tokens: a token carries all rights of its user. The
   guarantee is xomtra's code, not a permission in Home Assistant. Hence:
   - with Docker or the VM, give xomtra a **separate Home Assistant user without admin
     rights** ([docker.md](setup/docker.md)); the contract tests check that such a token
-    cannot change anything (`test_admin_only_commands_are_refused`);
+    cannot change the configuration of Home Assistant
+    (`test_admin_only_commands_are_refused`), and xomtra's own allowlist prevents
+    service calls;
   - the add-on uses the token the Supervisor gives it (`homeassistant_api: true`); that
-    token could do more, and xomtra still only reads.
+    token could do more; the allowlist in `HAClient` limits what xomtra sends with it.
 - The AI client never talks to Home Assistant. It gets MCP tools that read xomtra's own
   copy of the data (the lake); there is no tool that writes or controls anything.
 - The **MCP server holds no Home Assistant token** (ADR 098). It is the service that
@@ -28,8 +49,9 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   `XOMTRA_SETTINGS_KEY` (which decrypts the stored token), and its database role may
   read only the address and version of the connection (`setup.ha_status()`).
   `ha_overview` counts the registries stored in the lake. In the add-on all services
-  share one container and the Supervisor's token, and the MCP port is for the LAN
-  only.
+  share one container, but only the worker and the admin GUI get the Supervisor's
+  token; the MCP server runs as its own user without it (section 9), and the MCP port
+  is for the LAN only.
 - The data are bound to **one Home Assistant instance** (ADR 096): a fingerprint of
   salted hashes of random device and entity ids from the registries (Home Assistant
   does not give its instance UUID over the API). The setup page checks a new URL or
@@ -77,10 +99,10 @@ Home Assistant and Entra ID only say **who** a caller is: `ha:<user id>` or
 `entra:<tenant id>:<object id>`, never a name or e-mail address, which can change or
 repeat (ADR 098 N7; `XOMTRA_HA_ALLOWED_USERS` takes ids only). The **role** is xomtra's
 own, kept in the audit database (`access.role`, `access.ha_user`, `access.entra_user`)
-and given on the admin page **Access** (ADR 097 B); the table of roles is ready for
+and given on the admin page **Users** (ADR 097 B); the table of roles is ready for
 more roles than the two below. Home Assistant administrators are always `xomtra.Admin`.
 With Entra ID, the app role of a user's first sign-in seeds their role once (upgrade
-from older versions); after that only the page Access counts, and the MCP server reads
+from older versions); after that only the page Users counts, and the MCP server reads
 it through `access.principal_role()` (cached 30 seconds, fails closed).
 
 The policy (`xomtra_mcp/policy.yaml`, ADR 038) maps roles to tools, data views, hidden
@@ -164,12 +186,17 @@ stored, the caller gets an error instead of the data.
   section 3; the add-on and the Docker edition use the same roles.
 - **Every page and action names its roles** and the server checks them on every
   request (deny by default, ADR 097 B): anything not named is for `xomtra.Admin`. A
-  user with `xomtra.Reader` gets only their own MCP tokens and the connect instructions;
-  no settings, no audit log, no catalog or findings. A refusal is answered with 403 and
-  written to the audit log.
+  user with `xomtra.Reader` gets only the page My token (the form and their own MCP
+  tokens, no role choice, no links to admin pages; the page of a new token shows how to
+  connect the client); no settings, no audit log, no catalog or findings. A refusal is
+  answered with 403 and written to the audit log. Old addresses of moved pages
+  (`/findings`, `/access`, `/reader`) redirect only after this check, so another role
+  gets 403 and not the new address. The sign-ins of the Claude connector are listed on
+  MCP tokens for admins only (the page is open to every role, the list checks the role
+  again).
 - Sessions live in the database (`access.session`, ADR 098 N5): the cookie carries only
   the session id, every request reads the user's current role, sign-out ends the session
-  and **Disconnect everywhere** on the page Access ends all sessions of a user.
+  and **Disconnect everywhere** on the page Users ends all sessions of a user.
 - With the Home Assistant sign-in the GUI asks Home Assistant who the user is and then
   **revokes the Home Assistant token right away**; it keeps no Home Assistant token of the
   person who signed in.
@@ -211,8 +238,40 @@ stored, the caller gets an error instead of the data.
 
 ## 9. Containers
 
-- Services run as non-root users (`USER 10001` / `10002`), with a read-only root
-  filesystem, `cap_drop: [ALL]` and `no-new-privileges` in `compose.yaml`.
+- Services run as non-root users, with a read-only root filesystem, `cap_drop: [ALL]`
+  and `no-new-privileges` in `compose.yaml`. In compose each service that reads secrets
+  has its own uid (ADR 107 point 5): ingest and worker 10001, Caddy 10002, MCP 10003,
+  admin 10004. All secret files lie in one volume mounted read only, but each file
+  belongs to the uid of its service with mode 0400, so MCP cannot read the settings key
+  (which decrypts the stored Home Assistant token) or the admin keys of `admin.env` and
+  `ingest.env`. A unit test checks that `user:` in `compose.yaml` matches the owners
+  `secrets-init` sets; the upgrade test in CI checks on the running stack that MCP
+  cannot read the other files.
+- `secrets-init` is the one service that runs as root: a one-shot on every start with
+  `CHOWN`, `FOWNER` and `DAC_OVERRIDE` only (not `DAC_READ_SEARCH`, which allows
+  `open_by_handle_at`); it never follows a symlink in the volume. Besides the secrets volume it mounts
+  `mcp-data`, to give the volume of an older installation to uid 10003; on later starts
+  it changes nothing there.
+- The **add-on** (one container, s6-overlay, ADR 107 point 3) runs Postgres as
+  `postgres`, the worker and the admin GUI as `xomtra` (10001) and the MCP server as
+  `xomtra-mcp` (10003). The admin GUI shares the worker's user because it may wipe the
+  lake the worker writes (ADR 096) and DuckDB creates the lake's directories 0755;
+  both hold the Supervisor's token anyway. Its secrets file and home are its own, but
+  with one uid they are no boundary between the two: the worker can read the admin's
+  session key and audit password and vice versa. The boundary is around the MCP server. The image does not set `S6_KEEP_ENV`, so the services do
+  not inherit the container's environment: `/run/s6/container_environment` is root's
+  only, and the run scripts of the worker and the admin GUI hand on
+  `SUPERVISOR_TOKEN` as `XOMTRA_HA_TOKEN`. On every start `init-xomtra` writes one
+  secrets file per service from `/data/secrets.env` (root only) into
+  `/run/xomtra-secrets` (0711), with the consumers and mode 0400 of compose. The MCP
+  server reads the lake's files (others: read) but cannot write them; until ADR 107
+  point 2 it still holds the password of the catalog role `ducklake`. It cannot read
+  `/proc/<pid>/environ` of the other services or the worker's spill files. The smoke test of the image checks
+  all of this on the running add-on. What is separated: the MCP server's user, environment
+  and file rights from the others; not the network, the kernel or the container.
+- The MCP server refuses to start when it can read a secrets file next to its own
+  (`XOMTRA_SECRETS_FILE`), for example after a wrong `user:` override; it checks every
+  known name, also where it cannot list the directory (the add-on's is 0711). Without `XOMTRA_SECRETS_FILE` (development, the VM) there is nothing to check.
 - Dagster's web UI is bound to `127.0.0.1` by default and sits behind the admin sign-in.
 
 ## 10. Supply chain
@@ -276,7 +335,7 @@ Since 0.8.0 (`XOMTRA_AUTH_MODE=ha` is the default; Entra ID stays an option with
 
 - By default only Home Assistant administrators may connect
   (`XOMTRA_HA_ROLE_MAP=admin=xomtra.Admin,user=`); other HA users need a role on the admin
-  page **Access**.
+  page **Users**.
 - The Claude connector requires two-factor authentication in Home Assistant
   (`XOMTRA_HA_REQUIRE_MFA`, default `true`).
 - Right after sign-in the connector **revokes the user's Home Assistant token**, like the
@@ -287,11 +346,11 @@ Since 0.8.0 (`XOMTRA_AUTH_MODE=ha` is the default; Entra ID stays an option with
   renewal never goes to Home Assistant: xomtra checks the session, the access list and
   the user's state and refuses it once any of them says no (ADR 098).
 - Every request is checked against the session and the access list; **Disconnect** on
-  the page Access ends a sign-in. Removed or deactivated HA users and changed admin
+  the page MCP tokens ends a sign-in. Removed or deactivated HA users and changed admin
   rights take effect within minutes when xomtra's own HA connection uses an
   administrator token: the admin GUI (not the MCP server) reads HA's user list every
   5 minutes into `access.ha_user`. With a token without admin rights xomtra cannot see
-  them; disconnect such users on the page Access.
+  them; disconnect such users on the page Users.
 
 ## 13. Signed news (ADR 075, being built, not active yet)
 
@@ -304,7 +363,11 @@ so no installation sends or receives anything.
   signed image, has been verified, together with its trusted comment. `k1` signs; `k2`
   is kept offline and may only revoke `k1`, for good. The private keys are kept offline
   by the maintainer; CI, GitHub and Cloudflare have none, so a compromise there cannot
-  forge news.
+  forge news. Pinned keys: `k1` FBA6C10B9D1BA21C, `k2` 016B73492BEE2142, generated by
+  the maintainer on 2026-11-30. They replaced the keys pinned in 0.12.0
+  (4F3075F354B0C5DF, 3B5D355BD8B3F471), whose private keys were not available; no file
+  was ever signed with those, so nothing had to be revoked. The same key files are in
+  `keys/` of xomtra/news, and its CI compares them with this code.
 - **Strict file.** At most 128 KiB; strict JSON (no duplicate keys, no NaN); fixed fields
   and limits; ASCII patterns; texts without control or invisible characters (bidi marks,
   zero width, private use).

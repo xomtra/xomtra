@@ -534,3 +534,51 @@ def test_drop_other_windows_keeps_the_current_ones(plain: duckdb.DuckDBPyConnect
     ).fetchall()
     assert runs == [(30,)]
     assert corr.drop_other_windows(plain, [30]) == 0
+
+
+def test_run_record_keeps_how_the_window_was_chosen(plain: duckdb.DuckDBPyConnection) -> None:
+    """ADR 078 point 8: mode, reason and series left out by the budget in the run
+    record; a run without them (anomaly tests, older callers) leaves them empty."""
+    seed(plain)
+    limit = corr.WindowLimit(
+        mode="auto", reason="longer windows exceed the budget", series_dropped=7
+    )
+    corr.run(plain, params(window_days=60), now=NOW, limit=limit)
+    corr.run(plain, params(window_days=30), now=NOW)
+    rows = plain.execute(
+        "SELECT window_days, window_mode, window_reason, series_dropped "
+        "FROM lake.catalog.analysis_run ORDER BY window_days DESC"
+    ).fetchall()
+    assert rows == [(60, "auto", "longer windows exceed the budget", 7), (30, None, None, None)]
+
+
+def test_run_record_of_an_older_release_gets_the_new_columns(
+    plain: duckdb.DuckDBPyConnection,
+) -> None:
+    """A run table from before 0.13 (no window columns) is extended, its old records
+    stay and read back with empty window columns."""
+    plain.execute("CREATE SCHEMA IF NOT EXISTS lake.catalog")
+    plain.execute(
+        "CREATE TABLE lake.catalog.analysis_run (finding_type VARCHAR NOT NULL, "
+        "window_days INTEGER NOT NULL, run_at TIMESTAMPTZ NOT NULL, series INTEGER, "
+        "pairs_tested BIGINT, findings INTEGER, confidence VARCHAR, reasons VARCHAR[], "
+        "entities INTEGER, group_coverage DOUBLE, drivers INTEGER, ungrouped VARCHAR[])"
+    )
+    plain.execute(
+        "INSERT INTO lake.catalog.analysis_run VALUES ('correlation', 365, $now, 10, 45, 2, "
+        "'low', [], 3, 0.5, 0, [])",
+        {"now": NOW},
+    )
+    corr.ensure_schema(plain)
+    seed(plain)
+    corr.run(
+        plain,
+        params(window_days=30),
+        now=NOW,
+        limit=corr.WindowLimit(mode="fixed", reason="fixed window"),
+    )
+    rows = plain.execute(
+        "SELECT window_days, window_mode, window_reason FROM lake.catalog.analysis_run "
+        "ORDER BY window_days DESC"
+    ).fetchall()
+    assert rows == [(365, None, None), (30, "fixed", "fixed window")]

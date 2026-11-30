@@ -37,7 +37,11 @@ RUN apt-get update \
  && rm -rf /usr/local/lib/python3.13/ensurepip /usr/local/bin/pip* \
  && groupadd --system --gid 10001 xomtra \
  && useradd --system --uid 10001 --gid xomtra --home-dir /data --no-create-home xomtra \
- && mkdir -p /data /lake && chown xomtra:xomtra /data /lake
+ && groupadd --system --gid 10003 xomtra-mcp \
+ && useradd --system --uid 10003 --gid xomtra-mcp --home-dir /data --no-create-home xomtra-mcp \
+ && groupadd --system --gid 10004 xomtra-admin \
+ && useradd --system --uid 10004 --gid xomtra-admin --home-dir /tmp --no-create-home xomtra-admin \
+ && mkdir -p /data /lake && chown xomtra-mcp:xomtra-mcp /data && chown xomtra:xomtra /lake
 COPY --from=build /app /app
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \

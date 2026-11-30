@@ -51,6 +51,10 @@ x-ingest-env: &ingest-env
   # common driver) and the analysed windows in days.
   XOMTRA_CORRELATION_OUTSIDE_TEMP: ${XOMTRA_CORRELATION_OUTSIDE_TEMP:-}
   XOMTRA_CORRELATION_WINDOWS_DAYS: ${XOMTRA_CORRELATION_WINDOWS_DAYS:-[365, 30]}
+  # Memory budget and window of the nightly analysis (ADR 078): auto, or a size such as
+  # 3GiB; auto, or 30..365 days (the admin page of the analysis parameters wins).
+  XOMTRA_ANALYSIS_MEMORY_BUDGET: ${XOMTRA_ANALYSIS_MEMORY_BUDGET:-auto}
+  XOMTRA_ANALYSIS_WINDOW: ${XOMTRA_ANALYSIS_WINDOW:-auto}
   # Outside temperature history from the Open-Meteo archive (ADR 043); sends the HA
   # home coordinates rounded to ~1 km to archive-api.open-meteo.com.
   XOMTRA_OPEN_METEO_ENABLED: ${XOMTRA_OPEN_METEO_ENABLED:-false}
@@ -76,7 +80,7 @@ services:
   # own file in the volume "secrets" (ADR 077). Runs in the host network only to find
   # the server's LAN address for the local access mode; it sends nothing.
   secrets-init:
-    image: ${XOMTRA_MCP_IMAGE:-ghcr.io/xomtra/xomtra-mcp:0.12.0-rc.1}
+    image: ${XOMTRA_MCP_IMAGE:-ghcr.io/xomtra/xomtra-mcp:0.12.1}
     entrypoint: ["python", "-m", "hacore.secrets_init"]
     user: "0:0"
     network_mode: host
@@ -98,11 +102,15 @@ services:
       XOMTRA_BASE_URL: ${XOMTRA_BASE_URL:-}
     volumes:
       - secrets:/secrets
+      # Its owner follows the uid of the service (ADR 107 point 5, own_volumes).
+      - mcp-data:/volumes/mcp-data
     restart: "no"
     read_only: true
     cap_drop: [ALL]
-    # Gives each file to the user of its service (chown) and sets its mode.
-    cap_add: [CHOWN, FOWNER]
+    # Gives each file to the user of its service (chown) and sets its mode; walks the
+    # data volume of an older installation whose directories only their owner may list
+    # (DAC_OVERRIDE, in Docker's default set; not DAC_READ_SEARCH: open_by_handle_at).
+    cap_add: [CHOWN, FOWNER, DAC_OVERRIDE]
     security_opt: ["no-new-privileges:true"]
 
   postgres:
@@ -160,7 +168,7 @@ services:
   # xomtra_schema; refuses a database migrated by a newer version. As the superuser, with
   # the password file of postgres-init.
   migrate:
-    image: ${XOMTRA_MCP_IMAGE:-ghcr.io/xomtra/xomtra-mcp:0.12.0-rc.1}
+    image: ${XOMTRA_MCP_IMAGE:-ghcr.io/xomtra/xomtra-mcp:0.12.1}
     entrypoint:
       - /bin/sh
       - -c
@@ -216,7 +224,7 @@ services:
     networks: [backend]
 
   ducklake-init:
-    image: ${XOMTRA_MCP_IMAGE:-ghcr.io/xomtra/xomtra-mcp:0.12.0-rc.1}
+    image: ${XOMTRA_MCP_IMAGE:-ghcr.io/xomtra/xomtra-mcp:0.12.1}
     # Catalog, meta schema and the versioned schema of the lake (ADR 101).
     entrypoint: ["python", "-m", "hacore.migrations.lake"]
     environment:
@@ -234,7 +242,10 @@ services:
 
   mcp:
     <<: *hardening
-    image: ${XOMTRA_MCP_IMAGE:-ghcr.io/xomtra/xomtra-mcp:0.12.0-rc.1}
+    image: ${XOMTRA_MCP_IMAGE:-ghcr.io/xomtra/xomtra-mcp:0.12.1}
+    # Own uid (ADR 107 point 5): reads only /secrets/mcp.env, not the files of admin and
+    # ingest (settings key, admin keys). Must match hacore.secretstore.UID_MCP.
+    user: "10003:10003"
     environment:
       <<: *lake-env
       XOMTRA_SECRETS_FILE: /secrets/mcp.env
@@ -285,7 +296,7 @@ services:
   # Live state_changed stream with catch-up (writes bronze.ha_states continuously).
   ingest-stream:
     <<: *hardening
-    image: ${XOMTRA_INGEST_IMAGE:-ghcr.io/xomtra/xomtra-ingest:0.12.0-rc.1}
+    image: ${XOMTRA_INGEST_IMAGE:-ghcr.io/xomtra/xomtra-ingest:0.12.1}
     command: ["xomtra-ingest", "stream"]
     environment:
       <<: *ingest-env
@@ -316,7 +327,7 @@ services:
   # retention). Runs execute in this container.
   dagster-daemon:
     <<: *hardening
-    image: ${XOMTRA_INGEST_IMAGE:-ghcr.io/xomtra/xomtra-ingest:0.12.0-rc.1}
+    image: ${XOMTRA_INGEST_IMAGE:-ghcr.io/xomtra/xomtra-ingest:0.12.1}
     command: ["dagster-daemon", "run", "-w", "/app/dagster/workspace.yaml"]
     environment:
       <<: *ingest-env
@@ -339,7 +350,7 @@ services:
   # http://127.0.0.1:3000/admin/dagster/
   dagster-webserver:
     <<: *hardening
-    image: ${XOMTRA_INGEST_IMAGE:-ghcr.io/xomtra/xomtra-ingest:0.12.0-rc.1}
+    image: ${XOMTRA_INGEST_IMAGE:-ghcr.io/xomtra/xomtra-ingest:0.12.1}
     command:
       [
         "dagster-webserver", "-h", "0.0.0.0", "-p", "3000",
@@ -369,9 +380,11 @@ services:
   # retention, audit; guards the Dagster UI for Caddy (forward_auth).
   admin:
     <<: *hardening
-    image: ${XOMTRA_MCP_IMAGE:-ghcr.io/xomtra/xomtra-mcp:0.12.0-rc.1}
+    image: ${XOMTRA_MCP_IMAGE:-ghcr.io/xomtra/xomtra-mcp:0.12.1}
     # The image entrypoint is xomtra-mcp; the admin GUI is another program in it.
     entrypoint: ["xomtra-admin"]
+    # Own uid (ADR 107 point 5), hacore.secretstore.UID_ADMIN.
+    user: "10004:10004"
     environment:
       <<: *lake-env
       XOMTRA_SECRETS_FILE: /secrets/admin.env
@@ -429,7 +442,7 @@ services:
 
   caddy:
     <<: *hardening
-    image: ${XOMTRA_CADDY_IMAGE:-ghcr.io/xomtra/xomtra-caddy:0.12.0-rc.1}
+    image: ${XOMTRA_CADDY_IMAGE:-ghcr.io/xomtra/xomtra-caddy:0.12.1}
     # The image checks the values its access mode needs at start (deploy/caddy/start.sh).
     environment:
       # XOMTRA_LOCAL_HOST: from .env, else the LAN address found by secrets-init.

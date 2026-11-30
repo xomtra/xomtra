@@ -12,7 +12,7 @@ from hacore.history import (
     us_to_datetime,
     windows,
 )
-from hacore.testing import VALID_TOKEN, FakeHA
+from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 
