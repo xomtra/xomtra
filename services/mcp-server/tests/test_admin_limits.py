@@ -23,13 +23,6 @@ from xomtra_mcp.admin.limits import (
 NOW = datetime(2026, 6, 1, 12, tzinfo=UTC)
 
 
-@pytest.fixture(autouse=True)
-def _no_cached_first_statistic() -> Iterator[None]:
-    analysis._first_cache.clear()
-    yield
-    analysis._first_cache.clear()
-
-
 def _limits(**kw: object) -> Limits:
     base: dict[str, object] = {
         "window_days": 180,
@@ -54,7 +47,7 @@ def test_the_box_says_the_window_the_history_and_why() -> None:
     assert "<h2>Analysis limits</h2><p class=warn>" in html
     assert "from the last <b>180</b> days (history in the lake: <b>400</b> days)" in html
     assert "Anomalies and change points are computed from the last <b>90</b> days." in html
-    assert "for <b>700</b> analysed series" in html
+    assert "for <b>700</b> series" in html
     assert "(budget <b>1.0 GiB</b>)" in html
     assert "longest series" not in html
     assert "available for queries over MCP" in html
@@ -102,8 +95,10 @@ def test_the_first_statistic_is_read_once_an_hour(monkeypatch: pytest.MonkeyPatc
         def fetchone(self) -> tuple[object]:
             return (datetime(2025, 1, 1, tzinfo=UTC),)
 
-    data = object()
-    analysis._first_cache.clear()
+    class Data:
+        pass
+
+    data = Data()
     clock = [1000.0]
     monkeypatch.setattr(analysis.time, "monotonic", lambda: clock[0])
     first = analysis._first_statistic(data, Cur())  # type: ignore[arg-type]
@@ -112,6 +107,25 @@ def test_the_first_statistic_is_read_once_an_hour(monkeypatch: pytest.MonkeyPatc
     assert len(calls) == 1
     clock[0] += analysis.FIRST_STATISTIC_TTL
     analysis._first_statistic(data, Cur())  # type: ignore[arg-type]
+    assert len(calls) == 2
+
+
+def test_a_lake_without_statistics_is_asked_again() -> None:
+    calls: list[str] = []
+
+    class Empty:
+        def execute(self, sql: str) -> None:
+            calls.append(sql)
+
+        def fetchone(self) -> tuple[object]:
+            return (None,)
+
+    class Data:
+        pass
+
+    data = Data()
+    assert analysis._first_statistic(data, Empty()) is None  # type: ignore[arg-type]
+    assert analysis._first_statistic(data, Empty()) is None  # type: ignore[arg-type]
     assert len(calls) == 2
 
 
@@ -203,6 +217,19 @@ def test_run_limits_reads_the_longest_window_of_the_last_run(
     assert limits.ram_mib == 4096
     assert limits.anomaly_days == 90
     assert limits.limited
+    # a later run with a shorter window wins over an older, longer record
+    correlations.write_run(
+        con,
+        finding_type="correlation",
+        window_days=90,
+        now=NOW + timedelta(days=1),
+        result=correlations.CorrelationResult(window_days=90, series_used=600),
+        conf=conf,
+        limit=correlations.WindowLimit("fixed", "fixed window"),
+    )
+    later = run_limits(data, NOW)  # type: ignore[arg-type]
+    assert later is not None
+    assert (later.window_days, later.mode) == (90, "fixed")
 
 
 def test_the_texts_are_translated() -> None:

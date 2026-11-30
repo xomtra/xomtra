@@ -297,21 +297,24 @@ class Limits:
 
 
 # The first hourly statistic moves only with the retention (at night): one scan of the
-# statistics an hour, not one per view of the Overview.
+# statistics an hour, not one per view of the Overview. Kept on the data object; a lake
+# without statistics is asked again on the next view.
 FIRST_STATISTIC_TTL = 3600.0
-_first_cache: dict[int, tuple[float, datetime | None]] = {}
+_CACHE_ATTR = "_xomtra_first_statistic"
 
 
 def _first_statistic(data: DataAccess, cur: Any) -> datetime | None:
-    hit = _first_cache.get(id(data))
+    hit = getattr(data, _CACHE_ATTR, None)
     if hit is not None and time.monotonic() - hit[0] < FIRST_STATISTIC_TTL:
-        return hit[1]
+        return hit[1]  # type: ignore[no-any-return]
     first = None
     with suppress(duckdb.Error):  # no statistics yet
         cur.execute("SELECT min(period_start) FROM lake.bronze.ha_statistics WHERE period = 'hour'")
         value = (cur.fetchone() or (None,))[0]
         first = value if isinstance(value, datetime) else None
-    _first_cache[id(data)] = (time.monotonic(), first)
+    if first is not None:
+        with suppress(AttributeError):  # a data object without attributes: no cache
+            setattr(data, _CACHE_ATTR, (time.monotonic(), first))
     return first
 
 
@@ -322,7 +325,7 @@ def run_limits(data: DataAccess, now: datetime | None = None) -> Limits | None:
         try:
             cur.execute(
                 "SELECT * FROM lake.catalog.analysis_run "
-                "WHERE finding_type = 'correlation' ORDER BY window_days DESC LIMIT 1"
+                "WHERE finding_type = 'correlation' ORDER BY run_at DESC, window_days DESC LIMIT 1"
             )
         except duckdb.Error:  # no run yet
             return None

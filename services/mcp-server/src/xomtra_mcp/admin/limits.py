@@ -88,7 +88,7 @@ def limits_html(limits: Limits | None) -> str:
         lines.append(CONFIGURED)
     elif series is not None and limits.budget_mib is not None:
         lines.append(
-            f"A longer window would need more memory for <b>{series}</b> analysed series "
+            f"A longer window would need more memory for <b>{series}</b> series "
             f"than the analysis may use (budget <b>{e(_mib(limits.budget_mib))}</b>)."
         )
     if limits.series_dropped and series is not None:
