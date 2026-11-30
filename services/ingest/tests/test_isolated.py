@@ -6,6 +6,7 @@ import os
 import pickle
 import signal
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -71,6 +72,39 @@ def _job(_s: IngestSettings, *_guard: object) -> dict[str, str]:
 
 def _job_fails(_s: IngestSettings, *_guard: object) -> dict[str, str]:
     raise ValueError("analysis broke")
+
+
+def _echo(value: object) -> object:
+    return value
+
+
+def _phase_then_killed(_: object) -> None:
+    isolated.set_phase("anomalies")
+    os.kill(os.getpid(), signal.SIGKILL)
+
+
+def _job_phase_memory(phase: str) -> Callable[..., None]:
+    return {"correlations": _job_correlations_memory, "catalog": _job_catalog_memory}[phase]
+
+
+def _job_correlations_memory(_s: IngestSettings, *_guard: object) -> None:
+    isolated.set_phase("correlations")
+    raise MemoryError
+
+
+def _job_catalog_memory(_s: IngestSettings, *_guard: object) -> None:
+    isolated.set_phase("catalog")
+    raise MemoryError
+
+
+def _job_grows_in_correlations(_s: IngestSettings, *_guard: object) -> None:
+    isolated.set_phase("correlations")
+    _grows(None)
+
+
+def _job_anomalies_memory(_s: IngestSettings, *_guard: object) -> None:
+    isolated.set_phase("anomalies")
+    raise MemoryError
 
 
 def test_result_and_peak_memory() -> None:
@@ -158,7 +192,7 @@ def test_registered_isolated_jobs_pickle_for_the_child() -> None:
 def test_settings_do_not_cross_the_pipe(monkeypatch: pytest.MonkeyPatch) -> None:
     sent: list[tuple[object, ...]] = []
 
-    def fake(fn: object, *args: object) -> isolated.IsolatedResult:
+    def fake(fn: object, *args: object, **_kw: object) -> isolated.IsolatedResult:
         sent.append((fn, *args))
         return isolated.IsolatedResult({"ok": 1}, 10.0)
 
@@ -214,7 +248,7 @@ def test_failure_that_is_not_memory_is_not_retried() -> None:
 def test_the_retry_gets_the_history_and_one_step_down(monkeypatch: pytest.MonkeyPatch) -> None:
     sent: list[tuple[object, ...]] = []
 
-    def fake(fn: object, *args: object) -> isolated.IsolatedResult:
+    def fake(fn: object, *args: object, **_kw: object) -> isolated.IsolatedResult:
         sent.append(args)
         if len(sent) == 1:
             raise isolated.IsolatedJobError("oom", peak_rss_mib=990.0, out_of_memory=True)
@@ -283,7 +317,7 @@ def test_a_night_after_two_out_of_memory_runs_starts_below_the_failed_retry(
 ) -> None:
     sent: list[tuple[object, ...]] = []
 
-    def fake(fn: object, *args: object) -> isolated.IsolatedResult:
+    def fake(fn: object, *args: object, **_kw: object) -> isolated.IsolatedResult:
         sent.append(args)
         if len(sent) <= 2:
             raise isolated.IsolatedJobError("oom", peak_rss_mib=990.0, out_of_memory=True)
@@ -300,7 +334,7 @@ def test_a_night_after_two_out_of_memory_runs_starts_below_the_failed_retry(
 def test_unreadable_past_runs_fall_back_to_the_table(monkeypatch: pytest.MonkeyPatch) -> None:
     sent: list[tuple[object, ...]] = []
 
-    def fake(fn: object, *args: object) -> isolated.IsolatedResult:
+    def fake(fn: object, *args: object, **_kw: object) -> isolated.IsolatedResult:
         sent.append(args)
         return isolated.IsolatedResult({"ok": 1}, 10.0)
 
@@ -312,6 +346,135 @@ def test_unreadable_past_runs_fall_back_to_the_table(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(sched.store, "outcomes", broken)
     assert sched.run_job("catalog_daily", "schedule")
     assert sent == [(_job, (), 0, False)]
+
+
+@pytest.mark.skipif(not os.path.exists("/proc/self/status"), reason="needs /proc")
+def test_peak_is_the_childs_own_not_the_workers() -> None:
+    # ru_maxrss keeps the parent's peak across fork and exec; VmHWM does not
+    big = b"x" * (300 << 20)  # the worker grows by 300 MiB (written, so resident)
+    out = isolated.run_isolated(_echo, 1, poll_seconds=0.05)
+    assert out.peak_rss_mib is not None
+    assert out.peak_rss_mib < len(big) >> 20
+
+
+def test_history_crosses_a_real_child() -> None:
+    history = (
+        analysis_window.PastRun(90, "auto", 1024, 700),
+        analysis_window.PastRun(120, "auto", 1024, None, after_oom=True),
+    )
+    assert isolated.run_isolated(_echo, history, poll_seconds=0.05).result == history
+
+
+def test_the_phase_survives_a_kill() -> None:
+    with pytest.raises(isolated.IsolatedJobError) as err:
+        isolated.run_isolated(_phase_then_killed, None, poll_seconds=0.05)
+    assert err.value.out_of_memory
+    assert err.value.phase == "anomalies"
+
+
+def test_set_phase_outside_a_child_does_nothing() -> None:
+    isolated.set_phase("correlations")  # the worker itself: no shared buffer
+    assert isolated._phase is None
+
+
+def test_out_of_memory_in_the_anomalies_is_not_retried() -> None:
+    sched = _scheduler(_job_anomalies_memory)
+    assert not sched.run_job("catalog_daily", "schedule")
+    store = sched.store
+    assert isinstance(store, worker.MemoryRunStore)
+    assert [r.trigger for r in store.runs] == ["schedule"]
+    assert store.results[1]["out_of_memory"] is True
+    assert store.results[1]["phase"] == "anomalies"
+
+
+@pytest.mark.parametrize(
+    ("phase", "triggers"),
+    [
+        ("correlations", ["schedule", "retry-out-of-memory"]),
+        ("catalog", ["schedule"]),
+    ],
+)
+def test_only_the_correlations_are_retried(phase: str, triggers: list[str]) -> None:
+    sched = _scheduler(_job_phase_memory(phase))
+    assert not sched.run_job("catalog_daily", "schedule")
+    store = sched.store
+    assert isinstance(store, worker.MemoryRunStore)
+    assert [r.trigger for r in store.runs] == triggers
+    assert store.results[1]["phase"] == phase
+
+
+@pytest.mark.skipif(not os.path.exists("/proc/self/status"), reason="needs /proc")
+def test_the_budget_stops_a_real_child_and_the_retry_follows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(worker.tasks.analysis_store, "load_overrides", lambda _s: {})
+    sched = worker.Scheduler(
+        IngestSettings(timezone="Europe/Prague", analysis_memory_budget="200MiB"),
+        worker.MemoryRunStore(),
+        jobs={"catalog_daily": _job_grows_in_correlations},
+        isolated_jobs={"catalog_daily"},
+    )
+    started = time.monotonic()
+    assert not sched.run_job("catalog_daily", "schedule")
+    store = sched.store
+    assert isinstance(store, worker.MemoryRunStore)
+    assert [r.trigger for r in store.runs] == ["schedule", "retry-out-of-memory"]
+    for run in (1, 2):
+        assert store.results[run]["out_of_memory"] is True
+        assert store.results[run]["phase"] == "correlations"
+        assert store.results[run]["peak_rss_mib"] > 200
+    assert "memory limit of 200 MiB" in str(store.runs[0].error)
+    assert time.monotonic() - started < 10  # stopped, not run to the end
+
+
+def test_the_child_gets_the_budget_as_its_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    limits: list[object] = []
+
+    def fake(fn: object, *args: object, **kw: object) -> isolated.IsolatedResult:
+        limits.append(kw.get("rss_limit_mib"))
+        return isolated.IsolatedResult({"ok": 1}, 10.0)
+
+    monkeypatch.setattr(isolated, "run_isolated", fake)
+    monkeypatch.setattr(worker.tasks.analysis_store, "load_overrides", lambda _s: {})
+    sched = worker.Scheduler(
+        IngestSettings(timezone="Europe/Prague", analysis_memory_budget="700MiB"),
+        worker.MemoryRunStore(),
+        jobs={"catalog_daily": _job},
+        isolated_jobs={"catalog_daily"},
+    )
+    assert sched.run_job("catalog_daily")
+    assert limits == [700]
+    # a fixed window runs as it is, even above the budget: no limit
+    monkeypatch.setattr(
+        worker.tasks.analysis_store, "load_overrides", lambda _s: {"analysis_window": "365"}
+    )
+    assert sched.run_job("catalog_daily")
+    assert limits == [700, None]
+
+
+def test_unreadable_stored_budget_keeps_the_environment_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(_s: object) -> None:
+        raise RuntimeError("store broken")
+
+    monkeypatch.setattr(worker.tasks.analysis_store, "with_overrides", broken)
+    sched = worker.Scheduler(
+        IngestSettings(
+            timezone="Europe/Prague", analysis_memory_budget="600MiB", analysis_window="365"
+        ),
+        worker.MemoryRunStore(),
+    )
+    # the stored window is unknown: the budget applies even to a fixed window here
+    assert sched._memory_limit_mib() == 600
+
+    # neither readable: the default budget of the edition, never no limit
+    def no_ram() -> None:
+        raise RuntimeError("meminfo broken")
+
+    monkeypatch.setattr(worker.tasks.analysis_window, "mem_total_mib", no_ram)
+    edition = sched.settings.edition.value
+    assert sched._memory_limit_mib() == analysis_window.DEFAULT_BUDGET_MIB[edition]
 
 
 async def test_event_loop_keeps_running_while_the_child_dies() -> None:

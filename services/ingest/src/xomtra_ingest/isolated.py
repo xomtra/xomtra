@@ -5,17 +5,23 @@ number of series and the window. In the built-in worker it used to run in a thre
 the process that also runs the live stream, so running out of memory took the stream
 down with it. :func:`run_isolated` runs the job in a fresh process (``spawn``: no copy
 of the stream's threads, locks or connections) and returns its result together with
-the peak resident memory of the child (``VmHWM``, read by the parent while it runs, and
-the child's own ``ru_maxrss`` at the end).
+the peak resident memory of the child (``VmHWM``, read by the parent while it runs and
+by the child itself at the end).
 
-The peak is sampled every ``POLL_SECONDS`` while the child runs and taken from the
-child's ``ru_maxrss`` when it finishes; after a kill it can miss the last second.
+The peak is sampled every ``POLL_SECONDS`` while the child runs and read by the child
+when it finishes; after a kill it can miss the last second. Not ``ru_maxrss``: it keeps
+the peak of the worker across fork and exec, so the child would report the worker's
+memory.
+
+The job names its current step with :func:`set_phase` (shared memory, so the parent
+knows it also after a kill): a run that ran out of memory in the anomalies is not
+retried with a shorter correlation window.
 
 When the child dies (``MemoryError``, the kernel's OOM killer, any signal), the parent
 raises :class:`IsolatedJobError`; the worker records the run as failed and the stream
 keeps running.
 
-``rss_limit_mib`` is the hook for the memory budget of ADR 078: the parent stops the
+``rss_limit_mib`` is the memory budget of ADR 078 (point 1b): the parent stops the
 child once its resident memory passes the limit. The parent watches the resident set
 and does not set ``RLIMIT_AS``: DuckDB reserves far more address space than it uses, so
 an address-space limit would fail healthy runs. Without a limit (the default) nothing
@@ -26,6 +32,7 @@ from __future__ import annotations
 
 import logging
 import multiprocessing as mp
+import os
 import resource
 import sys
 import traceback
@@ -38,6 +45,8 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 POLL_SECONDS = 1.0
+PHASE_BYTES = 32
+_phase: Any = None  # the shared buffer, in the child only
 # The child finished, but its result has not arrived: wait this long before giving up.
 RESULT_GRACE_SECONDS = 30.0
 
@@ -45,10 +54,18 @@ RESULT_GRACE_SECONDS = 30.0
 class IsolatedJobError(RuntimeError):
     """The child failed; ``out_of_memory`` when memory was the reason."""
 
-    def __init__(self, message: str, *, peak_rss_mib: float | None, out_of_memory: bool) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        peak_rss_mib: float | None,
+        out_of_memory: bool,
+        phase: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.peak_rss_mib = peak_rss_mib
         self.out_of_memory = out_of_memory
+        self.phase = phase  # the step the job was in, None when it named none
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,12 +87,30 @@ def _status_kib(pid: int, field: str) -> int | None:
 
 
 def _maxrss_mib() -> float:
+    """Peak of this process: ``VmHWM``; ``ru_maxrss`` only without /proc (macOS)."""
+    hwm = _status_kib(os.getpid(), "VmHWM")
+    if hwm is not None:
+        return hwm / 1024
     # ru_maxrss is in KiB on Linux and in bytes on macOS.
     raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return raw / (1024 * 1024) if sys.platform == "darwin" else raw / 1024
 
 
-def _child(conn: Connection, fn: Callable[..., Any], args: tuple[Any, ...]) -> None:
+def set_phase(name: str) -> None:
+    """Name the step the job is in (in the child; elsewhere it does nothing)."""
+    if _phase is not None:
+        _phase.value = name.encode("ascii", "replace")[: PHASE_BYTES - 1]
+
+
+def _read_phase(buffer: Any) -> str | None:
+    return buffer.value.decode("ascii") or None
+
+
+def _child(
+    conn: Connection, fn: Callable[..., Any], args: tuple[Any, ...], phase: Any = None
+) -> None:
+    global _phase  # noqa: PLW0603 - one job per child process
+    _phase = phase
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     try:
         conn.send(("ok", fn(*args), _maxrss_mib()))
@@ -133,7 +168,8 @@ def run_isolated(
     """``fn(*args)`` in a child process; ``fn``, ``args`` and the result must pickle."""
     ctx = mp.get_context("spawn")
     parent, child = ctx.Pipe(duplex=False)
-    proc = ctx.Process(target=_child, args=(child, fn, args), name="xomtra-analysis")
+    phase = ctx.Array("c", PHASE_BYTES, lock=False)
+    proc = ctx.Process(target=_child, args=(child, fn, args, phase), name="xomtra-analysis")
     try:
         proc.start()
     except BaseException:
@@ -152,11 +188,13 @@ def run_isolated(
         parent.close()
 
     peak = max(peak_kib / 1024, message[2] if message else 0.0) or None
+    step = _read_phase(phase)
     if stopped_for_memory:
         raise IsolatedJobError(
             f"analysis stopped over the memory limit of {rss_limit_mib:.0f} MiB",
             peak_rss_mib=peak,
             out_of_memory=True,
+            phase=step,
         )
     if message is None:
         code = proc.exitcode
@@ -165,12 +203,16 @@ def run_isolated(
             f"analysis process ended without a result (exit code {code})",
             peak_rss_mib=peak,
             out_of_memory=code == -9,
+            phase=step,
         )
     kind, payload, _ = message
     if kind == "ok":
         return IsolatedResult(payload, peak)
     if kind == "memory":
         raise IsolatedJobError(
-            "analysis ran out of memory (MemoryError)", peak_rss_mib=peak, out_of_memory=True
+            "analysis ran out of memory (MemoryError)",
+            peak_rss_mib=peak,
+            out_of_memory=True,
+            phase=step,
         )
-    raise IsolatedJobError(str(payload), peak_rss_mib=peak, out_of_memory=False)
+    raise IsolatedJobError(str(payload), peak_rss_mib=peak, out_of_memory=False, phase=step)
