@@ -6,6 +6,7 @@ import os
 import pickle
 import signal
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -80,6 +81,25 @@ def _echo(value: object) -> object:
 def _phase_then_killed(_: object) -> None:
     isolated.set_phase("anomalies")
     os.kill(os.getpid(), signal.SIGKILL)
+
+
+def _job_phase_memory(phase: str) -> Callable[..., None]:
+    return {"correlations": _job_correlations_memory, "catalog": _job_catalog_memory}[phase]
+
+
+def _job_correlations_memory(_s: IngestSettings, *_guard: object) -> None:
+    isolated.set_phase("correlations")
+    raise MemoryError
+
+
+def _job_catalog_memory(_s: IngestSettings, *_guard: object) -> None:
+    isolated.set_phase("catalog")
+    raise MemoryError
+
+
+def _job_grows_in_correlations(_s: IngestSettings, *_guard: object) -> None:
+    isolated.set_phase("correlations")
+    _grows(None)
 
 
 def _job_anomalies_memory(_s: IngestSettings, *_guard: object) -> None:
@@ -364,6 +384,46 @@ def test_out_of_memory_in_the_anomalies_is_not_retried() -> None:
     assert [r.trigger for r in store.runs] == ["schedule"]
     assert store.results[1]["out_of_memory"] is True
     assert store.results[1]["phase"] == "anomalies"
+
+
+@pytest.mark.parametrize(
+    ("phase", "triggers"),
+    [
+        ("correlations", ["schedule", "retry-out-of-memory"]),
+        ("catalog", ["schedule"]),
+    ],
+)
+def test_only_the_correlations_are_retried(phase: str, triggers: list[str]) -> None:
+    sched = _scheduler(_job_phase_memory(phase))
+    assert not sched.run_job("catalog_daily", "schedule")
+    store = sched.store
+    assert isinstance(store, worker.MemoryRunStore)
+    assert [r.trigger for r in store.runs] == triggers
+    assert store.results[1]["phase"] == phase
+
+
+@pytest.mark.skipif(not os.path.exists("/proc/self/status"), reason="needs /proc")
+def test_the_budget_stops_a_real_child_and_the_retry_follows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(worker.tasks.analysis_store, "load_overrides", lambda _s: {})
+    sched = worker.Scheduler(
+        IngestSettings(timezone="Europe/Prague", analysis_memory_budget="200MiB"),
+        worker.MemoryRunStore(),
+        jobs={"catalog_daily": _job_grows_in_correlations},
+        isolated_jobs={"catalog_daily"},
+    )
+    started = time.monotonic()
+    assert not sched.run_job("catalog_daily", "schedule")
+    store = sched.store
+    assert isinstance(store, worker.MemoryRunStore)
+    assert [r.trigger for r in store.runs] == ["schedule", "retry-out-of-memory"]
+    for run in (1, 2):
+        assert store.results[run]["out_of_memory"] is True
+        assert store.results[run]["phase"] == "correlations"
+        assert store.results[run]["peak_rss_mib"] > 200
+    assert "memory limit of 200 MiB" in str(store.runs[0].error)
+    assert time.monotonic() - started < 10  # stopped, not run to the end
 
 
 def test_the_child_gets_the_budget_as_its_limit(monkeypatch: pytest.MonkeyPatch) -> None:
