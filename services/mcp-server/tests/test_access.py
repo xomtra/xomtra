@@ -614,6 +614,10 @@ def test_ha_user_mfa_and_listed_role() -> None:
     off = {"mfa_modules": [{"id": "totp", "enabled": False}]}
     assert HAUser.from_reply({**PLAIN_USER, **off}).mfa is False
     assert HAUser.from_reply({**PLAIN_USER, "mfa_modules": []}).mfa is False
+    # Only a real boolean true counts (fail-closed, N193-1).
+    for odd in ("false", "true", 1, [1]):
+        reply = {**PLAIN_USER, "mfa_modules": [{"id": "totp", "enabled": odd}]}
+        assert HAUser.from_reply(reply).mfa is False
     # Default role map (ADR 081): other HA users need a role from the access list.
     default = RoleMap.parse(ha_auth.DEFAULT_ROLE_MAP)
     assert roles_for(plain, default) == []
