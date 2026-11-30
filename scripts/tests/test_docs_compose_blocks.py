@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -71,3 +72,192 @@ def test_delete_asks_first() -> None:
 def test_backup_block_is_the_same_everywhere() -> None:
     backups = {b for _, b in BLOCKS if "xomtra-backup/" in b}
     assert len(backups) == 1
+
+
+# --- The blocks run against stub `curl` and `docker` (no network, no Docker) -----------
+
+CURL = r"""#!/bin/sh
+# Serves the fake release in $REL; -w url_effective answers the redirect of "latest".
+out=""; url=""; w=""
+while [ $# -gt 0 ]; do
+  case "$1" in -o) out="$2"; shift ;; -w) w="$2"; shift ;; -*) ;; *) url="$1" ;; esac
+  shift
+done
+if [ -n "$w" ]; then echo "https://github.com/xomtra/xomtra/releases/tag/v$LATEST"; exit 0; fi
+cp "$REL/$(basename "$url")" "$out"
+"""
+
+DOCKER = r"""#!/bin/sh
+# Installed when $STATE/dir names the stack directory; "compose ps" reports the pins in .env.
+echo "docker $*" >> "$STATE/log"
+case "$1 $2" in
+  "ps -aq") [ -f "$STATE/dir" ] && echo 0123456789ab; exit 0 ;;
+  "ps -a") [ -f "$STATE/dir" ] && cat "$STATE/dir"; exit 0 ;;
+  "volume ls") exit 0 ;;
+  "run --rm") [ -f "$STATE/fail_run" ] && exit 1; exit 0 ;;
+esac
+if [ "$1 $2" = "compose ps" ]; then
+  case "$*" in
+    *ExitCode*) [ -f "$STATE/crash" ] && echo "mcp restarting 1"; echo "migrate exited 0" ;;
+    *) [ -f "$STATE/stale" ] && echo "mcp ghcr.io/xomtra/xomtra-mcp:0.0.1" && exit 0
+       sed -n 's/^XOMTRA_\([A-Z]*\)_IMAGE=/svc /p' .env ;;
+  esac
+fi
+exit 0
+"""
+
+
+def _release(root: Path, version: str) -> Path:
+    rel = root / f"rel-{version}"
+    stack = rel / "src/xomtra/deploy/compose"
+    stack.mkdir(parents=True)
+    (stack / "compose.yaml").write_text(f"name: xomtra # {version}\n")
+    tar = f"xomtra-{version}-compose.tar.gz"
+    subprocess.run(["tar", "-czf", str(rel / tar), "-C", str(rel / "src"), "xomtra"], check=True)  # noqa: S603, S607
+    images = f"xomtra-{version}-images.env"
+    (rel / images).write_text(
+        "".join(
+            f"XOMTRA_{n}_IMAGE=ghcr.io/xomtra/xomtra-{n.lower()}:{version}@sha256:{'a' * 64}\n"
+            for n in ("MCP", "INGEST", "CADDY")
+        )
+    )
+    sha256sum = shutil.which("sha256sum") or "sha256sum"
+    sums = subprocess.run(  # noqa: S603
+        [sha256sum, tar, images], cwd=rel, capture_output=True, text=True, check=True
+    ).stdout
+    (rel / "SHA256SUMS").write_text(sums + f"{'b' * 64}  other-asset.tar.gz\n")
+    return rel
+
+
+@pytest.fixture
+def env(tmp_path: Path) -> dict[str, str]:
+    if not shutil.which("sha256sum") or not shutil.which("bash"):
+        pytest.skip("needs coreutils and bash")
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    for name, text in (("curl", CURL), ("docker", DOCKER)):
+        (stubs / name).write_text(text)
+        (stubs / name).chmod(0o755)
+    state = tmp_path / "state"
+    state.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    return {
+        "PATH": f"{stubs}:{os.environ['PATH']}",
+        "HOME": str(home),
+        "STATE": str(state),
+        "TMPDIR": str(tmp_path),
+        "ROOT": str(tmp_path),
+    }
+
+
+def _block(name: str, marker: str) -> str:
+    text = (REPO / "docs/setup" / name).read_text(encoding="utf-8")
+    return next(b for b in re.findall(r"```bash\n(.*?)```", text, re.DOTALL) if marker in b)
+
+
+def _run(block: str, env: dict[str, str], version: str) -> subprocess.CompletedProcess[str]:
+    root = Path(env["ROOT"])
+    rel = root / f"rel-{version}"
+    if not rel.exists():
+        _release(root, version)
+    run_env = {**env, "REL": str(rel), "LATEST": version}
+    block = re.sub(r"^VERSION=[0-9.]+$", f"VERSION={version}", block, flags=re.MULTILINE)
+    return subprocess.run(  # noqa: S603
+        [shutil.which("bash") or "bash"],
+        input=block,
+        text=True,
+        capture_output=True,
+        env=run_env,
+        check=False,
+    )
+
+
+INSTALL = ("docker.md", '-C "$HOME"')
+UPGRADE = ("docker.md", "Upgrading xomtra")
+BACKUP = ("backup.md", "xomtra-backup/")
+
+
+def _install(env: dict[str, str]) -> Path:
+    result = _run(_block(*INSTALL), env, "1.0.0")
+    assert result.returncode == 0, result.stderr
+    stack = Path(env["HOME"]) / "xomtra/deploy/compose"
+    (Path(env["STATE"]) / "dir").write_text(f"{stack}\n")
+    return stack
+
+
+def test_install_pins_images_and_keeps_env_private(env: dict[str, str]) -> None:
+    stack = _install(env)
+    dotenv = stack / ".env"
+    assert ":1.0.0@sha256:" in dotenv.read_text()
+    assert dotenv.stat().st_mode & 0o777 == 0o600
+    assert "compose up -d" in (Path(env["STATE"]) / "log").read_text()
+
+
+def test_install_refuses_an_existing_installation(env: dict[str, str]) -> None:
+    _install(env)
+    result = _run(_block(*INSTALL), env, "1.0.0")
+    assert result.returncode != 0
+    assert "already installed" in result.stderr
+
+
+def test_install_refuses_a_file_missing_from_sha256sums(env: dict[str, str]) -> None:
+    rel = _release(Path(env["ROOT"]), "1.0.0")
+    sums = (rel / "SHA256SUMS").read_text().splitlines()
+    (rel / "SHA256SUMS").write_text("\n".join(x for x in sums if "images.env" not in x) + "\n")
+    result = _run(_block(*INSTALL), env, "1.0.0")
+    assert result.returncode != 0
+    assert not (Path(env["HOME"]) / "xomtra").exists()
+
+
+def test_upgrade_replaces_pins_and_keeps_settings(env: dict[str, str]) -> None:
+    stack = _install(env)
+    with (stack / ".env").open("a") as f:
+        f.write("XOMTRA_LOCAL_HOST=xomtra.home.arpa\n")
+    result = _run(_block(*UPGRADE), env, "1.1.0")
+    assert result.returncode == 0, result.stderr
+    assert "OK: xomtra 1.1.0 runs in" in result.stdout
+    text = (stack / ".env").read_text()
+    assert ":1.1.0@sha256:" in text
+    assert ":1.0.0@" not in text
+    assert "XOMTRA_LOCAL_HOST=xomtra.home.arpa" in text
+    assert "# 1.1.0" in (stack / "compose.yaml").read_text()
+    assert list(stack.glob(".env.bak-*"))
+
+
+def test_upgrade_refuses_a_tampered_archive(env: dict[str, str]) -> None:
+    stack = _install(env)
+    rel = _release(Path(env["ROOT"]), "1.1.0")
+    with (rel / "xomtra-1.1.0-compose.tar.gz").open("ab") as f:
+        f.write(b"x")
+    result = _run(_block(*UPGRADE), env, "1.1.0")
+    assert result.returncode != 0
+    assert "# 1.0.0" in (stack / "compose.yaml").read_text()
+    assert ":1.0.0@" in (stack / ".env").read_text()
+
+
+@pytest.mark.parametrize(("flag", "message"), [("stale", "old image"), ("crash", "not running")])
+def test_upgrade_reports_an_error(env: dict[str, str], flag: str, message: str) -> None:
+    _install(env)
+    (Path(env["STATE"]) / flag).touch()
+    result = _run(_block(*UPGRADE), env, "1.1.0")
+    assert result.returncode != 0
+    assert message in result.stderr
+    assert "OK:" not in result.stdout
+
+
+def test_upgrade_without_installation(env: dict[str, str]) -> None:
+    result = _run(_block(*UPGRADE), env, "1.1.0")
+    assert result.returncode != 0
+    assert "No xomtra installation found" in result.stderr
+
+
+def test_failed_backup_starts_the_stack_again(env: dict[str, str]) -> None:
+    _install(env)
+    (Path(env["STATE"]) / "fail_run").touch()
+    log = Path(env["STATE"]) / "log"
+    log.write_text("")
+    result = _run(_block(*BACKUP), env, "1.0.0")
+    assert result.returncode != 0
+    calls = log.read_text().splitlines()
+    assert calls.index("docker compose stop") < calls.index("docker compose up -d")

@@ -60,7 +60,8 @@ history (catch-up, up to 10 days), and the hourly ingest picks up the statistics
 
 Copy the block into a terminal on the server, from any directory: it finds the
 installation, stops it, packs the four volumes and `.env` into
-`~/xomtra-backup/<date>` (readable only by you) and starts it again.
+`~/xomtra-backup/<date>` (readable only by you) and starts it again, also when a step
+fails.
 
 ```bash
 (
@@ -71,12 +72,12 @@ case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" 
 B="$HOME/xomtra-backup/$(date +%F-%H%M)"
 mkdir -p "$B" && chmod 700 "$HOME/xomtra-backup" "$B"
 cd "$D"
+trap 'docker compose up -d' EXIT
 docker compose stop
 for v in secrets postgres-data seaweedfs-data caddy-data; do
   docker run --rm -v "xomtra_$v":/v:ro -v "$B":/b alpine tar czf "/b/$v.tgz" -C /v .
 done
 [ ! -f .env ] || cp -p .env "$B/"
-docker compose up -d
 ls -lh "$B"
 echo "Backup in $B (it holds every key: keep it like a password)"
 )

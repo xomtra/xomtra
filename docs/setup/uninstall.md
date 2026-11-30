@@ -20,7 +20,10 @@ Run the blocks on the server, from any directory: each finds the installation it
 
 The cold backup from [backup.md](backup.md#cold-backup-simplest): it stops the stack,
 packs the volumes `secrets`, `postgres-data`, `seaweedfs-data`, `caddy-data` and
-`.env` into `~/xomtra-backup/<date>` and starts the stack again.
+`.env` into `~/xomtra-backup/<date>` and starts the stack again (also when the backup
+fails). The other volumes (`caddy-config`, `mcp-data`, `ingest-data`) hold only Caddy's
+autosaved config, temporary query files and Dagster logs, which a new installation
+recreates ([backup.md](backup.md#what-to-back-up)).
 
 ```bash
 (
@@ -31,12 +34,12 @@ case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" 
 B="$HOME/xomtra-backup/$(date +%F-%H%M)"
 mkdir -p "$B" && chmod 700 "$HOME/xomtra-backup" "$B"
 cd "$D"
+trap 'docker compose up -d' EXIT
 docker compose stop
 for v in secrets postgres-data seaweedfs-data caddy-data; do
   docker run --rm -v "xomtra_$v":/v:ro -v "$B":/b alpine tar czf "/b/$v.tgz" -C /v .
 done
 [ ! -f .env ] || cp -p .env "$B/"
-docker compose up -d
 ls -lh "$B"
 echo "Backup in $B (it holds every key: keep it like a password)"
 )

@@ -36,14 +36,18 @@ VERSION=0.13.0
 if [ -n "$(docker ps -aq --filter label=com.docker.compose.project=xomtra)" ]; then
   echo "xomtra is already installed on this machine; use the upgrade" >&2; exit 1
 fi
+if [ -e "$HOME/xomtra" ]; then
+  echo "$HOME/xomtra already exists; move it away or delete it first" >&2; exit 1
+fi
 T=$(mktemp -d)
 for f in SHA256SUMS "xomtra-$VERSION-compose.tar.gz" "xomtra-$VERSION-images.env"; do
   curl -fsSL -o "$T/$f" "https://github.com/xomtra/xomtra/releases/download/v$VERSION/$f"
 done
-(cd "$T" && sha256sum --ignore-missing -c SHA256SUMS)
+(cd "$T" && grep -E "  xomtra-$VERSION-(compose\.tar\.gz|images\.env)\$" SHA256SUMS > sums \
+  && [ "$(wc -l < sums)" -eq 2 ] && sha256sum -c sums)
 tar -xzf "$T/xomtra-$VERSION-compose.tar.gz" -C "$HOME"
 cd "$HOME/xomtra/deploy/compose"
-touch .env
+touch .env && chmod 600 .env
 sed -i '/^XOMTRA_[A-Z_]*_IMAGE=/d' .env
 grep '_IMAGE=' "$T/xomtra-$VERSION-images.env" >> .env
 rm -rf "$T"
@@ -53,8 +57,10 @@ docker compose exec admin xomtra-admin setup-link
 )
 ```
 
-Every line of `SHA256SUMS` that is checked must end in `OK`; if one does not, or a
-download fails, the block stops before it changes anything. The stack is in
+The archive and `xomtra-<version>-images.env` must both be listed in `SHA256SUMS` and
+both lines must end in `OK`; otherwise, or when a download fails, the block stops before
+it changes anything. It also stops when xomtra is already installed on the machine or
+`~/xomtra` exists. The stack is in
 `~/xomtra/deploy/compose` (the directory `xomtra/deploy/compose` of the release tag);
 the commands below find it themselves, so you do not have to `cd` there. The block
 installs the version written in it; the latest one is on the
@@ -227,12 +233,12 @@ case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" 
 B="$HOME/xomtra-backup/$(date +%F-%H%M)"
 mkdir -p "$B" && chmod 700 "$HOME/xomtra-backup" "$B"
 cd "$D"
+trap 'docker compose up -d' EXIT
 docker compose stop
 for v in secrets postgres-data seaweedfs-data caddy-data; do
   docker run --rm -v "xomtra_$v":/v:ro -v "$B":/b alpine tar czf "/b/$v.tgz" -C /v .
 done
 [ ! -f .env ] || cp -p .env "$B/"
-docker compose up -d
 ls -lh "$B"
 echo "Backup in $B (it holds every key: keep it like a password)"
 )
@@ -251,15 +257,16 @@ D=$(docker ps -a --filter label=com.docker.compose.project=xomtra \
   --format '{{.Label "com.docker.compose.project.working_dir"}}' | head -n 1)
 case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" >&2; exit 1;; esac
 VERSION=$(curl -fsSLo /dev/null -w '%{url_effective}' https://github.com/xomtra/xomtra/releases/latest | sed 's|.*/tag/v||')
-case "$VERSION" in [0-9]*.[0-9]*.[0-9]*) ;; *) echo "Could not find the latest version" >&2; exit 1;; esac
+echo "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || { echo "Could not find the latest version" >&2; exit 1; }
 echo "Upgrading xomtra in $D to $VERSION"
 T=$(mktemp -d)
 for f in SHA256SUMS "xomtra-$VERSION-compose.tar.gz" "xomtra-$VERSION-images.env"; do
   curl -fsSL -o "$T/$f" "https://github.com/xomtra/xomtra/releases/download/v$VERSION/$f"
 done
-(cd "$T" && sha256sum --ignore-missing -c SHA256SUMS)
+(cd "$T" && grep -E "  xomtra-$VERSION-(compose\.tar\.gz|images\.env)\$" SHA256SUMS > sums \
+  && [ "$(wc -l < sums)" -eq 2 ] && sha256sum -c sums)
 cd "$D"
-touch .env
+touch .env && chmod 600 .env
 cp -p .env ".env.bak-$(date +%Y%m%d-%H%M%S)"
 tar -xzf "$T/xomtra-$VERSION-compose.tar.gz" -C "$D/../../.."
 sed -i '/^XOMTRA_[A-Z_]*_IMAGE=/d' .env
@@ -270,14 +277,24 @@ docker compose up -d
 docker compose ps --format 'table {{.Service}}\t{{.Image}}\t{{.Status}}'
 OLD=$(docker compose ps --format '{{.Service}} {{.Image}}' | grep ' ghcr.io/xomtra/' | grep -v ":$VERSION" || true)
 if [ -n "$OLD" ]; then echo "ERROR: still on an old image:" >&2; echo "$OLD" >&2; exit 1; fi
+BAD=$(docker compose ps -a --format '{{.Service}} {{.State}} {{.ExitCode}}' \
+  | awk '$2 == "restarting" || ($2 == "exited" && $3 != "0")')
+if [ -n "$BAD" ]; then echo "ERROR: not running (see docker compose logs):" >&2; echo "$BAD" >&2; exit 1; fi
 echo "OK: xomtra $VERSION runs in $D"
 )
 ```
 
-At the end it lists every running service with its image and checks that each xomtra
-service (`ghcr.io/xomtra/…`) runs the new version; `postgres` and `seaweedfs` keep their
-own images. It ends with `OK: xomtra <version> runs in …`, or with `ERROR` and the
-services still on an old image.
+At the end it lists every running service with its image, checks that each xomtra
+service (`ghcr.io/xomtra/…`) has the image of the new version (`postgres` and
+`seaweedfs` keep their own images) and that no service is restarting or has exited with
+an error (one-shot services such as `migrate` end with exit code 0). It ends with
+`OK: xomtra <version> runs in …`, or with `ERROR` and the services concerned; then see
+`docker compose logs <service>` in the printed directory.
+
+The block always replaces the lines `XOMTRA_*_IMAGE=` in `.env` with the pins of the new
+release, also lines you set on purpose. The copies `.env.bak-<date>` are readable only
+by you (mode 0600, like `.env`); they may hold the Home Assistant token if you set
+`XOMTRA_HA_TOKEN`, so delete old ones once the new version runs.
 
 With a clone instead of the archive: `git fetch --tags && git checkout v<new version>`
 in it, then `docker compose up -d`.
