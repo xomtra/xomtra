@@ -82,12 +82,16 @@ SUBSCRIBABLE_EVENTS: frozenset[str] = frozenset({"state_changed"})
 def check_command(message: JSON) -> None:
     """Raise :class:`HACommandNotAllowedError` unless ``message`` is an allowed read."""
     command = message.get("type")
-    if command not in READ_COMMANDS:
+    # Exactly str: a subclass could compare equal to an allowed name and still be sent
+    # as another one; anything else (list, dict) is refused, not a TypeError.
+    if type(command) is not str or command not in READ_COMMANDS:
         raise HACommandNotAllowedError(f"Command {command!r} is not allowed (read only)")
-    if command == "subscribe_events" and message.get("event_type") not in SUBSCRIBABLE_EVENTS:
-        raise HACommandNotAllowedError(
-            f"Subscription to {message.get('event_type')!r} is not allowed (read only)"
-        )
+    if command == "subscribe_events":
+        event_type = message.get("event_type")
+        if type(event_type) is not str or event_type not in SUBSCRIBABLE_EVENTS:
+            raise HACommandNotAllowedError(
+                f"Subscription to {event_type!r} is not allowed (read only)"
+            )
 
 
 def websocket_url(base_url: str) -> str:

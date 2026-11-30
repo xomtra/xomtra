@@ -19,6 +19,11 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   events and every `config/*/create|update|delete` are refused by xomtra itself
   (`test_ha_allowlist.py`, which also checks that every command in the code is on the
   list). Extending the list is a pull request labelled `security`.
+- The allowlist covers the WebSocket API. Over HTTP xomtra talks to Home Assistant only
+  for the sign-in with a Home Assistant account (OAuth): it sends the browser to
+  `/auth/authorize`, exchanges the code at `/auth/token` and revokes the refresh token
+  it got at `/auth/revoke` (ADR 084); the negative tests check that the runtime code
+  names no REST endpoint of Home Assistant that changes something.
 - Test helpers that create users and tokens in a throwaway Home Assistant
   (`testing/xomtra_testing`) are not part of the images; an import-linter contract keeps
   the runtime code from importing them.

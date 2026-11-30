@@ -7,8 +7,10 @@ Home Assistant, which has no read-only tokens. These tests check both directions
   allowlist, and every entry of the allowlist is used by the runtime code, so the list
   is complete and has no dead entries;
 - a command name the scan cannot read (a variable) is allowed only when listed in
-  ``DYNAMIC_CALLS`` with what it names; nothing in the runtime code bypasses the check
-  (no subclass of HAClient, no override of ``_check_command``, no other ``_send``);
+  ``DYNAMIC_CALLS`` with what it names; nothing in the runtime code bypasses the check:
+  no subclass of HAClient (also under an alias or with ``type()``), and no use of the
+  allowlist, its check or the raw socket outside client.py (attribute, name, or string
+  for ``setattr``/``getattr``), so they cannot be rebound;
 - the runtime code does not import the test helpers (``xomtra_testing``).
 
 The client side (refusal before sending, every read passes) is tested against the fake
@@ -126,23 +128,57 @@ def test_documented_dynamic_calls_still_exist() -> None:
     assert set(DYNAMIC_CALLS) - set(dynamic) - subscriptions == set()
 
 
+#: Names only client.py may use: the allowlist, its check and the raw socket. Used
+#: anywhere else (attribute, name, or a string for setattr/getattr) they could switch the
+#: allowlist off for one client or the whole process.
+CLIENT_INTERNALS = {
+    "_check_command",
+    "_send",
+    "_ws",
+    "check_command",
+    "READ_COMMANDS",
+    "SUBSCRIBABLE_EVENTS",
+}
+
+
 def test_nothing_in_the_runtime_code_bypasses_the_allowlist() -> None:
     for file, tree in _runtime_files():
+        if file == CLIENT:
+            continue
         for node in ast.walk(tree):
+            where = f"{file}:{getattr(node, 'lineno', '?')}"
             if isinstance(node, ast.ClassDef):
                 bases = {ast.unparse(b).rsplit(".", 1)[-1] for b in node.bases}
-                assert "HAClient" not in bases, f"{file}:{node.lineno} subclass of HAClient"
-            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and file != CLIENT:
-                assert node.name != "_check_command", f"{file}:{node.lineno}"
+                assert "HAClient" not in bases, f"{where} subclass of HAClient"
+            if isinstance(node, ast.alias) and node.name.endswith("HAClient"):
+                assert node.asname is None, f"{where} HAClient imported under another name"
             if (
-                isinstance(node, ast.Attribute)
-                and node.attr in {"_send", "_check_command", "_ws"}
-                and file != CLIENT
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "type"
+                and len(node.args) == 3
             ):
-                pytest.fail(f"{file}:{node.lineno} uses HAClient.{node.attr}")
+                pytest.fail(f"{where} class built with type()")
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                assert node.name not in CLIENT_INTERNALS, where
+            name = (
+                node.attr
+                if isinstance(node, ast.Attribute)
+                else node.id
+                if isinstance(node, ast.Name)
+                else node.value
+                if isinstance(node, ast.Constant) and isinstance(node.value, str)
+                else None
+            )
+            if name in CLIENT_INTERNALS:
+                pytest.fail(f"{where} uses {name} of HAClient")
+
+
+TEST_HELPERS = ("xomtra_testing", "hacore.testing", "hacore.onboarding")
 
 
 def test_runtime_code_does_not_import_the_test_helpers() -> None:
+    """Import statements and any string naming the helpers (importlib, __import__)."""
     for file, tree in _runtime_files():
         for node in ast.walk(tree):
             names = []
@@ -150,9 +186,10 @@ def test_runtime_code_does_not_import_the_test_helpers() -> None:
                 names = [a.name for a in node.names]
             elif isinstance(node, ast.ImportFrom):
                 names = [node.module or ""]
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                names = [node.value]
             for name in names:
-                assert not name.startswith("xomtra_testing"), f"{file}:{node.lineno}"
-                assert name not in {"hacore.testing", "hacore.onboarding"}, f"{file}"
+                assert not name.startswith(TEST_HELPERS), f"{file}:{node.lineno} {name}"
 
 
 # ---- the client itself --------------------------------------------------------------
@@ -200,6 +237,20 @@ async def test_refused_before_any_connection() -> None:
     ha = HAClient("http://127.0.0.1:9", VALID_TOKEN)
     with pytest.raises(HACommandNotAllowedError):
         await ha.send_command("call_service", domain="lock", service="unlock")
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"type": ["get_states"]},
+        {"type": {"get_states": 1}},
+        {"type": None},
+        {"type": "subscribe_events", "event_type": ["state_changed"]},
+    ],
+)
+def test_a_command_that_is_no_string_is_refused(message: dict[str, object]) -> None:
+    with pytest.raises(HACommandNotAllowedError):
+        check_command(message)
 
 
 def test_refusal_is_a_permission_error_of_hacore() -> None:

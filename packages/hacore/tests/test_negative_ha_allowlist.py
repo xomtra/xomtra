@@ -106,13 +106,6 @@ class _LooksAllowed(str):
         return hash("get_states")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Negative tests 2026-11-30 A2 (low): check_command tests membership with == and "
-    "hash, json.dumps sends the string's own value; a str subclass passes the check as "
-    "get_states and reaches HA as call_service. Only code inside the process can do this.",
-)
 async def test_str_subclass_cannot_smuggle_a_command(fake_ha: tuple[FakeHA, str]) -> None:
     fake, url = fake_ha
     async with HAClient(url, VALID_TOKEN) as ha:
@@ -342,14 +335,6 @@ def test_contract_test_accepts_clean_runtime_code(
     assert not _contract_flags(tmp_path, monkeypatch, source)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Negative tests 2026-11-30 A1 (low): the contract test looks for subclasses by "
-    "name, for _check_command/_send/_ws as attributes and for imports by statement; "
-    "rebinding hacore.client.check_command or READ_COMMANDS, setattr/getattr, an alias, "
-    "type() or importlib switch the allowlist off unseen.",
-)
 @pytest.mark.parametrize("source", UNSEEN.values(), ids=UNSEEN.keys())
 def test_contract_test_sees_the_hidden_bypass(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
