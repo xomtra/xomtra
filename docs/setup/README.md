@@ -17,6 +17,8 @@ LAN or VPN only, personal tokens for Claude Desktop, Claude Code and other MCP c
 
 Backups and restore: [backup.md](backup.md). To remove it again completely:
 [uninstall](uninstall.md).
+Something does not work, or you need help: [troubleshooting.md](troubleshooting.md)
+(common problems, diagnostics, a redacted log).
 
 ## B. Access from the internet (advanced, optional)
 

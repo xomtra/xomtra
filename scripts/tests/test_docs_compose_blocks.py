@@ -11,7 +11,10 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-DOCS = [REPO / "docs/setup" / n for n in ("docker.md", "backup.md", "uninstall.md")]
+DOCS = [
+    REPO / "docs/setup" / n
+    for n in ("docker.md", "backup.md", "uninstall.md", "troubleshooting.md")
+]
 FIND = "--format '{{.Label \"com.docker.compose.project.working_dir\"}}'"
 
 
@@ -29,8 +32,8 @@ BLOCKS = _blocks()
 
 
 def test_guides_have_the_blocks() -> None:
-    # install, address, upgrade, backup (x3), stop, delete
-    assert len(BLOCKS) == 8
+    # install, address, upgrade, backup (x3), stop, delete, diagnostics, log
+    assert len(BLOCKS) == 10
 
 
 @pytest.mark.parametrize(("name", "block"), BLOCKS)
@@ -98,6 +101,8 @@ case "$1 $2" in
   "volume ls") [ -f "$STATE/volumes" ] && echo xomtra_secrets; exit 0 ;;
   "run --rm") [ -f "$STATE/fail_run" ] && exit 1; exit 0 ;;
 esac
+if [ "$1 $2" = "compose logs" ]; then cat "$STATE/logs"; exit 0; fi
+if [ "$1 $2" = "compose exec" ]; then echo '{"format": 1}'; exit 0; fi
 if [ "$1 $2" = "compose ps" ]; then
   case "$*" in
     *ExitCode*) [ -f "$STATE/crash" ] && echo "mcp restarting 1"
@@ -320,3 +325,67 @@ def test_upgrade_finishes_an_unfinished_install(env: dict[str, str]) -> None:
     result = _run(_block(*UPGRADE), env, "1.0.0")
     assert result.returncode == 0, result.stderr
     assert "OK: xomtra 1.0.0 runs in" in result.stdout
+
+
+# --- Troubleshooting: the log block redacts before anything is saved (ADR 114) ---------
+
+LOGS = ("troubleshooting.md", "xomtra-logs-")
+DIAGNOSTICS = ("troubleshooting.md", "xomtra-admin diagnostics")
+JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJuZWcxIn0.c2lnbmF0dXJlLXBsYW50ZWQ"
+SAMPLE = f"""\
+ingest-1  | 2026-11-30T21:00:00Z INFO x: Connecting to http://192.0.2.10:8123/api/websocket
+ingest-1  | 2026-11-30T21:00:01Z DEBUG x: Authorization: Bearer {JWT}
+mcp-1  | 2026-11-30T21:00:02Z INFO xomtra.audit: {{"decision": "allowed", "username": "jana"}}
+mcp-1  | 2026-11-30T21:00:03Z WARNING x: token xmt_0123456789ab_SecretPart-123 refused
+admin-1  | 2026-11-30T21:00:04Z INFO x: password=hunter2planted mail jana.novak@example.org
+w-1 | 2026-11-30T21:00:05Z x: person.jana_novak at sensor.bedroom_temp, again person.jana_novak
+worker-1  | 2026-11-30T21:00:06Z INFO x: binary_sensor.front_door from fe80::1:2:3:4 and https://ha.example.org/path
+worker-1  | 2026-11-30T21:00:07Z INFO xomtra_mcp.admin.app: started in 0.5 s
+"""
+PLANTED = (
+    "192.0.2.10",
+    JWT,
+    "jana",
+    "xmt_0123456789ab",
+    "SecretPart",
+    "hunter2planted",
+    "example.org",
+    "bedroom",
+    "front_door",
+    "fe80::1",
+)
+
+
+def _installed(env: dict[str, str]) -> None:
+    stack = Path(env["ROOT"]) / "srv/xomtra/deploy/compose"
+    stack.mkdir(parents=True)
+    (Path(env["STATE"]) / "dir").write_text(f"{stack}\n")
+
+
+def test_log_block_redacts_and_numbers_entities(env: dict[str, str]) -> None:
+    _installed(env)
+    (Path(env["STATE"]) / "logs").write_text(SAMPLE)
+    result = _run(_block(*LOGS), env, "1.0.0")
+    assert result.returncode == 0, result.stderr
+    (saved,) = Path(env["HOME"]).glob("xomtra-logs-*.txt")
+    assert saved.stat().st_mode & 0o777 == 0o600
+    text = saved.read_text()
+    for planted in PLANTED:
+        assert planted not in text, planted
+    assert '"decision"' not in text  # audit lines left out
+    assert "person.e1 at sensor.e2, again person.e1" in text  # same entity, same number
+    assert "binary_sensor.e3" in text
+    assert "http://<host>/api/websocket" in text
+    assert "Bearer <token>" in text
+    assert "xomtra_mcp.admin.app: started in 0.5 s" in text  # module names stay
+    assert "2026-11-30T21:00:07Z" in text  # timestamps stay
+    assert "docker compose logs --since 24h" in (Path(env["STATE"]) / "log").read_text()
+
+
+def test_diagnostics_block_saves_a_private_file(env: dict[str, str]) -> None:
+    _installed(env)
+    result = _run(_block(*DIAGNOSTICS), env, "1.0.0")
+    assert result.returncode == 0, result.stderr
+    (saved,) = Path(env["HOME"]).glob("xomtra-diagnostics-*.json")
+    assert saved.stat().st_mode & 0o777 == 0o600
+    assert saved.read_text().strip() == '{"format": 1}'

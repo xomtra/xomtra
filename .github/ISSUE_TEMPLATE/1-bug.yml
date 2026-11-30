@@ -75,10 +75,12 @@ body:
     attributes:
       label: Log excerpt
       description: |
-        The add-on log (Settings > Add-ons > xomtra > Log) or `docker compose logs <service> --tail 50`.
-        Include only the lines around the error, not the JSON audit lines of tool calls (they name
-        users and when they ask). Remove user names, user and tenant IDs, IP addresses, hostnames
-        and tokens.
+        Only the lines around the error. Diagnostics and the redacted log are described in
+        [troubleshooting.md](https://github.com/xomtra/xomtra/blob/main/docs/setup/troubleshooting.md#asking-for-help):
+        attach the diagnostics file (Overview > Download diagnostics) below, and send a whole log
+        rather by e-mail to support@xomtra.com with the number of this issue. Leave out the JSON
+        audit lines of tool calls (they name users and when they ask) and remove user names,
+        user and tenant IDs, IP addresses, hostnames and tokens.
       render: text
     validations:
       required: false
