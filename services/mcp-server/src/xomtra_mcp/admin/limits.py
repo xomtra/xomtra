@@ -67,7 +67,8 @@ def limits_html(limits: Limits | None) -> str:
             if limits.history_days is not None
             else "."
         )
-        + f" Anomalies and change points from the last <b>{limits.anomaly_days}</b> days."
+        + " Anomalies and change points are computed from the last "
+        f"<b>{limits.anomaly_days}</b> days."
     ]
     series = limits.series_candidates or limits.series
     if limits.reason in _SHORTER:

@@ -16,14 +16,17 @@ def test_low_with_few_series_or_poor_coverage() -> None:
     # person.x is known to Home Assistant but not among the analysed series
     assert few.reasons == ["only 3 series analysed (< 30)", confidence.NO_PRESENCE]
 
-    many = [f"sensor.s{i}" for i in range(40)]
+    # a phone's presence among the analysed entities (drivers are the presence
+    # entities, hacore.areas.load_drivers)
+    many = ["person.jana", *(f"sensor.s{i}" for i in range(39))]
+    presence = frozenset({"person.jana"})
     groups = dict.fromkeys(many[:36], "room")
-    ok = confidence.assess(many, Context(groups=groups, drivers=frozenset({many[0]})))
+    ok = confidence.assess(many, Context(groups=groups, drivers=presence))
     assert ok.level == confidence.NORMAL
     assert ok.ungrouped == many[36:]
 
     poor = confidence.assess(
-        many, Context(groups=dict.fromkeys(many[:20], "room"), drivers=frozenset({many[0]}))
+        many, Context(groups=dict.fromkeys(many[:20], "room"), drivers=presence)
     )
     assert poor.level == confidence.LOW
     assert "50% of the entities have an area" in poor.reasons[0]

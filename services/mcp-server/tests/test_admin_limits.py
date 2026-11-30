@@ -45,7 +45,7 @@ def test_the_box_says_the_window_the_history_and_why() -> None:
     html = limits_html(_limits())
     assert "<h2>Analysis limits</h2><p class=warn>" in html
     assert "from the last <b>180</b> days (history in the lake: <b>400</b> days)" in html
-    assert "from the last <b>90</b> days." in html
+    assert "Anomalies and change points are computed from the last <b>90</b> days." in html
     assert "for <b>700</b> analysed series" in html
     assert "(budget <b>1.0 GiB</b>)" in html
     assert "longest series" not in html
@@ -88,13 +88,14 @@ def test_the_warning_of_point_3a() -> None:
 
 def test_a_fixed_window_over_the_safe_limit() -> None:
     small = _limits(series_candidates=100, budget_mib=1024, safe_mib=1024)
-    assert fixed_window_over_safe(small, "90") == (False, analysis_window.envelope(100, 90))
+    assert fixed_window_over_safe(small, "90") == (False, 211)  # 100 series x 90 days
     big = _limits(series_candidates=2000, budget_mib=1024, safe_mib=1024)
-    over, estimate = fixed_window_over_safe(big, "365")
-    assert over
-    assert estimate is None or estimate > 0.9 * 1024
+    assert fixed_window_over_safe(big, "365") == (True, 3258)  # 2000 x 365 days
     manual = _limits(series_candidates=100, budget_mib=4096, safe_mib=1024)
-    assert fixed_window_over_safe(manual, "30")[0]  # a manual budget over 25 % of the RAM
+    # a manual budget over 25 % of the RAM, though the estimate itself is small
+    assert fixed_window_over_safe(manual, "30") == (True, 165)
+    beyond = _limits(series_candidates=100_000, budget_mib=1024, safe_mib=1024)
+    assert fixed_window_over_safe(beyond, "30") == (True, 1867)  # capped at MAX_SERIES
     assert fixed_window_over_safe(big, "auto") == (False, None)
     assert fixed_window_over_safe(None, 365) == (False, None)
     assert fixed_window_over_safe(_limits(safe_mib=None), 365) == (False, None)

@@ -538,8 +538,6 @@
    "Analysis limits": "Omezení analýzy",
    "Correlations are computed from the last": "Korelace se počítají z posledních",
    "days (history in the lake:": "dní (historie v lake:",
-   "days). Anomalies and change points from the last": "dní). Anomálie a body změny z posledních",
-   "days. Anomalies and change points from the last": "dní. Anomálie a body změny z posledních",
    "The last nights ran out of memory, so the window was made shorter.": "V posledních nocích analýze došla paměť, proto se okno zkrátilo.",
    "A longer window would need more memory for": "Delší okno by při",
    "analysed series than the analysis may use (budget": "analyzovaných řadách potřebovalo víc paměti, než analýza smí použít (rozpočet",
@@ -557,7 +555,9 @@
    "beyond the measured table": "mimo změřenou tabulku",
    "RAM). This can slow down or stop other services on the same host. If it happens, set the budget back to auto.": "RAM). Může to zpomalit nebo zastavit i jiné služby na stejném hostiteli. Pokud k tomu dojde, vraťte rozpočet na auto.",
    "No presence entity was analysed. Whether someone is at home drives most of a household, and without an entity that says so (a person with the Home Assistant app on the phone, a presence sensor) many correlations share that cause. xomtra does not guess the occupancy: treat these correlations as hypotheses.": "Neanalyzovala se žádná entita přítomnosti. Většinu domácnosti řídí to, zda je někdo doma, a bez entity, která to říká (osoba s aplikací Home Assistant v telefonu, senzor přítomnosti), má mnoho korelací tuto společnou příčinu. xomtra obsazenost neodhaduje: berte tyto korelace jako hypotézy.",
-   "The window is set in the configuration (Analysis parameters or the environment).": "Okno je dané konfigurací (Parametry analýzy nebo prostředí)."
+   "The window is set in the configuration (Analysis parameters or the environment).": "Okno je dané konfigurací (Parametry analýzy nebo prostředí).",
+   "days). Anomalies and change points are computed from the last": "dní). Anomálie a body změny se počítají z posledních",
+   "days. Anomalies and change points are computed from the last": "dní. Anomálie a body změny se počítají z posledních"
   },
   "de": {
    "(max 300)": "(max. 300)",
@@ -1053,8 +1053,6 @@
    "Analysis limits": "Grenzen der Analyse",
    "Correlations are computed from the last": "Korrelationen werden aus den letzten",
    "days (history in the lake:": "Tagen berechnet (Verlauf im Lake:",
-   "days). Anomalies and change points from the last": "Tage). Anomalien und Wendepunkte aus den letzten",
-   "days. Anomalies and change points from the last": "Tagen berechnet. Anomalien und Wendepunkte aus den letzten",
    "The last nights ran out of memory, so the window was made shorter.": "In den letzten Nächten ging der Analyse der Speicher aus, deshalb wurde das Fenster verkürzt.",
    "A longer window would need more memory for": "Ein längeres Fenster bräuchte für",
    "analysed series than the analysis may use (budget": "analysierte Reihen mehr Speicher, als die Analyse nutzen darf (Budget",
@@ -1072,7 +1070,9 @@
    "beyond the measured table": "außerhalb der gemessenen Tabelle",
    "RAM). This can slow down or stop other services on the same host. If it happens, set the budget back to auto.": "RAM). Das kann auch andere Dienste auf demselben Host verlangsamen oder anhalten. Wenn das passiert, stell das Budget wieder auf auto.",
    "No presence entity was analysed. Whether someone is at home drives most of a household, and without an entity that says so (a person with the Home Assistant app on the phone, a presence sensor) many correlations share that cause. xomtra does not guess the occupancy: treat these correlations as hypotheses.": "Es wurde keine Anwesenheitsentität analysiert. Ob jemand zu Hause ist, bestimmt das meiste in einem Haushalt, und ohne eine Entität, die das sagt (eine Person mit der Home-Assistant-App auf dem Handy, ein Anwesenheitssensor), haben viele Korrelationen diese gemeinsame Ursache. xomtra schätzt die Belegung nicht: nimm diese Korrelationen als Hypothesen.",
-   "The window is set in the configuration (Analysis parameters or the environment).": "Das Fenster ist in der Konfiguration festgelegt (Analyseparameter oder Umgebung)."
+   "The window is set in the configuration (Analysis parameters or the environment).": "Das Fenster ist in der Konfiguration festgelegt (Analyseparameter oder Umgebung).",
+   "days). Anomalies and change points are computed from the last": "Tage). Anomalien und Wendepunkte werden aus den letzten",
+   "days. Anomalies and change points are computed from the last": "Tagen berechnet. Anomalien und Wendepunkte werden aus den letzten"
   },
   "nl": {
    "(max 300)": "(max. 300)",
@@ -1566,8 +1566,6 @@
    "Analysis limits": "Grenzen van de analyse",
    "Correlations are computed from the last": "Correlaties worden berekend uit de laatste",
    "days (history in the lake:": "dagen (geschiedenis in het lake:",
-   "days). Anomalies and change points from the last": "dagen). Anomalieën en omslagpunten uit de laatste",
-   "days. Anomalies and change points from the last": "dagen. Anomalieën en omslagpunten uit de laatste",
    "The last nights ran out of memory, so the window was made shorter.": "De afgelopen nachten had de analyse te weinig geheugen, daarom is het venster verkort.",
    "A longer window would need more memory for": "Een langer venster zou voor",
    "analysed series than the analysis may use (budget": "geanalyseerde reeksen meer geheugen nodig hebben dan de analyse mag gebruiken (budget",
@@ -1585,7 +1583,9 @@
    "beyond the measured table": "buiten de gemeten tabel",
    "RAM). This can slow down or stop other services on the same host. If it happens, set the budget back to auto.": "RAM). Dat kan ook andere diensten op dezelfde host vertragen of stoppen. Als dat gebeurt, zet het budget terug op auto.",
    "No presence entity was analysed. Whether someone is at home drives most of a household, and without an entity that says so (a person with the Home Assistant app on the phone, a presence sensor) many correlations share that cause. xomtra does not guess the occupancy: treat these correlations as hypotheses.": "Er is geen aanwezigheidsentiteit geanalyseerd. Of er iemand thuis is, stuurt het grootste deel van een huishouden, en zonder een entiteit die dat zegt (een persoon met de Home Assistant-app op de telefoon, een aanwezigheidssensor) hebben veel correlaties die gemeenschappelijke oorzaak. xomtra schat de bezetting niet: zie deze correlaties als hypotheses.",
-   "The window is set in the configuration (Analysis parameters or the environment).": "Het venster is ingesteld in de configuratie (Analyseparameters of de omgeving)."
+   "The window is set in the configuration (Analysis parameters or the environment).": "Het venster is ingesteld in de configuratie (Analyseparameters of de omgeving).",
+   "days). Anomalies and change points are computed from the last": "dagen). Anomalieën en omslagpunten worden berekend uit de laatste",
+   "days. Anomalies and change points are computed from the last": "dagen. Anomalieën en omslagpunten worden berekend uit de laatste"
   },
   "pl": {
    "(max 300)": "(maks. 300)",
@@ -2081,8 +2081,6 @@
    "Analysis limits": "Ograniczenia analizy",
    "Correlations are computed from the last": "Korelacje są liczone z ostatnich",
    "days (history in the lake:": "dni (historia w lake:",
-   "days). Anomalies and change points from the last": "dni). Anomalie i punkty zmiany z ostatnich",
-   "days. Anomalies and change points from the last": "dni. Anomalie i punkty zmiany z ostatnich",
    "The last nights ran out of memory, so the window was made shorter.": "W ostatnich nocach analizie zabrakło pamięci, dlatego okno zostało skrócone.",
    "A longer window would need more memory for": "Dłuższe okno potrzebowałoby dla",
    "analysed series than the analysis may use (budget": "analizowanych serii więcej pamięci, niż analiza może użyć (budżet",
@@ -2100,7 +2098,9 @@
    "beyond the measured table": "poza zmierzoną tabelą",
    "RAM). This can slow down or stop other services on the same host. If it happens, set the budget back to auto.": "RAM). Może to spowolnić lub zatrzymać inne usługi na tym samym hoście. Jeśli tak się stanie, przywróć budżet na auto.",
    "No presence entity was analysed. Whether someone is at home drives most of a household, and without an entity that says so (a person with the Home Assistant app on the phone, a presence sensor) many correlations share that cause. xomtra does not guess the occupancy: treat these correlations as hypotheses.": "Nie przeanalizowano żadnej encji obecności. To, czy ktoś jest w domu, kieruje większością gospodarstwa, a bez encji, która to mówi (osoba z aplikacją Home Assistant w telefonie, czujnik obecności), wiele korelacji ma tę wspólną przyczynę. xomtra nie zgaduje obecności: traktuj te korelacje jako hipotezy.",
-   "The window is set in the configuration (Analysis parameters or the environment).": "Okno jest ustawione w konfiguracji (Parametry analizy lub środowisko)."
+   "The window is set in the configuration (Analysis parameters or the environment).": "Okno jest ustawione w konfiguracji (Parametry analizy lub środowisko).",
+   "days). Anomalies and change points are computed from the last": "dni). Anomalie i punkty zmiany są liczone z ostatnich",
+   "days. Anomalies and change points are computed from the last": "dni. Anomalie i punkty zmiany są liczone z ostatnich"
   }
  },
  "th": {

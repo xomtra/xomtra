@@ -72,6 +72,8 @@ def assess(
             f"{grouped / len(entities):.0%} of the entities have an area "
             f"(< {MIN_GROUP_COVERAGE:.0%})"
         )
+    # The drivers of a household are its presence entities (hacore.areas.load_drivers:
+    # person, device_tracker, zone, binary_sensor of class presence).
     if entities and not drivers:
         reasons.append(NO_PRESENCE)
     return Confidence(
