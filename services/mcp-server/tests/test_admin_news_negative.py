@@ -503,13 +503,6 @@ def test_store_down_before_the_first_load_pauses_and_sends_nothing(net: Any) -> 
     assert set(clock.slept) == {job_mod.ERROR_PAUSE.total_seconds()}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N1: store unreadable after the first load while the audit works -> the job "
-    "loops without any sleep (attempt returns the same overdue state), flooding the audit "
-    "table and the log; ADR 075 §9 'no storms'",
-)
 def test_store_unreadable_later_does_not_loop_without_pause() -> None:
     clock, store = Clock(stop_after=1_000), MemoryStore(due_state())
     audit = Audit(stop_at=50)
@@ -529,7 +522,7 @@ def test_store_unreadable_later_does_not_loop_without_pause() -> None:
 
 
 def test_store_unreadable_later_sends_nothing(net: Any) -> None:
-    """Control for N1: the loop does not reach the network (no trust, no download)."""
+    """N1: the loop does not reach the network (no trust, no download)."""
     store = MemoryStore(due_state())
     real_load = store.load
     calls = [0]
@@ -545,23 +538,42 @@ def test_store_unreadable_later_sends_nothing(net: Any) -> None:
     assert net.seen == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N2: the attempt goes out before its audit record is written; with the audit "
-    "down the request leaves unrecorded (checklist 6, fail-closed)",
-)
-def test_no_request_leaves_without_a_stored_audit_record(net: Any) -> None:
+def test_no_request_leaves_with_the_whole_audit_down(net: Any) -> None:
+    """N2 (fixed in #162): with the audit down after the start record, nothing leaves."""
     net.serve(nf.signed(doc(9, START)))
-    clock = Clock(stop_after=3)
-    audit = Audit(fail={"news_check"})
+    clock = Clock(stop_after=10)
+    audit = Audit(fail={"news_attempt", "news_check"})
     run(job(MemoryStore(due_state()), audit, clock))
     assert ("news_config", {"news": True, "news_count": True, "edition": "addon"}) in audit.records
-    assert len(feed_requests(net)) <= len(audit.checks())
+    assert net.seen == []
+    assert net.connects == []
+
+
+@pytest.mark.parametrize("down", [set(), {"news_check"}])
+def test_every_request_has_a_stored_attempt_record_before_it(net: Any, down: set[str]) -> None:
+    """N2: each attempt that reaches the network was audited before it started."""
+    clock = Clock(on_sleep=fresh(net), stop_after=200)
+    net.serve(nf.signed(doc(9, START)))
+    audit = Audit(fail=down)
+    seen_at_record: list[int] = []
+    write = audit.__call__
+
+    async def recording(tool: str, arguments: dict[str, Any]) -> None:
+        if tool == "news_attempt":
+            seen_at_record.append(len(feed_requests(net)))
+        await write(tool, arguments)
+
+    run(job(MemoryStore(due_state()), recording, clock))
+    attempts = [a for t, a in audit.records if t == "news_attempt"]
+    assert attempts
+    assert set(attempts[0]) == {"edition", "count_enabled"}
+    assert len(feed_requests(net)) <= len(attempts)
+    # The record of attempt n is written while the server has seen n-1 feed requests.
+    assert seen_at_record == list(range(len(seen_at_record)))
 
 
 def test_audit_down_at_check_does_not_repeat_the_attempt_the_same_day(net: Any) -> None:
-    """Control for N2: the state was stored, so the failed audit causes no retry storm."""
+    """N2: the state was stored, so the failed audit causes no retry storm."""
     net.serve(nf.signed(doc(9, START)))
     clock = Clock(stop_after=20)
     run(job(MemoryStore(due_state()), Audit(fail={"news_check"}), clock))
