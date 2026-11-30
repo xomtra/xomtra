@@ -164,7 +164,9 @@ def test_audit_down_at_start_retries_before_any_attempt(monkeypatch: pytest.Monk
     job.audit = write
     attempts: list[dict[str, Any]] = []
     run_until(job, attempts, 1, monkeypatch)
-    assert calls[:2] == ["news_config", "news_config"]
+    # The attempt stops the run, so both records were written before it.
+    assert calls == ["news_config", "news_config"]
+    assert len(attempts) == 1
 
 
 class MemoryAudit:
@@ -231,3 +233,31 @@ def test_missing_settings_mean_the_documented_default(monkeypatch: pytest.Monkey
     s = admin_settings()
     # Opt-out by decision (ADR 075 v2.1 §10); the card in the admin GUI announces it.
     assert (s.news, s.news_count, s.edition) == (True, True, "full")
+
+
+def test_one_attempt_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two checks at once (the job and, in 2b, a button) never overlap (#135 review)."""
+    import threading
+    import time
+
+    job = make_job(MemoryStore(), Clock(START), [])
+    running, peak = 0, 0
+    guard = threading.Lock()
+
+    def slow_attempt(*a: Any, **kw: Any) -> tuple[State, str]:
+        nonlocal running, peak
+        with guard:
+            running += 1
+            peak = max(peak, running)
+        time.sleep(0.05)
+        with guard:
+            running -= 1
+        return State(first_due=START), "ok"
+
+    monkeypatch.setattr(job_mod.news, "attempt", slow_attempt)
+
+    async def both() -> None:
+        await asyncio.gather(job.check(State(first_due=START)), job.check(State(first_due=START)))
+
+    asyncio.run(both())
+    assert peak == 1
