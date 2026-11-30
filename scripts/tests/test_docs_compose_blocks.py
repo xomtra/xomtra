@@ -58,7 +58,9 @@ def test_block_finds_the_installation_or_creates_it(name: str, block: str) -> No
 def test_version_is_set_in_every_block_that_downloads() -> None:
     for name, block in BLOCKS:
         if "$VERSION" in block:
-            assert re.search(r"^VERSION=", block, re.MULTILINE), name
+            assigned = re.search(r"^VERSION=\S", block, re.MULTILINE)
+            assert assigned, name
+            assert assigned.start() < block.index("$VERSION"), name
 
 
 def test_delete_asks_first() -> None:
@@ -261,3 +263,31 @@ def test_failed_backup_starts_the_stack_again(env: dict[str, str]) -> None:
     assert result.returncode != 0
     calls = log.read_text().splitlines()
     assert calls.index("docker compose stop") < calls.index("docker compose up -d")
+
+
+def test_delete_refuses_a_directory_that_is_not_an_installation(env: dict[str, str]) -> None:
+    stack = _install(env)
+    (stack / "compose.yaml").unlink()
+    block = _block("uninstall.md", "down -v").replace("read -r answer < /dev/tty", "answer=DELETE")
+    result = _run(block, env, "1.0.0")
+    assert result.returncode != 0
+    assert (Path(env["HOME"]) / "xomtra").exists()
+    assert "down -v" not in (Path(env["STATE"]) / "log").read_text()
+
+
+def test_delete_removes_the_installation_after_delete(env: dict[str, str]) -> None:
+    _install(env)
+    block = _block("uninstall.md", "down -v").replace("read -r answer < /dev/tty", "answer=DELETE")
+    result = _run(block, env, "1.0.0")
+    assert result.returncode == 0, result.stderr
+    assert not (Path(env["HOME"]) / "xomtra").exists()
+    assert Path(env["HOME"]).exists()
+
+
+def test_delete_without_delete_changes_nothing(env: dict[str, str]) -> None:
+    _install(env)
+    block = _block("uninstall.md", "down -v").replace("read -r answer < /dev/tty", "answer=yes")
+    result = _run(block, env, "1.0.0")
+    assert result.returncode != 0
+    assert (Path(env["HOME"]) / "xomtra/deploy/compose/.env").exists()
+    assert "down -v" not in (Path(env["STATE"]) / "log").read_text()

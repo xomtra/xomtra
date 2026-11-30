@@ -86,6 +86,8 @@ D=$(docker ps -a --filter label=com.docker.compose.project=xomtra \
   --format '{{.Label "com.docker.compose.project.working_dir"}}' | head -n 1)
 case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" >&2; exit 1;; esac
 R=$(cd "$D/../.." && pwd)
+case "$R" in /|"$HOME") echo "Refusing to delete $R" >&2; exit 1;; */xomtra) ;; *) exit 1;; esac
+[ -f "$D/compose.yaml" ] || { echo "No compose.yaml in $D" >&2; exit 1; }
 echo "This deletes xomtra in $R with ALL its data (history, settings, tokens, keys):"
 docker volume ls -q --filter label=com.docker.compose.project=xomtra
 printf 'This cannot be undone. Type DELETE to continue: '
