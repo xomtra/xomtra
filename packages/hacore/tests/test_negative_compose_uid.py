@@ -169,13 +169,16 @@ def test_the_uid_of_mcp_owns_only_mcp_env_and_no_forbidden_value() -> None:
 
 def test_no_image_defines_the_new_uids_for_another_user() -> None:
     """10003 and 10004 are only the users xomtra-mcp and xomtra-admin of the MCP image;
-    no other Dockerfile of the repository runs as or creates them."""
+    the add-on defines only xomtra-mcp (ADR 107 point 3, its admin GUI runs as the
+    worker); no other Dockerfile of the repository runs as or creates them."""
     for dockerfile in ROOT.glob("**/Dockerfile"):
         if ".venv" in dockerfile.parts or "node_modules" in dockerfile.parts:
             continue
         text = dockerfile.read_text()
         for uid in (ss.UID_MCP, ss.UID_ADMIN):
-            if dockerfile == MCP_DOCKERFILE:
+            if dockerfile == ROOT / "addon/xomtra/Dockerfile" and uid == ss.UID_MCP:
+                assert re.findall(rf"--uid {uid} --gid (\S+)", text) == ["xomtra-mcp"]
+            elif dockerfile == MCP_DOCKERFILE:
                 users = re.findall(rf"--uid {uid} --gid (\S+)", text)
                 assert users == [{ss.UID_MCP: "xomtra-mcp", ss.UID_ADMIN: "xomtra-admin"}[uid]]
             else:

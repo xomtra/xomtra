@@ -278,6 +278,32 @@ def init(
     return master
 
 
+#: Consumers whose file the Home Assistant add-on writes, and their owners there (ADR 107
+#: point 3): the worker reads the one of the ingest. The admin GUI runs as the worker,
+#: because it may wipe the lake the worker writes (ADR 096) and DuckDB creates the lake's
+#: directories 0755; both hold the Supervisor's token anyway. The MCP server has its own
+#: uid. Postgres reads secrets.env itself (root, init).
+ADDON_OWNERS = {"ingest": UID_XOMTRA, "mcp": UID_MCP, "admin": UID_XOMTRA}
+ADDON_CONSUMERS = tuple(ADDON_OWNERS)
+
+
+def addon(master_file: Path, directory: Path) -> None:
+    """The add-on's files per service, from its ``secrets.env`` (ADR 107 point 3).
+
+    The same consumers and mode as in compose, owned by the user of the service in the
+    add-on (:data:`ADDON_OWNERS`), so the MCP server reads only its own secrets. The
+    add-on has no object storage and no settings key: a value whose master key is
+    missing is left out. Written on every start (as root).
+    """
+    master = parse(master_file.read_text(encoding="utf-8"))
+    directory.mkdir(mode=0o711, parents=True, exist_ok=True)
+    directory.chmod(0o711)
+    for c in CONSUMERS:
+        if c.name in ADDON_CONSUMERS:
+            values = {var: master[key] for var, key in c.values.items() if key in master}
+            _write(directory / f"{c.name}.env", render(values), ADDON_OWNERS[c.name])
+
+
 def _ids(name: str | Path, dir_fd: int | None = None) -> tuple[int, int]:
     st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
     return st.st_uid, st.st_gid
@@ -326,9 +352,11 @@ def own_volumes(volumes: Mapping[Path, int] = OWNED_VOLUMES) -> list[Path]:
     directory that cannot be listed fails the run."""
     changed: list[Path] = []
     if os.geteuid() != 0:
+        logger.warning("Not root: owners of the data volumes are left as they are")
         return changed
     for root, uid in volumes.items():
         if root.is_symlink() or not root.is_dir():
+            logger.warning("%s is not mounted: its owner is left as it is", root)
             continue
         for attempt in range(_WALK_ATTEMPTS):
             try:
@@ -337,7 +365,7 @@ def own_volumes(volumes: Mapping[Path, int] = OWNED_VOLUMES) -> list[Path]:
             except _VANISHED:
                 if attempt == _WALK_ATTEMPTS - 1:
                     raise
-    return changed
+    return list(dict.fromkeys(changed))  # a repeated walk lists a path once
 
 
 def load_env(environ: os._Environ[str] | dict[str, str] | None = None) -> list[str]:
@@ -361,11 +389,40 @@ def load_env(environ: os._Environ[str] | dict[str, str] | None = None) -> list[s
     return list(values)
 
 
+#: Names a secrets directory holds besides the consumers' files (compose).
+_OTHER_SECRET_FILES = (MASTER, "postgres.password")
+
+
+def readable_foreign_files(environ: Mapping[str, str] | None = None) -> list[Path]:
+    """Secrets files next to ``$XOMTRA_SECRETS_FILE`` that this process can read but are
+    not its own (ADR 107 points 3 and 5). An exposed service refuses to start when this
+    is not empty, instead of running with another service's keys after a wrong uid or
+    mode. Checks every known name (the add-on's directory is 0711, so it cannot be
+    listed) and whatever else a listing shows; a link counts by its target. Without the
+    variable (no secrets file: development, the VM) there is nothing to check.
+    """
+    env = os.environ if environ is None else environ
+    path = env.get(ENV_VAR)
+    if not path:
+        return []
+    own = Path(path)
+    names = {f"{c.name}.env" for c in CONSUMERS} | set(_OTHER_SECRET_FILES)
+    with contextlib.suppress(OSError):
+        names |= {p.name for p in own.parent.iterdir()}
+    names.discard(own.name)
+    return [
+        p for p in (own.parent / n for n in sorted(names)) if p.is_file() and os.access(p, os.R_OK)
+    ]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m hacore.secrets_init")
     sub = parser.add_subparsers(dest="command", required=True)
     p_init = sub.add_parser("init", help="create or complete the secrets volume")
     p_init.add_argument("--dir", type=Path, default=DEFAULT_DIR)
+    p_addon = sub.add_parser("addon", help="files per service of the Home Assistant add-on")
+    p_addon.add_argument("master", type=Path)
+    p_addon.add_argument("dir", type=Path)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="secrets-init: %(message)s")
     if args.command == "init":
@@ -373,4 +430,6 @@ def main(argv: list[str] | None = None) -> int:
         if changed := own_volumes():
             logger.info("Owner of %d paths of data volumes set to their service", len(changed))
         logger.info("Secrets are in place.")
+    elif args.command == "addon":
+        addon(args.master, args.dir)
     return 0

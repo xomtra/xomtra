@@ -32,6 +32,8 @@ backup: cold
 backup_exclude:
   - lake/*
   - duckdb-tmp/*
+  - mcp/duckdb-tmp/*
+  - admin/duckdb-tmp/*
 options:
   log_level: info
   states_retention_days: 90
