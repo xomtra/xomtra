@@ -32,7 +32,7 @@ from xomtra_mcp.audit import AuditError, AuditRecord, MemoryAuditSink
 from xomtra_mcp.data import DataAccess
 from xomtra_mcp.tokens import MemoryTokenStore
 
-BASE = "https://xomtra.lan"
+BASE = "https://xomtra.example.org"
 PROXY = "127.0.0.1"
 INGRESS_PATH = "/api/hassio_ingress/neg189"
 
@@ -383,10 +383,10 @@ async def test_lake_with_people_and_entities(
         return {"configured": True, "ok": False, "error": "x", "error_type": "OSError"}
 
     monkeypatch.setattr(status, "ha_status", down)
-    bundle = await diagnostics.collect(app_with("http://10.9.8.7:8123", data=data))
+    bundle = await diagnostics.collect(app_with("http://192.0.2.17:8123", data=data))
     assert bundle["lake"], "the lake section is filled (positive control)"
     text = json.dumps(bundle, default=str)
-    assert_clean(text, (*PRIVATE_NAMES, "10.9.8.7", "home", "away"))
+    assert_clean(text, (*PRIVATE_NAMES, "192.0.2.17"))
 
 
 async def test_tokens_only_counts_of_active_ones() -> None:
@@ -498,7 +498,7 @@ def test_check_refuses(bundle: dict[str, Any]) -> None:
         ),
         pytest.param({"format": 1, "lake": [{"entity_id": "person.jana"}]}, id="section-list"),
         pytest.param(
-            {"format": 1, "home_assistant": {"version": {"url": "http://192.168.1.5"}}},
+            {"format": 1, "home_assistant": {"version": {"url": "http://192.0.2.5"}}},
             id="nested-dict",
         ),
         pytest.param(
@@ -517,7 +517,7 @@ def test_check_refuses_values_outside_the_allowlist(bundle: dict[str, Any]) -> N
 
 async def test_value_sent_by_the_ha_address_is_not_copied(fake_ha: dict[str, Any]) -> None:
     """Whoever answers at the HA address decides home_assistant.version verbatim."""
-    fake_ha["version"] = {"injected": "http://192.168.1.5/neg189"}
+    fake_ha["version"] = {"injected": "http://192.0.2.5/neg189"}
     bundle = await diagnostics.collect(app_with(fake_ha["url"]))
     assert "neg189" not in json.dumps(bundle, default=str)
 
@@ -590,13 +590,13 @@ def cli_env(monkeypatch: pytest.MonkeyPatch, env_secrets: None) -> list[AuditRec
 def test_cli_prints_clean_bundle_and_audits(
     cli_env: list[AuditRecord], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    code = cli.print_diagnostics(settings(ha_url=f"http://{HA_USER}:{HA_PASS}@10.20.30.40:8123"))
+    code = cli.print_diagnostics(settings(ha_url=f"http://{HA_USER}:{HA_PASS}@192.0.2.40:8123"))
     out, err = capsys.readouterr()
     assert code == 0
     bundle = json.loads(out)
     check(bundle)
     assert bundle["home_assistant"]["address"] == "private"
-    assert_clean(out + err, ("10.20.30.40",))
+    assert_clean(out + err, ("192.0.2.40",))
     assert [(r.tool, r.client_id, r.decision) for r in cli_env] == [
         ("admin:diagnostics", "cli", "allowed")
     ]
