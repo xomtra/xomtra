@@ -195,22 +195,30 @@ tables = con.execute(
     "SELECT schema_name, table_name FROM duckdb_tables() WHERE database_name = 'lake'"
 ).fetchall()
 assert tables, "MCP sees no table of the lake"
-schema, table = tables[0]
-con.execute(f'SELECT count(*) FROM lake."{schema}"."{table}"').fetchone()
-print("MCP reads the lake as ducklake_reader:", len(tables), "tables")
+# A table with rows: a DELETE on an empty table writes nothing and would prove nothing.
+counts = {
+    (s, t): con.execute(f'SELECT count(*) FROM lake."{s}"."{t}"').fetchone()[0] for s, t in tables
+}
+(schema, table), rows = max(counts.items(), key=lambda kv: kv[1])
+assert rows > 0, "no table of the lake has rows"
+print("MCP reads the lake as ducklake_reader:", len(tables), "tables;", f"{schema}.{table}", rows, "rows")
+writer = connect(settings)  # without DuckDB's read only: the permissions must refuse
 for sql in (
     f'DELETE FROM lake."{schema}"."{table}"',
     f'DROP TABLE lake."{schema}"."{table}"',
+    f'CREATE TABLE lake."{schema}".adr107_probe AS SELECT 1 AS x',
 ):
     try:
-        connect(settings).execute(sql)  # without DuckDB's read only
+        writer.execute(sql)
     except duckdb.Error as err:
         # A DELETE may stop at the object storage (delete file) before the catalog.
         msg = str(err).lower()
         assert "permission denied" in msg or "403" in msg or "access denied" in msg, err
         print("the lake refuses MCP:", sql.split()[0], type(err).__name__)
     else:
-        raise SystemExit(f"MCP changed the catalog: {sql}")
+        raise SystemExit(f"MCP changed the lake: {sql}")
+check = connect(settings, read_only=True)
+assert check.execute(f'SELECT count(*) FROM lake."{schema}"."{table}"').fetchone()[0] == rows
 import socket
 
 # Master, volume server and filer have no authentication: from MCP only S3 answers.
@@ -224,7 +232,7 @@ for port in (9333, 19333, 8080, 18080, 8888, 18888):
 print("from MCP, SeaweedFS answers only on S3")
 bucket = os.environ["XOMTRA_S3_BUCKET"]
 try:
-    con.execute(f"COPY (SELECT 1 AS x) TO 's3://{bucket}/adr107-mcp-write.parquet'")
+    writer.execute(f"COPY (SELECT 1 AS x) TO 's3://{bucket}/adr107-mcp-write.parquet'")
 except duckdb.Error as err:
     assert "403" in str(err) or "denied" in str(err).lower(), err
     print("object storage refuses MCP:", type(err).__name__)
