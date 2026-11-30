@@ -201,8 +201,14 @@ def client_for(asgi: Any, cookie: str | None = None, base: str = BASE) -> httpx2
     )
 
 
+# A refusal, never a crash: a 500 must not pass as one.
+REFUSALS = frozenset({400, 301, 302, 303, 307, 308, 401, 403, 404, 405, 503})
+
+
 def no_bundle(resp: httpx2.Response) -> bool:
-    if resp.status_code == 200 or "application/json" in resp.headers.get("content-type", ""):
+    if resp.status_code not in REFUSALS or "application/json" in resp.headers.get(
+        "content-type", ""
+    ):
         return False
     return '"format"' not in resp.text and "content-disposition" not in resp.headers
 

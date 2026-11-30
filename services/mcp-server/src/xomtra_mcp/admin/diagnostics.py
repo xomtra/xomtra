@@ -171,7 +171,10 @@ def _keys(section: str, value: dict[str, Any]) -> None:
 
 def address_class(url: str | None) -> str:
     """What kind of address Home Assistant has, never the address itself."""
-    host = urlparse(url).hostname if url else None
+    try:
+        host = urlparse(url).hostname if url else None
+    except ValueError:  # e.g. an unclosed IPv6 bracket
+        host = None
     if not host or host == "supervisor":
         return host or ("unparseable" if url else "none")
     try:

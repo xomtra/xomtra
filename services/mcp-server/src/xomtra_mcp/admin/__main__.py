@@ -28,7 +28,14 @@ from xomtra_mcp.admin.bootstrap import ADMIN as ADMIN_CODE
 from xomtra_mcp.admin.bootstrap import SETUP, BootstrapError, PostgresBootstrapStore, Purpose
 from xomtra_mcp.admin.config import PREFIX, AdminSettings
 from xomtra_mcp.admin.setup import admin_url, log_admin_link, log_setup_link, setup_url
-from xomtra_mcp.audit import AuditError, AuditRecord, AuditSink, LogAuditSink, PostgresAuditSink
+from xomtra_mcp.audit import (
+    AuditError,
+    AuditRecord,
+    AuditSink,
+    LogAuditSink,
+    Outcome,
+    PostgresAuditSink,
+)
 from xomtra_mcp.data import DataAccess
 
 logger = logging.getLogger("xomtra_mcp.admin")
@@ -77,11 +84,11 @@ def _audit(settings: AdminSettings) -> AuditSink:
     return PostgresAuditSink(dsn) if dsn else LogAuditSink()
 
 
-def _record(outcome: str, error: str | None = None) -> AuditRecord:
+def _record(outcome: Outcome, error: str | None = None) -> AuditRecord:
     return AuditRecord(
         tool="admin:diagnostics",
         decision="allowed",
-        outcome=outcome,  # type: ignore[arg-type]
+        outcome=outcome,
         client_id="cli",
         error=error,
     )
@@ -90,6 +97,7 @@ def _record(outcome: str, error: str | None = None) -> AuditRecord:
 def print_diagnostics(settings: AdminSettings) -> int:
     """``xomtra-admin diagnostics``: the bundle as JSON on stdout, audited like a download."""
     logging.basicConfig(level=logging.WARNING, stream=sys.stderr)
+    logging.getLogger("xomtra.audit").setLevel(logging.INFO)  # the record, on stderr
     app = AdminApp(settings, data=_data(settings), audit=_audit(settings))
 
     async def run() -> int:

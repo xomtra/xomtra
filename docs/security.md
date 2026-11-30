@@ -224,6 +224,9 @@ stored, the caller gets an error instead of the data.
   findings or audit rows; analysis settings only the operational keys of ADR 113. Nothing
   is sent: the user shares the file. Logs are not part of it (no Docker socket or
   Supervisor token in the GUI).
+- **No frames in the log:** the Home Assistant client gives the websockets library its
+  own logger, fixed at INFO, so WebSocket frames (the auth frame carries the access
+  token) are never logged, also with `XOMTRA_LOG_LEVEL=DEBUG`.
 
 ## 7. Network
 

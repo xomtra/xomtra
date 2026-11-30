@@ -139,6 +139,7 @@ def test_check_refuses_keys_outside_the_allowlist(bundle: dict[str, Any]) -> Non
     [
         (None, "none"),
         ("192.0.2.1:8123", "unparseable"),
+        ("http://[::1", "unparseable"),
         ("http://supervisor/core", "supervisor"),
         ("http://127.0.0.1:8123", "loopback"),
         ("http://localhost:8123", "loopback"),
