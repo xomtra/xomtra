@@ -9,7 +9,8 @@ and prints one JSON line per point with its peak resident memory. With ``--check
 fails when a peak is more than 10 % above the upper envelope of
 ``CORRELATION_PEAK_MIB`` that the window choice uses. It is a regression guard of the
 table: the choice keeps 10 % of the budget in reserve, which a peak within the
-tolerance may use up, but not exceed.
+tolerance may use up, but not exceed: a point the 1 GiB budget reaches has at most
+922 MiB in the table, so a passing peak stays below 1014 MiB.
 """
 
 from __future__ import annotations
