@@ -40,6 +40,7 @@ from pydantic import SecretStr, ValidationError
 from hacore import news
 from hacore.news.feed import Trust, trust_after
 from hacore.news.schedule import State
+from hacore.news.store import Switches
 from xomtra_mcp.admin import news as job_mod
 from xomtra_mcp.admin.app import AdminApp
 from xomtra_mcp.admin.config import AdminSettings
@@ -147,6 +148,7 @@ def job(store: Any, audit: Any, clock: Clock, *, count: bool = True) -> NewsJob:
         clock=clock,
         rng=random.Random(7),  # noqa: S311 - reproducible schedule
         sleep=clock.sleep,
+        switches=Switches,  # both on in the admin GUI
     )
 
 
