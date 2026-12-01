@@ -49,11 +49,11 @@ HEAD = "a" * 40
 OLD = "b" * 40
 MD = "xomtra-admin"
 BOT = "xomtra-bot"
-NOW = datetime.now(UTC)
 
 
 def ts(delta: timedelta = timedelta(0)) -> str:
-    return (NOW + delta).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # The time of the call, not of the import: the whole suite runs for minutes.
+    return (datetime.now(UTC) + delta).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def high(file: str = "app/x.py", cls: str = "integrity", title: str = "t") -> dict[str, Any]:
@@ -470,7 +470,7 @@ def test_an_unreadable_file_list_counts_as_strict(monkeypatch, capsys) -> None:
 
 @pytest.mark.parametrize(
     ("age", "reviews_status"),
-    [(timedelta(hours=23, minutes=59), 1), (timedelta(hours=24, minutes=1), 0)],
+    [(timedelta(hours=23, minutes=50), 1), (timedelta(hours=24, minutes=10), 0)],
 )
 def test_a_strict_skip_passes_only_24_hours_after_approval(
     monkeypatch, capsys, age, reviews_status
@@ -630,8 +630,9 @@ def test_a_run_for_another_commit_than_the_api_head_fails(monkeypatch, capsys, t
 def month_events(n: int, who: str = MD, noise: int = 0) -> list[Any]:
     """Repository issue events, newest first: ``n`` labels in the first quarter of the
     month so far, ``noise`` other events in its second half, one label of last month."""
-    first = NOW.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    span = max((NOW - first).total_seconds(), 60.0)
+    now = datetime.now(UTC)
+    first = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    span = max((now - first).total_seconds(), 60.0)
 
     def at(seconds: float) -> str:
         return (first + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
