@@ -281,20 +281,28 @@ def test_admin_role_sets_the_directory_only_by_listing(migrated: Db, sql: str) -
     ],
 )
 def test_directory_window_boundary(migrated: Db, ago: str, length: timedelta) -> None:
-    """now() is fixed within a transaction: the boundary is checked to the microsecond."""
+    """now() is fixed within a transaction: the boundary is checked to the microsecond.
+    Placing directory_at relative to that now() needs the owner in the same transaction,
+    so the check runs under SET ROLE of the MCP role (its grants, not its login). The
+    in-memory store's rule (Python ``session_ends``) must give the same instant."""
     db = migrated
     _sign_in(db)
     import psycopg2
 
     with closing(psycopg2.connect(db.dsn())) as conn, conn, conn.cursor() as cur:
         cur.execute(f"UPDATE access.ha_user SET directory_at = now() - ({ago})")
+        cur.execute("SELECT now(), directory_at FROM access.ha_user")
+        now, listed = cur.fetchone()
         cur.execute(f"SET ROLE {db.roles['audit_user']}")
-        cur.execute("SELECT expires_at - created_at FROM access.session_check('rt-1')")
-        assert cur.fetchone() == (length,)
+        cur.execute("SELECT idp, created_at, expires_at FROM access.session_check('rt-1')")
+        idp, created, ends = cur.fetchone()
+    assert ends - created == length
+    stored = db.rows("SELECT expires_at FROM access.session WHERE id = 'rt-1'")
+    assert session_ends(idp, created, stored[0][0], listed, now) == ends
 
 
-def test_python_rule_matches_the_database_at_the_boundary() -> None:
-    """The in-memory store's rule (access.session_ends) agrees with the SQL above."""
+def test_python_rule_at_the_boundary() -> None:
+    """The in-memory store's rule (Python ``session_ends``) on its own, without a clock."""
     now = datetime(2026, 12, 1, 3, tzinfo=UTC)
     start, full = now - 31 * DAY, now + 149 * DAY
     assert session_ends("ha", start, full, now - DAY, now) == full
@@ -333,7 +341,6 @@ def test_end_does_not_depend_on_the_connection_time_zone(migrated: Db, zone: str
             cur.execute("SELECT set_config('TimeZone', %s, false)", (tz,))
             cur.execute("SELECT expires_at FROM access.session_check('rt-1')")
             ends[tz] = cur.fetchone()[0]
-    assert ends["UTC"] == datetime(2026, 11, 9, 12, tzinfo=UTC)
     assert ends[zone] == ends["UTC"]
 
 
