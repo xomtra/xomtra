@@ -61,6 +61,7 @@ from hacore.migrations import lake as lake_schema
 from xomtra_mcp import __version__
 from xomtra_mcp.access import (
     ADMIN,
+    DIRECTORY_FRESH,
     READER,
     AccessStore,
     AccessStoreError,
@@ -2086,7 +2087,9 @@ class AdminApp:
             else:
                 control = self._role_form(u.ha_user_id, u.role, (READER,))
             rows.append([u.name, u.last_seen_at, control, self._disconnect_form(u.ha_user_id)])
-        listed = any(u.directory_at is not None for u in users)
+        # Fresh as the connector sessions count it (ADR 098 O1, access.session_ends).
+        fresh = datetime.now(UTC) - DIRECTORY_FRESH
+        listed = any(u.directory_at is not None and u.directory_at >= fresh for u in users)
         directory = (
             "<p class=muted>xomtra reads the users of Home Assistant every 5 minutes: "
             "removed or deactivated users and changed administrator rights take effect "
@@ -2237,6 +2240,8 @@ class AdminApp:
             f"<p class=muted>{e(mfa)}</p>"
             "<p class=muted>Sign-in lifetime in days: "
             f"<strong>{self.settings.session_days}</strong></p>"
+            "<p class=muted>While xomtra does not see the users of Home Assistant, a "
+            "sign-in ends 30 days after it started at the latest.</p>"
             "<p class=muted>After it, the user connects again from a network where the "
             "browser reaches Home Assistant.</p>"
             + table(["user", "signed in", "ends", "last used", ""], session_rows, trusted_html={4})

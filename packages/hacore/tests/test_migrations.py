@@ -12,6 +12,7 @@ import re
 import uuid
 from collections.abc import Iterator
 from contextlib import closing
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -376,3 +377,84 @@ def test_news_rollback_marker_only_grows(pg: tuple[Any, str]) -> None:
         cur.execute("SET ROLE mig_audit_admin")
         cur.execute("UPDATE news.key_state SET max_seq = 6, sha256 = %s", ("c" * 64,))
     assert rows(connect, "SELECT max_seq FROM news.key_state") == [(6,)]
+
+
+@pytest.mark.postgres
+@needs_pg
+def test_connector_session_without_the_directory(pg: tuple[Any, str]) -> None:
+    """Migration 0007 (ADR 098 O1): without HA's user directory a sign-in of the Claude
+    connector ends 30 days after it started; the end follows the directory."""
+    connect, db = pg
+    run(connect, db)
+
+    def as_role(role: str, sql: str, args: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:
+        with closing(connect()) as conn, conn.cursor() as cur:
+            cur.execute(f"SET ROLE {role}")
+            cur.execute(sql, args)
+            out = list(cur.fetchall()) if cur.description else []
+            conn.commit()
+            return out
+
+    def days_left(role: str, sql: str, args: tuple[Any, ...]) -> float:
+        ((ends,),) = as_role(role, f"SELECT expires_at - now() FROM {sql}", args)
+        return ends.total_seconds() / 86400
+
+    as_role("mig_audit", "SELECT access.ha_user_seen_connector('u1', 'Jana', true)")
+    touch = "access.session_touch(%s, 'ha', 'u1', 'Jana', 180)"
+    assert 29.9 < days_left("mig_audit", touch, ("rt-1",)) <= 30
+    # The stored end stays 180 days: the directory can lengthen the sign-in again.
+    ((stored,),) = rows(connect, "SELECT expires_at - created_at FROM access.session")
+    assert stored.days == 180
+    # The admin GUI lists HA's users: 180 days.
+    as_role(
+        "mig_audit_admin",
+        "SELECT access.ha_directory_sync(%s::jsonb)",
+        ('[{"id": "u1", "is_active": true, "is_admin": true}]',),
+    )
+    check = "access.session_check(%s)"
+    assert 179.9 < days_left("mig_audit", check, ("rt-1",)) <= 180
+    assert 179.9 < days_left("mig_audit", touch, ("rt-1",)) <= 180
+    # 40 days later and the directory last listed two days ago: ended.
+    with closing(connect()) as conn, conn.cursor() as cur:
+        cur.execute(
+            "UPDATE access.session SET created_at = created_at - interval '40 days', "
+            "expires_at = expires_at - interval '40 days'"
+        )
+        cur.execute("UPDATE access.ha_user SET directory_at = now() - interval '2 days'")
+        conn.commit()
+    assert days_left("mig_audit", check, ("rt-1",)) < 0
+    # The admin GUI shows the same end; other identity providers keep theirs.
+    ((left,),) = as_role(
+        "mig_audit_admin",
+        "SELECT access.session_ends(s.idp, s.created_at, s.expires_at, u.directory_at) < now()"
+        " FROM access.session s LEFT JOIN access.ha_user u ON u.ha_user_id = s.subject",
+    )
+    assert left is True
+    ((entra,),) = as_role(
+        "mig_audit_admin",
+        "SELECT access.session_ends('entra', now() - interval '40 days', "
+        "now() + interval '140 days', NULL) > now()",
+    )
+    assert entra is True
+    # The MCP server's role reaches the rule only through its two functions.
+    with pytest.raises(Exception, match="permission denied"):
+        as_role("mig_audit", "SELECT access.session_ends('ha', now(), now(), NULL)")
+
+
+@pytest.mark.postgres
+@needs_pg
+def test_session_end_does_not_depend_on_the_time_zone(pg: tuple[Any, str]) -> None:
+    """The 30 days and the one-day window are fixed hours, not calendar days of the
+    connection's TimeZone (a DST change in between would move the end by an hour)."""
+    connect, db = pg
+    run(connect, db)
+    sql = "SELECT access.session_ends('ha', '2026-10-10 12:00+00', '2027-04-08 12:00+00', NULL)"
+    ends = set()
+    for zone in ("UTC", "Europe/Prague", "America/New_York"):
+        with closing(connect()) as conn, conn.cursor() as cur:
+            cur.execute(f"SET TimeZone = '{zone}'")
+            cur.execute(sql)
+            ends.add(cur.fetchone()[0])
+    assert len(ends) == 1
+    (end,) = ends
+    assert (end - datetime.fromisoformat("2026-10-10T12:00:00+00:00")).total_seconds() == 720 * 3600
