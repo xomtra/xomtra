@@ -266,13 +266,13 @@ class NewsCard:
             return await render(request, user, note=NOT_SAVED, status_code=503)
         try:
             result = await run()
-        except Exception as err:  # switches, database or audit down: nothing was sent
+        except Exception as err:  # switches, database or audit down (before or after a download)
             with contextlib.suppress(AuditError):
                 await self.audit("news_check_now", user, outcome="error", error=type(err).__name__)
             return await render(
                 request,
                 user,
-                note="<p class=bad>Not checked: the database or audit is unavailable.</p>",
+                note="<p class=bad>Check failed: the database or audit is unavailable.</p>",
                 status_code=503,
             )
         return await render(request, user, note=f"<p class=ok>Check: {escape(result[:80])}</p>")

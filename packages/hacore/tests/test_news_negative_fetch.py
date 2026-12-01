@@ -1133,3 +1133,24 @@ def test_overlapping_attempt_cannot_store_a_revoked_key_file(pg: tuple[Any, str]
     )
     assert _rows(connect, "SELECT key_name FROM news.feed_state") == [("k2",)]
     assert _rows(connect, "SELECT title->>'en' FROM news.item") != [("Attacker",)]
+
+
+@pytest.mark.postgres
+@needs_pg
+def test_the_claim_of_postgres_refuses_a_changed_schedule(pg: tuple[Any, str]) -> None:
+    """PostgresNewsStore.save_attempt(expected=...) itself: a schedule stored by another
+    process since the load means StaleAttemptError and an unchanged row (#215 review)."""
+    from hacore.news.store import PostgresNewsStore, StaleAttemptError
+
+    connect, _ = pg
+    store = PostgresNewsStore(connect)
+    loaded, _ = store.load(State(first_due=NOW - timedelta(days=1)))
+    other = State(first_due=loaded.first_due, done_day=NOW.date())  # another process finished
+    store.save_attempt(other, NOW, "ok seq=5 key=k1")
+    claim = State(first_due=loaded.first_due, failures=1, failure_day=NOW.date())
+    with pytest.raises(StaleAttemptError):
+        store.save_attempt(claim, NOW, "attempt started", expected=loaded)
+    assert store.load(loaded)[0] == other
+    # with the current schedule as expected the claim is stored
+    store.save_attempt(claim, NOW, "attempt started", expected=other)
+    assert store.load(loaded)[0] == claim
