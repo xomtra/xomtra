@@ -5,7 +5,8 @@ apply to this installation, and the two switches of the admin GUI. A news item i
 as escaped plain text (no Markdown, no HTML); only links that fully match the allowlist
 below become ``<a>``, every other text stays text. Reads and writes the schema ``news``
 through ``hacore.news.store``; it never downloads (only the job does, ``admin/news.py``).
-``false`` in the configuration wins: the switches then show "off in the configuration".
+``false`` in the configuration wins: with ``XOMTRA_NEWS=false`` the card offers no switch,
+with ``XOMTRA_NEWS_COUNT=false`` the count box is disabled and keeps the stored choice.
 """
 
 from __future__ import annotations
@@ -228,12 +229,19 @@ class NewsCard:
 
     async def post(self, request: Request, user: dict[str, Any], render: Render) -> Response:
         form = await self.form(request)
-        if not self.configured.news or self.store is None:
+        if not self.configured.news:
             return await render(
                 request,
                 user,
                 note="<p class=bad>News are off in the configuration.</p>",
                 status_code=409,
+            )
+        if self.store is None:
+            return await render(
+                request,
+                user,
+                note="<p class=bad>Not saved: news need the audit database.</p>",
+                status_code=503,
             )
         count = form.get("news_count") == "1"
         if not self.configured.news_count:  # the disabled box: keep the admin's own choice

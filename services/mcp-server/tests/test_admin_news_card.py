@@ -94,9 +94,8 @@ def test_hostile_or_foreign_text_never_becomes_markup_or_a_link(text: str) -> No
         assert tag == "a"
         assert set(attrs) == {"href", "target", "rel"}
         assert _LINK.fullmatch(attrs["href"] or "")
-    for bad in NOT_LINKS:
-        if text == bad:
-            assert tags(html) == []
+    if text in NOT_LINKS:
+        assert tags(html) == []
     bare = re.sub(
         r'<a href="[^"<>]*" target="_blank" rel="noopener noreferrer nofollow">|</a>', "", html
     )
