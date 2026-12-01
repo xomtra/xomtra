@@ -384,6 +384,7 @@ def run(id_: int, conclusion: str, at: str, slug: str = "github-actions") -> dic
         "id": id_,
         "status": "completed",
         "conclusion": conclusion,
+        "started_at": at,
         "completed_at": at,
         "app": {"slug": slug},
     }
@@ -472,3 +473,18 @@ def test_a_review_of_the_maintainer_runs_the_check_again() -> None:
         "if: github.event.pull_request.head.repo.full_name != github.repository",
         "if: hashFiles('base/scripts/ai_review.py') == ''",
     ]
+
+
+@pytest.mark.parametrize("case", [(7, OLD, 1), (7, HEAD, 0), (8, OLD, 0)])
+def test_a_run_for_another_commit_of_this_pr_fails(monkeypatch, capsys, tmp_path, case) -> None:
+    number, head, expected = case
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"pull_request": {"number": number, "head": {"sha": head}}}))
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    fake = Fake(
+        labels=["analyzy", "review-skip"],
+        files=[{"filename": "docs/a.md"}],
+        events=[labeled("review-skip")],
+        comments=[comment(SKIP)],
+    )
+    assert drive(monkeypatch, capsys, fake, event="pull_request")[0] == expected

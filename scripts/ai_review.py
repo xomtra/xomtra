@@ -697,9 +697,12 @@ def acknowledge(
         if not label_by_owner(repo, number, ACK_LABEL):
             return high, f"label {ACK_LABEL} was not added by the maintainer: no effect."
         acks = [m for m, _ in owner_lines(repo, number, ACK_LINE, sha)]
-        matched = {
-            id(f): m.group(4) for f in high for m in acks if ack_matches(f, m.group(2), m.group(3))
-        }
+        matched: dict[int, str] = {}
+        for f in high:  # one line acknowledges one finding: a new one stays blocking
+            m = next((m for m in acks if ack_matches(f, m.group(2), m.group(3))), None)
+            if m:
+                acks.remove(m)
+                matched[id(f)] = m.group(4)
         blocked = is_strict(repo, number, labels) if matched else None
         if blocked and not owner_approval(repo, number, sha):
             return high, (
@@ -714,6 +717,20 @@ def acknowledge(
     return [f for f in high if id(f) not in matched], None
 
 
+def moved(number: int, sha: str) -> bool:
+    """The check belongs to the commit of the event: judging another head is refused."""
+    path = os.environ.get("GITHUB_EVENT_PATH")
+    if not path or not os.environ.get("GITHUB_EVENT_NAME", "").startswith("pull_request"):
+        return False
+    with open(path, encoding="utf-8") as fh:
+        event = json.load(fh).get("pull_request") or {}
+    # Another PR's event (the tests of this script in CI) says nothing about this one.
+    if event.get("number") == number and (event.get("head") or {}).get("sha") != sha:
+        print("::error::The head of the pull request moved during this run: re-run the job.")
+        return True
+    return False
+
+
 def foreign_review(repo: str, sha: str) -> int | None:
     """A review by someone other than the maintainer (anyone may review a public PR)
     never calls the model: the latest finished run on this commit stands, and without
@@ -724,17 +741,21 @@ def foreign_review(repo: str, sha: str) -> int | None:
         if is_owner((json.load(fh).get("review") or {}).get("user")):
             return None
     path = f"/repos/{repo}/commits/{sha}/check-runs?check_name=ai-review&filter=all&per_page=100"
+    own = f"/actions/runs/{os.environ.get('GITHUB_RUN_ID', '-')}/"
     runs = [
         r
         for r in github("GET", path)["check_runs"]
-        if r.get("status") == "completed"
-        and r.get("conclusion") in ("success", "failure")
-        and (r.get("app") or {}).get("slug") == "github-actions"
+        if (r.get("app") or {}).get("slug") == "github-actions"
+        and own not in (r.get("details_url") or "")
     ]
-    if not runs:
-        print("::error::A review by another account and no finished review: re-run the job.")
+    # The newest run decides; one still running, cancelled or skipped gives no verdict.
+    last = max(runs, key=lambda r: r.get("started_at") or "", default={})
+    if last.get("status") != "completed" or last.get("conclusion") not in ("success", "failure"):
+        print(
+            "::error::A review by another account and no finished review: re-run the job "
+            "of the last push or label change (a re-run of this one repeats its failure)."
+        )
         return 1
-    last = max(runs, key=lambda r: r["completed_at"])
     print(f"::notice::A review by another account: the verdict of run {last['id']} stands.")
     return 0 if last["conclusion"] == "success" else 1
 
@@ -780,7 +801,7 @@ def review_skip(repo: str, number: int, pr: dict[str, Any], labels: list[str]) -
         else:
             outcome = "Approved after the full checklist more than 24 hours ago."
     text = f"⏭️ **The maintainer skipped the review** of commit `{sha[:12]}`: {md(reason)}."
-    post(repo, number, note_body(text, outcome))
+    post(repo, number, note_body(text, outcome, *monthly_note(repo, labels)))
     print(
         f"::{'error' if status else 'notice'}::Review skipped by the maintainer. {escape(outcome)}"
     )
@@ -794,10 +815,10 @@ def counts(findings: list[dict[str, Any]]) -> str:
 
 def monthly(repo: str) -> str:
     """Acknowledgements and skips by the maintainer in this calendar month (UTC); after
-    1000 events of the month it reports a lower bound ("at least")."""
+    10000 events of the month it reports a lower bound ("at least")."""
     start = datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     n = 0
-    for page in range(1, 11):
+    for page in range(1, 101):  # about 5 days per 1000 events in this repository
         events = github("GET", f"/repos/{repo}/issues/events?per_page=100&page={page}")
         for e in events:
             if datetime.fromisoformat(e["created_at"]) < start:
@@ -811,6 +832,23 @@ def monthly(repo: str) -> str:
         if len(events) < 100:
             return str(n)
     return f"at least {n}"
+
+
+def monthly_note(repo: str, labels: list[str]) -> list[str]:
+    """The warning above the monthly limit, when this PR uses a decision."""
+    if not (has(labels, ACK_LABEL) or has(labels, SKIP_LABEL)):
+        return []
+    try:
+        used = monthly(repo)
+    except Exception as err:
+        print(f"::warning::The monthly count could not be read ({type(err).__name__}).")
+        return []
+    if int(used.rsplit(" ", 1)[-1]) <= MONTHLY_LIMIT:
+        return []
+    return [
+        f"⚠️ {used} acknowledgements and skips this month (limit {MONTHLY_LIMIT}): "
+        "the brief of the review or the reviewer must change (PRCAT 6.4)."
+    ]
 
 
 def main() -> int:
@@ -827,7 +865,7 @@ def main() -> int:
     pr = github("GET", f"/repos/{repo}/pulls/{number}")
     diff = github("GET", f"/repos/{repo}/pulls/{number}", accept="application/vnd.github.diff")
     labels = [label["name"] for label in pr.get("labels", [])]
-    status = foreign_review(repo, pr["head"]["sha"])
+    status = 1 if moved(number, pr["head"]["sha"]) else foreign_review(repo, pr["head"]["sha"])
     if status is None:
         status = review_skip(repo, number, pr, labels)
     if status is not None:
@@ -856,18 +894,7 @@ def finish(
     if ack_note:
         notes += [f"⚠️ {md(ack_note)}", ""]
         print(f"::warning::{escape(ack_note)}")
-    if has(labels, ACK_LABEL) or has(labels, SKIP_LABEL):
-        try:
-            used = monthly(repo)
-        except Exception as err:
-            used = None
-            print(f"::warning::The monthly count could not be read ({type(err).__name__}).")
-        if used is not None and int(used.rsplit(" ", 1)[-1]) > MONTHLY_LIMIT:
-            notes += [
-                f"⚠️ {used} acknowledgements and skips this month (limit {MONTHLY_LIMIT}): "
-                "the brief of the review or the reviewer must change (PRCAT 6.4).",
-                "",
-            ]
+    notes += [line for note in monthly_note(repo, labels) for line in (note, "")]
     post(repo, number, render(result, pr["head"]["sha"], notes))
     for f in result["findings"]:
         level = {"high": "error", "medium": "warning", "low": "notice"}[f["severity"]]

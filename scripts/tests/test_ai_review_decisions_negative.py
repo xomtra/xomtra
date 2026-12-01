@@ -386,12 +386,6 @@ def test_an_acknowledgement_leaves_other_high_findings_blocking(monkeypatch, cap
     assert "1 finding(s) of high severity" in out
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="S212-2 (ADR 121 point 4): one /risk-ack line acknowledges every high finding "
-    "with the same file and class, also one the maintainer has not seen yet",
-)
 def test_one_line_acknowledges_one_finding(monkeypatch, capsys) -> None:
     # Docs: "one line per finding". Adding the label re-runs the model, which may report a
     # second high finding in the same file and class; the maintainer acknowledged one.
@@ -589,14 +583,6 @@ def test_only_a_verdict_of_github_actions_stands(monkeypatch, capsys, tmp_path, 
     assert "the verdict of run 2 stands" in out
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="S212-1 (ADR 120 point 3, ADR 103): a review by anyone repeats the latest "
-    "finished verdict although a newer run on the head has not finished (or was "
-    "cancelled), e.g. after the maintainer removed risk-ack; created later, its check "
-    "can stand over the newer verdict",
-)
 @pytest.mark.parametrize(
     "newer",
     [run(2, "cancelled", 5), run(2, None, 5, "in_progress"), run(2, None, 5, "queued")],
@@ -610,13 +596,6 @@ def test_a_review_by_someone_else_cannot_restore_an_older_green(
     assert blocked(drive(monkeypatch, capsys, env, review_event("outsider", tmp_path)))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="S212-3 (ADR 120 point 3): the script judges the head it reads from the API, "
-    "the check belongs to the commit of the event; a skip for one commit can turn the "
-    "check of another commit green when the head moves during the run",
-)
 def test_a_run_for_another_commit_than_the_api_head_fails(monkeypatch, capsys, tmp_path):
     # The maintainer skipped HEAD; this run's check is attached to OLD.
     event = ("pull_request", {"pull_request": {"number": 7, "head": {"sha": OLD}}}, tmp_path / "e")
@@ -663,24 +642,12 @@ def test_decisions_by_others_do_not_count_toward_the_limit(monkeypatch, capsys) 
     assert "this month" not in posted
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="S212-4 (ADR 121 point 10): the monthly count reads at most 1000 repository "
-    "events (about 5 days in this repository); a lower bound misses the decisions made "
-    "earlier in the month",
-)
 def test_the_monthly_count_sees_the_whole_month(monkeypatch, capsys) -> None:
     env = ack_env(repo_events=month_events(6, noise=1200))
     _, _, posted = drive(monkeypatch, capsys, env)
     assert "6 acknowledgements and skips this month" in posted
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="S212-5 (ADR 121 point 10): a skip never shows the monthly warning",
-)
 def test_a_skip_shows_the_monthly_warning(monkeypatch, capsys) -> None:
     _, _, posted = drive(monkeypatch, capsys, skip_env(repo_events=month_events(6)))
     assert "acknowledgements and skips this month" in posted
