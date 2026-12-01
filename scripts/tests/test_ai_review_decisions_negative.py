@@ -14,7 +14,7 @@ against a fake GitHub API and a fake model:
 * what cannot be verified keeps the verdict (fail-closed),
 * more than 5 decisions in a calendar month put a warning in the comment.
 
-Gaps are ``xfail(strict=True)`` with the finding ID ``S212-n`` (ADR 120 point 3/4,
+Gaps are ``xfail(strict=True)`` with the finding ID ``S212-n`` (ADR 120 point 4,
 ADR 121 point 2): the author of the fix removes the marker in the commit of the fix and
 changes nothing else in the test. ``mutate_ai_review_decisions.py`` next to this file is the
 mutation check.
@@ -480,7 +480,10 @@ def test_a_strict_skip_passes_only_24_hours_after_approval(
         assert "re-run this job after" in out
 
 
-@pytest.mark.parametrize("reviews", [[], [approval(who=BOT, age=timedelta(days=3))]])
+@pytest.mark.parametrize(
+    "reviews",
+    [[], *([approval(who=w, age=timedelta(days=3))] for w in (BOT, "renovate[bot]", "outsider"))],
+)
 def test_a_strict_skip_without_the_maintainers_approval_fails(monkeypatch, capsys, reviews):
     env = skip_env(labels=["review-skip", "security"], reviews=reviews)
     status, out, _ = drive(monkeypatch, capsys, env)
@@ -499,6 +502,17 @@ def test_editing_the_description_starts_no_review() -> None:
     types = re.search(r"pull_request:\n\s+types: \[([^\]]*)\]", WORKFLOW).group(1)
     assert "edited" not in types
     assert {"labeled", "unlabeled", "synchronize"} <= {t.strip() for t in types.split(",")}
+
+
+def test_a_pr_from_a_fork_fails_instead_of_skipping() -> None:
+    # A skipped job counts as a passed required check: the only job-level condition is
+    # the draft one, and the fork guard is a step that fails.
+    job = WORKFLOW.split("\njobs:", 1)[1]
+    job_if = re.findall(r"^    if: (.*)$", job, re.M)
+    assert job_if == ["github.event.pull_request.draft == false"]
+    guard = job.split("Pull requests from forks get no secrets", 1)[1].split("- uses:", 1)[0]
+    assert "if: github.event.pull_request.head.repo.full_name != github.repository" in guard
+    assert "exit 1" in guard
 
 
 def test_the_job_has_no_condition_on_the_reviewer() -> None:
