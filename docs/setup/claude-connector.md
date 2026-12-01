@@ -91,7 +91,7 @@ Traffic path: Internet → router port forward 443 → machine → Caddy (TLS, I
 ### Cloudflare API token
 
 Caddy uses the token to create the `_acme-challenge` TXT record when it issues the
-certificate and at every renewal (about every 60 days). It needs to look up your zone and
+certificate and at every renewal (well before it expires). It needs to look up your zone and
 edit its DNS records, nothing else.
 
 1. In the Cloudflare dashboard open **My Profile → API Tokens → Create Token** and use
@@ -101,9 +101,10 @@ edit its DNS records, nothing else.
 3. **Zone Resources:** `Include → Specific zone → <your-zone>`, the one domain with the
    A record. Not *All zones*.
 4. Optional, **Client IP Address Filtering:** `Is in → <public-ip>`. Only with a static
-   address: after an IP change the renewal fails until you update the filter.
+   address: after an IP change the renewal fails until you update the filter. If the
+   machine has public IPv6, add that address (or prefix) too, or skip the filter.
 5. Optional, **TTL:** an end date. When the token expires, the next renewal fails and
-   the certificate runs out within about 30 days; set a reminder and rotate it before.
+   the certificate runs out within weeks; set a reminder and rotate it before.
    Without a TTL, rotate it at least once a year.
 6. **Continue to summary → Create Token** and copy the value. Cloudflare shows it only
    once; if you lose it, roll it (below).
@@ -111,9 +112,9 @@ edit its DNS records, nothing else.
 The token is a secret: with it anyone can change the DNS of your zone. Do not paste it
 into a chat, an issue or a screenshot. It belongs only into `.env`, which is readable by
 its owner only (`chmod 600`, the install sets it). The block asks for the token without
-showing it (it does not end up in the shell history), writes it to `.env` (replacing an
-older value), checks it at Cloudflare (it refuses a token that sees no zone or more than one) and, if the
-public mode is already on, restarts only Caddy:
+showing it (it does not end up in the shell history), checks it at Cloudflare (it refuses a
+token that sees no zone or more than one), only then writes it to `.env` (replacing an
+older value) and restarts only Caddy (in the local mode Caddy ignores the token):
 
 ```bash
 (
@@ -123,6 +124,7 @@ D=$(docker ps -a --filter label=com.docker.compose.project=xomtra \
 case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" >&2; exit 1;; esac
 cd "$D"
 trap 'stty echo < /dev/tty' EXIT
+trap 'exit 130' INT TERM HUP
 printf 'Cloudflare API token (input hidden): ' > /dev/tty
 stty -echo < /dev/tty
 IFS= read -r T < /dev/tty
@@ -130,10 +132,15 @@ stty echo < /dev/tty
 echo > /dev/tty
 case "$T" in ""|*[!A-Za-z0-9_-]*) echo "ERROR: that is not a Cloudflare API token" >&2; exit 1;; esac
 API=https://api.cloudflare.com/client/v4
-printf 'Authorization: Bearer %s\n' "$T" | curl -fsS -H @- "$API/user/tokens/verify" \
-  | grep -q '"status":"active"' || { echo "ERROR: Cloudflare does not accept the token" >&2; exit 1; }
-Z=$(printf 'Authorization: Bearer %s\n' "$T" | curl -fsS -H @- "$API/zones" \
-  | grep -o '"total_count":[0-9]*' | head -n 1 | cut -d: -f2)
+NET="ERROR: cannot reach api.cloudflare.com (network, proxy or firewall)"
+R=$(printf 'Authorization: Bearer %s\n' "$T" | curl -sS -H @- "$API/user/tokens/verify") \
+  || { echo "$NET" >&2; exit 1; }
+case "$R" in *'"status":"active"'*) ;; *)
+  echo "ERROR: Cloudflare does not accept the token (create it under My Profile -> API Tokens)" >&2
+  exit 1;; esac
+R=$(printf 'Authorization: Bearer %s\n' "$T" | curl -sS -H @- "$API/zones") \
+  || { echo "$NET" >&2; exit 1; }
+Z=$(printf '%s\n' "$R" | grep -o '"total_count":[0-9]*' | head -n 1 | cut -d: -f2)
 case "$Z" in
   1) echo "OK: the token is active and sees one zone" ;;
   0|"") echo "ERROR: the token sees no zone, add Zone -> Zone -> Read" >&2; exit 1 ;;
@@ -142,11 +149,7 @@ esac
 touch .env && chmod 600 .env
 sed -i '/^CLOUDFLARE_API_TOKEN=/d' .env
 printf 'CLOUDFLARE_API_TOKEN=%s\n' "$T" >> .env
-if grep -qx 'XOMTRA_ACCESS_MODE=public' .env; then
-  docker compose up -d caddy
-else
-  echo "Saved. Continue with step 2 (switch to the public mode)."
-fi
+docker compose up -d caddy
 )
 ```
 

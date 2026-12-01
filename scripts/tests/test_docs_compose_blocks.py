@@ -533,7 +533,8 @@ def test_failed_diagnostics_leave_no_file(env: dict[str, str]) -> None:
 CF_CURL = r"""#!/bin/sh
 # Accepts the token "good"; $STATE/zones holds how many zones it sees.
 h=$(cat)
-case "$h" in "Authorization: Bearer good") ;; *) exit 22 ;; esac
+[ -f "$STATE/offline" ] && exit 6
+case "$h" in "Authorization: Bearer good") ;; *) echo '{"success":false}'; exit 0 ;; esac
 case "$*" in
   */user/tokens/verify) echo '{"result":{"status":"active"}}' ;;
   */zones) echo "{\"result_info\":{\"count\":1,\"total_count\":$(cat "$STATE/zones")}}" ;;
@@ -541,7 +542,9 @@ esac
 """
 
 
-def _token_run(env: dict[str, str], token: str, zones: int, mode: str) -> tuple[int, str]:
+def _token_run(
+    env: dict[str, str], token: str, zones: int, mode: str, offline: bool = False
+) -> tuple[int, str]:
     script = shutil.which("script")
     if not script:
         pytest.skip("needs script(1) for a terminal")
@@ -552,6 +555,8 @@ def _token_run(env: dict[str, str], token: str, zones: int, mode: str) -> tuple[
     stack.mkdir(parents=True, exist_ok=True)
     (state / "dir").write_text(f"{stack}\n")
     (state / "zones").write_text(str(zones))
+    if offline:
+        (state / "offline").write_text("")
     (stack / ".env").write_text(f"XOMTRA_ACCESS_MODE={mode}\nCLOUDFLARE_API_TOKEN=old\n")
     block_file = Path(env["ROOT"]) / "token.sh"
     block_file.write_text(_block("claude-connector.md", "tokens/verify"))
@@ -576,11 +581,12 @@ def test_token_block_saves_a_good_token_and_restarts_caddy(env: dict[str, str]) 
     assert "docker compose up -d caddy" in (Path(env["STATE"]) / "log").read_text()
 
 
-def test_token_block_in_local_mode_does_not_start_caddy(env: dict[str, str]) -> None:
-    code, dotenv = _token_run(env, "good", 1, "local")
+def test_token_block_recreates_caddy_in_any_mode(env: dict[str, str]) -> None:
+    # After a Roll the running Caddy must get the new token whatever the mode line says.
+    code, dotenv = _token_run(env, "good", 1, '"public" ')
     assert code == 0
     assert "CLOUDFLARE_API_TOKEN=good" in dotenv
-    assert "compose up" not in (Path(env["STATE"]) / "log").read_text()
+    assert "docker compose up -d caddy" in (Path(env["STATE"]) / "log").read_text()
 
 
 @pytest.mark.parametrize(("token", "zones"), [("bad", 1), ("good", 0), ("good", 2)])
@@ -590,3 +596,9 @@ def test_token_block_refuses_and_leaves_env_alone(
     code, dotenv = _token_run(env, token, zones, "public")
     assert code != 0
     assert dotenv == "XOMTRA_ACCESS_MODE=public\nCLOUDFLARE_API_TOKEN=old\n"
+
+
+def test_token_block_tells_a_network_error_apart(env: dict[str, str]) -> None:
+    code, dotenv = _token_run(env, "good", 1, "public", offline=True)
+    assert code != 0
+    assert "CLOUDFLARE_API_TOKEN=old" in dotenv
