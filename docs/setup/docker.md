@@ -229,6 +229,11 @@ each with its restore, are in [backup.md](backup.md).
 
 ## Upgrade
 
+An installation from 0.13.1 or older may have the old default line
+`LAN_CIDR=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fc00::/7` in `.env` (the install wrote
+it from `.env.example`). Unless your LAN uses addresses from 172.16.0.0/12, remove
+`172.16.0.0/12` from that line, as the new default does.
+
 Read the upgrade notes of the versions between yours and the new one in the
 [CHANGELOG](https://github.com/xomtra/xomtra/blob/main/CHANGELOG.md). Then back up
 with the cold backup ([backup.md](backup.md#cold-backup-simplest); copy-paste, it
