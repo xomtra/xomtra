@@ -560,6 +560,8 @@ def test_who_reads_the_admin_flag_of_ha_users(pg: tuple[Any, str]) -> None:
         "access.ha_user_seen_connector",
         "access.principal_role",
         "access.session_check",
+        # ADR 098 O1 (#204): reads directory_at only, for the end of the sign-in.
+        "access.session_touch",
     ]
     users = _as(
         connect,
