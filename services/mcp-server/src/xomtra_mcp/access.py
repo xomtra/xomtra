@@ -487,7 +487,8 @@ class PostgresAccessStore:
         return bool(rows)
 
     def sessions(self) -> list[SessionInfo]:
-        # expires_at as the MCP server applies it (ADR 098 O1).
+        # expires_at as the MCP server applies it (ADR 098 O1); columns in the order of
+        # SESSION_COLUMNS, which SessionInfo(*r) relies on.
         rows = self._run(
             "SELECT s.id, s.idp, s.subject, s.name, s.created_at, "
             "access.session_ends(s.idp, s.created_at, s.expires_at, u.directory_at), "
