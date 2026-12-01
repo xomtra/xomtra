@@ -19,8 +19,12 @@ in the maintainer's project records for now and come to `docs/adr/` around the b
   do not pick the same one. `pr-rules` reads the base branch as it is at the time of the
   run and fails when a new migration reuses a number, leaves a gap, or when a migration
   of the base branch is removed or renamed. It runs again on every push, not when the
-  base branch moves: bring the branch up to date before merge so it sees numbers taken
-  in the meantime. Tests find a migration by its name, not by its number.
+  base branch moves. It also runs when a review is submitted, so the maintainer's
+  approval checks the numbers against the base branch at that moment; otherwise re-run
+  the job or bring the branch up to date before merge. A collision that still slips
+  through turns `main` red (the loader refuses duplicates and gaps). Tests find a
+  migration by its name, not by its number. The lake's steps (`migrations/lake.py`)
+  are a list in code, not numbered files, and are not checked here.
 - **AI review.** The check `ai-review` sends the diff to a model in a session of its
   own, never the session that wrote the code, with an adversarial brief. It posts one
   comment (updated on every push) with findings, the definition of done, the checklist

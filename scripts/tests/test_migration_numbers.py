@@ -119,7 +119,9 @@ def test_pattern_matches_the_loader() -> None:
     # Same naming as hacore.migrations._VERSIONED, so nothing the loader runs is missed.
     loader = (ROOT / DIR / "__init__.py").read_text(encoding="utf-8")
     assert r'_VERSIONED = re.compile(r"^(\d{4})_([a-z0-9_]+)\.sql$")' in loader
-    for path in sorted((ROOT / DIR).glob("*/*.sql")):
+    paths = sorted((ROOT / DIR).glob("*/*.sql"))
+    assert paths, "no migrations found: the test would check nothing"
+    for path in paths:
         name = path.relative_to(ROOT).as_posix()
         versioned = path.name[:4].isdigit()
         assert bool(rules.MIGRATION.match(name)) == versioned, name

@@ -148,8 +148,8 @@ def migration_rules(files: list[dict[str, Any]], base: dict[str, set[str]]) -> l
         expected = list(range(start, start + len(numbers)))
         if not clash and numbers != expected:
             errors.append(
-                f"New migrations of {component} are {numbers}, the base branch ends at "
-                f"{start - 1:04d}: number them {expected} without a gap (ADR 120)."
+                f"New migrations of {component} are {numbers}, the highest on the base branch "
+                f"is {start - 1:04d}: number them {expected} without a gap (ADR 120)."
             )
     return errors
 
