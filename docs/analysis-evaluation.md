@@ -164,13 +164,21 @@ once with them:
   because its weeks have neighbours on both sides. Since then the shape of the usual
   week still comes from the 56 days, but its level is moved by the median deviation of
   the series over the last 14 baseline days before the scored hours (`level_days`),
-  the same for the reference weeks (the oldest one uses the 14 days after it). On the
+  the same for the reference weeks: at most 14 days and at least a week before the
+  held-out week (the second-oldest has one week), the oldest one the 14 days after it. On the
   exploratory households (seeds 0-9) the rate fell from 1.23 to 0.76 (interval
   0.52-1.04), the worst cell from 3.11 to 2.51 (house_heat_pump, start of October),
   one cell above 2 instead of six. Of the events of at least 6 deviations one drift of
-  32 was lost (3 points); dropouts kept their recall and spikes gained 2 points. A
-  first version that left the oldest reference week unleveled gave 0.67 and 2.00, and
-  7 and 28 days gave about the same as 14 with it (0.64 and 0.64). This is not the adjustment for the
+  32 was lost (3 points); dropouts kept their recall and spikes gained 2 points. The
+  14 days were chosen on a first version that left the oldest reference week unleveled
+  (14 days 0.67, 7 days 0.64, 28 days 0.64: the length hardly matters); leveling that
+  week too, as the rule says, costs a little of the gain (0.76) and was kept because the
+  reference must treat every week as the scored one is treated.
+- **What the level gives up:** a deviation that has lasted through the last 14
+  baseline days, such as a heater or PV fault that began three weeks earlier, is part
+  of the level, so the anomalies no longer report it. Such a lasting shift is the work
+  of the change points, which look 30 days back and report it (tested); a shift older
+  than 30 days is neither. This is not the adjustment for the
   outside temperature, which remains a condition of Gate 1.0.
 - **Cells and the week they report:** a cell is labelled by the start of its data; a
   run reports the last of its 91 days. The cell 2025-01-06 reports 2025-03-31 to

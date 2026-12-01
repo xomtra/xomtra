@@ -197,7 +197,7 @@ def expectation(
     baseline: npt.NDArray[np.bool_],
     series: list[corr.Series],
     *,
-    level_days: int = 0,
+    level_days: int,
 ) -> Expectation:
     """Usual value and robust scale of every hour, from the baseline hours. With
     ``level_days`` the usual values of the hours outside the baseline are moved by
@@ -327,7 +327,7 @@ def detect_anomalies(
     recent = idx >= t_len - recent_hours
     baseline = ~recent & (idx >= t_len - recent_hours - params.baseline_days * 24)
     known_base = (~np.isnan(grid.values[baseline])).sum(axis=0)
-    exp = expectation(grid.values, how, grid.local_hour, baseline, grid.series)
+    exp = expectation(grid.values, how, grid.local_hour, baseline, grid.series, level_days=0)
     with np.errstate(all="ignore"):
         z = (grid.values - exp.expected) / exp.scale
     temp_z = _driver_z(grid, z, params.outside_temp)

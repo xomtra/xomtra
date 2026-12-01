@@ -485,3 +485,24 @@ def test_anomalies_v2_level_keeps_the_reference_on_stationary_series() -> None:
         assert new_stats["reference_quantiles"][q] == pytest.approx(
             old_stats["reference_quantiles"][q], abs=0.3
         )
+
+
+def test_a_lasting_shift_older_than_the_level_is_a_change_point() -> None:
+    """ADR 117 trade-off: a shift that began more than 14 days before the scored week is
+    part of the level, so the anomalies no longer report it; the change points (last 30
+    days) do."""
+    rng = np.random.default_rng(11)
+    days, n = 91, 40
+    t = days * 24
+    hours = np.array([END - timedelta(hours=t - i) for i in range(t)])
+    values = rng.normal(0, 1, (t, n))
+    values[-21 * 24 :, 1] += 6  # a heater or a PV fault three weeks ago
+    series = [an.corr.Series(f"sensor.s{j}", "mean", None) for j in range(n)]
+    local = np.array([h.hour for h in hours])
+    dow = np.array([h.isoweekday() for h in hours])
+    grid = an.corr.Grid(hours=hours, local_hour=local, local_dow=dow, series=series, values=values)
+    params = an.AnomalyParams(timezone="UTC")
+    found, _ = an.detect_anomalies_v2(grid, params)
+    assert "sensor.s1" not in {f["entity_id"] for f in found}
+    cps, _ = an.detect_change_points_v2(grid, params)
+    assert "sensor.s1" in {f["entity_id"] for f in cps}
