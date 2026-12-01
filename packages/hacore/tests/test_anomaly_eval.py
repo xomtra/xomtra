@@ -37,6 +37,16 @@ def test_rates_are_per_scanned_series_week() -> None:
     assert out["recall"] == {"level_shift": 0.0, "spike": 0.75}
 
 
+def test_false_change_points_are_per_counted_series() -> None:
+    first, second = _null(0), _null(0)
+    first.change_points, second.change_points = 3, 1
+    out = ev.summarise([first, second], [])
+    assert out["null_change_points"] == 4
+    assert out["null_change_points_per_100_series"] == 2.0  # 4 on 200 counted series
+    empty = ev.Result("apartment", 0, "2025-01-06")
+    assert ev.summarise([empty], [])["null_change_points_per_100_series"] is None
+
+
 def test_a_small_run_end_to_end() -> None:
     null, planted = ev.run(seeds=1, series=20, starts=ev.STARTS[:1], archetypes=("apartment",))
     assert len(null) == len(planted) == 1

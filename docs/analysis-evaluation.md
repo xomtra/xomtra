@@ -308,16 +308,15 @@ for over the last 30 days of each series). Gate β point 2 is met.
   pass only with the owner's consent written in the gate report, and the limits box of the admin says that the anomalies are less reliable
   around the change of the heating season.
 - **Reported, not conditions:** the rate without `weather` findings, over the whole
-  grid, per season and archetype, the change points of the null households (also per
-  100 counted series), the
-  recall per kind and size (with and without the level, with and without the merge),
-  the anomalies the merge removed (`merged_into_change_points`: with and without events,
-  all and of at least 6 deviations), the events of at least 6 deviations whose anomaly
-  it removed and of those the ones a change point reports (`hidden_by_merge_6sd`,
-  `hidden_by_merge_6sd_reported_by_change_point`), the change-point credits refused as
-  unrelated, the week each cell reports
-  and the share of each cell's false anomalies in its 3 households with the most. The
-  gate report names every cell by its label and its reported week.
+  grid, per season and archetype, the change points of the null households (also per 100
+  counted series), the recall per kind and size (with and without the level, with and
+  without the merge), the anomalies the merge removed (`merged_into_change_points`: with
+  and without events, all and of at least 6 deviations), the events of at least 6
+  deviations whose anomaly it removed and of those the ones a change point reports
+  (`hidden_by_merge_6sd`, `hidden_by_merge_6sd_reported_by_change_point`), the change-
+  point credits refused as unrelated, the week each cell reports and the share of each
+  cell's false anomalies in its 3 households with the most. The gate report names every
+  cell by its label and its reported week.
 - **If a condition fails,** Gate β point 2 fails; the remedy is decided separately (a
   new ADR, e.g. the baseline adjusted for temperature planned before Gate 1.0) and
   measured with new seeds.
