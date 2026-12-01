@@ -50,7 +50,8 @@ which
 git switch -c release-0.2.0 origin/main
 uv run python scripts/release.py prepare 0.2.0   # versions, compose defaults, CHANGELOG, uv.lock
 # merges changelog.d/ into CHANGELOG.md; review it (upgrade notes!), commit,
-# open PR "Release 0.2.0" from the branch release-0.2.0, squash-merge
+# open PR "Release 0.2.0" from the branch release-0.2.0 with the PR template's sections
+# (pr-rules needs "Review rounds: <n>" there too), squash-merge
 git switch main && git pull
 # wait until the CI run of the merge commit on main is green (publish jobs included)
 git tag -s v0.2.0 -m "xomtra 0.2.0"
