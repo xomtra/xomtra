@@ -11,8 +11,8 @@ and the real Postgres schema ``news`` as the admin role, against the local HTTPS
 for ``news.xomtra.com`` behind a CONNECT proxy of the earlier negative tests (PR 1b, 2a,
 2b). The Postgres tests need ``XOMTRA_TEST_PG_DSN`` (a superuser); CI sets it.
 
-A test marked ``xfail(strict=True)`` is a finding: it fails today and must start passing
-once the code is fixed (then the author of the fix removes the marker, ADR 120 point 4).
+The findings N215-1 and N215-2 were strict xfail tests here; both are fixed in #215 and
+their markers removed (ADR 120 point 4).
 """
 
 from __future__ import annotations
@@ -365,6 +365,7 @@ def test_two_admin_processes_together_stay_within_four(
     stores = [PostgresNewsStore(cn.admin_connect(connect)) for _ in range(2)]
     gate = threading.Barrier(2, timeout=10)
     loaded = threading.local()
+    raced: list[int] = []  # gate.wait() returns: both processes had read the state
 
     def gated(store: Any) -> Callable[[State], Any]:
         real = store.load
@@ -373,7 +374,7 @@ def test_two_admin_processes_together_stay_within_four(
             out = real(initial)
             if getattr(loaded, "inside_attempt", False):
                 with contextlib.suppress(threading.BrokenBarrierError):
-                    gate.wait()  # both processes have read the state; now both claim
+                    raced.append(gate.wait())  # both have read the state; now both claim
             return out
 
         return load
@@ -404,7 +405,8 @@ def test_two_admin_processes_together_stay_within_four(
         t.start()
     for t in threads:
         t.join(60)
-    assert len(feed_requests(net)) <= 4
+    assert raced  # the race happened at least once, not only presses one after another
+    assert 1 <= len(feed_requests(net)) <= 4
 
 
 # --- 3. The audit record comes first (§9, ADR 097) -------------------------------------
