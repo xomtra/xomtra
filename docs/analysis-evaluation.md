@@ -171,14 +171,16 @@ once with them:
   one cell above 2 instead of six. Of the events of at least 6 deviations one drift of
   32 was lost (3 points); dropouts kept their recall and spikes gained 2 points. The
   14 days were chosen on a first version that left the oldest reference week unleveled
-  (14 days 0.67, 7 days 0.64, 28 days 0.64: the length hardly matters); leveling that
-  week too, as the rule says, costs a little of the gain (0.76) and was kept because the
+  (14 days 0.67, 7 days 0.64, 28 days 0.64: the length hardly matters): 7 days lost 8
+  points of the dropouts of at least 6 deviations, 28 days follow a trend more slowly,
+  so the middle one; leveling that week too, as the rule says, costs a little of the gain (0.76) and was kept because the
   reference must treat every week as the scored one is treated.
 - **What the level gives up:** a deviation that has lasted through the last 14
   baseline days, such as a heater or PV fault that began three weeks earlier, is part
   of the level, so the anomalies no longer report it. Such a lasting shift is the work
   of the change points, which look 30 days back and report it (tested); a shift older
-  than 30 days is neither. This is not the adjustment for the
+  than 30 days is reported by neither, a known limit. The cross-household null
+  (`hacore.public.crosshouse`, a development tool) measures with the same level. This is not the adjustment for the
   outside temperature, which remains a condition of Gate 1.0.
 - **Cells and the week they report:** a cell is labelled by the start of its data; a
   run reports the last of its 91 days. The cell 2025-01-06 reports 2025-03-31 to
