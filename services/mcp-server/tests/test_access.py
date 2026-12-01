@@ -1039,7 +1039,7 @@ def test_connector_sign_in_never_raises_the_admin_flag_or_reactivates() -> None:
     store.ha_user_seen("u1", "Rita", False)
     store.set_ha_user_role("u1", "xomtra.Reader", "admin")
     store.ha_directory_sync([DirectoryEntry("u1", False, False), DirectoryEntry("a", True, True)])
-    store.ha_user_seen_connector("u1", "Rita", True)
+    assert store.ha_user_seen_connector("u1", "Rita", True) is None  # inactive: no role
     assert store.principal_role("ha:u1") is None
     assert not store.users["u1"].is_admin
     store.ha_user_seen_connector("a", "Adam", False)  # lowering is fine

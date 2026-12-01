@@ -216,7 +216,7 @@ class MemoryAccessStore:
                 self.users[ha_user_id] = user
             user.name, user.last_seen_at = name, now
             user.is_admin = user.is_admin and is_admin
-            return user.role
+            return user.role if user.is_active else None
 
     def session_touch(
         self, session_id: str, idp: str, subject: str, name: str | None, days: int

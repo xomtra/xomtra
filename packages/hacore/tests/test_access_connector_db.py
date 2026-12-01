@@ -126,8 +126,10 @@ def test_connector_never_raises_the_admin_flag_or_reactivates(pg: tuple[Any, str
         """SELECT access.ha_directory_sync('[{"id":"u1","is_active":false,"is_admin":false}]')""",
     )
     assert _role(connect, "ha:u1") is None
-    _as(connect, MCP, "SELECT access.ha_user_seen_connector('u1', 'Rita', true)")
-    _as(connect, MCP, "SELECT access.ha_user_seen_connector('u1', 'Rita', false)")
+    for admin in ("true", "false"):
+        assert _as(
+            connect, MCP, f"SELECT access.ha_user_seen_connector('u1', 'Rita', {admin})"
+        ) == [(None,)]  # an inactive user gets no role
     assert _role(connect, "ha:u1") is None
     (row,) = _as(connect, GUI, "SELECT name, is_admin, is_active FROM access.ha_user")
     assert row == ("Rita", False, False)

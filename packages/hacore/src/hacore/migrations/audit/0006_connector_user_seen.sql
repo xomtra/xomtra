@@ -9,6 +9,7 @@
 
 -- An HA user signs in to the Claude connector. A new row takes HA's admin flag of that
 -- sign-in; an existing row keeps its activity, and its admin flag can only go down.
+-- Returns the role, NULL for an inactive user.
 CREATE OR REPLACE FUNCTION access.ha_user_seen_connector(user_id text, user_name text,
   admin boolean)
 RETURNS text
@@ -20,7 +21,7 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
     last_seen_at = CASE
       WHEN u.last_seen_at IS NULL OR u.last_seen_at < now() - interval '5 minutes' THEN now()
       ELSE u.last_seen_at END
-  RETURNING u.role
+  RETURNING CASE WHEN u.is_active THEN u.role END
 $f$;
 
 -- An Entra user signs in to the Claude connector. A new row has no role yet: the first
