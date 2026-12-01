@@ -161,9 +161,9 @@ jobs:
           python-version: "3.13"
           enable-cache: true
       - run: uv sync --locked
-      - name: 5 archetypes x 4 seasons x seeds 120-139, 100 series (ADR 117)
+      - name: 5 archetypes x 4 seasons x seeds 140-159, 100 series (ADR 118)
         run: |
-          uv run python -m hacore.synthetic.anomaly_eval --seeds 20 --first-seed 120 --series 100 --jobs 4 --check | tee anomalies-gate.json
+          uv run python -m hacore.synthetic.anomaly_eval --seeds 20 --first-seed 140 --series 100 --jobs 4 --check | tee anomalies-gate.json
           status=${PIPESTATUS[0]}
           { echo "### Gate β point 2 (preregistered), commit ${GITHUB_SHA}"; echo '```json'; cat anomalies-gate.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
