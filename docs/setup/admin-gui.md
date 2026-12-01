@@ -17,7 +17,7 @@ role check, so other roles get a refusal, not the redirect.
 
 | Item | Tabs and content |
 | --- | --- |
-| Overview `/` | cards (Home Assistant, free disk, Data Lake size, last state and statistic), warnings (instance conflict, full disk, unreachable Home Assistant), the current findings with *Dismiss* (for good or for 30/90/365 days, with a reason), the confidence of the last correlation runs (low power, area coverage, ADR 067), the dismissed findings with *Undo*, and **Download diagnostics** (`/diagnostics`, ADR 114: a JSON file for a support request; see below) |
+| Overview `/` | cards (Home Assistant, free disk, Data Lake size, last state and statistic), warnings (instance conflict, full disk, unreachable Home Assistant), the current findings with *Dismiss* (for good or for 30/90/365 days, with a reason), the box *Analysis limits* and the memory warning (below), the confidence of the last correlation runs (low power, area coverage, presence, ADR 067), the dismissed findings with *Undo*, and **Download diagnostics** (`/diagnostics`, ADR 114: a JSON file for a support request; see below) |
 | Home Assistant | **Connection** `/ha`: state, address and entities of the connection and where it is set (the Supervisor in the add-on, `.env`, or *Change the Home Assistant URL or token*, which opens `/setup`); **Instance** `/instance`: the Home Assistant instance the data belong to (name, data ID, bound since, last check), a conflict when another instance answers, the history of instances and resets (ADR 096) |
 | Users `/users` | Docker with Home Assistant or Entra sign-in only: users and their role in xomtra (ADR 097 B): Home Assistant users the role `xomtra.Reader` (HA administrators are always `xomtra.Admin`), Entra users `xomtra.Reader` or `xomtra.Admin`, each with **Disconnect everywhere** |
 | MCP roles `/roles` | the built-in roles and what they see; tab **xomtra.Reader** (`/roles/xomtra.Reader`): hidden domains, location patterns, exceptions for single entities, state attributes, views and rows per call, with the history of changes |
@@ -117,6 +117,29 @@ rate of false findings of Gate β, and results of installations stay comparable.
 stored for them by an earlier version stay in the history, marked as no longer applied,
 and the analysis ignores them; the environment variables still set them for
 development and evaluation.
+
+### Analysis limits (ADR 078)
+
+The *Overview* says what the analysis leaves out, so a missing finding is not read as
+"nothing there":
+
+- Under the findings: anomalies are reported for the last 7 days only and only when
+  they stand out at a controlled rate of false findings; a missing anomaly does not mean
+  that nothing happened. Beside it: in winter and when the heating season starts or
+  ends, more of the reported anomalies are false, because the usual week of a series
+  is not yet adjusted for the outside temperature (planned for 1.0, ADR 079; measured
+  per season in docs/analysis-evaluation.md).
+- The box **Analysis limits**, when the long correlation window of the last run is
+  shorter than 365 days or the memory budget left series out: the windows of the
+  correlations and the anomalies, the days of history in the lake, why the window is
+  shorter (the budget for the number of series, a fixed window, nights that ran out of
+  memory), how many series were analysed when the budget left some out, that the whole
+  history stays available over MCP, and how to make the window longer.
+- A red warning, on the *Overview* and on *Analysis parameters*, while the memory
+  budget or a fixed window exceeds the safe limit (25 % of the host's RAM): the estimate
+  of the last run's series from the measured table and the RAM. Set the budget or the
+  window back to auto.
+- With the low-power indicator: a note when no presence entity was analysed.
 
 ## Access (ADR 041)
 

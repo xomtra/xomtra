@@ -53,6 +53,7 @@ from hacore.analysis_settings import (
     Spec,
     Value,
 )
+from hacore.confidence import NO_PRESENCE
 from hacore.ha_connection import HAConnection, StoreError, normalize_url, seal, unseal
 from hacore.ha_connection import save as save_connection
 from hacore.ha_instance import Identity, InstanceStoreError
@@ -71,11 +72,14 @@ from xomtra_mcp.admin import bootstrap, diagnostics, i18n, setup, status, view
 from xomtra_mcp.admin.analysis import (
     FINDING_TYPES,
     Change,
+    Limits,
     PostgresSettingsStore,
     SettingsStore,
     SettingsStoreError,
     current_findings,
+    fixed_window_over_safe,
     run_confidence,
+    run_limits,
 )
 from xomtra_mcp.admin.answers import AnswersPage
 from xomtra_mcp.admin.bootstrap import (
@@ -109,6 +113,12 @@ from xomtra_mcp.admin.instance import (
 from xomtra_mcp.admin.instance import PATH as INSTANCE_PATH
 from xomtra_mcp.admin.instance import RESET_PATH as INSTANCE_RESET_PATH
 from xomtra_mcp.admin.instance import TITLE as INSTANCE_TITLE
+from xomtra_mcp.admin.limits import (
+    SEASON_ANOMALIES,
+    UNREPORTED_ANOMALIES,
+    limits_html,
+    over_safe_html,
+)
 from xomtra_mcp.admin.oidc import EntraOIDC, LoginError, LoginTransaction
 from xomtra_mcp.admin.reader import PATH as READER_PATH
 from xomtra_mcp.admin.reader import ROLE_PATH as READER_ROLE_PATH
@@ -945,7 +955,10 @@ class AdminApp:
         body = self._instance_banner(await self.reset.state()) + body
         if disk and disk[1]:
             body += disk[1]
-        body = note + body + await self._findings(request)
+        limits = await self._run_limits()
+        if limits is not None and limits.over_safe_limit:
+            body += over_safe_html(limits.estimate_mib, limits.ram_mib)
+        body = note + body + await self._findings(request, limits)
         body += (
             f"<p class=muted><a href='{prefix()}/diagnostics'>Download diagnostics</a> "
             "for a support request: versions, settings and status, without secrets, "
@@ -1414,6 +1427,12 @@ class AdminApp:
             "z thresholds, windows of the baseline) are fixed and calibrated, so they are "
             "not set here (ADR 113).</p>"
         )
+        stored_window = current.get("analysis_window")
+        if stored_window is not None and self.data is not None:
+            limits = await self._run_limits()
+            over, estimate = fixed_window_over_safe(limits, stored_window.value)
+            if over and limits is not None:
+                body += over_safe_html(estimate, limits.ram_mib)
         body += await self.time_zone.html()
         if any(k in BY_KEY for k in current):
             body += (
@@ -1528,8 +1547,9 @@ class AdminApp:
         query = f"?{request.url.query}" if request.url.query else ""
         return RedirectResponse(f"{prefix()}/{query}", status_code=301)
 
-    async def _findings(self, request: Request) -> str:
-        """Current findings with the filter and the dismissal, for the overview."""
+    async def _findings(self, request: Request, limits: Limits | None = None) -> str:
+        """Current findings with the filter and the dismissal, for the overview, with
+        the limits of the analysis (ADR 078 point 7) next to the low-power indicator."""
         title = "<h2>Current findings</h2>"
         if self.analysis is None:
             return (
@@ -1611,6 +1631,7 @@ class AdminApp:
             {3, 4, 5, 6},
             trusted_html={10},
         )
+        body += UNREPORTED_ANOMALIES + SEASON_ANOMALIES + limits_html(limits)
         body += self._confidence_html(
             await asyncio.to_thread(run_confidence, self.data) if self.data is not None else []
         )
@@ -1667,6 +1688,14 @@ class AdminApp:
                 "see, so a stricter threshold does not help. Assign the entities "
                 "below to areas in Home Assistant; that measurably lowers the false "
                 "findings.</p>"
+            )
+        if any(NO_PRESENCE in (r["reasons"] or []) for r in runs):
+            out += (
+                "<p class=warn>No presence entity was analysed. Whether someone is at home "
+                "drives most of a household, and without an entity that says so (a person "
+                "with the Home Assistant app on the phone, a presence sensor) many "
+                "correlations share that cause. xomtra does not guess the occupancy: treat "
+                "these correlations as hypotheses.</p>"
             )
         if ungrouped:
             out += (
@@ -2646,6 +2675,17 @@ class AdminApp:
         )
         body = self.reset.ask(state, Target(identity, url, pending, code), from_setup=True)
         return HTMLResponse(page(title, body, who), 409, headers=self.headers)
+
+    async def _run_limits(self) -> Limits | None:
+        """The limits of the last analysis run, or ``None`` (no lake, no run, or an
+        error: the page then shows no box instead of failing)."""
+        if self.data is None:
+            return None
+        try:
+            return await asyncio.to_thread(run_limits, self.data)
+        except Exception:  # the box must not take the page down
+            logger.warning("reading the analysis limits failed", exc_info=True)
+            return None
 
     def _instance_banner(self, state: ha_instance.Binding | None) -> str:
         if state is None:

@@ -240,8 +240,11 @@ installations: their false findings are strong relations with a cause the analys
 cannot see, and a stricter q or |r| removed mostly true ones. A complete context
 (areas and a presence entity) did lower it. A correlation run therefore keeps its
 thresholds and reports `confidence: low` (`hacore.confidence`) with fewer than 30
-analysed series or less than 80 % of the analysed entities in an area; readers treat its
-findings as hypotheses, and the admin GUI lists the entities without an area. The
+analysed series, less than 80 % of the analysed entities in an area, or without an
+analysed presence entity (person, device tracker, zone, presence sensor; ADR 099:
+whether someone is at home drives most relations, and xomtra does not estimate the
+occupancy); readers treat its findings as hypotheses, and the admin GUI lists the
+entities without an area. The
 evaluation reports the gate FDR of households with incomplete areas separately
 (`fdr_pooled_incomplete_areas`).
 
