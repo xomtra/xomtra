@@ -309,7 +309,7 @@ def test_news_store_and_grants(pg: tuple[Any, str]) -> None:
 @pytest.mark.postgres
 @needs_pg
 def test_news_switches_and_what_the_card_shows(pg: tuple[Any, str]) -> None:
-    """Migration 0008 (ADR 075 part 2b): the switches of the admin GUI; no row = on.
+    """Migration 0007 (ADR 075 part 2b): the switches of the admin GUI; no row = on.
     Only the admin role has them; the MCP server and the worker still see nothing."""
     from datetime import UTC, datetime
 
