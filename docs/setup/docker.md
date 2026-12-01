@@ -201,11 +201,15 @@ for example:
 | Setting | Default | When to change it |
 | --- | --- | --- |
 | `XOMTRA_LOCAL_HOST` | the LAN address found at start | a DNS name (`xomtra.home.arpa`), or the address changes (DHCP) |
-| `ADMIN_CIDR` | all private ranges | limit the admin GUI to your admin machine's network |
-| `LAN_CIDR` | all private ranges | limit who may use the MCP endpoint |
+| `ADMIN_CIDR` | private ranges without 172.16.0.0/12 | limit the admin GUI to your admin machine's network; in the public mode always |
+| `LAN_CIDR` | private ranges without 172.16.0.0/12 | limit who may use the MCP endpoint |
 | `XOMTRA_HA_URL`, `XOMTRA_HA_TOKEN` | entered in the admin GUI | non-interactive install (they win over the GUI) |
 | `XOMTRA_HA_REQUIRE_MFA` | `true` | **security risk**, see [step 4](#4-sign-in-and-connect-claude): `false` lets HA accounts without two-factor authentication sign in |
 | `XOMTRA_TIMEZONE` | the time zone of the connected Home Assistant | another time zone than Home Assistant's (an IANA name such as `Europe/Prague`) |
+
+In the public mode ([Claude connector](claude-connector.md)), set `ADMIN_CIDR` to your
+admin machine's network only, for example `ADMIN_CIDR=192.168.1.0/24`. If your LAN uses
+addresses from 172.16.0.0/12, add its range to `LAN_CIDR` and `ADMIN_CIDR`.
 
 **Time zone (ADR 108).** The lake stores UTC. The time zone decides when the daily jobs
 run (retention 03:30, catalog 04:15, weekly findings Monday 07:00), where days and weeks
@@ -255,6 +259,11 @@ few minutes) and a hot backup (Postgres dump first, then the lake files through 
 each with its restore, are in [backup.md](backup.md).
 
 ## Upgrade
+
+An installation from 0.13.1 or older may have the old default line
+`LAN_CIDR=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fc00::/7` in `.env` (the install wrote
+it from `.env.example`). Unless your LAN uses addresses from 172.16.0.0/12, remove
+`172.16.0.0/12` from that line, as the new default does.
 
 Read the upgrade notes of the versions between yours and the new one in the
 [CHANGELOG](https://github.com/xomtra/xomtra/blob/main/CHANGELOG.md). Then back up
