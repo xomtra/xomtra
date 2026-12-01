@@ -34,6 +34,7 @@ LANGUAGE = "en"  # the admin GUI is English; the other languages of the file sta
 Audit = Callable[..., Awaitable[None]]
 Form = Callable[..., Awaitable[dict[str, str]]]
 Render = Callable[..., Awaitable[Response]]
+NOT_SAVED = "<p class=bad>Not saved: the settings store or audit is unavailable.</p>"
 
 
 class Store(Protocol):
@@ -144,15 +145,16 @@ class NewsCard:
         )
 
     def request_lines(self, count: bool) -> str:
-        """Exactly what is sent (§7)."""
-        lines = [
-            "GET /v1/feed.json HTTP/1.1",
+        """Exactly what is sent (§7): the file, then its signature (#203 review N203-1)."""
+        common = [
             f"Host: {HOST}",
             f"User-Agent: xomtra/{self.version} ({self.edition})",
+            "Accept: application/json",
         ]
+        feed = ["GET /v1/feed.json HTTP/1.1", *common]
         if count:
-            lines.append("X-Xomtra-Count: 1   (once a day)")
-        return "\n".join(lines)
+            feed.append("X-Xomtra-Count: 1   (once a day)")
+        return "\n".join([*feed, "", "GET /v1/feed.json.minisig HTTP/1.1", *common])
 
     async def html(self) -> str:
         head = "<h2>News</h2>"
@@ -163,11 +165,11 @@ class NewsCard:
             )
         if self.store is None:
             return head + "<p class=muted>News need the audit database.</p>"
-        try:
-            admin = await asyncio.to_thread(self.store.switches)
+        try:  # one connection: a hanging database delays the Overview once (N203-4)
             shown = await asyncio.to_thread(self.store.shown)
         except Exception:  # the Overview stays up (ADR 075 §9)
             return head + "<p class=warn>News are not available: the database is not.</p>"
+        admin = shown.switches
         on = admin.news
         count = on and admin.news_count and self.configured.news_count
         body = head + (
@@ -233,9 +235,15 @@ class NewsCard:
                 note="<p class=bad>News are off in the configuration.</p>",
                 status_code=409,
             )
-        wanted = Switches(form.get("news") == "1", form.get("news_count") == "1")
+        count = form.get("news_count") == "1"
+        if not self.configured.news_count:  # the disabled box: keep the admin's own choice
+            try:
+                count = (await asyncio.to_thread(self.store.switches)).news_count
+            except Exception:  # nothing stored without knowing it (N203-2)
+                return await render(request, user, note=NOT_SAVED, status_code=503)
+        wanted = Switches(form.get("news") == "1", count)
         arguments = {"news": wanted.news, "news_count": wanted.news_count}
-        not_saved = "<p class=bad>Not saved: the settings store or audit is unavailable.</p>"
+        not_saved = NOT_SAVED
         try:  # audited before it takes effect: no change without its record
             await self.audit("news_setting", user, arguments=arguments)
         except AuditError:

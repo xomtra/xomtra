@@ -4,6 +4,7 @@ the items that apply, the switches of the admin GUI and "configuration AND admin
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import random
 import re
 from datetime import UTC, datetime, timedelta
@@ -188,7 +189,9 @@ class Store:
         self.stored = switches
 
     def shown(self) -> Shown:
-        return self.data
+        if self.down:
+            raise RuntimeError("database down")
+        return dataclasses.replace(self.data, switches=self.stored)
 
 
 class Audit:
@@ -304,6 +307,23 @@ def test_post_audits_then_stores(form: dict[str, str], wanted: Switches) -> None
     assert audit.records == [
         ("news_setting", {"arguments": {"news": wanted.news, "news_count": wanted.news_count}})
     ]
+
+
+def test_count_off_in_the_configuration_keeps_the_admins_own_choice() -> None:
+    """N203-2: the disabled box sends nothing; the stored choice stays as it was."""
+    for stored in (True, False):
+        store = Store(Switches(news=True, news_count=stored))
+        c = card(store, Audit(), {"news": "1"}, configured=Switches(news_count=False))
+        asyncio.run(c.post(None, {"username": "ann"}, render))  # type: ignore[arg-type]
+        assert store.writes == [(Switches(True, stored), "ann")]
+
+
+def test_the_card_names_both_requests_and_every_header() -> None:
+    lines = card(Store()).request_lines(count=True)
+    assert "GET /v1/feed.json HTTP/1.1" in lines
+    assert "GET /v1/feed.json.minisig HTTP/1.1" in lines
+    assert lines.count("Accept: application/json") == 2
+    assert lines.count("X-Xomtra-Count") == 1
 
 
 def test_post_with_the_audit_down_changes_nothing() -> None:

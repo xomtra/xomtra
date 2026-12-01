@@ -328,7 +328,7 @@ def test_news_switches_and_what_the_card_shows(pg: tuple[Any, str]) -> None:
 
     store = PostgresNewsStore(as_admin)
     assert store.switches() == Switches(True, True)
-    assert store.shown() == Shown()
+    assert store.shown() == Shown()  # no row: both switches on
     store.set_switches(Switches(news=True, news_count=False), "ann")
     store.set_switches(Switches(news=False, news_count=False), "x" * 300)
     assert store.switches() == Switches(False, False)
@@ -341,7 +341,9 @@ def test_news_switches_and_what_the_card_shows(pg: tuple[Any, str]) -> None:
     initial = schedule.State(first_due=now)
     store.load(initial)
     store.save_attempt(initial, now, "ok seq=4 key=k1", feed)
-    assert store.shown() == Shown(now, "ok seq=4 key=k1", now, now, {"stable": "0.13.2"}, (item,))
+    assert store.shown() == Shown(
+        now, "ok seq=4 key=k1", now, now, {"stable": "0.13.2"}, (item,), Switches(False, False)
+    )
     assert rows(
         connect,
         "SELECT has_table_privilege('mig_audit', 'news.setting', 'SELECT'), "

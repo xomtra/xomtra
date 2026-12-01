@@ -38,7 +38,8 @@ class Switches:
 
 @dataclass(frozen=True)
 class Shown:
-    """What the admin GUI shows: the last attempt, the last verified file, its items."""
+    """What the admin GUI shows: the switches, the last attempt, the last verified file
+    and its items, read in one snapshot."""
 
     last_attempt_at: datetime | None = None
     last_result: str | None = None
@@ -46,6 +47,7 @@ class Shown:
     expires: datetime | None = None
     latest: dict[str, str] = field(default_factory=dict)
     items: tuple[Item, ...] = ()
+    switches: Switches = field(default_factory=Switches)
 
 
 class PostgresNewsStore:
@@ -143,8 +145,12 @@ class PostgresNewsStore:
             )
 
     def shown(self) -> Shown:
-        """Read only; the items as stored (the GUI picks what applies to this installation)."""
+        """Read only, one connection and one snapshot (a save in between cannot mix old
+        and new); the items as stored (the GUI picks what applies to this installation)."""
         with closing(self._connect()) as conn, conn, conn.cursor() as cur:
+            cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            cur.execute("SELECT news, news_count FROM news.setting WHERE id = 1")
+            setting = cur.fetchone()
             cur.execute(
                 "SELECT last_attempt_at, last_result, last_success_at, expires, latest "
                 "FROM news.feed_state WHERE id = 1"
@@ -158,9 +164,10 @@ class PostgresNewsStore:
                 Item(r[0], r[1], tuple(r[2]), r[3], r[4], r[5], _texts(r[6]), _texts(r[7]))
                 for r in cur.fetchall()
             )
+        switches = Switches(bool(setting[0]), bool(setting[1])) if setting else Switches()
         if row is None:
-            return Shown(items=items)
-        return Shown(row[0], row[1], row[2], row[3], _texts(row[4]), items)
+            return Shown(items=items, switches=switches)
+        return Shown(row[0], row[1], row[2], row[3], _texts(row[4]), items, switches)
 
 
 def _texts(value: Any) -> dict[str, str]:
