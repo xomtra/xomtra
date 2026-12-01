@@ -78,9 +78,8 @@ Traffic path: Internet → router port forward 443 → machine → Caddy (TLS, I
    Claude's and the IP rules could not work.
 2. **Cloudflare API token** for the certificate (ACME DNS-01), limited to your zone:
    see [Cloudflare API token](#cloudflare-api-token) below.
-3. **Claude's IP ranges:** take the current outbound ranges from Anthropic's
-   documentation (*API → IP addresses*, outbound). Re-check them when the connector
-   suddenly gets `403`.
+3. **Claude's IP ranges** (`CLAUDE_IP_RANGES`): see [Claude's IP ranges](#claudes-ip-ranges)
+   below.
 4. **Router:** port forward TCP 443 from the WAN to the machine, port 443.
 5. **The admin GUI from your LAN:** it moves to `https://<public-host>/admin/` and stays
    limited to `ADMIN_CIDR`. Set it to your admin machine's network only (the default,
@@ -147,6 +146,7 @@ case "$Z" in
   *) echo "ERROR: the token sees $Z zones, limit it to one (Zone Resources)" >&2; exit 1 ;;
 esac
 touch .env && chmod 600 .env
+[ -z "$(tail -c 1 .env)" ] || echo >> .env
 sed -i '/^CLOUDFLARE_API_TOKEN=/d' .env
 printf 'CLOUDFLARE_API_TOKEN=%s\n' "$T" >> .env
 docker compose up -d caddy
@@ -155,6 +155,48 @@ docker compose up -d caddy
 
 The check shows only that the token is active and which zones it sees; whether it may
 edit DNS shows at the first certificate (`certificate obtained` in the Caddy log).
+
+### Claude's IP ranges
+
+claude.ai does not reach xomtra from your browser but from Anthropic's servers: they
+register the connector, fetch tokens and call `/mcp`. Caddy lets those paths through
+only from the addresses in `CLAUDE_IP_RANGES` and answers everyone else with `403`. The
+value is a space separated list of CIDR ranges.
+
+Anthropic publishes the ranges in its documentation:
+[IP addresses → Outbound IP addresses](https://platform.claude.com/docs/en/api/ip-addresses),
+"the stable IP addresses that Anthropic uses for outbound requests (for example, when
+making MCP tool calls to external servers)". Take the **outbound** ranges, not the
+inbound ones (those are where the API receives requests), and leave out the *phased out*
+addresses. On 2026-12-01 the page listed:
+
+```bash
+CLAUDE_IP_RANGES=160.79.104.0/21 153.61.208.0/20
+```
+
+Check the page before you copy the line; if it lists other ranges, use those. Anthropic
+states that the addresses "will not change without notice". Look again when the
+connector suddenly fails with `403` or the Caddy log shows refused `/mcp` requests from
+an address outside the list. To change the ranges later, put the new ones on the `R=`
+line of this block and run it; it replaces the line in `.env` and recreates only Caddy:
+
+```bash
+(
+set -eu
+R='160.79.104.0/21 153.61.208.0/20'
+D=$(docker ps -a --filter label=com.docker.compose.project=xomtra \
+  --format '{{.Label "com.docker.compose.project.working_dir"}}' | head -n 1)
+case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" >&2; exit 1;; esac
+cd "$D"
+case "$R" in ""|*[!0-9a-fA-F.:/\ ]*) echo "ERROR: R must be CIDR ranges separated by spaces" >&2; exit 1;; esac
+touch .env && chmod 600 .env
+[ -z "$(tail -c 1 .env)" ] || echo >> .env
+sed -i '/^CLAUDE_IP_RANGES=/d' .env
+printf 'CLAUDE_IP_RANGES=%s\n' "$R" >> .env
+docker compose up -d caddy
+grep '^CLAUDE_IP_RANGES=' .env
+)
+```
 
 ## 2. Switch to the public mode
 
@@ -165,7 +207,8 @@ Save the Cloudflare token first ([block above](#cloudflare-api-token)). Then in
 XOMTRA_ACCESS_MODE=public
 XOMTRA_PUBLIC_HOST=<public-host>
 ACME_EMAIL=<your e-mail for Let's Encrypt>
-CLAUDE_IP_RANGES=<ranges from step 1.3, space separated>
+# Claude's outbound ranges, see "Claude's IP ranges" above (state 2026-12-01)
+CLAUDE_IP_RANGES=160.79.104.0/21 153.61.208.0/20
 # Home Assistant as this machine reaches it, the same URL as in the admin GUI
 XOMTRA_HA_URL=http://<ha-address>:8123
 # limit the admin GUI to your admin machine's network

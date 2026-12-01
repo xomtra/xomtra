@@ -38,8 +38,9 @@ BLOCKS = _blocks()
 
 
 def test_guides_have_the_blocks() -> None:
-    # install, address, upgrade, backup (x3), stop, delete, diagnostics, log, Cloudflare token
-    assert len(BLOCKS) == 11
+    # install, address, upgrade, backup (x3), stop, delete, diagnostics, log,
+    # Cloudflare token, Claude's IP ranges
+    assert len(BLOCKS) == 12
 
 
 @pytest.mark.parametrize(("name", "block"), BLOCKS)
@@ -608,3 +609,25 @@ def test_token_block_refuses_and_leaves_env_alone(
     assert message in out
     assert dotenv == "XOMTRA_ACCESS_MODE=public\nCLOUDFLARE_API_TOKEN=old\n"
     assert "compose up" not in (Path(env["STATE"]) / "log").read_text()
+
+
+def test_ranges_block_replaces_the_line_and_recreates_caddy(env: dict[str, str]) -> None:
+    stack = Path(env["HOME"]) / "xomtra/deploy/compose"
+    stack.mkdir(parents=True)
+    (Path(env["STATE"]) / "dir").write_text(f"{stack}\n")
+    (stack / ".env").write_text("CLAUDE_IP_RANGES=192.0.2.0/24\nA=1")  # no final newline
+    proc = _run(_block("claude-connector.md", "R='"), env, "0.0.0")
+    assert proc.returncode == 0, proc.stderr
+    text = (stack / ".env").read_text()
+    assert "192.0.2.0/24" not in text
+    assert text.startswith("A=1\nCLAUDE_IP_RANGES=")
+    assert text.count("CLAUDE_IP_RANGES=") == 1
+    assert "docker compose up -d caddy" in (Path(env["STATE"]) / "log").read_text()
+
+
+def test_docs_ranges_match_in_the_guide() -> None:
+    # The block and the .env example in step 2 show the same ranges.
+    text = (REPO / "docs/setup/claude-connector.md").read_text(encoding="utf-8")
+    block = re.search(r"^R='([^']*)'$", text, re.MULTILINE)
+    assert block
+    assert text.count(f"CLAUDE_IP_RANGES={block.group(1)}\n") == 2
