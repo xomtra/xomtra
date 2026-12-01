@@ -176,8 +176,8 @@ CLAUDE_IP_RANGES=160.79.104.0/21 153.61.208.0/20
 
 Check the page before you copy the line; if it lists other ranges, use those. Anthropic
 states that the addresses "will not change without notice". Look again when the
-connector suddenly fails with `403` or the Caddy log shows refused `/mcp` requests from
-an address outside the list. To change the ranges later, put the new ones on the `R=`
+connector suddenly fails with `403` (refused `/mcp` requests in the Caddy log alone are
+normal: scanners try it all the time). To change the ranges later, put the new ones on the `R=`
 line of this block and run it; it replaces the line in `.env` and recreates only Caddy:
 
 ```bash
@@ -189,6 +189,18 @@ D=$(docker ps -a --filter label=com.docker.compose.project=xomtra \
 case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" >&2; exit 1;; esac
 cd "$D"
 case "$R" in ""|*[!0-9a-fA-F.:/\ ]*) echo "ERROR: R must be CIDR ranges separated by spaces" >&2; exit 1;; esac
+for c in $R; do
+  case "$c" in
+    *.*.*.*/[0-9]|*.*.*.*/[0-9][0-9]) min=16 max=32 ;;
+    *:*/[0-9]|*:*/[0-9][0-9]|*:*/[0-9][0-9][0-9]) min=32 max=128 ;;
+    *) echo "ERROR: $c is not a CIDR range (address/prefix)" >&2; exit 1 ;;
+  esac
+  p=${c##*/}
+  [ "$p" -ge "$min" ] && [ "$p" -le "$max" ] \
+    || { echo "ERROR: $c is too wide or invalid (/$min to /$max)" >&2; exit 1; }
+done
+set -- $R
+R="$*"
 touch .env && chmod 600 .env
 [ -z "$(tail -c 1 .env)" ] || echo >> .env
 sed -i '/^CLAUDE_IP_RANGES=/d' .env

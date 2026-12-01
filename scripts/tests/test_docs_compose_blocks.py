@@ -620,6 +620,7 @@ def test_ranges_block_replaces_the_line_and_recreates_caddy(env: dict[str, str])
     assert proc.returncode == 0, proc.stderr
     text = (stack / ".env").read_text()
     assert "192.0.2.0/24" not in text
+    assert "CLAUDE_IP_RANGES=160.79.104.0/21 153.61.208.0/20\n" in text
     assert text.startswith("A=1\nCLAUDE_IP_RANGES=")
     assert text.count("CLAUDE_IP_RANGES=") == 1
     assert "docker compose up -d caddy" in (Path(env["STATE"]) / "log").read_text()
@@ -631,3 +632,35 @@ def test_docs_ranges_match_in_the_guide() -> None:
     block = re.search(r"^R='([^']*)'$", text, re.MULTILINE)
     assert block
     assert text.count(f"CLAUDE_IP_RANGES={block.group(1)}\n") == 2
+
+
+@pytest.mark.parametrize(
+    "ranges", ["0.0.0.0/0", "::/0", "0.0.0.0/1 128.0.0.0/1", "1.2.3.4", "a", "/", "1.2.3.0/99", ""]
+)
+def test_ranges_block_refuses_wide_or_broken_ranges(env: dict[str, str], ranges: str) -> None:
+    stack = Path(env["HOME"]) / "xomtra/deploy/compose"
+    stack.mkdir(parents=True)
+    (Path(env["STATE"]) / "dir").write_text(f"{stack}\n")
+    (stack / ".env").write_text("CLAUDE_IP_RANGES=192.0.2.0/24\n")
+    block = re.sub(
+        r"^R='[^']*'$", f"R='{ranges}'", _block("claude-connector.md", "R='"), flags=re.M
+    )
+    proc = _run(block, env, "0.0.0")
+    assert proc.returncode != 0
+    assert (stack / ".env").read_text() == "CLAUDE_IP_RANGES=192.0.2.0/24\n"
+    assert "compose up" not in (Path(env["STATE"]) / "log").read_text()
+
+
+def test_ranges_block_accepts_ipv6_and_normalises_spaces(env: dict[str, str]) -> None:
+    stack = Path(env["HOME"]) / "xomtra/deploy/compose"
+    stack.mkdir(parents=True)
+    (Path(env["STATE"]) / "dir").write_text(f"{stack}\n")
+    block = re.sub(
+        r"^R='[^']*'$",
+        "R='  160.79.104.0/21   2607:6bc0::/48 '",
+        _block("claude-connector.md", "R='"),
+        flags=re.M,
+    )
+    proc = _run(block, env, "0.0.0")
+    assert proc.returncode == 0, proc.stderr
+    assert (stack / ".env").read_text() == "CLAUDE_IP_RANGES=160.79.104.0/21 2607:6bc0::/48\n"
