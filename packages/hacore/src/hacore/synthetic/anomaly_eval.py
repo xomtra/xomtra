@@ -72,6 +72,7 @@ TARGET_UPPER = 2.0  # upper bound of the 95 % interval
 TARGET_CELL = 3.0  # each archetype x season cell
 CELL_CONSENT = 2.0  # a cell above this needs the owner's consent in the gate report
 MAX_RECALL_LOSS = 0.05  # of the weather rule, events of at least 6 deviations
+MAX_LEVEL_RECALL_LOSS = 0.05  # of the level of the last days (ADR 117), the same events
 BOOTSTRAP = 2000
 CONSENT_EXIT = 3  # --check: the conditions hold, a cell above 2 waits for consent (argparse uses 2)
 
@@ -93,7 +94,9 @@ class Result:
     planted_size: Counter[str] = field(default_factory=Counter)
     found_size: Counter[str] = field(default_factory=Counter)
     found_size_no_rule: Counter[str] = field(default_factory=Counter)
+    found_size_no_level: Counter[str] = field(default_factory=Counter)
     dropped: int = 0  # events on series the cleaning dropped (counted as missed)
+    scanned_week: str = ""  # the dates of the week a run reports (the cell label is the start)
     seconds: float = 0.0
 
 
@@ -110,6 +113,11 @@ def without_weather_rule(params: an.AnomalyParams) -> an.AnomalyParams:
         weather_min_effect_z=params.min_effect_z,
         weather_min_shift_lr=params.min_shift_lr,
     )
+
+
+def without_level(params: an.AnomalyParams) -> an.AnomalyParams:
+    """``params`` with the usual level from the whole baseline (before ADR 117)."""
+    return replace(params, level_days=0)
 
 
 def size_bin(ev: InsertedEvent) -> str:
@@ -140,12 +148,33 @@ def detect(
     return grid, found, cps
 
 
+def scanned_week(grid: corr.Grid, params: an.AnomalyParams) -> str:
+    """``first/last`` date of the week a run on ``grid`` reports (UTC): the cells are
+    labelled by the start of the data, 90 days earlier, so the label alone misleads (the
+    cell 2025-01-06 reports the turn of March and April)."""
+    end = corr._to_dt(grid.hours[-1]) + timedelta(hours=1)
+    first = end - timedelta(days=params.recent_days)
+    return f"{first.date().isoformat()}/{(end - timedelta(hours=1)).date().isoformat()}"
+
+
+def cluster_share(null: list[Result], top: int = 3) -> dict[str, float | None]:
+    """Per cell, the share of its false anomalies in its ``top`` households with the
+    most: a high share means a few households (their weather, their people) make the
+    cell, not the method in general."""
+    out: dict[str, float | None] = {}
+    for key in sorted({(r.archetype, r.start) for r in null}):
+        counts = sorted((r.anomalies for r in null if (r.archetype, r.start) == key), reverse=True)
+        out[" ".join(key)] = _ratio(sum(counts[:top]), sum(counts))
+    return out
+
+
 def score_null(h: Household, seed: int = 0) -> Result:
     params = params_of(h, seed)
     r = Result(h.spec.archetype, h.spec.seed, h.spec.start.date().isoformat())
     started = time.perf_counter()
     grid, found, cps = detect(h, params)
     r.seconds = round(time.perf_counter() - started, 2)
+    r.scanned_week = scanned_week(grid, params)
     r.series = sum(1 for s in grid.series if s.entity_id != h.outside_temp)
     r.weeks_scanned = r.series * params.recent_days / 7
     r.weeks_grid = r.series * len(grid.hours) / (24 * 7)
@@ -199,6 +228,7 @@ def score_planted(h: Household, seed: int = 0) -> Result:
     r = Result(h.spec.archetype, h.spec.seed, h.spec.start.date().isoformat())
     grid, found, cps = detect(h, params)
     _, found_nr, cps_nr = detect(h, without_weather_rule(params))
+    _, found_nl, cps_nl = detect(h, without_level(params))
     t = len(h.grid.hours)
     hours = [corr._to_dt(x) for x in h.grid.hours]
     entity = {s.key: s.entity_id for s in h.grid.series}
@@ -216,6 +246,7 @@ def score_planted(h: Household, seed: int = 0) -> Result:
         r.found[ev.kind] += hit
         r.found_size[size_bin(ev)] += hit
         r.found_size_no_rule[size_bin(ev)] += found_event(ev, e, hours, found_nr, cps_nr)
+        r.found_size_no_level[size_bin(ev)] += found_event(ev, e, hours, found_nl, cps_nl)
     return r
 
 
@@ -253,11 +284,13 @@ def gate(out: dict[str, Any]) -> dict[str, Any]:
     rate, interval = out["per_100_series_weeks"], out["per_100_ci95"]
     cell = out["cell_max"]
     loss = out["recall_loss_6sd"]
+    level_loss = out["level_recall_loss_6sd"]
     checks = {
         "pooled": rate is not None and rate <= TARGET_PER_100,
         "upper_bound": interval is not None and interval[1] <= TARGET_UPPER,
         "cells": cell is not None and cell <= TARGET_CELL,
         "weather_rule_recall_loss": loss is not None and loss <= MAX_RECALL_LOSS,
+        "level_recall_loss": level_loss is not None and level_loss <= MAX_LEVEL_RECALL_LOSS,
     }
     return {
         "targets": {
@@ -266,6 +299,7 @@ def gate(out: dict[str, Any]) -> dict[str, Any]:
             "cell": TARGET_CELL,
             "cell_needs_consent_above": CELL_CONSENT,
             "weather_rule_recall_loss": MAX_RECALL_LOSS,
+            "level_recall_loss": MAX_LEVEL_RECALL_LOSS,
         },
         "checks": checks,
         "cells_needing_consent": out["cells_above_consent"],
@@ -302,16 +336,19 @@ def summarise(null: list[Result], planted: list[Result]) -> dict[str, Any]:
     size_n: Counter[str] = Counter()
     size_found: Counter[str] = Counter()
     size_found_nr: Counter[str] = Counter()
+    size_found_nl: Counter[str] = Counter()
     for r in planted:
         planted_n.update(r.planted)
         found_n.update(r.found)
         size_n.update(r.planted_size)
         size_found.update(r.found_size)
         size_found_nr.update(r.found_size_no_rule)
+        size_found_nl.update(r.found_size_no_level)
     by_cell = cells(null)
     known = {k: v for k, v in by_cell.items() if v is not None}
     big = [k for k in size_n if k.endswith(">=6")]
     losses = [(size_found_nr[k] - size_found[k]) / size_n[k] for k in big if size_n[k]]
+    level_losses = [(size_found_nl[k] - size_found[k]) / size_n[k] for k in big if size_n[k]]
     out: dict[str, Any] = {
         "households": len(null),
         "series_weeks_scanned": round(weeks, 1),
@@ -329,6 +366,11 @@ def summarise(null: list[Result], planted: list[Result]) -> dict[str, Any]:
         "cell_max": max(known.values()) if known else None,
         "cell_max_at": max(known, key=lambda k: known[k]) if known else None,
         "cells_above_consent": sorted(k for k, v in known.items() if v > CELL_CONSENT),
+        "scanned_week_by_start": {
+            start: sorted({r.scanned_week for r in null if r.start == start})
+            for start in sorted({r.start for r in null})
+        },
+        "top3_household_share_by_cell": cluster_share(null),
         "planted": dict(planted_n),
         "recall": {k: _ratio(found_n[k], planted_n[k]) for k in sorted(planted_n)},
         "planted_by_size": dict(sorted(size_n.items())),
@@ -337,6 +379,10 @@ def summarise(null: list[Result], planted: list[Result]) -> dict[str, Any]:
             k: _ratio(size_found_nr[k], size_n[k]) for k in sorted(size_n)
         },
         "recall_loss_6sd": round(max(losses), 4) if losses else None,
+        "recall_by_size_without_level": {
+            k: _ratio(size_found_nl[k], size_n[k]) for k in sorted(size_n)
+        },
+        "level_recall_loss_6sd": round(max(level_losses), 4) if level_losses else None,
         "planted_on_dropped_series": sum(r.dropped for r in planted),
         "seconds_per_household": _ratio(sum(r.seconds for r in null), len(null)),
     }

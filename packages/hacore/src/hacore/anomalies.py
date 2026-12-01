@@ -128,6 +128,9 @@ class AnomalyParams:
     # (peak |z| of an anomaly, long-run shift of a change point); applied after BH.
     weather_min_effect_z: float = 6.0
     weather_min_shift_lr: float = 3.0
+    # v2, ADR 117: the level of the usual week comes from the last ``level_days`` of
+    # the baseline before the scored hours (0: the median of the whole baseline)
+    level_days: int = 14
     permutations: int = 200
     seed: int = 0
 
@@ -193,8 +196,12 @@ def expectation(
     hod: npt.NDArray[np.int64],
     baseline: npt.NDArray[np.bool_],
     series: list[corr.Series],
+    *,
+    level_days: int,
 ) -> Expectation:
-    """Usual value and robust scale of every hour, from the baseline hours."""
+    """Usual value and robust scale of every hour, from the baseline hours. With
+    ``level_days`` the usual values of the hours outside the baseline are moved by
+    :func:`_level`."""
     t_len, n = values.shape
     expected = np.full((t_len, n), np.nan)
     bucket_sd = np.full((t_len, n), np.nan)
@@ -240,7 +247,43 @@ def expectation(
     floor[share] = np.maximum(floor[share], SHARE_SCALE_FLOOR)
     scale = np.where(np.isnan(expected), np.nan, np.fmax(shrunk, floor[None, :]))
     scale[scale <= 0] = np.nan
+    if level_days > 0:
+        expected = expected + _level(values - expected, baseline, level_days * 24)
     return Expectation(expected=expected, scale=scale)
+
+
+def _level(resid: FloatArray, baseline: npt.NDArray[np.bool_], hours: int) -> FloatArray:
+    """The shift of the usual level for every hour outside the baseline (ADR 117): the
+    median residual of the series over the last ``hours`` baseline hours before its
+    block of hours, or the first ``hours`` after it when fewer than a week of baseline
+    precedes it: the oldest week left out by the reference, whose block also holds the
+    hours before the baseline window (never scored, so their shift does not matter). The
+    shape of the usual week stays that of the whole baseline; only its level follows the
+    recent days, so the end of a seasonal trend is not scored against the middle of it.
+    Zero on the baseline and where no residual is known."""
+    shift = np.zeros_like(resid)
+    base_idx = np.flatnonzero(baseline)
+    if base_idx.size == 0:
+        return shift
+    target = ~baseline
+    t_len = len(resid)
+    i = 0
+    while i < t_len:
+        if not target[i]:
+            i += 1
+            continue
+        j = i
+        while j < t_len and target[j]:
+            j += 1
+        before = base_idx[base_idx < i][-hours:]
+        ref = before if before.size >= min(hours, 7 * 24) else base_idx[base_idx >= j][:hours]
+        if ref.size:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", category=RuntimeWarning)
+                level = np.nanmedian(resid[ref], axis=0)
+            shift[i:j] = np.nan_to_num(level)[None, :]
+        i = j
+    return shift
 
 
 def episodes(z: FloatArray, threshold: float) -> list[tuple[int, int, float, int]]:
@@ -284,7 +327,7 @@ def detect_anomalies(
     recent = idx >= t_len - recent_hours
     baseline = ~recent & (idx >= t_len - recent_hours - params.baseline_days * 24)
     known_base = (~np.isnan(grid.values[baseline])).sum(axis=0)
-    exp = expectation(grid.values, how, grid.local_hour, baseline, grid.series)
+    exp = expectation(grid.values, how, grid.local_hour, baseline, grid.series, level_days=0)
     with np.errstate(all="ignore"):
         z = (grid.values - exp.expected) / exp.scale
     temp_z = _driver_z(grid, z, params.outside_temp)
@@ -578,7 +621,14 @@ def _reference(
         held = week == k
         if held.sum() < 24:
             continue
-        exp_k = expectation(values, how, grid.local_hour, baseline & ~held, grid.series)
+        exp_k = expectation(
+            values,
+            how,
+            grid.local_hour,
+            baseline & ~held,
+            grid.series,
+            level_days=params.level_days,
+        )
         z_k = _z(values[held], Expectation(exp_k.expected[held], exp_k.scale[held]), floor)
         # One reference value per series and day: enough of them even in a small
         # installation (p >= 1 / (1 + series x baseline days)).
@@ -643,7 +693,9 @@ def detect_anomalies_v2(
         for j, s in enumerate(grid.series)
         if s.entity_id != params.outside_temp and known_base[j] >= MIN_BASELINE_HOURS
     ]
-    exp = expectation(values, how, grid.local_hour, baseline, grid.series)
+    exp = expectation(
+        values, how, grid.local_hour, baseline, grid.series, level_days=params.level_days
+    )
     floor = scale_floor(values, baseline, exp)
     z = _z(values, exp, floor)
     reference = _reference(

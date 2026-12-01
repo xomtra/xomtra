@@ -220,7 +220,9 @@ def _robust_scale(grid: corr.Grid, params: an.AnomalyParams) -> tuple[FloatArray
     idx = np.arange(t)
     baseline = (idx < first_recent) & (idx >= first_recent - params.baseline_days * 24)
     how = (grid.local_dow - 1) * 24 + grid.local_hour
-    exp = an.expectation(grid.values, how, grid.local_hour, baseline, grid.series)
+    exp = an.expectation(
+        grid.values, how, grid.local_hour, baseline, grid.series, level_days=params.level_days
+    )
     robust = np.nanmedian(exp.scale[first_recent:], axis=0)
     resid = grid.values[baseline] - exp.expected[baseline]
     spread = (np.nanpercentile(resid, 95, axis=0) - np.nanpercentile(resid, 5, axis=0)) / 3.29
@@ -238,7 +240,9 @@ def _recent_z(grid: corr.Grid, params: an.AnomalyParams) -> FloatArray:
     idx = np.arange(t)
     baseline = (idx < first_recent) & (idx >= first_recent - params.baseline_days * 24)
     how = (grid.local_dow - 1) * 24 + grid.local_hour
-    exp = an.expectation(grid.values, how, grid.local_hour, baseline, grid.series)
+    exp = an.expectation(
+        grid.values, how, grid.local_hour, baseline, grid.series, level_days=params.level_days
+    )
     floor = an.scale_floor(grid.values, baseline, exp)
     return np.asarray(np.abs(np.nan_to_num(an._z(grid.values, exp, floor))), dtype=np.float64)
 
