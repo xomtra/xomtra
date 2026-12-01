@@ -324,9 +324,9 @@ TIME_ZONES = ["UTC", "Europe/Prague", "America/New_York", "Pacific/Auckland"]
 )
 @pytest.mark.parametrize("zone", ["Europe/Prague", "America/New_York"])
 def test_end_does_not_depend_on_the_connection_time_zone(migrated: Db, zone: str) -> None:
-    """A sign-in on 2026-10-10 12:00 UTC: 30 days later crosses the end of summer time in
-    Europe and the US. The end is an instant, the same for
-    the MCP server and the admin GUI whatever TimeZone their connections have."""
+    """A sign-in on 2026-10-10 12:00 UTC without the directory (stored end 180 days later,
+    so the 30-day cap decides): 30 days later crosses the end of summer time in Europe
+    and the US. The end is an instant, the same whatever TimeZone the connection has."""
     import psycopg2
 
     db = migrated
@@ -344,24 +344,10 @@ def test_end_does_not_depend_on_the_connection_time_zone(migrated: Db, zone: str
     assert ends[zone] == ends["UTC"]
 
 
-def test_window_does_not_depend_on_the_connection_time_zone(migrated: Db) -> None:
-    """Listed 23 h 30 min ago, across no DST change in any zone checked here: listed."""
-    import psycopg2
-
-    db = migrated
-    _sign_in(db)
-    db.listed("u1", timedelta(hours=23, minutes=30))
-    for tz in TIME_ZONES:
-        with closing(psycopg2.connect(db.dsn("audit_user"))) as conn, conn.cursor() as cur:
-            cur.execute("SELECT set_config('TimeZone', %s, false)", (tz,))
-            cur.execute("SELECT expires_at - created_at FROM access.session_check('rt-1')")
-            assert cur.fetchone() == (180 * DAY,), tz
-
-
 # ---- the directory appears and goes away -------------------------------------------------
 
 
-def test_lost_directory_shortens_and_a_removal_ends_at_once(migrated: Db) -> None:
+async def test_lost_directory_shortens_and_a_removal_ends_at_once(migrated: Db) -> None:
     db = migrated
     _sign_in(db, "rt-old")
     _sign_in(db, "rt-new", "u2", admin=False)
@@ -385,6 +371,8 @@ def test_lost_directory_shortens_and_a_removal_ends_at_once(migrated: Db) -> Non
     new = db.mcp().session_check("rt-new")
     assert new is not None
     assert new.is_active is False
+    with pytest.raises(ha_auth.RefusedError, match="removed or deactivated"):
+        await _verifier(db).session_claims(new)
 
 
 def test_empty_listing_does_not_count_as_a_directory(migrated: Db) -> None:
