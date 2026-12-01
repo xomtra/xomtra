@@ -150,6 +150,7 @@ def test_a_fixed_window_over_the_safe_limit() -> None:
     assert fixed_window_over_safe(big, "auto") == (False, None)
     assert fixed_window_over_safe(None, 365) == (False, None)
     assert fixed_window_over_safe(_limits(safe_mib=None), 365) == (False, None)
+    assert fixed_window_over_safe(_limits(), "\u00b2") == (False, None)  # a digit, not a number
 
 
 class _Data:

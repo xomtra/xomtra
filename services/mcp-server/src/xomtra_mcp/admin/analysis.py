@@ -365,7 +365,7 @@ def fixed_window_over_safe(limits: Limits | None, window: object) -> tuple[bool,
     last run (ADR 078 point 3a), and its estimated peak in MiB (``None``: beyond the
     measured table). The setting stores the days as text (``"180"``, ``"auto"``).
     Without a run, a known RAM or a fixed window: ``(False, None)``."""
-    if limits is None or limits.safe_mib is None or not str(window).isdigit():
+    if limits is None or limits.safe_mib is None or not str(window).isdecimal():
         return False, None
     days = int(str(window))
     series = limits.series_candidates or limits.series
