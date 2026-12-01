@@ -31,7 +31,10 @@ tree = base.tree
 CHANGELOG = base.CHANGELOG
 _migrations = base._migrations
 
-BODY = "## Summary\n\nx\n\n## Definition of done\n\n- [x] Tests\n\n## Security impact\n\nNo.\n"
+BODY = (
+    "## Summary\n\nx\n\n## Definition of done\n\n- [x] Tests\n\n## Security impact\n\nNo.\n"
+    "\nReview rounds: 0\n"
+)
 
 
 def pr(labels: list[str], body: str = BODY) -> dict[str, Any]:
