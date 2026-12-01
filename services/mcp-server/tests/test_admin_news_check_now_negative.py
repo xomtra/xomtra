@@ -571,15 +571,28 @@ def test_the_allowlist_of_home_assistant_has_no_writing_command() -> None:
     assert writing == set()
 
 
-def _imports(path: Path) -> set[str]:
+def _imports(path: Path, package: list[str] | None = None) -> set[str]:
+    """Absolute names of every import, relative ones resolved against the package."""
+    if package is None:
+        root = SRC.parent if path.is_relative_to(SRC) else HACORE.parent
+        package = list(path.relative_to(root).with_suffix("").parts[:-1])
     out: set[str] = set()
     for node in ast.walk(ast.parse(path.read_text())):
         if isinstance(node, ast.Import):
             out |= {a.name for a in node.names}
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            out.add(node.module)
-            out |= {f"{node.module}.{a.name}" for a in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            base = package[: len(package) - node.level + 1] if node.level else []
+            module = ".".join([*base, *([node.module] if node.module else [])])
+            out.add(module)
+            out |= {f"{module}.{a.name}" for a in node.names}
     return out
+
+
+def test_the_import_scanner_resolves_relative_imports(tmp_path: Path) -> None:
+    probe = tmp_path / "probe.py"
+    probe.write_text("from ..client import HAClient\nfrom .. import client\n")
+    found = _imports(probe, ["hacore", "news"])
+    assert {"hacore.client.HAClient", "hacore.client"} <= found
 
 
 @pytest.mark.parametrize(
