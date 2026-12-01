@@ -50,6 +50,7 @@ def test_the_template_over_the_goal_needs_its_section_filled() -> None:
 
 
 def test_a_description_with_crlf_line_ends() -> None:
+    # Descriptions edited on github.com end their lines with CRLF; the patterns allow it.
     body = (BASE + "\nReview rounds: 1\n\n## Size exception\n\nOne loader.\n").replace("\n", "\r\n")
     errors, warnings = rules.check(pr(body), code(401))
     assert errors == []
@@ -141,3 +142,9 @@ def test_a_size_section_inside_a_comment_does_not_count() -> None:
 def test_renovate_is_exempt_from_the_rounds_rule() -> None:
     renovate = {**pr(""), "labels": [{"name": "dependencies"}], "user": {"login": "renovate[bot]"}}
     assert rules.check(renovate, code(5000)) == ([], [])
+
+
+def test_an_unclosed_comment_hides_the_rest_and_fails_closed() -> None:
+    body = BASE + "\n<!-- forgot to close\n\nReview rounds: 0\n"
+    errors, _ = rules.check(pr(body), [])
+    assert any("Review rounds" in e for e in errors)

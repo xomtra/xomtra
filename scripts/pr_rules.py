@@ -221,8 +221,7 @@ def check(pr: dict[str, Any], files: list[dict[str, Any]]) -> tuple[list[str], l
         errors.append(
             "Add one of the labels " + ", ".join(f"`{n}`" for n in LABELS) + " (ADR 099/103)."
         )
-    # Descriptions edited on github.com end their lines with CRLF.
-    body = (pr.get("body") or "").replace("\r\n", "\n")
+    body = pr.get("body") or ""
     if not DOD_HEADING.search(body):
         errors.append("The description lacks the section 'Definition of done' of the PR template.")
     if not SECURITY_HEADING.search(body):

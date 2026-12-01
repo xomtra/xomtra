@@ -15,6 +15,7 @@ in the maintainer's project records for now and come to `docs/adr/` around the b
 - **Small.** Aim for fewer than 400 added and changed lines without tests and lock files
   (deleted lines do not count). Above that, `pr-rules` fails unless the section *Size exception* of
   the description says why the change cannot be split; a given reason only warns.
+  The check sees only that a reason is there; the reviewer and the maintainer judge it.
 - **Review rounds.** The description carries the line `Review rounds: <n>`, and
   `pr-rules` fails without it. A round is a run of the AI review on a new head after the
   author's commit, when the run before reported a finding of medium or high severity; a
