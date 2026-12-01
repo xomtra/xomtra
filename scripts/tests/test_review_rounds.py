@@ -101,3 +101,43 @@ def test_the_reason_ends_at_the_next_heading() -> None:
 
 def test_within_the_goal_no_reason_is_needed() -> None:
     assert rules.check(pr(BASE + "\nReview rounds: 0\n"), code(400)) == ([], [])
+
+
+def test_a_release_pr_needs_the_rounds_line_too() -> None:
+    # The release PR is written by hand (docs/releasing.md); ai-review runs on it too.
+    release = {**pr(BASE), "head": {"ref": "release-0.14.0"}}
+    changelog = [{"filename": "CHANGELOG.md", "additions": 900, "deletions": 0}]
+    errors, _ = rules.check(release, changelog)
+    assert errors == [
+        "The description lacks the line 'Review rounds: <n>' of the PR template "
+        "(ADR 121): a number after it, at the start of a line, outside a comment."
+    ]
+    release["body"] = BASE + "\nReview rounds: 1\n"
+    assert rules.check(release, changelog) == ([], [])
+
+
+def test_only_added_and_changed_lines_count() -> None:
+    # PRCAT 6.1: a refactor removing 350 lines and adding 100 is 100 lines.
+    refactor = [{"filename": "scripts/tool.py", "additions": 100, "deletions": 350}]
+    assert rules.check(pr(BASE + "\nReview rounds: 0\n"), refactor) == ([], [])
+    over = [{"filename": "scripts/tool.py", "additions": 401, "deletions": 0}]
+    errors, _ = rules.check(pr(BASE + "\nReview rounds: 0\n"), over)
+    assert any("401 added and changed lines" in e for e in errors)
+
+
+def test_the_rounds_line_may_carry_a_note() -> None:
+    body = BASE + "\nReview rounds: 2 (one high finding fixed)\n"
+    assert rules.check(pr(body), code(150)) == ([], [])
+    errors, _ = rules.check(pr(BASE + "\nReview rounds: 12x\n"), [])
+    assert any("Review rounds" in e for e in errors)
+
+
+def test_a_size_section_inside_a_comment_does_not_count() -> None:
+    body = BASE + "\nReview rounds: 0\n<!--\n## Size exception\n\nIt is big.\n-->\n"
+    errors, _ = rules.check(pr(body), code(401))
+    assert any("Size exception" in e for e in errors)
+
+
+def test_renovate_is_exempt_from_the_rounds_rule() -> None:
+    renovate = {**pr(""), "labels": [{"name": "dependencies"}], "user": {"login": "renovate[bot]"}}
+    assert rules.check(renovate, code(5000)) == ([], [])

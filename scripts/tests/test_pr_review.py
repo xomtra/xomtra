@@ -63,7 +63,7 @@ def test_size_goal_counts_code_only() -> None:
     small = files(services__a__tests__test_x=900, uv_dot_lock=300, src__app=399)
     assert rules.check(pr(["analyzy"]), small) == ([], [])
     errors, _ = rules.check(pr(["analyzy"]), files(src__app=401))
-    assert any("401 changed lines" in e for e in errors)  # no size exception (ADR 121)
+    assert any("401 added and changed lines" in e for e in errors)  # no size exception (ADR 121)
 
 
 def test_unticked_security_boxes_warn() -> None:

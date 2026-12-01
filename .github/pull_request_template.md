@@ -35,15 +35,23 @@ Review rounds: 0
 <!-- ADR 121: a round is a run of the AI review on a new head after the author's commit,
 when the run before reported a finding of medium or high severity. A merge from the base
 branch and a repeated run on the same head do not count. Budget: 3 rounds (2 below 100
-changed lines without tests); after it, medium and low findings are listed here instead
-of fixed. A high finding is always fixed. -->
+added and changed lines without tests); after it, medium and low findings go to
+*Review findings kept* instead of being fixed. A high finding is always fixed. -->
+
+## Review findings kept
+
+None.
+
+<!-- Each medium or low finding of the review that is not fixed: the finding, why it is
+kept (with the evidence its class needs, PRCAT 8), and the follow-up PR or issue. -->
 
 ## Size exception
 
 None.
 
-<!-- Over about 400 changed lines without tests, lock files and generated files: why the
-change cannot be split. Otherwise leave "None." (ADR 121). -->
+<!-- Over about 400 added and changed lines without tests and lock files: the number of
+lines, why splitting would leave a broken or unsafe intermediate state, and which parts
+the review must read together. Otherwise leave "None." (ADR 121). -->
 
 ## Tests
 
