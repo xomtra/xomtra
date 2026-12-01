@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import uuid
 from collections.abc import Iterator
 from contextlib import closing
@@ -43,6 +44,8 @@ MCP_FUNCTIONS = {
     "access.session_check",
     "access.verify_token",
     "access.role_grants",
+    # Deletes only audit rows older than AUDIT_RETENTION_DAYS (R_audit_retention.sql,
+    # ADR 040); the MCP server runs it daily. Not part of #205.
     "audit.purge_expired",
     "guidance.active_set",
     "setup.ha_status",
@@ -96,11 +99,16 @@ def _as(connect: Any, role: str | None, sql: str, args: tuple[Any, ...] = ()) ->
 
 
 def _try(connect: Any, role: str, sql: str, args: tuple[Any, ...] = ()) -> bool:
-    """True if the statement went through as ``role``."""
+    """True if the statement went through as ``role``, False if Postgres refused it for
+    lack of privilege (SQLSTATE 42501). Any other error (a typo, a missing function)
+    fails the test instead of counting as a refusal."""
+    psycopg2 = pytest.importorskip("psycopg2")
     try:
         _as(connect, role, sql, args)
-    except Exception:
-        return False
+    except psycopg2.Error as err:
+        if err.pgcode == "42501":
+            return False
+        raise
     return True
 
 
@@ -230,7 +238,9 @@ def test_connector_role_cannot_raise_any_existing_user_or_token(pg: tuple[Any, s
     before["roles"].pop("ha:a")
     assert after["roles"] == before["roles"]
     assert after["tokens"] == before["tokens"]
-    assert [r for r in after["ha"] if r[0] != "a"] == [r for r in before["ha"] if r[0] != "a"]
+    # Every column of every row unchanged, except the admin flag of 'a' (lowered).
+    lowered = [(u, False if u == "a" else adm, act) for u, adm, act in before["ha"]]
+    assert after["ha"] == lowered
     assert after["entra"] == before["entra"]
 
 
@@ -308,7 +318,15 @@ def test_connector_role_has_no_table_privileges_on_the_access_list(pg: tuple[Any
         (MCP,),
     )
     assert cols == []
-    # Not a member of another role, owner of nothing, no attributes beyond login.
+    # No role attribute that reaches other roles or bypasses privileges.
+    assert _as(
+        connect,
+        None,
+        "SELECT rolsuper, rolcreaterole, rolcreatedb, rolbypassrls, rolreplication "
+        "FROM pg_roles WHERE rolname = %s",
+        (MCP,),
+    ) == [(False, False, False, False, False)]
+    # Not a member of another role, owner of nothing.
     assert (
         _as(
             connect,
@@ -445,3 +463,22 @@ def test_upgrade_n_minus_1_keeps_states_and_takes_the_old_functions_away(
     assert _try(connect, GUI, "SELECT access.ha_user_seen('n', 'Nora', false)")
     assert _try(connect, GUI, "SELECT access.entra_user_seen('entra:t:r', 'R', 'r', NULL)")
     assert run(connect, db) == []
+
+
+def test_installations_create_the_database_roles_without_attributes() -> None:
+    """The roles of a real installation (compose: ensure-databases.sh) get LOGIN and a
+    password only; no migration changes role attributes."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    script = (root / "deploy/compose/postgres/ensure-databases.sh").read_text(encoding="utf-8")
+    roles = [line for line in script.splitlines() if re.search(r"\b(CREATE|ALTER) ROLE\b", line)]
+    assert roles
+    for line in roles:
+        assert not re.search(
+            r"SUPERUSER|CREATEROLE|CREATEDB|BYPASSRLS|REPLICATION|INHERIT|IN ROLE|\bADMIN\b",
+            line,
+            re.I,
+        ), line
+    for m in mig.load("audit").migrations:
+        assert not re.search(r"\b(ALTER|CREATE) (ROLE|USER)\b", m.sql, re.I), m.label

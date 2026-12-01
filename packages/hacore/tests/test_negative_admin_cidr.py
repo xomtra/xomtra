@@ -89,22 +89,73 @@ def test_admin_cidr_is_the_default_of_both_modes() -> None:
             assert "private_ranges" not in text, path
 
 
+def _block(text: str, head: str) -> str:
+    """The body of the first block that starts with ``head {`` (braces matched)."""
+    m = re.search(re.escape(head) + r"\s*\{", text)
+    assert m, head
+    depth, start = 1, m.end()
+    for i in range(start, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[i], 0)
+        if depth == 0:
+            return text[start:i]
+    raise AssertionError(f"unclosed block {head}")
+
+
+def _children(body: str) -> list[tuple[str, str]]:
+    """Direct child blocks of a block body: (head, body)."""
+    out, depth, start, head_from = [], 0, 0, 0
+    for i, ch in enumerate(body):
+        if ch == "{":
+            if depth == 0:
+                head = body[head_from:i].strip().splitlines()[-1].strip()
+                start = i + 1
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                out.append((head, body[start:i]))
+                head_from = i + 1
+        elif ch == "\n" and depth == 0:
+            head_from = i + 1
+    return out
+
+
+def _gate(text: str, route: str, matcher: str, var: str) -> None:
+    """``handle <route>`` holds exactly: ``handle <matcher>`` (allowed) and a bare
+    ``handle`` that refuses with 403; the matcher is ``remote_ip {$<var>}`` in that block
+    or the enclosing site."""
+    # Placeholders such as {$ADMIN_CIDR} and {args[0]} are not blocks.
+    plain = re.sub(r"\{(\$[A-Z_]+|args\[\d\]|env\.[A-Z_]+)\}", r"<\1>", text)
+    body = _block(plain, f"handle {route}")
+    kids = [h for h, _ in _children(body)]
+    assert kids == [f"handle {matcher}", "handle"], (route, kids)
+    refuse = dict(_children(body))["handle"]
+    assert refuse.strip() == "import refuse 403 Forbidden", route
+    assert re.search(rf"^\s*{matcher}\s+remote_ip\s+\{{\${var}\}}\s*$", text, re.M), matcher
+    assert len(re.findall(rf"^\s*{matcher}\s", text, re.M)) == 1, f"{matcher} defined twice"
+
+
 @pytest.mark.parametrize(
     ("name", "gates"),
     [
-        ("Caddyfile", {"@admin_net": "ADMIN_CIDR"}),
-        ("Caddyfile.local", {"@admin_net": "ADMIN_CIDR", "@lan": "LAN_CIDR"}),
+        ("Caddyfile", [("@admin", "@admin_net", "ADMIN_CIDR")]),
+        (
+            "Caddyfile.local",
+            [("@admin", "@admin_net", "ADMIN_CIDR"), ("@mcp", "@lan", "LAN_CIDR")],
+        ),
     ],
 )
-def test_caddy_matches_the_peer_address_only(name: str, gates: dict[str, str]) -> None:
-    """The gates use remote_ip (the TCP peer), not client_ip, and no trusted proxies:
-    a header such as X-Forwarded-For cannot move a request into ADMIN_CIDR."""
+def test_caddy_gates_routes_by_the_peer_address(
+    name: str, gates: list[tuple[str, str, str]]
+) -> None:
+    """/admin (and /mcp in the local mode) pass only from their range, everything else
+    gets 403; the gates use remote_ip (the TCP peer), not client_ip, and no trusted
+    proxies, so a header such as X-Forwarded-For cannot move a request into the range."""
     text = (CADDY / name).read_text(encoding="utf-8")
-    for matcher, var in gates.items():
-        assert re.search(rf"{matcher}\s+remote_ip\s+\{{\${var}\}}\s*$", text, re.M), matcher
+    assert re.search(r"^\s*@admin\s+path\s+/admin\s+/admin/\*\s*$", text, re.M)
+    if name == "Caddyfile.local":
+        assert re.search(r"^\s*@mcp\s+path\s+/mcp\s+/mcp/\*", text, re.M)
+    for route, matcher, var in gates:
+        _gate(text, route, matcher, var)
     assert "client_ip" not in text
     assert "trusted_proxies" not in text
-    # /admin is refused when the address is outside ADMIN_CIDR.
-    admin = text[text.index("@admin path /admin /admin/*") :]
-    admin = admin[: admin.index("@admin_net") + 2000]
-    assert re.search(r"handle\s*\{\s*import refuse 403", admin)

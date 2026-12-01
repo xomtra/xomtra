@@ -11,6 +11,7 @@ admin flag or reactivates a user.
 from __future__ import annotations
 
 import ast
+import re
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -68,16 +69,45 @@ async def test_entra_roles_use_only_the_connector_function() -> None:
 
 
 def test_mcp_server_code_calls_admin_functions_only_from_the_admin_gui() -> None:
-    """Outside admin/ (the admin GUI, its own database role) no code calls the functions
-    the MCP server's role lost, except their definitions in access.py."""
+    """Outside admin/ (the admin GUI, its own database role) no code reaches the functions
+    the MCP server's role lost: no attribute, name or string with their names (getattr,
+    SQL text), except the store method of the same name that wraps the SQL."""
+    sql = re.compile(r"access\.(" + "|".join(sorted(ADMIN_ONLY)) + r")\s*\(")
     offenders = []
     for path in SRC.rglob("*.py"):
         rel = path.relative_to(SRC)
         if rel.parts[0] == "admin":
             continue
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        docs = {
+            id(n.body[0].value)
+            for n in ast.walk(tree)
+            if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+            and n.body
+            and isinstance(n.body[0], ast.Expr)
+            and isinstance(n.body[0].value, ast.Constant)
+        }
+        allowed: dict[int, str] = {}  # line of a string -> the store method it is in
+        for fn in ast.walk(tree):
+            if isinstance(fn, ast.FunctionDef):
+                for node in ast.walk(fn):
+                    if isinstance(node, ast.Constant):
+                        allowed[node.lineno] = fn.name
+        for node in ast.walk(tree):
             if isinstance(node, ast.Attribute) and node.attr in ADMIN_ONLY:
-                offenders.append(f"{rel}:{node.lineno} {node.attr}")
+                offenders.append(f"{rel}:{node.lineno} .{node.attr}")
+            elif isinstance(node, ast.Name) and node.id in ADMIN_ONLY:
+                offenders.append(f"{rel}:{node.lineno} {node.id}")
+            elif (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and id(node) not in docs
+            ):
+                names = {m.group(1) for m in sql.finditer(node.value)}
+                if node.value in ADMIN_ONLY:
+                    names.add(node.value)
+                if names - {allowed.get(node.lineno)}:
+                    offenders.append(f"{rel}:{node.lineno} {sorted(names)}")
     assert offenders == []
 
 
