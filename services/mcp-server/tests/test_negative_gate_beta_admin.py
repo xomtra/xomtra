@@ -392,20 +392,12 @@ async def test_ha_sign_in_without_a_role_is_refused() -> None:
     assert f"{SESSION_COOKIE}=" not in done.headers.get("set-cookie", "")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="G3 (nizka, rozhodne MD): XOMTRA_HA_REQUIRE_MFA (default true) applies only "
-    "to the Claude connector. The admin GUI signs in an HA administrator without "
-    "two-factor authentication, and the GUI issues personal MCP tokens with the role "
-    "xomtra.Admin and manages the connection, roles and the Reader filter. HLD kap. 9 "
-    "says 2FA povinne; docs/setup/ha-login.md says connector only. In the local access "
-    "mode (the default) no sign-in of xomtra checks 2FA at all.",
-)
 async def test_ha_sign_in_without_two_factor_is_refused_when_it_is_required() -> None:
+    """G3, ADR 115: XOMTRA_HA_REQUIRE_MFA applies to the admin GUI too."""
     done = await _sign_in_through_ha(HAUser("u1", "Adam", False, True, mfa=False))
     assert f"{SESSION_COOKIE}=" not in done.headers.get("set-cookie", "")
-    assert done.status_code != 500
+    assert done.status_code == 403
+    assert "two-factor" in done.text
 
 
 async def test_ha_sign_in_without_two_factor_when_not_required() -> None:

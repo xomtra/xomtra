@@ -250,6 +250,7 @@ def _recent_z(grid: corr.Grid, params: an.AnomalyParams) -> FloatArray:
 def _anomalies(grid: corr.Grid, params: an.AnomalyParams) -> tuple[list[dict[str, Any]], int]:
     cps, _ = an.detect_change_points_v2(grid, params)
     found, _ = an.detect_anomalies_v2(grid, params, an._shift_hours(grid, cps))
+    found, _ = an.merge_into_change_points(found, cps, params)
     return found, len(cps)
 
 

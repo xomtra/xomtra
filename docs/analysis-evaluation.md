@@ -182,6 +182,32 @@ once with them:
   than 30 days is reported by neither, a known limit. The cross-household null
   (`hacore.public.crosshouse`, a development tool) measures with the same level. This is not the adjustment for the
   outside temperature, which remains a condition of Gate 1.0.
+- **Anomalies after a change point (ADR 118):** the repeated measurement (seeds
+  120-139) failed in the house with a heat pump at the start of October (4.41 > 3):
+  the heating turns on, and half of its false anomalies come after a change point of
+  the same series that already reports it. An anomaly that starts at or after a
+  reported change point of the same series and deviates in the direction of its shift
+  is merged into it (`anomalies_after_change_point = False`, after Benjamini-Hochberg
+  like the weather rule; `significance.anomaly.merged_into_change_point`). In the
+  evaluation a spike, dropout or drift therefore also counts as found by a change point
+  of its series (a level shift as before), for every compared variant alike, when:
+  the change point shifts in the event's direction (a dropout goes towards zero); it
+  starts at most a day before the earlier of the event's start and the last split a
+  change point can have, and at the latest at the event's end; and the same household
+  without the inserted events has no change point there (so an unrelated change point
+  finds nothing, in either direction). The last split is 7 days before the end of the
+  data, as a split needs 7 days after it; for an event of the scanned week that is the
+  start of the week, so a drift starting late in the week may be found by a change
+  point several days before it. The window was chosen on the exploratory households
+  (seeds 0-9), like the merge: there the change point of a drift came 35 hours before
+  its start, the household without events had no change point in any of these
+  windows, and no credit was refused. The rate fell from 0.76 to 0.69
+  (interval 0.48-0.95), the worst cell from 2.51 to 1.61, no cell above 2, with no
+  recall lost: the merge removed 25 anomalies of the households with events (14 of at
+  least 6 deviations) and 13 of those without; it hid the anomaly of 4 drifts of at
+  least 6 deviations, and their change points report all 4. Without the change-point
+  credit (an event found only by an anomaly overlapping it), the merge would lose 4 of
+  the 32 drifts of at least 6 deviations (13 points), although they are reported.
 - **Cells and the week they report:** a cell is labelled by the start of its data; a
   run reports the last of its 91 days. The cell 2025-01-06 reports 2025-03-31 to
   04-06 (the end of the heating season), 04-07 the start of July, 07-07 the start of
@@ -211,16 +237,30 @@ above 2 are unchanged; condition 5 is new, fixed by ADR 117 before the run. If t
 repeated run fails a condition again, the thresholds stay: the remedy is another ADR
 and new seeds.
 
+**Result of the second measurement (2026-12-01, seeds 120-139, commit `a7131a1`):
+failed** in condition 3: house_heat_pump x 2025-07-07 (week 2025-09-29 to 10-05, the
+start of the heating season) at 4.41. Pooled 0.70 (interval 0.50-0.92), the cell of
+the first failure at 1.36, recall lost by the weather rule 0 and by the level 1.4
+points. The remedy is ADR 118 (anomalies after a change point, above); the measurement
+is repeated as preregistered below with the seeds 140-159. Conditions 1-5 and the
+consent for cells above 2 are unchanged; condition 6 and the recall counted from the
+change points are new, fixed by ADR 118 before the run. If this run fails as well, the
+thresholds stay and the owner decides between the temperature adjustment before the
+beta and a postponement (a new ADR).
+
 - **Households:** the five archetypes x four seasons (starts 2025-01-06, -04-07,
-  -07-07, -10-06) x seeds 120-139 (ADR 117; first run 100-119): 400 households of 100
-  series, 20 per cell, default `AnomalyParams` (the weather rule and the level above
-  included), each once without and once with inserted events. Seeds 0-9 were used to
-  choose the weather rule and the level and are not reused.
+  -07-07, -10-06) x seeds 140-159 (ADR 118; earlier runs 100-119 and 120-139): 400
+  households of 100 series, 20 per cell, default `AnomalyParams` (the weather rule, the
+  level and the merge into change points above included), each once without and once
+  with inserted events. Seeds 0-9 were used to choose the weather rule, the level, the
+  merge and the change-point window of the recall and are not reused.
 - **Run:** once, by the manual job `anomalies-gate` of the validation workflow
-  (`--seeds 20 --first-seed 120 --jobs 4 --check`, ADR 117; the first run used
-  `--first-seed 100`); its job summary is the gate report. Seeds 0-19 (exploration:
-  0-9 chose the weather rule and the level, 0-19 diagnosed the failed cell) and 100-119
-  (the failed run) are not reused.
+  (`--seeds 20 --first-seed 140 --jobs 4 --check`, ADR 118; the earlier runs used
+  `--first-seed 100` and `120`); its job summary is the gate report. Seeds 0-19
+  (exploration: 0-9 chose the weather rule, the level, the merge and the recall window,
+  0-19 diagnosed the failed cells) and 100-139 (the failed runs) are not reused. The run starts only
+  after the owner accepted ADR 118 and its change is merged: the acceptance fixes
+  condition 6 and the recall above before the measurement.
 - **Conditions (all must hold):**
   1. false anomalies at most **1.5** per 100 scanned series-weeks, pooled;
   2. the upper bound of its 95 % household bootstrap interval at most **2**;
@@ -230,13 +270,27 @@ and new seeds.
      same households);
   5. the level of the last 14 days (ADR 117) costs at most **5 percentage points** of
      the same recall (level against the whole-baseline median on the same households).
+  6. the merge into change points (ADR 118) costs at most **5 percentage points** of
+     the same recall (merge against `anomalies_after_change_point = True` on the same
+     households).
+
+  Recall counts a spike, dropout or drift as found also by a change point of its
+  series in the window above, unless the same household without events has one there
+  (ADR 118). An event of at least 6 deviations whose anomaly the merge removed and no
+  change point reports is a loss of condition 6, so condition 6 is the limit of the
+  events the merge hides.
 - **Cells above 2** (but at most 3): the gate report lists them
   (`cells_above_consent`) and the job ends with exit code 3 (red) instead of 0; they
   pass only with the owner's consent written in the gate report, and the limits box of the admin says that the anomalies are less reliable
   around the change of the heating season.
 - **Reported, not conditions:** the rate without `weather` findings, over the whole
   grid, per season and archetype, the change points of the null households, the
-  recall per kind and size (with and without the level), the week each cell reports
+  recall per kind and size (with and without the level, with and without the merge),
+  the anomalies the merge removed (`merged_into_change_points`: with and without events,
+  all and of at least 6 deviations), the events of at least 6 deviations whose anomaly
+  it removed and of those the ones a change point reports (`hidden_by_merge_6sd`,
+  `hidden_by_merge_6sd_reported_by_change_point`), the change-point credits refused as
+  unrelated, the week each cell reports
   and the share of each cell's false anomalies in its 3 households with the most. The
   gate report names every cell by its label and its reported week.
 - **If a condition fails,** Gate β point 2 fails; the remedy is decided separately (a
