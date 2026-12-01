@@ -45,13 +45,25 @@ def test_a_small_run_end_to_end() -> None:
     assert r.weeks_scanned == r.series  # recent_days = 7
     assert r.weeks_grid > 12 * r.series  # the whole window, about 13 weeks
     assert set(planted[0].found) <= set(planted[0].planted)
+    # the cell is labelled by the start of the data; the run reports the turn of March
+    assert r.scanned_week == "2025-03-31/2025-04-06"
+    out = ev.summarise(null, planted)
+    assert out["scanned_week_by_start"] == {"2025-01-06": ["2025-03-31/2025-04-06"]}
 
 
-def _planted(found: int = 10, found_no_rule: int = 10) -> ev.Result:
+def test_cluster_share() -> None:
+    null = [_null(n) for n in (5, 3, 1, 1, 0)] + [_null(0, start="2025-07-07")]
+    share = ev.cluster_share(null)
+    assert share["apartment 2025-01-06"] == 0.9  # 9 of 10 in the top 3 households
+    assert share["apartment 2025-07-07"] is None  # no anomalies
+
+
+def _planted(found: int = 10, found_no_rule: int = 10, found_no_level: int = 10) -> ev.Result:
     r = ev.Result("apartment", 0, "2025-01-06")
     r.planted_size = Counter({"spike >=6": 10})
     r.found_size = Counter({"spike >=6": found})
     r.found_size_no_rule = Counter({"spike >=6": found_no_rule})
+    r.found_size_no_level = Counter({"spike >=6": found_no_level})
     return r
 
 
@@ -73,6 +85,9 @@ def test_check_fails_unless_the_gate_holds(monkeypatch: pytest.MonkeyPatch) -> N
     assert ev.main(["--check"]) == ev.CONSENT_EXIT
     # the weather rule must not cost more than 5 points of recall from 6 deviations
     monkeypatch.setattr(ev, "run", lambda **_k: ([_null(1)], [_planted(9, 10)]))
+    assert ev.main(["--check"]) == 1
+    # nor the level of the last days (ADR 117)
+    monkeypatch.setattr(ev, "run", lambda **_k: ([_null(1)], [_planted(9, 9, 10)]))
     assert ev.main(["--check"]) == 1
 
 
@@ -100,6 +115,8 @@ def test_no_events_of_6_deviations_fail_the_gate() -> None:
     out = ev.summarise([_null(0)], [])
     assert out["recall_loss_6sd"] is None
     assert not out["gate"]["checks"]["weather_rule_recall_loss"]
+    assert out["level_recall_loss_6sd"] is None
+    assert not out["gate"]["checks"]["level_recall_loss"]
 
 
 def test_the_interval_resamples_households() -> None:
@@ -123,6 +140,15 @@ def test_without_weather_rule_keeps_everything_else() -> None:
     q = ev.without_weather_rule(p)
     assert q.weather_min_effect_z == p.min_effect_z
     assert q.weather_min_shift_lr == p.min_shift_lr
+    assert q.seed == 3
+
+
+def test_without_level_keeps_everything_else() -> None:
+    p = an.AnomalyParams(seed=3)
+    assert p.level_days == 14
+    q = ev.without_level(p)
+    assert q.level_days == 0
+    assert q.weather_min_effect_z == p.weather_min_effect_z
     assert q.seed == 3
 
 

@@ -156,6 +156,30 @@ once with them:
   series-weeks (interval 0.87-1.60), the worst cell from 7.34 to 3.11, and no event of
   at least 6 deviations was lost (a peak of 5 lowers the rate to 1.62 only, 7 to 1.13
   with the same recall).
+- **Level of the last 14 days (ADR 117):** the first preregistered measurement (seeds
+  100-119, below) failed in one cell: the house with PV and a battery, whose scanned
+  week is the end of March (3.17 > 3). The usual week was the median of 56 days, so a
+  series with a seasonal trend (indoor temperatures, PV power) ended the trend above
+  it, and the reference (each baseline week against the others) did not see that,
+  because its weeks have neighbours on both sides. Since then the shape of the usual
+  week still comes from the 56 days, but its level is moved by the median deviation of
+  the series over the last 14 baseline days before the scored hours (`level_days`),
+  the same for the reference weeks (the oldest one uses the 14 days after it). On the
+  exploratory households (seeds 0-9) the rate fell from 1.23 to 0.67 (interval
+  0.45-0.93), the worst cell from 3.11 to 2.00; 7 and 28 days gave the same (0.64,
+  1.91 and 0.64, 2.00). Of the events of at least 6 deviations one drift of 32 was
+  lost; dropouts and spikes kept their recall. This is not the adjustment for the
+  outside temperature, which remains a condition of Gate 1.0.
+- **Cells and the week they report:** a cell is labelled by the start of its data; a
+  run reports the last of its 91 days. The cell 2025-01-06 reports 2025-03-31 to
+  04-06 (the end of the heating season), 04-07 the start of July, 07-07 the start of
+  October (the start of the heating season), 10-06 the start of January (deep winter).
+  The false anomalies of the method so far gather at the turns of the seasons, not in
+  deep winter. The evaluation reports the week of every label
+  (`scanned_week_by_start`) and, per cell, the share of its false anomalies in its 3
+  households with the most (`top3_household_share_by_cell`): the series of a household
+  share its weather and its people, so a cell made by a few households is not the
+  method in general.
 
 ```sh
 uv run python -m hacore.synthetic.anomaly_eval --seeds 5 --series 100 --jobs 4
@@ -166,26 +190,42 @@ uv run python -m hacore.synthetic.anomaly_eval --seeds 5 --series 100 --jobs 4
 Fixed before the measurement, on the commit that adds this section; any change after it
 needs a new preregistration with new seeds.
 
+**Result of the first measurement (2026-12-01, seeds 100-119, commit `793efed`):
+failed** in condition 3: house_pv_battery x 2025-01-06 (week 2025-03-31 to 04-06) at
+3.17. Pooled 0.88 (interval 0.70-1.09), no recall lost by the weather rule. The remedy
+is ADR 117 (the level of the last 14 days, above); the measurement is repeated as
+preregistered below with the seeds 120-139. Conditions 1-4 and the consent for cells
+above 2 are unchanged; condition 5 is new, fixed by ADR 117 before the run. If the
+repeated run fails a condition again, the thresholds stay: the remedy is another ADR
+and new seeds.
+
 - **Households:** the five archetypes x four seasons (starts 2025-01-06, -04-07,
-  -07-07, -10-06) x seeds 100-119: 400 households of 100 series, 20 per cell, default
-  `AnomalyParams` (the weather rule above included), each once without and once with
-  inserted events. Seeds 0-9 were used to choose the weather rule and are not reused.
+  -07-07, -10-06) x seeds 120-139 (ADR 117; first run 100-119): 400 households of 100
+  series, 20 per cell, default `AnomalyParams` (the weather rule and the level above
+  included), each once without and once with inserted events. Seeds 0-9 were used to
+  choose the weather rule and the level and are not reused.
 - **Run:** once, by the manual job `anomalies-gate` of the validation workflow
-  (`--seeds 20 --first-seed 100 --jobs 4 --check`); its job summary is the gate report.
+  (`--seeds 20 --first-seed 120 --jobs 4 --check`, ADR 117; the first run used
+  `--first-seed 100`); its job summary is the gate report. Seeds 0-19 (exploration)
+  and 100-119 (the failed run) are not reused.
 - **Conditions (all must hold):**
   1. false anomalies at most **1.5** per 100 scanned series-weeks, pooled;
   2. the upper bound of its 95 % household bootstrap interval at most **2**;
   3. no archetype x season cell above **3**;
   4. the weather rule costs at most **5 percentage points** of recall of the events of
      at least 6 deviations (the largest loss over the kinds, rule against no rule on the
-     same households).
+     same households);
+  5. the level of the last 14 days (ADR 117) costs at most **5 percentage points** of
+     the same recall (level against the whole-baseline median on the same households).
 - **Cells above 2** (but at most 3): the gate report lists them
   (`cells_above_consent`) and the job ends with exit code 3 (red) instead of 0; they
   pass only with the owner's consent written in the gate report, and the limits box of the admin says that the anomalies are less reliable
   around the change of the heating season.
 - **Reported, not conditions:** the rate without `weather` findings, over the whole
-  grid, per season and archetype, the change points of the null households, and the
-  recall per kind and size.
+  grid, per season and archetype, the change points of the null households, the
+  recall per kind and size (with and without the level), the week each cell reports
+  and the share of each cell's false anomalies in its 3 households with the most. The
+  gate report names every cell by its label and its reported week.
 - **If a condition fails,** Gate β point 2 fails; the remedy is decided separately (a
   new ADR, e.g. the baseline adjusted for temperature planned before Gate 1.0) and
   measured with new seeds.

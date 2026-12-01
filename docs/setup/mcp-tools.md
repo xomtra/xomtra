@@ -254,7 +254,10 @@ After the correlations, `catalog_daily` looks at every series of the same hourly
   the median of the same local hour of the week over the 56 days before
   (`XOMTRA_ANOMALY_BASELINE_DAYS`; an hour of the week with fewer than 3 values uses
   the hour of the day). The deviation is scaled by the robust standard deviation
-  (1.4826 × MAD) of that hour, shrunk towards the series' overall one. Hours with
+  (1.4826 × MAD) of that hour, shrunk towards the series' overall one. The level of
+  the usual week then follows the last 14 days of the baseline (the median deviation
+  of the series over them, ADR 117), so the end of a seasonal trend is not compared
+  with its middle; the shape of the week stays that of the 56 days. Hours with
   `|z| >= 4` (`XOMTRA_ANOMALY_Z`) of the same sign form an episode (one normal hour in
   between is bridged); one finding per episode, at most 3 per series: `score` = peak z,
   `n_eff` = anomalous hours, `observed`/`expected` = mean value and usual value of
