@@ -70,7 +70,7 @@ Clock, Stop, START = nn.Clock, nn.Stop, nn.START
 net = nn.net  # fixture
 pg = nf.pg  # fixture: a fresh database with all audit migrations
 ADMIN_ROLE = nf.ROLES["audit_admin_user"]
-BASE = "https://xomtra.lan"
+BASE = "https://xomtra.example.org"
 SAME_ORIGIN = {"sec-fetch-site": "same-origin"}
 MARK = "x-xomtra-count"
 
@@ -582,7 +582,7 @@ def test_news_false_ignores_the_stored_row_and_refuses_post(
 
 
 @postgres
-def test_count_false_in_the_configuration_beats_a_crafted_post_and_the_row(
+def test_count_false_in_the_job_beats_a_crafted_post_and_the_row(
     db: Any, net: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The checkbox is disabled, but a hand-made POST news_count=1 is stored; the wire
@@ -795,7 +795,7 @@ def test_one_row_only_and_the_name_is_bounded(db: Any) -> None:
 # --- 7. Nothing to a prompt or the MCP server (§6) ------------------------------------
 
 
-def _imports(path: Path) -> set[str]:
+def _imports(path: Path, *, aliases: bool = False) -> set[str]:
     tree = ast.parse(path.read_text())
     names: set[str] = set()
     for node in ast.walk(tree):
@@ -803,7 +803,11 @@ def _imports(path: Path) -> set[str]:
             names |= {a.name for a in node.names}
         elif isinstance(node, ast.ImportFrom):
             # a relative import is recorded with its dots, so no allowlist admits it
-            names.add("." * node.level + (node.module or ""))
+            base = "." * node.level + (node.module or "")
+            names.add(base)
+            # "from xomtra_mcp.admin import news_card" names the module in the alias
+            if aliases:
+                names |= {f"{base}.{a.name}" if node.module else base + a.name for a in node.names}
     return names
 
 
@@ -836,9 +840,22 @@ def test_the_card_module_is_used_only_by_the_admin_app() -> None:
     users = sorted(
         str(p.relative_to(SRC))
         for p in SRC.rglob("*.py")
-        if p.name != "news_card.py" and any("news_card" in n for n in _imports(p))
+        if p.name != "news_card.py" and any("news_card" in n for n in _imports(p, aliases=True))
     )
     assert users == ["admin/app.py"]
+
+
+def test_the_import_scanner_sees_every_form(tmp_path: Path) -> None:
+    for line in (
+        "import xomtra_mcp.admin.news_card",
+        "from xomtra_mcp.admin.news_card import NewsCard",
+        "from xomtra_mcp.admin import news_card",
+        "from . import news_card",
+        "from .news_card import NewsCard",
+    ):
+        f = tmp_path / "m.py"
+        f.write_text(line + "\n")
+        assert any("news_card" in n for n in _imports(f, aliases=True)), line
 
 
 def test_no_code_outside_the_news_store_reads_the_news_tables() -> None:
