@@ -244,7 +244,8 @@ def main(event_path: str) -> int:
     repo = event["repository"]["full_name"]
     files = pr_files(repo, pr["number"])
     errors, warnings = check(pr, files)
-    if any(MIGRATION.match(f["filename"]) for f in files):
+    touched = [f["filename"] for f in files] + [f.get("previous_filename") or "" for f in files]
+    if any(MIGRATION.match(name) for name in touched):
         # An error reading the base branch fails the job: unread numbers are not free.
         errors += migration_rules(files, base_migrations(repo, pr["base"]["ref"]))
     for w in warnings:

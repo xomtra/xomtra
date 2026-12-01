@@ -184,3 +184,66 @@ def test_main_skips_the_api_without_migrations(
     path = tmp_path / "event.json"
     path.write_text(json.dumps(event), encoding="utf-8")
     assert rules.main(str(path)) == 0
+
+
+def test_rename_onto_a_taken_number_fails() -> None:
+    files = [
+        {
+            "filename": f"{DIR}/audit/0005_session.sql",
+            "previous_filename": f"{DIR}/audit/0006_session.sql",
+            "status": "renamed",
+        }
+    ]
+    errors = rules.migration_rules(files, BASE)
+    assert len(errors) == 1
+    assert "0005 of audit is already on the base branch" in errors[0]
+
+
+def run_main(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, files: list[dict[str, Any]], get: Any
+) -> int:
+    monkeypatch.setattr(rules, "_get", get)
+    monkeypatch.setattr(rules, "pr_files", lambda repo, n: files)
+    event = {
+        "repository": {"full_name": "o/r"},
+        "pull_request": {
+            "number": 7,
+            "labels": [{"name": "infra"}],
+            "body": "## Definition of done\n\n## Security impact\n\nNo.\n",
+            "base": {"ref": "main"},
+            "head": {"ref": "x"},
+        },
+    }
+    path = tmp_path / "event.json"
+    path.write_text(json.dumps(event), encoding="utf-8")
+    return int(rules.main(str(path)))
+
+
+def listing(url: str) -> Any:
+    if url.endswith(f"{DIR}?ref=main"):
+        return [{"type": "dir", "name": "audit"}]
+    return [{"type": "file", "path": f"{DIR}/audit/{n}"} for n in sorted(AUDIT)]
+
+
+def test_main_catches_a_base_migration_renamed_to_a_repeatable_name(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The new name is not versioned, so the loader would silently stop running it.
+    files = [
+        {
+            "filename": f"{DIR}/audit/R_time_zone_choice.sql",
+            "previous_filename": f"{DIR}/audit/0005_time_zone_choice.sql",
+            "status": "renamed",
+        }
+    ]
+    assert run_main(monkeypatch, tmp_path, files, listing) == 1
+
+
+def test_main_fails_when_the_base_branch_cannot_be_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def broken(url: str) -> Any:
+        raise rules.urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+
+    with pytest.raises(rules.urllib.error.HTTPError):
+        run_main(monkeypatch, tmp_path, added("audit/0006_x.sql"), broken)
