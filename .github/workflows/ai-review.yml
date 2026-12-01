@@ -20,9 +20,18 @@ name: AI review
 #   so a PR that gets the label `security` after an outage fails instead of keeping the
 #   passed check. Text changes do not start a review.
 
+#
+# The maintainer's decisions (ADR 120, 121): labels `risk-ack` and `review-skip` count only
+# with the maintainer's own comment for the head commit, and on a strict PR only with the
+# maintainer's approval of that commit. A submitted or dismissed review therefore runs the
+# check again. The job never has an `if:` on who reviewed: a skipped job would count as a
+# passed check.
+
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+  pull_request_review:
+    types: [submitted, dismissed]
 
 permissions: {}
 
@@ -43,6 +52,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write # the review comment
+      issues: read # who added a label (issue events)
     steps:
       - name: Pull requests from forks get no secrets
         if: github.event.pull_request.head.repo.full_name != github.repository
