@@ -366,8 +366,15 @@ Since 0.8.0 (`XOMTRA_AUTH_MODE=ha` is the default; Entra ID stays an option with
 - By default only Home Assistant administrators may connect
   (`XOMTRA_HA_ROLE_MAP=admin=xomtra.Admin,user=`); other HA users need a role on the admin
   page **Users**.
-- The Claude connector requires two-factor authentication in Home Assistant
-  (`XOMTRA_HA_REQUIRE_MFA`, default `true`).
+- The Claude connector and the admin GUI require two-factor authentication in Home
+  Assistant (`XOMTRA_HA_REQUIRE_MFA`, default `true`, ADR 115). xomtra reads it from
+  `auth/current_user` at sign-in: it checks that the user has a multi-factor module
+  turned on, not that Home Assistant asked for the second factor at this sign-in (the
+  trusted networks provider skips it), so do not use trusted networks where xomtra's
+  sign-in page is reached. In the add-on (Ingress) xomtra cannot see it (Home
+  Assistant's user list does not say), so Home Assistant's own sign-in decides; with
+  Entra ID the tenant's conditional access does. Personal MCP tokens are issued only
+  in the admin GUI, so the same rule covers who may get one.
 - Right after sign-in the connector **revokes the user's Home Assistant token**, like the
   admin GUI does, and keeps its own session (`access.session`, `XOMTRA_SESSION_DAYS`,
   180 days by default; in the last 14 days `server_info` asks the assistant to tell the
