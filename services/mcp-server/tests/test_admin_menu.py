@@ -1,13 +1,14 @@
 """The admin menu (HLD kap. 12): eight items with tabs, other roles see only their tokens."""
 
 import re
+from types import SimpleNamespace
 from typing import Any
 
 import httpx2
 from pydantic import SecretStr
 
 from xomtra_mcp.access import READER, MemoryAccessStore
-from xomtra_mcp.admin import html, view
+from xomtra_mcp.admin import html, i18n, view
 from xomtra_mcp.admin.analysis import MemorySettingsStore
 from xomtra_mcp.admin.app import SESSION_COOKIE, AdminApp
 from xomtra_mcp.admin.config import PREFIX, AdminSettings
@@ -350,3 +351,18 @@ async def test_reader_gets_no_roles_and_no_redirect() -> None:
             assert resp.status_code == 403, path
             assert "location" not in resp.headers
             assert "hidden domains" not in resp.text
+
+
+def test_entra_token_note_has_no_local_access_pointer() -> None:
+    """With Entra ID the MCP tokens note does not point to docs/setup/local-access.md."""
+    for auth_mode, pointer in (("entra", False), ("ha", True)):
+        fake = SimpleNamespace(
+            settings=SimpleNamespace(auth_mode=auth_mode), _entra_note=lambda: ""
+        )
+        note = AdminApp._local_only_note(fake)  # type: ignore[arg-type]
+        assert ("local-access.md" in note) is pointer
+        assert "<code>XOMTRA_ACCESS_MODE=local</code>" in note
+        for lang in ("cs", "de", "pl", "nl"):
+            translated = i18n.translate(note, lang)
+            assert "In the public mode" not in translated
+            assert "only in the local access mode" not in translated
