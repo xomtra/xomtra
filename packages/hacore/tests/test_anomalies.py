@@ -506,3 +506,60 @@ def test_a_lasting_shift_older_than_the_level_is_a_change_point() -> None:
     assert "sensor.s1" not in {f["entity_id"] for f in found}
     cps, _ = an.detect_change_points_v2(grid, params)
     assert "sensor.s1" in {f["entity_id"] for f in cps}
+
+
+def test_the_reference_weeks_follow_the_level() -> None:
+    """ADR 117: every held-out baseline week is scored with the level of the days next to
+    it, as the recent week is. A level step inside the baseline makes the weeks after it
+    look unusual against the median of all weeks; with the level they do not, so the
+    reference sample is quieter (more days without an episode, a lower 90th percentile)."""
+    rng = np.random.default_rng(13)
+    days, n = 63, 40
+    t = days * 24
+    hours = np.array([END - timedelta(hours=t - i) for i in range(t)])
+    values = rng.normal(0, 1, (t, n))
+    values[-21 * 24 :, :] += 3  # every series steps up two weeks before the recent week
+    series = [an.corr.Series(f"sensor.s{j}", "mean", None) for j in range(n)]
+    local = np.array([h.hour for h in hours])
+    dow = np.array([h.isoweekday() for h in hours])
+    grid = an.corr.Grid(hours=hours, local_hour=local, local_dow=dow, series=series, values=values)
+    _, flat = an.detect_anomalies_v2(grid, an.AnomalyParams(timezone="UTC", level_days=0))
+    _, level = an.detect_anomalies_v2(grid, an.AnomalyParams(timezone="UTC"))
+    assert level["reference_quantiles"]["p90"] < flat["reference_quantiles"]["p90"] - 1
+    assert level["reference_quantiles"]["zero_share"] > flat["reference_quantiles"]["zero_share"]
+
+
+def test_anomalies_after_a_change_point_merge_into_it() -> None:
+    """ADR 118: an anomaly after a reported change point of its series, in the direction
+    of the shift, is that change point again; one in the other direction, one before it
+    or on another series is another event."""
+    at = END - timedelta(days=10)
+    cp = {
+        "entity_id": "sensor.a",
+        "metric": "mean",
+        "state": None,
+        "period_start": at,
+        "score": 4.0,
+    }
+
+    def anomaly(entity: str, days_ago: float, score: float) -> dict[str, object]:
+        start = END - timedelta(days=days_ago)
+        return {
+            "entity_id": entity,
+            "metric": "mean",
+            "state": None,
+            "period_start": start,
+            "score": score,
+        }
+
+    same = anomaly("sensor.a", 3, 5.0)
+    opposite = anomaly("sensor.a", 3, -6.0)
+    before = anomaly("sensor.a", 12, 5.0)
+    other = anomaly("sensor.b", 3, 5.0)
+    params = an.AnomalyParams()
+    kept, merged = an.merge_into_change_points([same, opposite, before, other], [cp], params)
+    assert kept == [opposite, before, other]
+    assert merged == 1
+    old = an.AnomalyParams(anomalies_after_change_point=True)
+    assert an.merge_into_change_points([same], [cp], old) == ([same], 0)
+    assert an.merge_into_change_points([same], [], params) == ([same], 0)

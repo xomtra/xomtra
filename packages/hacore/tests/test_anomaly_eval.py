@@ -58,12 +58,15 @@ def test_cluster_share() -> None:
     assert share["apartment 2025-07-07"] is None  # no anomalies
 
 
-def _planted(found: int = 10, found_no_rule: int = 10, found_no_level: int = 10) -> ev.Result:
+def _planted(
+    found: int = 10, found_no_rule: int = 10, found_no_level: int = 10, found_no_merge: int = 10
+) -> ev.Result:
     r = ev.Result("apartment", 0, "2025-01-06")
     r.planted_size = Counter({"spike >=6": 10})
     r.found_size = Counter({"spike >=6": found})
     r.found_size_no_rule = Counter({"spike >=6": found_no_rule})
     r.found_size_no_level = Counter({"spike >=6": found_no_level})
+    r.found_size_no_merge = Counter({"spike >=6": found_no_merge})
     return r
 
 
@@ -84,10 +87,13 @@ def test_check_fails_unless_the_gate_holds(monkeypatch: pytest.MonkeyPatch) -> N
     )
     assert ev.main(["--check"]) == ev.CONSENT_EXIT
     # the weather rule must not cost more than 5 points of recall from 6 deviations
-    monkeypatch.setattr(ev, "run", lambda **_k: ([_null(1)], [_planted(9, 10, 9)]))
+    monkeypatch.setattr(ev, "run", lambda **_k: ([_null(1)], [_planted(9, 10, 9, 9)]))
     assert ev.main(["--check"]) == 1
     # nor the level of the last days (ADR 117)
-    monkeypatch.setattr(ev, "run", lambda **_k: ([_null(1)], [_planted(9, 9, 10)]))
+    monkeypatch.setattr(ev, "run", lambda **_k: ([_null(1)], [_planted(9, 9, 10, 9)]))
+    assert ev.main(["--check"]) == 1
+    # nor merging the anomalies into change points (ADR 118)
+    monkeypatch.setattr(ev, "run", lambda **_k: ([_null(1)], [_planted(9, 9, 9, 10)]))
     assert ev.main(["--check"]) == 1
 
 
@@ -117,6 +123,8 @@ def test_no_events_of_6_deviations_fail_the_gate() -> None:
     assert not out["gate"]["checks"]["weather_rule_recall_loss"]
     assert out["level_recall_loss_6sd"] is None
     assert not out["gate"]["checks"]["level_recall_loss"]
+    assert out["merge_recall_loss_6sd"] is None
+    assert not out["gate"]["checks"]["merge_recall_loss"]
 
 
 def test_the_interval_resamples_households() -> None:
@@ -176,6 +184,26 @@ def test_a_spike_is_found_by_an_overlapping_anomaly_on_its_series() -> None:
     # another series, or the same series at another time, does not find it
     assert not ev.found_event(spike, "sensor.a", HOURS, [_anomaly("sensor.b", T - 48, T - 40)], [])
     assert not ev.found_event(spike, "sensor.a", HOURS, [_anomaly("sensor.a", T - 30, T - 20)], [])
+
+
+def test_an_event_reported_as_a_change_point_is_found() -> None:
+    """ADR 118: an anomaly after a change point is merged into it, so a change point on
+    the series from 7 days before a drift to its end finds the drift."""
+    drift = InsertedEvent("sensor.a", "drift", T - 5 * 24, T - 2 * 24, 6.0)
+    near = {"entity_id": "sensor.a", "period_start": HOURS[T - 9 * 24], "score": 3.0}
+    early = {"entity_id": "sensor.a", "period_start": HOURS[T - 20 * 24], "score": 3.0}
+    other = {"entity_id": "sensor.b", "period_start": HOURS[T - 4 * 24], "score": 3.0}
+    assert ev.found_event(drift, "sensor.a", HOURS, [], [near])
+    assert not ev.found_event(drift, "sensor.a", HOURS, [], [early])
+    assert not ev.found_event(drift, "sensor.a", HOURS, [], [other])
+
+
+def test_without_merge_keeps_everything_else() -> None:
+    p = an.AnomalyParams(seed=3)
+    assert not p.anomalies_after_change_point
+    q = ev.without_merge(p)
+    assert q.anomalies_after_change_point
+    assert (q.level_days, q.seed) == (p.level_days, 3)
 
 
 def test_a_level_shift_needs_a_change_point_near_its_start() -> None:

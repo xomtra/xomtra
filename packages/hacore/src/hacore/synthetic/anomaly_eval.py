@@ -73,6 +73,7 @@ TARGET_CELL = 3.0  # each archetype x season cell
 CELL_CONSENT = 2.0  # a cell above this needs the owner's consent in the gate report
 MAX_RECALL_LOSS = 0.05  # of the weather rule, events of at least 6 deviations
 MAX_LEVEL_RECALL_LOSS = 0.05  # of the level of the last days (ADR 117), the same events
+MAX_MERGE_RECALL_LOSS = 0.05  # of merging anomalies into change points (ADR 118)
 BOOTSTRAP = 2000
 CONSENT_EXIT = 3  # --check: the conditions hold, a cell above 2 waits for consent (argparse uses 2)
 
@@ -95,6 +96,7 @@ class Result:
     found_size: Counter[str] = field(default_factory=Counter)
     found_size_no_rule: Counter[str] = field(default_factory=Counter)
     found_size_no_level: Counter[str] = field(default_factory=Counter)
+    found_size_no_merge: Counter[str] = field(default_factory=Counter)
     dropped: int = 0  # events on series the cleaning dropped (counted as missed)
     scanned_week: str = ""  # the dates of the week a run reports (the cell label is the start)
     seconds: float = 0.0
@@ -113,6 +115,11 @@ def without_weather_rule(params: an.AnomalyParams) -> an.AnomalyParams:
         weather_min_effect_z=params.min_effect_z,
         weather_min_shift_lr=params.min_shift_lr,
     )
+
+
+def without_merge(params: an.AnomalyParams) -> an.AnomalyParams:
+    """``params`` with the anomalies after a change point reported too (before ADR 118)."""
+    return replace(params, anomalies_after_change_point=True)
 
 
 def without_level(params: an.AnomalyParams) -> an.AnomalyParams:
@@ -215,8 +222,14 @@ def found_event(
             for f in cps
         )
     lo, hi = hours[ev.start], hours[min(ev.end, len(hours)) - 1]
-    return any(
+    if any(
         f["entity_id"] == entity and f["period_start"] <= hi and f["period_end"] > lo for f in found
+    ):
+        return True
+    # ADR 118: an anomaly after a change point is reported as that change point, so a
+    # change point on the series from CHANGE_TOLERANCE before the event to its end finds it
+    return any(
+        f["entity_id"] == entity and lo - CHANGE_TOLERANCE <= f["period_start"] <= hi for f in cps
     )
 
 
@@ -229,6 +242,7 @@ def score_planted(h: Household, seed: int = 0) -> Result:
     grid, found, cps = detect(h, params)
     _, found_nr, cps_nr = detect(h, without_weather_rule(params))
     _, found_nl, cps_nl = detect(h, without_level(params))
+    _, found_nm, cps_nm = detect(h, without_merge(params))
     t = len(h.grid.hours)
     hours = [corr._to_dt(x) for x in h.grid.hours]
     entity = {s.key: s.entity_id for s in h.grid.series}
@@ -247,6 +261,7 @@ def score_planted(h: Household, seed: int = 0) -> Result:
         r.found_size[size_bin(ev)] += hit
         r.found_size_no_rule[size_bin(ev)] += found_event(ev, e, hours, found_nr, cps_nr)
         r.found_size_no_level[size_bin(ev)] += found_event(ev, e, hours, found_nl, cps_nl)
+        r.found_size_no_merge[size_bin(ev)] += found_event(ev, e, hours, found_nm, cps_nm)
     return r
 
 
@@ -285,12 +300,14 @@ def gate(out: dict[str, Any]) -> dict[str, Any]:
     cell = out["cell_max"]
     loss = out["recall_loss_6sd"]
     level_loss = out["level_recall_loss_6sd"]
+    merge_loss = out["merge_recall_loss_6sd"]
     checks = {
         "pooled": rate is not None and rate <= TARGET_PER_100,
         "upper_bound": interval is not None and interval[1] <= TARGET_UPPER,
         "cells": cell is not None and cell <= TARGET_CELL,
         "weather_rule_recall_loss": loss is not None and loss <= MAX_RECALL_LOSS,
         "level_recall_loss": level_loss is not None and level_loss <= MAX_LEVEL_RECALL_LOSS,
+        "merge_recall_loss": merge_loss is not None and merge_loss <= MAX_MERGE_RECALL_LOSS,
     }
     return {
         "targets": {
@@ -300,6 +317,7 @@ def gate(out: dict[str, Any]) -> dict[str, Any]:
             "cell_needs_consent_above": CELL_CONSENT,
             "weather_rule_recall_loss": MAX_RECALL_LOSS,
             "level_recall_loss": MAX_LEVEL_RECALL_LOSS,
+            "merge_recall_loss": MAX_MERGE_RECALL_LOSS,
         },
         "checks": checks,
         "cells_needing_consent": out["cells_above_consent"],
@@ -337,6 +355,7 @@ def summarise(null: list[Result], planted: list[Result]) -> dict[str, Any]:
     size_found: Counter[str] = Counter()
     size_found_nr: Counter[str] = Counter()
     size_found_nl: Counter[str] = Counter()
+    size_found_nm: Counter[str] = Counter()
     for r in planted:
         planted_n.update(r.planted)
         found_n.update(r.found)
@@ -344,11 +363,13 @@ def summarise(null: list[Result], planted: list[Result]) -> dict[str, Any]:
         size_found.update(r.found_size)
         size_found_nr.update(r.found_size_no_rule)
         size_found_nl.update(r.found_size_no_level)
+        size_found_nm.update(r.found_size_no_merge)
     by_cell = cells(null)
     known = {k: v for k, v in by_cell.items() if v is not None}
     big = [k for k in size_n if k.endswith(">=6")]
     losses = [(size_found_nr[k] - size_found[k]) / size_n[k] for k in big if size_n[k]]
     level_losses = [(size_found_nl[k] - size_found[k]) / size_n[k] for k in big if size_n[k]]
+    merge_losses = [(size_found_nm[k] - size_found[k]) / size_n[k] for k in big if size_n[k]]
     out: dict[str, Any] = {
         "households": len(null),
         "series_weeks_scanned": round(weeks, 1),
@@ -383,6 +404,10 @@ def summarise(null: list[Result], planted: list[Result]) -> dict[str, Any]:
             k: _ratio(size_found_nl[k], size_n[k]) for k in sorted(size_n)
         },
         "level_recall_loss_6sd": round(max(level_losses), 4) if level_losses else None,
+        "recall_by_size_without_merge": {
+            k: _ratio(size_found_nm[k], size_n[k]) for k in sorted(size_n)
+        },
+        "merge_recall_loss_6sd": round(max(merge_losses), 4) if merge_losses else None,
         "planted_on_dropped_series": sum(r.dropped for r in planted),
         "seconds_per_household": _ratio(sum(r.seconds for r in null), len(null)),
     }
