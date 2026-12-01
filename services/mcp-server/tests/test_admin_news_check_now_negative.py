@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import ast
 import asyncio
-import contextlib
 import importlib.util
 import random
 import re
@@ -331,6 +330,7 @@ def test_the_next_utc_day_allows_four_more_and_no_more(
 @postgres
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="N215-1: the guard 'today's attempts are over' fails open when only its own "
     "read of the state fails; attempt() reads again and does not check done_day",
 )
@@ -363,6 +363,7 @@ def test_a_failed_read_of_the_guard_does_not_add_a_fifth_request(
 @postgres
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="N215-2: two admin processes on one database: reading the state and storing "
     "the claimed attempt are not one transaction, the per-process lock does not help",
 )
@@ -375,6 +376,7 @@ def test_two_admin_processes_together_stay_within_four(
     stores = [PostgresNewsStore(cn.admin_connect(connect)) for _ in range(2)]
     gate = threading.Barrier(2, timeout=10)
     loaded = threading.local()
+    met: list[bool] = []
 
     def gated(store: Any) -> Callable[[State], Any]:
         real = store.load
@@ -382,8 +384,11 @@ def test_two_admin_processes_together_stay_within_four(
         def load(initial: State) -> Any:
             out = real(initial)
             if getattr(loaded, "inside_attempt", False):
-                with contextlib.suppress(threading.BrokenBarrierError):
+                try:
                     gate.wait()  # both processes have read the state; now both claim
+                    met.append(True)
+                except threading.BrokenBarrierError:
+                    met.append(False)
             return out
 
         return load
@@ -414,6 +419,8 @@ def test_two_admin_processes_together_stay_within_four(
         t.start()
     for t in threads:
         t.join(60)
+    if not met or not all(met):  # the race was not set up: an error, never the finding
+        raise RuntimeError(f"the two processes did not meet before their claims: {met}")
     assert len(feed_requests(net)) <= 4
 
 
@@ -522,7 +529,7 @@ def test_get_and_signed_out_requests_check_nothing(
 ) -> None:
     _, store = db
     app, asgi, sink, _ = with_job(store, monkeypatch)
-    assert asyncio.run(cn.call(app, asgi, "u-admin", "GET", CHECK)).status_code in {404, 405}
+    assert asyncio.run(cn.call(app, asgi, "u-admin", "GET", CHECK)).status_code == 405
 
     async def signed_out() -> Any:
         import httpx2
@@ -532,7 +539,7 @@ def test_get_and_signed_out_requests_check_nothing(
         ) as client:
             return await client.post(CHECK, headers=cn.SAME_ORIGIN)
 
-    assert asyncio.run(signed_out()).status_code in {303, 401, 403}
+    assert asyncio.run(signed_out()).status_code == 303  # to the sign-in
     assert net.seen == []
     assert tools(sink, "news_check_now", "news_attempt") == []
 
@@ -604,9 +611,10 @@ def test_check_now_opens_no_connection_but_to_the_news_host(
     used: list[str] = []
     import hacore.client as client_mod
 
-    for name in ("connect", "_send", "send", "call", "request"):
-        if hasattr(client_mod.HAClient, name):
-            monkeypatch.setattr(client_mod.HAClient, name, lambda *a, _n=name, **k: used.append(_n))
+    # every way the client opens a connection or sends a command (fails if one is renamed)
+    for name in ("connect", "_send", "send_command"):
+        assert hasattr(client_mod.HAClient, name), name
+        monkeypatch.setattr(client_mod.HAClient, name, lambda *a, _n=name, **k: used.append(_n))
     app, asgi, _, _ = with_job(store, monkeypatch)
     press(app, asgi, n=3)
     assert net.connects
