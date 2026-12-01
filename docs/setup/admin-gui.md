@@ -133,8 +133,8 @@ The *Overview* says what the analysis leaves out, so a missing finding is not re
   shorter than 365 days or the memory budget left series out: the windows of the
   correlations and the anomalies, the days of history in the lake, why the window is
   shorter (the budget for the number of series, a fixed window, nights that ran out of
-  memory), how many series were analysed, that the whole history stays available over
-  MCP, and how to make the window longer.
+  memory), how many series were analysed when the budget left some out, that the whole
+  history stays available over MCP, and how to make the window longer.
 - A red warning, on the *Overview* and on *Analysis parameters*, while the memory
   budget or a fixed window exceeds the safe limit (25 % of the host's RAM): the estimate
   of the last run's series from the measured table and the RAM. Set the budget or the

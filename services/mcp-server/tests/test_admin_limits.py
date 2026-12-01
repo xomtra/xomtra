@@ -254,6 +254,8 @@ def test_the_texts_are_translated() -> None:
     assert "V zimě a při začátku nebo konci topné sezóny" in cs
     de = i18n.translate(page, "de")
     assert "Gib dem Host mehr RAM" in de  # du, not Sie
+    unknown = i18n.translate(limits_html(_limits(history_days=None)), "cs")
+    assert "<b>180</b> dní. Anomálie a body změny se počítají z posledních" in unknown
     for lang in ("cs", "de", "pl", "nl"):
         out = i18n.translate(page, lang)
         for english in (
