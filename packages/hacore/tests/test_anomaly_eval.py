@@ -230,6 +230,13 @@ def test_a_dropout_goes_against_the_mean_before_it() -> None:
     key = h.grid.series[j].key
     assert ev.event_direction(InsertedEvent(key, "dropout", T - 50, T - 20, 4.0), h) == -1.0
     assert ev.event_direction(InsertedEvent(key, "spike", T - 50, T - 20, 4.0), h) == 1.0
+    h.grid.values[: T - 50, j] = np.nan  # no mean before it: any direction
+    dropout = InsertedEvent(key, "dropout", T - 50, T - 20, 4.0)
+    assert ev.event_direction(dropout, h) == 0.0
+    down = {"entity_id": "x", "period_start": HOURS[T - 40], "score": -3.0}
+    up = {**down, "score": 3.0}
+    assert ev.change_point_reports(dropout, "x", HOURS, [down], 0.0)
+    assert ev.change_point_reports(dropout, "x", HOURS, [up], 0.0)
 
 
 def test_a_change_point_the_household_has_without_events_finds_nothing() -> None:

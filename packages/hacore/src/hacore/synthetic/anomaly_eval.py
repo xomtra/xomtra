@@ -279,7 +279,7 @@ def change_point_reports(
     """ADR 118: an anomaly after a change point is reported as that change point, so a
     change point on ``entity`` from :data:`CHANGE_POINT_LEAD` before the earlier of the
     event's start and the last possible split to the event's end reports the event, when
-    it shifts in the direction ``sign`` (any direction with None), as the merge merges
+    it shifts in the direction ``sign`` (any direction with None or 0), as the merge merges
     only an anomaly in the direction of the shift."""
     lo, hi = hours[ev.start], hours[min(ev.end, len(hours)) - 1]
     last_split = hours[-1] + timedelta(hours=1) - timedelta(days=an.MIN_AFTER_DAYS)
@@ -287,18 +287,21 @@ def change_point_reports(
     return any(
         f["entity_id"] == entity
         and first <= f["period_start"] <= hi
-        and (sign is None or float(f["score"]) * sign > 0)
+        and (not sign or float(f["score"]) * sign > 0)
         for f in cps
     )
 
 
 def event_direction(ev: InsertedEvent, h: Household) -> float:
     """The sign of the change an event makes: a dropout sets the values to zero, so it
-    goes against the series' mean before it; the other events add their size."""
+    goes against the series' mean before it (0, any direction, when that mean is 0 or
+    unknown); the other events add their size."""
     if ev.kind != "dropout":
         return float(np.sign(ev.size))
     j = next(i for i, s in enumerate(h.grid.series) if s.key == ev.key)
-    return -float(np.sign(np.nanmean(h.grid.values[: ev.start, j])))
+    before = h.grid.values[: ev.start, j]
+    known = before[~np.isnan(before)]
+    return -float(np.sign(known.mean())) if known.size else 0.0
 
 
 def score_planted(

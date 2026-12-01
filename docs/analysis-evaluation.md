@@ -190,21 +190,24 @@ once with them:
   is merged into it (`anomalies_after_change_point = False`, after Benjamini-Hochberg
   like the weather rule; `significance.anomaly.merged_into_change_point`). In the
   evaluation a spike, dropout or drift therefore also counts as found by a change point
-  of its series (a level shift as before), for every compared variant alike, when the
-  change point shifts in the event's direction (a dropout goes towards zero), starts at most a day before the earlier of the event's start and the
-  last split a change point can have (7 days before the end of the data, as a split
-  needs 7 days after it; for an event of the scanned week that is the start of the
-  week) and at the latest at the event's end, and the same household without the
-  inserted events has no change point there (so an unrelated change point finds
-  nothing, in either direction). The window was chosen on the exploratory households
+  of its series (a level shift as before), for every compared variant alike, when:
+  the change point shifts in the event's direction (a dropout goes towards zero); it
+  starts at most a day before the earlier of the event's start and the last split a
+  change point can have, and at the latest at the event's end; and the same household
+  without the inserted events has no change point there (so an unrelated change point
+  finds nothing, in either direction). The last split is 7 days before the end of the
+  data, as a split needs 7 days after it; for an event of the scanned week that is the
+  start of the week, so a drift starting late in the week may be found by a change
+  point several days before it. The window was chosen on the exploratory households
   (seeds 0-9), like the merge: there the change point of a drift came 35 hours before
-  its start, the household without events had no change point in any
-  of these windows, and no credit was refused. The rate fell from 0.76 to 0.69
+  its start, the household without events had no change point in any of these
+  windows, and no credit was refused. The rate fell from 0.76 to 0.69
   (interval 0.48-0.95), the worst cell from 2.51 to 1.61, no cell above 2, with no
   recall lost: the merge removed 25 anomalies of the households with events (14 of at
   least 6 deviations) and 13 of those without; it hid the anomaly of 4 drifts of at
-  least 6 deviations, and their change points report all 4. Counted from the anomalies
-  alone, the drifts would lose 13 points.
+  least 6 deviations, and their change points report all 4. Without the change-point
+  credit (an event found only by an anomaly overlapping it), the merge would lose 4 of
+  the 32 drifts of at least 6 deviations (13 points), although they are reported.
 - **Cells and the week they report:** a cell is labelled by the start of its data; a
   run reports the last of its 91 days. The cell 2025-01-06 reports 2025-03-31 to
   04-06 (the end of the heating season), 04-07 the start of July, 07-07 the start of

@@ -567,3 +567,41 @@ def test_anomalies_after_a_change_point_merge_into_it() -> None:
     old = an.AnomalyParams(anomalies_after_change_point=True)
     assert an.merge_into_change_points([same], [cp], old) == ([same], 0)
     assert an.merge_into_change_points([same], [], params) == ([same], 0)
+
+
+def _grid_with_a_step(step: float, dip: float = 0.0) -> an.corr.Grid:
+    """30 noise series over 91 days; series 0 rises by ``step`` deviations 10 days before
+    the end and, optionally, falls by ``dip`` for 6 hours a day before the end."""
+    rng = np.random.default_rng(5)
+    t, n = 91 * 24, 30
+    hours = np.array([END - timedelta(hours=t - i) for i in range(t)])
+    values = rng.normal(0, 1, (t, n))
+    values[-10 * 24 :, 0] += step
+    values[-30:-24, 0] -= dip
+    series = [an.corr.Series(f"sensor.s{j}", "mean", None) for j in range(n)]
+    local = np.array([h.hour for h in hours])
+    dow = np.array([h.isoweekday() for h in hours])
+    return an.corr.Grid(hours=hours, local_hour=local, local_dow=dow, series=series, values=values)
+
+
+def test_detect_merges_the_anomalies_after_a_change_point() -> None:
+    """ADR 118 in the pipeline the nightly run and the evaluation call: the step is one
+    change point, its hours are no anomalies; the flag restores the former output."""
+    grid = _grid_with_a_step(4.0)
+    _, cps, found, stats = an.detect(grid, an.AnomalyParams(timezone="UTC"))
+    assert [c["entity_id"] for c in cps] == ["sensor.s0"]
+    assert found == []
+    assert stats is not None
+    assert stats[an.ANOMALY]["merged_into_change_point"] == 3
+    before = an.AnomalyParams(timezone="UTC", anomalies_after_change_point=True)
+    _, _, old, old_stats = an.detect(grid, before)
+    assert [f["entity_id"] for f in old] == ["sensor.s0"] * 3
+    assert old_stats is not None
+    assert old_stats[an.ANOMALY]["merged_into_change_point"] == 0
+
+
+def test_detect_keeps_an_anomaly_against_the_change_point() -> None:
+    grid = _grid_with_a_step(4.0, dip=14.0)
+    _, cps, found, _ = an.detect(grid, an.AnomalyParams(timezone="UTC"))
+    assert [c["entity_id"] for c in cps] == ["sensor.s0"]
+    assert [(f["entity_id"], float(f["score"]) < 0) for f in found] == [("sensor.s0", True)]
