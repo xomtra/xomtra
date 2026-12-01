@@ -223,8 +223,10 @@ XSS = [
 @pytest.mark.parametrize("text", NOT_LINKS)
 def test_lookalike_or_foreign_addresses_never_become_links(text: str) -> None:
     hrefs = assert_safe(text)
-    # The whole address stays text; at most a strictly allowed prefix may be linked
-    # where the address itself is cut by a character that ends a link (none here).
+    # One rule: a link candidate runs from "https://" to the next space or delimiter
+    # (quote, bracket, angle bracket...) and becomes a link only if all of it matches.
+    # Here every candidate starts at the start of the text, so nothing is linked; an
+    # allowed address that starts its own candidate later in a text is linked (below).
     assert hrefs == [], (text, hrefs)
 
 
@@ -799,14 +801,16 @@ def _imports(path: Path) -> set[str]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             names |= {a.name for a in node.names}
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            names.add(node.module)
+        elif isinstance(node, ast.ImportFrom):
+            # a relative import is recorded with its dots, so no allowlist admits it
+            names.add("." * node.level + (node.module or ""))
     return names
 
 
-def test_the_card_cannot_download_or_open_a_connection() -> None:
-    """An allowlist of what the card may import (fail closed): a new import, network
-    or not, fails here until it is looked at."""
+def test_the_card_imports_only_its_allowlist() -> None:
+    """An allowlist of the card's direct imports (fail closed, relative imports never
+    pass): a new import, network or not, fails here until it is looked at. The store
+    it may use reads Postgres only; no network module is reachable from the card."""
     allowed = {
         "__future__",
         "asyncio",

@@ -242,7 +242,7 @@ def test_writes_refused_without_restart_nothing_leaves(
 
 
 @postgres
-def test_writes_refused_and_restarts_stay_within_four_a_day(
+def test_writes_refused_and_restarts_send_nothing(
     store: Any, net: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Postgres out of disk takes reads but refuses writes; the admin restarts hourly
@@ -255,10 +255,11 @@ def test_writes_refused_and_restarts_stay_within_four_a_day(
     watch(monkeypatch, rec)
     net.serve(nf.signed(nn.doc(99, wall.now)))
     lives(s, net, monkeypatch, wall, restart_every(60, 2))
-    # N162-5 fixed fail-closed: nothing leaves at all (at most 4 a day would be the limit)
-    assert max(per_day(net, rec.feed).values(), default=0) <= 4, per_day(net, rec.feed)
-    assert max(per_day(net, rec.marked).values(), default=0) <= 1, per_day(net, rec.marked)
+    # N162-5 fixed fail-closed (MD 2026-12-01): nothing leaves at all, checked on the
+    # server's side, not only through the recorder
+    assert rec.feed == []
     assert net.seen == []
+    assert net.connects == []
 
 
 # --- 3. The wall clock jumps (suspend and resume, NTP correction) --------------------
