@@ -99,6 +99,18 @@ def test_grants(pg: tuple[Any, str]) -> None:
     assert not _may(connect, ROLES["ops_user"], ENTRA_CONNECTOR)
     with pytest.raises(Exception, match="permission denied"):
         _as(connect, MCP, "SELECT access.ha_user_seen('u1', 'x', true)")
+    # Nor directly on the tables.
+    for table in ("access.ha_user", "access.entra_user"):
+        for privilege in ("INSERT", "UPDATE", "DELETE", "SELECT"):
+            (may,) = _as(
+                connect,
+                "postgres",
+                "SELECT has_table_privilege(%s, %s, %s)",
+                (MCP, table, privilege),
+            )[0]
+            assert not may, (table, privilege)
+    with pytest.raises(Exception, match="permission denied"):
+        _as(connect, MCP, "UPDATE access.ha_user SET is_admin = true")
 
 
 def test_connector_records_a_new_user_with_the_admin_flag_of_ha(pg: tuple[Any, str]) -> None:
@@ -167,6 +179,18 @@ def test_entra_first_role_only_from_the_admin_gui(pg: tuple[Any, str]) -> None:
         "WHERE principal = 'entra:t:b'",
     )
     assert _as(connect, GUI, gui, ("entra:t:b", "B", "b", "xomtra.Admin")) == [(None,)]
+    # A row the admin GUI recorded without an app role keeps no role when one comes later.
+    _as(connect, GUI, gui, ("entra:t:c", "C", "c", None))
+    assert _as(connect, GUI, gui, ("entra:t:c", "C", "c", "xomtra.Admin")) == [(None,)]
+    # A connector row whose role an admin set before the first admin GUI sign-in keeps it.
+    _as(connect, MCP, seen, ("entra:t:d", "D", "d"))
+    _as(
+        connect,
+        GUI,
+        "UPDATE access.entra_user SET role = 'xomtra.Reader', changed_at = now(), "
+        "changed_by = 'adm' WHERE principal = 'entra:t:d'",
+    )
+    assert _as(connect, GUI, gui, ("entra:t:d", "D", "d", "xomtra.Admin")) == [("xomtra.Reader",)]
 
 
 def test_upgrade_from_the_previous_schema_keeps_users(pg: tuple[Any, str]) -> None:
