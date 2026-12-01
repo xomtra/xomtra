@@ -397,7 +397,7 @@ class HomeAssistantTokenVerifier(TokenVerifier):
 
     def _seen(self, user: HAUser) -> str | None:
         assert self.store is not None  # noqa: S101 - only called with a store
-        return self.store.ha_user_seen(user.id, user.name, user.admin)
+        return self.store.ha_user_seen_connector(user.id, user.name, user.admin)
 
     async def _store_call(self, fn: Any, *args: Any) -> Any:
         if self.store is None:

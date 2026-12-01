@@ -18,7 +18,9 @@ Follow the [Docker Compose install](docker.md), steps 1 and 2: download the rele
 to be prepared (ADR 077) and nothing has to be set for the local mode: it is the default
 (`XOMTRA_ACCESS_MODE=local`).
 
-`LAN_CIDR` (default: all private ranges) limits who may reach the MCP endpoint.
+`LAN_CIDR` (default: the private ranges without 172.16.0.0/12, where Docker puts its own
+networks) limits who may reach the MCP endpoint. If your LAN uses addresses from
+172.16.0.0/12, add your LAN's range to `LAN_CIDR` and `ADMIN_CIDR` in `.env`.
 
 ## 2. Trust the server's certificate
 

@@ -463,6 +463,10 @@ def summarise(null: list[Result], planted: list[Result]) -> dict[str, Any]:
         "null_anomalies": anomalies,
         "null_anomalies_weather": weather,
         "null_change_points": sum(r.change_points for r in null),
+        # false change points, per 100 counted series (looked for over the last 30 days)
+        "null_change_points_per_100_series": _ratio(
+            100 * sum(r.change_points for r in null), sum(r.series for r in null)
+        ),
         "per_100_series_weeks": _ratio(100 * anomalies, weeks),
         "per_100_ci95": cluster_interval(null),
         "per_100_series_weeks_without_weather": _ratio(100 * (anomalies - weather), weeks),

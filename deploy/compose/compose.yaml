@@ -462,9 +462,11 @@ services:
       CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
       CLAUDE_IP_RANGES: ${CLAUDE_IP_RANGES:-}
       XOMTRA_LOCAL_HOST: ${XOMTRA_LOCAL_HOST:-}
-      LAN_CIDR: ${LAN_CIDR:-10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fc00::/7}
+      # Private networks without 172.16.0.0/12, where Docker puts its own networks; a LAN
+      # in that range is set in .env.
+      LAN_CIDR: ${LAN_CIDR:-10.0.0.0/8 192.168.0.0/16 fc00::/7}
       # Admin GUI from private networks unless narrowed in .env (sign-in still required).
-      ADMIN_CIDR: ${ADMIN_CIDR:-10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fc00::/7}
+      ADMIN_CIDR: ${ADMIN_CIDR:-10.0.0.0/8 192.168.0.0/16 fc00::/7}
     ports:
       - "${XOMTRA_HTTPS_BIND:-0.0.0.0}:443:8443"
     volumes:
