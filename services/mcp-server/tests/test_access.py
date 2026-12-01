@@ -3,14 +3,16 @@
 
 import io
 import json
+import os
 import shutil
 import socket
 import subprocess
 import threading
 import time
+import uuid
 import zipfile
 from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -29,6 +31,7 @@ from xomtra_mcp.access import (
     AccessStoreError,
     DirectoryEntry,
     MemoryAccessStore,
+    PostgresAccessStore,
     expiry_warning,
     session_ends,
 )
@@ -755,7 +758,10 @@ async def test_verifier_session_without_the_directory(
     with pytest.raises(ha_auth.RefusedError, match="has ended"):
         await verifier.checked_claims(VALID_TOKEN)
     assert await verifier.verify_token(VALID_TOKEN) is None
-    assert [r.error for r in audit.records if r.tool == "connector:session_refused"]
+    (refused,) = [r for r in audit.records if r.tool == "connector:session_refused"]
+    assert refused.arguments == {"session": "rt-1"}
+    assert refused.error is not None
+    assert "has ended" in refused.error
     assert not store.sessions()[0].active()
     # The admin adds an admin token of HA: the directory lists the user, 180 days apply.
     store.ha_directory_sync([DirectoryEntry("u1", True, True)])
@@ -770,6 +776,83 @@ async def test_verifier_session_without_the_directory(
     assert not state.session.active()
     with pytest.raises(ha_auth.RefusedError, match="has ended"):
         await verifier.session_claims(state)
+
+
+@pytest.mark.skipif(not os.environ.get("XOMTRA_TEST_PG_DSN"), reason="needs XOMTRA_TEST_PG_DSN")
+def test_postgres_store_session_without_the_directory() -> None:
+    """ADR 098 O1 against the migrated audit database, through PostgresAccessStore: the
+    MCP server's role (touch, check) and the admin GUI's role (sessions) see the same end."""
+    psycopg2 = pytest.importorskip("psycopg2")
+    from hacore import migrations as mig
+
+    dsn = os.environ["XOMTRA_TEST_PG_DSN"]
+    suffix = uuid.uuid4().hex[:10]
+    name = f"o1_{suffix}"
+    roles = {
+        "audit_user": f"o1_mcp_{suffix}",
+        "audit_admin_user": f"o1_adm_{suffix}",
+        "ops_user": f"o1_ops_{suffix}",
+    }
+    su = psycopg2.connect(dsn)
+    su.autocommit = True
+    with su.cursor() as cur:
+        for role in roles.values():
+            cur.execute(f"CREATE ROLE {role}")
+        cur.execute(f"CREATE DATABASE {name}")
+
+    def as_role(role: str) -> PostgresAccessStore:
+        return PostgresAccessStore(
+            psycopg2.extensions.make_dsn(dsn, dbname=name, options=f"-c role={role}")
+        )
+
+    try:
+        with closing(psycopg2.connect(dsn, dbname=name)) as conn:
+            mig.migrate(
+                conn,
+                mig.load("audit"),
+                mig.Params({**roles, "audit_db": name}, {"audit_retention_days": 90}),
+                lambda n: '"' + n.replace('"', '""') + '"',
+                version="test",
+            )
+        mcp, admin = as_role(roles["audit_user"]), as_role(roles["audit_admin_user"])
+        mcp.ha_user_seen("u1", "Jana", True)
+        row = mcp.session_touch("rt-1", "ha", "u1", "Jana", 180)
+        assert timedelta(days=29) < row.expires_at - datetime.now(UTC) <= timedelta(days=30)
+        (listed,) = admin.sessions()
+        assert listed.expires_at == row.expires_at
+        # The MCP server's role does not list sessions (nor call the rule directly).
+        with pytest.raises(AccessStoreError):
+            mcp.sessions()
+        # HA's user directory lists the user: 180 days for both roles.
+        assert admin.ha_directory_sync([DirectoryEntry("u1", True, True)]) == 1
+        state = mcp.session_check("rt-1")
+        assert state is not None
+        assert state.session.expires_at - state.session.created_at == timedelta(days=180)
+        assert admin.sessions()[0].expires_at == state.session.expires_at
+        # 40 days later, directory last listed two days ago: ended for both; Entra stays.
+        with closing(psycopg2.connect(dsn, dbname=name)) as conn, conn.cursor() as cur:
+            cur.execute(
+                "UPDATE access.session SET created_at = created_at - interval '40 days', "
+                "expires_at = expires_at - interval '40 days'"
+            )
+            cur.execute("UPDATE access.ha_user SET directory_at = now() - interval '2 days'")
+            cur.execute(
+                "INSERT INTO access.session (id, idp, subject, created_at, expires_at) VALUES "
+                "('e-1', 'entra', 't:o', now() - interval '40 days', now() + interval '140 days')"
+            )
+            conn.commit()
+        state = mcp.session_check("rt-1")
+        assert state is not None
+        assert not state.session.active()
+        by_id = {s.id: s for s in admin.sessions()}
+        assert not by_id["rt-1"].active()
+        assert by_id["e-1"].active()
+    finally:
+        with su.cursor() as cur:
+            cur.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
+            for role in roles.values():
+                cur.execute(f"DROP ROLE IF EXISTS {role}")
+        su.close()
 
 
 def test_provider_session_lifetime_and_settings() -> None:
