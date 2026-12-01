@@ -33,7 +33,7 @@ DEFAULT_SESSION_DAYS = 180
 # ADR 098 O1: without HA's user directory a removed or deactivated HA user would keep the
 # connector, so a sign-in then lasts at most this many days. The directory counts while
 # the admin GUI listed the user within DIRECTORY_FRESH (it lists every 5 minutes).
-# The audit database applies the same rule (access.session_ends, migration 0006).
+# The audit database applies the same rule (access.session_ends, migration 0007).
 NO_DIRECTORY_SESSION_DAYS = 30
 DIRECTORY_FRESH = timedelta(hours=24)  # fixed hours, as in SQL (no calendar days)
 # server_info warns this many days before a session ends.

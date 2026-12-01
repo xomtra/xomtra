@@ -336,7 +336,7 @@ def test_news_rollback_marker_only_grows(pg: tuple[Any, str]) -> None:
 @pytest.mark.postgres
 @needs_pg
 def test_connector_session_without_the_directory(pg: tuple[Any, str]) -> None:
-    """Migration 0006 (ADR 098 O1): without HA's user directory a sign-in of the Claude
+    """Migration 0007 (ADR 098 O1): without HA's user directory a sign-in of the Claude
     connector ends 30 days after it started; the end follows the directory."""
     connect, db = pg
     run(connect, db)
@@ -353,7 +353,7 @@ def test_connector_session_without_the_directory(pg: tuple[Any, str]) -> None:
         ((ends,),) = as_role(role, f"SELECT expires_at - now() FROM {sql}", args)
         return ends.total_seconds() / 86400
 
-    as_role("mig_audit", "SELECT access.ha_user_seen('u1', 'Jana', true)")
+    as_role("mig_audit", "SELECT access.ha_user_seen_connector('u1', 'Jana', true)")
     touch = "access.session_touch(%s, 'ha', 'u1', 'Jana', 180)"
     assert 29.9 < days_left("mig_audit", touch, ("rt-1",)) <= 30
     # The stored end stays 180 days: the directory can lengthen the sign-in again.

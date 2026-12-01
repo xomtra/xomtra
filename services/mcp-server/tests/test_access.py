@@ -821,7 +821,7 @@ def test_postgres_store_session_without_the_directory() -> None:
                 version="test",
             )
         mcp, admin = as_role(roles["audit_user"]), as_role(roles["audit_admin_user"])
-        mcp.ha_user_seen("u1", "Jana", True)
+        mcp.ha_user_seen_connector("u1", "Jana", True)
         row = mcp.session_touch("rt-1", "ha", "u1", "Jana", 180)
         assert timedelta(days=29) < row.expires_at - datetime.now(UTC) <= timedelta(days=30)
         (listed,) = admin.sessions()
