@@ -21,8 +21,13 @@ FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20f
 LABEL org.opencontainers.image.source="https://github.com/xomtra/xomtra" \
       org.opencontainers.image.description="xomtra reverse proxy (Caddy + DNS-01)" \
       org.opencontainers.image.licenses="Apache-2.0"
+# Security floors for Alpine packages ahead of the next Caddy base image (Trivy image
+# scan). The CI build cache reuses the `apk upgrade` layer, so a fix released after it
+# was cached only lands when this line changes. Drop an entry once the base ships it.
+ARG APK_FLOORS="libcrypto3>=3.5.9-r2 libssl3>=3.5.9-r2"
 # CI starts the image with cap_drop ALL to catch file capabilities on the binary.
 RUN apk upgrade --no-cache \
+ && apk add --no-cache --upgrade ${APK_FLOORS} \
  && addgroup -S -g 10002 caddy \
  && adduser -S -D -H -u 10002 -G caddy caddy \
  && mkdir -p /data /config \
