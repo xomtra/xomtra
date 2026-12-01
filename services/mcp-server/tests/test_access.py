@@ -294,13 +294,18 @@ def test_identity_of_entra_and_others() -> None:
 
 
 async def test_entra_users_get_their_role_from_xomtra() -> None:
-    """ADR 097 B1: the app role is taken over once; then xomtra's database decides."""
+    """ADR 097 B1: the app role is taken over once, at the first sign-in to the admin GUI;
+    then xomtra's database decides. The connector itself never takes it over."""
     from xomtra_mcp.access import EntraRoles
 
     access = MemoryAccessStore()
     roles = EntraRoles(access, ttl=0)
     first = identity_from_claims({"tid": "t", "oid": "a", "roles": ["xomtra.Admin"]}, [])
     other = identity_from_claims({"tid": "t", "oid": "b", "roles": []}, [])
+    assert await roles(first) == ()  # first seen by the connector: waits for a role
+    assert access.entra["entra:t:a"].role is None
+    # The first sign-in to the admin GUI takes the app role over.
+    access.entra_user_seen("entra:t:a", "A", "a", "xomtra.Admin")
     assert await roles(first) == ("xomtra.Admin",)
     assert await roles(other) == ()  # waits for a role
     access.set_entra_user_role("entra:t:a", "xomtra.Reader", "admin")
@@ -309,7 +314,7 @@ async def test_entra_users_get_their_role_from_xomtra() -> None:
     assert await roles(other) == ("xomtra.Reader",)
 
     class Down(MemoryAccessStore):
-        def entra_user_seen(self, *args: Any) -> str | None:
+        def entra_user_seen_connector(self, *args: Any) -> str | None:
             raise AccessStoreError("down")
 
     assert await EntraRoles(Down())(first) == ()  # fail closed
@@ -322,6 +327,7 @@ async def test_policy_takes_entra_roles_from_xomtra() -> None:
 
     access = MemoryAccessStore()
     ident = identity_from_claims({"tid": "t", "oid": "a", "roles": ["xomtra.Admin"]}, [])
+    access.entra_user_seen("entra:t:a", "A", "a", "xomtra.Admin")  # admin GUI sign-in
     guard = PolicyMiddleware(
         Policy.load(None),
         MemoryAuditSink(),
@@ -1022,3 +1028,19 @@ def test_entra_consent_stays_on() -> None:
     assert auth._require_authorization_consent is True  # type: ignore[union-attr]
     with pytest.raises(ValidationError):
         Settings(auth_mode="ha", access_token_minutes=5, **AUDIT)  # type: ignore[arg-type]
+
+
+def test_connector_sign_in_never_raises_the_admin_flag_or_reactivates() -> None:
+    """The connector records a sign-in; HA's admin flag and the activity come from the
+    admin GUI (its sign-in and HA's user directory)."""
+    store = MemoryAccessStore()
+    store.ha_user_seen_connector("a", "Adam", True)  # new: HA's flag of the sign-in
+    assert store.principal_role("ha:a") == "xomtra.Admin"
+    store.ha_user_seen("u1", "Rita", False)
+    store.set_ha_user_role("u1", "xomtra.Reader", "admin")
+    store.ha_directory_sync([DirectoryEntry("u1", False, False), DirectoryEntry("a", True, True)])
+    store.ha_user_seen_connector("u1", "Rita", True)
+    assert store.principal_role("ha:u1") is None
+    assert not store.users["u1"].is_admin
+    store.ha_user_seen_connector("a", "Adam", False)  # lowering is fine
+    assert store.principal_role("ha:a") is None

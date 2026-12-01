@@ -101,9 +101,18 @@ repeat (ADR 098 N7; `XOMTRA_HA_ALLOWED_USERS` takes ids only). The **role** is x
 own, kept in the audit database (`access.role`, `access.ha_user`, `access.entra_user`)
 and given on the admin page **Users** (ADR 097 B); the table of roles is ready for
 more roles than the two below. Home Assistant administrators are always `xomtra.Admin`.
-With Entra ID, the app role of a user's first sign-in seeds their role once (upgrade
-from older versions); after that only the page Users counts, and the MCP server reads
-it through `access.principal_role()` (cached 30 seconds, fails closed).
+With Entra ID, the app role of a user's first sign-in to the admin GUI seeds their role
+once (upgrade from older versions); after that only the page Users counts, and the MCP
+server reads it through `access.principal_role()` (cached 30 seconds, fails closed).
+
+The MCP server's database role records who signs in to the Claude connector only through
+`access.ha_user_seen_connector()` and `access.entra_user_seen_connector()`: a new user,
+their name and the time. It cannot raise a user's admin flag, make a deactivated user
+active again or give an Entra user a role. HA's admin flag and a user's activity come
+from the admin GUI (its sign-in and HA's user directory, `access.ha_directory_sync()`);
+roles from the page Users. An HA user who became an administrator in HA, or was
+reactivated, gets that in xomtra at their next sign-in to the admin GUI or with the next
+listing of HA's user directory.
 
 The policy (`xomtra_mcp/policy.yaml`, ADR 038) maps roles to tools, data views, hidden
 entities, hidden columns and a row limit. `tools/list` shows only allowed tools;
