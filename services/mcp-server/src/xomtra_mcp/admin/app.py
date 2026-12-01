@@ -1834,7 +1834,7 @@ class AdminApp:
         return HTMLResponse(page(title, self._local_only_note(), user.get("username")))
 
     def _local_only_note(self) -> str:
-        # With Entra ID the pointer to the local-access guide only distracts (MD 2026-12-01).
+        # With Entra ID the pointer to the local-access guide does not help, so it is left out.
         see = "" if self.settings.auth_mode == "entra" else ", see docs/setup/local-access.md"
         return (
             "<p class=warn>Personal tokens are used only in the local access mode "

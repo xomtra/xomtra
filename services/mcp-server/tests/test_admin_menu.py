@@ -1,7 +1,6 @@
 """The admin menu (HLD kap. 12): eight items with tabs, other roles see only their tokens."""
 
 import re
-from types import SimpleNamespace
 from typing import Any
 
 import httpx2
@@ -355,11 +354,21 @@ async def test_reader_gets_no_roles_and_no_redirect() -> None:
 
 def test_entra_token_note_has_no_local_access_pointer() -> None:
     """With Entra ID the MCP tokens note does not point to docs/setup/local-access.md."""
-    for auth_mode, pointer in (("entra", False), ("ha", True)):
-        fake = SimpleNamespace(
-            settings=SimpleNamespace(auth_mode=auth_mode), _entra_note=lambda: ""
-        )
-        note = AdminApp._local_only_note(fake)  # type: ignore[arg-type]
+    entra = AdminSettings(
+        auth_mode="entra",
+        access_mode="public",
+        base_url=BASE,  # type: ignore[arg-type]
+        entra_tenant_id="00000000-0000-0000-0000-000000000001",
+        entra_client_id="00000000-0000-0000-0000-000000000002",
+        entra_client_secret=SecretStr("secret"),
+        admin_session_key=SecretStr("m" * 40),
+    )
+    ha, _ = _session_app("public")
+    for admin, pointer in (
+        (AdminApp(entra, data=None, audit=MemoryAuditSink()), False),
+        (ha, True),
+    ):
+        note = admin._local_only_note()
         assert ("local-access.md" in note) is pointer
         assert "<code>XOMTRA_ACCESS_MODE=local</code>" in note
         for lang in ("cs", "de", "pl", "nl"):
