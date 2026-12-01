@@ -8,8 +8,11 @@ lacks the definition of done of the PR template, when it edits CHANGELOG.md outs
 release branch or adds a fragment of changelog.d/ with a wrong name (ADR 105 point 3).
 Fails when a new versioned migration does not continue the numbers of its component on
 the base branch as it is now: a number used twice, a gap or a number already taken
-(ADR 120). Warns (does not fail) when product code changes without a fragment and when
-the change is larger than about 400 lines without tests, lock files and generated files.
+(ADR 120). Fails when the description lacks the line "Review rounds: <n>", and when the
+change is larger than about 400 added and changed lines without tests and lock files and
+the section "Size exception" gives no reason (ADR 121). Warns (does not fail) when product
+code changes without a fragment, when a size exception is used and when the reported
+rounds exceed the review budget.
 
 Reads only the event payload, the PR's file list and the base branch's list of
 migrations; needs no secret.
@@ -34,6 +37,14 @@ RENOVATE = ("renovate[bot]", "mend-renovate[bot]")
 DOD_HEADING = re.compile(r"^#{2,3}\s*Definition of done\b", re.IGNORECASE | re.MULTILINE)
 SECURITY_HEADING = re.compile(r"^#{2,3}\s*Security impact\b", re.IGNORECASE | re.MULTILINE)
 LINE_GOAL = 400
+# ADR 121 (PRCAT 1.4): the author reports the rounds of the AI review in the description;
+# 3 rounds with a blocking effect, 2 for a PR below 100 lines without tests.
+ROUNDS = re.compile(r"^[ \t]*Review rounds:[ \t]*(\d+)\b", re.I | re.M)
+SMALL_PR = 100
+SIZE_HEADING = re.compile(r"^#{2,3}\s*Size exception\b[^\n]*$", re.IGNORECASE | re.MULTILINE)
+NEXT_HEADING = re.compile(r"^#{1,3}\s", re.MULTILINE)
+COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
+NO_REASON = {"", "none", "no", "n/a", "na", "-", "\u2013"}
 # ADR 105 point 3: pull requests add changelog.d/<PR>.<kind>.md; only the release PR
 # (branch release-X.Y.Z, docs/releasing.md) writes the changelogs themselves.
 CHANGELOGS = ("CHANGELOG.md", "addon/xomtra/CHANGELOG.md")
@@ -53,7 +64,7 @@ PRODUCT = ("services/", "packages/", "addon/", "deploy/")
 
 
 def not_counted(path: str) -> bool:
-    """Tests, lock files and generated files do not count toward the size goal."""
+    """Tests and lock files do not count toward the size goal."""
     p = PurePosixPath(path)
     return (
         "tests" in p.parts
@@ -64,11 +75,55 @@ def not_counted(path: str) -> bool:
 
 
 def changed_lines(files: list[dict[str, Any]]) -> int:
-    return sum(
-        f.get("additions", 0) + f.get("deletions", 0)
-        for f in files
-        if not not_counted(f["filename"])
-    )
+    """Added and changed lines (PRCAT 6.1): the files API counts a changed line once in
+    ``additions`` (its new side) and once in ``deletions``; deletions alone do not count."""
+    return sum(f.get("additions", 0) for f in files if not not_counted(f["filename"]))
+
+
+def size_reason(body: str) -> str:
+    """The text of the section "Size exception" without comments; "" when it gives none."""
+    body = COMMENT.sub("", body)
+    heading = SIZE_HEADING.search(body)
+    if not heading:
+        return ""
+    rest = body[heading.end() :]
+    end = NEXT_HEADING.search(rest)
+    text = rest[: end.start() if end else len(rest)].strip()
+    return "" if text.rstrip(".").strip().lower() in NO_REASON else text
+
+
+def review_rules(body: str, lines: int) -> tuple[list[str], list[str]]:
+    """(errors, warnings) of the review rounds and the size exception (ADR 121)."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    rounds = ROUNDS.search(COMMENT.sub("", body))
+    if not rounds:
+        errors.append(
+            "The description lacks the line 'Review rounds: <n>' of the PR template (ADR 121): "
+            "a number after it, at the start of a line, outside a comment."
+        )
+    else:
+        budget = 2 if lines < SMALL_PR else 3
+        if int(rounds.group(1)) > budget:
+            warnings.append(
+                f"Review rounds {int(rounds.group(1))} exceed the budget of {budget} "
+                "(ADR 120/121): list further medium and low findings in the PR instead of "
+                "fixing them; a high finding is always fixed."
+            )
+    if lines > LINE_GOAL:
+        reason = size_reason(body)
+        if not reason:
+            errors.append(
+                f"{lines} added and changed lines without tests: the goal is < {LINE_GOAL} "
+                "(ADR 103). "
+                "Split the PR, or give the reason under 'Size exception' (ADR 121)."
+            )
+        else:
+            warnings.append(
+                f"{lines} added and changed lines without tests, over the goal of "
+                f"{LINE_GOAL}: size exception given ({reason.splitlines()[0][:120]})."
+            )
+    return errors, warnings
 
 
 def changelog_rules(pr: dict[str, Any], files: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
@@ -179,12 +234,9 @@ def check(pr: dict[str, Any], files: list[dict[str, Any]]) -> tuple[list[str], l
     more_errors, more_warnings = changelog_rules(pr, files)
     errors += more_errors
     warnings += more_warnings
-    lines = changed_lines(files)
-    if lines > LINE_GOAL:
-        warnings.append(
-            f"{lines} changed lines without tests: the goal is < {LINE_GOAL} (ADR 103). "
-            "Split the PR if you can."
-        )
+    more_errors, more_warnings = review_rules(body, changed_lines(files))
+    errors += more_errors
+    warnings += more_warnings
     return errors, warnings
 
 
