@@ -578,3 +578,47 @@ async def test_admin_records_ha_user_directory(fake_ha: tuple[FakeHA, str]) -> N
     assert {u.ha_user_id: u for u in access.ha_users()}["u3"].is_active
     local = AdminApp(settings.model_copy(update={"access_mode": "local"}), data=None, access=access)
     assert local.syncs_directory()  # tokens follow HA's users too (ADR 097 B)
+
+
+async def test_users_page_counts_the_directory_like_the_sessions(
+    fake_ha: tuple[FakeHA, str],
+) -> None:
+    """ADR 098 O1: the page says xomtra sees HA's users only while the connector sessions
+    count the directory (listed within DIRECTORY_FRESH); otherwise it asks to disconnect."""
+    from datetime import UTC, datetime, timedelta
+
+    from xomtra_mcp.access import DIRECTORY_FRESH, DirectoryEntry, MemoryAccessStore
+
+    _, url = fake_ha
+    access = MemoryAccessStore()
+    settings = AdminSettings(
+        auth_mode="ha",
+        access_mode="local",
+        base_url=BASE,  # type: ignore[arg-type]
+        ha_url=url,
+        ha_auth_url="https://ha.example.org",
+        admin_session_key=SecretStr("s" * 40),
+    )
+    login = HomeAssistantLogin(
+        ha_url=url,
+        ha_auth_url="https://ha.example.org",
+        client_id=settings.client_id,
+        redirect_uri=settings.redirect_uri,
+        http=httpx2.AsyncClient(transport=httpx2.MockTransport(FakeHAHttp().handler)),
+    )
+    admin = AdminApp(
+        settings,
+        data=None,
+        audit=MemoryAuditSink(),
+        ha_login=login,
+        tokens=MemoryTokenStore(),
+        access=access,
+    )
+    access.ha_user_seen("u1", "Jana", True)
+    assert "does not see the users" in await admin._ha_users_section()
+    access.ha_directory_sync([DirectoryEntry("u1", True, True)])
+    assert "every 5 minutes" in await admin._ha_users_section()
+    # The admin token lost its rights a day ago: the sessions are short again, so is the page.
+    stale = datetime.now(UTC) - DIRECTORY_FRESH - timedelta(seconds=1)
+    access.users["u1"].directory_at = stale
+    assert "does not see the users" in await admin._ha_users_section()

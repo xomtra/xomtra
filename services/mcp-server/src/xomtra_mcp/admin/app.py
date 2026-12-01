@@ -60,6 +60,7 @@ from hacore.ha_instance import Identity, InstanceStoreError
 from hacore.migrations import lake as lake_schema
 from xomtra_mcp.access import (
     ADMIN,
+    DIRECTORY_FRESH,
     READER,
     AccessStore,
     AccessStoreError,
@@ -2074,7 +2075,9 @@ class AdminApp:
             else:
                 control = self._role_form(u.ha_user_id, u.role, (READER,))
             rows.append([u.name, u.last_seen_at, control, self._disconnect_form(u.ha_user_id)])
-        listed = any(u.directory_at is not None for u in users)
+        # Fresh as the connector sessions count it (ADR 098 O1, access.session_ends).
+        fresh = datetime.now(UTC) - DIRECTORY_FRESH
+        listed = any(u.directory_at is not None and u.directory_at >= fresh for u in users)
         directory = (
             "<p class=muted>xomtra reads the users of Home Assistant every 5 minutes: "
             "removed or deactivated users and changed administrator rights take effect "

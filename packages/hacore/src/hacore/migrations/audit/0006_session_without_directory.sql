@@ -10,8 +10,8 @@ CREATE OR REPLACE FUNCTION access.session_ends(provider text, created timestampt
 RETURNS timestamptz
 LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $f$
   SELECT CASE
-    WHEN provider IS DISTINCT FROM 'ha' OR listed >= now() - interval '1 day' THEN expires
-    ELSE least(expires, created + interval '30 days') END
+    WHEN provider IS DISTINCT FROM 'ha' OR listed >= now() - interval '24 hours' THEN expires
+    ELSE least(expires, created + interval '720 hours') END
 $f$;
 REVOKE ALL ON FUNCTION access.session_ends(text, timestamptz, timestamptz, timestamptz)
   FROM PUBLIC;

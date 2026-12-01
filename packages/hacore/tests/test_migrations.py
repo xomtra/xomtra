@@ -12,6 +12,7 @@ import re
 import uuid
 from collections.abc import Iterator
 from contextlib import closing
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -392,3 +393,22 @@ def test_connector_session_without_the_directory(pg: tuple[Any, str]) -> None:
     # The MCP server's role reaches the rule only through its two functions.
     with pytest.raises(Exception, match="permission denied"):
         as_role("mig_audit", "SELECT access.session_ends('ha', now(), now(), NULL)")
+
+
+@pytest.mark.postgres
+@needs_pg
+def test_session_end_does_not_depend_on_the_time_zone(pg: tuple[Any, str]) -> None:
+    """The 30 days and the one-day window are fixed hours, not calendar days of the
+    connection's TimeZone (a DST change in between would move the end by an hour)."""
+    connect, db = pg
+    run(connect, db)
+    sql = "SELECT access.session_ends('ha', '2026-10-10 12:00+00', '2027-04-08 12:00+00', NULL)"
+    ends = set()
+    for zone in ("UTC", "Europe/Prague", "America/New_York"):
+        with closing(connect()) as conn, conn.cursor() as cur:
+            cur.execute(f"SET TimeZone = '{zone}'")
+            cur.execute(sql)
+            ends.add(cur.fetchone()[0])
+    assert len(ends) == 1
+    (end,) = ends
+    assert (end - datetime.fromisoformat("2026-10-10T12:00:00+00:00")).total_seconds() == 720 * 3600

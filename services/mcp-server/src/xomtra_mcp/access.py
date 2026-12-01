@@ -33,7 +33,7 @@ DEFAULT_SESSION_DAYS = 180
 # the admin GUI listed the user within DIRECTORY_FRESH (it lists every 5 minutes).
 # The audit database applies the same rule (access.session_ends, migration 0006).
 NO_DIRECTORY_SESSION_DAYS = 30
-DIRECTORY_FRESH = timedelta(days=1)
+DIRECTORY_FRESH = timedelta(hours=24)  # fixed hours, as in SQL (no calendar days)
 # server_info warns this many days before a session ends.
 WARN_DAYS = 14
 ADMIN = "xomtra.Admin"
