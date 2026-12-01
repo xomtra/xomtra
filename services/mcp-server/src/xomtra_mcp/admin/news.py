@@ -4,6 +4,9 @@ Once a day, at a random time drawn anew each UTC day, the admin downloads the si
 news file (``hacore.news.attempt``); only the admin does, never the MCP server or the
 ingest. ``XOMTRA_NEWS=false`` turns the channel off and ``XOMTRA_NEWS_COUNT=false`` only
 the count mark; ``false`` in the configuration cannot be overridden in the admin GUI.
+The switches of the admin GUI (``news.setting``) can only turn more off: the job reads
+them before every attempt, so effective is "configuration AND admin" (§10), and with
+the switches unreadable nothing is attempted.
 
 Every attempt goes to the audit before it starts and again with its result, which names
 a rule and never content; with the audit down nothing is attempted.
@@ -21,7 +24,7 @@ from typing import Any
 
 from hacore import news
 from hacore.news import schedule
-from hacore.news.store import PostgresNewsStore
+from hacore.news.store import PostgresNewsStore, Switches
 
 logger = logging.getLogger(__name__)
 
@@ -62,8 +65,10 @@ class NewsJob:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         rng: random.Random | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        switches: Callable[[], Switches] | None = None,
     ) -> None:
         self.store = store
+        self.switches = switches or Switches
         self.audit = audit
         self.version = version
         self.edition = edition
@@ -76,15 +81,20 @@ class NewsJob:
     async def run(self) -> None:
         """Runs until cancelled."""
         state: schedule.State | None = None
-        recorded = False
+        recorded: tuple[bool, bool] | None = None
         while True:
             try:
-                if not recorded:  # the configuration first, so the audit shows why
+                admin = await asyncio.to_thread(self.switches)
+                config = (admin.news, self.count_enabled and admin.news_count)
+                if config != recorded:  # the configuration first, so the audit shows why
                     await self.audit(
                         "news_config",
-                        {"news": True, "news_count": self.count_enabled, "edition": self.edition},
+                        {"news": config[0], "news_count": config[1], "edition": self.edition},
                     )
-                    recorded = True
+                    recorded = config
+                if not admin.news:  # off in the admin GUI: look again within MAX_SLEEP
+                    await self.sleep(MAX_SLEEP.total_seconds())
+                    continue
                 if state is None:
                     state = await self._load()
                 state, at = schedule.next_attempt(state, self.clock(), self.rng)
@@ -92,7 +102,7 @@ class NewsJob:
                 if wait > timedelta(0):
                     await self.sleep(min(wait, MAX_SLEEP).total_seconds())
                     continue
-                state, _ = await self.check(state)
+                state, _ = await self.check(state, count_enabled=config[1])
                 if schedule.next_attempt(state, self.clock(), self.rng)[1] <= self.clock():
                     # No progress (the news store failed inside the attempt): never a
                     # tight loop, pause and load the stored state again (#162 review N1).
@@ -111,14 +121,15 @@ class NewsJob:
         state, _ = await asyncio.to_thread(self.store.load, initial)
         return state
 
-    async def check(self, state: schedule.State) -> tuple[schedule.State, str]:
-        """One attempt and its audit record."""
+    async def check(
+        self, state: schedule.State, *, count_enabled: bool | None = None
+    ) -> tuple[schedule.State, str]:
+        """One attempt and its audit record; the count mark only if both allow it."""
+        count = self.count_enabled and (True if count_enabled is None else count_enabled)
         async with self._lock:
             # Recorded before anything can leave: with the audit down there is no attempt
             # (the error reaches run(), which pauses) (#162 negative tests N2).
-            await self.audit(
-                "news_attempt", {"edition": self.edition, "count_enabled": self.count_enabled}
-            )
+            await self.audit("news_attempt", {"edition": self.edition, "count_enabled": count})
             now = self.clock()
             new, result = await asyncio.to_thread(
                 news.attempt,
@@ -127,7 +138,7 @@ class NewsJob:
                 now,
                 version=self.version,
                 edition=self.edition,
-                count_enabled=self.count_enabled,
+                count_enabled=count,
             )
             await self.audit("news_check", {"result": result[:80], "edition": self.edition})
             logger.info("news: %s", result)
@@ -150,10 +161,12 @@ def build_job(
     if not dsn:
         logger.info("news: off (no audit database)")
         return None
+    store = PostgresNewsStore(connector(dsn))
     return NewsJob(
-        PostgresNewsStore(connector(dsn)),
+        store,
         audit,
         version=version,
         edition=news_edition(xomtra_edition),
         count_enabled=count_enabled,
+        switches=store.switches,
     )

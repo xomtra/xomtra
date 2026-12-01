@@ -308,6 +308,50 @@ def test_news_store_and_grants(pg: tuple[Any, str]) -> None:
 
 @pytest.mark.postgres
 @needs_pg
+def test_news_switches_and_what_the_card_shows(pg: tuple[Any, str]) -> None:
+    """Migration 0006 (ADR 075 part 2b): the switches of the admin GUI; no row = on.
+    Only the admin role has them; the MCP server and the worker still see nothing."""
+    from datetime import UTC, datetime
+
+    from hacore.news import feed as nf
+    from hacore.news import schedule
+    from hacore.news.store import PostgresNewsStore, Shown, Switches
+
+    connect, db = pg
+    run(connect, db)
+
+    def as_admin() -> Any:
+        conn = connect()
+        with conn.cursor() as cur:
+            cur.execute("SET ROLE mig_audit_admin")
+        return conn
+
+    store = PostgresNewsStore(as_admin)
+    assert store.switches() == Switches(True, True)
+    assert store.shown() == Shown()
+    store.set_switches(Switches(news=True, news_count=False), "ann")
+    store.set_switches(Switches(news=False, news_count=False), "x" * 300)
+    assert store.switches() == Switches(False, False)
+    assert rows(connect, "SELECT count(*), max(char_length(changed_by)) FROM news.setting") == [
+        (1, 200)
+    ]
+    now = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+    item = nf.Item("a-1", "update", ("addon",), ">=0.1.0", now, now, {"en": "T"}, {"en": "B"})
+    feed = nf.Feed("k1", 4, now, now, "0" * 64, {"stable": "0.13.2"}, (item,), frozenset())
+    initial = schedule.State(first_due=now)
+    store.load(initial)
+    store.save_attempt(initial, now, "ok seq=4 key=k1", feed)
+    assert store.shown() == Shown(now, "ok seq=4 key=k1", now, now, {"stable": "0.13.2"}, (item,))
+    assert rows(
+        connect,
+        "SELECT has_table_privilege('mig_audit', 'news.setting', 'SELECT'), "
+        "has_table_privilege('mig_ops', 'news.setting', 'SELECT'), "
+        "has_table_privilege('mig_audit_admin', 'news.setting', 'DELETE')",
+    ) == [(False, False, False)]
+
+
+@pytest.mark.postgres
+@needs_pg
 def test_news_rollback_marker_only_grows(pg: tuple[Any, str]) -> None:
     """Not even the admin role can lower the highest accepted seq (ADR 075 §3)."""
     connect, db = pg

@@ -58,6 +58,7 @@ from hacore.ha_connection import HAConnection, StoreError, normalize_url, seal, 
 from hacore.ha_connection import save as save_connection
 from hacore.ha_instance import Identity, InstanceStoreError
 from hacore.migrations import lake as lake_schema
+from hacore.news.store import PostgresNewsStore, Switches
 from xomtra_mcp import __version__
 from xomtra_mcp.access import (
     ADMIN,
@@ -120,7 +121,9 @@ from xomtra_mcp.admin.limits import (
     limits_html,
     over_safe_html,
 )
-from xomtra_mcp.admin.news import NewsJob, build_job
+from xomtra_mcp.admin.news import NewsJob, build_job, connector, news_edition
+from xomtra_mcp.admin.news_card import PATH as NEWS_PATH
+from xomtra_mcp.admin.news_card import NewsCard
 from xomtra_mcp.admin.oidc import EntraOIDC, LoginError, LoginTransaction
 from xomtra_mcp.admin.reader import PATH as READER_PATH
 from xomtra_mcp.admin.reader import ROLE_PATH as READER_ROLE_PATH
@@ -345,6 +348,7 @@ class AdminApp:
         lake_fp: Callable[[], frozenset[str]] | None = None,
         reset_grace: float = RESET_GRACE,
         ingress_directory: HAUserDirectory | None = None,
+        news_store: Any = None,
     ) -> None:
         self.settings = settings
         self.data = data
@@ -394,7 +398,10 @@ class AdminApp:
         self.answers = AnswersPage(answer_sets, self._audit, self._form)
         if reader_filter is None and dsn:
             reader_filter = PostgresReaderFilterStore(dsn)
-        self.time_zone = TimeZoneSection(settings, self._audit, self._form)
+        self.time_zone, self.news = (
+            TimeZoneSection(settings, self._audit, self._form),
+            self._news_card(news_store),
+        )
         self.reader = ReaderPage(
             reader_filter,
             data,
@@ -961,6 +968,7 @@ class AdminApp:
         if limits is not None and limits.over_safe_limit:
             body += over_safe_html(limits.estimate_mib, limits.ram_mib)
         body = note + body + await self._findings(request, limits)
+        body += await self.news.html()
         body += (
             f"<p class=muted><a href='{prefix()}/diagnostics'>Download diagnostics</a> "
             "for a support request: versions, settings and status, without secrets, "
@@ -1509,6 +1517,9 @@ class AdminApp:
                 status_code=503,
             )
         return RedirectResponse(f"{prefix()}/analysis", status_code=303)
+
+    async def news_post(self, request: Request, user: dict[str, Any]) -> Response:
+        return await self.news.post(request, user, self.overview)
 
     async def time_zone_post(self, request: Request, user: dict[str, Any]) -> Response:
         return await self.time_zone.post(request, user, self.analysis_page)
@@ -2893,6 +2904,11 @@ class AdminApp:
                 p("time_zone_setting", self.time_zone_post, audit=False),
                 methods=["POST"],
             ),
+            Route(
+                f"{PREFIX}{NEWS_PATH}",
+                p("news_setting", self.news_post, audit=False),
+                methods=["POST"],
+            ),
             Route(f"{PREFIX}/answers", p("answers", self.answers.show)),
             Route(
                 f"{PREFIX}/answers",
@@ -2985,6 +3001,19 @@ class AdminApp:
         )
 
     # ---- News channel (ADR 075) -------------------------------------------------------
+
+    def _news_card(self, store: Any) -> NewsCard:
+        s = self.settings
+        if store is None and s.audit_dsn and s.news:
+            store = PostgresNewsStore(connector(s.audit_dsn))
+        return NewsCard(
+            store,
+            self._audit,
+            self._form,
+            configured=Switches(s.news, s.news_count),
+            version=__version__,
+            edition=news_edition(s.edition),
+        )
 
     async def start_news(self) -> NewsJob | None:
         """The news job; with ``XOMTRA_NEWS=false`` only an audit record of that."""

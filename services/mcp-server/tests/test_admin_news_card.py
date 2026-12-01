@@ -1,0 +1,441 @@
+"""The card News on the Overview (ADR 075 part 2b): plain text with allowlisted links,
+the items that apply, the switches of the admin GUI and "configuration AND admin"."""
+
+from __future__ import annotations
+
+import asyncio
+import random
+import re
+from datetime import UTC, datetime, timedelta
+from html.parser import HTMLParser
+from typing import Any
+
+import pytest
+
+from hacore.news.feed import Item
+from hacore.news.schedule import State, after_attempt
+from hacore.news.store import Shown, Switches
+from xomtra_mcp.admin import news as job_mod
+from xomtra_mcp.admin.news import NewsJob
+from xomtra_mcp.admin.news_card import _LINK, NewsCard, applies, render_text, version_matches
+from xomtra_mcp.audit import AuditError
+
+NOW = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+
+
+# --- rendering: escaped text, links only from the allowlist (§5) ----------------------
+
+
+class Tags(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.tags: list[tuple[str, dict[str, str | None]]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.tags.append((tag, dict(attrs)))
+
+
+def tags(html: str) -> list[tuple[str, dict[str, str | None]]]:
+    p = Tags()
+    p.feed(html)
+    p.close()
+    return p.tags
+
+
+XSS = [
+    "<script>alert(1)</script>",
+    '"><img src=x onerror=alert(1)>',
+    "<a href='javascript:alert(1)'>x</a>",
+    "[click](javascript:alert(1))",
+    "[x](data:text/html;base64,PHNjcmlwdD4=)",
+    "<svg/onload=alert(1)>",
+    "<iframe src=https://xomtra.com/></iframe>",
+    "&lt;script&gt;",
+    'https://xomtra.com/a"onmouseover=alert(1)',
+    "https://xomtra.com/a'onmouseover='alert(1)",
+    "https://xomtra.com/<script>",
+    "<style>*{display:none}</style>",
+    "![img](https://xomtra.com/pixel.png)",
+]
+NOT_LINKS = [
+    "http://xomtra.com/",
+    "HTTPS://XOMTRA.COM/",
+    "https://xomtra.com.evil.example/",
+    "https://xomtra.com@evil.example/",
+    "https://evil.example/https://xomtra.com/",
+    "https://xomtra.com:8443/",
+    "https://xomtra.com/../evil",
+    "https://xomtra.com/a/./b",
+    "https://xomtra.com/%2e%2e/evil",
+    "https://xomtra.com/a?b=c",
+    "https://xomtra.com\\@evil.example",
+    "https://github.com/xomtraevil/x",
+    "https://github.com/other/xomtra",
+    "https://home-assistant.io/",
+    "https://xomtra.com/.well-known/x",
+    "https://xomtra.\u0441om/",  # Cyrillic es
+]
+LINKS = [
+    ("see https://xomtra.com/blog/release-0-13/.", "https://xomtra.com/blog/release-0-13/"),
+    ("https://github.com/xomtra/xomtra/releases", "https://github.com/xomtra/xomtra/releases"),
+    (
+        "(https://www.home-assistant.io/integrations/recorder#purge)",
+        "https://www.home-assistant.io/integrations/recorder#purge",
+    ),
+    ("[notes](https://xomtra.com/changelog)", "https://xomtra.com/changelog"),
+]
+
+
+@pytest.mark.parametrize("text", XSS + NOT_LINKS)
+def test_hostile_or_foreign_text_never_becomes_markup_or_a_link(text: str) -> None:
+    html = render_text(text)
+    for tag, attrs in tags(html):
+        assert tag == "a"
+        assert set(attrs) == {"href", "target", "rel"}
+        assert _LINK.fullmatch(attrs["href"] or "")
+    for bad in NOT_LINKS:
+        if text == bad:
+            assert tags(html) == []
+    bare = re.sub(
+        r'<a href="[^"<>]*" target="_blank" rel="noopener noreferrer nofollow">|</a>', "", html
+    )
+    assert "<" not in bare
+
+
+@pytest.mark.parametrize(("text", "href"), LINKS)
+def test_allowlisted_links_become_links(text: str, href: str) -> None:
+    (a,) = tags(render_text(text))
+    assert a == (
+        "a",
+        {"href": href, "target": "_blank", "rel": "noopener noreferrer nofollow"},
+    )
+
+
+def test_text_around_links_is_kept_escaped() -> None:
+    html = render_text("a <b> https://xomtra.com/x & c\nnext")
+    assert html == (
+        'a &lt;b&gt; <a href="https://xomtra.com/x" target="_blank" '
+        'rel="noopener noreferrer nofollow">https://xomtra.com/x</a> &amp; c\nnext'
+    )
+
+
+# --- which items apply ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("versions", "version", "ok"),
+    [
+        (">=0.12.0", "0.13.0", True),
+        (">=0.12.0,<0.13.1", "0.13.1", False),
+        ("<0.13.0", "0.13.0-rc.1", True),
+        ("=0.13.0", "0.13.0", True),
+        ("0.13.0", "0.13.1", False),
+        (">=0.12.0", "dev", False),
+    ],
+)
+def test_version_range(versions: str, version: str, ok: bool) -> None:
+    assert version_matches(versions, version) is ok
+
+
+def item(**kw: Any) -> Item:
+    values: dict[str, Any] = {
+        "id": "a-1",
+        "severity": "info",
+        "editions": ("addon",),
+        "versions": ">=0.1.0",
+        "published": NOW - timedelta(days=1),
+        "expires": NOW + timedelta(days=5),
+        "title": {"en": "Title <i>", "cs": "Nadpis"},
+        "body_md": {"en": "Body <script>x</script> https://xomtra.com/x", "cs": "Tělo"},
+    }
+    values.update(kw)
+    return Item(**values)
+
+
+@pytest.mark.parametrize(
+    ("kw", "ok"),
+    [
+        ({}, True),
+        ({"editions": ("compose",)}, False),
+        ({"published": NOW + timedelta(hours=1)}, False),
+        ({"expires": NOW}, False),
+        ({"versions": "<0.1.0"}, False),
+    ],
+)
+def test_applies(kw: dict[str, Any], ok: bool) -> None:
+    assert applies(item(**kw), edition="addon", version="0.13.0", now=NOW) is ok
+
+
+# --- the card and its switches -------------------------------------------------------
+
+
+class Store:
+    def __init__(self, switches: Switches | None = None, shown: Shown | None = None) -> None:
+        self.stored = switches or Switches()
+        self.data = shown or Shown()
+        self.writes: list[tuple[Switches, str]] = []
+        self.down = False
+
+    def switches(self) -> Switches:
+        if self.down:
+            raise RuntimeError("database down")
+        return self.stored
+
+    def set_switches(self, switches: Switches, by_whom: str) -> None:
+        if self.down:
+            raise RuntimeError("database down")
+        self.writes.append((switches, by_whom))
+        self.stored = switches
+
+    def shown(self) -> Shown:
+        return self.data
+
+
+class Audit:
+    def __init__(self, *, down: bool = False) -> None:
+        self.records: list[tuple[str, dict[str, Any]]] = []
+        self.down = down
+
+    async def __call__(self, tool: str, user: Any = None, **kw: Any) -> None:
+        if self.down:
+            raise AuditError("down")
+        self.records.append((tool, kw))
+
+
+def card(
+    store: Store | None,
+    audit: Audit | None = None,
+    form: dict[str, str] | None = None,
+    configured: Switches | None = None,
+) -> NewsCard:
+    async def read_form(_: Any) -> dict[str, str]:
+        return form or {}
+
+    return NewsCard(
+        store,
+        audit or Audit(),
+        read_form,
+        configured=configured or Switches(),
+        version="0.13.0",
+        edition="addon",
+        clock=lambda: NOW,
+    )
+
+
+def shown(*items: Item, **kw: Any) -> Shown:
+    values: dict[str, Any] = {
+        "last_attempt_at": NOW - timedelta(hours=2),
+        "last_result": "ok seq=3 key=k1",
+        "last_success_at": NOW - timedelta(hours=2),
+        "expires": NOW + timedelta(days=7),
+        "latest": {"stable": "0.13.2"},
+        "items": items,
+    }
+    values.update(kw)
+    return Shown(**values)
+
+
+def test_card_shows_the_request_the_items_and_the_switches() -> None:
+    html = asyncio.run(card(Store(shown=shown(item(), item(id="b", editions=("compose",))))).html())
+    assert "User-Agent: xomtra/0.13.0 (addon)" in html
+    assert "X-Xomtra-Count: 1" in html
+    assert "Title &lt;i&gt;" in html
+    assert "Nadpis" not in html
+    assert "&lt;script&gt;" in html
+    assert "<script" not in html
+    assert html.count("<h3") == 1  # the compose item does not apply
+    assert "xomtra 0.13.2 is available" in html
+    assert "name=news value=1 checked" in html
+
+
+def test_card_hides_items_of_an_expired_file() -> None:
+    html = asyncio.run(card(Store(shown=shown(item(), expires=NOW))).html())
+    assert "<h3" not in html
+    assert "has expired" in html
+
+
+def test_off_in_the_admin_shows_no_request_and_no_items() -> None:
+    html = asyncio.run(card(Store(Switches(news=False), shown(item()))).html())
+    assert "Off in the admin GUI" in html
+    assert "GET /v1/feed.json" not in html
+    assert "<h3" not in html
+    assert "name=news value=1>" in html  # unchecked, can be turned on again
+
+
+def test_count_off_in_the_configuration_cannot_be_turned_on() -> None:
+    html = asyncio.run(card(Store(), configured=Switches(news_count=False)).html())
+    assert "X-Xomtra-Count" not in html
+    assert "name=news_count value=1 disabled" in html
+
+
+def test_count_off_in_the_admin_drops_the_mark_from_the_request() -> None:
+    html = asyncio.run(card(Store(Switches(news_count=False))).html())
+    assert "X-Xomtra-Count" not in html
+    assert "GET /v1/feed.json" in html
+
+
+def test_database_down_keeps_the_overview_up() -> None:
+    store = Store()
+    store.down = True
+    html = asyncio.run(card(store).html())
+    assert "not available" in html
+    assert "<form" not in html
+
+
+async def render(_: Any, __: Any, *, note: str = "", status_code: int = 200) -> Any:
+    return (status_code, note)
+
+
+@pytest.mark.parametrize(
+    ("form", "wanted"),
+    [
+        ({"news": "1", "news_count": "1"}, Switches(True, True)),
+        ({"news": "1"}, Switches(True, False)),
+        ({}, Switches(False, False)),
+        ({"news": "on", "news_count": "yes"}, Switches(False, False)),
+    ],
+)
+def test_post_audits_then_stores(form: dict[str, str], wanted: Switches) -> None:
+    store, audit = Store(), Audit()
+    response = asyncio.run(card(store, audit, form).post(None, {"username": "ann"}, render))  # type: ignore[arg-type]
+    assert response.status_code == 303
+    assert store.writes == [(wanted, "ann")]
+    assert audit.records == [
+        ("news_setting", {"arguments": {"news": wanted.news, "news_count": wanted.news_count}})
+    ]
+
+
+def test_post_with_the_audit_down_changes_nothing() -> None:
+    store = Store()
+    result = asyncio.run(card(store, Audit(down=True), {}).post(None, {}, render))  # type: ignore[arg-type]
+    assert result[0] == 503
+    assert store.writes == []
+
+
+def test_post_with_the_store_down_is_recorded_as_an_error() -> None:
+    store, audit = Store(), Audit()
+    store.down = True
+    result = asyncio.run(card(store, audit, {}).post(None, {}, render))  # type: ignore[arg-type]
+    assert result[0] == 503
+    assert [r[1].get("outcome") for r in audit.records] == [None, "error"]
+    assert audit.records[1][1]["error"] == "RuntimeError"
+
+
+@pytest.mark.parametrize("form", [{"news": "1", "news_count": "1"}, {}])
+def test_false_in_the_configuration_wins_over_the_admin(form: dict[str, str]) -> None:
+    """XOMTRA_NEWS=false: the card says so, offers no switch and refuses a change (N4)."""
+    store, audit = Store(), Audit()
+    c = card(store, audit, form, configured=Switches(news=False))
+    html = asyncio.run(c.html())
+    assert "Off in the configuration" in html
+    assert "<form" not in html
+    result = asyncio.run(c.post(None, {}, render))  # type: ignore[arg-type]
+    assert result[0] == 409
+    assert store.writes == []
+    assert audit.records == []
+
+
+# --- the job follows the switches (configuration AND admin) --------------------------
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = NOW
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        self.now += timedelta(seconds=seconds)
+
+
+class Stop(BaseException):
+    pass
+
+
+def run_job(
+    switches: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    count_enabled: bool = True,
+    hours: int = 72,
+    attempts: list[dict[str, Any]] | None = None,
+) -> tuple[list[dict[str, Any]], list[tuple[str, dict[str, Any]]]]:
+    clock, audit = Clock(), []
+    attempts = [] if attempts is None else attempts
+
+    class MemoryStore:
+        state: State | None = None
+
+        def load(self, initial: State) -> Any:
+            self.state = self.state or initial
+            return self.state, None
+
+    store = MemoryStore()
+
+    def fake_attempt(_: Any, state: State, now: datetime, **kw: Any) -> tuple[State, str]:
+        attempts.append(kw)
+        new = after_attempt(state, now, ok=True, responded=True, marked=False)
+        store.state = new
+        return new, "ok"
+
+    async def write(tool: str, arguments: dict[str, Any]) -> None:
+        audit.append((tool, arguments))
+
+    async def sleep(seconds: float) -> None:
+        await clock.sleep(seconds)
+        if clock.now > NOW + timedelta(hours=hours):
+            raise Stop
+
+    monkeypatch.setattr(job_mod.news, "attempt", fake_attempt)
+    job = NewsJob(
+        store,  # type: ignore[arg-type]
+        write,
+        version="0.13.0",
+        edition="addon",
+        count_enabled=count_enabled,
+        clock=clock,
+        rng=random.Random(5),  # noqa: S311 - reproducible schedule
+        sleep=sleep,
+        switches=switches,
+    )
+    with pytest.raises(Stop):
+        asyncio.run(job.run())
+    return attempts, audit
+
+
+def test_off_in_the_admin_means_no_attempt(monkeypatch: pytest.MonkeyPatch) -> None:
+    attempts, audit = run_job(lambda: Switches(news=False), monkeypatch)
+    assert attempts == []
+    assert next(a for t, a in audit if t == "news_config")["news"] is False
+
+
+def test_count_off_in_the_admin_or_the_configuration_drops_the_mark(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for switches, configured in [(Switches(news_count=False), True), (Switches(), False)]:
+        attempts, _ = run_job(lambda s=switches: s, monkeypatch, count_enabled=configured)
+        assert attempts
+        assert all(a["count_enabled"] is False for a in attempts)
+    attempts, _ = run_job(Switches, monkeypatch)
+    assert attempts
+    assert all(a["count_enabled"] is True for a in attempts)
+
+
+def test_switches_unreadable_means_no_attempt(monkeypatch: pytest.MonkeyPatch) -> None:
+    def down() -> Switches:
+        raise RuntimeError("database down")
+
+    attempts, audit = run_job(down, monkeypatch)
+    assert attempts == []
+    assert audit == []
+
+
+def test_turned_off_while_running_stops_the_next_attempt(monkeypatch: pytest.MonkeyPatch) -> None:
+    attempts: list[dict[str, Any]] = []
+    _, audit = run_job(
+        lambda: Switches(news=len(attempts) < 2), monkeypatch, hours=24 * 6, attempts=attempts
+    )
+    configs = [a["news"] for t, a in audit if t == "news_config"]
+    assert configs == [True, False]
+    assert len(attempts) == 2
