@@ -20,6 +20,8 @@ from xomtra_mcp.tokens import MemoryTokenStore, token_hash
 from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA, running_fake_ha
 
 BASE = "https://xomtra.lan"
+#: auth/current_user of a user with an authenticator app (XOMTRA_HA_REQUIRE_MFA, ADR 115)
+TWO_FACTOR = {"mfa_modules": [{"id": "totp", "name": "Authenticator app", "enabled": True}]}
 
 
 class FakeHAHttp:
@@ -101,7 +103,7 @@ async def sign_in(client: httpx2.AsyncClient, code: str = "good") -> httpx2.Resp
 
 async def test_ha_admin_signs_in_and_ha_token_is_revoked(fake_ha: tuple[FakeHA, str]) -> None:
     fake, url = fake_ha
-    fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True}
+    fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True, **TWO_FACTOR}
     http = FakeHAHttp()
     app, audit, _ = make_app(url, http)
     async with client_for(app) as client:
@@ -121,7 +123,12 @@ async def test_ha_admin_signs_in_and_ha_token_is_revoked(fake_ha: tuple[FakeHA, 
 
 async def test_non_admin_ha_user_is_refused(fake_ha: tuple[FakeHA, str]) -> None:
     fake, url = fake_ha
-    fake.results["auth/current_user"] = {"id": "u2", "name": "Petr", "is_admin": False}
+    fake.results["auth/current_user"] = {
+        "id": "u2",
+        "name": "Petr",
+        "is_admin": False,
+        **TWO_FACTOR,
+    }
     http = FakeHAHttp()
     app, audit, _ = make_app(url, http)
     async with client_for(app) as client:
@@ -143,7 +150,7 @@ async def test_ha_code_rejected(fake_ha: tuple[FakeHA, str]) -> None:
 
 async def test_tokens_issue_list_revoke_and_mcpb(fake_ha: tuple[FakeHA, str]) -> None:
     fake, url = fake_ha
-    fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_owner": True}
+    fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_owner": True, **TWO_FACTOR}
     app, audit, store = make_app(url, FakeHAHttp(), mcp_url="https://xomtra.lan/mcp")
     async with client_for(app) as client:
         await sign_in(client)
@@ -213,7 +220,7 @@ async def test_tokens_issue_list_revoke_and_mcpb(fake_ha: tuple[FakeHA, str]) ->
 
 async def test_tokens_only_in_local_mode(fake_ha: tuple[FakeHA, str]) -> None:
     fake, url = fake_ha
-    fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True}
+    fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True, **TWO_FACTOR}
     app, _, store = make_app(url, FakeHAHttp(), access_mode="public")
     async with client_for(app) as client:
         await sign_in(client)
@@ -275,7 +282,7 @@ async def test_access_page_roles_and_disconnect(fake_ha: tuple[FakeHA, str]) -> 
     from xomtra_mcp.access import MemoryAccessStore
 
     fake, url = fake_ha
-    fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True}
+    fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True, **TWO_FACTOR}
     access = MemoryAccessStore()
     access.ha_user_seen("u1", "Jana", True)
     access.ha_user_seen("u2", "Petr", False)
@@ -341,7 +348,7 @@ async def test_access_page_roles_and_disconnect(fake_ha: tuple[FakeHA, str]) -> 
 async def test_access_page_in_the_local_mode(fake_ha: tuple[FakeHA, str]) -> None:
     """Users and their roles also with personal tokens (ADR 097 B), no connectors."""
     fake, url = fake_ha
-    fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True}
+    fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True, **TWO_FACTOR}
     app, _, _ = make_app(url, FakeHAHttp())  # local access mode
     async with client_for(app) as client:
         await sign_in(client)
@@ -387,9 +394,19 @@ async def test_reader_has_own_tokens_with_their_role(fake_ha: tuple[FakeHA, str]
     ).build()
     origin = {"origin": BASE}
     async with client_for(app) as admin, client_for(app) as petr:
-        fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True}
+        fake.results["auth/current_user"] = {
+            "id": "u1",
+            "name": "Jana",
+            "is_admin": True,
+            **TWO_FACTOR,
+        }
         await sign_in(admin)
-        fake.results["auth/current_user"] = {"id": "u2", "name": "Petr", "is_admin": False}
+        fake.results["auth/current_user"] = {
+            "id": "u2",
+            "name": "Petr",
+            "is_admin": False,
+            **TWO_FACTOR,
+        }
         refused = await sign_in(petr)
         assert refused.status_code == 403  # waits for a role, but is on the list now
         assert "no access to xomtra yet" in refused.text
@@ -486,7 +503,7 @@ async def test_desktop_extension_carries_the_local_ca(
     fake_ha: tuple[FakeHA, str], ca_server: tuple[str, dict[str, bytes]]
 ) -> None:
     fake, url = fake_ha
-    fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True}
+    fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True, **TWO_FACTOR}
     ca_url, served = ca_server
     app, _, _ = make_app(url, FakeHAHttp(), local_ca_url=ca_url)
     async with client_for(app) as client:
@@ -507,7 +524,7 @@ async def test_desktop_extension_carries_the_local_ca(
 
 async def test_desktop_extension_without_a_reachable_ca(fake_ha: tuple[FakeHA, str]) -> None:
     fake, url = fake_ha
-    fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True}
+    fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True, **TWO_FACTOR}
     app, _, _ = make_app(url, FakeHAHttp(), local_ca_url="http://127.0.0.1:9/xomtra-ca.crt")
     async with client_for(app) as client:
         await sign_in(client)

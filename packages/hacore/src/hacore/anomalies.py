@@ -131,6 +131,9 @@ class AnomalyParams:
     # v2, ADR 117: the level of the usual week comes from the last ``level_days`` of
     # the baseline before the scored hours (0: the median of the whole baseline)
     level_days: int = 14
+    # v2, ADR 118: an anomaly after a reported change point of its series in the same
+    # direction is that change point again, so it is not reported (True: it is, as before)
+    anomalies_after_change_point: bool = False
     permutations: int = 200
     seed: int = 0
 
@@ -1026,7 +1029,8 @@ def detect(
     grid: corr.Grid, params: AnomalyParams
 ) -> tuple[corr.Grid, list[dict[str, Any]], list[dict[str, Any]], dict[str, Any] | None]:
     """The detection of a run on a loaded grid: cleaning, change points, then anomalies
-    with the level shifts taken out. Returns the cleaned grid, the change points, the
+    with the level shifts taken out and those that repeat a change point merged into it
+    (ADR 118). Returns the cleaned grid, the change points, the
     anomalies and the significance statistics (``None`` for v1). The nightly run and the
     synthetic evaluation (``hacore.synthetic.anomaly_eval``) both call it, so the
     evaluation measures the same pipeline."""
@@ -1037,7 +1041,37 @@ def detect(
         return grid, change_points, anomalies, None
     change_points, cp_stats = detect_change_points_v2(grid, params)
     anomalies, an_stats = detect_anomalies_v2(grid, params, _shift_hours(grid, change_points))
+    anomalies, an_stats["merged_into_change_point"] = merge_into_change_points(
+        anomalies, change_points, params
+    )
     return grid, change_points, anomalies, {ANOMALY: an_stats, CHANGE_POINT: cp_stats}
+
+
+def merge_into_change_points(
+    anomalies: list[dict[str, Any]],
+    change_points: list[dict[str, Any]],
+    params: AnomalyParams,
+) -> tuple[list[dict[str, Any]], int]:
+    """The anomalies without those that only report a change point again (ADR 118): an
+    anomaly that starts at or after a reported change point of the same series and
+    deviates in the direction of its shift. An anomaly in the other direction, or before
+    the change point, is another event and stays. Returns the kept anomalies and how
+    many were merged; with ``anomalies_after_change_point`` all are kept."""
+    if params.anomalies_after_change_point or not change_points:
+        return anomalies, 0
+    shifts: dict[tuple[str, str, str | None], list[tuple[datetime, float]]] = {}
+    for c in change_points:
+        key = (c["entity_id"], c["metric"], c["state"])
+        shifts.setdefault(key, []).append((c["period_start"], float(c["score"])))
+
+    def merged(f: dict[str, Any]) -> bool:
+        return any(
+            start <= f["period_start"] and score * float(f["score"]) > 0
+            for start, score in shifts.get((f["entity_id"], f["metric"], f["state"]), [])
+        )
+
+    kept = [f for f in anomalies if not merged(f)]
+    return kept, len(anomalies) - len(kept)
 
 
 def _shift_hours(grid: corr.Grid, change_points: list[dict[str, Any]]) -> dict[int, int]:

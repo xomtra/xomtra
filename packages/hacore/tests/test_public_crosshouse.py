@@ -169,3 +169,32 @@ def test_anomalies_are_counted_per_scanned_series_week() -> None:
     grid_rate = out["anomalies_per_100_series_weeks_of_grid"]
     assert rate == round(100 * m.anomalies / m.series_weeks, 4)
     assert grid_rate == round(100 * m.anomalies / m.series_weeks_grid, 4)
+
+
+def test_the_anomalies_merge_into_change_points(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The cross-household null measures the nightly pipeline, with the merge (ADR 118)."""
+    rng = np.random.default_rng(3)
+    mixed = ch.mixed_grid([fake_house(f"h{i:02d}", rng) for i in range(4)], 90, 2, rng)
+    assert mixed is not None
+    calls: list[tuple[object, object, object]] = []
+    merged = [{"entity_id": "merged"}]
+
+    def spy(found: list[dict[str, object]], cps: object, params: object) -> tuple[list, int]:
+        calls.append((found, cps, params))
+        return merged, len(found)
+
+    monkeypatch.setattr(ch.an, "merge_into_change_points", spy)
+    params = ch.an.AnomalyParams(timezone="UTC")
+    found, n_cps = ch._anomalies(mixed[0], params)
+    assert len(calls) == 1
+    given, cps, used = calls[0]
+    assert used is params
+    assert isinstance(cps, list)
+    expected, _ = ch.an.detect_change_points_v2(mixed[0], params)
+    assert cps == expected  # the change points of the grid, as the run finds them
+    assert n_cps == len(expected)
+    detected, _ = ch.an.detect_anomalies_v2(
+        mixed[0], params, ch.an._shift_hours(mixed[0], expected)
+    )
+    assert given == detected  # the anomalies of the grid go into the merge
+    assert found is merged  # the merged anomalies are what the null counts

@@ -172,3 +172,17 @@ def test_pilot_is_calibration_outside_the_sample() -> None:
     assert {r["split"] for r in pilot} == {"calibration"}
     assert not {r["sample_id"] for r in pilot} & {r["sample_id"] for r in sample}
     assert {r["cell"] for r in pilot} == {"correlation|kept|savings", "anomaly|kept|none"}
+
+
+def test_the_sample_merges_anomalies_into_change_points(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The sample scores what the nightly run reports, with the merge (ADR 118)."""
+    calls: list[int] = []
+
+    def spy(found: list[dict[str, Any]], cps: object, params: object) -> tuple[list, int]:
+        calls.append(len(found))
+        return [], len(found)
+
+    monkeypatch.setattr(us.an, "merge_into_change_points", spy)
+    rows = us.analyse_house(house("home001", 1), "test", 90, act.load_rules(), "ideal")
+    assert calls
+    assert all(r["finding_type"] != "anomaly" for r in rows)
