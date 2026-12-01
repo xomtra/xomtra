@@ -156,7 +156,7 @@ def migrated(db: Db) -> Db:
 def _sign_in(db: Db, sid: str = "rt-1", user: str = "u1", admin: bool = True) -> None:
     """What the MCP server records at a connector sign-in (ha_auth.checked_claims)."""
     store = db.mcp()
-    store.ha_user_seen(user, "Jana", admin)
+    store.ha_user_seen_connector(user, "Jana", admin)
     store.session_touch(sid, ha_auth.IDP, user, "Jana", 180)
 
 
@@ -223,7 +223,7 @@ def test_repeated_writes_of_the_mcp_role_do_not_lengthen(migrated: Db) -> None:
     ((started, stored),) = db.rows("SELECT created_at, expires_at FROM access.session")
     store = db.mcp()
     for _ in range(3):
-        store.ha_user_seen("u1", "Jana", True)
+        store.ha_user_seen_connector("u1", "Jana", True)
         row = store.session_touch("rt-1", ha_auth.IDP, "u1", "Jana", 365)
         assert not row.active()
     assert db.rows("SELECT created_at, expires_at FROM access.session") == [(started, stored)]
@@ -311,9 +311,6 @@ def test_python_rule_at_the_boundary() -> None:
         start + 30 * DAY
     )
     assert session_ends("ha", start, full, now + timedelta(minutes=1), now) == full
-
-
-TIME_ZONES = ["UTC", "Europe/Prague", "America/New_York", "Pacific/Auckland"]
 
 
 @pytest.mark.parametrize("zone", ["Europe/Prague", "America/New_York"])
@@ -424,7 +421,7 @@ def test_upgrade_ends_old_sessions_without_the_directory(db: Db) -> None:
     stay as they were (the directory can lengthen them again)."""
     db.migrate(True)
     for sid, user, age in (("rt-old", "u1", 40), ("rt-young", "u2", 10), ("rt-listed", "u3", 40)):
-        db.rows("SELECT access.ha_user_seen(%s, 'X', false)", (user,), "audit_user")
+        db.rows("SELECT access.ha_user_seen_connector(%s, 'X', false)", (user,), "audit_user")
         db.rows(
             "SELECT id FROM access.session_touch(%s, 'ha', %s, 'X', 180)", (sid, user), "audit_user"
         )
