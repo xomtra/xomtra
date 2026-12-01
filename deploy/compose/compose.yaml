@@ -418,6 +418,10 @@ services:
       XOMTRA_HA_URL: ${XOMTRA_HA_URL:-}
       XOMTRA_HA_TOKEN: ${XOMTRA_HA_TOKEN:-}
       XOMTRA_TIMEZONE: ${XOMTRA_TIMEZONE:-}
+      # News channel (ADR 075): false turns it off for good; NEWS_COUNT=false only the
+      # anonymous daily count mark.
+      XOMTRA_NEWS: ${XOMTRA_NEWS:-true}
+      XOMTRA_NEWS_COUNT: ${XOMTRA_NEWS_COUNT:-true}
       # Defaults of the page Hidden from Reader (ADR 097): the same file as for mcp.
       XOMTRA_POLICY_FILE: ${XOMTRA_POLICY_FILE:-}
       XOMTRA_AUDIT_PG_HOST: postgres

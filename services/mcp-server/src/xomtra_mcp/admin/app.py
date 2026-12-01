@@ -58,6 +58,7 @@ from hacore.ha_connection import HAConnection, StoreError, normalize_url, seal, 
 from hacore.ha_connection import save as save_connection
 from hacore.ha_instance import Identity, InstanceStoreError
 from hacore.migrations import lake as lake_schema
+from xomtra_mcp import __version__
 from xomtra_mcp.access import (
     ADMIN,
     DIRECTORY_FRESH,
@@ -120,6 +121,7 @@ from xomtra_mcp.admin.limits import (
     limits_html,
     over_safe_html,
 )
+from xomtra_mcp.admin.news import NewsJob, build_job
 from xomtra_mcp.admin.oidc import EntraOIDC, LoginError, LoginTransaction
 from xomtra_mcp.admin.reader import PATH as READER_PATH
 from xomtra_mcp.admin.reader import ROLE_PATH as READER_ROLE_PATH
@@ -2992,11 +2994,14 @@ class AdminApp:
 
         @contextlib.asynccontextmanager
         async def lifespan(_: Starlette) -> AsyncIterator[None]:
-            task = asyncio.create_task(self._directory_loop()) if self.syncs_directory() else None
+            job = await self.start_news()  # before any task, so nothing leaks if it fails
+            tasks = [asyncio.create_task(self._directory_loop())] if self.syncs_directory() else []
+            if job is not None:
+                tasks.append(asyncio.create_task(job.run()))
             try:
                 yield
             finally:
-                if task is not None:
+                for task in tasks:
                     task.cancel()
                     with contextlib.suppress(asyncio.CancelledError):
                         await task
@@ -3004,6 +3009,30 @@ class AdminApp:
         return RequestView(
             Starlette(routes=routes, lifespan=lifespan), self.settings, self.has_access_page()
         )
+
+    # ---- News channel (ADR 075) -------------------------------------------------------
+
+    async def start_news(self) -> NewsJob | None:
+        """The news job; with ``XOMTRA_NEWS=false`` only an audit record of that."""
+        s = self.settings
+
+        async def audit(tool: str, arguments: dict[str, Any]) -> None:
+            await self._audit(tool, None, arguments=arguments)
+
+        job = build_job(
+            s.audit_dsn,
+            audit,
+            enabled=s.news,
+            count_enabled=s.news_count,
+            version=__version__,
+            xomtra_edition=s.edition,
+        )
+        if job is None:
+            try:  # best effort: nothing is sent anyway
+                await audit("news_config", {"news": s.news, "news_count": s.news_count})
+            except Exception:
+                logger.warning("news: off, and the audit record of that was not stored")
+        return job
 
     # ---- HA's user directory (ADR 098) ---------------------------------------------
 
