@@ -19,7 +19,7 @@ HA sign-in is then used for the admin GUI only.
 | `XOMTRA_AUTH_MODE` | `ha` | `entra` for Entra ID instead |
 | `XOMTRA_HA_URL` | – | HA as the xomtra server reaches it (token exchange, identity) |
 | `XOMTRA_HA_AUTH_URL` | `XOMTRA_HA_URL` | HA as **your browser** reaches it (sign-in page) |
-| `XOMTRA_HA_REQUIRE_MFA` | `true` | Claude connector: only HA users with two-factor authentication |
+| `XOMTRA_HA_REQUIRE_MFA` | `true` | Claude connector and admin GUI: only HA users with two-factor authentication (`false` turns it off for both) |
 | `XOMTRA_SESSION_DAYS` | `180` | Claude connector: a sign-in ends this many days after it started (7–365); at most 30 while xomtra does not see HA's user list (token without admin rights) |
 | `XOMTRA_ACCESS_TOKEN_MINUTES` | `60` | Claude connector: lifetime of one access token (15–60); Claude renews it against the sign-in, without Home Assistant |
 | `XOMTRA_HA_ROLE_MAP` | `admin=xomtra.Admin,user=` | role of HA administrators (and the owner) and the default role of other HA users; empty = no access until given on the page Users |
@@ -46,9 +46,13 @@ Home Assistant only says **who** someone is; the **role** is xomtra's own (ADR 0
   rights, only when its own Home Assistant token may list users (an administrator's
   token; checked every 5 minutes). Otherwise the page Users says so: after you remove
   someone in Home Assistant, also click **Disconnect everywhere** for them.
-* For the Claude connector the HA user needs **two-factor authentication** (Home
-  Assistant → profile → Security → Multi-factor authentication modules). Without it the
-  sign-in is refused with a hint.
+* For the Claude connector and the admin GUI the HA user needs **two-factor
+  authentication** (Home Assistant → profile → Security → Multi-factor authentication
+  modules). Without it the sign-in is refused with a hint naming both ways out (turn on
+  2FA, or `XOMTRA_HA_REQUIRE_MFA=false` with its risk) and the page Users still lists
+  the user. In the Home Assistant add-on the admin GUI opens through Home Assistant
+  itself, so there Home Assistant's own sign-in decides: turn on 2FA for its
+  administrators.
 
 ## How it works
 
@@ -91,7 +95,10 @@ Claude then shows that the connector needs to be connected again. Nothing is los
 ## Limits
 
 * HA is not a full identity provider: no conditional access. Two-factor authentication
-  is enforced by xomtra for the Claude connector (`XOMTRA_HA_REQUIRE_MFA`). If HA's
+  is enforced by xomtra for the Claude connector and the admin GUI
+  (`XOMTRA_HA_REQUIRE_MFA`) as "the user has it turned on"; whether HA asked for the
+  second factor at this sign-in is HA's decision (the trusted networks provider skips
+  it), so do not use trusted networks where xomtra's sign-in page is reached. If HA's
   sign-in page is reachable from the internet, also turn on HA's `ip_ban_enabled` and
   `login_attempts_threshold`.
 * xomtra learns about removed or deactivated HA users from HA's user list, which only

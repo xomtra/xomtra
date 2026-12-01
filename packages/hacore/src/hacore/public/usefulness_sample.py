@@ -179,6 +179,7 @@ def analyse_house(
         rows = [(corr.FINDING_TYPE, f) for f in analyse_grid(grid, cparams, context, scorer)]
         cps, _ = an.detect_change_points_v2(grid, aparams)
         found, _ = an.detect_anomalies_v2(grid, aparams, an._shift_hours(grid, cps))
+        found, _ = an.merge_into_change_points(found, cps, aparams)
         rows += [(an.ANOMALY, f) for f in an.rescore(found, scorer, an.ANOMALY, aparams.max_q)]
         rows += [
             (an.CHANGE_POINT, f) for f in an.rescore(cps, scorer, an.CHANGE_POINT, aparams.max_q)

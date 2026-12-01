@@ -169,3 +169,20 @@ def test_anomalies_are_counted_per_scanned_series_week() -> None:
     grid_rate = out["anomalies_per_100_series_weeks_of_grid"]
     assert rate == round(100 * m.anomalies / m.series_weeks, 4)
     assert grid_rate == round(100 * m.anomalies / m.series_weeks_grid, 4)
+
+
+def test_the_anomalies_merge_into_change_points(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The cross-household null measures the nightly pipeline, with the merge (ADR 118)."""
+    rng = np.random.default_rng(3)
+    mixed = ch.mixed_grid([fake_house(f"h{i:02d}", rng) for i in range(4)], 90, 2, rng)
+    assert mixed is not None
+    calls: list[int] = []
+
+    def spy(found: list[dict[str, object]], cps: object, params: object) -> tuple[list, int]:
+        calls.append(len(found))
+        return [], len(found)
+
+    monkeypatch.setattr(ch.an, "merge_into_change_points", spy)
+    found, _ = ch._anomalies(mixed[0], ch.an.AnomalyParams(timezone="UTC"))
+    assert calls
+    assert found == []

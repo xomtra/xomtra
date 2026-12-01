@@ -16,6 +16,7 @@ import hmac
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 import httpx2
 import pytest
@@ -31,6 +32,7 @@ from xomtra_mcp.admin.app import EVERY_ROLE, SESSION_COOKIE, AdminApp
 from xomtra_mcp.admin.bootstrap import MemoryBootstrapStore
 from xomtra_mcp.admin.config import PREFIX, AdminSettings
 from xomtra_mcp.audit import MemoryAuditSink
+from xomtra_mcp.ha_auth import HAUser
 from xomtra_mcp.tokens import MemoryTokenStore
 
 BASE = "https://xomtra.lan"
@@ -439,6 +441,83 @@ async def test_ingress_without_groups_is_not_admin() -> None:
         for gate in gates_of(probe, app):
             resp = await ingress_request(client, probe, gate, headers)
             assert refused(resp, gate.name), (gate, resp.status_code)
+
+
+# ---- sign-in through Home Assistant: role and two-factor authentication (ADR 115) ------
+
+
+class SignInLogin:
+    """HomeAssistantLogin that returns a fixed HA user for any code."""
+
+    ha_auth_url = "https://ha.example.org"
+
+    def __init__(self, user: HAUser) -> None:
+        self.user = user
+
+    def authorize_url(self, state: str) -> str:
+        return f"{self.ha_auth_url}/auth/authorize?state={state}"
+
+    async def exchange(self, code: str) -> HAUser:
+        return self.user
+
+
+#: (HA user id, HA admin, 2FA on, XOMTRA_HA_REQUIRE_MFA or None = not set) -> HTTP status
+SIGN_IN: dict[tuple[str, bool, bool, bool | None], int] = {
+    # Not set: the default must refuse (fail-closed, ADR 115).
+    ("u-admin", True, False, None): 403,
+    ("u-admin", True, True, None): 303,
+    ("u-admin", True, True, True): 303,
+    ("u-admin", True, False, True): 403,
+    ("u-admin", True, False, False): 303,
+    ("u-reader", False, True, True): 303,
+    ("u-reader", False, False, True): 403,
+    ("u-reader", False, False, False): 303,
+    ("u-norole", False, True, True): 403,
+    ("u-norole", False, False, False): 403,
+}
+
+
+@pytest.mark.parametrize(("case", "status"), SIGN_IN.items(), ids=str)
+async def test_ha_sign_in_matrix(case: tuple[str, bool, bool, bool | None], status: int) -> None:
+    user_id, is_admin, mfa, require = case
+    access = MemoryAccessStore()
+    if user_id == "u-reader":
+        access.ha_user_seen(user_id, user_id, is_admin)
+        access.set_ha_user_role(user_id, READER, "matrix")
+    audit = MemoryAuditSink()
+    admin = AdminApp(
+        AdminSettings(
+            auth_mode="ha",
+            access_mode="local",
+            base_url=BASE,  # type: ignore[arg-type]
+            ha_url="http://ha.invalid:8123",
+            ha_auth_url="https://ha.example.org",
+            admin_session_key=SecretStr("m" * 40),
+            **({} if require is None else {"ha_require_mfa": require}),
+        ),
+        data=None,
+        audit=audit,
+        tokens=MemoryTokenStore(),
+        access=access,
+        ha_login=SignInLogin(HAUser(user_id, user_id, False, is_admin, mfa=mfa)),  # type: ignore[arg-type]
+    )
+    async with session_client(admin.build()) as client:
+        start = await client.get(f"{PREFIX}/login")
+        state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
+        done = await client.get(f"{PREFIX}/auth/callback", params={"code": "c", "state": state})
+    assert done.status_code == status, done.text
+    session = f"{SESSION_COOKIE}=" in done.headers.get("set-cookie", "")
+    assert session == (status == 303)
+    logins = [r for r in audit.records if r.tool == "admin:login"]
+    assert [r.decision for r in logins] == ["allowed" if status == 303 else "denied"]
+    if status == 403 and user_id != "u-norole":
+        assert logins[0].error == "no two-factor authentication"
+        assert "two-factor" in done.text
+        # Both ways out (ADR 115): turn on 2FA, or the opt-out with its risk.
+        assert "XOMTRA_HA_REQUIRE_MFA=false" in done.text
+        assert "security risk" in done.text
+    # Refused or not, the user is listed so that an administrator sees who waits.
+    assert any(u.ha_user_id == user_id for u in access.ha_users())
 
 
 # ---- routes outside the gate that check the user themselves ---------------------------

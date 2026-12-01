@@ -19,6 +19,9 @@ Backups and restore: [backup.md](backup.md). To remove it again completely:
 [uninstall](uninstall.md).
 Something does not work, or you need help: [troubleshooting.md](troubleshooting.md)
 (common problems, diagnostics, a redacted log).
+What xomtra does not do yet: [known limitations](../known-limitations.md). Running it
+next to ha-mcp or the built-in MCP server of Home Assistant in the same AI client:
+[with-ha-mcp.md](with-ha-mcp.md).
 
 ## B. Access from the internet (advanced, optional)
 
