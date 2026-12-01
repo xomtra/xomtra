@@ -112,7 +112,9 @@ class MemoryStore:
             self.state = initial
         return self.state, self.trust
 
-    def save_attempt(self, state: State, now: datetime, result: str, feed: Any = None) -> None:
+    def save_attempt(
+        self, state: State, now: datetime, result: str, feed: Any = None, **_: Any
+    ) -> None:
         self.state = replace(state, slot_day=None, slot=None)  # the slot is not stored
         self.results.append(result)
         if feed is not None:

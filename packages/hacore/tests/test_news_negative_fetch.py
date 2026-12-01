@@ -587,7 +587,9 @@ class MemoryStore:
             self.state = initial
         return self.state, self.trust
 
-    def save_attempt(self, state: State, now: datetime, result: str, feed: Any = None) -> None:
+    def save_attempt(
+        self, state: State, now: datetime, result: str, feed: Any = None, **_: Any
+    ) -> None:
         self.state = state
         self.results.append(result)
         if feed is not None:
@@ -760,7 +762,9 @@ def test_result_names_the_rule_never_the_content(caplog: pytest.LogCaptureFixtur
 class ReadOnlyStore(MemoryStore):
     """Reads work, writes are refused (disk full, a lost grant on news.feed_state)."""
 
-    def save_attempt(self, state: State, now: datetime, result: str, feed: Any = None) -> None:
+    def save_attempt(
+        self, state: State, now: datetime, result: str, feed: Any = None, **_: Any
+    ) -> None:
         raise RuntimeError("could not extend file: No space left on device")
 
 
@@ -779,9 +783,9 @@ def test_the_attempt_is_stored_before_the_request() -> None:
     seen: list[tuple[str, int, State]] = []
     save = store.save_attempt
 
-    def recording(state: State, now: datetime, result: str, feed: Any = None) -> None:
+    def recording(state: State, now: datetime, result: str, feed: Any = None, **kw: Any) -> None:
         seen.append((result, len(opener.requests), state))  # requests made so far
-        save(state, now, result, feed)
+        save(state, now, result, feed, **kw)
 
     store.save_attempt = recording  # type: ignore[method-assign]
     news.attempt(

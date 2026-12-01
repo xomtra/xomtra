@@ -125,7 +125,8 @@ class NewsJob:
     async def check_now(self) -> str:
         """An admin's "check now": today's next attempt, brought forward. Same rules as
         a scheduled one (switches, audit, count mark at most once a day); nothing more
-        once today's attempts are over."""
+        once today's attempts are over. The state loaded here is only the first-start
+        value: check() and attempt() read the stored state again under the lock."""
         _, result = await self.check(await self._load())
         return result
 
@@ -134,9 +135,12 @@ class NewsJob:
         state: schedule.State,
         *,
         count_enabled: bool | None = None,
-        once_a_day: bool = True,
     ) -> tuple[schedule.State, str]:
-        """One attempt and its audit record; the count mark only if both allow it."""
+        """One attempt and its audit record; the count mark only if both allow it.
+
+        ``state`` is the caller's copy; attempt() loads the stored state itself (and
+        uses ``state`` only when nothing is stored yet), all under this lock, so a
+        stale copy cannot undo a stored attempt."""
         async with self._lock:
             # Every attempt reads the admin switches itself, whoever calls it (the run
             # loop or a later "check now"); unreadable means an error and no attempt.
@@ -146,14 +150,16 @@ class NewsJob:
             # The stored state decides, not the caller's copy: once today's attempts are
             # over (a success, or the last retry) no caller adds another one, so an
             # admin's "check now" stays within the 1 to 4 requests a day (ADR 075 §9).
-            if once_a_day:
-                try:
-                    stored = await self._load()
-                except Exception:  # attempt() loads again, and sends nothing without it
-                    logger.warning("news: state not readable before the attempt")
-                else:
-                    if stored.done_day == self.clock().astimezone(UTC).date():
-                        return stored, DONE_TODAY
+            # Unreadable: no attempt (fail-closed), the caller tries again later.
+            try:
+                stored = await self._load()
+            except Exception:
+                logger.warning("news: state not readable, nothing attempted")
+                result = "store unavailable"
+                await self.audit("news_check", {"result": result, "edition": self.edition})
+                return state, result
+            if stored.done_day == self.clock().astimezone(UTC).date():
+                return stored, DONE_TODAY
             count = (
                 self.count_enabled
                 and admin.news_count

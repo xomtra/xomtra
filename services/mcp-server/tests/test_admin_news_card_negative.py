@@ -899,7 +899,7 @@ def test_after_a_revocation_the_card_shows_only_the_new_keys_items(
         d["items"][0].update(id=item_id, title={"en": title}, versions=version_range)
         return nf.signed(d, key=key)
 
-    def attempt(files: Any) -> None:
+    def attempt(day: int, files: Any) -> None:  # one file a day, the production limit
         net.serve(files)
         store.load(nn.due_state())
         job = job_mod.NewsJob(
@@ -908,14 +908,15 @@ def test_after_a_revocation_the_card_shows_only_the_new_keys_items(
             version=nn.VERSION,
             edition="addon",
             count_enabled=False,
-            clock=Clock(),
+            clock=Clock(START + timedelta(days=day)),
             switches=store.switches,
         )
-        asyncio.run(job.check(nn.due_state(), once_a_day=False))  # several files in one day
+        _, result = asyncio.run(job.check(nn.due_state()))
+        assert result != job_mod.DONE_TODAY
 
-    attempt(file(40, "by-k1", "K1-ITEM", nf.K1))
-    attempt(file(5, "by-k2", "K2-ITEM", nf.K2, revoked_keys=["k1"]))
-    attempt(file(41, "by-k1-again", "K1-AGAIN", nf.K1))  # refused: k1 is revoked
+    attempt(0, file(40, "by-k1", "K1-ITEM", nf.K1))
+    attempt(1, file(5, "by-k2", "K2-ITEM", nf.K2, revoked_keys=["k1"]))
+    attempt(2, file(41, "by-k1-again", "K1-AGAIN", nf.K1))  # refused: k1 is revoked
     assert rows(connect, "SELECT id FROM news.item") == [("by-k2",)]
     app, asgi, _ = make_app(store)
     text = request(app, asgi, "u-admin", "GET", "/admin/").text
