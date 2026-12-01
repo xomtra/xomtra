@@ -11,7 +11,10 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-DOCS = [REPO / "docs/setup" / n for n in ("docker.md", "backup.md", "uninstall.md")]
+DOCS = [
+    REPO / "docs/setup" / n
+    for n in ("docker.md", "backup.md", "uninstall.md", "troubleshooting.md")
+]
 FIND = "--format '{{.Label \"com.docker.compose.project.working_dir\"}}'"
 
 
@@ -29,8 +32,8 @@ BLOCKS = _blocks()
 
 
 def test_guides_have_the_blocks() -> None:
-    # install, address, upgrade, backup (x3), stop, delete
-    assert len(BLOCKS) == 8
+    # install, address, upgrade, backup (x3), stop, delete, diagnostics, log
+    assert len(BLOCKS) == 10
 
 
 @pytest.mark.parametrize(("name", "block"), BLOCKS)
@@ -98,6 +101,13 @@ case "$1 $2" in
   "volume ls") [ -f "$STATE/volumes" ] && echo xomtra_secrets; exit 0 ;;
   "run --rm") [ -f "$STATE/fail_run" ] && exit 1; exit 0 ;;
 esac
+if [ "$1 $2" = "compose logs" ]; then
+  cat "$STATE/logs"; [ -f "$STATE/fail_logs" ] && exit 1; exit 0
+fi
+if [ "$*" = "compose exec -T admin xomtra-admin diagnostics" ]; then
+  [ -f "$STATE/fail_exec" ] && exit 1
+  echo '{"format": 1}'; exit 0
+fi
 if [ "$1 $2" = "compose ps" ]; then
   case "$*" in
     *ExitCode*) [ -f "$STATE/crash" ] && echo "mcp restarting 1"
@@ -320,3 +330,193 @@ def test_upgrade_finishes_an_unfinished_install(env: dict[str, str]) -> None:
     result = _run(_block(*UPGRADE), env, "1.0.0")
     assert result.returncode == 0, result.stderr
     assert "OK: xomtra 1.0.0 runs in" in result.stdout
+
+
+# --- Troubleshooting: the log block redacts before anything is saved (ADR 114) ---------
+
+LOGS = ("troubleshooting.md", "xomtra-logs-")
+DIAGNOSTICS = ("troubleshooting.md", "xomtra-admin diagnostics")
+JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJuZWcxIn0.c2lnbmF0dXJlLXBsYW50ZWQ"
+SAMPLE = f"""\
+ingest-1  | 2026-11-30T21:00:00Z 2026-11-30 21:00:00,000 INFO x: Connecting to http://192.0.2.10:8123/api/websocket
+ingest-1  | 2026-11-30T21:00:01Z 2026-11-30 21:00:01,000 DEBUG x: Authorization: Bearer {JWT}
+mcp-1  | 2026-11-30T21:00:02Z 2026-11-30 21:00:02,000 INFO xomtra.audit: {{"ts": "2026-11-30T21:00:02Z", "username": "jana", "tool": "query_sql", "decision": "allowed"}}
+mcp-1  | 2026-11-30T21:00:02Z 2026-11-30 21:00:02,001 INFO xomtra.audit: {{"username":"jana","decision":"denied"}}
+mcp-1  | 2026-11-30T21:00:03Z 2026-11-30 21:00:03,000 WARNING x: token xmt_0123456789ab_SecretPart-123 refused
+admin-1  | 2026-11-30T21:00:04Z 2026-11-30 21:00:04,000 INFO x: password=hunter2planted mail jana.novak@example.org
+admin-1  | 2026-11-30T21:00:04Z 2026-11-30 21:00:04,001 INFO x: Authorization: Basic dXNlcjpwbGFudGVk
+w-1 | 2026-11-30T21:00:05Z x: person.jana_novak at sensor.bedroom_temp, again person.jana_novak
+worker-1  | 2026-11-30T21:00:06Z INFO x: binary_sensor.front_door from fe80::1:2:3:4 and https://ha.example.org/path
+worker-1  | 2026-11-30T21:00:06Z INFO x: HTTPS://HA.EXAMPLE.NET/api, wss://ha.example.com:8123/ws, [2001:db8::7]:8123, ::1
+worker-1  | 2026-11-30T21:00:07Z 2026-11-30 21:00:07,000 INFO xomtra_mcp.admin.app: started in 0.5 s
+worker-1  | 2026-11-30T21:00:08Z INFO xomtra_mcp.lock.store: held,sensor.attic_temp
+worker-1  | 2026-11-30T21:00:09Z INFO x: sun.sun, group.family_phones, image_processing.porch_cam
+admin-1  | 2026-11-30T21:00:10Z INFO x: token=plantedtok1 secret: plantedsec2 api_key="plantedkey3"
+admin-1  | 2026-11-30T21:00:11Z INFO x: {{"password": "plantedpw4", "SECRET_KEY": 'plantedsk5', "n": 1}}
+"""  # noqa: E501 (real log lines)
+PLANTED = (
+    "192.0.2.10",
+    JWT,
+    "jana",
+    "xmt_0123456789ab",
+    "SecretPart",
+    "hunter2planted",
+    "dXNlcjpwbGFudGVk",
+    "example.org",
+    "EXAMPLE.NET",
+    "example.com",
+    "2001:db8",
+    "::1",
+    "bedroom",
+    "front_door",
+    "attic",
+    "family_phones",
+    "porch_cam",
+    "plantedtok1",
+    "plantedsec2",
+    "plantedkey3",
+    "plantedpw4",
+    "plantedsk5",
+    "fe80::1",
+)
+
+
+def _installed(env: dict[str, str]) -> None:
+    stack = Path(env["ROOT"]) / "srv/xomtra/deploy/compose"
+    stack.mkdir(parents=True)
+    (Path(env["STATE"]) / "dir").write_text(f"{stack}\n")
+
+
+def test_log_block_redacts_and_numbers_entities(env: dict[str, str]) -> None:
+    _installed(env)
+    (Path(env["STATE"]) / "logs").write_text(SAMPLE)
+    result = _run(_block(*LOGS), env, "1.0.0")
+    assert result.returncode == 0, result.stderr
+    (saved,) = Path(env["HOME"]).glob("xomtra-logs-*.txt")
+    assert saved.stat().st_mode & 0o777 == 0o600
+    text = saved.read_text()
+    for planted in PLANTED:
+        assert planted not in text, planted
+    assert '"decision"' not in text  # audit lines left out, whatever their spacing
+    assert "xomtra.audit" not in text
+    assert "person.e1 at sensor.e2, again person.e1" in text  # same entity, same number
+    assert "binary_sensor.e3" in text
+    assert "http://<host>/api/websocket" in text
+    assert "Bearer <token>" in text
+    assert "xomtra_mcp.admin.app: started in 0.5 s" in text  # module names stay
+    assert "2026-11-30T21:00:07Z 2026-11-30 21:00:07,000" in text  # timestamps stay
+    assert "xomtra_mcp.lock.store: held,sensor.e4" in text  # whole entity IDs only
+    assert "Basic <token>" in text
+    assert "sun.e5, group.e6, image_processing.e7" in text
+    assert 'token=<redacted> secret: <redacted> api_key="<redacted>"' in text  # names stay
+    assert '{"password": "<redacted>", "SECRET_KEY": \'<redacted>\', "n": 1}' in text
+    assert "HTTPS://<host>/api, wss://<host>/ws, [<ip6>]:8123, <ip6>" in text
+    assert "docker compose logs --since 24h" in (Path(env["STATE"]) / "log").read_text()
+
+
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+SERVICES = (
+    "mcp-server/src/xomtra_mcp",
+    "mcp-server/src/xomtra_mcp/admin",
+    "ingest/src/xomtra_ingest",
+)
+
+
+def test_services_log_in_the_format_the_block_expects() -> None:
+    for service in SERVICES:
+        main = (REPO / "services" / service / "__main__.py").read_text(encoding="utf-8")
+        assert f'format="{LOG_FORMAT}"' in main, service
+
+
+def _real_audit_lines() -> str:
+    """Audit records as the product logs them: its sink, logger and log format."""
+    import asyncio
+    import io
+    import logging
+
+    from xomtra_mcp import audit
+
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(logging.Formatter(LOG_FORMAT))
+    audit.logger.addHandler(handler)
+    level = audit.logger.level
+    audit.logger.setLevel(logging.INFO)
+    try:
+        for decision, outcome in (("allowed", "ok"), ("denied", "denied")):
+            record = audit.AuditRecord(
+                tool="query_sql",
+                decision=decision,  # type: ignore[arg-type]
+                outcome=outcome,  # type: ignore[arg-type]
+                arguments={"sql": "select 1"},
+                subject="planted-subject-id",
+                username="planted.user",
+                client_id="planted-client",
+            )
+            asyncio.run(audit.LogAuditSink().write(record))
+    finally:
+        audit.logger.removeHandler(handler)
+        audit.logger.setLevel(level)
+    return "".join(
+        f"mcp-1  | 2026-11-30T21:00:00Z {line}\n" for line in stream.getvalue().splitlines()
+    )
+
+
+def test_real_audit_records_are_left_out(env: dict[str, str]) -> None:
+    _installed(env)
+    lines = _real_audit_lines()
+    assert lines.count("planted.user") == 2
+    (Path(env["STATE"]) / "logs").write_text(lines + "mcp-1  | 2026-11-30T21:00:01Z kept\n")
+    result = _run(_block(*LOGS), env, "1.0.0")
+    assert result.returncode == 0, result.stderr
+    (saved,) = Path(env["HOME"]).glob("xomtra-logs-*.txt")
+    assert saved.read_text() == "mcp-1  | 2026-11-30T21:00:01Z kept\n"
+
+
+def test_failed_log_leaves_no_file(env: dict[str, str]) -> None:
+    _installed(env)
+    (Path(env["STATE"]) / "logs").write_text(SAMPLE)
+    (Path(env["STATE"]) / "fail_logs").touch()
+    result = _run(_block(*LOGS), env, "1.0.0")
+    assert result.returncode != 0
+    assert "ERROR" in result.stderr
+    assert "Log of the last" not in result.stdout
+    assert not list(Path(env["HOME"]).glob("xomtra-logs-*"))
+
+
+def test_empty_log_is_not_an_error(env: dict[str, str]) -> None:
+    _installed(env)
+    (Path(env["STATE"]) / "logs").write_text(SAMPLE.splitlines()[2] + "\n")  # audit only
+    result = _run(_block(*LOGS), env, "1.0.0")
+    assert result.returncode == 0, result.stderr
+    (saved,) = Path(env["HOME"]).glob("xomtra-logs-*.txt")
+    assert saved.read_text() == ""
+
+
+@pytest.mark.parametrize("marker", [LOGS, DIAGNOSTICS])
+def test_no_installation_no_file(env: dict[str, str], marker: tuple[str, str]) -> None:
+    result = _run(_block(*marker), env, "1.0.0")
+    assert result.returncode != 0
+    assert "No xomtra installation found" in result.stderr
+    assert not list(Path(env["HOME"]).glob("xomtra-*"))
+
+
+def test_diagnostics_block_saves_a_private_file(env: dict[str, str]) -> None:
+    _installed(env)
+    result = _run(_block(*DIAGNOSTICS), env, "1.0.0")
+    assert result.returncode == 0, result.stderr
+    (saved,) = Path(env["HOME"]).glob("xomtra-diagnostics-*")
+    assert saved.suffix == ".json"
+    assert saved.stat().st_mode & 0o777 == 0o600
+    assert saved.read_text().strip() == '{"format": 1}'
+    log = (Path(env["STATE"]) / "log").read_text()
+    assert "docker compose exec -T admin xomtra-admin diagnostics" in log
+
+
+def test_failed_diagnostics_leave_no_file(env: dict[str, str]) -> None:
+    _installed(env)
+    (Path(env["STATE"]) / "fail_exec").touch()
+    result = _run(_block(*DIAGNOSTICS), env, "1.0.0")
+    assert result.returncode != 0
+    assert "ERROR" in result.stderr
+    assert not list(Path(env["HOME"]).glob("xomtra-diagnostics-*"))
