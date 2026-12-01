@@ -58,7 +58,6 @@ from hacore.ha_connection import HAConnection, StoreError, normalize_url, seal, 
 from hacore.ha_connection import save as save_connection
 from hacore.ha_instance import Identity, InstanceStoreError
 from hacore.migrations import lake as lake_schema
-from hacore.news.store import PostgresNewsStore, Switches
 from xomtra_mcp import __version__
 from xomtra_mcp.access import (
     ADMIN,
@@ -121,7 +120,7 @@ from xomtra_mcp.admin.limits import (
     limits_html,
     over_safe_html,
 )
-from xomtra_mcp.admin.news import NewsJob, build_job, connector, news_edition
+from xomtra_mcp.admin.news import NewsJob, build_job, card_store, news_edition
 from xomtra_mcp.admin.news_card import PATH as NEWS_PATH
 from xomtra_mcp.admin.news_card import NewsCard
 from xomtra_mcp.admin.oidc import EntraOIDC, LoginError, LoginTransaction
@@ -3005,12 +3004,13 @@ class AdminApp:
     def _news_card(self, store: Any) -> NewsCard:
         s = self.settings
         if store is None and s.audit_dsn and s.news:
-            store = PostgresNewsStore(connector(s.audit_dsn))
+            store = card_store(s.audit_dsn)
         return NewsCard(
             store,
             self._audit,
             self._form,
-            configured=Switches(s.news, s.news_count),
+            news=s.news,
+            news_count=s.news_count,
             version=__version__,
             edition=news_edition(s.edition),
         )

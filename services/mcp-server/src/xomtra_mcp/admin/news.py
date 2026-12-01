@@ -170,3 +170,8 @@ def build_job(
         count_enabled=count_enabled,
         switches=store.switches,
     )
+
+
+def card_store(dsn: str) -> PostgresNewsStore:
+    """The store the card News on the Overview reads (no attempt, no network)."""
+    return PostgresNewsStore(connector(dsn))

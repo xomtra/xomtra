@@ -129,14 +129,15 @@ class NewsCard:
         audit: Audit,
         form: Form,
         *,
-        configured: Switches,
+        news: bool,
+        news_count: bool,
         version: str,
         edition: str,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self.store, self.audit, self.form = store, audit, form
         self.configured, self.version, self.edition, self.clock = (
-            configured,
+            Switches(news, news_count),
             version,
             edition,
             clock,
