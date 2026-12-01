@@ -112,7 +112,8 @@ The token is a secret: with it anyone can change the DNS of your zone. Do not pa
 into a chat, an issue or a screenshot. It belongs only into `.env`, which is readable by
 its owner only (`chmod 600`, the install sets it). The block asks for the token without
 showing it (it does not end up in the shell history), writes it to `.env` (replacing an
-older value), checks it at Cloudflare and restarts only Caddy:
+older value), checks it at Cloudflare (it refuses a token that sees no zone or more than one) and, if the
+public mode is already on, restarts only Caddy:
 
 ```bash
 (
@@ -136,12 +137,16 @@ Z=$(printf 'Authorization: Bearer %s\n' "$T" | curl -fsS -H @- "$API/zones" \
 case "$Z" in
   1) echo "OK: the token is active and sees one zone" ;;
   0|"") echo "ERROR: the token sees no zone, add Zone -> Zone -> Read" >&2; exit 1 ;;
-  *) echo "WARNING: the token sees $Z zones, limit it to one" ;;
+  *) echo "ERROR: the token sees $Z zones, limit it to one (Zone Resources)" >&2; exit 1 ;;
 esac
 touch .env && chmod 600 .env
 sed -i '/^CLOUDFLARE_API_TOKEN=/d' .env
 printf 'CLOUDFLARE_API_TOKEN=%s\n' "$T" >> .env
-docker compose up -d caddy
+if grep -qx 'XOMTRA_ACCESS_MODE=public' .env; then
+  docker compose up -d caddy
+else
+  echo "Saved. Continue with step 2 (switch to the public mode)."
+fi
 )
 ```
 

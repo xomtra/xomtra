@@ -13,7 +13,13 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 DOCS = [
     REPO / "docs/setup" / n
-    for n in ("docker.md", "backup.md", "uninstall.md", "troubleshooting.md")
+    for n in (
+        "docker.md",
+        "backup.md",
+        "uninstall.md",
+        "troubleshooting.md",
+        "claude-connector.md",
+    )
 ]
 FIND = "--format '{{.Label \"com.docker.compose.project.working_dir\"}}'"
 
@@ -32,8 +38,8 @@ BLOCKS = _blocks()
 
 
 def test_guides_have_the_blocks() -> None:
-    # install, address, upgrade, backup (x3), stop, delete, diagnostics, log
-    assert len(BLOCKS) == 10
+    # install, address, upgrade, backup (x3), stop, delete, diagnostics, log, Cloudflare token
+    assert len(BLOCKS) == 11
 
 
 @pytest.mark.parametrize(("name", "block"), BLOCKS)
@@ -520,3 +526,67 @@ def test_failed_diagnostics_leave_no_file(env: dict[str, str]) -> None:
     assert result.returncode != 0
     assert "ERROR" in result.stderr
     assert not list(Path(env["HOME"]).glob("xomtra-diagnostics-*"))
+
+
+# --- The Cloudflare token block (claude-connector.md) --------------------------------------
+
+CF_CURL = r"""#!/bin/sh
+# Accepts the token "good"; $STATE/zones holds how many zones it sees.
+h=$(cat)
+case "$h" in "Authorization: Bearer good") ;; *) exit 22 ;; esac
+case "$*" in
+  */user/tokens/verify) echo '{"result":{"status":"active"}}' ;;
+  */zones) echo "{\"result_info\":{\"count\":1,\"total_count\":$(cat "$STATE/zones")}}" ;;
+esac
+"""
+
+
+def _token_run(env: dict[str, str], token: str, zones: int, mode: str) -> tuple[int, str]:
+    script = shutil.which("script")
+    if not script:
+        pytest.skip("needs script(1) for a terminal")
+    stubs = Path(env["PATH"].split(":")[0])
+    (stubs / "curl").write_text(CF_CURL)
+    state = Path(env["STATE"])
+    stack = Path(env["HOME"]) / "xomtra/deploy/compose"
+    stack.mkdir(parents=True, exist_ok=True)
+    (state / "dir").write_text(f"{stack}\n")
+    (state / "zones").write_text(str(zones))
+    (stack / ".env").write_text(f"XOMTRA_ACCESS_MODE={mode}\nCLOUDFLARE_API_TOKEN=old\n")
+    block_file = Path(env["ROOT"]) / "token.sh"
+    block_file.write_text(_block("claude-connector.md", "tokens/verify"))
+    proc = subprocess.run(  # noqa: S603
+        [script, "-qec", f"bash {block_file}", "/dev/null"],
+        input=f"{token}\n",
+        text=True,
+        capture_output=True,
+        env=env,
+        check=False,
+        timeout=20,
+    )
+    return proc.returncode, (stack / ".env").read_text()
+
+
+def test_token_block_saves_a_good_token_and_restarts_caddy(env: dict[str, str]) -> None:
+    code, dotenv = _token_run(env, "good", 1, "public")
+    assert code == 0
+    assert dotenv == "XOMTRA_ACCESS_MODE=public\nCLOUDFLARE_API_TOKEN=good\n"
+    stack = Path(env["HOME"]) / "xomtra/deploy/compose"
+    assert (stack / ".env").stat().st_mode & 0o777 == 0o600
+    assert "docker compose up -d caddy" in (Path(env["STATE"]) / "log").read_text()
+
+
+def test_token_block_in_local_mode_does_not_start_caddy(env: dict[str, str]) -> None:
+    code, dotenv = _token_run(env, "good", 1, "local")
+    assert code == 0
+    assert "CLOUDFLARE_API_TOKEN=good" in dotenv
+    assert "compose up" not in (Path(env["STATE"]) / "log").read_text()
+
+
+@pytest.mark.parametrize(("token", "zones"), [("bad", 1), ("good", 0), ("good", 2)])
+def test_token_block_refuses_and_leaves_env_alone(
+    env: dict[str, str], token: str, zones: int
+) -> None:
+    code, dotenv = _token_run(env, token, zones, "public")
+    assert code != 0
+    assert dotenv == "XOMTRA_ACCESS_MODE=public\nCLOUDFLARE_API_TOKEN=old\n"
