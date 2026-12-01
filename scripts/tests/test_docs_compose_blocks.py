@@ -13,7 +13,13 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 DOCS = [
     REPO / "docs/setup" / n
-    for n in ("docker.md", "backup.md", "uninstall.md", "troubleshooting.md")
+    for n in (
+        "docker.md",
+        "backup.md",
+        "uninstall.md",
+        "troubleshooting.md",
+        "entra-app-registration.md",
+    )
 ]
 FIND = "--format '{{.Label \"com.docker.compose.project.working_dir\"}}'"
 
@@ -32,8 +38,8 @@ BLOCKS = _blocks()
 
 
 def test_guides_have_the_blocks() -> None:
-    # install, address, upgrade, backup (x3), stop, delete, diagnostics, log
-    assert len(BLOCKS) == 10
+    # install, address, upgrade, backup (x3), stop, delete, diagnostics, log, Entra switch
+    assert len(BLOCKS) == 11
 
 
 @pytest.mark.parametrize(("name", "block"), BLOCKS)

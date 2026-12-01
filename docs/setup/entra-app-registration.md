@@ -1,11 +1,29 @@
 # Entra ID app registration
 
-xomtra uses FastMCP's OAuth proxy (`AzureProvider`): Claude talks OAuth 2.1 + dynamic
+With access from the internet, xomtra uses FastMCP's OAuth proxy (`AzureProvider`): Claude talks OAuth 2.1 + dynamic
 client registration to xomtra, xomtra signs the user in at Entra ID with one fixed app
 registration. (Connecting claude.ai directly to Entra does not work today because Entra
 does not support dynamic client registration, tracked as claude.ai MCP issue #506.)
 
 You need: an Entra tenant where you can register applications and grant admin consent.
+
+## Local access or access from the internet
+
+Entra ID works in both access modes, but it signs in to different things:
+
+| | Local access (`XOMTRA_ACCESS_MODE=local`, default) | Access from the internet (`public`) |
+| --- | --- | --- |
+| Entra signs in to | the admin GUI only; MCP clients keep using personal tokens | the admin GUI and the Claude connector |
+| Redirect URIs (Web) | `https://<local-host>/admin/auth/callback` | `https://<public-host>/auth/callback` and `https://<public-host>/admin/auth/callback` |
+| Steps below | 1, 4 (without `mcp.access`), 5, 6, 7 | all |
+| `.env` (Docker) | `XOMTRA_AUTH_MODE` and `XOMTRA_ENTRA_TENANT_ID`, `_CLIENT_ID`, `_CLIENT_SECRET` | the same four |
+
+`<local-host>` is the name or address in your browser's address bar when you open the
+admin GUI (`XOMTRA_LOCAL_HOST`, e.g. `xomtra.home.arpa` or `192.168.1.20`). The redirect
+works in the LAN: the browser follows it, Entra never connects to your server. The server
+itself needs outbound HTTPS to `login.microsoftonline.com`. An installation that already
+runs is switched with the block in
+[Switch an existing installation to Entra ID](#switch-an-existing-installation-to-entra-id).
 
 ## 1. Register the application
 
@@ -15,20 +33,21 @@ Entra admin center → **Identity → Applications → App registrations → New
 | --- | --- |
 | Name | `xomtra MCP` |
 | Supported account types | **Accounts in this organizational directory only** (single tenant) |
-| Redirect URI | platform **Web**, `https://<public-host>/auth/callback` |
+| Redirect URI | platform **Web**, see the [table above](#local-access-or-access-from-the-internet) |
 
 Note **Application (client) ID** and **Directory (tenant) ID** from the Overview page
 → `.env`: `XOMTRA_ENTRA_CLIENT_ID`, `XOMTRA_ENTRA_TENANT_ID`.
 
-For local tests you can add a second Web redirect URI `http://localhost:8000/auth/callback`.
+Add the second Web redirect URI of the public mode under **Authentication → Web →
+Add URI**. For local tests you can add `http://localhost:8000/auth/callback`.
 
-## 2. Use v2 access tokens
+## 2. Use v2 access tokens (access from the internet only)
 
 **Manifest** → set `"requestedAccessTokenVersion": 2` (in the `api` section of the new
 manifest format, `accessTokenAcceptedVersion` in the old one) → Save.
 FastMCP validates the v2 issuer `https://login.microsoftonline.com/<tenant-id>/v2.0`.
 
-## 3. Expose an API scope
+## 3. Expose an API scope (access from the internet only)
 
 **Expose an API** → Application ID URI → **Add** → keep `api://<client-id>` → Save.
 **Add a scope**:
@@ -43,8 +62,8 @@ FastMCP validates the v2 issuer `https://login.microsoftonline.com/<tenant-id>/v
 ## 4. API permissions
 
 **API permissions** → Microsoft Graph, delegated: `openid`, `profile`, `email`,
-`offline_access` (keep `User.Read`). Add your own API → `mcp.access`.
-Then **Grant admin consent for <tenant>**.
+`offline_access` (keep `User.Read`). With access from the internet also add your own
+API → `mcp.access`. Then **Grant admin consent for <tenant>**.
 
 ## 5. Client secret
 
@@ -67,7 +86,7 @@ The first admin of xomtra signs in through a one-time link from the server:
 docker compose exec admin xomtra-admin setup-link
 ```
 
-It prints `https://<public-host>/admin/login?bootstrap=<code>`, valid once for 24 hours.
+It prints `https://<host>/admin/login?bootstrap=<code>`, valid once for 24 hours.
 Whoever signs in through it becomes `xomtra.Admin`. That admin then gives everyone else
 their role on the admin page **Users**: users appear there after their first sign-in
 and have no access until then (only `whoami`). After the last admin left, issue a new
@@ -87,12 +106,91 @@ role xomtra gives. What each role may do is described in
 
 ## `.env` summary
 
+The Docker installation needs only the first four lines in either mode: it derives
+`XOMTRA_BASE_URL` from `XOMTRA_LOCAL_HOST` or `XOMTRA_PUBLIC_HOST` and generates the
+signing key itself. The other lines are for an installation without that (set them
+only when you know you need them; a wrong `XOMTRA_BASE_URL` breaks the redirect):
+
 ```dotenv
 XOMTRA_AUTH_MODE=entra
-XOMTRA_BASE_URL=https://<public-host>
 XOMTRA_ENTRA_TENANT_ID=<tenant-id>
 XOMTRA_ENTRA_CLIENT_ID=<client-id>
 XOMTRA_ENTRA_CLIENT_SECRET=<secret value>
+XOMTRA_BASE_URL=https://<public-host>
 XOMTRA_ENTRA_REQUIRED_SCOPES=mcp.access
 XOMTRA_JWT_SIGNING_KEY=<openssl rand -hex 32>
 ```
+
+## Switch an existing installation to Entra ID
+
+For an installation that signs in with Home Assistant now. The data, the Home Assistant
+connection, the settings and the issued tokens stay (they are in the Docker volumes).
+
+**1.** Register the application (steps above, for your access mode) and keep the
+directory (tenant) id, the application (client) id and the secret value at hand.
+
+**2.** Sign out of the admin GUI.
+
+**3.** Copy the whole block into a terminal on the server and press Enter. It finds the
+installation from its running containers, so it works from any directory (see
+[Find the stack directory](docker.md#find-the-stack-directory)). It asks for the two ids
+and the secret (the secret is not shown), keeps a copy of `.env`, sets the four values
+and recreates only the services `mcp` and `admin`, the only ones that read them; ingest,
+the databases and Caddy keep running. At the end it prints the one-time admin link.
+
+```bash
+(
+set -eu
+D=$(docker ps -a --filter label=com.docker.compose.project=xomtra \
+  --format '{{.Label "com.docker.compose.project.working_dir"}}' | head -n 1)
+case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" >&2; exit 1;; esac
+cd "$D"
+echo "xomtra in $PWD"
+GUID='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+printf 'Directory (tenant) id: ' > /dev/tty
+IFS= read -r TID < /dev/tty
+printf 'Application (client) id: ' > /dev/tty
+IFS= read -r CID < /dev/tty
+for v in "$TID" "$CID"; do
+  printf '%s\n' "$v" | grep -Eqx "$GUID" || { echo "ERROR: '$v' is not an id from Entra" >&2; exit 1; }
+done
+trap 'stty echo < /dev/tty' EXIT
+printf 'Client secret value (input hidden): ' > /dev/tty
+stty -echo < /dev/tty
+IFS= read -r S < /dev/tty
+stty echo < /dev/tty
+echo > /dev/tty
+case "$S" in ""|*[!A-Za-z0-9._~-]*) echo "ERROR: that is not a client secret value" >&2; exit 1;; esac
+touch .env && chmod 600 .env
+cp -p .env ".env.bak-$(date +%Y%m%d-%H%M%S)"
+sed -i -e '/^XOMTRA_AUTH_MODE=/d' -e '/^XOMTRA_ENTRA_TENANT_ID=/d' \
+  -e '/^XOMTRA_ENTRA_CLIENT_ID=/d' -e '/^XOMTRA_ENTRA_CLIENT_SECRET=/d' .env
+printf '%s\n' XOMTRA_AUTH_MODE=entra "XOMTRA_ENTRA_TENANT_ID=$TID" \
+  "XOMTRA_ENTRA_CLIENT_ID=$CID" "XOMTRA_ENTRA_CLIENT_SECRET=$S" >> .env
+docker compose up -d --no-deps mcp admin
+docker compose ps --format 'table {{.Service}}\t{{.Image}}\t{{.Status}}'
+docker compose exec admin xomtra-admin setup-link
+)
+```
+
+**4.** Open the printed link and sign in with the Entra account that should manage
+xomtra; it becomes `xomtra.Admin`. If the block prints *xomtra is set up* instead, an
+Entra admin already exists: sign in at `https://<host>/admin/`.
+
+**5.** Check: the admin GUI signs you in with Microsoft, the page **Users** lists your
+account as `xomtra.Admin`, and the **Audit log** shows the sign-in with the identity
+provider `entra`. If the admin GUI does not start, `docker compose logs admin` in the
+stack directory names the missing value.
+
+**6.** Personal tokens issued before the switch keep working with the role their Home
+Assistant user had, until you revoke them. Issue new ones on **MCP tokens** under your
+Entra account, put them into Claude Desktop and Claude Code, then revoke the old ones
+there.
+
+With access from the internet the same block applies (the Docker installation derives
+`XOMTRA_BASE_URL` from `XOMTRA_PUBLIC_HOST` and generates the signing key itself); do
+steps 2 and 3 of the registration as well. The Claude connector then signs in with Entra
+ID: disconnect it in claude.ai and connect it again.
+
+**Back to Home Assistant:** in the stack directory restore the copy and recreate the two
+services: `cp -p .env.bak-<time> .env && docker compose up -d --no-deps mcp admin`.
