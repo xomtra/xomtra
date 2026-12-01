@@ -164,6 +164,9 @@ forbidden_modules = ["hacore.news"]
 ignore_imports = [
   "xomtra_mcp.admin.news -> hacore.news",
   "xomtra_mcp.admin.news -> hacore.news.*",
+  # The card News on the Overview: reads and shows, never downloads (ADR 075 part 2b).
+  "xomtra_mcp.admin.news_card -> hacore.news.feed",
+  "xomtra_mcp.admin.news_card -> hacore.news.store",
 ]
 
 # ... and no path to it through the admin: the services outside the admin GUI do not

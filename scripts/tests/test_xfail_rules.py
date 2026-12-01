@@ -359,7 +359,7 @@ def test_main_fails_on_a_new_loose_marker_and_warns_on_a_removal(
                 "pull_request": {
                     "number": 7,
                     "labels": [{"name": "infra"}],
-                    "body": "## Definition of done\n## Security impact\nNo.",
+                    "body": "## Definition of done\n## Security impact\nNo.\nReview rounds: 0",
                     "base": {"ref": "main"},
                     "head": {"ref": "x", "sha": "abc123"},
                 },

@@ -25,7 +25,10 @@ def load(name: str) -> ModuleType:
 rules = load("pr_rules")
 ai = load("ai_review")
 
-BODY = "## Summary\n\nx\n\n## Definition of done\n\n- [x] Tests\n\n## Security impact\n\nNo.\n"
+BODY = (
+    "## Summary\n\nx\n\n## Definition of done\n\n- [x] Tests\n\n## Security impact\n\nNo.\n"
+    "\nReview rounds: 0\n"
+)
 
 
 def pr(labels: list[str], body: str = BODY) -> dict[str, Any]:
@@ -45,7 +48,7 @@ def test_a_work_label_and_the_template_are_required() -> None:
     errors, _ = rules.check(pr([]), [])
     assert any("labels" in e for e in errors)
     errors, _ = rules.check(pr(["infra"], "Fixed it."), [])
-    assert len(errors) == 2  # neither section of the template
+    assert len(errors) == 3  # neither section nor the rounds line of the template
 
 
 def test_renovate_is_exempt() -> None:
@@ -59,8 +62,8 @@ def test_renovate_is_exempt() -> None:
 def test_size_goal_counts_code_only() -> None:
     small = files(services__a__tests__test_x=900, uv_dot_lock=300, src__app=399)
     assert rules.check(pr(["analyzy"]), small) == ([], [])
-    _, warnings = rules.check(pr(["analyzy"]), files(src__app=401))
-    assert any("401 changed lines" in w for w in warnings)
+    errors, _ = rules.check(pr(["analyzy"]), files(src__app=401))
+    assert any("401 added and changed lines" in e for e in errors)  # no size exception (ADR 121)
 
 
 def test_unticked_security_boxes_warn() -> None:

@@ -76,9 +76,8 @@ Traffic path: Internet → router port forward 443 → machine → Caddy (TLS, I
 1. **DNS (Cloudflare):** `A <public-host> → <public-ip>`, proxy status **DNS only**
    (grey cloud). With the orange cloud Caddy would see Cloudflare's addresses instead of
    Claude's and the IP rules could not work.
-2. **Cloudflare API token** for the certificate (ACME DNS-01): My Profile → API Tokens →
-   Create token → template *Edit zone DNS*, *Zone Resources* = only your zone, optionally
-   *Client IP Address Filtering* = your public IP.
+2. **Cloudflare API token** for the certificate (ACME DNS-01), limited to your zone:
+   see [Cloudflare API token](#cloudflare-api-token) below.
 3. **Claude's IP ranges:** take the current outbound ranges from Anthropic's
    documentation (*API → IP addresses*, outbound). Re-check them when the connector
    suddenly gets `403`.
@@ -89,16 +88,83 @@ Traffic path: Internet → router port forward 443 → machine → Caddy (TLS, I
    name at the machine: a local DNS record for `<public-host>` pointing to the machine's
    LAN address (router, Pi-hole; recommended), or NAT loopback in the router.
 
+### Cloudflare API token
+
+Caddy uses the token to create the `_acme-challenge` TXT record when it issues the
+certificate and at every renewal (well before it expires). It needs to look up your zone and
+edit its DNS records, nothing else.
+
+1. In the Cloudflare dashboard open **My Profile → API Tokens → Create Token** and use
+   the template **Edit zone DNS**.
+2. **Permissions:** keep `Zone → DNS → Edit` and add a row `Zone → Zone → Read` (the
+   Caddy plugin `caddy-dns/cloudflare` looks up the zone by its name, which needs it).
+3. **Zone Resources:** `Include → Specific zone → <your-zone>`, the one domain with the
+   A record. Not *All zones*.
+4. Optional, **Client IP Address Filtering:** `Is in → <public-ip>`. Only with a static
+   address: after an IP change the renewal fails until you update the filter. If the
+   machine has public IPv6, add that address (or prefix) too, or skip the filter.
+5. Optional, **TTL:** an end date. When the token expires, the next renewal fails and
+   the certificate runs out within weeks; set a reminder and rotate it before.
+   Without a TTL, rotate it at least once a year.
+6. **Continue to summary → Create Token** and copy the value. Cloudflare shows it only
+   once; if you lose it, roll it (below).
+
+The token is a secret: with it anyone can change the DNS of your zone. Do not paste it
+into a chat, an issue or a screenshot. It belongs only into `.env`, which is readable by
+its owner only (`chmod 600`, the install sets it). The block asks for the token without
+showing it (it does not end up in the shell history), checks it at Cloudflare (it refuses a
+token that sees no zone or more than one), only then writes it to `.env` (replacing an
+older value) and restarts only Caddy (in the local mode Caddy ignores the token):
+
+```bash
+(
+set -eu
+D=$(docker ps -a --filter label=com.docker.compose.project=xomtra \
+  --format '{{.Label "com.docker.compose.project.working_dir"}}' | head -n 1)
+case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" >&2; exit 1;; esac
+cd "$D"
+trap 'stty echo < /dev/tty' EXIT
+trap 'exit 130' INT TERM HUP
+printf 'Cloudflare API token (input hidden): ' > /dev/tty
+stty -echo < /dev/tty
+IFS= read -r T < /dev/tty
+stty echo < /dev/tty
+echo > /dev/tty
+case "$T" in ""|*[!A-Za-z0-9_-]*) echo "ERROR: that is not a Cloudflare API token" >&2; exit 1;; esac
+API=https://api.cloudflare.com/client/v4
+NET="ERROR: cannot reach api.cloudflare.com (network, proxy or firewall)"
+R=$(printf 'Authorization: Bearer %s\n' "$T" | curl -sS -H @- "$API/user/tokens/verify") \
+  || { echo "$NET" >&2; exit 1; }
+case "$R" in *'"status":"active"'*) ;; *)
+  echo "ERROR: Cloudflare does not accept the token (create it under My Profile -> API Tokens)" >&2
+  exit 1;; esac
+R=$(printf 'Authorization: Bearer %s\n' "$T" | curl -sS -H @- "$API/zones") \
+  || { echo "$NET" >&2; exit 1; }
+Z=$(printf '%s\n' "$R" | grep -o '"total_count":[0-9]*' | head -n 1 | cut -d: -f2)
+case "$Z" in
+  1) echo "OK: the token is active and sees one zone" ;;
+  0|"") echo "ERROR: the token sees no zone, add Zone -> Zone -> Read" >&2; exit 1 ;;
+  *) echo "ERROR: the token sees $Z zones, limit it to one (Zone Resources)" >&2; exit 1 ;;
+esac
+touch .env && chmod 600 .env
+sed -i '/^CLOUDFLARE_API_TOKEN=/d' .env
+printf 'CLOUDFLARE_API_TOKEN=%s\n' "$T" >> .env
+docker compose up -d caddy
+)
+```
+
+The check shows only that the token is active and which zones it sees; whether it may
+edit DNS shows at the first certificate (`certificate obtained` in the Caddy log).
+
 ## 2. Switch to the public mode
 
-In `xomtra/deploy/compose`, add to `.env` (create it if you have none; keep the
-`*_IMAGE` lines you pinned):
+Save the Cloudflare token first ([block above](#cloudflare-api-token)). Then in
+`~/xomtra/deploy/compose` add to `.env` (keep the `*_IMAGE` lines you pinned):
 
 ```bash
 XOMTRA_ACCESS_MODE=public
 XOMTRA_PUBLIC_HOST=<public-host>
 ACME_EMAIL=<your e-mail for Let's Encrypt>
-CLOUDFLARE_API_TOKEN=<token from step 1.2>
 CLAUDE_IP_RANGES=<ranges from step 1.3, space separated>
 # Home Assistant as this machine reaches it, the same URL as in the admin GUI
 XOMTRA_HA_URL=http://<ha-address>:8123
@@ -166,6 +232,20 @@ In a new chat with the connector enabled, ask Claude to call `whoami` and
 - disconnecting the connector and reconnecting works; restarting the `mcp` container
   does not force a new sign-in (stable `XOMTRA_JWT_SIGNING_KEY` + `/data` volume),
 - the Caddy access log shows `/mcp` requests only from `CLAUDE_IP_RANGES`.
+
+## Rotate the Cloudflare token
+
+Rotate it at least once a year, before its TTL ends, and at once if it may have leaked
+(a shared screenshot, a copied `.env`, a lost backup):
+
+1. Cloudflare dashboard → **My Profile → API Tokens** → the token's menu **⋯ → Roll**.
+   The old value stops working at once and the new one is shown once.
+2. Run the [token block](#cloudflare-api-token) again and paste the new value. It
+   replaces the line in `.env` and restarts Caddy; the certificate stays.
+
+Caddy needs the token only to issue and renew, so a short gap between the two steps does
+not interrupt the connector. If you suspect a leak, also check the zone's DNS records
+and its audit log in Cloudflare for changes you did not make.
 
 ## Back to local access
 
