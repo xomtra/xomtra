@@ -18,8 +18,10 @@ Entra ID works in both access modes, but it signs in to different things:
 | Steps below | 1, 4 (without `mcp.access`), 5, 6, 7 | all |
 | `.env` (Docker) | `XOMTRA_AUTH_MODE` and `XOMTRA_ENTRA_TENANT_ID`, `_CLIENT_ID`, `_CLIENT_SECRET` | the same four |
 
-`<local-host>` is the name or address in your browser's address bar when you open the
-admin GUI (`XOMTRA_LOCAL_HOST`, e.g. `xomtra.home.arpa` or `192.168.1.20`). The redirect
+`<local-host>` is the address the admin GUI runs under, `XOMTRA_LOCAL_HOST` (e.g.
+`xomtra.home.arpa` or `192.168.1.20`) or the detected LAN address when that is empty;
+`docker compose exec admin xomtra-admin setup-link` prints it (*Sign in to the admin GUI
+at https://…/admin/*). Register exactly that and open the admin GUI under it. The redirect
 works in the LAN: the browser follows it, Entra never connects to your server. The server
 itself needs outbound HTTPS to `login.microsoftonline.com`. An installation that already
 runs is switched with the block in
@@ -129,7 +131,9 @@ connection, the settings and the issued tokens stay (they are in the Docker volu
 **1.** Register the application (steps above, for your access mode) and keep the
 directory (tenant) id, the application (client) id and the secret value at hand.
 
-**2.** Sign out of the admin GUI.
+**2.** Sign out of the admin GUI, and ask the other admins to sign out too: a session
+that is still open keeps working until it expires (`XOMTRA_ADMIN_SESSION_HOURS`, 8 hours
+by default), and in Entra mode the page **Users** no longer lists Home Assistant users.
 
 **3.** Copy the whole block into a terminal on the server and press Enter. It finds the
 installation from its running containers, so it works from any directory (see
@@ -141,35 +145,41 @@ the databases and Caddy keep running. At the end it prints the one-time admin li
 ```bash
 (
 set -eu
-D=$(docker ps -a --filter label=com.docker.compose.project=xomtra \
+D=$(docker ps --filter label=com.docker.compose.project=xomtra \
   --format '{{.Label "com.docker.compose.project.working_dir"}}' | sort -u)
 case "$D" in *"
-"*) echo "Containers of xomtra come from more than one directory:" >&2; echo "$D" >&2; exit 1;; esac
+"*) echo "Running containers of xomtra come from more than one directory:" >&2; echo "$D" >&2; exit 1;; esac
 case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" >&2; exit 1;; esac
 cd "$D"
 echo "xomtra in $PWD"
+GUID='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
 printf 'Directory (tenant) id: ' > /dev/tty
 IFS= read -r TID < /dev/tty
 printf 'Application (client) id: ' > /dev/tty
 IFS= read -r CID < /dev/tty
 for v in "$TID" "$CID"; do
   case "$v" in *[!0-9a-fA-F-]*) v= ;; esac
-  [ "${#v}" -eq 36 ] || { echo "ERROR: that is not an id from Entra" >&2; exit 1; }
+  printf '%s\n' "$v" | grep -Eqx "$GUID" || { echo "ERROR: that is not an id from Entra" >&2; exit 1; }
 done
 trap 'stty echo < /dev/tty' EXIT
+trap 'exit 130' INT TERM HUP
 printf 'Client secret value (input hidden): ' > /dev/tty
 stty -echo < /dev/tty
 IFS= read -r S < /dev/tty
 stty echo < /dev/tty
 echo > /dev/tty
 case "$S" in ""|*[!A-Za-z0-9._~-]*) echo "ERROR: that is not a client secret value" >&2; exit 1;; esac
+if printf '%s\n' "$S" | grep -Eqx "$GUID"; then
+  echo "ERROR: that is the secret ID; paste the secret Value" >&2; exit 1
+fi
 touch .env && chmod 600 .env
 cp -p .env ".env.bak-$(date +%Y%m%d-%H%M%S)"
 sed -i -e '/^XOMTRA_AUTH_MODE=/d' -e '/^XOMTRA_ENTRA_TENANT_ID=/d' \
   -e '/^XOMTRA_ENTRA_CLIENT_ID=/d' -e '/^XOMTRA_ENTRA_CLIENT_SECRET=/d' .env
 printf '%s\n' XOMTRA_AUTH_MODE=entra "XOMTRA_ENTRA_TENANT_ID=$TID" \
   "XOMTRA_ENTRA_CLIENT_ID=$CID" "XOMTRA_ENTRA_CLIENT_SECRET=$S" >> .env
-docker compose up -d --no-deps mcp admin
+docker compose up -d --wait --no-deps mcp admin \
+  || { echo "ERROR: see docker compose logs admin in $PWD" >&2; exit 1; }
 docker compose ps --format 'table {{.Service}}\t{{.Image}}\t{{.Status}}'
 docker compose exec admin xomtra-admin setup-link
 )
@@ -190,13 +200,22 @@ stack directory names the missing value.
 **6.** Revoke the old personal tokens. Tokens issued before the switch keep working
 with the role their Home Assistant user had until you revoke them, also for people who
 are not in your Entra tenant. Issue new ones on **MCP tokens** under your Entra account,
-put them into Claude Desktop and Claude Code, then revoke every token whose owner is a
-Home Assistant user there.
+put them into Claude Desktop and Claude Code, then revoke there every token
+of a Home Assistant user (column *user*).
 
 With access from the internet the same block applies (the Docker installation derives
 `XOMTRA_BASE_URL` from `XOMTRA_PUBLIC_HOST` and generates the signing key itself); do
 steps 2 and 3 of the registration as well. The Claude connector then signs in with Entra
 ID: disconnect it in claude.ai and connect it again.
 
-**Back to Home Assistant:** in the stack directory restore the copy and recreate the two
-services: `cp -p .env.bak-<time> .env && docker compose up -d --no-deps mcp admin`.
+Once Entra ID works, delete the `.env.bak-*` copies the block made: a copy from a second
+run holds the secret.
+
+**Back to Home Assistant:** in the stack directory remove the four values and recreate
+the two services (restoring a whole `.env.bak-*` would also bring back old image pins
+after an upgrade in between):
+
+```sh
+sed -i -e '/^XOMTRA_AUTH_MODE=/d' -e '/^XOMTRA_ENTRA_/d' .env
+docker compose up -d --no-deps mcp admin
+```

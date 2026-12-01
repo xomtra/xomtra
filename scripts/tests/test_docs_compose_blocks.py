@@ -103,7 +103,7 @@ DOCKER = r"""#!/bin/sh
 echo "docker $*" >> "$STATE/log"
 case "$1 $2" in
   "ps -aq") [ -f "$STATE/dir" ] && echo 0123456789ab; exit 0 ;;
-  "ps -a") [ -f "$STATE/dir" ] && cat "$STATE/dir"; exit 0 ;;
+  "ps -a"|"ps --filter") [ -f "$STATE/dir" ] && cat "$STATE/dir"; exit 0 ;;
   "volume ls") [ -f "$STATE/volumes" ] && echo xomtra_secrets; exit 0 ;;
   "run --rm") [ -f "$STATE/fail_run" ] && exit 1; exit 0 ;;
 esac
@@ -574,7 +574,7 @@ def test_entra_switch_sets_four_values_and_recreates_two_services(env: dict[str,
     assert backups[0].read_text() == before
     assert backups[0].stat().st_mode & 0o777 == 0o600
     calls = log.read_text().splitlines()
-    assert "docker compose up -d --no-deps mcp admin" in calls
+    assert "docker compose up -d --wait --no-deps mcp admin" in calls
     assert not [c for c in calls if "force-recreate" in c or c == "docker compose up -d"]
     assert calls[-1] == "docker compose exec admin xomtra-admin setup-link"
     assert SECRET not in result.stdout + result.stderr
@@ -593,6 +593,7 @@ def test_entra_switch_twice_keeps_one_value_each(env: dict[str, str]) -> None:
     ("tid", "cid", "secret"),
     [
         ("common", CLIENT, SECRET),
+        ("-" * 36, CLIENT, SECRET),
         (TENANT, "not-an-id", SECRET),
         (TENANT, CLIENT, ""),
         (TENANT, CLIENT, "has space"),
@@ -629,5 +630,21 @@ def test_entra_switch_refuses_containers_from_two_directories(env: dict[str, str
     result = _entra(env, TENANT, CLIENT, SECRET)
     assert result.returncode != 0
     assert "more than one directory" in result.stderr
+    assert "/root/xomtra/deploy/compose" in result.stderr
     assert (stack / ".env").read_text() == before
     assert "compose up" not in log.read_text()
+
+
+def test_entra_switch_refuses_the_secret_id(env: dict[str, str]) -> None:
+    stack = _install(env)
+    before = (stack / ".env").read_text()
+    result = _entra(env, TENANT, CLIENT, CLIENT)
+    assert result.returncode != 0
+    assert "secret ID" in result.stderr
+    assert (stack / ".env").read_text() == before
+
+
+def test_entra_switch_restores_echo_on_interrupt() -> None:
+    block = _block(*ENTRA)
+    assert "trap 'stty echo < /dev/tty' EXIT" in block
+    assert block.index("trap 'exit 130' INT TERM HUP") < block.index("stty -echo")

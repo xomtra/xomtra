@@ -250,14 +250,17 @@ the install block, but not always: another user (root's `~` is `/root`), a moved
 restored installation. Ask Docker instead of guessing:
 
 ```bash
-docker ps -a --filter label=com.docker.compose.project=xomtra \
+docker ps --filter label=com.docker.compose.project=xomtra \
   --format '{{.Label "com.docker.compose.project.working_dir"}}' | sort -u
 ```
 
-It should print one directory; `cd` there before you edit `.env` or run `docker compose`.
-Two or more lines mean that `docker compose` was already run in another copy and some
-containers come from it: find the copy of the version you run (`docker compose ps` in
-each shows the images), run `docker compose up -d` there and move the other copy away.
+It should print one directory, that of the running containers; `cd` there before you
+edit `.env` or run `docker compose`. Do not guess when it prints two or more: then
+`docker compose` was already run in another copy and some containers come from it.
+`docker ps --filter label=com.docker.compose.project=xomtra --format '{{.Names}}\t{{.Image}}\t{{.Label "com.docker.compose.project.working_dir"}}'`
+shows which; run the [upgrade](#upgrade) or `docker compose up -d` in the copy of the
+version you want and move the other copy away. Nothing printed: xomtra is not running
+(`docker ps -a` with the same options also lists stopped containers).
 Never run `docker compose` in another copy of xomtra on the same machine, such as the
 unpacked archive of an older release: it uses the same project name `xomtra`, so
 `docker compose up` there replaces the running containers with that copy's versions
