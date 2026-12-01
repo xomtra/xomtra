@@ -13,7 +13,8 @@ from typing import Any
 
 import pytest
 
-from hacore.news.feed import Item
+from hacore.news.feed import Item, Trust
+from hacore.news.fetch import FetchError
 from hacore.news.schedule import State, after_attempt
 from hacore.news.store import Shown, Switches
 from xomtra_mcp.admin import news as job_mod
@@ -535,8 +536,11 @@ def test_check_now_without_a_job_or_with_false_in_the_configuration(
 
     c = card(Store(), audit, configured=configured)
     job = run if configured.news is False else None  # off: even a job is not used
-    status, _ = asyncio.run(c.check_now(None, {}, render, job))  # type: ignore[arg-type]
-    assert status == 409
+    status, note = asyncio.run(c.check_now(None, {}, render, job))  # type: ignore[arg-type]
+    if configured.news:  # on, but without a job (no audit database)
+        assert (status, "audit database" in note) == (503, True)
+    else:
+        assert (status, "configuration" in note) == (409, True)
     assert calls == []
     assert audit.records == []
 
@@ -601,3 +605,86 @@ def test_a_check_after_todays_attempts_are_over_sends_nothing(
     results = [asyncio.run(job.check_now()) for _ in range(10)]
     assert len(sent) == 4
     assert results[4:] == [job_mod.DONE_TODAY] * 6
+
+
+class SavingStore:
+    """In memory, with save_attempt: the real news.attempt runs against it."""
+
+    def __init__(self, *, readable: bool = True) -> None:
+        self.state: State | None = None
+        self.readable = readable
+
+    def load(self, initial: State) -> tuple[State, Any]:
+        if not self.readable:
+            raise RuntimeError("database down")
+        if self.state is None:
+            self.state = initial
+        return self.state, Trust()
+
+    def save_attempt(self, state: State, now: datetime, result: str, feed: Any = None) -> None:
+        self.state = state
+
+
+def real_job(store: SavingStore, monkeypatch: pytest.MonkeyPatch) -> tuple[NewsJob, list[Any]]:
+    """The job with the real news.attempt; only the download is replaced (it fails)."""
+    sent: list[Any] = []
+
+    def download(*args: Any, **kw: Any) -> Any:
+        sent.append(kw)
+        raise FetchError("503", responded=True)
+
+    monkeypatch.setattr(job_mod.news, "download", download)
+
+    async def write(tool: str, _: dict[str, Any]) -> None:
+        pass
+
+    job = NewsJob(
+        store,  # type: ignore[arg-type]
+        write,
+        version="0.13.0",
+        edition="addon",
+        count_enabled=True,
+        clock=lambda: NOW,
+        rng=random.Random(1),  # noqa: S311 - a test schedule
+        switches=Switches,
+    )
+    return job, sent
+
+
+def test_check_now_and_scheduled_attempts_share_the_daily_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The real attempt path: presses of "check now" mixed with scheduled attempts that
+    hold a stale copy of the state still give at most 4 requests a day, and the count
+    mark goes only once."""
+    store = SavingStore()
+    job, sent = real_job(store, monkeypatch)
+    stale = State(first_due=NOW - timedelta(days=1))
+
+    async def mixed() -> list[str]:
+        out = []
+        for i in range(10):
+            if i % 2:
+                out.append(await job.check_now())
+            else:
+                out.append((await job.check(stale))[1])
+        return out
+
+    results = asyncio.run(mixed())
+    assert len(sent) == 4
+    assert [kw.get("count") for kw in sent] == [True, False, False, False]
+    assert results[4:] == [job_mod.DONE_TODAY] * 6
+    assert store.state is not None
+    assert store.state.done_day == NOW.date()
+
+
+def test_check_now_with_the_state_unreadable_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job, sent = real_job(SavingStore(readable=False), monkeypatch)
+
+    _, result = asyncio.run(job.check(State(first_due=NOW - timedelta(days=1))))
+    assert (sent, result) == ([], "store unavailable")
+    with pytest.raises(RuntimeError):  # check_now: the state is not readable at all
+        asyncio.run(job.check_now())
+    assert sent == []

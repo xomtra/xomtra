@@ -246,12 +246,19 @@ class NewsCard:
         """An admin's "check now" through the job of this process, with all its rules
         (switches, audit, daily limit). Without a job (``XOMTRA_NEWS=false``, no
         database) nothing is attempted."""
-        if not self.configured.news or run is None:
+        if not self.configured.news:
             return await render(
                 request,
                 user,
                 note="<p class=bad>News are off in the configuration.</p>",
                 status_code=409,
+            )
+        if run is None:  # on in the configuration, but no job: no audit database
+            return await render(
+                request,
+                user,
+                note="<p class=bad>News need the audit database.</p>",
+                status_code=503,
             )
         try:  # audited before anything can leave
             await self.audit("news_check_now", user)

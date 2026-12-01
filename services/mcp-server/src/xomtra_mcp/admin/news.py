@@ -125,7 +125,8 @@ class NewsJob:
     async def check_now(self) -> str:
         """An admin's "check now": today's next attempt, brought forward. Same rules as
         a scheduled one (switches, audit, count mark at most once a day); nothing more
-        once today's attempts are over."""
+        once today's attempts are over. The state loaded here is only the first-start
+        value: check() and attempt() read the stored state again under the lock."""
         _, result = await self.check(await self._load())
         return result
 
@@ -136,7 +137,12 @@ class NewsJob:
         count_enabled: bool | None = None,
         once_a_day: bool = True,
     ) -> tuple[schedule.State, str]:
-        """One attempt and its audit record; the count mark only if both allow it."""
+        """One attempt and its audit record; the count mark only if both allow it.
+
+        ``state`` is the caller's copy; attempt() loads the stored state itself (and
+        uses ``state`` only when nothing is stored yet), all under this lock, so a
+        stale copy cannot undo a stored attempt. ``once_a_day=False`` only for tests
+        that read several files in one day; never set it in the application."""
         async with self._lock:
             # Every attempt reads the admin switches itself, whoever calls it (the run
             # loop or a later "check now"); unreadable means an error and no attempt.
