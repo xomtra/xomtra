@@ -267,8 +267,10 @@ anomalies in 3 of its 20 households. The owner gave the consent on 2026-12-01 (r
 with ADR 118 in the project's decisions); the limits box of the admin says that more
 anomalies are false when the heating season starts or ends. The cell of the first
 failure (house_pv_battery, end of March) was at 0.81. Of the inserted events of at least
-6 deviations, the merge hid none; this measures the inserted events only, not every
-later deviation it can hide (see what the merge gives up, above). False change points:
+6 deviations, the merge removed the anomaly of none in this run (`hidden_by_merge_6sd`
+empty; on the exploratory seeds 0-9 it was 4 drifts, all reported by a change point);
+this measures the inserted events only, not every later deviation the merge can hide
+(see what the merge gives up, above). False change points:
 0.18 per 100 counted series (`null_change_points_per_100_series`, change points looked
 for over the last 30 days of each series). Gate β point 2 is met.
 
