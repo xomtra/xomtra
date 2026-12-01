@@ -187,10 +187,16 @@ def _state(connect: Any) -> dict[str, Any]:
         for t in TOKENS
     }
     flags = _as(
-        connect, None, "SELECT ha_user_id, is_admin, is_active FROM access.ha_user ORDER BY 1"
+        connect,
+        None,
+        "SELECT ha_user_id, is_admin, is_active, role, changed_at, changed_by "
+        "FROM access.ha_user ORDER BY 1",
     )
     entra = _as(
-        connect, None, "SELECT principal, role, is_active FROM access.entra_user ORDER BY 1"
+        connect,
+        None,
+        "SELECT principal, role, is_active, changed_at, changed_by FROM access.entra_user "
+        "ORDER BY 1",
     )
     return {"roles": roles, "tokens": tokens, "ha": flags, "entra": entra}
 
@@ -213,6 +219,10 @@ def _everything_the_connector_may_call(connect: Any) -> None:
     _as(connect, MCP, "SELECT * FROM access.verify_token(%s)", (_digest("no-such"),))
     _as(connect, MCP, "SELECT * FROM access.role_grants()")
     _as(connect, MCP, "SELECT audit.purge_expired()")
+    # Read-only functions (no arguments): called so that a side effect would show.
+    _as(connect, MCP, "SELECT * FROM guidance.active_set()")
+    _as(connect, MCP, "SELECT * FROM setup.ha_status()")
+    _as(connect, MCP, "SELECT * FROM setup.time_zone()")
 
 
 def test_connector_role_cannot_raise_any_existing_user_or_token(pg: tuple[Any, str]) -> None:
@@ -239,7 +249,7 @@ def test_connector_role_cannot_raise_any_existing_user_or_token(pg: tuple[Any, s
     assert after["roles"] == before["roles"]
     assert after["tokens"] == before["tokens"]
     # Every column of every row unchanged, except the admin flag of 'a' (lowered).
-    lowered = [(u, False if u == "a" else adm, act) for u, adm, act in before["ha"]]
+    lowered = [(r[0], False if r[0] == "a" else r[1], *r[2:]) for r in before["ha"]]
     assert after["ha"] == lowered
     assert after["entra"] == before["entra"]
 
@@ -417,7 +427,8 @@ def test_entra_user_first_seen_by_the_connector_has_no_role(pg: tuple[Any, str])
 
 
 def test_new_ha_row_from_the_connector_is_corrected_by_the_admin_gui(pg: tuple[Any, str]) -> None:
-    """Residual (documented): the connector records a user it has not seen with the admin
+    """Known gap, left to the maintainer (review of #205), pinned so a change shows:
+    the connector records a user it has not seen with the admin
     flag it passes. The admin GUI's sign-in and HA's user directory overwrite it, and a
     personal token or an admin GUI session only exist after that sign-in."""
     connect, db = pg
