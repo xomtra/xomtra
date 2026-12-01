@@ -4,7 +4,7 @@ part 2b, §5 to §7 and §10).
 Written by a different session than the code (ADR 104), from ADR 075 and the public API
 of the PR: ``AdminApp`` (Overview, ``POST /admin/news``, ``start_news``),
 ``xomtra_mcp.admin.news_card.render_text``, ``xomtra_mcp.admin.news.build_job`` and
-``hacore.news.store.PostgresNewsStore`` with migration audit/0006.
+``hacore.news.store.PostgresNewsStore`` with the migration ``audit/*_news_setting.sql``.
 
 The tests go through the real admin app (session sign-in, role gate, CSRF headers), the
 real Postgres schema ``news`` as the admin role, the real job and the real
@@ -684,7 +684,7 @@ def test_no_change_without_its_audit_record(db: Any) -> None:
 def test_unreadable_switches_mean_no_request(
     db: Any, net: Any, monkeypatch: pytest.MonkeyPatch, break_it: str
 ) -> None:
-    """A database without migration 0006 (an image newer than its migration) or with the
+    """A database without the news.setting migration (an image newer than its migration) or with the
     grant gone: the job must not fall back to "on"."""
     connect, store = db
     sql = {
@@ -870,10 +870,15 @@ def test_no_code_outside_the_news_store_reads_the_news_tables() -> None:
         and "/tests/" not in str(p)
         and pattern.search(p.read_text(errors="ignore"))
     )
-    allowed = {
+    migrations = REPO / "packages/hacore/src/hacore/migrations/audit"
+    # the migrations of schema news, whatever their number after a renumbering
+    news_migrations = {
+        str(p.relative_to(REPO))
+        for p in (*migrations.glob("*_news.sql"), *migrations.glob("*_news_setting.sql"))
+    }
+    assert len(news_migrations) == 2, news_migrations
+    allowed = news_migrations | {
         "packages/hacore/src/hacore/news/store.py",
-        "packages/hacore/src/hacore/migrations/audit/0004_news.sql",
-        "packages/hacore/src/hacore/migrations/audit/0006_news_setting.sql",
         "services/mcp-server/src/xomtra_mcp/admin/news.py",  # its docstring names the table
     }
     assert set(hits) <= allowed, set(hits) - allowed
