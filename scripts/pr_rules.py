@@ -8,11 +8,14 @@ lacks the definition of done of the PR template, when it edits CHANGELOG.md outs
 release branch or adds a fragment of changelog.d/ with a wrong name (ADR 105 point 3).
 Fails when a new versioned migration does not continue the numbers of its component on
 the base branch as it is now: a number used twice, a gap or a number already taken
-(ADR 120). Warns (does not fail) when product code changes without a fragment and when
-the change is larger than about 400 lines without tests, lock files and generated files.
+(ADR 120). Fails when an xfail marker the PR adds or changes is not strict, names no
+finding or expects any Exception (``xfail_rules.py``, ADR 120). Warns (does not fail)
+when product code changes without a fragment, when a removed xfail marker comes with
+other changes of its test file, and when the change is larger than about 400 lines
+without tests, lock files and generated files.
 
-Reads only the event payload, the PR's file list and the base branch's list of
-migrations; needs no secret.
+Reads only the event payload, the PR's file list, the base branch's list of migrations
+and the PR's changed test files; needs no secret.
 """
 
 from __future__ import annotations
@@ -23,8 +26,12 @@ import re
 import sys
 import urllib.parse
 import urllib.request
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any
+
+# The module sits next to this script on the base branch; tests load the script by path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import xfail_rules
 
 LABELS = ("analyzy", "gate-beta", "security", "infra")
 # Renovate's dependency updates carry their own label and no template.
@@ -237,6 +244,25 @@ def base_migrations(repo: str, ref: str) -> dict[str, set[str]]:
     return numbers
 
 
+def head_file(repo: str, path: str, sha: str) -> str:
+    """A file of the PR as it is on ``sha`` (a fork's commit is readable by its SHA)."""
+    url = (
+        f"https://api.github.com/repos/{repo}/contents/{urllib.parse.quote(path)}"
+        f"?ref={urllib.parse.quote(sha, safe='')}"
+    )
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+            "Accept": "application/vnd.github.raw+json",
+            "User-Agent": "xomtra-pr-rules",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 - fixed https URL
+        data: bytes = resp.read()
+    return data.decode("utf-8")
+
+
 def main(event_path: str) -> int:
     with open(event_path, encoding="utf-8") as fh:
         event = json.load(fh)
@@ -248,6 +274,10 @@ def main(event_path: str) -> int:
     if any(MIGRATION.match(name) for name in touched):
         # An error reading the base branch fails the job: unread numbers are not free.
         errors += migration_rules(files, base_migrations(repo, pr["base"]["ref"]))
+    # ADR 120 point 4: the PR's own test files are parsed, never imported or run.
+    head = (pr.get("head") or {}).get("sha", "")
+    errors += xfail_rules.marker_errors(files, lambda path: head_file(repo, path, head))
+    warnings += xfail_rules.removal_warnings(files)
     for w in warnings:
         print(f"::warning::{w}")
     for e in errors:

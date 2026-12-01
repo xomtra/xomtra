@@ -96,6 +96,19 @@ in the maintainer's project records for now and come to `docs/adr/` around the b
   (another session or the maintainer). Example: the fail-closed gate of the AI review
   is tested independently in `scripts/tests/test_ai_review_negative.py`; gaps found
   that way stay as `xfail(strict=True)` until they are fixed.
+- **Findings as xfail.** An open finding is a test marked
+  `@pytest.mark.xfail(strict=True, raises=<its exception>, reason="N189-1 (low): …")`.
+  pytest runs every xfail strict (`xfail_strict`), so the test turns red once the
+  finding is fixed. `pr-rules` fails on an xfail marker the pull request adds or changes
+  when it is not strict, its reason names no finding (`N…`, `F…`, `S…`), it expects any
+  `Exception`, or it is the imperative `pytest.xfail()`; markers the pull request does
+  not touch are not checked. The test pull request is merged into the author's branch
+  right after its review. The fix removes the marker in the same commit and changes
+  nothing else in the test; when the fix comes first, the author of the tests removes
+  the marker. Only the author of the tests changes what a test expects (the maintainer
+  decides when that session has ended). `pr-rules` warns when a pull request removes a
+  marker and changes other lines of the same test file; the AI review and the
+  maintainer then check the test diff.
 - Tests written after the code are reviewed like code: do they test the requirement
   or only the implementation?
 - A destructive change of a database schema (dropping or renaming) takes two steps over
