@@ -748,11 +748,57 @@ def test_result_names_the_rule_never_the_content(caplog: pytest.LogCaptureFixtur
         run(store, files)
     run(store, None, fail=urllib.error.HTTPError(MARKER, 500, MARKER, None, None))  # type: ignore[arg-type]
     run(store, None, fail=OSError(MARKER))
-    assert len(store.results) == 5
+    # Each attempt is stored first as "attempt started" (fail-closed, #162), then its result.
+    assert [r for r in store.results if r != "attempt started"] == store.results[1::2]
+    assert len(store.results[1::2]) == 5
     for result in store.results:
         assert MARKER not in result
         assert len(result) <= 80
     assert MARKER not in caplog.text
+
+
+class ReadOnlyStore(MemoryStore):
+    """Reads work, writes are refused (disk full, a lost grant on news.feed_state)."""
+
+    def save_attempt(self, state: State, now: datetime, result: str, feed: Any = None) -> None:
+        raise RuntimeError("could not extend file: No space left on device")
+
+
+def test_nothing_is_downloaded_when_the_state_cannot_be_stored() -> None:
+    """Fail-closed (maintainer 2026-12-01, #162): no request and no count mark."""
+    for _ in range(5):  # as after five restarts
+        result, opener = run(ReadOnlyStore(), signed(doc(5)))
+        assert result == "store failed"
+        assert opener.requests == []
+
+
+def test_the_attempt_is_stored_before_the_request() -> None:
+    """A crash during the download leaves the count mark spent and a retry scheduled."""
+    store = MemoryStore()
+    opener = FakeOpener(signed(doc(5)))
+    seen: list[tuple[str, int, State]] = []
+    save = store.save_attempt
+
+    def recording(state: State, now: datetime, result: str, feed: Any = None) -> None:
+        seen.append((result, len(opener.requests), state))  # requests made so far
+        save(state, now, result, feed)
+
+    store.save_attempt = recording  # type: ignore[method-assign]
+    news.attempt(
+        store,
+        State(first_due=NOW - timedelta(days=1)),
+        NOW,
+        version="0.12.0",
+        edition="addon",
+        count_enabled=True,
+        keys=KEYS,
+        open_=opener,  # type: ignore[arg-type]
+    )
+    (first, before, claimed), (last, after, _) = seen
+    assert (first, before) == ("attempt started", 0)  # stored before any request
+    assert claimed.counted_day == NOW.date()
+    assert claimed.retry_at is not None
+    assert (last, after) == ("ok seq=5 key=k1", 2)
 
 
 def test_unexpected_error_does_not_leave_the_attempt() -> None:
