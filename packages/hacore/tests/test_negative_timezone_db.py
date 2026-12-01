@@ -35,6 +35,7 @@ NEW_FUNCTIONS = (
     "setup.time_zone_valid(text)",
     "setup.ha_instance_time_zone(uuid,text)",
     "setup.time_zone_effective(text,text,text)",
+    "setup.time_zone_choose(text,text)",
 )
 NEW_TABLES = ("setup.time_zone_change", "setup.ha_instance")
 ZWSP, BOM, RLO = chr(0x200B), chr(0xFEFF), chr(0x202E)  # invisible characters
@@ -254,6 +255,7 @@ def test_only_the_ingest_records_and_only_two_roles_store_the_ha_time_zone(db: D
         "setup.ha_instance_time_zone(uuid,text)": {"audit_admin_user", "ops_user"},
         "setup.time_zone_effective(text,text,text)": {"ops_user"},
         "setup.time_zone_valid(text)": set(),
+        "setup.time_zone_choose(text,text)": {"audit_admin_user"},
     }
     for fn, allowed in grants.items():
         for key, role in db.roles.items():
@@ -283,6 +285,7 @@ def test_security_definer_functions_pin_their_search_path(db: Db) -> None:
         "setup.ha_instance_time_zone(uuid,text)",
         "setup.time_zone_effective(text,text,text)",
         "setup.time_zone_upgrade(boolean,text)",  # 1b, migration 0003
+        "setup.time_zone_choose(text,text)",  # part 2, migration 0005
     }
     for fn, definer, config in got:
         if definer:

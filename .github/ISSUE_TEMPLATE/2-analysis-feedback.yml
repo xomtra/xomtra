@@ -1,0 +1,112 @@
+name: Feedback on a finding
+description: Tell us whether a finding of the analyses was true and useful for your home.
+labels: ["analysis-feedback", "beta"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One form per finding. Your answers help us see how many findings are false alarms
+        and how useful the rest are.
+
+        **This repository is public.** Describe the finding in your own words with generic names,
+        for example "living room temperature" instead of an entity ID, and leave out anything
+        that tells when people are at home.
+  - type: input
+    id: version
+    attributes:
+      label: xomtra version
+      placeholder: "0.12.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: edition
+    attributes:
+      label: Edition
+      options:
+        - Home Assistant add-on
+        - Docker Compose
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of finding
+      options:
+        - A relation between two series
+        - An unusual episode
+        - A lasting change of level
+        - The weekly summary
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: finding
+    attributes:
+      label: The finding
+      description: What xomtra or your AI assistant said, in generic names.
+      placeholder: "The hallway heating rises about 2 hours after the outdoor temperature falls."
+    validations:
+      required: true
+  - type: dropdown
+    id: truth
+    attributes:
+      label: Is it true?
+      description: Compare it with what you know about your home in that time.
+      options:
+        - "True: it really happened or holds"
+        - "False alarm: nothing unusual happened"
+        - "Data problem: a sensor outage, a reset or a wrong value, not the home itself"
+        - "I cannot tell"
+    validations:
+      required: true
+  - type: dropdown
+    id: usefulness
+    attributes:
+      label: How useful is it to your household?
+      description: Take the finding as true and judge whether it is worth your attention.
+      options:
+        - "1 Nothing to learn: obvious, impossible to understand or only about how the data were collected"
+        - "2 Interesting, no action: true to life, but nothing to check or do"
+        - "3 Worth checking: it may point to a fault, a waste, an opportunity or a habit"
+        - "4 Act on it: a concrete action follows with a likely benefit"
+    validations:
+      required: true
+  - type: dropdown
+    id: trivial
+    attributes:
+      label: Is it trivial?
+      description: |
+        Yes when it follows from how the home or the measurement is built: one device measured twice,
+        a value and a helper computed from it, two sensors of the same quantity in one room,
+        known physics such as solar output and sunshine.
+      options:
+        - "Yes"
+        - "No"
+        - "Not sure"
+    validations:
+      required: true
+  - type: dropdown
+    id: action
+    attributes:
+      label: Which kind of action does it most call for?
+      options:
+        - "Fault: something may be broken, wrongly set or measuring wrong"
+        - "Savings: energy or money could be saved"
+        - "Automation: something could be automated or an automation adjusted"
+        - "Behaviour: a habit, comfort or routine could change"
+        - "None"
+    validations:
+      required: true
+  - type: textarea
+    id: comment
+    attributes:
+      label: What really happened, or anything else
+    validations:
+      required: false
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Before you submit
+      options:
+        - label: I used generic names and left out IP addresses, hostnames, tokens and when people are at home.
+          required: true

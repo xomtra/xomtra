@@ -49,13 +49,14 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   `XOMTRA_SETTINGS_KEY` (which decrypts the stored token), and its database role may
   read only the address and version of the connection (`setup.ha_status()`).
   `ha_overview` counts the registries stored in the lake. In the add-on all services
-  share one container and the Supervisor's token, and the MCP port is for the LAN
-  only.
+  share one container, but only the worker and the admin GUI get the Supervisor's
+  token; the MCP server runs as its own user without it (section 9), and the MCP port
+  is for the LAN only.
 - The data are bound to **one Home Assistant instance** (ADR 096): a fingerprint of
   salted hashes of random device and entity ids from the registries (Home Assistant
   does not give its instance UUID over the API). The setup page checks a new URL or
   token before storing it, the ingest after every connect; when another instance
-  answers, nothing of it is written until an admin decides on the page *HA instance*:
+  answers, nothing of it is written until an admin decides on the page *Home Assistant › Instance*:
   keep the data (the new connection is refused), or drop them and start over after a
   typed confirmation.
 - Labels in Home Assistant keep entities out of storage (`xomtra_no_ingest`) or out of the
@@ -98,10 +99,10 @@ Home Assistant and Entra ID only say **who** a caller is: `ha:<user id>` or
 `entra:<tenant id>:<object id>`, never a name or e-mail address, which can change or
 repeat (ADR 098 N7; `XOMTRA_HA_ALLOWED_USERS` takes ids only). The **role** is xomtra's
 own, kept in the audit database (`access.role`, `access.ha_user`, `access.entra_user`)
-and given on the admin page **Access** (ADR 097 B); the table of roles is ready for
+and given on the admin page **Users** (ADR 097 B); the table of roles is ready for
 more roles than the two below. Home Assistant administrators are always `xomtra.Admin`.
 With Entra ID, the app role of a user's first sign-in seeds their role once (upgrade
-from older versions); after that only the page Access counts, and the MCP server reads
+from older versions); after that only the page Users counts, and the MCP server reads
 it through `access.principal_role()` (cached 30 seconds, fails closed).
 
 The policy (`xomtra_mcp/policy.yaml`, ADR 038) maps roles to tools, data views, hidden
@@ -146,7 +147,13 @@ stays on UTC: it consumes a marker table that no service role can read or write,
 no zone name (the pin is always `UTC`) and never replaces a choice of the admin GUI.
 Until it has run, `setup.time_zone()` reports no Home Assistant time zone, so no service
 leaves UTC before the decision. Names that are files of the zone directory but no zone
-(`localtime`, `posixrules`, `posix/…`, `right/…`) are refused.
+(`localtime`, `posixrules`, `posix/…`, `right/…`) are refused, in Python and in
+`setup.time_zone_valid()`.
+
+A time zone chosen in the admin GUI is written only through
+`setup.time_zone_choose(tz, by)` (SECURITY DEFINER, executable by the admin GUI's role
+only), which accepts a zone name or NULL (follow Home Assistant again) and nothing else;
+the choice is appended to `setup.time_zone_change` and written to the audit log.
 
 ## 4. `query_sql` in three layers (ADR 039)
 
@@ -159,7 +166,11 @@ leaves UTC before the decision. Names that are files of the zone directory but n
    DuckDB's catalog views (`duckdb_*`, `sqlite_*`, `pg_*`, `information_schema`).
 2. **Engine:** the lake is attached `READ_ONLY`; external file and network access is
    disabled, Python replacement scans are off and the configuration is locked
-   (`data.py`).
+   (`data.py`). Below the engine the MCP server has no right to write the lake
+   (ADR 107 point 2): it signs in to the DuckLake catalog as `ducklake_reader`, which may
+   only `SELECT` the catalog's tables, and to the object storage (compose) with an
+   identity that may only read and list. In the add-on the lake's files belong to the
+   worker's user and the MCP server may only read them (section 9).
 3. **Policy views:** the query can only name the per-call views from section 3.
 
 Each query has a timeout (`XOMTRA_QUERY_TIMEOUT_SECONDS`).
@@ -179,12 +190,17 @@ stored, the caller gets an error instead of the data.
   section 3; the add-on and the Docker edition use the same roles.
 - **Every page and action names its roles** and the server checks them on every
   request (deny by default, ADR 097 B): anything not named is for `xomtra.Admin`. A
-  user with `xomtra.Reader` gets only their own MCP tokens and the connect instructions;
-  no settings, no audit log, no catalog or findings. A refusal is answered with 403 and
-  written to the audit log.
+  user with `xomtra.Reader` gets only the page My token (the form and their own MCP
+  tokens, no role choice, no links to admin pages; the page of a new token shows how to
+  connect the client); no settings, no audit log, no catalog or findings. A refusal is
+  answered with 403 and written to the audit log. Old addresses of moved pages
+  (`/findings`, `/access`, `/reader`) redirect only after this check, so another role
+  gets 403 and not the new address. The sign-ins of the Claude connector are listed on
+  MCP tokens for admins only (the page is open to every role, the list checks the role
+  again).
 - Sessions live in the database (`access.session`, ADR 098 N5): the cookie carries only
   the session id, every request reads the user's current role, sign-out ends the session
-  and **Disconnect everywhere** on the page Access ends all sessions of a user.
+  and **Disconnect everywhere** on the page Users ends all sessions of a user.
 - With the Home Assistant sign-in the GUI asks Home Assistant who the user is and then
   **revokes the Home Assistant token right away**; it keeps no Home Assistant token of the
   person who signed in.
@@ -200,7 +216,21 @@ stored, the caller gets an error instead of the data.
   it owns the server). A code has 160 random bits, only its SHA-256 hash is stored
   (`access.bootstrap`), it is valid for 24 hours and used up by its first use; a wrong
   code is answered after a delay. The Home Assistant token entered in the setup is stored
-  encrypted with `XOMTRA_SETTINGS_KEY`.
+  encrypted with `XOMTRA_SETTINGS_KEY`. The stored token is sent only to the stored
+  address: a changed address needs the token typed again, so an admin of xomtra who is
+  not an administrator of Home Assistant (Entra ID) cannot send it elsewhere. A refused
+  connection (a changed address without a token, or one that does not answer) is
+  audited as `admin:setup` with its address, never with the token.
+- **Diagnostics (ADR 114):** `/admin/diagnostics` (Admin only, audited; also
+  `xomtra-admin diagnostics` in the container) returns a JSON file built from an
+  allowlist of fields (`xomtra_mcp.admin.diagnostics.FIELDS`); any other key fails the
+  download. No secrets, Home Assistant address (only its class), users, entities, values,
+  findings or audit rows; analysis settings only the operational keys of ADR 113. Nothing
+  is sent: the user shares the file. Logs are not part of it (no Docker socket or
+  Supervisor token in the GUI).
+- **No frames in the log:** the Home Assistant client gives the websockets library its
+  own logger, fixed at INFO, so WebSocket frames (the auth frame carries the access
+  token) are never logged, also with `XOMTRA_LOG_LEVEL=DEBUG`.
 
 ## 7. Network
 
@@ -221,13 +251,52 @@ stored, the caller gets an error instead of the data.
   signing key, session key, settings key, database passwords) at install; nothing secret
   has a default in the code (`config.py`).
 - Each service has its own database role with the least rights it needs (MCP: verify
-  tokens and insert audit records).
+  tokens and insert audit records; the catalog only as `ducklake_reader`, `SELECT` on
+  its tables, also on tables a newer DuckLake adds; ADR 107 point 2). In compose the
+  object storage has two identities: the services that write the lake and one with only
+  `Read` and `List` for the MCP server. SeaweedFS's master, volume server and filer,
+  which need no credentials, listen on the container's loopback only; from the backend
+  network only S3 answers (the upgrade test checks this from the MCP container). `secrets-init` generates the reader's password
+  and keys on the first start of a version that needs them; Postgres roles get their
+  passwords and rights on every start (`ensure-databases.sh`).
 - Home Assistant backups of the add-on keep the keys and Postgres, not the lake.
 
 ## 9. Containers
 
-- Services run as non-root users (`USER 10001` / `10002`), with a read-only root
-  filesystem, `cap_drop: [ALL]` and `no-new-privileges` in `compose.yaml`.
+- Services run as non-root users, with a read-only root filesystem, `cap_drop: [ALL]`
+  and `no-new-privileges` in `compose.yaml`. In compose each service that reads secrets
+  has its own uid (ADR 107 point 5): ingest and worker 10001, Caddy 10002, MCP 10003,
+  admin 10004. All secret files lie in one volume mounted read only, but each file
+  belongs to the uid of its service with mode 0400, so MCP cannot read the settings key
+  (which decrypts the stored Home Assistant token) or the admin keys of `admin.env` and
+  `ingest.env`. A unit test checks that `user:` in `compose.yaml` matches the owners
+  `secrets-init` sets; the upgrade test in CI checks on the running stack that MCP
+  cannot read the other files.
+- `secrets-init` is the one service that runs as root: a one-shot on every start with
+  `CHOWN`, `FOWNER` and `DAC_OVERRIDE` only (not `DAC_READ_SEARCH`, which allows
+  `open_by_handle_at`); it never follows a symlink in the volume. Besides the secrets volume it mounts
+  `mcp-data`, to give the volume of an older installation to uid 10003; on later starts
+  it changes nothing there.
+- The **add-on** (one container, s6-overlay, ADR 107 point 3) runs Postgres as
+  `postgres`, the worker and the admin GUI as `xomtra` (10001) and the MCP server as
+  `xomtra-mcp` (10003). The admin GUI shares the worker's user because it may wipe the
+  lake the worker writes (ADR 096) and DuckDB creates the lake's directories 0755;
+  both hold the Supervisor's token anyway. Its secrets file and home are its own, but
+  with one uid they are no boundary between the two: the worker can read the admin's
+  session key and audit password and vice versa. The boundary is around the MCP server. The image does not set `S6_KEEP_ENV`, so the services do
+  not inherit the container's environment: `/run/s6/container_environment` is root's
+  only, and the run scripts of the worker and the admin GUI hand on
+  `SUPERVISOR_TOKEN` as `XOMTRA_HA_TOKEN`. On every start `init-xomtra` writes one
+  secrets file per service from `/data/secrets.env` (root only) into
+  `/run/xomtra-secrets` (0711), with the consumers and mode 0400 of compose. The MCP
+  server reads the lake's files (others: read) but cannot write them, and it signs in to
+  the catalog as `ducklake_reader` (ADR 107 point 2). It cannot read
+  `/proc/<pid>/environ` of the other services or the worker's spill files. The smoke test of the image checks
+  all of this on the running add-on. What is separated: the MCP server's user, environment
+  and file rights from the others; not the network, the kernel or the container.
+- The MCP server refuses to start when it can read a secrets file next to its own
+  (`XOMTRA_SECRETS_FILE`), for example after a wrong `user:` override; it checks every
+  known name, also where it cannot list the directory (the add-on's is 0711). Without `XOMTRA_SECRETS_FILE` (development, the VM) there is nothing to check.
 - Dagster's web UI is bound to `127.0.0.1` by default and sits behind the admin sign-in.
 
 ## 10. Supply chain
@@ -279,7 +348,7 @@ How to verify a released image: [releasing.md](releasing.md); a build of `main`:
   fixed core rules (no conclusions about a person's presence, sleep or health unless
   asked, only fetched values, xomtra only reads, no jokes about accidents or threats to
   life and health, nothing discriminating, political or religious) and the answer
-  guidelines set chosen on the admin page MCP setup. The sets are kept in the local audit
+  guidelines set chosen on the admin page MCP Guardrails. The sets are kept in the local audit
   database; no text for the model comes from xomtra.com or any other central service.
   Only administrators can change them. They guide the model; they are not a security
   boundary.
@@ -291,7 +360,7 @@ Since 0.8.0 (`XOMTRA_AUTH_MODE=ha` is the default; Entra ID stays an option with
 
 - By default only Home Assistant administrators may connect
   (`XOMTRA_HA_ROLE_MAP=admin=xomtra.Admin,user=`); other HA users need a role on the admin
-  page **Access**.
+  page **Users**.
 - The Claude connector requires two-factor authentication in Home Assistant
   (`XOMTRA_HA_REQUIRE_MFA`, default `true`).
 - Right after sign-in the connector **revokes the user's Home Assistant token**, like the
@@ -302,11 +371,11 @@ Since 0.8.0 (`XOMTRA_AUTH_MODE=ha` is the default; Entra ID stays an option with
   renewal never goes to Home Assistant: xomtra checks the session, the access list and
   the user's state and refuses it once any of them says no (ADR 098).
 - Every request is checked against the session and the access list; **Disconnect** on
-  the page Access ends a sign-in. Removed or deactivated HA users and changed admin
+  the page MCP tokens ends a sign-in. Removed or deactivated HA users and changed admin
   rights take effect within minutes when xomtra's own HA connection uses an
   administrator token: the admin GUI (not the MCP server) reads HA's user list every
   5 minutes into `access.ha_user`. With a token without admin rights xomtra cannot see
-  them; disconnect such users on the page Access.
+  them; disconnect such users on the page Users.
 
 ## 13. Signed news (ADR 075)
 

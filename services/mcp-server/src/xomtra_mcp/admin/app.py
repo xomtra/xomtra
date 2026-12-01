@@ -44,7 +44,16 @@ from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from hacore import ha_instance, lake
-from hacore.analysis_settings import BY_KEY, RETENTION_BY_KEY, RETENTION_SPECS, SPECS, Spec, Value
+from hacore.analysis_settings import (
+    BY_KEY,
+    REMOVED_KEYS,
+    RETENTION_BY_KEY,
+    RETENTION_SPECS,
+    SPECS,
+    Spec,
+    Value,
+)
+from hacore.confidence import NO_PRESENCE
 from hacore.ha_connection import HAConnection, StoreError, normalize_url, seal, unseal
 from hacore.ha_connection import save as save_connection
 from hacore.ha_instance import Identity, InstanceStoreError
@@ -60,17 +69,18 @@ from xomtra_mcp.access import (
     PostgresAccessStore,
     principal,
 )
-from xomtra_mcp.admin import bootstrap, i18n, setup, status, view
+from xomtra_mcp.admin import bootstrap, diagnostics, i18n, setup, status, view
 from xomtra_mcp.admin.analysis import (
     FINDING_TYPES,
-    PREVIEW_KEYS,
     Change,
+    Limits,
     PostgresSettingsStore,
     SettingsStore,
     SettingsStoreError,
     current_findings,
-    preview,
+    fixed_window_over_safe,
     run_confidence,
+    run_limits,
 )
 from xomtra_mcp.admin.answers import AnswersPage
 from xomtra_mcp.admin.bootstrap import (
@@ -104,11 +114,20 @@ from xomtra_mcp.admin.instance import (
 from xomtra_mcp.admin.instance import PATH as INSTANCE_PATH
 from xomtra_mcp.admin.instance import RESET_PATH as INSTANCE_RESET_PATH
 from xomtra_mcp.admin.instance import TITLE as INSTANCE_TITLE
+from xomtra_mcp.admin.limits import (
+    SEASON_ANOMALIES,
+    UNREPORTED_ANOMALIES,
+    limits_html,
+    over_safe_html,
+)
 from xomtra_mcp.admin.news import NewsJob, build_job
 from xomtra_mcp.admin.oidc import EntraOIDC, LoginError, LoginTransaction
 from xomtra_mcp.admin.reader import PATH as READER_PATH
-from xomtra_mcp.admin.reader import ReaderPage, hidden_label, hidden_summary
+from xomtra_mcp.admin.reader import ROLE_PATH as READER_ROLE_PATH
+from xomtra_mcp.admin.reader import ReaderPage
 from xomtra_mcp.admin.session import Signer
+from xomtra_mcp.admin.time_zone import PATH as TIME_ZONE_PATH
+from xomtra_mcp.admin.time_zone import TimeZoneSection
 from xomtra_mcp.admin.view import View, prefix
 from xomtra_mcp.answer_sets import AnswerSetStore, PostgresAnswerSetStore
 from xomtra_mcp.audit import AuditError, AuditRecord, AuditSink, LogAuditSink
@@ -121,7 +140,6 @@ from xomtra_mcp.policy import Policy
 from xomtra_mcp.reader_filter import (
     PostgresReaderFilterStore,
     ReaderFilterStore,
-    ReaderFilterStoreError,
 )
 from xomtra_mcp.tokens import PostgresTokenStore, TokenStore, TokenStoreError, expiry
 
@@ -204,6 +222,18 @@ def _default_ha_port(url: str) -> str | None:
     return parts._replace(netloc=f"{host}:8123").geturl()
 
 
+def _same_ha_url(url: str, stored: str) -> bool:
+    """Whether a normalized URL from the form is the address of the stored connection.
+
+    Exact match after normalization: another spelling of the same host (a name instead
+    of an IP, another port) needs the token again, which is the safe side.
+    """
+    try:
+        return url == normalize_url(stored)
+    except ValueError:
+        return False
+
+
 def ha_host(url: str | None) -> str:
     """The FQDN or IP of the connected Home Assistant, shown instead of its version."""
     parts = urlparse(url or "")
@@ -235,8 +265,8 @@ BACKUP_NOTE = (
     "GB. After a restore xomtra starts a new lake and loads the history again from "
     "Home Assistant, only as far back as Home Assistant still keeps it, and computes "
     "the findings again.<span class=more>For a robust setup with backups of the whole "
-    "history, run xomtra on its own virtual machine (Proxmox, VMware or Docker on "
-    "Linux) and back up that machine.</span></p>"
+    "history, run xomtra on its own machine with Docker on Linux and back up that "
+    "machine.</span></p>"
 )
 
 
@@ -364,6 +394,7 @@ class AdminApp:
         self.answers = AnswersPage(answer_sets, self._audit, self._form)
         if reader_filter is None and dsn:
             reader_filter = PostgresReaderFilterStore(dsn)
+        self.time_zone = TimeZoneSection(settings, self._audit, self._form)
         self.reader = ReaderPage(
             reader_filter,
             data,
@@ -779,7 +810,7 @@ class AdminApp:
             )
             return self._login_failed(
                 "Your account has no access to xomtra yet: an admin of xomtra gives it on "
-                "the page Access.",
+                "the page Users.",
                 status_code=403,
             )
         return await self._start_session(dict(user, roles=[role]))
@@ -815,7 +846,7 @@ class AdminApp:
             )
             return self._login_failed(
                 "Your Home Assistant account has no access to xomtra yet: an administrator "
-                "gives it on the page Access.",
+                "gives it on the page Users.",
                 status_code=403,
             )
         return await self._start_session(user)
@@ -917,7 +948,6 @@ class AdminApp:
                     if lake.get("files_awaiting_deletion") is not None
                     else []
                 ),
-                ("Entities in HA", ha.get("entities"), ""),
                 ("Last data state change", last_state, fresh_cls),
                 ("Last hourly statistic", lake.get("last_statistic"), ""),
             ]
@@ -925,15 +955,66 @@ class AdminApp:
         if ha.get("error"):
             body += connection_error(ha)
         body = self._instance_banner(await self.reset.state()) + body
-        if self.ha.storable:
-            body += (
-                f"<p class=muted><a href='{prefix()}{setup.PATH}'>Change the Home Assistant "
-                "URL or token</a></p>"
-            )
         if disk and disk[1]:
             body += disk[1]
-        body = note + body + await self._findings(request)
+        limits = await self._run_limits()
+        if limits is not None and limits.over_safe_limit:
+            body += over_safe_html(limits.estimate_mib, limits.ram_mib)
+        body = note + body + await self._findings(request, limits)
+        body += (
+            f"<p class=muted><a href='{prefix()}/diagnostics'>Download diagnostics</a> "
+            "for a support request: versions, settings and status, without secrets, "
+            "addresses or entities. It is not sent anywhere; check it before you share "
+            "it.</p>"
+        )
         return HTMLResponse(page("Overview", body, user.get("username")), status_code)
+
+    async def download_diagnostics(self, _: Request, user: dict[str, Any]) -> Response:
+        """The diagnostic bundle as a download (ADR 114); the gate audits the view."""
+        bundle = await diagnostics.collect(self)
+        name = diagnostics.filename(bundle)
+        return Response(
+            json.dumps(bundle, ensure_ascii=False, indent=2, default=str),
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        )
+
+    async def ha_page(self, request: Request, user: dict[str, Any]) -> Response:
+        """Home Assistant > Connection: state of the connection and where it is set."""
+        conn = await asyncio.to_thread(self.ha.get)
+        ha = await status.ha_status(conn.url if conn else None, conn.token if conn else None)
+        if not ha.get("configured"):
+            state = ("Home Assistant", "not configured", "warn")
+        elif ha.get("ok"):
+            state = ("Home Assistant", "reachable", "ok")
+        else:
+            state = ("Home Assistant", "unreachable", "bad")
+        body = cards(
+            [
+                state,
+                ("Address", ha_host(conn.url if conn else None) if conn else None, ""),
+                ("Entities in HA", ha.get("entities"), ""),
+            ]
+        )
+        if ha.get("error"):
+            body += connection_error(ha)
+        if self.ingress:
+            body += (
+                "<p class=muted>The add-on reaches this Home Assistant through the "
+                "Supervisor; there is no URL or token to set.</p>"
+            )
+        elif self.ha.from_env:
+            body += (
+                "<p class=muted>The Home Assistant connection is set in the environment "
+                "(<code>XOMTRA_HA_URL</code>, <code>XOMTRA_HA_TOKEN</code> in .env). Change "
+                "it there and restart xomtra.</p>"
+            )
+        elif self.ha.storable:
+            body += (
+                f"<p><a class=button href='{prefix()}{setup.PATH}'>Change the Home Assistant "
+                "URL or token</a></p>"
+            )
+        return HTMLResponse(page("Home Assistant connection", body, user.get("username")))
 
     def _disk(self) -> tuple[tuple[str, Any, str], str] | None:
         """Card and note on the free space of the lake's disk (ADR 072)."""
@@ -1311,8 +1392,6 @@ class AdminApp:
                 f"placeholder='{e(self._shown(spec, spec.default))}'>"
             )
         buttons = "<button name=action value=save>Save</button>"
-        if spec.key in PREVIEW_KEYS:
-            buttons += " <button name=action value=preview>Preview</button>"
         if stored is not None:
             buttons += " <button name=action value=reset>Reset</button>"
         form = (
@@ -1346,9 +1425,17 @@ class AdminApp:
             "</p>"
             "<p class=muted>A stored value wins over the ingest's environment variable, which "
             "wins over the default. The next analysis run (daily) uses it, without a "
-            "restart. The thresholds set the share of false findings, not their number: a "
-            "larger home rightly finds more.</p>"
+            "restart. The statistical thresholds of the methods (false discovery rates, "
+            "z thresholds, windows of the baseline) are fixed and calibrated, so they are "
+            "not set here (ADR 113).</p>"
         )
+        stored_window = current.get("analysis_window")
+        if stored_window is not None and self.data is not None:
+            limits = await self._run_limits()
+            over, estimate = fixed_window_over_safe(limits, stored_window.value)
+            if over and limits is not None:
+                body += over_safe_html(estimate, limits.ram_mib)
+        body += await self.time_zone.html()
         if any(k in BY_KEY for k in current):
             body += (
                 f"<form class=filters method=post action='{prefix()}/analysis'>"
@@ -1375,6 +1462,8 @@ class AdminApp:
                     if c.value is None
                     else self._shown(BY_KEY[c.key], c.value)
                     if c.key in BY_KEY
+                    else f"{c.value} (no longer applied, ADR 113)"
+                    if c.key in REMOVED_KEYS
                     else c.value,
                     c.changed_by,
                     c.reason,
@@ -1391,7 +1480,7 @@ class AdminApp:
         reason = form.get("reason", "")[:200] or None
         if action == "reset_all" and self.analysis is not None:
             return await self._reset_all(request, user, form.get("confirm") == "1", reason)
-        if spec is None or action not in ("save", "reset", "preview") or self.analysis is None:
+        if spec is None or action not in ("save", "reset") or self.analysis is None:
             return await self.analysis_page(
                 request, user, note="<p class=bad>Unknown setting.</p>", status_code=400
             )
@@ -1403,24 +1492,6 @@ class AdminApp:
                 return await self.analysis_page(
                     request, user, note=f"<p class=bad>{e(err)}</p>", status_code=400
                 )
-        if action == "preview":
-            assert value is not None  # noqa: S101 - parsed above
-            result = (
-                await asyncio.to_thread(preview, self.data, spec.key, value)
-                if self.data is not None
-                else None
-            )
-            if result is None:
-                note = "<p class=warn>No findings to preview yet.</p>"
-            else:
-                note = (
-                    f"<p class=ok>With {e(spec.key)} = {e(self._shown(spec, value))}: "
-                    f"{result['kept']} of {result['now']} current findings remain "
-                    f"({result['kept_unflagged']} of {result['unflagged']} without flags). "
-                    "Exact when tightening; when loosening, weaker candidates that were not "
-                    "stored may also appear. Nothing was saved.</p>"
-                )
-            return await self.analysis_page(request, user, note=note)
         try:
             await asyncio.to_thread(
                 self.analysis.set, spec.key, value, by=user.get("username"), reason=reason
@@ -1438,6 +1509,9 @@ class AdminApp:
                 status_code=503,
             )
         return RedirectResponse(f"{prefix()}/analysis", status_code=303)
+
+    async def time_zone_post(self, request: Request, user: dict[str, Any]) -> Response:
+        return await self.time_zone.post(request, user, self.analysis_page)
 
     async def _reset_all(
         self, request: Request, user: dict[str, Any], confirmed: bool, reason: str | None
@@ -1475,8 +1549,9 @@ class AdminApp:
         query = f"?{request.url.query}" if request.url.query else ""
         return RedirectResponse(f"{prefix()}/{query}", status_code=301)
 
-    async def _findings(self, request: Request) -> str:
-        """Current findings with the filter and the dismissal, for the overview."""
+    async def _findings(self, request: Request, limits: Limits | None = None) -> str:
+        """Current findings with the filter and the dismissal, for the overview, with
+        the limits of the analysis (ADR 078 point 7) next to the low-power indicator."""
         title = "<h2>Current findings</h2>"
         if self.analysis is None:
             return (
@@ -1558,6 +1633,7 @@ class AdminApp:
             {3, 4, 5, 6},
             trusted_html={10},
         )
+        body += UNREPORTED_ANOMALIES + SEASON_ANOMALIES + limits_html(limits)
         body += self._confidence_html(
             await asyncio.to_thread(run_confidence, self.data) if self.data is not None else []
         )
@@ -1614,6 +1690,14 @@ class AdminApp:
                 "see, so a stricter threshold does not help. Assign the entities "
                 "below to areas in Home Assistant; that measurably lowers the false "
                 "findings.</p>"
+            )
+        if any(NO_PRESENCE in (r["reasons"] or []) for r in runs):
+            out += (
+                "<p class=warn>No presence entity was analysed. Whether someone is at home "
+                "drives most of a household, and without an entity that says so (a person "
+                "with the Home Assistant app on the phone, a presence sensor) many "
+                "correlations share that cause. xomtra does not guess the occupancy: treat "
+                "these correlations as hypotheses.</p>"
             )
         if ungrouped:
             out += (
@@ -1705,27 +1789,37 @@ class AdminApp:
     # ---- personal tokens and client setup (local access, ADR 056/059) ---------------
 
     def _entra_note(self) -> str:
-        """Who may use xomtra with Entra ID (there is no page Access then)."""
-        if self.settings.auth_mode != "entra":
+        """Who may use xomtra with Entra ID; for admins only, who give the roles."""
+        if self.settings.auth_mode != "entra" or not view.current.get().admin:
             return ""
         return (
             "<p class=muted>With Entra ID, Entra says who someone is and xomtra gives the "
-            f"role, on the page <a href='{prefix()}/access'>Access</a>.</p>"
+            f"role, on the page <a href='{prefix()}/users'>Users</a>.</p>"
         )
 
     def _local_only(self, user: dict[str, Any], title: str) -> Response | None:
         if self.settings.access_mode == "local" and self.tokens is not None:
             return None
-        body = (
+        return HTMLResponse(page(title, self._local_only_note(), user.get("username")))
+
+    def _local_only_note(self) -> str:
+        return (
             "<p class=warn>Personal tokens are used only in the local access mode "
             "(<code>XOMTRA_ACCESS_MODE=local</code>, see docs/setup/local-access.md). "
             "In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md)."
             "</p>" + self._entra_note()
         )
-        return HTMLResponse(page(title, body, user.get("username")))
+
+    async def _public_tokens(self, user: dict[str, Any]) -> Response | None:
+        """MCP tokens in the public mode: the note, and the connectors for admins."""
+        refused = self._local_only(user, "MCP tokens")
+        if refused is None:
+            return None
+        body = self._local_only_note() + await self._connectors(user)
+        return HTMLResponse(page("MCP tokens", body, user.get("username")))
 
     async def tokens_page(self, request: Request, user: dict[str, Any]) -> Response:
-        refused = self._local_only(user, "MCP tokens")
+        refused = await self._public_tokens(user)
         if refused is not None or self.tokens is None:
             return refused or Response(status_code=404)
         is_admin = ADMIN in (user.get("roles") or [])
@@ -1770,6 +1864,19 @@ class AdminApp:
                     action,
                 ]
             )
+        listing = table(
+            ["id", "user", "description", "role", "created", "expires", "last used", ""],
+            rows,
+            trusted_html={3, 7},
+        )
+        if not is_admin:
+            # My token (HLD kap. 12): the form and the own tokens; the page of a new token
+            # shows how to connect the client.
+            body = (
+                "<p class=muted>Each device or app gets its own token. It is shown once; "
+                "only its hash is stored.</p>" + form + listing
+            )
+            return HTMLResponse(page("MCP tokens", body, user.get("username")))
         body = (
             "<p class=muted>Each device or app gets its own token. A token has your role in "
             "xomtra, like a long-lived token in Home Assistant; you can limit it to the role "
@@ -1779,69 +1886,29 @@ class AdminApp:
             + "<p class=muted>Only assistants on a computer in your local network can "
             "connect, such as Claude Desktop and Claude Code; claude.ai on the web and ChatGPT "
             f"cannot. <a href='{prefix()}/connect'>How to connect Claude and other MCP "
-            "clients</a></p>"
-            + token_flow()
-            + form
-            + table(
-                ["id", "user", "description", "role", "created", "expires", "last used", ""],
-                rows,
-                trusted_html={3, 7},
-            )
+            "clients</a></p>" + token_flow() + form + listing
         )
         return HTMLResponse(page("MCP tokens", body, user.get("username")))
 
     async def _role_cards(self, is_admin: bool) -> str:
-        """The role of a new token (ADR 097): an admin limits it to Reader (the default,
-        with what the Reader does not see) or gives it the admin's own role, with a
-        warning. Everyone else's tokens have their own role."""
+        """The role of a new token (ADR 097): an admin limits it to Reader (the default)
+        or gives it the admin's own role. What a role sees is on the page MCP roles."""
         if not is_admin:
             return (
                 "<input type=hidden name=role value=xomtra.Reader>"
                 "<p class=muted>The token has your role, xomtra.Reader.</p>"
-            )
-        try:
-            setting = await asyncio.to_thread(self.reader.current)
-        except ReaderFilterStoreError:
-            setting = None
-        if setting is None:
-            hidden = "<p class=warn>What the Reader does not see cannot be read now.</p>"
-        else:
-            items, _ = await asyncio.to_thread(hidden_summary, setting, self.data)
-            lines = [
-                f"<li>{hidden_label(h)} <span class=muted>{e(h.entities)}</span></li>"
-                if h.entities is not None
-                else f"<li>{hidden_label(h)}</li>"
-                for h in items
-                if h.entities != 0  # a domain this installation does not have
-            ]
-            if setting.entities:
-                lines.append(
-                    f"<li><span>single entities</span> "
-                    f"<span class=muted>{len(setting.entities)}</span></li>"
-                )
-            if setting.hide_attributes:
-                lines.append("<li>state attributes (free text)</li>")
-            hidden = (
-                "<p class=muted>Hidden from it:</p><ul>" + "".join(lines) + "</ul>"
-                if lines
-                else "<p class=warn>Nothing is hidden from the Reader.</p>"
             )
         return (
             "<div class=rolecards>"
             "<label class=rolecard><span class=rolehead>"
             "<input type=radio name=role value=xomtra.Reader checked> "
             "<b>Limit to xomtra.Reader</b> <span class=badge>recommended</span></span>"
-            "<span class=muted>Measurements, statistics, the catalog and findings; "
-            "people, locations and security devices stay hidden.</span>"
-            f"{hidden}"
-            f"<a href='{prefix()}{READER_PATH}'>Change what is hidden</a></label>"
+            f"<a href='{prefix()}{READER_ROLE_PATH}'>What the Reader sees</a></label>"
             "<label class=rolecard><span class=rolehead>"
             "<input type=radio name=role value=xomtra.Admin> <b>Your role, xomtra.Admin</b>"
             "</span>"
-            "<span class=muted>Sees everything, also people, locations, cameras, locks, "
-            "alarm panels and state attributes, and gets more rows per call.</span>"
-            "<p class=warn>A token is a long-lived key in the client. If it leaks, an "
-            "Admin token reveals more. Use it only on your own device.</p></label>"
+            "<span class=muted>A token is a long-lived key in the client. If it leaks, an "
+            "Admin token reveals more. Use it only on your own device.</span></label>"
             "</div>"
         )
 
@@ -2039,7 +2106,38 @@ class AdminApp:
             + table(["user", "account", "last seen", "role", ""], rows, trusted_html={3, 4})
         )
 
-    async def access_page(self, request: Request, user: dict[str, Any]) -> Response:
+    async def roles_page(self, request: Request, user: dict[str, Any]) -> Response:
+        """MCP roles: the only place that says what a role may see over MCP. The roles
+        are built in (ADR 097); xomtra.Admin is fixed, xomtra.Reader is set on its tab."""
+        rows = [
+            [
+                "xomtra.Admin",
+                "Sees everything, also people, locations, security devices and state attributes.",
+                "fixed",
+            ],
+            [
+                "xomtra.Reader",
+                "Measurements, statistics, the catalog and findings; what is "
+                "hidden from it is set on its tab.",
+                f"<a href='{prefix()}{READER_ROLE_PATH}'>Change what is hidden</a>",
+            ],
+        ]
+        body = (
+            "<p class=muted>A user has one role; their MCP tokens and Claude connectors "
+            "have the same role. An admin may limit a token to xomtra.Reader.</p>"
+            + table(["role", "sees", ""], rows, trusted_html={2})
+            + "<p class=muted>As in the built-in policy; a policy file set with "
+            "XOMTRA_POLICY_FILE can change it.</p>"
+        )
+        return HTMLResponse(page("MCP roles", body, user.get("username")))
+
+    async def reader_redirect(self, request: Request, user: dict[str, Any]) -> Response:
+        """The page Hidden from Reader became MCP roles > xomtra.Reader (HLD kap. 12);
+        behind the role check, so another role gets 403, not where it leads."""
+        return RedirectResponse(f"{prefix()}{READER_ROLE_PATH}", status_code=301)
+
+    async def users_page(self, request: Request, user: dict[str, Any]) -> Response:
+        """Users: who may use xomtra and with which role (Docker with HA or Entra)."""
         refused = self._access_refused(user)
         if refused is not None:
             return refused
@@ -2048,22 +2146,30 @@ class AdminApp:
             users = (
                 await self._entra_users_section(user) if entra else await self._ha_users_section()
             )
-            sessions = (
-                await asyncio.to_thread(self.access.sessions)
-                if self.settings.access_mode == "public" and not entra
-                else None
-            )
         except AccessStoreError:
-            return self._unavailable("Access")
-        body = (
-            users + "<h2>What the Reader does not see</h2>"
-            "<p class=muted>Domains, single entities and state attributes hidden from "
-            "the role xomtra.Reader are set on their own page.</p>"
-            f"<p><a href='{prefix()}{READER_PATH}'>Hidden from Reader</a></p>"
-        )
-        if sessions is not None:
-            body += self._connectors_section(sessions)
-        return HTMLResponse(page("Access", body, user.get("username")))
+            return self._unavailable("Users")
+        return HTMLResponse(page("Users", users, user.get("username")))
+
+    async def access_page(self, request: Request, user: dict[str, Any]) -> Response:
+        """The page Access became Users (HLD kap. 12). The route checks the role first,
+        so another role gets 403, not where it leads."""
+        refused = self._access_refused(user)
+        return refused or RedirectResponse(f"{prefix()}/users", status_code=301)
+
+    async def _connectors(self, user: dict[str, Any]) -> str:
+        """Signed-in Claude connectors (public mode with HA sign-in only), for admins on the
+        page MCP tokens; empty otherwise."""
+        if (
+            self.settings.access_mode != "public"
+            or self.settings.auth_mode != "ha"
+            or ADMIN not in (user.get("roles") or [])
+        ):
+            return ""
+        try:
+            sessions = await asyncio.to_thread(self.access.sessions)
+        except AccessStoreError:
+            return "<p class=bad>The access store or audit is unavailable.</p>"
+        return self._connectors_section(sessions)
 
     def _connectors_section(self, sessions: list[Any]) -> str:
         now = datetime.now(UTC)
@@ -2093,7 +2199,7 @@ class AdminApp:
             "(XOMTRA_HA_REQUIRE_MFA=false)."
         )
         return (
-            "<h2>Connected Claude connectors</h2>"
+            "<h2>Claude connectors</h2>"
             "<p class=muted>Each sign-in of the Claude connector, newest first. xomtra "
             "keeps no Home Assistant token of the user: it is revoked right after the "
             "sign-in. Disconnect stops a sign-in within a minute.</p>"
@@ -2114,7 +2220,7 @@ class AdminApp:
         entra = self.settings.auth_mode == "entra"
         choices = ("", READER, ADMIN) if entra else ("", READER)
         if role not in choices or (entra and key == user.get("principal")):
-            return HTMLResponse(page("Access", "<p class=bad>Not allowed.</p>", None), 400)
+            return HTMLResponse(page("Users", "<p class=bad>Not allowed.</p>", None), 400)
         setter = self.access.set_entra_user_role if entra else self.access.set_ha_user_role
         try:
             done = await asyncio.to_thread(setter, key, role or None, user.get("username"))
@@ -2126,8 +2232,8 @@ class AdminApp:
                 error=None if done else "unknown user",
             )
         except (AccessStoreError, AuditError):
-            return self._unavailable("Access")
-        return RedirectResponse(f"{prefix()}/access", status_code=303)
+            return self._unavailable("Users")
+        return RedirectResponse(f"{prefix()}/users", status_code=303)
 
     async def access_disconnect(self, request: Request, user: dict[str, Any]) -> Response:
         refused = self._access_refused(user)
@@ -2146,8 +2252,8 @@ class AdminApp:
                 error=None if done else "not found or already disconnected",
             )
         except (AccessStoreError, AuditError):
-            return self._unavailable("Access")
-        return RedirectResponse(f"{prefix()}/access", status_code=303)
+            return self._unavailable("Users")
+        return RedirectResponse(f"{prefix()}/tokens", status_code=303)
 
     async def access_disconnect_user(self, request: Request, user: dict[str, Any]) -> Response:
         """Ends every session of a user: admin GUI and Claude connector (ADR 098 N1.1)."""
@@ -2169,8 +2275,8 @@ class AdminApp:
                 arguments={"subject": subject, "sessions": count},
             )
         except (AccessStoreError, AuditError):
-            return self._unavailable("Access")
-        return RedirectResponse(f"{prefix()}/access", status_code=303)
+            return self._unavailable("Users")
+        return RedirectResponse(f"{prefix()}/users", status_code=303)
 
     def _endpoint(self) -> str:
         """MCP endpoint for clients: the setting, else (Ingress) the HA host on :8000."""
@@ -2295,7 +2401,12 @@ class AdminApp:
 
     def _setup_form(self, code: str, current: HAConnection | None, error: str | None) -> str:
         url = current.url if current else ""
-        keep = "<p class=muted>Leave the token empty to keep the stored one.</p>" if current else ""
+        keep = (
+            "<p class=muted>Leave the token empty to keep the stored one. A changed address "
+            "needs the token again.</p>"
+            if current
+            else ""
+        )
         return (
             (f"<p class=bad>{e(error)}</p>" if error else "")
             + "<p>xomtra reads your Home Assistant with a long-lived access token of its own"
@@ -2386,17 +2497,30 @@ class AdminApp:
         who = user.get("username") if user else None
         # A token has no whitespace: a line break or space copied with it (a wrapped
         # terminal line, a trailing newline) would make Home Assistant reject it.
-        token = "".join(form.get("token", "").split()) or (current.token if current else "")
+        token = "".join(form.get("token", "").split())
         try:
             url = normalize_url(form.get("url", ""))
         except ValueError as err:
             body = self._setup_form(code, current, str(err))
             return HTMLResponse(page(title, body, who), 400, headers=self.headers)
+        # The stored token goes only to the address it is stored for: an admin of xomtra
+        # need not be an administrator of Home Assistant (Entra ID), and a changed
+        # address could take the long-lived token, which controls the house (G1).
+        stored = not token and current is not None and _same_ha_url(url, current.url)
+        if stored and current is not None:
+            token = current.token
         if not token:
-            body = self._setup_form(code, current, "Enter the access token.")
+            if current is not None:
+                await self._setup_refused(user, url, "denied", "new address without a token")
+            error = (
+                "A new address needs the access token again."
+                if current
+                else "Enter the access token."
+            )
+            body = self._setup_form(code, current, error)
             return HTMLResponse(page(title, body, who), 400, headers=self.headers)
         ha = await status.ha_status(url, token)
-        if not ha.get("ok") and (with_port := _default_ha_port(url)):
+        if not ha.get("ok") and not stored and (with_port := _default_ha_port(url)):
             # Without a port the address means 80/443, where often something else answers
             # (and may even refuse the token); Home Assistant itself listens on 8123.
             retry = await status.ha_status(with_port, token)
@@ -2408,6 +2532,7 @@ class AdminApp:
                     "8123, for example http://192.168.1.10:8123."
                 )
         if not ha.get("ok"):
+            await self._setup_refused(user, url, "error", str(ha.get("error") or "not reached"))
             body = connection_error(ha) + self._setup_form(code, current, None)
             return HTMLResponse(page(title, body, who), 400, headers=self.headers)
         actor = self._setup_actor(user)
@@ -2429,7 +2554,7 @@ class AdminApp:
             "Home Assistant %s connected at %s by %s", ha["version"], url, actor["username"]
         )
         next_step = (
-            f"<p><a href='{prefix()}/'>Back to the overview</a></p>"
+            f"<p><a href='{prefix()}/ha'>Back to Home Assistant</a></p>"
             if user
             else "<p>Now sign in with your Home Assistant administrator account: "
             f"<a href='{prefix()}/login'>Sign in</a></p>"
@@ -2446,6 +2571,23 @@ class AdminApp:
             "next nightly run.</p>" + next_step
         )
         return HTMLResponse(page(title, body, who), headers=self.headers)
+
+    async def _setup_refused(
+        self, user: dict[str, Any] | None, url: str, outcome: str, error: str
+    ) -> None:
+        """Audits a connection that was not saved (the address, never the token); an
+        unavailable audit only logs, the page still refuses."""
+        try:
+            await self._audit(
+                "setup",
+                self._setup_actor(user),
+                decision="denied" if outcome == "denied" else "allowed",
+                outcome=outcome,
+                error=error[:200],
+                arguments={"url": url},
+            )
+        except AuditError:
+            logger.warning("A refused Home Assistant connection was not audited")
 
     async def _store_connection(
         self, url: str, token: str, ha_version: str | None, actor: dict[str, Any]
@@ -2536,6 +2678,17 @@ class AdminApp:
         body = self.reset.ask(state, Target(identity, url, pending, code), from_setup=True)
         return HTMLResponse(page(title, body, who), 409, headers=self.headers)
 
+    async def _run_limits(self) -> Limits | None:
+        """The limits of the last analysis run, or ``None`` (no lake, no run, or an
+        error: the page then shows no box instead of failing)."""
+        if self.data is None:
+            return None
+        try:
+            return await asyncio.to_thread(run_limits, self.data)
+        except Exception:  # the box must not take the page down
+            logger.warning("reading the analysis limits failed", exc_info=True)
+            return None
+
     def _instance_banner(self, state: ha_instance.Binding | None) -> str:
         if state is None:
             return ""
@@ -2625,7 +2778,7 @@ class AdminApp:
                 502,
             )
         back = (
-            f"<p><a href='{prefix()}/'>Back to the overview</a></p>"
+            f"<p><a href='{prefix()}/ha'>Back to Home Assistant</a></p>"
             if user
             else f"<p><a href='{prefix()}{setup.PATH}'>Connect Home Assistant</a></p>"
         )
@@ -2716,6 +2869,7 @@ class AdminApp:
             Route(PREFIX, root),
             # The overview sends every other role to its tokens (see _role_refused).
             Route(f"{PREFIX}/", p("overview", self.overview)),
+            Route(f"{PREFIX}/diagnostics", p("diagnostics", self.download_diagnostics)),
             Route(f"{PREFIX}/catalog", p("catalog", self.catalog)),
             Route(f"{PREFIX}/drift", p("drift", self.drift)),
             Route(f"{PREFIX}/retention", p("retention", self.retention)),
@@ -2725,12 +2879,18 @@ class AdminApp:
                 methods=["POST"],
             ),
             Route(f"{PREFIX}/audit", p("audit", self.audit_page)),
+            Route(f"{PREFIX}/ha", p("ha", self.ha_page)),
             Route(f"{PREFIX}{INSTANCE_PATH}", p("instance", self.instance_page)),
             Route(f"{PREFIX}{INSTANCE_RESET_PATH}", self.instance_reset, methods=["POST"]),
             Route(f"{PREFIX}/analysis", p("analysis", self.analysis_page)),
             Route(
                 f"{PREFIX}/analysis",
                 p("analysis_setting", self.analysis_post, audit=False),
+                methods=["POST"],
+            ),
+            Route(
+                f"{PREFIX}{TIME_ZONE_PATH}",
+                p("time_zone_setting", self.time_zone_post, audit=False),
                 methods=["POST"],
             ),
             Route(f"{PREFIX}/answers", p("answers", self.answers.show)),
@@ -2763,6 +2923,7 @@ class AdminApp:
                 p("token_revoke", self.token_revoke, audit=False, roles=EVERY_ROLE),
                 methods=["POST"],
             ),
+            Route(f"{PREFIX}/users", p("users", self.users_page)),
             Route(f"{PREFIX}/access", p("access", self.access_page)),
             Route(
                 f"{PREFIX}/access/role",
@@ -2779,7 +2940,10 @@ class AdminApp:
                 p("access_disconnect_user", self.access_disconnect_user, audit=False),
                 methods=["POST"],
             ),
-            Route(f"{PREFIX}{READER_PATH}", p("reader", self.reader.show)),
+            Route(f"{PREFIX}/roles", p("roles", self.roles_page)),
+            # The gate name "reader" stays with the page, so the audit keeps its name.
+            Route(f"{PREFIX}{READER_ROLE_PATH}", p("reader", self.reader.show)),
+            Route(f"{PREFIX}{READER_PATH}", p("reader_redirect", self.reader_redirect)),
             Route(
                 f"{PREFIX}{READER_PATH}",
                 p("reader_filter", self.reader.post, audit=False),

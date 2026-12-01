@@ -1,5 +1,16 @@
 # Contributing
 
+## Bugs, feedback and questions
+
+- Bugs, installation problems and feedback on a finding: open an issue with one of the
+  [forms](https://github.com/xomtra/xomtra/issues/new/choose). The repository is public:
+  leave out IP addresses, hostnames, tokens and data of your Home Assistant.
+- Security vulnerabilities: privately, see [SECURITY.md](SECURITY.md).
+- Questions and ideas: [Discussions](https://github.com/xomtra/xomtra/discussions);
+  support@xomtra.com when it cannot be public.
+
+## Pull requests
+
 - Work on a branch and open a pull request against `main`. `main` requires a PR, green CI,
   the maintainer's approval and linear history (squash merge; ADR 106); the required checks are listed in the ruleset of
   `main` (`lint`, `test`, `trivy`, `build`, and from ADR 103 on `authz-matrix`,

@@ -16,9 +16,8 @@ NEW_MCP=$XOMTRA_MCP_IMAGE
 NEW_INGEST=$XOMTRA_INGEST_IMAGE
 unset XOMTRA_MCP_IMAGE XOMTRA_INGEST_IMAGE
 
-# N-1: the highest stable release tag (pre-releases are not upgrade sources).
-PREV_TAG=${1:-$(git -C "$REPO" ls-remote --tags --refs origin 'v*' | awk -F/ '{print $3}' |
-  grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)}
+# N-1: the highest stable release tag that is not this commit (previous-release.sh).
+PREV_TAG=${1:-$("$REPO/scripts/ci/previous-release.sh" "$REPO")}
 PREV=${PREV_TAG#v}
 echo "Upgrade from $PREV_TAG to this checkout"
 
@@ -99,11 +98,16 @@ con.execute(
 )
 print("sentinel finding written")
 SENTINEL
+# A 0700 tree in mcp-data owned by the previous uid, for the migration of ADR 107 point 5.
+dc exec -T mcp sh -c 'mkdir -p /data/upgrade-seed/x && touch /data/upgrade-seed/x/f &&
+  chmod 700 /data/upgrade-seed /data/upgrade-seed/x'
 dc exec -T dagster-daemon python - < "$REPO/scripts/ci/upgrade_snapshot.py" | tail -n 1 > "$WORK/before.json"
 cat "$WORK/before.json" | cut -c1-400
 
-# 2. The upgrade: the new compose directory over the old one; .env and volumes stay.
-dc stop
+# 2. The upgrade as docs/setup/docker.md describes it: the new compose directory over the
+# old one and `up -d` on the running stack; .env and volumes stay. (Without a stop, so
+# that a service compose does not recreate keeps its old configuration, as it would for
+# a user.)
 cp -a "$REPO/deploy/compose/." "$COMPOSE_DIR/"
 sed -i -E '/^XOMTRA_(MCP|INGEST|CADDY)_IMAGE=/d' "$COMPOSE_DIR/.env"
 {
@@ -145,6 +149,106 @@ for module in xomtra_testing hacore.onboarding hacore.testing; do
     test "$found" = missing || { echo "$module in $service: $found" >&2; exit 1; }
   done
 done
+# ADR 107 point 5: MCP and admin run as their own uid, MCP reads only its own file of the
+# secrets volume, and secrets-init gave the old mcp-data volume to the new uid.
+test "$(dc exec -T mcp id -u)" = 10003
+test "$(dc exec -T admin id -u)" = 10004
+dc exec -T mcp sh -c 'test -r /secrets/mcp.env && test -e /secrets/admin.env &&
+  test -e /secrets/ingest.env && ! test -r /secrets/admin.env && ! test -r /secrets/ingest.env'
+dc exec -T mcp sh -c 'test "$(stat -c %u /data)" = 10003 && touch /data/.upgrade-check && rm /data/.upgrade-check'
+# Content of the previous version (a 0700 tree of 10001) was migrated, not only /data.
+test "$(dc exec -T mcp stat -c %u /data/upgrade-seed/x/f)" = 10003
+# ADR 107 point 2: outside its loopback SeaweedFS listens only on S3 (8333) and its gRPC
+# (18333). An allowlist of the sockets in LISTEN, so that a new listener after an update
+# of SeaweedFS fails here.
+dc exec -T seaweedfs sh -c 'cat /proc/net/tcp; cat /proc/net/tcp6 2>/dev/null || true' | python3 -c '
+import sys
+allowed = {8333, 18333}
+def loopback(addr):  # 127.0.0.0/8 (Docker DNS: 127.0.0.11), ::1, ::ffff:127.x
+    if len(addr) == 8:
+        return addr.endswith("7F")
+    return addr == "00000000000000000000000001000000" or (
+        addr.startswith("0000000000000000FFFF0000") and addr.endswith("7F"))
+open_ports = set()
+for line in sys.stdin:
+    f = line.split()
+    if len(f) > 3 and f[3] == "0A":  # LISTEN
+        addr, port = f[1].rsplit(":", 1)
+        if not loopback(addr):
+            open_ports.add(int(port, 16))
+assert open_ports, "no listener found outside the loopback (S3 must listen)"
+assert open_ports <= allowed, f"SeaweedFS listens outside the loopback on {sorted(open_ports - allowed)}"
+print("SeaweedFS listens outside the loopback only on", sorted(open_ports))
+'
+# ADR 107 point 2: MCP reads the lake of N-1 as ducklake_reader with the read-only S3
+# identity; neither the catalog nor the object storage takes a write from it.
+dc exec -T mcp python - <<'PY'
+import os
+
+import duckdb
+from hacore.lake import LakeSettings, connect
+
+settings = LakeSettings.from_env()
+assert settings.pg_user == "ducklake_reader", settings.pg_user
+con = connect(settings, read_only=True)
+tables = con.execute(
+    "SELECT schema_name, table_name FROM duckdb_tables() WHERE database_name = 'lake'"
+).fetchall()
+assert tables, "MCP sees no table of the lake"
+# A table with rows: a DELETE on an empty table writes nothing and would prove nothing.
+counts = {
+    (s, t): con.execute(f'SELECT count(*) FROM lake."{s}"."{t}"').fetchone()[0] for s, t in tables
+}
+(schema, table), rows = max(counts.items(), key=lambda kv: kv[1])
+assert rows > 0, "no table of the lake has rows"
+print("MCP reads the lake as ducklake_reader:", len(tables), "tables;", f"{schema}.{table}", rows, "rows")
+writer = connect(settings)  # without DuckDB's read only: the permissions must refuse
+for sql in (
+    f'DELETE FROM lake."{schema}"."{table}"',
+    f'DROP TABLE lake."{schema}"."{table}"',
+    f'CREATE TABLE lake."{schema}".adr107_probe AS SELECT 1 AS x',
+):
+    try:
+        writer.execute(sql)
+    except duckdb.Error as err:
+        # A DELETE may stop at the object storage (delete file) before the catalog.
+        msg = str(err).lower()
+        assert "permission denied" in msg or "403" in msg or "access denied" in msg, err
+        print("the lake refuses MCP:", sql.split()[0], type(err).__name__)
+    else:
+        raise SystemExit(f"MCP changed the lake: {sql}")
+check = connect(settings, read_only=True)
+assert check.execute(f'SELECT count(*) FROM lake."{schema}"."{table}"').fetchone()[0] == rows
+import socket
+
+# Master, volume server and filer have no authentication: from MCP only S3 answers.
+socket.create_connection(("seaweedfs", 8333), timeout=5).close()  # control: S3 answers
+for port in (9333, 19333, 8080, 18080, 8888, 18888):
+    try:
+        socket.create_connection(("seaweedfs", port), timeout=5).close()
+    except ConnectionRefusedError:
+        continue
+    raise SystemExit(f"MCP reaches seaweedfs:{port} (no authentication there)")
+print("from MCP, SeaweedFS answers only on S3")
+bucket = os.environ["XOMTRA_S3_BUCKET"]
+try:
+    writer.execute(f"COPY (SELECT 1 AS x) TO 's3://{bucket}/adr107-mcp-write.parquet'")
+except duckdb.Error as err:
+    assert "403" in str(err) or "denied" in str(err).lower(), err
+    print("object storage refuses MCP:", type(err).__name__)
+else:
+    raise SystemExit("MCP wrote into the object storage")
+PY
+# A clean restart after the migration (ADR 107 condition 9) changes nothing.
+rerun=$(dc run --rm --no-deps secrets-init 2>&1) # set -e: a failure stops the script
+echo "$rerun" | tail -n 2
+if echo "$rerun" | grep -q "Owner of"; then
+  echo "secrets-init changed owners again on a later start" >&2
+  exit 1
+fi
+# shellcheck disable=SC2086
+dc up -d --wait --wait-timeout 300 --force-recreate $SERVICES
+test "$(dc exec -T mcp id -u)" = 10003
 # The analyses run on the upgraded data.
 dc exec -T dagster-daemon xomtra-ingest sync
 dc exec -T dagster-daemon xomtra-ingest catalog

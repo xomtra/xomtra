@@ -22,51 +22,62 @@ Ubuntu, `sudo dnf install -y curl` on Fedora and RHEL); git is not needed. Verif
 signatures of the images is optional, with cosign in its container
 ([releasing.md](../releasing.md#installing-a-release)).
 
-## 0. Address (optional, before the first start)
+## 1. Install
 
-Nothing is needed: without settings xomtra uses this machine's LAN address
-(`https://192.168.1.20/`). Reserve that address in your router so that DHCP does not
-change it.
-
-If you want a name instead (`https://xomtra.home.arpa/`), set it in step 1 after the download
-and before the first `docker compose up`:
+Copy the whole block into a terminal on the server (as a user who may run `docker`) and
+press Enter. It downloads the release, checks it against `SHA256SUMS`, unpacks it into
+`~/xomtra`, pins the images of the release, starts the stack and prints the setup link
+for step 3. Nothing has to be filled in:
 
 ```bash
-echo 'XOMTRA_LOCAL_HOST=xomtra.home.arpa' >> .env   # in xomtra/deploy/compose
+(
+set -eu
+VERSION=0.13.1
+if [ -n "$(docker ps -aq --filter label=com.docker.compose.project=xomtra)" ]; then
+  echo "xomtra is already installed on this machine; use the upgrade" >&2; exit 1
+fi
+if [ -n "$(docker volume ls -q --filter label=com.docker.compose.project=xomtra)" ]; then
+  echo "Data of an earlier xomtra are still here (docker volume ls); restore or delete them first" >&2; exit 1
+fi
+T=$(mktemp -d)
+for f in SHA256SUMS "xomtra-$VERSION-compose.tar.gz" "xomtra-$VERSION-images.env"; do
+  curl -fsSL -o "$T/$f" "https://github.com/xomtra/xomtra/releases/download/v$VERSION/$f"
+done
+(cd "$T" && grep -E "  xomtra-$VERSION-(compose\.tar\.gz|images\.env)\$" SHA256SUMS > sums \
+  && [ "$(wc -l < sums)" -eq 2 ] && sha256sum -c sums)
+tar -xzf "$T/xomtra-$VERSION-compose.tar.gz" -C "$HOME"
+cd "$HOME/xomtra/deploy/compose"
+touch .env && chmod 600 .env
+sed -i '/^XOMTRA_[A-Z_]*_IMAGE=/d' .env
+grep '_IMAGE=' "$T/xomtra-$VERSION-images.env" >> .env
+rm -rf "$T"
+echo "Installing xomtra $VERSION in $PWD"
+docker compose up -d
+docker compose exec admin xomtra-admin setup-link
+)
 ```
 
-The name only has to resolve to this machine on the clients (browser, Claude Desktop,
-Claude Code), e.g. a DNS record in your router or Pi-hole; the server itself does not
-look it up, and no public DNS or internet access is needed. xomtra then answers only
-under that name, not under the IP address.
-
-You can change it later (see [Optional settings](#optional-settings-env)), so a final
-name is not a precondition; it only saves you from updating the clients afterwards.
-
-## 1. Start
-
-Download the release, check it, start the stack and print the setup link:
-
-```bash
-VERSION=0.12.1
-curl -fLO "https://github.com/xomtra/xomtra/releases/download/v$VERSION/xomtra-$VERSION-compose.tar.gz"
-curl -fLO "https://github.com/xomtra/xomtra/releases/download/v$VERSION/SHA256SUMS"
-sha256sum --ignore-missing -c SHA256SUMS
-tar -xzf "xomtra-$VERSION-compose.tar.gz"
-cd xomtra/deploy/compose
-docker compose up -d && docker compose exec admin xomtra-admin setup-link
-```
-
-The archive `xomtra-<version>-compose.tar.gz` (a release asset) holds the directory
-`xomtra/deploy/compose` of the release tag; `sha256sum` must print `OK`. The latest
-version is on the [releases page](https://github.com/xomtra/xomtra/releases). A clone
-of the tag (`git clone --depth 1 --branch v$VERSION https://github.com/xomtra/xomtra.git`)
-gives the same directory.
+The archive and `xomtra-<version>-images.env` must both be listed in `SHA256SUMS` and
+both lines must end in `OK`; otherwise, or when a download fails, the block stops before
+it changes anything. It also stops when xomtra is already installed on the machine (then
+use the upgrade below) or when the Docker volumes of an earlier installation are still
+there (restore them with [backup.md](backup.md#restore-a-cold-backup) or delete them
+with [uninstall.md](uninstall.md)). If the first start fails, fix the cause (network,
+disk) and paste the install block again; it unpacks over `~/xomtra` and keeps `.env`. If
+it then says that xomtra is already installed (the containers were created before the
+failure), paste the upgrade block below instead: it finds the unfinished installation
+and starts it. The stack is in
+`~/xomtra/deploy/compose` (the directory `xomtra/deploy/compose` of the release tag);
+the commands below find it themselves, so you do not have to `cd` there. The block
+installs the version written in it; the latest one is on the
+[releases page](https://github.com/xomtra/xomtra/releases). The images are pinned
+with the release's `xomtra-<version>-images.env` (lines `XOMTRA_*_IMAGE=` in `.env`);
+to also check the signatures of the images, see
+[releasing.md](../releasing.md#installing-a-release).
 
 `docker compose up -d` returns once the admin GUI is up (it waits for the databases,
-which takes a minute or two on the first start); the second command then prints the
-one-time setup link for step 2. `docker compose up -d` alone does not print it: run
-`docker compose exec admin xomtra-admin setup-link` afterwards.
+which takes a minute or two on the first start); the last command then prints the
+one-time setup link for step 3.
 
 On the first start the service `secrets-init`:
 
@@ -74,11 +85,41 @@ On the first start the service `secrets-init`:
   service gets a file with only the values it needs, readable only by its user);
 - finds this machine's address in the LAN; the admin GUI is then at
   `https://<that address>/admin/` (the local access mode, LAN only). Open it the first
-  time through the setup link (step 2).
+  time through the setup link (step 3).
 
 Later starts keep everything; a new version only adds keys it introduces.
 
-## 2. Connect Home Assistant
+## 2. Address (optional)
+
+Without settings xomtra uses this machine's LAN address (`https://192.168.1.20/`).
+Reserve that address in your router so that DHCP does not change it.
+
+If you want a name instead (`https://xomtra.home.arpa/`), do this before you open the
+setup link and connect clients. Replace `xomtra.home.arpa` in the block with your name
+(the only thing to change) and run it; it restarts the stack and prints a new setup
+link:
+
+```bash
+(
+set -eu
+D=$(docker ps -a --filter label=com.docker.compose.project=xomtra \
+  --format '{{.Label "com.docker.compose.project.working_dir"}}' | head -n 1)
+case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" >&2; exit 1;; esac
+cd "$D"
+sed -i '/^XOMTRA_LOCAL_HOST=/d' .env
+echo 'XOMTRA_LOCAL_HOST=xomtra.home.arpa' >> .env
+docker compose up -d --force-recreate
+docker compose exec admin xomtra-admin setup-link
+)
+```
+
+The name only has to resolve to this machine on the clients (browser, Claude Desktop,
+Claude Code), e.g. a DNS record in your router or Pi-hole; the server itself does not
+look it up, and no public DNS or internet access is needed. xomtra then answers only
+under that name, not under the IP address. You can change it later the same way; then
+the clients' URL (MCP endpoint, bookmarks) has to be updated.
+
+## 3. Connect Home Assistant
 
 The installation ends with the one-time setup link:
 
@@ -88,10 +129,15 @@ Finish the setup of xomtra in a browser on your network:
     https://192.168.1.20/admin/setup?code=ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ23-4567
 ```
 
-The link works **once**, for 24 hours (ADR 098). Print a new one at any time with
-`docker compose exec admin xomtra-admin setup-link`; one is also in the log of the admin
-container (`docker compose logs admin`) after every start until Home Assistant is
-connected.
+The link works **once**, for 24 hours (ADR 098). Print a new one at any time, from any
+directory:
+
+```bash
+docker exec xomtra-admin-1 xomtra-admin setup-link
+```
+
+One is also in the log of the admin container (`docker logs xomtra-admin-1`) after
+every start until Home Assistant is connected.
 
 Open it in a browser in your LAN. The browser warns about the certificate (xomtra uses
 its own certificate authority in the LAN, see [local access](local-access.md#2-trust-the-servers-certificate));
@@ -106,7 +152,7 @@ xomtra checks the connection before it saves it; the token is stored encrypted i
 database, not in a file. The code stops working once Home Assistant is connected. The
 live stream and the history import start right away (within 15 seconds).
 
-## 3. Sign in and connect Claude
+## 4. Sign in and connect Claude
 
 Open `https://<address>/admin/` and sign in with your **Home Assistant administrator**
 account. Then continue with [local access](local-access.md#3-issue-a-token): issue a
@@ -118,8 +164,9 @@ after `docker compose restart ingest-stream`.
 
 ## Optional settings (.env)
 
-Every setting has a default. To change one, copy `.env.example` to `.env` and set only
-what you need, for example:
+Every setting has a default. To change one, add it to `.env` in the stack directory
+(`~/xomtra/deploy/compose` after the install above; `.env.example` lists all of them),
+for example:
 
 | Setting | Default | When to change it |
 | --- | --- | --- |
@@ -132,11 +179,19 @@ what you need, for example:
 **Time zone (ADR 108).** The lake stores UTC. The time zone decides when the daily jobs
 run (retention 03:30, catalog 04:15, weekly findings Monday 07:00), where days and weeks
 of the MCP tools begin, and the hour of the day and day of the week in the analyses. The
-first of these wins: `XOMTRA_TIMEZONE`, the time zone of the connected Home Assistant
-(Settings → System → General), the container's `TZ` (not set by default), else UTC with
-a warning in the log. A change, also in Home Assistant, takes effect within 10 minutes
-without a restart. An installation upgraded from 0.11 or older without
-`XOMTRA_TIMEZONE` keeps UTC (a pin below `XOMTRA_TIMEZONE`, so setting it still wins).
+first of these wins:
+
+1. the time zone chosen in the admin GUI (*Analysis parameters*, section *Time zone*);
+2. `XOMTRA_TIMEZONE`;
+3. for an installation upgraded from 0.11 or older without `XOMTRA_TIMEZONE`: UTC, as
+   before the upgrade (*Follow Home Assistant* in the admin GUI removes this pin);
+4. the time zone of the connected Home Assistant (Settings → System → General);
+5. the container's `TZ` (not set by default);
+6. UTC, with a warning in the log and in the admin GUI.
+
+The admin GUI shows the time zone in use and its source. A change takes effect within
+10 minutes without a restart; a change in Home Assistant counts only where no source
+above it is set.
 
 `./init-env.sh` asks these questions and writes `.env` for you (answer `local` to the
 access mode). After changing `.env`,
@@ -170,36 +225,95 @@ each with its restore, are in [backup.md](backup.md).
 
 ## Upgrade
 
-Read the upgrade notes of the new version in the
-[CHANGELOG](https://github.com/xomtra/xomtra/blob/main/CHANGELOG.md), back up
-([backup.md](backup.md)), then unpack the new archive over the old one in the same
-parent directory (your `.env` is not in the archive and stays) and start it:
+Read the upgrade notes of the versions between yours and the new one in the
+[CHANGELOG](https://github.com/xomtra/xomtra/blob/main/CHANGELOG.md). Then back up
+with the cold backup ([backup.md](backup.md#cold-backup-simplest); copy-paste, it
+finds the installation itself, stops the stack for a few minutes and starts it again):
 
 ```bash
-VERSION=<new version>
-curl -fLO "https://github.com/xomtra/xomtra/releases/download/v$VERSION/xomtra-$VERSION-compose.tar.gz"
-curl -fLO "https://github.com/xomtra/xomtra/releases/download/v$VERSION/SHA256SUMS"
-sha256sum --ignore-missing -c SHA256SUMS
-tar -xzf "xomtra-$VERSION-compose.tar.gz"
-cd xomtra/deploy/compose
+(
+set -eu
+D=$(docker ps -a --filter label=com.docker.compose.project=xomtra \
+  --format '{{.Label "com.docker.compose.project.working_dir"}}' | head -n 1)
+case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" >&2; exit 1;; esac
+B="$HOME/xomtra-backup/$(date +%F-%H%M)"
+mkdir -p "$B" && chmod 700 "$HOME/xomtra-backup" "$B"
+cd "$D"
+trap 'docker compose up -d' EXIT
+docker compose stop
+for v in secrets postgres-data seaweedfs-data caddy-data; do
+  docker run --rm -v "xomtra_$v":/v:ro -v "$B":/b alpine \
+    sh -c "umask 077 && tar czf /b/$v.tgz -C /v ."
+done
+[ ! -f .env ] || cp -p .env "$B/"
+ls -lh "$B"
+echo "Backup in $B (it holds every key: keep it like a password)"
+)
+```
+
+Then copy this block into a terminal on the server, from any directory. It finds the
+installation, finds the latest version, downloads and checks it, keeps a copy of your
+`.env` (`.env.bak-<date>`), unpacks the release over the old one (your `.env` and the
+Docker volumes stay), replaces the image pins in `.env` with those of the new release,
+pulls the images and starts them:
+
+```bash
+(
+set -eu
+D=$(docker ps -a --filter label=com.docker.compose.project=xomtra \
+  --format '{{.Label "com.docker.compose.project.working_dir"}}' | head -n 1)
+case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" >&2; exit 1;; esac
+VERSION=$(curl -fsSLo /dev/null -w '%{url_effective}' https://github.com/xomtra/xomtra/releases/latest | sed 's|.*/tag/v||')
+echo "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || { echo "Could not find the latest version" >&2; exit 1; }
+echo "Upgrading xomtra in $D to $VERSION"
+T=$(mktemp -d)
+for f in SHA256SUMS "xomtra-$VERSION-compose.tar.gz" "xomtra-$VERSION-images.env"; do
+  curl -fsSL -o "$T/$f" "https://github.com/xomtra/xomtra/releases/download/v$VERSION/$f"
+done
+(cd "$T" && grep -E "  xomtra-$VERSION-(compose\.tar\.gz|images\.env)\$" SHA256SUMS > sums \
+  && [ "$(wc -l < sums)" -eq 2 ] && sha256sum -c sums)
+cd "$D"
+CUR=$(grep -o 'xomtra-mcp:[0-9][0-9.]*' .env 2>/dev/null | head -n 1 | cut -d: -f2 || true)
+if [ -n "$CUR" ] && [ "$(echo "$CUR $VERSION" | xargs -n 1 | sort -V | tail -n 1)" != "$VERSION" ]; then
+  echo "Installed $CUR is newer than $VERSION; nothing changed" >&2; exit 1
+fi
+touch .env && chmod 600 .env
+cp -p .env ".env.bak-$(date +%Y%m%d-%H%M%S)"
+tar -xzf "$T/xomtra-$VERSION-compose.tar.gz" -C "$D/../../.."
+sed -i '/^XOMTRA_[A-Z_]*_IMAGE=/d' .env
+grep '_IMAGE=' "$T/xomtra-$VERSION-images.env" >> .env
+rm -rf "$T"
+docker compose pull --quiet
 docker compose up -d
+docker compose ps --format 'table {{.Service}}\t{{.Image}}\t{{.Status}}'
+OLD=$(docker compose ps --format '{{.Service}} {{.Image}}' | grep ' ghcr.io/xomtra/' | grep -Ev ":$VERSION(@|\$)" || true)
+if [ -n "$OLD" ]; then echo "ERROR: still on an old image:" >&2; echo "$OLD" >&2; exit 1; fi
+BAD=$(docker compose ps -a --format '{{.Service}} {{.State}} {{.ExitCode}}' \
+  | awk '$2 != "running" && !($2 == "exited" && $3 == "0")')
+if [ -n "$BAD" ]; then echo "ERROR: not running (see docker compose logs):" >&2; echo "$BAD" >&2; exit 1; fi
+echo "OK: xomtra $VERSION runs in $D"
+)
 ```
 
-With a clone instead: `git fetch --tags && git checkout v<new version>` in it, then
-`docker compose up -d`.
+At the end it lists every running service with its image, checks that each xomtra
+service (`ghcr.io/xomtra/…`) has the image of the new version (`postgres` and
+`seaweedfs` keep their own images) and that every service is running, except one-shot
+services such as `migrate` that have ended with exit code 0. It ends with
+`OK: xomtra <version> runs in …`, or with `ERROR` and the services concerned; then see
+`docker compose logs <service>` in the printed directory. The block never goes back to an older
+version: when the installed version is newer than the latest release, it stops without
+a change. The block can be pasted again: when a
+download, `docker compose pull` or the start fails, fix the cause (network, disk) and
+run it again; it unpacks and pins the same release once more. To go back to the old
+version instead, see [Schema versions and going back](#schema-versions-and-going-back).
 
-Lines `XOMTRA_MCP_IMAGE`, `XOMTRA_INGEST_IMAGE` and `XOMTRA_CADDY_IMAGE` in your `.env`
-(an `.env` copied from an `.env.example` before 0.12 has them) pin the images of the old
-version: the stack then keeps running the old images and the service `migrate` fails.
-Remove or comment them out before `docker compose up -d`, unless you pin on purpose
-(then set the lines of the new release's `xomtra-<version>-images.env`):
+The block always replaces the lines `XOMTRA_*_IMAGE=` in `.env` with the pins of the new
+release, also lines you set on purpose. The copies `.env.bak-<date>` are readable only
+by you (mode 0600, like `.env`); they may hold the Home Assistant token if you set
+`XOMTRA_HA_TOKEN`, so delete old ones once the new version runs.
 
-```bash
-grep -n '_IMAGE=' .env
-sed -i.bak -e '/^XOMTRA_MCP_IMAGE=/s/^/#/' -e '/^XOMTRA_INGEST_IMAGE=/s/^/#/' \
-  -e '/^XOMTRA_CADDY_IMAGE=/s/^/#/' .env
-rm .env.bak   # the copy holds the same secrets as .env
-```
+With a clone instead of the archive: `git fetch --tags && git checkout v<new version>`
+in it, then `docker compose up -d`.
 
 ### Schema versions and going back
 

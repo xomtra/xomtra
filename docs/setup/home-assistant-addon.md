@@ -49,15 +49,16 @@ the user in and its Ingress proxy (the Supervisor, `172.30.32.2`) passes the use
 (`XOMTRA_AUTH_MODE=ingress`) and refuses everything else. The sidebar entry only hides
 the panel from other users; the GUI itself checks that the user is a Home Assistant
 administrator (the groups the Supervisor sends, or else Home Assistant's user list) and
-gives other users only the role an admin gave them on the page *Access*, otherwise it
-refuses them. If Home Assistant's user list cannot be read, nobody is an admin of
+refuses every other user for whom xomtra's database holds no role. The add-on has no
+page *Users* to set one, so normally only Home Assistant administrators get in. If Home Assistant's user list cannot be read, nobody is an admin of
 xomtra until it can. Every page view is in the
 audit with the Home Assistant user. Port 8100 is not published outside the add-on.
 
-Pages: overview, catalog, drift, retention, findings, analysis settings, audit, personal
-tokens and connecting clients (with the Claude Desktop extension). The Dagster UI of the
-full edition does not exist here. Without the `mcp_url` option, the connect page assumes
-`http://<the host you opened Home Assistant on>:8000/mcp`.
+Menu: Overview (with the findings), Home Assistant, MCP roles, MCP tokens (with connecting
+clients and the Claude Desktop extension), MCP Guardrails, Data (catalog, entity changes,
+retention, analysis parameters) and Audit log; the page Users exists only in the Docker
+edition. The Dagster UI of the full edition does not exist here. Without the `mcp_url`
+option, the connect page assumes `http://<the host you opened Home Assistant on>:8000/mcp`.
 
 ## Data
 

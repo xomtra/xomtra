@@ -1,31 +1,50 @@
-# Admin GUI and Dagster UI (phase 1a.3)
+# Admin GUI and Dagster UI
 
 `https://<public-host>/admin/` (or `https://<local-host>/admin/` in [local access](local-access.md))
 shows the state of the installation. Sign-in with a
 [Home Assistant administrator account](ha-login.md) (default) or, with
-`XOMTRA_AUTH_MODE=entra`, with Entra ID. The page **Access** gives users their role in
-xomtra (ADR 097 B): Home Assistant users the role `xomtra.Reader` (HA administrators are
-always `xomtra.Admin`), Entra users `xomtra.Reader` or `xomtra.Admin`, each with
-**Disconnect everywhere**; in the public access mode it also lists the sign-ins of the
-Claude connector, each with **Disconnect**.
+`XOMTRA_AUTH_MODE=entra`, with Entra ID.
 
 Every page and action names the roles that may use it, checked on the server for every
-request; anything not named is for `xomtra.Admin` only. Users with the role
-`xomtra.Reader` see only **MCP tokens** (their own: issue, list, revoke) and how to
-connect clients; every other page is refused and the refusal is in the audit log.
+request; anything not named is for `xomtra.Admin` only. Users with any other role
+(`xomtra.Reader`) see one item, **My token**: their own tokens (issue, list, revoke),
+and the page of a new token shows how to connect the client; every other page is
+refused and the refusal is in the audit log.
 
-| Page | Content |
+The menu of an admin has eight items (the Dagster UI of the standard edition, last row, is opened by its address, not from the menu); pages of one item are tabs under its heading.
+Old addresses (`/findings`, `/access`, `/reader`) redirect to the new pages after the
+role check, so other roles get a refusal, not the redirect.
+
+| Item | Tabs and content |
 | --- | --- |
-| Overview | Home Assistant connection (version, latency, entities), last state and statistic in the lake, catalog by kind with stale entities, drift of the last 7 days |
-| Catalog | searchable entity profile (kind, change rate, value range, stale, range shift) |
-| Drift | changes between daily profiles, last 30 days |
-| Retention | retention periods of states, 5-minute and hourly statistics, each with its cut-off date, a form to change it and the history of changes; size of every lake table |
-| Findings | confidence of the last correlation runs (low power, area coverage, analysed entities without an area, ADR 067), current findings with *Dismiss* (for good or for 30/90/365 days, with a reason) and the list of dismissed findings with *Undo* |
-| Analysis parameters | thresholds of correlations, anomalies and change points (target q, minimum \|r\|, z cap, windows, method, display of indirect and common-factor relations), with a preview of their effect on the current findings and the history of changes |
-| HA instance | the Home Assistant instance the data belong to (name, data ID, bound since, last check), a conflict when another instance answers at the connection, the history of instances and of resets of the data (ADR 096) |
-| Audit log | last 200 calls of MCP tools and of this GUI, with the identity provider (`entra`, `ha`, `token`) |
-| MCP tokens | local access only: issue and revoke personal tokens (admins all, everyone else their own), connect instructions and the Claude Desktop extension ([local access](local-access.md)) |
-| Dagster | the Dagster UI (`/admin/dagster/`): runs, schedules, launching jobs |
+| Overview `/` | cards (Home Assistant, free disk, Data Lake size, last state and statistic), warnings (instance conflict, full disk, unreachable Home Assistant), the current findings with *Dismiss* (for good or for 30/90/365 days, with a reason), the box *Analysis limits* and the memory warning (below), the confidence of the last correlation runs (low power, area coverage, presence, ADR 067), the dismissed findings with *Undo*, and **Download diagnostics** (`/diagnostics`, ADR 114: a JSON file for a support request; see below) |
+| Home Assistant | **Connection** `/ha`: state, address and entities of the connection and where it is set (the Supervisor in the add-on, `.env`, or *Change the Home Assistant URL or token*, which opens `/setup`); **Instance** `/instance`: the Home Assistant instance the data belong to (name, data ID, bound since, last check), a conflict when another instance answers, the history of instances and resets (ADR 096) |
+| Users `/users` | Docker with Home Assistant or Entra sign-in only: users and their role in xomtra (ADR 097 B): Home Assistant users the role `xomtra.Reader` (HA administrators are always `xomtra.Admin`), Entra users `xomtra.Reader` or `xomtra.Admin`, each with **Disconnect everywhere** |
+| MCP roles `/roles` | the built-in roles and what they see; tab **xomtra.Reader** (`/roles/xomtra.Reader`): hidden domains, location patterns, exceptions for single entities, state attributes, views and rows per call, with the history of changes |
+| MCP tokens `/tokens` | local access mode: issue and revoke personal tokens (admins all, limited to `xomtra.Reader` by default), tab **Connect client** (`/connect`) with the Claude Desktop extension ([local access](local-access.md)); public mode with Home Assistant sign-in: the sign-ins of the Claude connector, each with **Disconnect** |
+| MCP Guardrails `/answers` | the answer guidelines sets (ADR 090); not a security boundary, the MCP roles are |
+| Data | **Catalog** `/catalog`: entities per kind and the searchable entity profile (kind, change rate, value range, stale, range shift); **Entity changes** `/drift`: counts of the last 7 days and the changes of the last 30 days; **Retention** `/retention`: retention periods with their cut-off dates and history, the size of every lake table; **Analysis parameters** `/analysis`: the operational settings of the analysis (window, anomalies on or off, findings kept, display of structural relations, time zone) and the history of changes |
+| Audit log `/audit` | last 200 calls of MCP tools and of this GUI, with the identity provider (`entra`, `ha`, `token`) |
+| Dagster | the Dagster UI (`/admin/dagster/`, standard edition): runs, schedules, launching jobs |
+
+### Diagnostics (ADR 114)
+
+**Download diagnostics** at the end of the overview saves
+`xomtra-diagnostics-<version>-<date>.json` for a support request: the versions and the
+edition, memory, CPUs and free disk, the access and sign-in modes, the time zone and
+its source, the analysis parameters and retention changed here, whether Home Assistant is reachable
+(only the kind of its address, such as `private` or `local-name`, its version and the
+number of areas, devices and entities), the size and freshness of the Data Lake and the
+number of active tokens per role. It holds no tokens, passwords or keys, no address
+(only its kind), no users, no entity IDs or names (only counts), no values and no
+findings; the list of fields is fixed in the code and checked by a
+test. xomtra sends it nowhere: you attach it to a GitHub issue or send it to
+support@xomtra.com yourself, after reading it. Only `xomtra.Admin` can download it, and
+each download is in the audit log. When the GUI does not open:
+`docker compose exec admin xomtra-admin diagnostics > xomtra-diagnostics.json`.
+
+The bundle does not contain logs: the admin GUI cannot read the logs of the other
+services (that would need the Docker socket or a Supervisor token, ADR 107).
 
 ### Home Assistant instance of the data (ADR 096)
 
@@ -48,7 +67,7 @@ When another instance answers:
   data and start over with the new instance. **No** stores nothing and nothing changes.
 - **Connection in the environment** (`XOMTRA_HA_URL`, the add-on restored into another
   Home Assistant) or an address that now reaches another instance: the ingest writes
-  nothing new and the *Overview* and **HA instance** show the conflict. Fix the
+  nothing new and the *Overview* and **Home Assistant › Instance** show the conflict. Fix the
   connection, or choose *Start over with the new instance*.
 
 Starting over asks, in this order: whether to back up the data first (an export to a
@@ -77,10 +96,13 @@ Home Assistant still keeps). Changes are stored like the analysis settings (sche
 `analysis` of the audit database, with who, when, value and reason) and every change is
 in the audit (`admin:retention_setting`, with the previous value).
 
-### Analysis parameters (ADR 060)
+### Analysis parameters (ADR 060, ADR 113)
 
-A value saved on this page wins over the ingest's environment variable
-(`XOMTRA_CORRELATION_MAX_Q`, …), which wins over the default. The next analysis run
+The page sets only operational parameters: the analysis window (`auto` or a fixed number
+of days), anomalies and change points on or off, how many findings are kept, how
+structural relations are shown, and the time zone. A value saved on this page wins over
+the ingest's environment variable (`XOMTRA_ANALYSIS_WINDOW`, …), which wins over the
+default. The next analysis run
 (daily) uses it; nothing restarts. *Reset* hands the setting back to the environment or
 the default. Changes are kept as a history (who, when, value, reason) in the schema
 `analysis` of the audit database and every change is in the audit. The GUI's role may
@@ -88,10 +110,36 @@ only read and append there; the ingest's role may only call
 `analysis.current_settings()`. If the ingest cannot reach the database, it runs with the
 environment and logs a warning.
 
-*Preview* counts the current findings that would remain with a stricter target q or
-minimum |r|. It is exact when tightening; a looser value may also bring back weaker
-candidates that were not stored. The thresholds set the rate of false findings, not
-their number: a larger home rightly finds more (ADR 060, ADR 062).
+The statistical parameters of the methods (target false discovery rates, z thresholds,
+minimum |r|, coverage, lags, windows of the baseline and of the change points, the
+method) are not set here (ADR 113): the core is fixed (ADR 090) and calibrated for the
+rate of false findings of Gate β, and results of installations stay comparable. Values
+stored for them by an earlier version stay in the history, marked as no longer applied,
+and the analysis ignores them; the environment variables still set them for
+development and evaluation.
+
+### Analysis limits (ADR 078)
+
+The *Overview* says what the analysis leaves out, so a missing finding is not read as
+"nothing there":
+
+- Under the findings: anomalies are reported for the last 7 days only and only when
+  they stand out at a controlled rate of false findings; a missing anomaly does not mean
+  that nothing happened. Beside it: in winter and when the heating season starts or
+  ends, more of the reported anomalies are false, because the usual week of a series
+  is not yet adjusted for the outside temperature (planned for 1.0, ADR 079; measured
+  per season in docs/analysis-evaluation.md).
+- The box **Analysis limits**, when the long correlation window of the last run is
+  shorter than 365 days or the memory budget left series out: the windows of the
+  correlations and the anomalies, the days of history in the lake, why the window is
+  shorter (the budget for the number of series, a fixed window, nights that ran out of
+  memory), how many series were analysed when the budget left some out, that the whole
+  history stays available over MCP, and how to make the window longer.
+- A red warning, on the *Overview* and on *Analysis parameters*, while the memory
+  budget or a fixed window exceeds the safe limit (25 % of the host's RAM): the estimate
+  of the last run's series from the measured table and the RAM. Set the budget or the
+  window back to auto.
+- With the low-power indicator: a note when no presence entity was analysed.
 
 ## Access (ADR 041)
 
@@ -100,7 +148,7 @@ Two independent checks:
 1. **Network:** Caddy accepts `/admin` only from `ADMIN_CIDR` (the network of your admin
    machine); from anywhere else it answers `403`.
 2. **Identity:** the GUI signs you in with Home Assistant or Entra ID (OpenID Connect,
-   code flow with PKCE); the role is xomtra's own (page Access). The session is a row
+   code flow with PKCE); the role is xomtra's own (page Users). The session is a row
    in the database (`access.session`, ADR 098): the cookie (signed, `Secure`,
    `HttpOnly`, limited to `/admin`) carries only its id, the session ends after 8 hours,
    at sign-out or with **Disconnect everywhere**, and every request reads the user's

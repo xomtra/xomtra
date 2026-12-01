@@ -208,6 +208,22 @@ def sync_outside_temperature(settings: IngestSettings | None = None) -> dict[str
     return result.as_dict()
 
 
+def analysis_memory_limit_mib(
+    settings: IngestSettings | None = None, *, stored: bool = True
+) -> int | None:
+    """The limit of the nightly analysis process in MiB: its memory budget (ADR 078
+    points 1b, 2) in ``auto``; None with a fixed window, which runs as it is, even above
+    the budget. Without the stored settings (``stored`` False: they could not be read)
+    the window they may set is unknown, so the budget applies in both modes."""
+    s = settings or IngestSettings()
+    if stored:
+        s = analysis_store.with_overrides(s)
+        if s.analysis_window != "auto":
+            return None
+    ram = analysis_window.mem_total_mib()
+    return analysis_window.budget(s.edition.value, s.analysis_memory_budget, ram).mib
+
+
 def correlation_windows(
     s: IngestSettings,
     series: int,
@@ -271,7 +287,8 @@ def find_correlations(
     with open_lake() as con:
         base = correlations.CorrelationParams(
             outside_temp=s.correlation_outside_temp or None,
-            timezone=s.timezone,
+            # the effective zone (ADR 108): XOMTRA_TIMEZONE is empty unless set
+            timezone=s.time_zone().name,
             labels=s.labels,
         )
         # Counted over 30 days, which is enough for every window: clean() keeps only
@@ -315,6 +332,11 @@ def find_correlations(
                     choice.reason if days == choice.window_days else correlations.CONFIGURED_WINDOW
                 ),
                 series_dropped=choice.series_dropped,
+                series_candidates=choice.series,
+                budget_mib=choice.budget_mib,
+                estimate_mib=choice.estimate_mib,
+                safe_mib=choice.safe_mib,
+                over_safe_limit=choice.over_safe_limit,
             )
             result = correlations.run(con, params, limit=limit)
             out.append({**result.as_dict(), "window": choice.as_dict()})

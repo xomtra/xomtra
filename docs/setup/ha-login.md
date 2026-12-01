@@ -22,7 +22,7 @@ HA sign-in is then used for the admin GUI only.
 | `XOMTRA_HA_REQUIRE_MFA` | `true` | Claude connector: only HA users with two-factor authentication |
 | `XOMTRA_SESSION_DAYS` | `180` | Claude connector: a sign-in ends this many days after it started (7–365) |
 | `XOMTRA_ACCESS_TOKEN_MINUTES` | `60` | Claude connector: lifetime of one access token (15–60); Claude renews it against the sign-in, without Home Assistant |
-| `XOMTRA_HA_ROLE_MAP` | `admin=xomtra.Admin,user=` | role of HA administrators (and the owner) and the default role of other HA users; empty = no access until given on the page Access |
+| `XOMTRA_HA_ROLE_MAP` | `admin=xomtra.Admin,user=` | role of HA administrators (and the owner) and the default role of other HA users; empty = no access until given on the page Users |
 | `XOMTRA_HA_ALLOWED_USERS` | empty | optional hard limit: comma separated HA user ids (not names, which are not unique); nobody else may sign in at all |
 | `XOMTRA_BASE_URL` | – | xomtra's own URL; it is the `client_id` xomtra presents to HA |
 
@@ -36,15 +36,15 @@ Home Assistant only says **who** someone is; the **role** is xomtra's own (ADR 0
 
 * **HA administrators and the owner** get the role `xomtra.Admin`.
 * **Other HA users** (children, guests, tablet accounts) get **no access** until an
-  administrator gives them the role `xomtra.Reader` on the admin page **Access**. A user
+  administrator gives them the role `xomtra.Reader` on the admin page **Users**. A user
   appears there after their first sign-in (admin GUI or Claude connector). With the
   role Reader they sign in to the admin GUI for their **own MCP tokens** only: no
   settings, no audit log, no other pages.
 * A changed role applies at once in the admin GUI and within 30 seconds to the user's
-  tokens. **Disconnect everywhere** on the page Access ends all sessions of a user.
+  tokens. **Disconnect everywhere** on the page Users ends all sessions of a user.
 * xomtra notices users removed or deactivated in Home Assistant, and changed admin
   rights, only when its own Home Assistant token may list users (an administrator's
-  token; checked every 5 minutes). Otherwise the page Access says so: after you remove
+  token; checked every 5 minutes). Otherwise the page Users says so: after you remove
   someone in Home Assistant, also click **Disconnect everywhere** for them.
 * For the Claude connector the HA user needs **two-factor authentication** (Home
   Assistant → profile → Security → Multi-factor authentication modules). Without it the
@@ -56,7 +56,7 @@ Home Assistant only says **who** someone is; the **role** is xomtra's own (ADR 0
    sign in, with 2FA.
 2. xomtra exchanges the code at `XOMTRA_HA_URL/auth/token` and asks HA who you are
    (WebSocket `auth/current_user`): name, admin flag, two-factor authentication.
-3. If you may use xomtra, xomtra records a **session** (page Access) and **revokes your
+3. If you may use xomtra, xomtra records a **session** (sign-ins of the Claude connector are listed on the page MCP tokens) and **revokes your
    HA token right away**, for the admin GUI and for the Claude connector alike. No HA
    token of yours stays in xomtra; HA tokens have no scopes and would carry all your
    rights.
@@ -79,7 +79,7 @@ You connect again when:
 
 * the session ends (`XOMTRA_SESSION_DAYS`, default 180 days after the sign-in); in the
   last 14 days `server_info` asks the assistant to tell you,
-* an administrator disconnects it on the page Access, removes your access, or removes
+* an administrator disconnects it on the page MCP tokens, removes your role on the page Users, or removes
   or deactivates your HA user,
 * `XOMTRA_JWT_SIGNING_KEY` changes or the `/data` volume of the MCP server is lost,
 * you disconnect the connector in Claude or sign in with another Claude account.
@@ -101,5 +101,5 @@ Claude then shows that the connector needs to be connected again. Nothing is los
 * Audit records carry `idp = ha`, the HA user id as subject and the HA display name.
   Every sign-in of the connector is recorded as `connector:sign_in` (allowed or denied,
   with `ha_token_revoked`), a refused session as `connector:session_refused`, role
-  changes and disconnects on the page Access as `admin:access_role` and
+  changes and disconnects on the page Users as `admin:access_role` and
   `admin:access_disconnect`.

@@ -63,7 +63,7 @@ def test_other_roles_see_only_their_tokens() -> None:
     """Same links as before the reorganisation: only /tokens, in Docker and add-on."""
     for access in (True, False):
         page = _render("MCP tokens", admin=False, access=access)
-        assert _menu(page) == ["MCP tokens"]
+        assert _menu(page) == ["My token"]
         assert _tabs(page) == []
         links = set(re.findall(r'href="/admin(/[a-z]*)"', page))
         assert links == {"/", "/tokens"}  # the brand link; "/" sends them to /tokens
@@ -126,10 +126,10 @@ def test_every_page_title_belongs_to_one_item() -> None:
 # ---- findings on the overview (menu PR 2) ---------------------------------------------
 
 
-def _session_app() -> tuple[Any, Any]:
+def _session_app(access_mode: str = "local") -> tuple[Any, Any]:
     settings = AdminSettings(
         auth_mode="ha",
-        access_mode="local",
+        access_mode=access_mode,  # type: ignore[arg-type]
         base_url=BASE,  # type: ignore[arg-type]
         ha_url="http://ha.invalid:8123",
         ha_auth_url="https://ha.example.org",
@@ -189,3 +189,164 @@ async def test_reader_gets_no_findings_and_no_redirect() -> None:
     assert "Current findings" not in overview.text
     assert dismiss.status_code == 403
     assert "Your role may not open this page" in dismiss.text  # the role, not the origin check
+
+
+# ---- Home Assistant > Connection (menu PR 3) ------------------------------------------
+
+
+async def test_home_assistant_has_connection_and_instance_tabs() -> None:
+    admin, app = _session_app()
+    async with await _client(admin, app, "u-admin") as client:
+        ha = await client.get(f"{PREFIX}/ha")
+        overview = await client.get(f"{PREFIX}/")
+    assert ha.status_code == 200
+    assert "<h1>Home Assistant</h1>" in ha.text
+    assert _tabs(ha.text) == ["Connection", "Instance"]
+    assert "Entities in HA" in ha.text
+    # The overview no longer carries the connection settings.
+    assert "Entities in HA" not in overview.text
+    assert "/setup" not in overview.text
+
+
+async def test_reader_cannot_open_home_assistant() -> None:
+    admin, app = _session_app()
+    async with await _client(admin, app, "u-reader") as client:
+        ha = await client.get(f"{PREFIX}/ha")
+    assert ha.status_code == 403
+    assert "Entities in HA" not in ha.text
+
+
+# ---- Users and MCP tokens (menu PR 4) -------------------------------------------------
+
+
+async def test_access_moves_to_users_for_admins_only() -> None:
+    admin, app = _session_app()
+    async with await _client(admin, app, "u-admin") as client:
+        old = await client.get(f"{PREFIX}/access")
+        users = await client.get(f"{PREFIX}/users")
+    assert old.status_code == 301
+    assert old.headers["location"] == f"{PREFIX}/users"
+    assert users.status_code == 200
+    assert "<h1>Users</h1>" in users.text
+    assert "u-reader" in users.text
+
+
+async def test_reader_gets_neither_users_nor_the_redirect() -> None:
+    admin, app = _session_app()
+    async with await _client(admin, app, "u-reader") as client:
+        old = await client.get(f"{PREFIX}/access")
+        users = await client.get(f"{PREFIX}/users")
+        tokens = await client.get(f"{PREFIX}/tokens")
+        role = await client.post(
+            f"{PREFIX}/access/role",
+            data={"id": "u-reader", "role": ""},
+            headers={"sec-fetch-site": "same-origin", "origin": BASE},
+        )
+    for resp in (old, users):
+        assert resp.status_code == 403
+        assert "location" not in resp.headers
+        assert "u-admin" not in resp.text
+    assert role.status_code == 403
+    assert "Your role may not open this page" in role.text
+    assert tokens.status_code == 200
+    assert "<form id=issue" in tokens.text
+    # Their tokens page has no role choice and no link to the users or roles.
+    assert "name=role value=xomtra.Admin" not in tokens.text
+    assert f'href="{PREFIX}/users"' not in tokens.text
+    assert f"href='{PREFIX}/roles/xomtra.Reader'" not in tokens.text
+
+
+async def test_claude_connectors_only_for_admins() -> None:
+    """Public mode: the connector sign-ins are on MCP tokens, for admins only."""
+    admin, app = _session_app("public")
+    async with await _client(admin, app, "u-admin") as client:
+        mine = await client.get(f"{PREFIX}/tokens")
+    async with await _client(admin, app, "u-reader") as client:
+        theirs = await client.get(f"{PREFIX}/tokens")
+    assert mine.status_code == 200
+    assert "<h2>Claude connectors</h2>" in mine.text
+    assert theirs.status_code == 200
+    assert "only in the local access mode" in theirs.text
+    assert "Claude connectors" not in theirs.text
+    assert "/access/disconnect" not in theirs.text
+
+
+# ---- My token (menu PR 5) -------------------------------------------------------------
+
+
+def test_other_roles_see_my_token() -> None:
+    for access in (True, False):
+        page = _render("MCP tokens", admin=False, access=access)
+        assert _menu(page) == ["My token"]
+        assert "<h1>My token</h1>" in page
+        assert "<title>My token · xomtra admin</title>" in page
+    admin = _render("MCP tokens")
+    assert "<h1>MCP tokens</h1>" in admin
+    assert "My token" not in admin
+
+
+async def test_reader_my_token_page_is_short_and_own_only() -> None:
+    admin, app = _session_app()
+    async with await _client(admin, app, "u-admin") as client:
+        issued = await client.post(
+            f"{PREFIX}/tokens/issue",
+            data={"description": "admin laptop", "role": "xomtra.Reader", "days": "30"},
+            headers={"sec-fetch-site": "same-origin", "origin": BASE},
+        )
+    assert issued.status_code == 200
+    async with await _client(admin, app, "u-reader") as client:
+        own = await client.post(
+            f"{PREFIX}/tokens/issue",
+            data={"description": "reader phone", "role": "xomtra.Admin", "days": "30"},
+            headers={"sec-fetch-site": "same-origin", "origin": BASE},
+        )
+        page = await client.get(f"{PREFIX}/tokens")
+    assert own.status_code == 200
+    assert "reader phone" in page.text  # their own token is listed
+    assert "xomtra.Admin" not in page.text  # the asked Admin role was not given
+    stored = [t for t in admin.tokens.list() if t.description == "reader phone"]
+    assert [t.role for t in stored] == ["xomtra.Reader"]
+    assert page.status_code == 200
+    assert "<h1>My token</h1>" in page.text
+    assert "admin laptop" not in page.text  # not the tokens of others
+    assert "<figure class='flow'>" not in page.text
+    assert "name=role value=xomtra.Admin" not in page.text
+    # Every href, whatever its quotes; only the static files besides the two pages.
+    hrefs = re.findall(r"""href=["']?([^"'\s>]+)""", page.text)
+    pages = {h.split("?")[0] for h in hrefs if h.startswith(PREFIX)}
+    assert pages - {f"{PREFIX}/static.css", f"{PREFIX}/favicon.svg"} <= {
+        f"{PREFIX}/",
+        f"{PREFIX}/tokens",
+    }
+
+
+# ---- MCP roles (menu PR 6) ------------------------------------------------------------
+
+
+async def test_mcp_roles_list_and_reader_tab() -> None:
+    admin, app = _session_app()
+    async with await _client(admin, app, "u-admin") as client:
+        roles = await client.get(f"{PREFIX}/roles")
+        old = await client.get(f"{PREFIX}/reader")
+    assert roles.status_code == 200
+    assert "<h1>MCP roles</h1>" in roles.text
+    assert _tabs(roles.text) == ["Roles", "xomtra.Reader"]
+    assert "xomtra.Admin" in roles.text
+    assert f"href='{PREFIX}/roles/xomtra.Reader'" in roles.text
+    assert old.status_code == 301
+    assert old.headers["location"] == f"{PREFIX}/roles/xomtra.Reader"
+    async with await _client(admin, app, "u-admin") as client:
+        await client.get(f"{PREFIX}/roles/xomtra.Reader")
+    tools = [r.tool for r in admin.audit.records]
+    # The editor keeps the audit name of the former page; the old address has its own.
+    assert tools[-3:] == ["admin:roles", "admin:reader_redirect", "admin:reader"]
+
+
+async def test_reader_gets_no_roles_and_no_redirect() -> None:
+    admin, app = _session_app()
+    async with await _client(admin, app, "u-reader") as client:
+        for path in ("/roles", "/roles/xomtra.Reader", "/reader"):
+            resp = await client.get(f"{PREFIX}{path}")
+            assert resp.status_code == 403, path
+            assert "location" not in resp.headers
+            assert "hidden domains" not in resp.text

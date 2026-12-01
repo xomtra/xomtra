@@ -1,7 +1,7 @@
 # Catalog, findings and MCP data tools (phases 1a.3, 1b)
 
 The MCP server answers questions about the history of Home Assistant from the lake.
-Every call passes a policy layer by the role of the caller in xomtra (page **Access** of
+Every call passes a policy layer by the role of the caller in xomtra (page **Users** of
 the admin GUI, ADR 097 B) and is audited.
 
 ## Tools
@@ -112,13 +112,14 @@ strongest pairs to `catalog.finding` (view `catalog_finding`, `finding_type =
    The run logs the histogram of p- and q-values (no entity names) for the
    calibration of `q`.
    Every run records its **confidence** (ADR 067), returned by `get_findings` per
-   window: `low` with fewer than 30 analysed series or less than 80 % of the analysed
-   entities in an area. The thresholds stay the same (false correlations of a small or
+   window: `low` with fewer than 30 analysed series, less than 80 % of the analysed
+   entities in an area, or without an analysed presence entity (person, device
+   tracker, zone, presence sensor). The thresholds stay the same (false correlations of a small or
    poorly described home are strong ones with a cause the analysis cannot see, a
    stricter threshold does not remove them); a low-power run's correlations are
    hypotheses, and assigning areas in Home Assistant raises the confidence.
    - `dismissed` (ADR 060): an admin dismissed the pair (correlation) or the entity
-     (anomaly, change point) on the admin page *Findings*; every type of finding can
+     (anomaly, change point) on the admin *Overview* (findings); every type of finding can
      carry it, from the next run on, until undone.
 
 Stored are at most `XOMTRA_CORRELATION_TOP` (100) findings per window: unflagged ones
@@ -190,7 +191,7 @@ limit of the container itself is not taken into account.
 | Series | 1 GiB budget | 2 GiB budget |
 |---|---|---|
 | up to 300 | 365 days | 365 days |
-| 500 | 270 days | 365 days |
+| 500 | 180 days | 365 days |
 | 700 | 120 days | 365 days |
 | 1000 | 60 days | 365 days |
 | 1500 | 30 days, 1000 series | 270 days |
@@ -205,10 +206,17 @@ and in `auto` the next night's window follows the past nights with the same budg
   beyond the table; otherwise the window stays, so it rises at most once in 7 days;
 - a new budget or a switch from a fixed window starts from the table again.
 
-A run that runs out of memory (`MemoryError`, or killed like by the kernel's OOM killer)
-is retried at once, one step shorter, also with a fixed window; the retry is the run
-with the trigger `retry-out-of-memory`. There is no second retry, and 30 days cannot get
-shorter. The Dagster jobs of compose keep the table alone for now.
+In `auto` the worker stops the analysis process once its resident memory passes the
+budget (it watches `VmRSS`; no `RLIMIT_AS`, which DuckDB's reserved address space would
+trip). A fixed window runs without this limit, as it is, except when the stored
+settings cannot be read: then the budget of the environment applies in both modes. A run that runs out of memory
+(over the budget, `MemoryError`, or killed like by the kernel's OOM killer) is retried at
+once, one step shorter, also with a fixed window; the retry is the run with the trigger
+`retry-out-of-memory`. There is no second retry, and 30 days cannot get shorter. The
+failed run records the step it was in (`phase`: `catalog`, `outside_temperature`,
+`correlations`, `anomalies`); only the correlations (or a run that died before naming
+a step) are retried, since a shorter
+window does not lower the memory of the other steps. The Dagster jobs of compose keep the table alone for now.
 
 When the retry fails too, the night stays failed and the findings of the last good
 night stay. The next night starts two measured windows (30, 60, 90, 120, 180, 270, 365
@@ -246,7 +254,10 @@ After the correlations, `catalog_daily` looks at every series of the same hourly
   the median of the same local hour of the week over the 56 days before
   (`XOMTRA_ANOMALY_BASELINE_DAYS`; an hour of the week with fewer than 3 values uses
   the hour of the day). The deviation is scaled by the robust standard deviation
-  (1.4826 × MAD) of that hour, shrunk towards the series' overall one. Hours with
+  (1.4826 × MAD) of that hour, shrunk towards the series' overall one. The level of
+  the usual week then follows the last 14 days of the baseline (the median deviation
+  of the series over them, ADR 117), so the end of a seasonal trend is not compared
+  with its middle; the shape of the week stays that of the 56 days. Hours with
   `|z| >= 4` (`XOMTRA_ANOMALY_Z`) of the same sign form an episode (one normal hour in
   between is bridged); one finding per episode, at most 3 per series: `score` = peak z,
   `n_eff` = anomalous hours, `observed`/`expected` = mean value and usual value of
@@ -368,8 +379,8 @@ for a hidden entity directly is refused and audited as `denied`. State attribute
 hidden from Reader because they carry free text (media titles, addresses, coordinates,
 e-mails) also outside the hidden domains.
 
-**What the Reader does not see is set in the admin GUI** on the page *Hidden from Reader*
-(`/admin/reader`, ADR 097): hidden domains, the location patterns, exceptions for single
+**What the Reader does not see is set in the admin GUI** on the page *MCP roles ›
+xomtra.Reader* (`/admin/roles/xomtra.Reader`, ADR 097): hidden domains, the location patterns, exceptions for single
 entities (an exception wins over its domain), the state attributes, the views and the
 rows per call. The table above is the default; a change applies within 30 seconds and is
 kept with who made it, when and why. *Back to defaults* returns to the policy file.

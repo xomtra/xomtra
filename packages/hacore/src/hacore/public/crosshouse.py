@@ -22,7 +22,8 @@ Metrics per run (and summed over runs):
 ``null_runs_with_findings``  with one channel per house every pair is null: the share of
                         such runs with any finding estimates the familywise error rate
 
-Anomalies on the same grid: findings per 100 series-weeks without planted events, then
+Anomalies on the same grid: findings per 100 series-weeks of the scanned week (ADR 079;
+the rate over the whole grid beside it) without planted events, then
 recall of planted episodes (``magnitude`` x the series' robust deviation for 3-12 hours
 in the recent week) and the findings that appear only after planting elsewhere.
 """
@@ -86,7 +87,8 @@ class RunMetrics:
     cross_context: int = 0
     seconds: float = 0.0
     anomalies: int = 0
-    series_weeks: int = 0
+    series_weeks: float = 0.0  # of the scanned week(s) (ADR 079), the rate's denominator
+    series_weeks_grid: int = 0
     change_points: int = 0
     planted: dict[str, int] = field(default_factory=dict)
     planted_found: dict[str, int] = field(default_factory=dict)
@@ -218,7 +220,9 @@ def _robust_scale(grid: corr.Grid, params: an.AnomalyParams) -> tuple[FloatArray
     idx = np.arange(t)
     baseline = (idx < first_recent) & (idx >= first_recent - params.baseline_days * 24)
     how = (grid.local_dow - 1) * 24 + grid.local_hour
-    exp = an.expectation(grid.values, how, grid.local_hour, baseline, grid.series)
+    exp = an.expectation(
+        grid.values, how, grid.local_hour, baseline, grid.series, level_days=params.level_days
+    )
     robust = np.nanmedian(exp.scale[first_recent:], axis=0)
     resid = grid.values[baseline] - exp.expected[baseline]
     spread = (np.nanpercentile(resid, 95, axis=0) - np.nanpercentile(resid, 5, axis=0)) / 3.29
@@ -236,7 +240,9 @@ def _recent_z(grid: corr.Grid, params: an.AnomalyParams) -> FloatArray:
     idx = np.arange(t)
     baseline = (idx < first_recent) & (idx >= first_recent - params.baseline_days * 24)
     how = (grid.local_dow - 1) * 24 + grid.local_hour
-    exp = an.expectation(grid.values, how, grid.local_hour, baseline, grid.series)
+    exp = an.expectation(
+        grid.values, how, grid.local_hour, baseline, grid.series, level_days=params.level_days
+    )
     floor = an.scale_floor(grid.values, baseline, exp)
     return np.asarray(np.abs(np.nan_to_num(an._z(grid.values, exp, floor))), dtype=np.float64)
 
@@ -292,7 +298,10 @@ def score_anomalies(
         return
     base, m.change_points = _anomalies(grid, params)
     m.anomalies = len(base)
-    m.series_weeks = len(grid.series) * max(1, len(grid.hours) // (24 * 7))
+    # ADR 079: per series-week of the scanned window (the recent days a run reports
+    # anomalies for), as hacore.synthetic.anomaly_eval counts it; the whole grid beside.
+    m.series_weeks = len(grid.series) * params.recent_days / 7
+    m.series_weeks_grid = len(grid.series) * max(1, len(grid.hours) // (24 * 7))
     seen = {(f["entity_id"], f["period_start"]) for f in base}
     scale, heavy = _robust_scale(grid, params)
     t = len(grid.hours)
@@ -366,7 +375,7 @@ def run(
     return out
 
 
-def _ratio(a: int, b: int) -> float | None:
+def _ratio(a: float, b: float) -> float | None:
     return round(a / b, 4) if b else None
 
 
@@ -401,6 +410,7 @@ def summarise(metrics: list[RunMetrics], per_house: int) -> dict[str, Any]:
             "cross_context",
             "anomalies",
             "series_weeks",
+            "series_weeks_grid",
             "change_points",
             "new_after_planting",
         )
@@ -429,6 +439,9 @@ def summarise(metrics: list[RunMetrics], per_house: int) -> dict[str, Any]:
         "context_share": _ratio(tot["context_flagged"], tot["findings"]),
         "seconds_p90": _pct([m.seconds for m in metrics], 90),
         "anomalies_per_100_series_weeks": _ratio(100 * tot["anomalies"], tot["series_weeks"]),
+        "anomalies_per_100_series_weeks_of_grid": _ratio(
+            100 * tot["anomalies"], tot["series_weeks_grid"]
+        ),
         "planted": planted,
         "recall_by_magnitude": {k: _ratio(found.get(k, 0), v) for k, v in sorted(planted.items())},
         "planted_by_shape": shape,

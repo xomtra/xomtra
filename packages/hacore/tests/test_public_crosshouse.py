@@ -150,3 +150,22 @@ def test_planted_stages_narrow_to_recall() -> None:
         assert st["detected"] >= st["candidate"] >= st["raw_p"] >= st["found"]
         assert st["found"] == s["recall_by_magnitude"][k]
     assert s["candidates_median"] is not None
+
+
+def test_anomalies_are_counted_per_scanned_series_week() -> None:
+    """ADR 079: the denominator is the scanned week, the whole grid is reported beside."""
+    rng = np.random.default_rng(3)
+    houses = [fake_house(f"h{i:02d}", rng) for i in range(4)]
+    mixed = ch.mixed_grid(houses, 90, 2, np.random.default_rng(0))
+    assert mixed is not None
+    grid = mixed[0]
+    m = ch.RunMetrics(seed=0, houses=4, series=len(grid.series), cross_pairs=0)
+    ch.score_anomalies(m, grid, ch.an.AnomalyParams(timezone="UTC"), rng)
+    series = len(ch.corr.clean(grid, 0.7, None).series)
+    assert m.series_weeks == series  # recent_days = 7: one week per series
+    assert m.series_weeks_grid >= 12 * series  # about 13 weeks
+    out = ch.summarise([m], 2)
+    rate = out["anomalies_per_100_series_weeks"]
+    grid_rate = out["anomalies_per_100_series_weeks_of_grid"]
+    assert rate == round(100 * m.anomalies / m.series_weeks, 4)
+    assert grid_rate == round(100 * m.anomalies / m.series_weeks_grid, 4)

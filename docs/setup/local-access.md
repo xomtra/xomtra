@@ -83,7 +83,7 @@ everyone else only their own. Issue one token per device, so that you can revoke
 without the others and the audit shows who asked what.
 
 Other people of the household get their own Home Assistant user without administrator
-rights. An administrator gives that user the role `xomtra.Reader` on the page **Access**;
+rights. An administrator gives that user the role `xomtra.Reader` on the page **Users**;
 then the user signs in to the admin GUI and issues their own tokens. Tokens issued
 before 0.11 keep the role they were issued with until you revoke them.
 

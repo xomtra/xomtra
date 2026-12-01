@@ -145,15 +145,21 @@ def _catalog_daily(
 ) -> dict[str, Any]:
     # Correlations and anomalies pick binary/enum states from the fresh profile. A retry
     # runs the profile and the outside temperature again (both idempotent and small next
-    # to the correlations); only the correlations refuse to repeat the same window.
-    return {
-        "catalog": tasks.profile_catalog(s),
-        "outside_temperature": tasks.sync_outside_temperature(s),
-        "correlations": tasks.find_correlations(
-            s, history=history, step_down=step_down, retry=retry
-        ),
-        "anomalies": tasks.find_anomalies(s),
-    }
+    # to the correlations); only the correlations refuse to repeat the same window. Each
+    # step names itself, so a run out of memory is retried only when the correlations,
+    # whose window the retry shortens, ran out of it.
+    out: dict[str, Any] = {}
+    isolated.set_phase("catalog")
+    out["catalog"] = tasks.profile_catalog(s)
+    isolated.set_phase("outside_temperature")
+    out["outside_temperature"] = tasks.sync_outside_temperature(s)
+    isolated.set_phase(CORRELATIONS_PHASE)
+    out["correlations"] = tasks.find_correlations(
+        s, history=history, step_down=step_down, retry=retry
+    )
+    isolated.set_phase("anomalies")
+    out["anomalies"] = tasks.find_anomalies(s)
+    return out
 
 
 def _findings_weekly(s: IngestSettings) -> dict[str, Any]:
@@ -174,6 +180,9 @@ ISOLATED_JOBS = frozenset({"catalog_daily"})
 # memory is retried once, one step shorter (ADR 078 point 4).
 ANALYSIS_JOB = "catalog_daily"
 RETRY_TRIGGER = "retry-out-of-memory"
+CORRELATIONS_PHASE = "correlations"
+# Phases whose running out of memory a shorter window can help (None: the job named none).
+RETRY_PHASES = frozenset({CORRELATIONS_PHASE, None})
 HISTORY_RUNS = 30  # about 14 nights, with the retries
 
 
@@ -522,18 +531,32 @@ class Scheduler:
         started: float,
         args: tuple[Any, ...],
     ) -> bool | None:
-        """True on success, False on failure, None when the child ran out of memory."""
+        """True on success, False on failure, None when the child ran out of memory in a
+        step a shorter window helps."""
+        limit = self._memory_limit_mib()
         try:
-            out = isolated.run_isolated(_with_env_settings, fn, *args)
+            out = isolated.run_isolated(_with_env_settings, fn, *args, rss_limit_mib=limit)
         except isolated.IsolatedJobError as err:
-            logger.error("Job %s failed: %s", job, err)  # noqa: TRY400 - the child logged it
+            phase = f" in {err.phase}" if err.phase else ""
+            logger.error("Job %s failed%s: %s", job, phase, err)  # noqa: TRY400 - the child logged it
             self.store.finish(
                 run_id,
                 "failure",
                 f"{type(err).__name__}: {err}",
-                {"peak_rss_mib": _mib(err.peak_rss_mib), "out_of_memory": err.out_of_memory},
+                {
+                    "peak_rss_mib": _mib(err.peak_rss_mib),
+                    "out_of_memory": err.out_of_memory,
+                    "phase": err.phase,
+                },
             )
-            return None if err.out_of_memory else False
+            if err.out_of_memory and err.phase not in RETRY_PHASES:
+                logger.warning(
+                    "Job %s ran out of memory in %s: a shorter correlation window does not "
+                    "help, no retry",
+                    job,
+                    err.phase,
+                )
+            return None if err.out_of_memory and err.phase in RETRY_PHASES else False
         except Exception as err:  # the child could not start (pickling, spawn)
             logger.exception("Job %s failed", job)
             self.store.finish(run_id, "failure", f"{type(err).__name__}: {err}", None)
@@ -549,6 +572,23 @@ class Scheduler:
             _mib(out.peak_rss_mib),
         )
         return True
+
+    def _memory_limit_mib(self) -> int | None:
+        """The memory limit of the analysis process (ADR 078 point 1b): the parent stops
+        the child above it. Stored settings first, as the analysis reads them; when they
+        cannot be read, the environment's budget applies, also to a fixed window."""
+        try:
+            return tasks.analysis_memory_limit_mib(self.settings)
+        except Exception:
+            logger.exception("Memory limit with the stored settings not readable")
+        try:
+            return tasks.analysis_memory_limit_mib(self.settings, stored=False)
+        except Exception:  # the settings were validated at start: not expected
+            fallback = analysis_window.DEFAULT_BUDGET_MIB.get(
+                self.settings.edition.value, analysis_window.DEFAULT_BUDGET_MIB["lite"]
+            )
+            logger.exception("Memory limit not readable: the analysis gets %d MiB", fallback)
+            return fallback
 
     def restate_caught_up(self) -> bool:
         """Restate silver for new catch-up gaps of the stream; False if none."""

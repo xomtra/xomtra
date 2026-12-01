@@ -18,6 +18,7 @@ import logging
 import os
 import threading
 import time
+import zoneinfo
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
@@ -53,6 +54,34 @@ def valid(name: object) -> str | None:
     except (ZoneInfoNotFoundError, ValueError, OSError):
         return None
     return name
+
+
+def canonical_zones() -> frozenset[str]:
+    """The zones (not the links) of the IANA data, from ``tzdata.zi``.
+
+    Old link names such as US/Eastern or Europe/Kiev are left out: newer Debian and
+    Ubuntu move them to tzdata-legacy, so Postgres may not know them. Empty if no
+    ``tzdata.zi`` is found.
+    """
+    dirs: list[Path] = []
+    try:
+        import tzdata  # type: ignore[import-untyped]  # noqa: PLC0415 - optional package
+
+        dirs.append(Path(tzdata.__file__).parent / "zoneinfo")
+    except ImportError:
+        pass
+    dirs += [Path(p) for p in zoneinfo.TZPATH]
+    for base in dirs:
+        try:
+            lines = (base / "tzdata.zi").read_text(encoding="ascii").splitlines()
+        except (OSError, UnicodeDecodeError):
+            continue
+        return frozenset(
+            name
+            for line in lines
+            if line.startswith("Z ") and (name := line.split()[1]) and valid(name) == name
+        )
+    return frozenset()
 
 
 def os_time_zone(
@@ -152,6 +181,21 @@ class PostgresTimeZoneStore:
         self._call(
             "SELECT setup.time_zone_effective(%s, %s, %s)", (effective.name, effective.source, by)
         )
+
+    def choose(self, name: str | None, *, by: str) -> bool:
+        """The admin GUI's choice (ADR 108 part 2); None removes it. True if recorded."""
+        if name is not None:
+            checked = valid(name)
+            if checked is None:
+                raise ValueError("not an IANA time zone name")
+            name = checked
+        try:
+            row = self._call("SELECT setup.time_zone_choose(%s, %s)", (name, by))
+        except StoreError as err:
+            if "not a time zone name" in str(err):  # Postgres' zone files lack it
+                raise ValueError("a time zone name the database does not know") from err
+            raise
+        return bool(row and row[0])
 
     def upgrade(self, *, keep_utc: bool, by: str) -> bool:
         """Once after the upgrade to ADR 108: pin UTC if ``keep_utc``; True if pinned."""

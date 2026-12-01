@@ -9,13 +9,18 @@ default. The ingest reads them at the start of every analysis run.
 from __future__ import annotations
 
 import threading
+import time
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
 import duckdb
 
+from hacore import analysis_window, correlations
 from hacore.analysis_settings import STORED_BY_KEY, Value
+from hacore.analysis_window import SAFE_RAM_SHARE
+from hacore.anomalies import AnomalyParams
 from xomtra_mcp.data import DataAccess
 
 
@@ -214,46 +219,8 @@ class PostgresSettingsStore:
         return bool(rows)
 
 
-# ---- impact preview (ADR 060 point 4) ------------------------------------------------
-
-# Keys whose effect on the stored findings is a filter: tightening is exact, loosening
-# only a lower bound (weaker candidates are not stored).
-PREVIEW_KEYS = ("correlation_max_q", "correlation_min_r", "anomaly_max_q")
 # Hidden by default (ADR 068 point 7); rows of older releases have no ``hidden``.
 HIDDEN = "coalesce(hidden, len(coalesce(flags, [])) > 0)"
-
-
-def preview(data: DataAccess, key: str, value: Value) -> dict[str, Any] | None:
-    """Findings of the last runs now and with ``key`` = ``value``."""
-    if key not in PREVIEW_KEYS:
-        return None
-    if key == "anomaly_max_q":
-        where, keep = "finding_type IN ('anomaly', 'change_point')", "q_value <= $v"
-    elif key == "correlation_max_q":
-        where, keep = "finding_type = 'correlation'", "q_value <= $v"
-    else:
-        where, keep = "finding_type = 'correlation'", "abs(score) >= $v"
-    sql = (
-        "SELECT count(*) AS now, count(*) FILTER (WHERE "  # noqa: S608 - fixed fragments
-        f"{keep}) AS kept, count(*) FILTER (WHERE {keep} AND NOT {HIDDEN}) AS kept_unflagged, "
-        f"count(*) FILTER (WHERE NOT {HIDDEN}) AS unflagged FROM lake.catalog.finding "
-        f"WHERE {where}"
-    )
-    with data.trusted_cursor() as cur:
-        try:
-            cur.execute(sql, {"v": float(value)})
-        except duckdb.Error:  # no findings table yet
-            return None
-        row = cur.fetchone()
-    if row is None:
-        return None
-    now, kept, kept_unflagged, unflagged = (int(x or 0) for x in row)
-    return {
-        "now": now,
-        "kept": kept,
-        "unflagged": unflagged,
-        "kept_unflagged": kept_unflagged,
-    }
 
 
 def current_findings(
@@ -296,3 +263,123 @@ def run_confidence(data: DataAccess) -> list[dict[str, Any]]:
             return []
         cols = [d[0] for d in cur.description or []]
         return [dict(zip(cols, r, strict=True)) for r in cur.fetchall()]
+
+
+# ---- limits of the analysis (ADR 078 points 3a and 7) ------------------------------
+
+FULL_WINDOW_DAYS = 365  # the box shows when the long window is shorter than this
+
+
+@dataclass(frozen=True, slots=True)
+class Limits:
+    """How the last nightly run limited the analysis (from its run record)."""
+
+    window_days: int
+    mode: str | None  # auto | fixed (None: a run from before ADR 078)
+    reason: str | None
+    series: int | None  # analysed
+    series_candidates: int | None
+    series_dropped: int
+    budget_mib: int | None
+    estimate_mib: int | None
+    safe_mib: int | None
+    over_safe_limit: bool
+    history_days: int | None  # days of hourly statistics in the lake
+    anomaly_days: int
+
+    @property
+    def limited(self) -> bool:
+        return self.window_days < FULL_WINDOW_DAYS or self.series_dropped > 0
+
+    @property
+    def ram_mib(self) -> int | None:
+        return round(self.safe_mib / SAFE_RAM_SHARE) if self.safe_mib else None
+
+
+# The first hourly statistic moves only with the retention (at night): one scan of the
+# statistics an hour, not one per view of the Overview. Kept on the data object; a lake
+# without statistics is asked again on the next view.
+FIRST_STATISTIC_TTL = 3600.0
+_CACHE_ATTR = "_xomtra_first_statistic"
+
+
+def _first_statistic(data: DataAccess, cur: Any) -> datetime | None:
+    hit = getattr(data, _CACHE_ATTR, None)
+    if hit is not None and time.monotonic() - hit[0] < FIRST_STATISTIC_TTL:
+        return hit[1]  # type: ignore[no-any-return]
+    first = None
+    with suppress(duckdb.Error):  # no statistics yet
+        cur.execute("SELECT min(period_start) FROM lake.bronze.ha_statistics WHERE period = 'hour'")
+        value = (cur.fetchone() or (None,))[0]
+        first = value if isinstance(value, datetime) else None
+    if first is not None:
+        with suppress(AttributeError):  # a data object without attributes: no cache
+            setattr(data, _CACHE_ATTR, (time.monotonic(), first))
+    return first
+
+
+def run_limits(data: DataAccess, now: datetime | None = None) -> Limits | None:
+    """The limits of the longest correlation window of the last run, or ``None`` before
+    the first run. The run record holds one row per window, written longest first with
+    its own time, and a run removes the windows it no longer uses
+    (``correlations.drop_other_windows``), so the longest row is the last run's; until a
+    failed run is repeated it describes the findings still shown. Columns missing in an
+    older run record read as unknown."""
+    with data.trusted_cursor() as cur:
+        try:
+            cur.execute(
+                "SELECT * FROM lake.catalog.analysis_run "
+                "WHERE finding_type = 'correlation' ORDER BY window_days DESC LIMIT 1"
+            )
+        except duckdb.Error:  # no run yet
+            return None
+        cols = [d[0] for d in cur.description or []]
+        rows = cur.fetchall()
+        if not rows:
+            return None
+        run = dict(zip(cols, rows[0], strict=True))
+        first = _first_statistic(data, cur)
+    history = None
+    if isinstance(first, datetime):
+        history = max(0, ((now or datetime.now(UTC)) - first).days)
+
+    def num(key: str) -> int | None:
+        v = run.get(key)
+        return None if v is None else int(v)
+
+    return Limits(
+        window_days=int(run["window_days"]),
+        mode=run.get("window_mode"),
+        reason=run.get("window_reason"),
+        series=num("series"),
+        series_candidates=num("series_candidates"),
+        series_dropped=num("series_dropped") or 0,
+        budget_mib=num("budget_mib"),
+        estimate_mib=num("estimate_mib"),
+        safe_mib=num("safe_mib"),
+        # a run before the column (None) estimated nothing, so it warns of nothing
+        over_safe_limit=run.get("over_safe_limit") is True,
+        history_days=history,
+        anomaly_days=AnomalyParams().window_days,
+    )
+
+
+def fixed_window_over_safe(limits: Limits | None, window: object) -> tuple[bool, int | None]:
+    """Whether a fixed ``window`` exceeds the safe limit for the candidate series of the
+    last run (ADR 078 point 3a), and its estimated peak in MiB (``None``: beyond the
+    measured table). The setting stores the days as text (``"180"``, ``"auto"``).
+    Without a run, a known RAM or a fixed window: ``(False, None)``."""
+    if limits is None or limits.safe_mib is None or not str(window).isdecimal():
+        return False, None
+    days = int(str(window))
+    series = limits.series_candidates or limits.series
+    if not series:
+        return False, None
+    budget = analysis_window.Budget(
+        limits.budget_mib or limits.safe_mib, "last run", limits.safe_mib
+    )
+    estimate = analysis_window.envelope(
+        min(series, correlations.MAX_SERIES), days, analysis_window.CORRELATION_PEAK_MIB
+    )
+    over = budget.mib > limits.safe_mib or estimate is None or estimate > budget.target_mib
+    return over, estimate
