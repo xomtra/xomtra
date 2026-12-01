@@ -177,6 +177,7 @@ class NewsJob:
                 version=self.version,
                 edition=self.edition,
                 count_enabled=count,
+                checked=stored,  # the claim fails if the state changed since this gate
             )
             await self.audit("news_check", {"result": result[:80], "edition": self.edition})
             logger.info("news: %s", result)

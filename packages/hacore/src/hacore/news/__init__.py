@@ -47,6 +47,7 @@ def attempt(
     count_enabled: bool,
     keys: Mapping[bytes, PublicKey] | None = None,
     open_: urllib.request.OpenerDirector | None = None,
+    checked: State | None = None,
 ) -> tuple[State, str]:
     """One attempt; returns the new state and its result (a rule, never content).
 
@@ -66,7 +67,9 @@ def attempt(
     # succeeded. The final save below replaces it with the real outcome.
     claimed = after_attempt(state, now, ok=False, responded=True, marked=marked)
     try:  # only if no other process claimed an attempt since the load (N215-2)
-        store.save_attempt(claimed, now, "attempt started", expected=state)
+        # ``checked``: the stored state the caller decided on (its daily gate); a change
+        # since then (another process finished an attempt) means no download either.
+        store.save_attempt(claimed, now, "attempt started", expected=checked or state)
     except StaleAttemptError:
         logger.warning("news: another attempt was stored meanwhile, nothing downloaded")
         return state, "attempt taken by another process"
