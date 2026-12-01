@@ -19,6 +19,7 @@ DOCS = [
         "uninstall.md",
         "troubleshooting.md",
         "entra-app-registration.md",
+        "claude-connector.md",
     )
 ]
 FIND = "--format '{{.Label \"com.docker.compose.project.working_dir\"}}'"
@@ -38,8 +39,9 @@ BLOCKS = _blocks()
 
 
 def test_guides_have_the_blocks() -> None:
-    # install, address, upgrade, backup (x3), stop, delete, diagnostics, log, Entra switch
-    assert len(BLOCKS) == 11
+    # install, address, upgrade, backup (x3), stop, delete, diagnostics, log, Entra switch,
+    # Cloudflare token
+    assert len(BLOCKS) == 12
 
 
 @pytest.mark.parametrize(("name", "block"), BLOCKS)
@@ -658,3 +660,85 @@ def test_entra_switch_keeps_a_last_line_without_newline(env: dict[str, str]) -> 
     lines = (stack / ".env").read_text().splitlines()
     assert "XOMTRA_LOCAL_HOST=xomtra.home.arpa" in lines
     assert "XOMTRA_AUTH_MODE=entra" in lines
+
+
+# --- The Cloudflare token block (claude-connector.md) --------------------------------------
+
+CF_CURL = r"""#!/bin/sh
+# Accepts the token "good"; $STATE/zones holds how many zones it sees.
+h=$(cat)
+[ -f "$STATE/offline" ] && exit 6
+case "$h" in "Authorization: Bearer good") ;; *) echo '{"success":false}'; exit 0 ;; esac
+case "$*" in
+  */user/tokens/verify) echo '{"result":{"status":"active"}}' ;;
+  */zones) echo "{\"result_info\":{\"count\":1,\"total_count\":$(cat "$STATE/zones")}}" ;;
+esac
+"""
+
+
+def _token_run(
+    env: dict[str, str], token: str, zones: int, mode: str, offline: bool = False
+) -> tuple[int, str, str]:
+    """Runs the block in a pty; returns the exit code, .env and the terminal output."""
+    script = shutil.which("script")
+    if not script:
+        pytest.skip("needs script(1) for a terminal")
+    stubs = Path(env["PATH"].split(":")[0])
+    (stubs / "curl").write_text(CF_CURL)
+    state = Path(env["STATE"])
+    stack = Path(env["HOME"]) / "xomtra/deploy/compose"
+    stack.mkdir(parents=True, exist_ok=True)
+    (state / "dir").write_text(f"{stack}\n")
+    (state / "zones").write_text(str(zones))
+    if offline:
+        (state / "offline").write_text("")
+    (stack / ".env").write_text(f"XOMTRA_ACCESS_MODE={mode}\nCLOUDFLARE_API_TOKEN=old\n")
+    block_file = Path(env["ROOT"]) / "token.sh"
+    block_file.write_text(_block("claude-connector.md", "tokens/verify"))
+    proc = subprocess.run(  # noqa: S603
+        [script, "-qec", f"bash {block_file}", "/dev/null"],
+        input=f"{token}\n",
+        text=True,
+        capture_output=True,
+        env=env,
+        check=False,
+        timeout=20,
+    )
+    return proc.returncode, (stack / ".env").read_text(), proc.stdout
+
+
+def test_token_block_saves_a_good_token_and_restarts_caddy(env: dict[str, str]) -> None:
+    code, dotenv, _ = _token_run(env, "good", 1, "public")
+    assert code == 0
+    assert dotenv == "XOMTRA_ACCESS_MODE=public\nCLOUDFLARE_API_TOKEN=good\n"
+    stack = Path(env["HOME"]) / "xomtra/deploy/compose"
+    assert (stack / ".env").stat().st_mode & 0o777 == 0o600
+    assert "docker compose up -d caddy" in (Path(env["STATE"]) / "log").read_text()
+
+
+@pytest.mark.parametrize("mode", ["local", '"public" '])
+def test_token_block_recreates_caddy_in_any_mode(env: dict[str, str], mode: str) -> None:
+    # After a Roll the running Caddy must get the new token whatever the mode line says.
+    code, dotenv, _ = _token_run(env, "good", 1, mode)
+    assert code == 0
+    assert "CLOUDFLARE_API_TOKEN=good" in dotenv
+    assert "docker compose up -d caddy" in (Path(env["STATE"]) / "log").read_text()
+
+
+@pytest.mark.parametrize(
+    ("token", "zones", "offline", "message"),
+    [
+        ("bad", 1, False, "does not accept the token"),
+        ("good", 0, False, "sees no zone"),
+        ("good", 2, False, "sees 2 zones"),
+        ("good", 1, True, "cannot reach api.cloudflare.com"),
+    ],
+)
+def test_token_block_refuses_and_leaves_env_alone(
+    env: dict[str, str], token: str, zones: int, offline: bool, message: str
+) -> None:
+    code, dotenv, out = _token_run(env, token, zones, "public", offline=offline)
+    assert code != 0
+    assert message in out
+    assert dotenv == "XOMTRA_ACCESS_MODE=public\nCLOUDFLARE_API_TOKEN=old\n"
+    assert "compose up" not in (Path(env["STATE"]) / "log").read_text()

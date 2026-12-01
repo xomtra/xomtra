@@ -3,7 +3,7 @@
 # Required environment:
 #   XOMTRA_PUBLIC_HOST   public DNS name, e.g. mcp.example.org
 #   ACME_EMAIL            contact for Let's Encrypt
-#   CLOUDFLARE_API_TOKEN  token with Zone:DNS:Edit on that zone only
+#   CLOUDFLARE_API_TOKEN  token with Zone:DNS:Edit and Zone:Zone:Read on that zone only
 #   CLAUDE_IP_RANGES      space separated CIDRs Claude's servers connect from
 #                         (see docs/setup/claude-connector.md)
 #   ADMIN_CIDR            space separated CIDRs of the admin network (admin GUI)
