@@ -560,6 +560,10 @@ def test_anomalies_after_a_change_point_merge_into_it() -> None:
     kept, merged = an.merge_into_change_points([same, opposite, before, other], [cp], params)
     assert kept == [opposite, before, other]
     assert merged == 1
+    # no time bound of its own: change points are reported only in the last
+    # changepoint_recent_days, so an anomaly of the scanned week merges into one of those
+    late_cp = {**cp, "period_start": END - timedelta(days=params.changepoint_recent_days - 1)}
+    assert an.merge_into_change_points([same], [late_cp], params) == ([], 1)
     old = an.AnomalyParams(anomalies_after_change_point=True)
     assert an.merge_into_change_points([same], [cp], old) == ([same], 0)
     assert an.merge_into_change_points([same], [], params) == ([same], 0)

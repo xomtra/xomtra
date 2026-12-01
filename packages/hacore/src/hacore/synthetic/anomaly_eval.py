@@ -234,13 +234,16 @@ def found_event(
     cps: list[dict[str, Any]],
     *,
     unrelated: Sequence[tuple[str, datetime]] = (),
+    direction: float | None = None,
 ) -> bool:
     """Any reported anomaly on ``entity`` overlapping a spike, dropout or drift (an
     anomaly has no kind: the detector reports a deviation, not its shape), or a change
-    point on ``entity`` that reports it (:func:`change_point_reports`, ADR 118) unless
-    ``unrelated`` (the change points of the same household without events) has one
-    there too; a reported change point on ``entity`` in the direction of a level
-    shift and within :data:`CHANGE_TOLERANCE` of its start."""
+    point on ``entity`` in the event's ``direction`` (the sign of its size when not
+    given; a dropout goes towards zero) that reports it (:func:`change_point_reports`,
+    ADR 118) unless ``unrelated`` (the change points of the same household without
+    events) has one there too, in any direction; a reported change point on ``entity``
+    in the direction of a level shift and within :data:`CHANGE_TOLERANCE` of its
+    start."""
     if ev.kind == "level_shift":
         at = hours[ev.start]
         return any(
@@ -251,8 +254,9 @@ def found_event(
         )
     if anomaly_found(ev, entity, hours, found):
         return True
-    return change_point_reports(ev, entity, hours, cps) and not change_point_reports(
-        ev, entity, hours, [{"entity_id": e, "period_start": at} for e, at in unrelated]
+    sign = ev.size if direction is None else direction
+    return change_point_reports(ev, entity, hours, cps, sign) and not change_point_reports(
+        ev, entity, hours, [{"entity_id": e, "period_start": at} for e, at in unrelated], None
     )
 
 
@@ -266,15 +270,35 @@ def anomaly_found(
 
 
 def change_point_reports(
-    ev: InsertedEvent, entity: str, hours: list[datetime], cps: list[dict[str, Any]]
+    ev: InsertedEvent,
+    entity: str,
+    hours: list[datetime],
+    cps: list[dict[str, Any]],
+    sign: float | None,
 ) -> bool:
     """ADR 118: an anomaly after a change point is reported as that change point, so a
     change point on ``entity`` from :data:`CHANGE_POINT_LEAD` before the earlier of the
-    event's start and the last possible split to the event's end reports the event."""
+    event's start and the last possible split to the event's end reports the event, when
+    it shifts in the direction ``sign`` (any direction with None), as the merge merges
+    only an anomaly in the direction of the shift."""
     lo, hi = hours[ev.start], hours[min(ev.end, len(hours)) - 1]
     last_split = hours[-1] + timedelta(hours=1) - timedelta(days=an.MIN_AFTER_DAYS)
     first = min(lo, last_split) - CHANGE_POINT_LEAD
-    return any(f["entity_id"] == entity and first <= f["period_start"] <= hi for f in cps)
+    return any(
+        f["entity_id"] == entity
+        and first <= f["period_start"] <= hi
+        and (sign is None or float(f["score"]) * sign > 0)
+        for f in cps
+    )
+
+
+def event_direction(ev: InsertedEvent, h: Household) -> float:
+    """The sign of the change an event makes: a dropout sets the values to zero, so it
+    goes against the series' mean before it; the other events add their size."""
+    if ev.kind != "dropout":
+        return float(np.sign(ev.size))
+    j = next(i for i, s in enumerate(h.grid.series) if s.key == ev.key)
+    return -float(np.sign(np.nanmean(h.grid.values[: ev.start, j])))
 
 
 def score_planted(
@@ -306,21 +330,18 @@ def score_planted(
             r.dropped += 1
             continue
         size = size_bin(ev)
-        hit = found_event(ev, e, hours, found, cps, unrelated=unrelated)
+        way = {"unrelated": unrelated, "direction": event_direction(ev, h)}
+        hit = found_event(ev, e, hours, found, cps, **way)
         r.found[ev.kind] += hit
         r.found_size[size] += hit
-        r.found_size_no_rule[size] += found_event(
-            ev, e, hours, found_nr, cps_nr, unrelated=unrelated
-        )
-        r.found_size_no_level[size] += found_event(
-            ev, e, hours, found_nl, cps_nl, unrelated=unrelated
-        )
-        r.found_size_no_merge[size] += found_event(
-            ev, e, hours, found_nm, cps_nm, unrelated=unrelated
-        )
+        r.found_size_no_rule[size] += found_event(ev, e, hours, found_nr, cps_nr, **way)
+        r.found_size_no_level[size] += found_event(ev, e, hours, found_nl, cps_nl, **way)
+        r.found_size_no_merge[size] += found_event(ev, e, hours, found_nm, cps_nm, **way)
         if ev.kind == "level_shift" or anomaly_found(ev, e, hours, found):
             continue
-        r.unrelated_change_points += change_point_reports(ev, e, hours, cps) and not hit
+        r.unrelated_change_points += (
+            change_point_reports(ev, e, hours, cps, way["direction"]) and not hit
+        )
         if size.endswith(">=6") and anomaly_found(ev, e, hours, found_nm):
             r.hidden_by_merge[ev.kind] += 1
             r.hidden_reported[ev.kind] += hit

@@ -191,13 +191,14 @@ once with them:
   like the weather rule; `significance.anomaly.merged_into_change_point`). In the
   evaluation a spike, dropout or drift therefore also counts as found by a change point
   of its series (a level shift as before), for every compared variant alike, when the
-  change point starts at most a day before the earlier of the event's start and the
+  change point shifts in the event's direction (a dropout goes towards zero), starts at most a day before the earlier of the event's start and the
   last split a change point can have (7 days before the end of the data, as a split
   needs 7 days after it; for an event of the scanned week that is the start of the
   week) and at the latest at the event's end, and the same household without the
   inserted events has no change point there (so an unrelated change point finds
-  nothing). On the exploratory households (seeds 0-9) the change point of a drift came
-  35 hours before its start, the household without events had no change point in any
+  nothing, in either direction). The window was chosen on the exploratory households
+  (seeds 0-9), like the merge: there the change point of a drift came 35 hours before
+  its start, the household without events had no change point in any
   of these windows, and no credit was refused. The rate fell from 0.76 to 0.69
   (interval 0.48-0.95), the worst cell from 2.51 to 1.61, no cell above 2, with no
   recall lost: the merge removed 25 anomalies of the households with events (14 of at
@@ -248,13 +249,13 @@ beta and a postponement (a new ADR).
   -07-07, -10-06) x seeds 140-159 (ADR 118; earlier runs 100-119 and 120-139): 400
   households of 100 series, 20 per cell, default `AnomalyParams` (the weather rule, the
   level and the merge into change points above included), each once without and once
-  with inserted events. Seeds 0-9 were used to choose the weather rule, the level and
-  the merge and are not reused.
+  with inserted events. Seeds 0-9 were used to choose the weather rule, the level, the
+  merge and the change-point window of the recall and are not reused.
 - **Run:** once, by the manual job `anomalies-gate` of the validation workflow
   (`--seeds 20 --first-seed 140 --jobs 4 --check`, ADR 118; the earlier runs used
   `--first-seed 100` and `120`); its job summary is the gate report. Seeds 0-19
-  (exploration: 0-9 chose the weather rule, the level and the merge, 0-19 diagnosed the
-  failed cells) and 100-139 (the failed runs) are not reused. The run starts only
+  (exploration: 0-9 chose the weather rule, the level, the merge and the recall window,
+  0-19 diagnosed the failed cells) and 100-139 (the failed runs) are not reused. The run starts only
   after the owner accepted ADR 118 and its change is merged: the acceptance fixes
   condition 6 and the recall above before the measurement.
 - **Conditions (all must hold):**

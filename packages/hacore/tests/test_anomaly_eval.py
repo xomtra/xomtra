@@ -207,6 +207,31 @@ def test_an_event_reported_as_a_change_point_is_found() -> None:
     assert not ev.found_event(old, "sensor.a", HOURS, [], [two_days_before])
 
 
+def test_a_change_point_in_the_other_direction_finds_nothing() -> None:
+    """The merge merges only an anomaly in the direction of the shift, so only such a
+    change point reports the event; a dropout goes towards zero."""
+    drift = InsertedEvent("sensor.a", "drift", T - 5 * 24, T - 2 * 24, 6.0)
+    up = {"entity_id": "sensor.a", "period_start": HOURS[T - 6 * 24], "score": 3.0}
+    down = {**up, "score": -3.0}
+    assert ev.found_event(drift, "sensor.a", HOURS, [], [up])
+    assert not ev.found_event(drift, "sensor.a", HOURS, [], [down])
+    dropout = InsertedEvent("sensor.a", "dropout", T - 5 * 24, T - 2 * 24, 6.0)
+    assert ev.found_event(dropout, "sensor.a", HOURS, [], [down], direction=-1.0)
+    assert not ev.found_event(dropout, "sensor.a", HOURS, [], [up], direction=-1.0)
+
+
+def test_a_dropout_goes_against_the_mean_before_it() -> None:
+    h = generate(HouseholdSpec("apartment", 20, days=PARAMS.window_days + 1))
+    j = next(
+        i
+        for i, s in enumerate(h.grid.series)
+        if s.metric == "mean" and float(np.nanmean(h.grid.values[:, i])) > 0
+    )
+    key = h.grid.series[j].key
+    assert ev.event_direction(InsertedEvent(key, "dropout", T - 50, T - 20, 4.0), h) == -1.0
+    assert ev.event_direction(InsertedEvent(key, "spike", T - 50, T - 20, 4.0), h) == 1.0
+
+
 def test_a_change_point_the_household_has_without_events_finds_nothing() -> None:
     """A change point the same household also has without the inserted events is not
     the event's, so it does not count for the recall (ADR 118)."""

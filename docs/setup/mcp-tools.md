@@ -313,7 +313,10 @@ the hours are not unusual for the new one).
 An anomaly that starts at or after a reported change point of the same series and
 deviates in the direction of its shift is not reported at all (ADR 118): it is the same
 event, which the user sees once, as the change point (e.g. the heating turned on in
-autumn). The run counts them (`significance.anomaly.merged_into_change_point`). An
+autumn). Change points are reported only in the last 30 days, so the merge reaches
+no further back; within them, a later deviation in the same direction (a second rise)
+is part of the change point too. The run counts them
+(`significance.anomaly.merged_into_change_point`). An
 anomaly in the other direction stays, flagged `level_shift`.
 
 ```sh
