@@ -195,9 +195,10 @@ def drive(
         monkeypatch.setenv("GITHUB_EVENT_PATH", str(where))
     try:
         status = ai.main()
-    except Exception as err:
-        # Only where the API itself returns junk may the job end in an exception (it
-        # fails then too); anywhere else a crash must fail the test, not pass as a refusal.
+    except (TypeError, AttributeError) as err:
+        # Only where the API itself returns junk may the job end in an exception, and
+        # only in the reading of that junk (it fails then too); anywhere else a crash
+        # must fail the test, not pass as a refusal.
         if not crash_ok:
             raise
         status = 1
@@ -387,6 +388,7 @@ def test_an_acknowledgement_leaves_other_high_findings_blocking(monkeypatch, cap
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="S212-2 (ADR 121 point 4): one /risk-ack line acknowledges every high finding "
     "with the same file and class, also one the maintainer has not seen yet",
 )
@@ -589,6 +591,7 @@ def test_only_a_verdict_of_github_actions_stands(monkeypatch, capsys, tmp_path, 
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="S212-1 (ADR 120 point 3, ADR 103): a review by anyone repeats the latest "
     "finished verdict although a newer run on the head has not finished (or was "
     "cancelled), e.g. after the maintainer removed risk-ack; created later, its check "
@@ -609,6 +612,7 @@ def test_a_review_by_someone_else_cannot_restore_an_older_green(
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="S212-3 (ADR 120 point 3): the script judges the head it reads from the API, "
     "the check belongs to the commit of the event; a skip for one commit can turn the "
     "check of another commit green when the head moves during the run",
@@ -660,6 +664,7 @@ def test_decisions_by_others_do_not_count_toward_the_limit(monkeypatch, capsys) 
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="S212-4 (ADR 121 point 10): the monthly count reads at most 1000 repository "
     "events (about 5 days in this repository); a lower bound misses the decisions made "
     "earlier in the month",
@@ -672,6 +677,7 @@ def test_the_monthly_count_sees_the_whole_month(monkeypatch, capsys) -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="S212-5 (ADR 121 point 10): a skip never shows the monthly warning",
 )
 def test_a_skip_shows_the_monthly_warning(monkeypatch, capsys) -> None:
