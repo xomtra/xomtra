@@ -11,8 +11,8 @@ and the real Postgres schema ``news`` as the admin role, against the local HTTPS
 for ``news.xomtra.com`` behind a CONNECT proxy of the earlier negative tests (PR 1b, 2a,
 2b). The Postgres tests need ``XOMTRA_TEST_PG_DSN`` (a superuser); CI sets it.
 
-A test marked ``xfail(strict=True)`` is a finding: it fails today and must start passing
-once the code is fixed (then the author of the fix removes the marker, ADR 120 point 4).
+The findings N215-1 and N215-2 were strict xfail tests here; both are fixed in #215 and
+their markers removed (ADR 120 point 4).
 """
 
 from __future__ import annotations
@@ -409,7 +409,7 @@ def test_two_admin_processes_together_stay_within_four(
         t.join(60)
     if not met or not all(met):  # the race was not set up: an error, never the finding
         raise RuntimeError(f"the two processes did not meet before their claims: {met}")
-    assert len(feed_requests(net)) <= 4
+    assert 1 <= len(feed_requests(net)) <= 4
 
 
 # --- 3. The audit record comes first (§9, ADR 097) -------------------------------------
