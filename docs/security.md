@@ -340,7 +340,12 @@ How to verify a released image: [releasing.md](releasing.md); a build of `main`:
 
 ## 11. Data and AI clients
 
-- History stays on the machine where xomtra runs. xomtra itself sends no data anywhere.
+- History stays on the machine where xomtra runs. xomtra itself sends no data anywhere,
+  with one optional exception, off by default: the Open-Meteo weather archive gets the
+  home location rounded to about 1 km ([mcp-tools.md](setup/mcp-tools.md)).
+- Another MCP server in the same AI client (ha-mcp, the built-in server of Home
+  Assistant) is outside these rules: roles, hiding, guidelines and audit of xomtra do not
+  apply to it ([with-ha-mcp.md](setup/with-ha-mcp.md)).
 - What the AI client fetches through MCP goes to that client's provider under the user's
   own account and its terms. Roles (section 3) and the labels (section 1) decide what it
   can fetch.
