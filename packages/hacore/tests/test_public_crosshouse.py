@@ -190,5 +190,7 @@ def test_the_anomalies_merge_into_change_points(monkeypatch: pytest.MonkeyPatch)
     cps, used = calls[0]
     assert used is params
     assert isinstance(cps, list)
-    assert len(cps) == n_cps  # the change points of the grid
+    expected, _ = ch.an.detect_change_points_v2(mixed[0], params)
+    assert cps == expected  # the change points of the grid, as the run finds them
+    assert n_cps == len(expected)
     assert found is merged  # the merged anomalies are what the null counts

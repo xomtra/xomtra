@@ -257,10 +257,11 @@ beta and a postponement (a new ADR).
 **Result of the third measurement (2026-12-01, seeds 140-159, commit `2ab394c`):
 passed with the owner's consent.** All six conditions hold:
 - pooled 0.66 per 100 scanned series-weeks (interval 0.47-0.85);
-- worst cell 2.35;
+- worst cell 2.35 (condition 3: at most 3);
 - recall lost by the weather rule 0, by the level 1.0 points and by the merge 0.
 
-One cell was above 2: house_heat_pump x 2025-07-07 (week 2025-09-29 to 10-05, the start
+One cell was above 2, so the gate needed the consent preregistered above for cells above
+2 but at most 3 (the job ended with exit code 3): house_heat_pump x 2025-07-07 (week 2025-09-29 to 10-05, the start
 of the heating season) at 2.35, 79 % of its false anomalies in 3 of its 20 households.
 The owner gave the consent on 2026-12-01; the limits box of the admin says that more
 anomalies are false when the heating season starts or ends. The cell of the first
