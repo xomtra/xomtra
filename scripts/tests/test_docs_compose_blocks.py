@@ -544,7 +544,8 @@ esac
 
 def _token_run(
     env: dict[str, str], token: str, zones: int, mode: str, offline: bool = False
-) -> tuple[int, str]:
+) -> tuple[int, str, str]:
+    """Runs the block in a pty; returns the exit code, .env and the terminal output."""
     script = shutil.which("script")
     if not script:
         pytest.skip("needs script(1) for a terminal")
@@ -569,11 +570,11 @@ def _token_run(
         check=False,
         timeout=20,
     )
-    return proc.returncode, (stack / ".env").read_text()
+    return proc.returncode, (stack / ".env").read_text(), proc.stdout
 
 
 def test_token_block_saves_a_good_token_and_restarts_caddy(env: dict[str, str]) -> None:
-    code, dotenv = _token_run(env, "good", 1, "public")
+    code, dotenv, _ = _token_run(env, "good", 1, "public")
     assert code == 0
     assert dotenv == "XOMTRA_ACCESS_MODE=public\nCLOUDFLARE_API_TOKEN=good\n"
     stack = Path(env["HOME"]) / "xomtra/deploy/compose"
@@ -581,24 +582,29 @@ def test_token_block_saves_a_good_token_and_restarts_caddy(env: dict[str, str]) 
     assert "docker compose up -d caddy" in (Path(env["STATE"]) / "log").read_text()
 
 
-def test_token_block_recreates_caddy_in_any_mode(env: dict[str, str]) -> None:
+@pytest.mark.parametrize("mode", ["local", '"public" '])
+def test_token_block_recreates_caddy_in_any_mode(env: dict[str, str], mode: str) -> None:
     # After a Roll the running Caddy must get the new token whatever the mode line says.
-    code, dotenv = _token_run(env, "good", 1, '"public" ')
+    code, dotenv, _ = _token_run(env, "good", 1, mode)
     assert code == 0
     assert "CLOUDFLARE_API_TOKEN=good" in dotenv
     assert "docker compose up -d caddy" in (Path(env["STATE"]) / "log").read_text()
 
 
-@pytest.mark.parametrize(("token", "zones"), [("bad", 1), ("good", 0), ("good", 2)])
+@pytest.mark.parametrize(
+    ("token", "zones", "offline", "message"),
+    [
+        ("bad", 1, False, "does not accept the token"),
+        ("good", 0, False, "sees no zone"),
+        ("good", 2, False, "sees 2 zones"),
+        ("good", 1, True, "cannot reach api.cloudflare.com"),
+    ],
+)
 def test_token_block_refuses_and_leaves_env_alone(
-    env: dict[str, str], token: str, zones: int
+    env: dict[str, str], token: str, zones: int, offline: bool, message: str
 ) -> None:
-    code, dotenv = _token_run(env, token, zones, "public")
+    code, dotenv, out = _token_run(env, token, zones, "public", offline=offline)
     assert code != 0
+    assert message in out
     assert dotenv == "XOMTRA_ACCESS_MODE=public\nCLOUDFLARE_API_TOKEN=old\n"
-
-
-def test_token_block_tells_a_network_error_apart(env: dict[str, str]) -> None:
-    code, dotenv = _token_run(env, "good", 1, "public", offline=True)
-    assert code != 0
-    assert "CLOUDFLARE_API_TOKEN=old" in dotenv
+    assert "compose up" not in (Path(env["STATE"]) / "log").read_text()
