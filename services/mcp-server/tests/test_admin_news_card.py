@@ -543,7 +543,7 @@ def test_check_now_with_false_in_the_configuration_uses_no_job() -> None:
 def test_check_now_without_a_job_names_the_missing_database() -> None:
     audit = Audit()
     status, note = asyncio.run(card(Store(), audit).check_now(None, {}, render, None))  # type: ignore[arg-type]
-    assert status == 503
+    assert status == 409
     assert "audit database" in note
     assert audit.records == []
 
@@ -624,7 +624,9 @@ class SavingStore:
             self.state = initial
         return self.state, Trust()
 
-    def save_attempt(self, state: State, now: datetime, result: str, feed: Any = None) -> None:
+    def save_attempt(
+        self, state: State, now: datetime, result: str, feed: Any = None, **_: Any
+    ) -> None:
         self.state = state
 
 

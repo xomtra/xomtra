@@ -329,11 +329,6 @@ def test_the_next_utc_day_allows_four_more_and_no_more(
 
 
 @postgres
-@pytest.mark.xfail(
-    strict=True,
-    reason="N215-1: the guard 'today's attempts are over' fails open when only its own "
-    "read of the state fails; attempt() reads again and does not check done_day",
-)
 def test_a_failed_read_of_the_guard_does_not_add_a_fifth_request(
     db: Any, net: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -361,11 +356,6 @@ def test_a_failed_read_of_the_guard_does_not_add_a_fifth_request(
 
 
 @postgres
-@pytest.mark.xfail(
-    strict=True,
-    reason="N215-2: two admin processes on one database: reading the state and storing "
-    "the claimed attempt are not one transaction, the per-process lock does not help",
-)
 def test_two_admin_processes_together_stay_within_four(
     db: Any, net: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

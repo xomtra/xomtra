@@ -258,7 +258,7 @@ class NewsCard:
                 request,
                 user,
                 note="<p class=bad>News need the audit database.</p>",
-                status_code=503,
+                status_code=409,  # nothing to attempt in this process, as with false
             )
         try:  # audited before anything can leave
             await self.audit("news_check_now", user)

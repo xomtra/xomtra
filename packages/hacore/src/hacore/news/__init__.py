@@ -18,6 +18,7 @@ from hacore.news.fetch import FetchError, download
 from hacore.news.keys import pinned
 from hacore.news.minisign import PublicKey, SignatureError
 from hacore.news.schedule import State, after_attempt, send_count_mark
+from hacore.news.store import StaleAttemptError
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +27,13 @@ class NewsStore(Protocol):
     def load(self, initial: State) -> tuple[State, Trust]: ...
 
     def save_attempt(
-        self, state: State, now: datetime, result: str, feed: Feed | None = None
+        self,
+        state: State,
+        now: datetime,
+        result: str,
+        feed: Feed | None = None,
+        *,
+        expected: State | None = None,
     ) -> None: ...
 
 
@@ -58,8 +65,11 @@ def attempt(
     # during or after the download cannot repeat it; nothing goes out unless that write
     # succeeded. The final save below replaces it with the real outcome.
     claimed = after_attempt(state, now, ok=False, responded=True, marked=marked)
-    try:
-        store.save_attempt(claimed, now, "attempt started")
+    try:  # only if no other process claimed an attempt since the load (N215-2)
+        store.save_attempt(claimed, now, "attempt started", expected=state)
+    except StaleAttemptError:
+        logger.warning("news: another attempt was stored meanwhile, nothing downloaded")
+        return state, "attempt taken by another process"
     except Exception:
         logger.exception("news: state not writable, nothing downloaded")
         return state, "store failed"

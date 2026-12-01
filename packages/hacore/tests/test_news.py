@@ -487,7 +487,12 @@ class MemoryStore:
         return self.state, self.trust
 
     def save_attempt(
-        self, state: schedule.State, now: datetime, result: str, feed: nf.Feed | None = None
+        self,
+        state: schedule.State,
+        now: datetime,
+        result: str,
+        feed: nf.Feed | None = None,
+        **_: Any,
     ) -> None:
         self.state = state
         self.results.append(result)
@@ -547,7 +552,12 @@ class BrokenStore(MemoryStore):
         return super().load(initial)
 
     def save_attempt(
-        self, state: schedule.State, now: datetime, result: str, feed: nf.Feed | None = None
+        self,
+        state: schedule.State,
+        now: datetime,
+        result: str,
+        feed: nf.Feed | None = None,
+        **_: Any,
     ) -> None:
         raise RuntimeError("db down")
 
