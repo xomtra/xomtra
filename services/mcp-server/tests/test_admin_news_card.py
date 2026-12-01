@@ -498,3 +498,106 @@ def test_check_itself_reads_the_switches(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_a_job_needs_a_source_of_the_switches() -> None:
     with pytest.raises(TypeError):
         NewsJob(None, None, version="0", edition="addon", count_enabled=True)  # type: ignore[call-arg,arg-type]
+
+
+# --- "check now" (part 2b-2) ----------------------------------------------------------
+
+
+def test_check_now_is_offered_only_when_the_channel_is_on() -> None:
+    assert "/news/check" in asyncio.run(card(Store()).html())
+    assert "/news/check" not in asyncio.run(card(Store(Switches(news=False))).html())
+    assert "/news/check" not in asyncio.run(card(Store(), configured=Switches(news=False)).html())
+
+
+def test_check_now_audits_first_and_shows_the_result() -> None:
+    audit, calls = Audit(), []
+
+    async def run() -> str:
+        calls.append(list(audit.records))
+        return "ok seq=3 key=k1 <b>"
+
+    status, note = asyncio.run(card(Store(), audit).check_now(None, {}, render, run))  # type: ignore[arg-type]
+    assert calls == [[("news_check_now", {})]]
+    assert status == 200
+    assert "ok seq=3 key=k1 &lt;b&gt;" in note
+
+
+@pytest.mark.parametrize("configured", [Switches(news=False), Switches()])
+def test_check_now_without_a_job_or_with_false_in_the_configuration(
+    configured: Switches,
+) -> None:
+    """N4 of the 2a tests: XOMTRA_NEWS=false is not bypassed by "check now"."""
+    audit, calls = Audit(), []
+
+    async def run() -> str:
+        calls.append(1)
+        return "ok"
+
+    c = card(Store(), audit, configured=configured)
+    job = run if configured.news is False else None  # off: even a job is not used
+    status, _ = asyncio.run(c.check_now(None, {}, render, job))  # type: ignore[arg-type]
+    assert status == 409
+    assert calls == []
+    assert audit.records == []
+
+
+def test_check_now_with_the_audit_down_attempts_nothing() -> None:
+    calls = []
+
+    async def run() -> str:
+        calls.append(1)
+        return "ok"
+
+    status, _ = asyncio.run(card(Store(), Audit(down=True)).check_now(None, {}, render, run))  # type: ignore[arg-type]
+    assert status == 503
+    assert calls == []
+
+
+def test_check_now_with_the_database_down_is_recorded_as_an_error() -> None:
+    audit = Audit()
+
+    async def run() -> str:
+        raise RuntimeError("database down")
+
+    status, _ = asyncio.run(card(Store(), audit).check_now(None, {}, render, run))  # type: ignore[arg-type]
+    assert status == 503
+    assert [r[1].get("outcome") for r in audit.records] == [None, "error"]
+
+
+def test_a_check_after_todays_attempts_are_over_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """At most the scheduled 1 to 4 requests a day, however often "check now" is
+    pressed: the stored state decides, not the caller (ADR 075 §9)."""
+    sent: list[Any] = []
+
+    class DayStore:
+        state = State(first_due=NOW - timedelta(days=1))
+
+        def load(self, initial: State) -> tuple[State, Any]:
+            return self.state, None
+
+    store = DayStore()
+
+    def fake_attempt(_: Any, state: State, now: datetime, **kw: Any) -> tuple[State, str]:
+        sent.append(kw)
+        store.state = after_attempt(store.state, now, ok=False, responded=True, marked=False)
+        return store.state, "download failed: 503"
+
+    monkeypatch.setattr(job_mod.news, "attempt", fake_attempt)
+
+    async def write(tool: str, _: dict[str, Any]) -> None:
+        pass
+
+    job = NewsJob(
+        store,  # type: ignore[arg-type]
+        write,
+        version="0.13.0",
+        edition="addon",
+        count_enabled=True,
+        clock=lambda: NOW,
+        switches=Switches,
+    )
+    results = [asyncio.run(job.check_now()) for _ in range(10)]
+    assert len(sent) == 4
+    assert results[4:] == [job_mod.DONE_TODAY] * 6

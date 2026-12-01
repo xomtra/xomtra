@@ -29,6 +29,7 @@ from xomtra_mcp.admin.view import prefix
 from xomtra_mcp.audit import AuditError
 
 PATH = "/news"
+CHECK_PATH = "/news/check"
 HOST = "news.xomtra.com"
 LANGUAGE = "en"  # the admin GUI is English; the other languages of the file stay unused
 
@@ -187,7 +188,7 @@ class NewsCard:
                 f"valid until {fmt(shown.expires)}.</p>"
             )
             body += self._items(shown)
-        return body + self._form(admin)
+        return body + self._form(admin) + (self._check_form() if on else "")
 
     def _items(self, shown: Shown) -> str:
         now = self.clock()
@@ -226,6 +227,48 @@ class NewsCard:
             f"{' (off in the configuration)' if count_off else ''}</label>"
             "<button>Save</button></form>"
         )
+
+    @staticmethod
+    def _check_form() -> str:
+        return (
+            f"<form class=filters method=post action='{prefix()}{CHECK_PATH}'>"
+            "<button>Check now</button> <span class=muted>at most 4 requests a day, "
+            "like the scheduled ones</span></form>"
+        )
+
+    async def check_now(
+        self,
+        request: Request,
+        user: dict[str, Any],
+        render: Render,
+        run: Callable[[], Awaitable[str]] | None,
+    ) -> Response:
+        """An admin's "check now" through the job of this process, with all its rules
+        (switches, audit, daily limit). Without a job (``XOMTRA_NEWS=false``, no
+        database) nothing is attempted."""
+        if not self.configured.news or run is None:
+            return await render(
+                request,
+                user,
+                note="<p class=bad>News are off in the configuration.</p>",
+                status_code=409,
+            )
+        try:  # audited before anything can leave
+            await self.audit("news_check_now", user)
+        except AuditError:
+            return await render(request, user, note=NOT_SAVED, status_code=503)
+        try:
+            result = await run()
+        except Exception as err:  # switches, database or audit down: nothing was sent
+            with contextlib.suppress(AuditError):
+                await self.audit("news_check_now", user, outcome="error", error=type(err).__name__)
+            return await render(
+                request,
+                user,
+                note="<p class=bad>Not checked: the database or audit is unavailable.</p>",
+                status_code=503,
+            )
+        return await render(request, user, note=f"<p class=ok>Check: {escape(result[:80])}</p>")
 
     async def post(self, request: Request, user: dict[str, Any], render: Render) -> Response:
         form = await self.form(request)

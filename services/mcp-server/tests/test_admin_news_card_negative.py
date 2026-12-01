@@ -911,7 +911,7 @@ def test_after_a_revocation_the_card_shows_only_the_new_keys_items(
             clock=Clock(),
             switches=store.switches,
         )
-        asyncio.run(job.check(nn.due_state()))
+        asyncio.run(job.check(nn.due_state(), once_a_day=False))  # several files in one day
 
     attempt(file(40, "by-k1", "K1-ITEM", nf.K1))
     attempt(file(5, "by-k2", "K2-ITEM", nf.K2, revoked_keys=["k1"]))
