@@ -366,7 +366,8 @@ Since 0.8.0 (`XOMTRA_AUTH_MODE=ha` is the default; Entra ID stays an option with
 - Right after sign-in the connector **revokes the user's Home Assistant token**, like the
   admin GUI does, and keeps its own session (`access.session`, `XOMTRA_SESSION_DAYS`,
   180 days by default; in the last 14 days `server_info` asks the assistant to tell the
-  user to connect again).
+  user to connect again). While xomtra does not see HA's user list (see below), a
+  session ends 30 days after the sign-in at the latest (ADR 098).
 - Claude's access tokens are short (`XOMTRA_ACCESS_TOKEN_MINUTES`, 60 by default). A
   renewal never goes to Home Assistant: xomtra checks the session, the access list and
   the user's state and refuses it once any of them says no (ADR 098).
@@ -375,7 +376,10 @@ Since 0.8.0 (`XOMTRA_AUTH_MODE=ha` is the default; Entra ID stays an option with
   rights take effect within minutes when xomtra's own HA connection uses an
   administrator token: the admin GUI (not the MCP server) reads HA's user list every
   5 minutes into `access.ha_user`. With a token without admin rights xomtra cannot see
-  them; disconnect such users on the page Users.
+  them; disconnect such users on the page Users. Then a removed user keeps the connector
+  30 days after their sign-in at the most: the list counts while the admin GUI has read
+  it within the last day, so it lengthens sessions to `XOMTRA_SESSION_DAYS` again once it
+  is back, and shortens them a day after it is gone.
 
 ## 13. Signed news (ADR 075, being built, not active yet)
 

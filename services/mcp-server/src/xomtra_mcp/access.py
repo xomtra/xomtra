@@ -7,8 +7,10 @@
   Assistant refresh token of that sign-in (the ``iss`` of HA's access tokens). xomtra
   revokes that HA token right after the sign-in, so no HA token of the user stays in
   xomtra; the session row is what keeps the connector working. It ends
-  ``XOMTRA_SESSION_DAYS`` after the sign-in (default 180), when an admin disconnects it in
-  the GUI, or when the user is removed, deactivated or loses access in HA.
+  ``XOMTRA_SESSION_DAYS`` after the sign-in (default 180), at the latest 30 days after it
+  while xomtra does not see HA's user directory (ADR 098 O1, :func:`session_ends`), when
+  an admin disconnects it in the GUI, or when the user is removed, deactivated or loses
+  access in HA.
 
 Both live in the schema ``access`` of the audit database. The MCP server's role may only
 call ``access.ha_user_seen()`` and ``access.session_touch()`` (SECURITY DEFINER); the
@@ -26,6 +28,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 DEFAULT_SESSION_DAYS = 180
+# ADR 098 O1: without HA's user directory a removed or deactivated HA user would keep the
+# connector, so a sign-in then lasts at most this many days. The directory counts while
+# the admin GUI listed the user within DIRECTORY_FRESH (it lists every 5 minutes).
+# The audit database applies the same rule (access.session_ends, migration 0006).
+NO_DIRECTORY_SESSION_DAYS = 30
+DIRECTORY_FRESH = timedelta(days=1)
 # server_info warns this many days before a session ends.
 WARN_DAYS = 14
 ADMIN = "xomtra.Admin"
@@ -46,6 +54,22 @@ def principal(idp: str | None, subject: str | None) -> str | None:
     if idp == "entra" and subject.count(":") == 1:
         return f"entra:{subject}"
     return None
+
+
+def session_ends(
+    idp: str,
+    created_at: datetime,
+    expires_at: datetime,
+    directory_at: datetime | None,
+    now: datetime | None = None,
+) -> datetime:
+    """When a connector sign-in ends (ADR 098 O1): at ``expires_at`` while HA's user
+    directory lists the user, else at the latest 30 days after the sign-in. Worked out at
+    every check, so the end follows the directory as it appears or goes away."""
+    now = now or datetime.now(UTC)
+    if idp != "ha" or (directory_at is not None and directory_at >= now - DIRECTORY_FRESH):
+        return expires_at
+    return min(expires_at, created_at + timedelta(days=NO_DIRECTORY_SESSION_DAYS))
 
 
 def capped(role: str | None, cap: str | None) -> str | None:
@@ -203,7 +227,14 @@ class MemoryAccessStore:
                 row = SessionInfo(session_id, idp, subject, name, now, now + timedelta(days=days))
                 self.rows[session_id] = row
             row.last_used_at = now
-            return replace(row)
+            return self._effective(row)
+
+    def _effective(self, row: SessionInfo) -> SessionInfo:
+        user = self.users.get(row.subject)
+        listed = user.directory_at if user else None
+        return replace(
+            row, expires_at=session_ends(row.idp, row.created_at, row.expires_at, listed)
+        )
 
     def session_check(self, session_id: str) -> SessionAccess | None:
         with self._lock:
@@ -213,7 +244,7 @@ class MemoryAccessStore:
             row.last_used_at = datetime.now(UTC)
             user = self.users.get(row.subject)
             return SessionAccess(
-                replace(row),
+                self._effective(row),
                 bool(user and user.is_admin),
                 user.role if user else None,
                 user.is_active if user else True,
@@ -231,7 +262,7 @@ class MemoryAccessStore:
 
     def sessions(self) -> list[SessionInfo]:
         return sorted(
-            (replace(r) for r in self.rows.values() if r.kind == CONNECTOR),
+            (self._effective(r) for r in self.rows.values() if r.kind == CONNECTOR),
             key=lambda r: r.created_at,
             reverse=True,
         )
@@ -399,9 +430,13 @@ class PostgresAccessStore:
         return bool(rows)
 
     def sessions(self) -> list[SessionInfo]:
+        # expires_at as the MCP server applies it (ADR 098 O1).
         rows = self._run(
-            f"SELECT {SESSION_COLUMNS} FROM access.session WHERE kind = %s "
-            "ORDER BY created_at DESC LIMIT 500",
+            "SELECT s.id, s.idp, s.subject, s.name, s.created_at, "
+            "access.session_ends(s.idp, s.created_at, s.expires_at, u.directory_at), "
+            "s.last_used_at, s.revoked_at, s.revoked_by FROM access.session s "
+            "LEFT JOIN access.ha_user u ON u.ha_user_id = s.subject WHERE s.kind = %s "
+            "ORDER BY s.created_at DESC LIMIT 500",
             (CONNECTOR,),
         )
         return [SessionInfo(*r) for r in rows]

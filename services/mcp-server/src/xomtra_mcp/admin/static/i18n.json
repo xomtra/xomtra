@@ -560,7 +560,8 @@
    "The window is set in the configuration (Analysis parameters or the environment).": "Okno je dané konfigurací (Parametry analýzy nebo prostředí).",
    "days). Anomalies and change points are computed from the last": "dní). Anomálie a body změny se počítají z posledních",
    "days. Anomalies and change points are computed from the last": "dní. Anomálie a body změny se počítají z posledních",
-   "In winter and when the heating season starts or ends, more of the reported anomalies are false: the usual week of a series is not yet adjusted for the outside temperature. This comes with version 1.0.": "V zimě a při začátku nebo konci topné sezóny je víc nahlášených anomálií falešných: obvyklý týden řady se zatím neočišťuje o venkovní teplotu. To přinese verze 1.0."
+   "In winter and when the heating season starts or ends, more of the reported anomalies are false: the usual week of a series is not yet adjusted for the outside temperature. This comes with version 1.0.": "V zimě a při začátku nebo konci topné sezóny je víc nahlášených anomálií falešných: obvyklý týden řady se zatím neočišťuje o venkovní teplotu. To přinese verze 1.0.",
+   "While xomtra does not see the users of Home Assistant, a sign-in ends 30 days after it started at the latest.": "Dokud xomtra nevidí uživatele Home Assistantu, přihlášení skončí nejpozději 30 dní po svém začátku."
   },
   "de": {
    "(max 300)": "(max. 300)",
@@ -1078,7 +1079,8 @@
    "The window is set in the configuration (Analysis parameters or the environment).": "Das Fenster ist in der Konfiguration festgelegt (Analyseparameter oder Umgebung).",
    "days). Anomalies and change points are computed from the last": "Tage). Anomalien und Wendepunkte werden aus den letzten",
    "days. Anomalies and change points are computed from the last": "Tagen berechnet. Anomalien und Wendepunkte werden aus den letzten",
-   "In winter and when the heating season starts or ends, more of the reported anomalies are false: the usual week of a series is not yet adjusted for the outside temperature. This comes with version 1.0.": "Im Winter und wenn die Heizsaison beginnt oder endet, sind mehr der gemeldeten Anomalien falsch: Die übliche Woche einer Reihe wird noch nicht um die Außentemperatur bereinigt. Das kommt mit Version 1.0."
+   "In winter and when the heating season starts or ends, more of the reported anomalies are false: the usual week of a series is not yet adjusted for the outside temperature. This comes with version 1.0.": "Im Winter und wenn die Heizsaison beginnt oder endet, sind mehr der gemeldeten Anomalien falsch: Die übliche Woche einer Reihe wird noch nicht um die Außentemperatur bereinigt. Das kommt mit Version 1.0.",
+   "While xomtra does not see the users of Home Assistant, a sign-in ends 30 days after it started at the latest.": "Solange xomtra die Benutzer von Home Assistant nicht sieht, endet eine Anmeldung spätestens 30 Tage nach ihrem Beginn."
   },
   "nl": {
    "(max 300)": "(max. 300)",
@@ -1594,7 +1596,8 @@
    "The window is set in the configuration (Analysis parameters or the environment).": "Het venster is ingesteld in de configuratie (Analyseparameters of de omgeving).",
    "days). Anomalies and change points are computed from the last": "dagen). Anomalieën en omslagpunten worden berekend uit de laatste",
    "days. Anomalies and change points are computed from the last": "dagen. Anomalieën en omslagpunten worden berekend uit de laatste",
-   "In winter and when the heating season starts or ends, more of the reported anomalies are false: the usual week of a series is not yet adjusted for the outside temperature. This comes with version 1.0.": "In de winter en wanneer het stookseizoen begint of eindigt, zijn meer van de gemelde anomalieën vals: de gebruikelijke week van een reeks wordt nog niet gecorrigeerd voor de buitentemperatuur. Dat komt met versie 1.0."
+   "In winter and when the heating season starts or ends, more of the reported anomalies are false: the usual week of a series is not yet adjusted for the outside temperature. This comes with version 1.0.": "In de winter en wanneer het stookseizoen begint of eindigt, zijn meer van de gemelde anomalieën vals: de gebruikelijke week van een reeks wordt nog niet gecorrigeerd voor de buitentemperatuur. Dat komt met versie 1.0.",
+   "While xomtra does not see the users of Home Assistant, a sign-in ends 30 days after it started at the latest.": "Zolang xomtra de gebruikers van Home Assistant niet ziet, eindigt een aanmelding uiterlijk 30 dagen na het begin."
   },
   "pl": {
    "(max 300)": "(maks. 300)",
@@ -2112,7 +2115,8 @@
    "The window is set in the configuration (Analysis parameters or the environment).": "Okno jest ustawione w konfiguracji (Parametry analizy lub środowisko).",
    "days). Anomalies and change points are computed from the last": "dni). Anomalie i punkty zmiany są liczone z ostatnich",
    "days. Anomalies and change points are computed from the last": "dni. Anomalie i punkty zmiany są liczone z ostatnich",
-   "In winter and when the heating season starts or ends, more of the reported anomalies are false: the usual week of a series is not yet adjusted for the outside temperature. This comes with version 1.0.": "Zimą oraz na początku lub końcu sezonu grzewczego więcej zgłoszonych anomalii jest fałszywych: zwykły tydzień serii nie jest jeszcze korygowany o temperaturę zewnętrzną. To przyniesie wersja 1.0."
+   "In winter and when the heating season starts or ends, more of the reported anomalies are false: the usual week of a series is not yet adjusted for the outside temperature. This comes with version 1.0.": "Zimą oraz na początku lub końcu sezonu grzewczego więcej zgłoszonych anomalii jest fałszywych: zwykły tydzień serii nie jest jeszcze korygowany o temperaturę zewnętrzną. To przyniesie wersja 1.0.",
+   "While xomtra does not see the users of Home Assistant, a sign-in ends 30 days after it started at the latest.": "Dopóki xomtra nie widzi użytkowników Home Assistanta, logowanie kończy się najpóźniej 30 dni po jego rozpoczęciu."
   }
  },
  "th": {

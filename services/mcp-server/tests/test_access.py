@@ -24,10 +24,13 @@ from pydantic import SecretStr, ValidationError
 
 from xomtra_mcp import desktop, ha_auth
 from xomtra_mcp.access import (
+    DIRECTORY_FRESH,
+    NO_DIRECTORY_SESSION_DAYS,
     AccessStoreError,
     DirectoryEntry,
     MemoryAccessStore,
     expiry_warning,
+    session_ends,
 )
 from xomtra_mcp.audit import MemoryAuditSink
 from xomtra_mcp.config import Settings
@@ -674,6 +677,9 @@ async def test_verifier_sessions_end_and_disconnect(
         session_days=180,
         cache_seconds=0,
     )
+    # HA's user directory lists the user (an admin token of HA): XOMTRA_SESSION_DAYS.
+    store.ha_user_seen("u1", "Jana", True)
+    store.ha_directory_sync([DirectoryEntry("u1", True, True)])
     claims = await verifier.checked_claims(VALID_TOKEN)
     assert claims["sid"] == "rt-1"
     ends = datetime.fromisoformat(claims["session_expires_at"])
@@ -693,6 +699,71 @@ async def test_verifier_sessions_end_and_disconnect(
     store.rows["rt-1"].expires_at = datetime.now(UTC) - timedelta(seconds=1)
     with pytest.raises(ha_auth.RefusedError, match="has ended"):
         await verifier.checked_claims(VALID_TOKEN)
+
+
+def test_session_ends_without_the_directory() -> None:
+    """ADR 098 O1: without HA's user directory a sign-in ends 30 days after it started."""
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+    start = now - timedelta(days=40)
+    full = start + timedelta(days=180)
+    assert session_ends("ha", start, full, None, now) == start + timedelta(days=30)
+    assert session_ends("ha", start, full, now - timedelta(minutes=5), now) == full
+    # A directory last listed more than a day ago no longer counts.
+    stale = now - DIRECTORY_FRESH - timedelta(seconds=1)
+    assert session_ends("ha", start, full, stale, now) == start + timedelta(days=30)
+    assert session_ends("ha", start, full, now - DIRECTORY_FRESH, now) == full
+    # A shorter XOMTRA_SESSION_DAYS stays; other identity providers are not HA users.
+    short = start + timedelta(days=7)
+    assert session_ends("ha", start, short, None, now) == short
+    assert session_ends("entra", start, full, None, now) == full
+    assert NO_DIRECTORY_SESSION_DAYS == 30
+
+
+async def test_verifier_session_without_the_directory(
+    fake_ha: tuple[FakeHA, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR 098 O1: a removed HA user keeps no connector past 30 days without the directory;
+    the end follows the directory as it appears or goes away."""
+    fake, url = fake_ha
+    fake.results["auth/current_user"] = {**ADMIN_USER, **MFA}
+    fake.results["auth/delete_refresh_token"] = None
+    monkeypatch.setattr(ha_auth, "session_id", lambda _token: "rt-1")
+    store = MemoryAccessStore()
+    audit = MemoryAuditSink()
+    verifier = HomeAssistantTokenVerifier(
+        ha_url=url,
+        role_map=RoleMap(),
+        store=store,
+        require_mfa=True,
+        session_days=180,
+        cache_seconds=0,
+        audit=audit,
+    )
+    claims = await verifier.checked_claims(VALID_TOKEN)
+    ends = datetime.fromisoformat(claims["session_expires_at"])
+    assert timedelta(days=29) < ends - datetime.now(UTC) <= timedelta(days=30)
+    (row,) = store.sessions()
+    assert row.expires_at == ends
+    # 31 days later: refused, with or without the HA token (checked against the session).
+    store.rows["rt-1"].created_at -= timedelta(days=31)
+    with pytest.raises(ha_auth.RefusedError, match="has ended"):
+        await verifier.checked_claims(VALID_TOKEN)
+    assert await verifier.verify_token(VALID_TOKEN) is None
+    assert [r.error for r in audit.records if r.tool == "connector:session_refused"]
+    assert not store.sessions()[0].active()
+    # The admin adds an admin token of HA: the directory lists the user, 180 days apply.
+    store.ha_directory_sync([DirectoryEntry("u1", True, True)])
+    state = store.session_check("rt-1")
+    assert state is not None
+    assert state.session.active()
+    assert (await verifier.session_claims(state))["sid"] == "rt-1"
+    # The directory stops (token without admin rights again): after a day, 30 days apply.
+    store.users["u1"].directory_at = datetime.now(UTC) - timedelta(days=2)
+    state = store.session_check("rt-1")
+    assert state is not None
+    assert not state.session.active()
+    with pytest.raises(ha_auth.RefusedError, match="has ended"):
+        await verifier.session_claims(state)
 
 
 def test_provider_session_lifetime_and_settings() -> None:

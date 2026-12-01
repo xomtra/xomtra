@@ -2204,6 +2204,8 @@ class AdminApp:
             f"<p class=muted>{e(mfa)}</p>"
             "<p class=muted>Sign-in lifetime in days: "
             f"<strong>{self.settings.session_days}</strong></p>"
+            "<p class=muted>While xomtra does not see the users of Home Assistant, a "
+            "sign-in ends 30 days after it started at the latest.</p>"
             "<p class=muted>After it, the user connects again from a network where the "
             "browser reaches Home Assistant.</p>"
             + table(["user", "signed in", "ends", "last used", ""], session_rows, trusted_html={4})
