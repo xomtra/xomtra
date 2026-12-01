@@ -70,6 +70,7 @@ class Fake:
         self.events: list[dict[str, Any]] = kw.get("events", [])
         self.comments: list[dict[str, Any]] = kw.get("comments", [])
         self.reviews: list[dict[str, Any]] = kw.get("reviews", [])
+        self.runs: list[dict[str, Any]] = kw.get("runs", [])
         self.posted: list[str] = []
 
     def __call__(  # noqa: PLR0911 - one answer per endpoint
@@ -87,6 +88,8 @@ class Fake:
                 return self.comments if page == 1 else []
             self.posted.append(body["body"])
             return None
+        if "/check-runs?" in path:
+            return {"check_runs": self.runs}
         if "/reviews" in path:
             return self.reviews if page == 1 else []
         if "/files" in path:
@@ -99,12 +102,22 @@ class Fake:
         }
 
 
-def drive(monkeypatch, capsys, fake: Fake, findings: list[dict[str, Any]] | None = None):
+def drive(
+    monkeypatch,
+    capsys,
+    fake: Fake,
+    findings: list[dict[str, Any]] | None = None,
+    event: str | None = None,
+):
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     monkeypatch.setenv("PR_NUMBER", "7")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
     monkeypatch.delenv("XOMTRA_REVIEW_OFF", raising=False)
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    if event:
+        monkeypatch.setenv("GITHUB_EVENT_NAME", event)
+    else:
+        monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
     calls: list[str] = []
     answer = {
         "summary": "s",
@@ -142,7 +155,7 @@ def test_the_maintainer_acknowledges_a_high_finding_of_an_ordinary_pr(monkeypatc
         labels=["analyzy", "risk-ack"],
         files=[{"filename": "docs/a.md"}],
         events=[labeled("risk-ack")],
-        comments=[comment("ok\n" + ack("docs/") + "\r\n")],
+        comments=[comment("ok\n" + ack("docs/a.md") + "\r\n")],
     )
     status, out, _ = drive(monkeypatch, capsys, fake, [high("docs/a.md")])
     assert status == 0
@@ -163,8 +176,11 @@ def test_the_maintainer_acknowledges_a_high_finding_of_an_ordinary_pr(monkeypatc
         ([labeled("risk-ack")], [comment(ack(cls="other"))]),  # another class
         ([labeled("risk-ack")], [comment(ack(cls="unclassified"))]),
         ([labeled("risk-ack")], [comment(ack(path="services/y/a.py"))]),
-        ([labeled("risk-ack")], [comment(ack(path="services/x"))]),  # prefix without /
+        ([labeled("risk-ack")], [comment(ack(path="services/x"))]),
+        ([labeled("risk-ack")], [comment(ack(path="services/x/"))]),  # never a directory
         ([labeled("risk-ack")], [comment(ack(path="*"))]),
+        ([labeled("risk-ack")], [comment(ack().replace("ADR-075", "ADR-NNN"))]),  # placeholder
+        ([labeled("risk-ack")], [comment(ack().replace("ADR-075", "because"))]),
         ([labeled("risk-ack")], [comment(" " + ack())]),  # not at the start of a line
     ],
 )
@@ -351,9 +367,70 @@ def test_the_brief_asks_for_the_class_and_the_evidence() -> None:
     assert "xfail marker" in ai.SYSTEM
 
 
-def test_the_reviewer_never_sees_the_acknowledgements() -> None:
-    text = ai.prompt({"title": "t", "body": "b", "labels": [{"name": "risk-ack"}]}, "+x\n")
-    assert "/risk-ack" not in text
+def test_the_reviewer_never_sees_the_acknowledgements(monkeypatch, capsys) -> None:
+    fake = Fake(
+        labels=["analyzy", "risk-ack"],
+        events=[labeled("risk-ack")],
+        comments=[comment(ack() + "\nSECRET-REASON")],
+    )
+    _, _, calls = drive(monkeypatch, capsys, fake, [high()])
+    assert calls
+    assert "/risk-ack" not in calls[0]
+    assert "SECRET-REASON" not in calls[0]
+
+
+def run(id_: int, conclusion: str, at: str, slug: str = "github-actions") -> dict[str, Any]:
+    return {
+        "id": id_,
+        "status": "completed",
+        "conclusion": conclusion,
+        "completed_at": at,
+        "app": {"slug": slug},
+    }
+
+
+@pytest.mark.parametrize(
+    ("runs", "expected"),
+    [
+        ([run(1, "success", "2026-12-01T10:00:00Z")], 0),
+        ([run(1, "success", "2026-12-01T10:00:00Z"), run(2, "failure", "2026-12-01T11:00:00Z")], 1),
+        (
+            [
+                run(1, "failure", "2026-12-01T10:00:00Z"),
+                run(2, "cancelled", "2026-12-01T11:00:00Z"),
+            ],
+            1,
+        ),
+        (
+            [
+                run(1, "failure", "2026-12-01T10:00:00Z"),
+                run(2, "success", "2026-12-01T11:00:00Z", "other-app"),
+            ],
+            1,
+        ),
+    ],
+)
+def test_a_review_by_another_account_keeps_the_last_verdict(
+    monkeypatch, capsys, tmp_path, runs, expected
+) -> None:
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"review": {"user": {"login": "someone"}}}))
+    fake = Fake(runs=runs)
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    findings = [] if expected else [high()]  # the model would answer the opposite
+    status, _, calls = drive(monkeypatch, capsys, fake, findings, event="pull_request_review")
+    assert status == expected
+    assert not calls
+
+
+@pytest.mark.parametrize("who", ["xomtra-admin", None])
+def test_a_review_of_the_maintainer_or_without_a_run_reviews(monkeypatch, capsys, tmp_path, who):
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"review": {"user": {"login": who or "someone"}}}))
+    fake = Fake(runs=[] if who is None else [run(1, "success", "2026-12-01T10:00:00Z")])
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    _, _, calls = drive(monkeypatch, capsys, fake, [high()], event="pull_request_review")
+    assert calls
 
 
 WORKFLOW = (SCRIPTS.parent / ".github/workflows/ai-review.yml").read_text()
@@ -362,5 +439,10 @@ CODE = "\n".join(ln for ln in WORKFLOW.splitlines() if not ln.lstrip().startswit
 
 def test_a_review_of_the_maintainer_runs_the_check_again() -> None:
     assert "pull_request_review:\n    types: [submitted, dismissed]" in CODE
-    # A job skipped by `if:` would count as a passed check.
-    assert "review.user" not in CODE
+    # A job skipped by `if:` would count as a passed check: only the known conditions.
+    conditions = [ln.strip() for ln in CODE.splitlines() if ln.strip().startswith("if:")]
+    assert conditions == [
+        "if: github.event.pull_request.draft == false",
+        "if: github.event.pull_request.head.repo.full_name != github.repository",
+        "if: hashFiles('base/scripts/ai_review.py') == ''",
+    ]

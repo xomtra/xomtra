@@ -70,26 +70,17 @@ in the maintainer's project records for now and come to `docs/adr/` around the b
   - Only the variable `XOMTRA_REVIEW_OFF=true` turns the review off, never a deleted
     key; the maintainer then reviews every pull request against the checklist.
   - **The maintainer's decisions** (ADR 120, 121). Each finding has a class
-    (confidentiality, integrity, authorization, secrets, availability, other). A finding
-    of high severity that the maintainer decided otherwise on purpose becomes an
-    *acknowledged risk*: the maintainer adds the label `risk-ack` and writes a comment
-    with one line per finding, `/risk-ack <full head sha> <file, or directory ending in
-    /> <class> <ADR-NNN or link>` (the review comment prints these lines ready to copy).
-    The finding stays in the comment as "acknowledged risk" and no longer fails the
-    check; any other finding of high severity still does. The label `review-skip` with a
-    line `/review-skip <full head sha> <reason>` skips the review of one pull request
-    when it cannot run or is plainly unreliable. Both count only when the API shows that
-    the maintainer's account added the label (its latest addition) and wrote the line in
-    a comment that was not edited since, and only for the commit the line names: a new
-    push ends them. A line from another account, a label added by the bot, or anything
-    that cannot be verified has no effect and the check keeps its verdict. For a pull
-    request that is strict (below) both also need the maintainer's approval of that
-    commit, given after the checklist (part B: kept findings and accepted risk with
-    evidence); a skip there passes only 24 hours after that approval (re-run the job).
-    A submitted or dismissed review runs the check again. The reviewer never sees these
-    decisions. More than 5 of them in a calendar month mean the brief of the review or
-    the reviewer must change; the comment says so. Accepted risk needs evidence by its
-    class, and the brief asks the reviewer to report accepted risk without it.
+    (confidentiality, integrity, authorization, secrets, availability, other). A high
+    finding the maintainer decided otherwise on purpose stops failing the check with the
+    label `risk-ack` and a maintainer comment with one line per finding: `/risk-ack <full
+    head sha> <file> <class> <ADR-123 or https link>` (the comment of the review prints
+    them). `review-skip` with `/review-skip <full head sha> <reason>` skips the review of
+    one pull request. Both count only when the API shows the maintainer's account added
+    the label and wrote the line, unedited, for the current head; anything else has no
+    effect. Strict pull requests (below) also need the maintainer's approval of that
+    commit after the checklist (part B), and a skip there passes 24 hours after it. A
+    review by another account keeps the latest verdict. More than 5 decisions in a
+    calendar month: the brief or the reviewer changes.
 - **Approval.** Pull requests from Claude sessions are opened by the account
   `xomtra-bot`; the maintainer approves every pull request as a code owner
   ([CODEOWNERS](../.github/CODEOWNERS)) before merge. A new push dismisses the approval.

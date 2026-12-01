@@ -97,10 +97,10 @@ OWNERS = ("xomtra-admin",)
 ACK_LABEL = "risk-ack"
 SKIP_LABEL = "review-skip"
 # One line per acknowledged finding, in a comment of the maintainer (PRCAT 6.4):
-#   /risk-ack <head sha> <file, or directory ending in /> <class> <ADR-NNN or link>
+#   /risk-ack <head sha> <file> <class> <ADR-123 or https link>
 # The full sha: a short prefix could be matched by a commit made to collide with it.
 ACK_LINE = re.compile(
-    r"^/risk-ack[ \t]+([0-9a-f]{40})[ \t]+(\S+)[ \t]+(\S+)[ \t]+(\S[^\r\n]*)", re.M
+    r"^/risk-ack[ \t]+([0-9a-f]{40})[ \t]+(\S+)[ \t]+(\S+)[ \t]+(ADR-\d{3}\b|https://\S+)", re.M
 )
 SKIP_LINE = re.compile(r"^/review-skip[ \t]+([0-9a-f]{40})[ \t]+(\S[^\r\n]*)", re.M)
 # The class of a finding (PRCAT 8, 17.5); the reviewer sets it, an acknowledgement names it.
@@ -439,7 +439,7 @@ def render(result: dict[str, Any], sha: str, notes: list[str] | None = None) -> 
                 "```",
                 *(
                     f"/risk-ack {sha} {md(f['file']).replace('`', '')} "
-                    f"{md(f.get('finding_class', 'other'))} ADR-NNN"
+                    f"{md(f.get('finding_class', 'other'))} ADR-<number>"
                     for f in open_high
                 ),
                 "```",
@@ -679,9 +679,8 @@ def has(labels: list[str], name: str) -> bool:
 
 
 def ack_matches(f: dict[str, Any], path: str, cls: str) -> bool:
-    if cls not in CLASSES or f.get("finding_class") != cls:
-        return False
-    return f["file"] == path or (path.endswith("/") and f["file"].startswith(path))
+    """One file and one class: an acknowledgement never covers a directory."""
+    return cls in CLASSES and f.get("finding_class") == cls and f["file"] == path
 
 
 def acknowledge(
@@ -713,6 +712,30 @@ def acknowledge(
         if id(f) in matched:
             f["acknowledged"] = matched[id(f)]
     return [f for f in high if id(f) not in matched], None
+
+
+def foreign_review(repo: str, sha: str) -> int | None:
+    """A review by someone other than the maintainer (anyone may review a public PR)
+    neither spends the review budget nor changes the verdict: the latest finished run
+    on this commit stands. None when there is none, or for any other event."""
+    if os.environ.get("GITHUB_EVENT_NAME") != "pull_request_review":
+        return None
+    with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as fh:
+        if is_owner((json.load(fh).get("review") or {}).get("user")):
+            return None
+    path = f"/repos/{repo}/commits/{sha}/check-runs?check_name=ai-review&filter=all&per_page=100"
+    runs = [
+        r
+        for r in github("GET", path)["check_runs"]
+        if r.get("status") == "completed"
+        and r.get("conclusion") in ("success", "failure")
+        and (r.get("app") or {}).get("slug") == "github-actions"
+    ]
+    if not runs:
+        return None
+    last = max(runs, key=lambda r: r["completed_at"])
+    print(f"::notice::A review by another account: the verdict of run {last['id']} stands.")
+    return 0 if last["conclusion"] == "success" else 1
 
 
 def review_skip(repo: str, number: int, pr: dict[str, Any], labels: list[str]) -> int | None:
@@ -802,7 +825,9 @@ def main() -> int:
     pr = github("GET", f"/repos/{repo}/pulls/{number}")
     diff = github("GET", f"/repos/{repo}/pulls/{number}", accept="application/vnd.github.diff")
     labels = [label["name"] for label in pr.get("labels", [])]
-    status = review_skip(repo, number, pr, labels)
+    status = foreign_review(repo, pr["head"]["sha"])
+    if status is None:
+        status = review_skip(repo, number, pr, labels)
     if status is not None:
         return status
     if len(diff) > MAX_DIFF_CHARS:

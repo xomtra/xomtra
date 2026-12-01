@@ -25,7 +25,9 @@ name: AI review
 # with the maintainer's own comment for the head commit, and on a strict PR only with the
 # maintainer's approval of that commit. A submitted or dismissed review therefore runs the
 # check again. The job never has an `if:` on who reviewed: a skipped job would count as a
-# passed check.
+# passed check. A review by another account (anyone may review a public PR) keeps the
+# verdict of the latest finished run on the head instead of calling the model again
+# (`checks: read`).
 
 on:
   pull_request:
@@ -53,6 +55,7 @@ jobs:
       contents: read
       pull-requests: write # the review comment
       issues: read # who added a label (issue events)
+      checks: read # the verdict of the latest run, for a review by another account
     steps:
       - name: Pull requests from forks get no secrets
         if: github.event.pull_request.head.repo.full_name != github.repository
