@@ -13,6 +13,14 @@ in the maintainer's project records for now and come to `docs/adr/` around the b
   beta needs), `security`, `infra` (CI, packaging, docs). Until Gate β at least 3 of 5
   pull requests are `analyzy`. Renovate's `dependencies` updates (opened by Renovate) are exempt.
 - **Small.** Aim for fewer than 400 changed lines without tests; `pr-rules` warns above.
+- **Migration numbers.** Versioned migrations are numbered per component
+  (`packages/hacore/src/hacore/migrations/<component>/NNNN_name.sql`). The maintainer's
+  records hand each work session its number before it starts, so parallel pull requests
+  do not pick the same one. `pr-rules` reads the base branch as it is at the time of the
+  run and fails when a new migration reuses a number, leaves a gap, or when a migration
+  of the base branch is removed or renamed. It runs again on every push, not when the
+  base branch moves: bring the branch up to date before merge so it sees numbers taken
+  in the meantime. Tests find a migration by its name, not by its number.
 - **AI review.** The check `ai-review` sends the diff to a model in a session of its
   own, never the session that wrote the code, with an adversarial brief. It posts one
   comment (updated on every push) with findings, the definition of done, the checklist

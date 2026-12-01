@@ -6,10 +6,13 @@
 Fails when the PR has none of the work labels (ADR 099 counts them) or its description
 lacks the definition of done of the PR template, when it edits CHANGELOG.md outside a
 release branch or adds a fragment of changelog.d/ with a wrong name (ADR 105 point 3).
-Warns (does not fail) when product code changes without a fragment and when the change
-is larger than about 400 lines without tests, lock files and generated files.
+Fails when a new versioned migration does not continue the numbers of its component on
+the base branch as it is now: a number used twice, a gap or a number already taken
+(ADR 120). Warns (does not fail) when product code changes without a fragment and when
+the change is larger than about 400 lines without tests, lock files and generated files.
 
-Reads only the event payload and the PR's file list; needs no secret.
+Reads only the event payload, the PR's file list and the base branch's list of
+migrations; needs no secret.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ import json
 import os
 import re
 import sys
+import urllib.parse
 import urllib.request
 from pathlib import PurePosixPath
 from typing import Any
@@ -38,6 +42,11 @@ FRAGMENTS = "changelog.d/"
 FRAGMENT = re.compile(
     r"^changelog\.d/(?:([1-9]\d*)\.(?:upgrade|added|changed|deprecated|removed|fixed|security)\.md"
     r"|README\.md|\.gitkeep)$"
+)
+# ADR 120: versioned migrations, numbered per component (hacore.migrations._VERSIONED).
+MIGRATIONS = "packages/hacore/src/hacore/migrations/"
+MIGRATION = re.compile(
+    r"^packages/hacore/src/hacore/migrations/([a-z0-9_]+)/(\d{4})_[a-z0-9_]+\.sql$"
 )
 # Product code: a change here is usually user-visible and wants a fragment.
 PRODUCT = ("services/", "packages/", "addon/", "deploy/")
@@ -100,6 +109,51 @@ def changelog_rules(pr: dict[str, Any], files: list[dict[str, Any]]) -> tuple[li
     return errors, warnings
 
 
+def migration_rules(files: list[dict[str, Any]], base: dict[str, set[str]]) -> list[str]:
+    """Errors when the PR's new migrations do not continue the base branch (ADR 120).
+
+    ``base`` maps a component (audit, ops, ...) to the file names of its versioned
+    migrations on the base branch as it is now. Parallel PRs pick the next free number
+    at the same time; whoever merges second renumbers. The check runs again on every
+    push, so a branch brought up to date with the base sees the numbers taken since.
+    """
+    errors: list[str] = []
+    added: dict[str, list[tuple[int, str]]] = {}
+    for f in files:
+        old = MIGRATION.match(f.get("previous_filename") or "")
+        if f.get("status") == "removed":
+            old = MIGRATION.match(f["filename"])
+        if old and old.group(0).rsplit("/", 1)[1] in base.get(old.group(1), set()):
+            errors.append(
+                f"{old.group(0)} is on the base branch: a migration there is never removed "
+                "or renamed (ADR 101, 120). Add a new one instead."
+            )
+        match = MIGRATION.match(f["filename"])
+        if not match or f.get("status") not in ("added", "renamed", "copied"):
+            continue
+        added.setdefault(match.group(1), []).append((int(match.group(2)), f["filename"]))
+    for component, new in sorted(added.items()):
+        taken = {int(name[:4]) for name in base.get(component, set())}
+        numbers = sorted(n for n, _ in new)
+        clash = [(n, name) for n, name in sorted(new) if n in taken]
+        for number, name in clash:
+            errors.append(
+                f"{name}: migration {number:04d} of {component} is already on the base "
+                "branch. Take the next free number (ADR 120) and update the tests."
+            )
+        if len(set(numbers)) != len(numbers):
+            errors.append(f"Two new migrations of {component} share a number: {numbers}.")
+            continue
+        start = max(taken, default=0) + 1
+        expected = list(range(start, start + len(numbers)))
+        if not clash and numbers != expected:
+            errors.append(
+                f"New migrations of {component} are {numbers}, the base branch ends at "
+                f"{start - 1:04d}: number them {expected} without a gap (ADR 120)."
+            )
+    return errors
+
+
 def check(pr: dict[str, Any], files: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
     """(errors, warnings) for the pull request."""
     errors: list[str] = []
@@ -153,12 +207,46 @@ def pr_files(repo: str, number: int) -> list[dict[str, Any]]:
     return files
 
 
+def _get(url: str) -> Any:
+    req = urllib.request.Request(  # noqa: S310 - https URLs built from fixed parts
+        url,
+        headers={
+            "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "xomtra-pr-rules",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 - fixed https URL
+        return json.load(resp)
+
+
+def base_migrations(repo: str, ref: str) -> dict[str, set[str]]:
+    """File names of the versioned migrations per component on ``ref`` as it is now."""
+    root = f"https://api.github.com/repos/{repo}/contents/{MIGRATIONS.rstrip('/')}"
+    query = "?ref=" + urllib.parse.quote(ref, safe="")
+    numbers: dict[str, set[str]] = {}
+    for entry in _get(root + query):
+        if entry.get("type") != "dir":
+            continue
+        component = entry["name"]
+        numbers[component] = set()
+        for f in _get(f"{root}/{urllib.parse.quote(component)}{query}"):
+            match = MIGRATION.match(f.get("path", ""))
+            if match:
+                numbers[component].add(f["path"].rsplit("/", 1)[1])
+    return numbers
+
+
 def main(event_path: str) -> int:
     with open(event_path, encoding="utf-8") as fh:
         event = json.load(fh)
     pr = event["pull_request"]
-    files = pr_files(event["repository"]["full_name"], pr["number"])
+    repo = event["repository"]["full_name"]
+    files = pr_files(repo, pr["number"])
     errors, warnings = check(pr, files)
+    if any(MIGRATION.match(f["filename"]) for f in files):
+        # An error reading the base branch fails the job: unread numbers are not free.
+        errors += migration_rules(files, base_migrations(repo, pr["base"]["ref"]))
     for w in warnings:
         print(f"::warning::{w}")
     for e in errors:
