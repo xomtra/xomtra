@@ -442,19 +442,48 @@ def test_entra_user_first_seen_by_the_connector_has_no_role(pg: tuple[Any, str])
 
 
 def test_new_ha_row_from_the_connector_is_corrected_by_the_admin_gui(pg: tuple[Any, str]) -> None:
-    """Known gap, left to the maintainer (review of #205), pinned so a change shows:
-    the connector records a user it has not seen with the admin
-    flag it passes. The admin GUI's sign-in and HA's user directory overwrite it, and a
-    personal token or an admin GUI session only exist after that sign-in."""
+    """The admin GUI's sign-in and HA's user directory overwrite the admin flag of a row
+    the connector recorded; a personal token or an admin GUI session only exist after
+    that sign-in."""
     connect, db = pg
     run(connect, db)
     _as(connect, MCP, "SELECT access.ha_user_seen_connector('new', 'N', true)")
-    assert _as(connect, GUI, "SELECT access.principal_role('ha:new')") == [("xomtra.Admin",)]
     _as(connect, GUI, "SELECT access.ha_user_seen('new', 'N', false)")
     assert _as(connect, GUI, "SELECT access.principal_role('ha:new')") == [(None,)]
     _as(connect, MCP, "SELECT access.ha_user_seen_connector('ghost', 'G', true)")
     _as(connect, GUI, """SELECT access.ha_directory_sync('[{"id":"new","is_admin":false}]')""")
     assert _as(connect, GUI, "SELECT access.principal_role('ha:ghost')") == [(None,)]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="ADR 119 (proposal): the admin role of principal_role comes only from the "
+    "admin GUI and HA's user directory; today a row the connector records gives Admin",
+)
+def test_connector_alone_never_makes_an_admin_of_principal_role(pg: tuple[Any, str]) -> None:
+    """Enforced by the database, whatever order the admin GUI keeps: a row only the
+    connector wrote (new, admin flag true) gives no Admin role to the admin GUI or to
+    personal tokens; the connector's own sessions still see HA's admin flag."""
+    connect, db = pg
+    run(connect, db)
+    _as(connect, MCP, "SELECT access.ha_user_seen_connector('new', 'N', true)")
+    _as(connect, MCP, "SELECT * FROM access.session_touch('sid-new', 'ha', 'new', 'N', 30)")
+    (row,) = _as(connect, MCP, "SELECT is_admin FROM access.session_check('sid-new')")
+    assert row == (True,)  # the connector keeps working for HA administrators
+    assert _as(connect, GUI, "SELECT access.principal_role('ha:new')") != [("xomtra.Admin",)]
+    _as(
+        connect,
+        GUI,
+        "INSERT INTO access.token (id, token_hash, owner, description, role, user_principal) "
+        "VALUES ('tn', %s, 'ha:new', 'neg', 'xomtra.Admin', 'ha:new')",
+        (_digest("tok-new"),),
+    )
+    assert _as(
+        connect, MCP, "SELECT effective_role FROM access.verify_token(%s)", (_digest("tok-new"),)
+    ) != [("xomtra.Admin",)]
+    # The admin GUI's sign-in of an HA administrator gives the role.
+    _as(connect, GUI, "SELECT access.ha_user_seen('new', 'N', true)")
+    assert _as(connect, GUI, "SELECT access.principal_role('ha:new')") == [("xomtra.Admin",)]
 
 
 def test_upgrade_n_minus_1_keeps_states_and_takes_the_old_functions_away(
