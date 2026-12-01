@@ -902,12 +902,7 @@ def test_after_a_revocation_the_card_shows_only_the_new_keys_items(
 
 
 @postgres
-@pytest.mark.xfail(
-    strict=True,
-    reason="N203-1 (low): the card omits the Accept header and the second request for "
-    "the signature that the client sends, ADR 075 §7 says 'exactly'",
-)
-def test_the_card_shows_every_header_and_request_that_leaves(
+def test_the_card_shows_every_header_and_request_that_leaves(  # N203-1, fixed
     db: Any, net: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _, store = db

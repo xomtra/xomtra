@@ -223,9 +223,11 @@ def test_restarts_with_a_failing_server_stay_within_four_a_day(
 
 
 @postgres
-def test_writes_refused_without_restart_one_request_a_day(
+def test_writes_refused_without_restart_nothing_leaves(
     store: Any, net: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Fail-closed (MD 2026-12-01, N162-5): the attempt is stored before the request;
+    if that write fails, nothing is downloaded and no count mark is sent."""
     connect, s = store
     s.load(nn.due_state())
     superuser(connect, f"REVOKE UPDATE ON news.feed_state FROM {ADMIN_ROLE}")
@@ -234,17 +236,12 @@ def test_writes_refused_without_restart_one_request_a_day(
     watch(monkeypatch, rec)
     net.serve(nf.signed(nn.doc(99, wall.now)))
     lives(s, net, monkeypatch, wall, [START + timedelta(days=4)])
-    assert rec.feed
-    assert max(per_day(net, rec.feed).values()) == 1
-    assert max(per_day(net, rec.marked).values()) == 1
+    assert rec.feed == []
+    assert net.seen == []
+    assert net.connects == []
 
 
 @postgres
-@pytest.mark.xfail(
-    strict=True,
-    reason="N162-5 (low): with the stored state not writable, every admin restart draws "
-    "a new slot and sends another download with the count mark (no cap per day)",
-)
 def test_writes_refused_and_restarts_stay_within_four_a_day(
     store: Any, net: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -258,8 +255,10 @@ def test_writes_refused_and_restarts_stay_within_four_a_day(
     watch(monkeypatch, rec)
     net.serve(nf.signed(nn.doc(99, wall.now)))
     lives(s, net, monkeypatch, wall, restart_every(60, 2))
-    assert max(per_day(net, rec.feed).values()) <= 4, per_day(net, rec.feed)
-    assert max(per_day(net, rec.marked).values()) <= 1, per_day(net, rec.marked)
+    # N162-5 fixed fail-closed: nothing leaves at all (at most 4 a day would be the limit)
+    assert max(per_day(net, rec.feed).values(), default=0) <= 4, per_day(net, rec.feed)
+    assert max(per_day(net, rec.marked).values(), default=0) <= 1, per_day(net, rec.marked)
+    assert net.seen == []
 
 
 # --- 3. The wall clock jumps (suspend and resume, NTP correction) --------------------
