@@ -176,21 +176,25 @@ def test_the_anomalies_merge_into_change_points(monkeypatch: pytest.MonkeyPatch)
     rng = np.random.default_rng(3)
     mixed = ch.mixed_grid([fake_house(f"h{i:02d}", rng) for i in range(4)], 90, 2, rng)
     assert mixed is not None
-    calls: list[tuple[object, object]] = []
+    calls: list[tuple[object, object, object]] = []
     merged = [{"entity_id": "merged"}]
 
     def spy(found: list[dict[str, object]], cps: object, params: object) -> tuple[list, int]:
-        calls.append((cps, params))
+        calls.append((found, cps, params))
         return merged, len(found)
 
     monkeypatch.setattr(ch.an, "merge_into_change_points", spy)
     params = ch.an.AnomalyParams(timezone="UTC")
     found, n_cps = ch._anomalies(mixed[0], params)
     assert len(calls) == 1
-    cps, used = calls[0]
+    given, cps, used = calls[0]
     assert used is params
     assert isinstance(cps, list)
     expected, _ = ch.an.detect_change_points_v2(mixed[0], params)
     assert cps == expected  # the change points of the grid, as the run finds them
     assert n_cps == len(expected)
+    detected, _ = ch.an.detect_anomalies_v2(
+        mixed[0], params, ch.an._shift_hours(mixed[0], expected)
+    )
+    assert given == detected  # the anomalies of the grid go into the merge
     assert found is merged  # the merged anomalies are what the null counts

@@ -260,13 +260,17 @@ passed with the owner's consent.** All six conditions hold:
 - worst cell 2.35 (condition 3: at most 3);
 - recall lost by the weather rule 0, by the level 1.0 points and by the merge 0.
 
-One cell was above 2, so the gate needed the consent preregistered above for cells above
-2 but at most 3 (the job ended with exit code 3): house_heat_pump x 2025-07-07 (week 2025-09-29 to 10-05, the start
-of the heating season) at 2.35, 79 % of its false anomalies in 3 of its 20 households.
-The owner gave the consent on 2026-12-01; the limits box of the admin says that more
+One cell was above 2, so the gate needed the consent preregistered above for cells
+above 2 but at most 3 (the job ended with exit code 3): house_heat_pump x 2025-07-07
+(week 2025-09-29 to 10-05, the start of the heating season) at 2.35, 79 % of its false
+anomalies in 3 of its 20 households. The owner gave the consent on 2026-12-01 (recorded
+with ADR 118 in the project's decisions); the limits box of the admin says that more
 anomalies are false when the heating season starts or ends. The cell of the first
-failure (house_pv_battery, end of March) was at 0.81. The merge hid no event of at
-least 6 deviations. Gate β point 2 is met.
+failure (house_pv_battery, end of March) was at 0.81. Of the inserted events of at least
+6 deviations, the merge hid none; this measures the inserted events only, not every
+later deviation it can hide (see what the merge gives up, above). False change points:
+0.18 per 100 counted series (`null_change_points_per_100_series`, change points looked
+for over the last 30 days of each series). Gate β point 2 is met.
 
 - **Households:** the five archetypes x four seasons (starts 2025-01-06, -04-07,
   -07-07, -10-06) x seeds 140-159 (ADR 118; earlier runs 100-119 and 120-139): 400
@@ -304,7 +308,8 @@ least 6 deviations. Gate β point 2 is met.
   pass only with the owner's consent written in the gate report, and the limits box of the admin says that the anomalies are less reliable
   around the change of the heating season.
 - **Reported, not conditions:** the rate without `weather` findings, over the whole
-  grid, per season and archetype, the change points of the null households, the
+  grid, per season and archetype, the change points of the null households (also per
+  100 counted series), the
   recall per kind and size (with and without the level, with and without the merge),
   the anomalies the merge removed (`merged_into_change_points`: with and without events,
   all and of at least 6 deviations), the events of at least 6 deviations whose anomaly
