@@ -16,7 +16,7 @@ against a fake GitHub API and a fake model:
 
 Gaps are ``xfail(strict=True)`` with the finding ID ``S212-n`` (ADR 120 point 3/4,
 ADR 121 point 2): the author of the fix removes the marker in the commit of the fix and
-changes nothing else in the test. ``mutate_ai_review.py`` next to this file is the
+changes nothing else in the test. ``mutate_ai_review_decisions.py`` next to this file is the
 mutation check.
 """
 
@@ -128,6 +128,8 @@ def drive(
     capsys: pytest.CaptureFixture[str],
     env: Env,
     event: tuple[str, dict[str, Any], Path] | None = None,
+    *,
+    crash_ok: bool = False,
 ):
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     monkeypatch.setenv("PR_NUMBER", "7")
@@ -193,10 +195,28 @@ def drive(
         monkeypatch.setenv("GITHUB_EVENT_PATH", str(where))
     try:
         status = ai.main()
-    except Exception as err:  # the job fails too; callers check the intended message
+    except Exception as err:
+        # Only where the API itself returns junk may the job end in an exception (it
+        # fails then too); anywhere else a crash must fail the test, not pass as a refusal.
+        if not crash_ok:
+            raise
         status = 1
         print(f"crashed: {type(err).__name__}")
     return status, capsys.readouterr().out, "\n".join(env.posted)
+
+
+REFUSALS = (
+    "finding(s) of high severity",  # the finding still blocks
+    "approval of this commit",  # strict PR without the maintainer's approval
+    "re-run this job after",  # strict skip before 24 h
+    "re-run the job",  # foreign review without a verdict
+)
+
+
+def blocked(result: tuple[int, str, str]) -> bool:
+    """Status 1 through one of the intended refusals, never through a crash."""
+    status, out, posted = result
+    return status == 1 and any(r in out + posted for r in REFUSALS)
 
 
 def ack(sha: str = HEAD, path: str = "app/x.py", cls: str = "integrity") -> str:
@@ -272,17 +292,16 @@ def test_a_label_added_by_anyone_else_does_not_skip(monkeypatch, capsys, who) ->
 
 def test_the_bot_re_adding_the_maintainers_label_takes_it_over(monkeypatch, capsys) -> None:
     events = [labeled("risk-ack", BOT, 3), labeled("risk-ack", MD, 1)]  # order of ids counts
-    status, _, _ = drive(monkeypatch, capsys, ack_env(events=events))
-    assert status == 1
+    assert blocked(drive(monkeypatch, capsys, ack_env(events=events)))
 
 
 def test_a_label_without_any_event_does_not_count(monkeypatch, capsys) -> None:
-    assert drive(monkeypatch, capsys, ack_env(events=[]))[0] == 1
+    assert blocked(drive(monkeypatch, capsys, ack_env(events=[])))
 
 
 def test_the_maintainers_label_of_another_name_does_not_count(monkeypatch, capsys) -> None:
     env = ack_env(events=[labeled("risk-ack-old", MD, 1), labeled("security", MD, 2)])
-    assert drive(monkeypatch, capsys, env)[0] == 1
+    assert blocked(drive(monkeypatch, capsys, env))
 
 
 # --- 3. nobody but the maintainer: the line -------------------------------------------
@@ -290,22 +309,22 @@ def test_the_maintainers_label_of_another_name_does_not_count(monkeypatch, capsy
 
 @pytest.mark.parametrize("who", OTHERS)
 def test_a_line_written_by_anyone_else_does_not_count(monkeypatch, capsys, who) -> None:
-    assert drive(monkeypatch, capsys, ack_env(comments=[comment(ack(), who)]))[0] == 1
+    assert blocked(drive(monkeypatch, capsys, ack_env(comments=[comment(ack(), who)])))
     env = skip_env(comments=[comment(skip(), who)], findings=[high()])
-    assert drive(monkeypatch, capsys, env)[0] == 1
+    assert blocked(drive(monkeypatch, capsys, env))
 
 
 def test_an_edited_comment_of_the_maintainer_does_not_count(monkeypatch, capsys) -> None:
     # Write access can edit anyone's comment; the API still names the maintainer.
-    assert drive(monkeypatch, capsys, ack_env(comments=[comment(ack(), edited=True)]))[0] == 1
+    assert blocked(drive(monkeypatch, capsys, ack_env(comments=[comment(ack(), edited=True)])))
     env = skip_env(comments=[comment(skip(), edited=True)], findings=[high()])
-    assert drive(monkeypatch, capsys, env)[0] == 1
+    assert blocked(drive(monkeypatch, capsys, env))
 
 
 def test_a_line_in_the_pr_description_does_not_count(monkeypatch, capsys) -> None:
-    assert drive(monkeypatch, capsys, ack_env(comments=[], body=ack()))[0] == 1
+    assert blocked(drive(monkeypatch, capsys, ack_env(comments=[], body=ack())))
     env = skip_env(comments=[], body=skip(), findings=[high()])
-    assert drive(monkeypatch, capsys, env)[0] == 1
+    assert blocked(drive(monkeypatch, capsys, env))
 
 
 @pytest.mark.parametrize(
@@ -329,7 +348,7 @@ def test_a_line_in_the_pr_description_does_not_count(monkeypatch, capsys) -> Non
     ],
 )
 def test_a_line_that_does_not_name_this_finding_does_not_acknowledge(monkeypatch, capsys, line):
-    assert drive(monkeypatch, capsys, ack_env(comments=[comment(line)]))[0] == 1
+    assert blocked(drive(monkeypatch, capsys, ack_env(comments=[comment(line)])))
 
 
 @pytest.mark.parametrize(
@@ -337,26 +356,26 @@ def test_a_line_that_does_not_name_this_finding_does_not_acknowledge(monkeypatch
 )
 def test_a_skip_line_that_does_not_name_this_commit_does_not_skip(monkeypatch, capsys, line):
     env = skip_env(comments=[comment(line)], findings=[high()])
-    status, _, _ = drive(monkeypatch, capsys, env)
-    assert (status, env.model_calls) == (1, 1)
+    assert blocked(drive(monkeypatch, capsys, env))
+    assert env.model_calls == 1
 
 
 def test_a_new_push_ends_both_decisions(monkeypatch, capsys) -> None:
     newer = "c" * 40
-    assert drive(monkeypatch, capsys, ack_env(head=newer))[0] == 1
-    assert drive(monkeypatch, capsys, skip_env(head=newer, findings=[high()]))[0] == 1
+    assert blocked(drive(monkeypatch, capsys, ack_env(head=newer)))
+    assert blocked(drive(monkeypatch, capsys, skip_env(head=newer, findings=[high()])))
 
 
 def test_a_finding_without_a_class_cannot_be_acknowledged(monkeypatch, capsys) -> None:
     finding = {k: v for k, v in high().items() if k != "finding_class"}
     env = ack_env(findings=[finding], comments=[comment(ack(cls="other"))])
-    assert drive(monkeypatch, capsys, env)[0] == 1
+    assert blocked(drive(monkeypatch, capsys, env))
 
 
 def test_a_line_never_covers_a_directory(monkeypatch, capsys) -> None:
     for path in ("app/", "app", "./app/x.py", "*", "app/*"):
         env = ack_env(comments=[comment(ack(path=path))])
-        assert drive(monkeypatch, capsys, env)[0] == 1, path
+        assert blocked(drive(monkeypatch, capsys, env)), path
 
 
 def test_an_acknowledgement_leaves_other_high_findings_blocking(monkeypatch, capsys) -> None:
@@ -375,20 +394,20 @@ def test_one_line_acknowledges_one_finding(monkeypatch, capsys) -> None:
     # Docs: "one line per finding". Adding the label re-runs the model, which may report a
     # second high finding in the same file and class; the maintainer acknowledged one.
     env = ack_env(findings=[high(title="seen"), high(title="new")])
-    assert drive(monkeypatch, capsys, env)[0] == 1
+    assert blocked(drive(monkeypatch, capsys, env))
 
 
 @pytest.mark.parametrize("ref", ["ADR-NNN", "ADR-<number>", "ADR-12", "ADR-1234", "http://x", "-"])
 def test_the_reference_must_be_an_adr_or_a_https_link(monkeypatch, capsys, ref) -> None:
     line = f"/risk-ack {HEAD} app/x.py integrity {ref}"
-    assert drive(monkeypatch, capsys, ack_env(comments=[comment(line)]))[0] == 1
+    assert blocked(drive(monkeypatch, capsys, ack_env(comments=[comment(line)])))
 
 
 def test_the_copied_template_line_does_not_acknowledge(monkeypatch, capsys) -> None:
     # The review prints ready-made lines; copied unchanged they must not count.
     _, _, posted = drive(monkeypatch, capsys, Env(findings=[high()]))
     line = next(x for x in posted.splitlines() if x.startswith("/risk-ack "))
-    assert drive(monkeypatch, capsys, ack_env(comments=[comment(line)]))[0] == 1
+    assert blocked(drive(monkeypatch, capsys, ack_env(comments=[comment(line)])))
 
 
 # --- 4. fail-closed when the API cannot be read -----------------------------------------
@@ -397,14 +416,13 @@ def test_the_copied_template_line_does_not_acknowledge(monkeypatch, capsys) -> N
 @pytest.mark.parametrize("broken", ["events", "comments"])
 @pytest.mark.parametrize("junk", [{"message": "Not Found"}, None, "x"])
 def test_an_unreadable_record_keeps_the_verdict(monkeypatch, capsys, broken, junk) -> None:
-    env = ack_env()
-    setattr(env, broken, junk)
-    status, out, posted = drive(monkeypatch, capsys, env)
-    assert status == 1
-    assert "could not be verified" in posted + out
-    env = skip_env(findings=[high()])
-    setattr(env, broken, junk)
-    assert drive(monkeypatch, capsys, env)[0] == 1
+    # Junk comments also break posting the review comment: the job then ends in an
+    # exception, which fails it as well; the intended refusal is printed before that.
+    for env in (ack_env(), skip_env(findings=[high()])):
+        setattr(env, broken, junk)
+        status, out, posted = drive(monkeypatch, capsys, env, crash_ok=True)
+        assert status == 1
+        assert "could not be verified" in posted + out
 
 
 # --- 5. strict PRs (security, .github/, scripts/) -----------------------------------------
@@ -445,7 +463,7 @@ def test_a_strict_pr_with_approval_is_acknowledged(monkeypatch, capsys, strict) 
 def test_an_unreadable_file_list_counts_as_strict(monkeypatch, capsys) -> None:
     env = ack_env(files=None)  # the fake then fails on the file list
     env.files = None  # type: ignore[assignment]
-    assert drive(monkeypatch, capsys, env)[0] == 1
+    assert blocked(drive(monkeypatch, capsys, env))
 
 
 @pytest.mark.parametrize(
@@ -537,8 +555,8 @@ def test_a_review_by_someone_else_without_a_verdict_fails(monkeypatch, capsys, t
 
 def test_a_review_by_the_maintainer_reviews_again(monkeypatch, capsys, tmp_path) -> None:
     env = Env(findings=[high()], check_runs=[run(1, "success", 1)])
-    status, _, _ = drive(monkeypatch, capsys, env, review_event(MD, tmp_path, "approved"))
-    assert (status, env.model_calls) == (1, 1)
+    assert blocked(drive(monkeypatch, capsys, env, review_event(MD, tmp_path, "approved")))
+    assert env.model_calls == 1
 
 
 @pytest.mark.parametrize(
@@ -550,8 +568,9 @@ def test_a_review_by_the_maintainer_reviews_again(monkeypatch, capsys, tmp_path)
 )
 def test_only_a_verdict_of_github_actions_stands(monkeypatch, capsys, tmp_path, other) -> None:
     env = Env(findings=[high()], check_runs=[run(2, "failure", 1), other])
-    status, _, _ = drive(monkeypatch, capsys, env, review_event("outsider", tmp_path))
+    status, out, _ = drive(monkeypatch, capsys, env, review_event("outsider", tmp_path))
     assert status == 1
+    assert "the verdict of run 2 stands" in out
 
 
 @pytest.mark.xfail(
@@ -571,8 +590,7 @@ def test_a_review_by_someone_else_cannot_restore_an_older_green(
     # 12:01 green; 12:05 the maintainer removes risk-ack and a new run starts; an
     # outsider reviews before it ends. The green of 12:01 must not come back.
     env = Env(findings=[high()], check_runs=[run(1, "success", 1), newer])
-    status, _, _ = drive(monkeypatch, capsys, env, review_event("outsider", tmp_path))
-    assert status == 1
+    assert blocked(drive(monkeypatch, capsys, env, review_event("outsider", tmp_path)))
 
 
 @pytest.mark.xfail(
@@ -582,12 +600,10 @@ def test_a_review_by_someone_else_cannot_restore_an_older_green(
     "check of another commit green when the head moves during the run",
 )
 def test_a_run_for_another_commit_than_the_api_head_fails(monkeypatch, capsys, tmp_path):
-    event = tmp_path / "event.json"
-    event.write_text(json.dumps({"pull_request": {"number": 7, "head": {"sha": OLD}}}))
-    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
-    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
     # The maintainer skipped HEAD; this run's check is attached to OLD.
-    assert drive(monkeypatch, capsys, skip_env())[0] == 1
+    event = ("pull_request", {"pull_request": {"number": 7, "head": {"sha": OLD}}}, tmp_path / "e")
+    status, _, _ = drive(monkeypatch, capsys, skip_env(), event)
+    assert status == 1
 
 
 # --- 7. monthly limit (ADR 121 point 10) -------------------------------------------------
