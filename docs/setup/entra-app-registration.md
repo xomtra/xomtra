@@ -142,7 +142,9 @@ the databases and Caddy keep running. At the end it prints the one-time admin li
 (
 set -eu
 D=$(docker ps -a --filter label=com.docker.compose.project=xomtra \
-  --format '{{.Label "com.docker.compose.project.working_dir"}}' | head -n 1)
+  --format '{{.Label "com.docker.compose.project.working_dir"}}' | sort -u)
+case "$D" in *"
+"*) echo "Containers of xomtra come from more than one directory:" >&2; echo "$D" >&2; exit 1;; esac
 case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" >&2; exit 1;; esac
 cd "$D"
 echo "xomtra in $PWD"
@@ -174,8 +176,11 @@ docker compose exec admin xomtra-admin setup-link
 ```
 
 **4.** Open the printed link and sign in with the Entra account that should manage
-xomtra; it becomes `xomtra.Admin`. If the block prints *xomtra is set up* instead, an
-Entra admin already exists: sign in at `https://<host>/admin/`.
+xomtra; it becomes `xomtra.Admin`. The block prints *xomtra is set up* instead only when
+an Entra account already has `xomtra.Admin` in xomtra (for example from an earlier
+installation with Entra ID whose data you restored): sign in with it at
+`https://<host>/admin/`. If that is not your account, get a link anyway with
+`docker compose exec admin xomtra-admin setup-link --force` in the stack directory.
 
 **5.** Check: the admin GUI signs you in with Microsoft, the page **Users** lists your
 account as `xomtra.Admin`, and the **Audit log** shows the sign-in with the identity

@@ -618,3 +618,16 @@ def test_entra_switch_without_installation(env: dict[str, str]) -> None:
     result = _entra(env, TENANT, CLIENT, SECRET)
     assert result.returncode != 0
     assert "No xomtra installation found" in result.stderr
+
+
+def test_entra_switch_refuses_containers_from_two_directories(env: dict[str, str]) -> None:
+    stack = _install(env)
+    before = (stack / ".env").read_text()
+    (Path(env["STATE"]) / "dir").write_text(f"{stack}\n/root/xomtra/deploy/compose\n")
+    log = Path(env["STATE"]) / "log"
+    log.write_text("")
+    result = _entra(env, TENANT, CLIENT, SECRET)
+    assert result.returncode != 0
+    assert "more than one directory" in result.stderr
+    assert (stack / ".env").read_text() == before
+    assert "compose up" not in log.read_text()

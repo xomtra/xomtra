@@ -254,7 +254,10 @@ docker ps -a --filter label=com.docker.compose.project=xomtra \
   --format '{{.Label "com.docker.compose.project.working_dir"}}' | sort -u
 ```
 
-It prints one directory; `cd` there before you edit `.env` or run `docker compose`.
+It should print one directory; `cd` there before you edit `.env` or run `docker compose`.
+Two or more lines mean that `docker compose` was already run in another copy and some
+containers come from it: find the copy of the version you run (`docker compose ps` in
+each shows the images), run `docker compose up -d` there and move the other copy away.
 Never run `docker compose` in another copy of xomtra on the same machine, such as the
 unpacked archive of an older release: it uses the same project name `xomtra`, so
 `docker compose up` there replaces the running containers with that copy's versions
