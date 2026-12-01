@@ -523,25 +523,28 @@ def test_check_now_audits_first_and_shows_the_result() -> None:
     assert "ok seq=3 key=k1 &lt;b&gt;" in note
 
 
-@pytest.mark.parametrize("configured", [Switches(news=False), Switches()])
-def test_check_now_without_a_job_or_with_false_in_the_configuration(
-    configured: Switches,
-) -> None:
-    """N4 of the 2a tests: XOMTRA_NEWS=false is not bypassed by "check now"."""
+def test_check_now_with_false_in_the_configuration_uses_no_job() -> None:
+    """N4 of the 2a tests: XOMTRA_NEWS=false is not bypassed by "check now", even if a
+    job were passed."""
     audit, calls = Audit(), []
 
     async def run() -> str:
         calls.append(1)
         return "ok"
 
-    c = card(Store(), audit, configured=configured)
-    job = run if configured.news is False else None  # off: even a job is not used
-    status, note = asyncio.run(c.check_now(None, {}, render, job))  # type: ignore[arg-type]
-    if configured.news:  # on, but without a job (no audit database)
-        assert (status, "audit database" in note) == (503, True)
-    else:
-        assert (status, "configuration" in note) == (409, True)
+    c = card(Store(), audit, configured=Switches(news=False))
+    status, note = asyncio.run(c.check_now(None, {}, render, run))  # type: ignore[arg-type]
+    assert status == 409
+    assert "configuration" in note
     assert calls == []
+    assert audit.records == []
+
+
+def test_check_now_without_a_job_names_the_missing_database() -> None:
+    audit = Audit()
+    status, note = asyncio.run(card(Store(), audit).check_now(None, {}, render, None))  # type: ignore[arg-type]
+    assert status == 503
+    assert "audit database" in note
     assert audit.records == []
 
 
@@ -676,6 +679,28 @@ def test_check_now_and_scheduled_attempts_share_the_daily_limit(
     assert results[4:] == [job_mod.DONE_TODAY] * 6
     assert store.state is not None
     assert store.state.done_day == NOW.date()
+
+
+def test_a_state_read_failing_once_still_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The daily gate is fail-closed: a read that fails before the attempt sends
+    nothing, even when the next read (inside attempt()) would succeed."""
+    store = SavingStore()
+    job, sent = real_job(store, monkeypatch)
+    store.state = State(first_due=NOW - timedelta(days=1), done_day=NOW.date())
+    loads = {"n": 0}
+    real_load = store.load
+
+    def flaky(initial: State) -> tuple[State, Any]:
+        loads["n"] += 1
+        if loads["n"] == 1:
+            raise RuntimeError("transient")
+        return real_load(initial)
+
+    store.load = flaky  # type: ignore[method-assign]
+    _, result = asyncio.run(job.check(State(first_due=NOW - timedelta(days=1))))
+    assert (sent, result) == ([], "store unavailable")
 
 
 def test_check_now_with_the_state_unreadable_sends_nothing(
