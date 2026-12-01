@@ -462,3 +462,8 @@ async def test_users_page_says_the_directory_is_gone_when_sessions_are_short(
     html = await app._ha_users_section()
     assert _length(db) == 30 * DAY
     assert "does not see the users of Home Assistant" in html
+    # Counter-case: a listing of a few minutes ago is the directory, without the warning.
+    db.listed("u1", timedelta(minutes=5))
+    html = await app._ha_users_section()
+    assert _length(db) == 180 * DAY
+    assert "does not see the users of Home Assistant" not in html
