@@ -61,6 +61,7 @@ from hacore.migrations import lake as lake_schema
 from xomtra_mcp import __version__
 from xomtra_mcp.access import (
     ADMIN,
+    DIRECTORY_FRESH,
     READER,
     AccessStore,
     AccessStoreError,
@@ -136,7 +137,13 @@ from xomtra_mcp.audit import AuditError, AuditRecord, AuditSink, LogAuditSink
 from xomtra_mcp.data import DataAccess
 from xomtra_mcp.desktop import FILENAME as MCPB_FILENAME
 from xomtra_mcp.desktop import build_mcpb, is_ca_pem
-from xomtra_mcp.ha_auth import HAUserDirectory, HomeAssistantLogin, RoleMap, roles_for
+from xomtra_mcp.ha_auth import (
+    NO_TWO_FACTOR_HINT,
+    HAUserDirectory,
+    HomeAssistantLogin,
+    RoleMap,
+    roles_for,
+)
 from xomtra_mcp.ha_auth import LoginError as HALoginError
 from xomtra_mcp.policy import Policy
 from xomtra_mcp.reader_filter import (
@@ -853,6 +860,20 @@ class AdminApp:
             return self._login_failed(
                 "Your Home Assistant account has no access to xomtra yet: an administrator "
                 "gives it on the page Users.",
+                status_code=403,
+            )
+        if s.ha_require_mfa and not ha_user.mfa:
+            # ADR 115: the same rule as for the Claude connector (XOMTRA_HA_REQUIRE_MFA).
+            await self._audit(
+                "login",
+                user,
+                decision="denied",
+                outcome="denied",
+                error="no two-factor authentication",
+            )
+            return self._login_failed(
+                "Your Home Assistant account has no two-factor authentication. "
+                + NO_TWO_FACTOR_HINT,
                 status_code=403,
             )
         return await self._start_session(user)
@@ -2066,7 +2087,9 @@ class AdminApp:
             else:
                 control = self._role_form(u.ha_user_id, u.role, (READER,))
             rows.append([u.name, u.last_seen_at, control, self._disconnect_form(u.ha_user_id)])
-        listed = any(u.directory_at is not None for u in users)
+        # Fresh as the connector sessions count it (ADR 098 O1, access.session_ends).
+        fresh = datetime.now(UTC) - DIRECTORY_FRESH
+        listed = any(u.directory_at is not None and u.directory_at >= fresh for u in users)
         directory = (
             "<p class=muted>xomtra reads the users of Home Assistant every 5 minutes: "
             "removed or deactivated users and changed administrator rights take effect "
@@ -2203,7 +2226,8 @@ class AdminApp:
                 ]
             )
         mfa = (
-            "Two-factor authentication in Home Assistant is required for the Claude connector."
+            "Two-factor authentication in Home Assistant is required for the Claude "
+            "connector and the admin GUI."
             if self.settings.ha_require_mfa
             else "Two-factor authentication in Home Assistant is not required "
             "(XOMTRA_HA_REQUIRE_MFA=false)."
@@ -2216,6 +2240,8 @@ class AdminApp:
             f"<p class=muted>{e(mfa)}</p>"
             "<p class=muted>Sign-in lifetime in days: "
             f"<strong>{self.settings.session_days}</strong></p>"
+            "<p class=muted>While xomtra does not see the users of Home Assistant, a "
+            "sign-in ends 30 days after it started at the latest.</p>"
             "<p class=muted>After it, the user connects again from a network where the "
             "browser reaches Home Assistant.</p>"
             + table(["user", "signed in", "ends", "last used", ""], session_rows, trusted_html={4})
@@ -3031,8 +3057,10 @@ class AdminApp:
             xomtra_edition=s.edition,
         )
         if job is None:
-            with contextlib.suppress(Exception):  # best effort: nothing is sent anyway
+            try:  # best effort: nothing is sent anyway
                 await audit("news_config", {"news": s.news, "news_count": s.news_count})
+            except Exception:
+                logger.warning("news: off, and the audit record of that was not stored")
         return job
 
     # ---- HA's user directory (ADR 098) ---------------------------------------------

@@ -101,9 +101,18 @@ repeat (ADR 098 N7; `XOMTRA_HA_ALLOWED_USERS` takes ids only). The **role** is x
 own, kept in the audit database (`access.role`, `access.ha_user`, `access.entra_user`)
 and given on the admin page **Users** (ADR 097 B); the table of roles is ready for
 more roles than the two below. Home Assistant administrators are always `xomtra.Admin`.
-With Entra ID, the app role of a user's first sign-in seeds their role once (upgrade
-from older versions); after that only the page Users counts, and the MCP server reads
-it through `access.principal_role()` (cached 30 seconds, fails closed).
+With Entra ID, the app role of a user's first sign-in to the admin GUI seeds their role
+once (upgrade from older versions); after that only the page Users counts, and the MCP
+server reads it through `access.principal_role()` (cached 30 seconds, fails closed).
+
+The MCP server's database role records who signs in to the Claude connector only through
+`access.ha_user_seen_connector()` and `access.entra_user_seen_connector()`: a new user,
+their name and the time. It cannot raise a user's admin flag, make a deactivated user
+active again or give an Entra user a role. HA's admin flag and a user's activity come
+from the admin GUI (its sign-in and HA's user directory, `access.ha_directory_sync()`);
+roles from the page Users. An HA user who became an administrator in HA, or was
+reactivated, gets that in xomtra at their next sign-in to the admin GUI or with the next
+listing of HA's user directory.
 
 The policy (`xomtra_mcp/policy.yaml`, ADR 038) maps roles to tools, data views, hidden
 entities, hidden columns and a row limit. `tools/list` shows only allowed tools;
@@ -210,7 +219,9 @@ stored, the caller gets an error instead of the data.
   `frame-ancestors 'self'`, because Home Assistant shows the GUI in its own frame); fonts
   and scripts are bundled, no third-party requests.
 - In Docker and on the VM, Caddy lets `/admin` through only from `ADMIN_CIDR` (default:
-  private ranges).
+  the private ranges without 172.16.0.0/12, where Docker puts its own networks; the
+  same for `LAN_CIDR`). In the public mode, set `ADMIN_CIDR` to your admin machine's
+  network only.
 - One-time codes (ADR 098 N4): the setup link (Docker, ADR 077) and the first admin with
   Entra ID come from `xomtra-admin setup-link` in the admin container (whoever can run
   it owns the server). A code has 160 random bits, only its SHA-256 hash is stored
@@ -340,7 +351,12 @@ How to verify a released image: [releasing.md](releasing.md); a build of `main`:
 
 ## 11. Data and AI clients
 
-- History stays on the machine where xomtra runs. xomtra itself sends no data anywhere.
+- History stays on the machine where xomtra runs. xomtra itself sends no data anywhere,
+  with one optional exception, off by default: the Open-Meteo weather archive gets the
+  home location rounded to about 1 km ([mcp-tools.md](setup/mcp-tools.md)).
+- Another MCP server in the same AI client (ha-mcp, the built-in server of Home
+  Assistant) is outside these rules: roles, hiding, guidelines and audit of xomtra do not
+  apply to it ([with-ha-mcp.md](setup/with-ha-mcp.md)).
 - What the AI client fetches through MCP goes to that client's provider under the user's
   own account and its terms. Roles (section 3) and the labels (section 1) decide what it
   can fetch.
@@ -361,12 +377,20 @@ Since 0.8.0 (`XOMTRA_AUTH_MODE=ha` is the default; Entra ID stays an option with
 - By default only Home Assistant administrators may connect
   (`XOMTRA_HA_ROLE_MAP=admin=xomtra.Admin,user=`); other HA users need a role on the admin
   page **Users**.
-- The Claude connector requires two-factor authentication in Home Assistant
-  (`XOMTRA_HA_REQUIRE_MFA`, default `true`).
+- The Claude connector and the admin GUI require two-factor authentication in Home
+  Assistant (`XOMTRA_HA_REQUIRE_MFA`, default `true`, ADR 115). xomtra reads it from
+  `auth/current_user` at sign-in: it checks that the user has a multi-factor module
+  turned on, not that Home Assistant asked for the second factor at this sign-in (the
+  trusted networks provider skips it), so do not use trusted networks where xomtra's
+  sign-in page is reached. In the add-on (Ingress) xomtra cannot see it (Home
+  Assistant's user list does not say), so Home Assistant's own sign-in decides; with
+  Entra ID the tenant's conditional access does. Personal MCP tokens are issued only
+  in the admin GUI, so the same rule covers who may get one.
 - Right after sign-in the connector **revokes the user's Home Assistant token**, like the
   admin GUI does, and keeps its own session (`access.session`, `XOMTRA_SESSION_DAYS`,
   180 days by default; in the last 14 days `server_info` asks the assistant to tell the
-  user to connect again).
+  user to connect again). While xomtra does not see HA's user list (see below), a
+  session ends 30 days after the sign-in at the latest (ADR 098).
 - Claude's access tokens are short (`XOMTRA_ACCESS_TOKEN_MINUTES`, 60 by default). A
   renewal never goes to Home Assistant: xomtra checks the session, the access list and
   the user's state and refuses it once any of them says no (ADR 098).
@@ -375,7 +399,10 @@ Since 0.8.0 (`XOMTRA_AUTH_MODE=ha` is the default; Entra ID stays an option with
   rights take effect within minutes when xomtra's own HA connection uses an
   administrator token: the admin GUI (not the MCP server) reads HA's user list every
   5 minutes into `access.ha_user`. With a token without admin rights xomtra cannot see
-  them; disconnect such users on the page Users.
+  them; disconnect such users on the page Users. Then a removed user keeps the connector
+  30 days after their sign-in at the most: the list counts while the admin GUI has read
+  it within the last day, so it lengthens sessions to `XOMTRA_SESSION_DAYS` again once it
+  is back, and shortens them a day after it is gone.
 
 ## 13. Signed news (ADR 075)
 
@@ -413,7 +440,9 @@ decides whether such a file is trusted is in `hacore.news`.
 - **Audit.** The configuration at start and on every change (`admin:news_config`) and
   every attempt (`admin:news_attempt` before it starts, `admin:news_check` with its
   result, which names a rule, never content) are written to the audit; with the audit
-  down no attempt is made.
+  down no attempt is made. The attempt is also stored in the database before the
+  request (count mark spent, retry scheduled); when that write fails, nothing is
+  downloaded, so restarts cannot repeat requests.
 
 - **Signature before parsing.** A file is read only after its minisign signature
   (Ed25519, prehashed) by one of two public keys pinned in the code, and so in the

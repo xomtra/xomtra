@@ -44,7 +44,8 @@ def attempt(
     """One attempt; returns the new state and its result (a rule, never content).
 
     Nothing raises (ADR 075 §9). Without the stored trust nothing is downloaded: a
-    rollback could not be detected.
+    rollback could not be detected; nor without storing the attempt first, so restarts
+    cannot repeat it.
     """
     try:
         state, trust = store.load(initial)
@@ -52,6 +53,16 @@ def attempt(
         logger.exception("news: state not readable")
         return initial, "store unavailable"
     marked = send_count_mark(state, now, enabled=count_enabled)
+    # Fail-closed (ADR 075 §9, maintainer 2026-12-01): first store the attempt as if it
+    # failed after an answer (count mark spent, next retry scheduled), so a restart
+    # during or after the download cannot repeat it; nothing goes out unless that write
+    # succeeded. The final save below replaces it with the real outcome.
+    claimed = after_attempt(state, now, ok=False, responded=True, marked=marked)
+    try:
+        store.save_attempt(claimed, now, "attempt started")
+    except Exception:
+        logger.exception("news: state not writable, nothing downloaded")
+        return state, "store failed"
     feed: Feed | None = None
     responded = False
     try:
