@@ -122,6 +122,7 @@ from xomtra_mcp.admin.limits import (
     over_safe_html,
 )
 from xomtra_mcp.admin.news import NewsJob, build_job, card_store, news_edition
+from xomtra_mcp.admin.news_card import CHECK_PATH as NEWS_CHECK_PATH
 from xomtra_mcp.admin.news_card import PATH as NEWS_PATH
 from xomtra_mcp.admin.news_card import NewsCard
 from xomtra_mcp.admin.oidc import EntraOIDC, LoginError, LoginTransaction
@@ -334,6 +335,9 @@ _POST_FORM = re.compile(rb"<form\b[^>]*\bmethod=[\"']?post\b[^>]*>", re.IGNORECA
 
 
 class AdminApp:
+    # The news job of this process (set by start_news), for an admin's "check now".
+    _news_job: NewsJob | None = None
+
     def __init__(
         self,
         settings: AdminSettings,
@@ -1540,6 +1544,12 @@ class AdminApp:
 
     async def news_post(self, request: Request, user: dict[str, Any]) -> Response:
         return await self.news.post(request, user, self.overview)
+
+    async def news_check_post(self, request: Request, user: dict[str, Any]) -> Response:
+        job = self._news_job
+        return await self.news.check_now(
+            request, user, self.overview, job.check_now if job is not None else None
+        )
 
     async def time_zone_post(self, request: Request, user: dict[str, Any]) -> Response:
         return await self.time_zone.post(request, user, self.analysis_page)
@@ -2934,6 +2944,11 @@ class AdminApp:
                 p("news_setting", self.news_post, audit=False),
                 methods=["POST"],
             ),
+            Route(
+                f"{PREFIX}{NEWS_CHECK_PATH}",
+                p("news_check_now", self.news_check_post, audit=False),
+                methods=["POST"],
+            ),
             Route(f"{PREFIX}/answers", p("answers", self.answers.show)),
             Route(
                 f"{PREFIX}/answers",
@@ -3061,6 +3076,7 @@ class AdminApp:
                 await audit("news_config", {"news": s.news, "news_count": s.news_count})
             except Exception:
                 logger.warning("news: off, and the audit record of that was not stored")
+        self._news_job = job
         return job
 
     # ---- HA's user directory (ADR 098) ---------------------------------------------

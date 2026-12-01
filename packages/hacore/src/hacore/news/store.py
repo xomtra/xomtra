@@ -77,12 +77,28 @@ class PostgresNewsStore:
         return state, trust
 
     def save_attempt(
-        self, state: State, now: datetime, result: str, feed: Feed | None = None
+        self,
+        state: State,
+        now: datetime,
+        result: str,
+        feed: Feed | None = None,
+        *,
+        expected: State | None = None,
     ) -> None:
-        """Store the schedule and the result; with ``feed`` also the accepted file."""
+        """Store the schedule and the result; with ``feed`` also the accepted file.
+
+        With ``expected`` (the claim before a download) only if the stored schedule is
+        still the one this attempt loaded: else another process claimed or finished an
+        attempt meanwhile and :class:`StaleAttemptError` is raised (#215 review N215-2).
+        """
         with closing(self._connect()) as conn, conn, conn.cursor() as cur:
             # Serializes overlapping attempts; the checks below see what the other committed.
-            cur.execute("SELECT 1 FROM news.feed_state WHERE id = 1 FOR UPDATE")
+            cur.execute(
+                f"SELECT {_STATE_COLUMNS} FROM news.feed_state WHERE id = 1 FOR UPDATE"  # noqa: S608
+            )
+            row = cur.fetchone()
+            if expected is not None and (row is None or State(*row) != _persisted(expected)):
+                raise StaleAttemptError("another attempt was stored meanwhile")
             if feed is not None:
                 _check_still_trusted(cur, feed)
             cur.execute(
@@ -185,6 +201,11 @@ def _check_still_trusted(cur: Any, feed: Feed) -> None:
         int(row[0]) > feed.seq or (int(row[0]) == feed.seq and row[1] != feed.sha256)
     ):
         raise StaleAttemptError("a newer file was stored meanwhile")
+
+
+def _persisted(state: State) -> State:
+    """The part of the schedule that is stored (the slot lives in memory only)."""
+    return State(*_state_row(state))
 
 
 def _state_row(state: State) -> tuple[Any, ...]:

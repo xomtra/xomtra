@@ -436,6 +436,14 @@ decides whether such a file is trusted is in `hacore.news`.
   (role Admin). They can only turn more off: effective is configuration AND admin.
   The job reads them before every attempt; with them unreadable nothing is attempted.
   A change is written to the audit (`admin:news_setting`) before it takes effect.
+- **Check now.** An admin can bring today's next attempt forward on the card. It goes
+  through the same job and rules (configuration and switches, audit record
+  `admin:news_check_now` first, count mark at most once a day); once today's attempts
+  are over (a success or the last retry) nothing more is sent, so there are still at
+  most 4 requests a day. With `XOMTRA_NEWS=false` there is no job and nothing to check.
+- **Nothing is written to Home Assistant.** News are shown only in the admin GUI; a
+  notification in Home Assistant is postponed until after the beta (maintainer
+  2026-12-01), so xomtra stays read only towards Home Assistant.
 - **Shown as plain text.** A news item is escaped and shown as text, never rendered as
   Markdown or HTML. Only an `https` link to `xomtra.com`, `github.com/xomtra` or
   `www.home-assistant.io` with a plain path (no `.` or `..` segment, no percent

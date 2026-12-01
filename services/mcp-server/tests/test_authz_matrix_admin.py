@@ -57,6 +57,7 @@ PROTECTED: dict[str, frozenset[str]] = {
     "analysis_setting": ADMIN_ONLY,
     "time_zone_setting": ADMIN_ONLY,
     "news_setting": ADMIN_ONLY,  # ADR 075 part 2b: the switches of the card News
+    "news_check_now": ADMIN_ONLY,  # ADR 075 part 2b-2: "check now" on the card News
     "answers": ADMIN_ONLY,
     "answers_change": ADMIN_ONLY,
     "answers_export": ADMIN_ONLY,

@@ -487,7 +487,12 @@ class MemoryStore:
         return self.state, self.trust
 
     def save_attempt(
-        self, state: schedule.State, now: datetime, result: str, feed: nf.Feed | None = None
+        self,
+        state: schedule.State,
+        now: datetime,
+        result: str,
+        feed: nf.Feed | None = None,
+        **_: Any,
     ) -> None:
         self.state = state
         self.results.append(result)
@@ -547,7 +552,12 @@ class BrokenStore(MemoryStore):
         return super().load(initial)
 
     def save_attempt(
-        self, state: schedule.State, now: datetime, result: str, feed: nf.Feed | None = None
+        self,
+        state: schedule.State,
+        now: datetime,
+        result: str,
+        feed: nf.Feed | None = None,
+        **_: Any,
     ) -> None:
         raise RuntimeError("db down")
 
@@ -567,3 +577,37 @@ def test_store_errors_do_not_leave_the_attempt() -> None:
     assert (state, result, opener.requests) == (initial, "store unavailable", [])
     _, result = news.attempt(BrokenStore(load=False), initial, NOW, open_=opener, **run)
     assert result == "store failed"
+
+
+def test_no_download_when_the_state_changed_since_the_callers_check() -> None:
+    """The caller's daily gate read ``checked``; another process finished today's
+    attempts before attempt() loaded: the claim fails, nothing is sent (#215 review)."""
+    from hacore.news.store import StaleAttemptError
+
+    done = schedule.State(first_due=NOW - timedelta(days=1), done_day=NOW.date())
+
+    class ComparingStore(MemoryStore):
+        def save_attempt(
+            self, state: Any, now: Any, result: Any, feed: Any = None, **kw: Any
+        ) -> None:
+            if kw.get("expected") is not None and kw["expected"] != self.state:
+                raise StaleAttemptError("changed")
+            super().save_attempt(state, now, result, feed)
+
+    store = ComparingStore()
+    store.state = done
+    opener = FakeOpener({})
+    _, result = news.attempt(
+        store,
+        schedule.State(first_due=NOW - timedelta(days=1)),
+        NOW,
+        version="0.13.0",
+        edition="compose",
+        count_enabled=True,
+        keys=KEYS,
+        open_=opener,  # type: ignore[arg-type]
+        checked=schedule.State(first_due=NOW - timedelta(days=1)),
+    )
+    assert result == "attempt taken by another process"
+    assert opener.requests == []
+    assert store.state == done

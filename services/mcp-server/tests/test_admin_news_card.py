@@ -13,7 +13,8 @@ from typing import Any
 
 import pytest
 
-from hacore.news.feed import Item
+from hacore.news.feed import Item, Trust
+from hacore.news.fetch import FetchError
 from hacore.news.schedule import State, after_attempt
 from hacore.news.store import Shown, Switches
 from xomtra_mcp.admin import news as job_mod
@@ -498,3 +499,219 @@ def test_check_itself_reads_the_switches(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_a_job_needs_a_source_of_the_switches() -> None:
     with pytest.raises(TypeError):
         NewsJob(None, None, version="0", edition="addon", count_enabled=True)  # type: ignore[call-arg,arg-type]
+
+
+# --- "check now" (part 2b-2) ----------------------------------------------------------
+
+
+def test_check_now_is_offered_only_when_the_channel_is_on() -> None:
+    assert "/news/check" in asyncio.run(card(Store()).html())
+    assert "/news/check" not in asyncio.run(card(Store(Switches(news=False))).html())
+    assert "/news/check" not in asyncio.run(card(Store(), configured=Switches(news=False)).html())
+
+
+def test_check_now_audits_first_and_shows_the_result() -> None:
+    audit, calls = Audit(), []
+
+    async def run() -> str:
+        calls.append(list(audit.records))
+        return "ok seq=3 key=k1 <b>"
+
+    status, note = asyncio.run(card(Store(), audit).check_now(None, {}, render, run))  # type: ignore[arg-type]
+    assert calls == [[("news_check_now", {})]]
+    assert status == 200
+    assert "ok seq=3 key=k1 &lt;b&gt;" in note
+
+
+def test_check_now_with_false_in_the_configuration_uses_no_job() -> None:
+    """N4 of the 2a tests: XOMTRA_NEWS=false is not bypassed by "check now", even if a
+    job were passed."""
+    audit, calls = Audit(), []
+
+    async def run() -> str:
+        calls.append(1)
+        return "ok"
+
+    c = card(Store(), audit, configured=Switches(news=False))
+    status, note = asyncio.run(c.check_now(None, {}, render, run))  # type: ignore[arg-type]
+    assert status == 409
+    assert "configuration" in note
+    assert calls == []
+    assert audit.records == []
+
+
+def test_check_now_without_a_job_names_the_missing_database() -> None:
+    audit = Audit()
+    status, note = asyncio.run(card(Store(), audit).check_now(None, {}, render, None))  # type: ignore[arg-type]
+    assert status == 409
+    assert "audit database" in note
+    assert audit.records == []
+
+
+def test_check_now_with_the_audit_down_attempts_nothing() -> None:
+    calls = []
+
+    async def run() -> str:
+        calls.append(1)
+        return "ok"
+
+    status, _ = asyncio.run(card(Store(), Audit(down=True)).check_now(None, {}, render, run))  # type: ignore[arg-type]
+    assert status == 503
+    assert calls == []
+
+
+def test_check_now_with_the_database_down_is_recorded_as_an_error() -> None:
+    audit = Audit()
+
+    async def run() -> str:
+        raise RuntimeError("database down")
+
+    status, _ = asyncio.run(card(Store(), audit).check_now(None, {}, render, run))  # type: ignore[arg-type]
+    assert status == 503
+    assert [r[1].get("outcome") for r in audit.records] == [None, "error"]
+
+
+def test_a_check_after_todays_attempts_are_over_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """At most the scheduled 1 to 4 requests a day, however often "check now" is
+    pressed: the stored state decides, not the caller (ADR 075 §9)."""
+    sent: list[Any] = []
+
+    class DayStore:
+        state = State(first_due=NOW - timedelta(days=1))
+
+        def load(self, initial: State) -> tuple[State, Any]:
+            return self.state, None
+
+    store = DayStore()
+
+    def fake_attempt(_: Any, state: State, now: datetime, **kw: Any) -> tuple[State, str]:
+        sent.append(kw)
+        store.state = after_attempt(store.state, now, ok=False, responded=True, marked=False)
+        return store.state, "download failed: 503"
+
+    monkeypatch.setattr(job_mod.news, "attempt", fake_attempt)
+
+    async def write(tool: str, _: dict[str, Any]) -> None:
+        pass
+
+    job = NewsJob(
+        store,  # type: ignore[arg-type]
+        write,
+        version="0.13.0",
+        edition="addon",
+        count_enabled=True,
+        clock=lambda: NOW,
+        switches=Switches,
+    )
+    results = [asyncio.run(job.check_now()) for _ in range(10)]
+    assert len(sent) == 4
+    assert results[4:] == [job_mod.DONE_TODAY] * 6
+
+
+class SavingStore:
+    """In memory, with save_attempt: the real news.attempt runs against it."""
+
+    def __init__(self, *, readable: bool = True) -> None:
+        self.state: State | None = None
+        self.readable = readable
+
+    def load(self, initial: State) -> tuple[State, Any]:
+        if not self.readable:
+            raise RuntimeError("database down")
+        if self.state is None:
+            self.state = initial
+        return self.state, Trust()
+
+    def save_attempt(
+        self, state: State, now: datetime, result: str, feed: Any = None, **_: Any
+    ) -> None:
+        self.state = state
+
+
+def real_job(store: SavingStore, monkeypatch: pytest.MonkeyPatch) -> tuple[NewsJob, list[Any]]:
+    """The job with the real news.attempt; only the download is replaced (it fails)."""
+    sent: list[Any] = []
+
+    def download(*args: Any, **kw: Any) -> Any:
+        sent.append(kw)
+        raise FetchError("503", responded=True)
+
+    monkeypatch.setattr(job_mod.news, "download", download)
+
+    async def write(tool: str, _: dict[str, Any]) -> None:
+        pass
+
+    job = NewsJob(
+        store,  # type: ignore[arg-type]
+        write,
+        version="0.13.0",
+        edition="addon",
+        count_enabled=True,
+        clock=lambda: NOW,
+        rng=random.Random(1),  # noqa: S311 - a test schedule
+        switches=Switches,
+    )
+    return job, sent
+
+
+def test_check_now_and_scheduled_attempts_share_the_daily_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The real attempt path: presses of "check now" mixed with scheduled attempts that
+    hold a stale copy of the state still give at most 4 requests a day, and the count
+    mark goes only once."""
+    store = SavingStore()
+    job, sent = real_job(store, monkeypatch)
+    stale = State(first_due=NOW - timedelta(days=1))
+
+    async def mixed() -> list[str]:
+        out = []
+        for i in range(10):
+            if i % 2:
+                out.append(await job.check_now())
+            else:
+                out.append((await job.check(stale))[1])
+        return out
+
+    results = asyncio.run(mixed())
+    assert len(sent) == 4
+    assert [kw.get("count") for kw in sent] == [True, False, False, False]
+    assert results[4:] == [job_mod.DONE_TODAY] * 6
+    assert store.state is not None
+    assert store.state.done_day == NOW.date()
+
+
+def test_a_state_read_failing_once_still_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The daily gate is fail-closed: a read that fails before the attempt sends
+    nothing, even when the next read (inside attempt()) would succeed."""
+    store = SavingStore()
+    job, sent = real_job(store, monkeypatch)
+    store.state = State(first_due=NOW - timedelta(days=1), done_day=NOW.date())
+    loads = {"n": 0}
+    real_load = store.load
+
+    def flaky(initial: State) -> tuple[State, Any]:
+        loads["n"] += 1
+        if loads["n"] == 1:
+            raise RuntimeError("transient")
+        return real_load(initial)
+
+    store.load = flaky  # type: ignore[method-assign]
+    _, result = asyncio.run(job.check(State(first_due=NOW - timedelta(days=1))))
+    assert (sent, result) == ([], "store unavailable")
+
+
+def test_check_now_with_the_state_unreadable_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job, sent = real_job(SavingStore(readable=False), monkeypatch)
+
+    _, result = asyncio.run(job.check(State(first_due=NOW - timedelta(days=1))))
+    assert (sent, result) == ([], "store unavailable")
+    with pytest.raises(RuntimeError):  # check_now: the state is not readable at all
+        asyncio.run(job.check_now())
+    assert sent == []
