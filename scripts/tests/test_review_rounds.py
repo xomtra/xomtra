@@ -38,6 +38,24 @@ def test_the_template_itself_passes() -> None:
     assert rules.check(pr(body), code(50)) == ([], [])
 
 
+def test_the_template_over_the_goal_needs_its_section_filled() -> None:
+    body = TEMPLATE.read_text(encoding="utf-8")
+    errors, _ = rules.check(pr(body), code(401))
+    assert any("Size exception" in e for e in errors)
+    filled = body.replace("## Size exception\n\nNone.", "## Size exception\n\nOne loader.")
+    assert filled != body
+    errors, warnings = rules.check(pr(filled), code(401))
+    assert errors == []
+    assert any("size exception given (One loader." in w for w in warnings)
+
+
+def test_a_description_with_crlf_line_ends() -> None:
+    body = (BASE + "\nReview rounds: 1\n\n## Size exception\n\nOne loader.\n").replace("\n", "\r\n")
+    errors, warnings = rules.check(pr(body), code(401))
+    assert errors == []
+    assert any("(One loader.)" in w for w in warnings)
+
+
 def test_the_rounds_line_is_required() -> None:
     errors, _ = rules.check(pr(BASE), [])
     assert any("Review rounds" in e for e in errors)
