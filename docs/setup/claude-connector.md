@@ -84,7 +84,8 @@ Traffic path: Internet → router port forward 443 → machine → Caddy (TLS, I
    suddenly gets `403`.
 4. **Router:** port forward TCP 443 from the WAN to the machine, port 443.
 5. **The admin GUI from your LAN:** it moves to `https://<public-host>/admin/` and stays
-   limited to `ADMIN_CIDR` (default: the private ranges). Your computer must reach that
+   limited to `ADMIN_CIDR`. Set it to your admin machine's network only (the default,
+   the private ranges without 172.16.0.0/12, is meant for the local mode). Your computer must reach that
    name at the machine: a local DNS record for `<public-host>` pointing to the machine's
    LAN address (router, Pi-hole; recommended), or NAT loopback in the router.
 
@@ -101,8 +102,8 @@ CLOUDFLARE_API_TOKEN=<token from step 1.2>
 CLAUDE_IP_RANGES=<ranges from step 1.3, space separated>
 # Home Assistant as this machine reaches it, the same URL as in the admin GUI
 XOMTRA_HA_URL=http://<ha-address>:8123
-# optional: limit the admin GUI to your admin machine's network
-# ADMIN_CIDR=<admin-cidr>
+# limit the admin GUI to your admin machine's network
+ADMIN_CIDR=<admin-cidr>
 ```
 
 `XOMTRA_HA_URL` is needed for the Home Assistant sign-in of the connector (xomtra

@@ -219,7 +219,9 @@ stored, the caller gets an error instead of the data.
   `frame-ancestors 'self'`, because Home Assistant shows the GUI in its own frame); fonts
   and scripts are bundled, no third-party requests.
 - In Docker and on the VM, Caddy lets `/admin` through only from `ADMIN_CIDR` (default:
-  private ranges).
+  the private ranges without 172.16.0.0/12, where Docker puts its own networks; the
+  same for `LAN_CIDR`). In the public mode, set `ADMIN_CIDR` to your admin machine's
+  network only.
 - One-time codes (ADR 098 N4): the setup link (Docker, ADR 077) and the first admin with
   Entra ID come from `xomtra-admin setup-link` in the admin container (whoever can run
   it owns the server). A code has 160 random bits, only its SHA-256 hash is stored
