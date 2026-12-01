@@ -459,3 +459,42 @@ def test_turned_off_while_running_stops_the_next_attempt(monkeypatch: pytest.Mon
     configs = [a["news"] for t, a in audit if t == "news_config"]
     assert configs == [True, False]
     assert len(attempts) == 2
+
+
+def test_check_itself_reads_the_switches(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#203 AI review: every caller of check() (a later "check now" too) is gated."""
+    sent: list[Any] = []
+    monkeypatch.setattr(job_mod.news, "attempt", lambda *a, **kw: sent.append(kw))
+    records: list[str] = []
+
+    async def write(tool: str, _: dict[str, Any]) -> None:
+        records.append(tool)
+
+    def job(switches: Any) -> NewsJob:
+        return NewsJob(
+            None,  # type: ignore[arg-type]
+            write,
+            version="0.13.0",
+            edition="addon",
+            count_enabled=True,
+            switches=switches,
+        )
+
+    state = State(first_due=NOW)
+    assert asyncio.run(job(lambda: Switches(news=False)).check(state)) == (
+        state,
+        "off in the admin GUI",
+    )
+
+    def down() -> Switches:
+        raise RuntimeError("database down")
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(job(down).check(state))
+    assert sent == []
+    assert records == []
+
+
+def test_a_job_needs_a_source_of_the_switches() -> None:
+    with pytest.raises(TypeError):
+        NewsJob(None, None, version="0", edition="addon", count_enabled=True)  # type: ignore[call-arg,arg-type]

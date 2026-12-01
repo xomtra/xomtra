@@ -65,10 +65,10 @@ class NewsJob:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         rng: random.Random | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-        switches: Callable[[], Switches] | None = None,
+        switches: Callable[[], Switches],
     ) -> None:
         self.store = store
-        self.switches = switches or Switches
+        self.switches = switches  # required: no source means no job (fail-closed)
         self.audit = audit
         self.version = version
         self.edition = edition
@@ -125,8 +125,17 @@ class NewsJob:
         self, state: schedule.State, *, count_enabled: bool | None = None
     ) -> tuple[schedule.State, str]:
         """One attempt and its audit record; the count mark only if both allow it."""
-        count = self.count_enabled and (True if count_enabled is None else count_enabled)
         async with self._lock:
+            # Every attempt reads the admin switches itself, whoever calls it (the run
+            # loop or a later "check now"); unreadable means an error and no attempt.
+            admin = await asyncio.to_thread(self.switches)
+            if not admin.news:
+                return state, "off in the admin GUI"
+            count = (
+                self.count_enabled
+                and admin.news_count
+                and (True if count_enabled is None else count_enabled)
+            )
             # Recorded before anything can leave: with the audit down there is no attempt
             # (the error reaches run(), which pauses) (#162 negative tests N2).
             await self.audit("news_attempt", {"edition": self.edition, "count_enabled": count})
