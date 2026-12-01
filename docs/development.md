@@ -79,7 +79,7 @@ in the maintainer's project records for now and come to `docs/adr/` around the b
     the label and wrote the line, unedited, for the current head; anything else has no
     effect. Strict pull requests (below) also need the maintainer's approval of that
     commit after the checklist (part B), and a skip there passes 24 hours after it. A
-    review by another account keeps the latest verdict. More than 5 decisions in a
+    review by another account keeps the latest verdict and never calls the model. More than 5 decisions in a
     calendar month: the brief or the reviewer changes.
 - **Approval.** Pull requests from Claude sessions are opened by the account
   `xomtra-bot`; the maintainer approves every pull request as a code owner

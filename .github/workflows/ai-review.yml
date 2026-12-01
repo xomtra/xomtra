@@ -37,8 +37,9 @@ on:
 
 permissions: {}
 
+# A review by another account runs in a group of its own, so it cannot cancel a review.
 concurrency:
-  group: ai-review-${{ github.event.pull_request.number }}
+  group: ai-review-${{ github.event.pull_request.number }}${{ github.event_name == 'pull_request_review' && github.event.review.user.login != 'xomtra-admin' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 env:

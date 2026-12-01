@@ -423,14 +423,40 @@ def test_a_review_by_another_account_keeps_the_last_verdict(
     assert not calls
 
 
-@pytest.mark.parametrize("who", ["xomtra-admin", None])
-def test_a_review_of_the_maintainer_or_without_a_run_reviews(monkeypatch, capsys, tmp_path, who):
+def test_a_review_of_the_maintainer_reviews(monkeypatch, capsys, tmp_path) -> None:
     event = tmp_path / "event.json"
-    event.write_text(json.dumps({"review": {"user": {"login": who or "someone"}}}))
-    fake = Fake(runs=[] if who is None else [run(1, "success", "2026-12-01T10:00:00Z")])
+    event.write_text(json.dumps({"review": {"user": {"login": "xomtra-admin"}}}))
+    fake = Fake(runs=[run(1, "success", "2026-12-01T10:00:00Z")])
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
     _, _, calls = drive(monkeypatch, capsys, fake, [high()], event="pull_request_review")
     assert calls
+
+
+@pytest.mark.parametrize("conclusion", [None, "cancelled", "skipped"])
+def test_a_review_by_another_account_without_a_verdict_fails_and_never_calls_the_model(
+    monkeypatch, capsys, tmp_path, conclusion
+) -> None:
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"review": {"user": {"login": "someone"}}}))
+    runs = [run(1, conclusion, "2026-12-01T10:00:00Z")] if conclusion else []
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    status, out, calls = drive(monkeypatch, capsys, Fake(runs=runs), event="pull_request_review")
+    assert status == 1
+    assert not calls
+    assert "re-run the job" in out
+
+
+def test_the_suggested_line_leaves_the_class_to_the_maintainer(monkeypatch, capsys) -> None:
+    fake = Fake()
+    drive(monkeypatch, capsys, fake, [high(cls="other")])
+    line = next(ln for ln in fake.posted[-1].splitlines() if ln.startswith("/risk-ack"))
+    assert line == f"/risk-ack {HEAD} services/x/a.py <class> ADR-<number>"
+
+
+def test_a_review_by_another_account_cannot_cancel_a_review() -> None:
+    group = next(ln for ln in CODE.splitlines() if ln.strip().startswith("group:"))
+    assert "github.event.review.user.login != 'xomtra-admin'" in group
+    assert "github.run_id" in group
 
 
 WORKFLOW = (SCRIPTS.parent / ".github/workflows/ai-review.yml").read_text()

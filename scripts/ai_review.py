@@ -438,8 +438,8 @@ def render(result: dict[str, Any], sha: str, notes: list[str] | None = None) -> 
                 "",
                 "```",
                 *(
-                    f"/risk-ack {sha} {md(f['file']).replace('`', '')} "
-                    f"{md(f.get('finding_class', 'other'))} ADR-<number>"
+                    # The class is left for the maintainer to confirm, never pre-filled.
+                    f"/risk-ack {sha} {md(f['file']).replace('`', '')} <class> ADR-<number>"
                     for f in open_high
                 ),
                 "```",
@@ -716,8 +716,8 @@ def acknowledge(
 
 def foreign_review(repo: str, sha: str) -> int | None:
     """A review by someone other than the maintainer (anyone may review a public PR)
-    neither spends the review budget nor changes the verdict: the latest finished run
-    on this commit stands. None when there is none, or for any other event."""
+    never calls the model: the latest finished run on this commit stands, and without
+    one the check fails until the job is re-run. None for any other event."""
     if os.environ.get("GITHUB_EVENT_NAME") != "pull_request_review":
         return None
     with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as fh:
@@ -732,7 +732,8 @@ def foreign_review(repo: str, sha: str) -> int | None:
         and (r.get("app") or {}).get("slug") == "github-actions"
     ]
     if not runs:
-        return None
+        print("::error::A review by another account and no finished review: re-run the job.")
+        return 1
     last = max(runs, key=lambda r: r["completed_at"])
     print(f"::notice::A review by another account: the verdict of run {last['id']} stands.")
     return 0 if last["conclusion"] == "success" else 1
@@ -791,15 +792,16 @@ def counts(findings: list[dict[str, Any]]) -> str:
     return f"high={n['high']} medium={n['medium']} low={n['low']}"
 
 
-def monthly(repo: str) -> int:
-    """Acknowledgements and skips by the maintainer in this calendar month (UTC)."""
+def monthly(repo: str) -> str:
+    """Acknowledgements and skips by the maintainer in this calendar month (UTC); after
+    1000 events of the month it reports a lower bound ("at least")."""
     start = datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     n = 0
     for page in range(1, 11):
         events = github("GET", f"/repos/{repo}/issues/events?per_page=100&page={page}")
         for e in events:
             if datetime.fromisoformat(e["created_at"]) < start:
-                return n
+                return str(n)
             name = ((e.get("label") or {}).get("name") or "").lower()
             n += (
                 e.get("event") == "labeled"
@@ -807,8 +809,8 @@ def monthly(repo: str) -> int:
                 and is_owner(e.get("actor"))
             )
         if len(events) < 100:
-            break
-    return n
+            return str(n)
+    return f"at least {n}"
 
 
 def main() -> int:
@@ -860,7 +862,7 @@ def finish(
         except Exception as err:
             used = None
             print(f"::warning::The monthly count could not be read ({type(err).__name__}).")
-        if used is not None and used > MONTHLY_LIMIT:
+        if used is not None and int(used.rsplit(" ", 1)[-1]) > MONTHLY_LIMIT:
             notes += [
                 f"⚠️ {used} acknowledgements and skips this month (limit {MONTHLY_LIMIT}): "
                 "the brief of the review or the reviewer must change (PRCAT 6.4).",
