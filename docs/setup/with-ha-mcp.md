@@ -44,30 +44,34 @@ Both servers then appear in the client side by side:
 ## 2. Tell them apart
 
 - The client shows which server a tool belongs to. ha-mcp names its tools `ha_…`
-  (for example `ha_get_state`, `ha_get_history`, `ha_call_service`). xomtra's tools are
+  (for example `ha_get_state`, `ha_get_overview`, `ha_get_history`, `ha_call_service`).
+  xomtra's tools are
   `search_catalog`, `describe_entity`, `get_timeseries`, `query_sql`, `get_findings`,
   `get_weekly_summary`, `list_views`, `whoami`, `server_info` and `ha_overview`, which
   despite its prefix is xomtra's: counts from the registries in xomtra's lake
   ([MCP tools](mcp-tools.md)).
 - For more than the last days ask for xomtra explicitly at first ("in xomtra, …"):
-  ha-mcp and the built-in server read history from Home Assistant, whose recorder keeps
-  10 days of states by default, and have no analyses of their own.
+  ha-mcp reads history and statistics directly from Home Assistant (states usually only
+  the recorder's 10 days, long-term statistics further back) and has no analyses of its
+  own.
 - xomtra's values can be a few minutes old (the live stream is written every 5
   minutes); for the state of this moment the client should ask ha-mcp.
-- Many tools fill the model's context. ha-mcp lists 87 tools; clients that load
-  tools on demand (tool search) cope with that better. Switch off a server you do not
-  need for a conversation.
+- ha-mcp lists 87 tools. According to its README, Claude Desktop, Claude Code and
+  claude.ai load tools on demand, so they cost little until used; in other clients
+  many tools fill the model's context. Switch off a server you do not need for a
+  conversation.
 
 ## 3. What does not carry over
 
 - **Read only is xomtra's alone.** xomtra has no tool that changes anything, but in
   the same conversation the model can still switch devices through ha-mcp. If you want
-  a conversation that only reads, turn on ha-mcp's read-only mode, or switch ha-mcp off
-  for it.
+  a conversation that only reads, use ha-mcp's read-only mode (see its documentation), or
+  switch ha-mcp off for it.
 - **xomtra's roles and hiding stop at xomtra.** The role *Reader* does not see
   people, locations, cameras, locks, alarms and state attributes, but only in xomtra's
-  tools ([MCP tools](mcp-tools.md#roles-and-policy)). ha-mcp shows what its Home
-  Assistant user may see.
+  tools ([MCP tools](mcp-tools.md#roles-and-policy)). Home Assistant has no rights per
+  entity, so ha-mcp can show everything in Home Assistant, people and locations
+  included.
 - **xomtra's answering guidelines** (for example no conclusions about a person's
   presence, sleep or health unless asked) come with xomtra's tool descriptions and
   results. They do not govern what the model does with ha-mcp.

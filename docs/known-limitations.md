@@ -12,7 +12,7 @@ Assistant, see [xomtra with ha-mcp](setup/with-ha-mcp.md).
 - **It is not real time.** The live stream is written to the lake every 5 minutes
   (`XOMTRA_STREAM_FLUSH_SECONDS`), statistics every hour, so the newest values can be a
   few minutes old ([ingest.md](setup/ingest.md)). The analyses run once a night
-  (`catalog_daily`, 04:15) and the weekly summary on Monday at 07:00. For the state of
+  (`catalog_daily`, 04:15 local time) and the weekly summary on Monday at 07:00. For the state of
   this moment ask Home Assistant itself.
 - **It does not estimate who is at home.** Occupancy is not inferred from other
   sensors. Without an entity for presence (`person.*`, `device_tracker.*`, a presence
@@ -40,8 +40,8 @@ Assistant, see [xomtra with ha-mcp](setup/with-ha-mcp.md).
 ## Analyses
 
 - **Anomalies cover the last 7 days only**, measured against the usual week of the 8
-  weeks before; in the first weeks after the install that usual week rests on less
-  history.
+  weeks before. A series needs at least 14 days of history before it can get anomalies.
+  Change points look back 30 days.
 - **Not every unusual event is reported.** On synthetic households about half of the
   short spikes and dropouts are found; a missing anomaly does not mean that nothing
   happened. The admin GUI says this under the findings.
@@ -60,8 +60,11 @@ Assistant, see [xomtra with ha-mcp](setup/with-ha-mcp.md).
   shows the box *Analysis limits* then, and `get_findings` tells the AI not to speak
   about "the last year" ([mcp-tools.md](setup/mcp-tools.md#window-by-the-memory-budget-adr-078)).
   The whole history stays available for questions over MCP.
-- Thresholds of the analysis cannot be changed in the admin GUI (ADR 113); only the
-  memory, the window, the retention and switching the analysis off.
+- Thresholds of the analysis cannot be changed in the admin GUI (ADR 113). It sets only
+  operational settings: the window, anomalies and change points on or off, the findings
+  kept, the display of structural relations and the time zone; retention has its own
+  page, the memory budget is an add-on option or `.env`
+  ([admin-gui.md](setup/admin-gui.md#analysis-parameters-adr-060-adr-113)).
 
 ## AI assistants
 
