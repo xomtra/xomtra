@@ -114,7 +114,7 @@ not know is done, and every run is idempotent. The lake is copied with
 [rclone](https://rclone.org) in its official container, over the internal network of
 the stack, with the S3 keys from the volume `secrets`.
 
-In the stack directory, `~/xomtra/deploy/compose` after the [install](docker.md#1-install) (if you changed `S3_BUCKET` in `.env`, use that name
+In the [stack directory](docker.md#find-the-stack-directory) (if you changed `S3_BUCKET` in `.env`, use that name
 instead of `xomtra` in `lake:xomtra`):
 
 ```bash

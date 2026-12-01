@@ -18,6 +18,7 @@ DOCS = [
         "backup.md",
         "uninstall.md",
         "troubleshooting.md",
+        "entra-app-registration.md",
         "claude-connector.md",
     )
 ]
@@ -38,9 +39,9 @@ BLOCKS = _blocks()
 
 
 def test_guides_have_the_blocks() -> None:
-    # install, address, upgrade, backup (x3), stop, delete, diagnostics, log,
+    # install, address, upgrade, backup (x3), stop, delete, diagnostics, log, Entra switch,
     # Cloudflare token, Claude's IP ranges
-    assert len(BLOCKS) == 12
+    assert len(BLOCKS) == 13
 
 
 @pytest.mark.parametrize(("name", "block"), BLOCKS)
@@ -104,7 +105,7 @@ DOCKER = r"""#!/bin/sh
 echo "docker $*" >> "$STATE/log"
 case "$1 $2" in
   "ps -aq") [ -f "$STATE/dir" ] && echo 0123456789ab; exit 0 ;;
-  "ps -a") [ -f "$STATE/dir" ] && cat "$STATE/dir"; exit 0 ;;
+  "ps -a"|"ps --filter") [ -f "$STATE/dir" ] && cat "$STATE/dir"; exit 0 ;;
   "volume ls") [ -f "$STATE/volumes" ] && echo xomtra_secrets; exit 0 ;;
   "run --rm") [ -f "$STATE/fail_run" ] && exit 1; exit 0 ;;
 esac
@@ -527,6 +528,138 @@ def test_failed_diagnostics_leave_no_file(env: dict[str, str]) -> None:
     assert result.returncode != 0
     assert "ERROR" in result.stderr
     assert not list(Path(env["HOME"]).glob("xomtra-diagnostics-*"))
+
+
+# --- Switch to Entra ID (entra-app-registration.md) -------------------------------------
+
+ENTRA = ("entra-app-registration.md", "XOMTRA_ENTRA_CLIENT_SECRET")
+TENANT = "11111111-2222-3333-4444-555555555555"
+CLIENT = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+SECRET = "Ab8Q~x.y_z-1234567890"
+
+
+def _entra(
+    env: dict[str, str], tid: str, cid: str, secret: str
+) -> subprocess.CompletedProcess[str]:
+    # The prompts read the terminal; here the answers come from the environment.
+    block = (
+        _block(*ENTRA)
+        .replace("IFS= read -r TID < /dev/tty", 'TID="$IN_TID"')
+        .replace("IFS= read -r CID < /dev/tty", 'CID="$IN_CID"')
+        .replace("IFS= read -r S < /dev/tty", 'S="$IN_S"')
+        .replace("stty ", ": stty ")
+        .replace("/dev/tty", "/dev/null")
+    )
+    assert "read -r" not in block
+    return _run(block, {**env, "IN_TID": tid, "IN_CID": cid, "IN_S": secret}, "1.0.0")
+
+
+def test_entra_switch_sets_four_values_and_recreates_two_services(env: dict[str, str]) -> None:
+    stack = _install(env)
+    with (stack / ".env").open("a") as f:
+        f.write("XOMTRA_AUTH_MODE=ha\nXOMTRA_LOCAL_HOST=xomtra.home.arpa\n")
+    before = (stack / ".env").read_text()
+    log = Path(env["STATE"]) / "log"
+    log.write_text("")
+    result = _entra(env, TENANT, CLIENT, SECRET)
+    assert result.returncode == 0, result.stderr
+    lines = (stack / ".env").read_text().splitlines()
+    assert "XOMTRA_AUTH_MODE=ha" not in lines
+    assert lines.count("XOMTRA_AUTH_MODE=entra") == 1
+    assert f"XOMTRA_ENTRA_TENANT_ID={TENANT}" in lines
+    assert f"XOMTRA_ENTRA_CLIENT_ID={CLIENT}" in lines
+    assert f"XOMTRA_ENTRA_CLIENT_SECRET={SECRET}" in lines
+    assert "XOMTRA_LOCAL_HOST=xomtra.home.arpa" in lines
+    assert (stack / ".env").stat().st_mode & 0o777 == 0o600
+    backups = list(stack.glob(".env.bak-*"))
+    assert len(backups) == 1
+    assert backups[0].read_text() == before
+    assert backups[0].stat().st_mode & 0o777 == 0o600
+    calls = log.read_text().splitlines()
+    assert "docker compose up -d --wait --no-deps mcp admin" in calls
+    assert not [c for c in calls if "force-recreate" in c or c == "docker compose up -d"]
+    assert calls[-1] == "docker compose exec admin xomtra-admin setup-link"
+    assert SECRET not in result.stdout + result.stderr
+
+
+def test_entra_switch_twice_keeps_one_value_each(env: dict[str, str]) -> None:
+    stack = _install(env)
+    assert _entra(env, TENANT, CLIENT, SECRET).returncode == 0
+    assert _entra(env, TENANT, CLIENT, "Other~secret.value_2").returncode == 0
+    text = (stack / ".env").read_text()
+    assert text.count("XOMTRA_ENTRA_CLIENT_SECRET=") == 1
+    assert "XOMTRA_ENTRA_CLIENT_SECRET=Other~secret.value_2" in text
+
+
+@pytest.mark.parametrize(
+    ("tid", "cid", "secret"),
+    [
+        ("common", CLIENT, SECRET),
+        ("-" * 36, CLIENT, SECRET),
+        (TENANT, "not-an-id", SECRET),
+        (TENANT, CLIENT, ""),
+        (TENANT, CLIENT, "has space"),
+        (TENANT, CLIENT, "has$dollar"),
+        (f"{TENANT}\nXOMTRA_AUTH_MODE=none", CLIENT, SECRET),
+    ],
+)
+def test_entra_switch_refuses_bad_input_and_changes_nothing(
+    env: dict[str, str], tid: str, cid: str, secret: str
+) -> None:
+    stack = _install(env)
+    before = (stack / ".env").read_text()
+    log = Path(env["STATE"]) / "log"
+    log.write_text("")
+    result = _entra(env, tid, cid, secret)
+    assert result.returncode != 0
+    assert (stack / ".env").read_text() == before
+    assert not list(stack.glob(".env.bak-*"))
+    assert "compose up" not in log.read_text()
+
+
+def test_entra_switch_without_installation(env: dict[str, str]) -> None:
+    result = _entra(env, TENANT, CLIENT, SECRET)
+    assert result.returncode != 0
+    assert "No xomtra installation found" in result.stderr
+
+
+def test_entra_switch_refuses_containers_from_two_directories(env: dict[str, str]) -> None:
+    stack = _install(env)
+    before = (stack / ".env").read_text()
+    (Path(env["STATE"]) / "dir").write_text(f"{stack}\n/root/xomtra/deploy/compose\n")
+    log = Path(env["STATE"]) / "log"
+    log.write_text("")
+    result = _entra(env, TENANT, CLIENT, SECRET)
+    assert result.returncode != 0
+    assert "more than one directory" in result.stderr
+    assert "/root/xomtra/deploy/compose" in result.stderr
+    assert (stack / ".env").read_text() == before
+    assert "compose up" not in log.read_text()
+
+
+def test_entra_switch_refuses_the_secret_id(env: dict[str, str]) -> None:
+    stack = _install(env)
+    before = (stack / ".env").read_text()
+    result = _entra(env, TENANT, CLIENT, CLIENT)
+    assert result.returncode != 0
+    assert "secret ID" in result.stderr
+    assert (stack / ".env").read_text() == before
+
+
+def test_entra_switch_restores_echo_on_interrupt() -> None:
+    block = _block(*ENTRA)
+    assert "trap 'stty echo < /dev/tty' EXIT" in block
+    assert block.index("trap 'exit 130' INT TERM HUP") < block.index("stty -echo")
+
+
+def test_entra_switch_keeps_a_last_line_without_newline(env: dict[str, str]) -> None:
+    stack = _install(env)
+    with (stack / ".env").open("a") as f:
+        f.write("XOMTRA_LOCAL_HOST=xomtra.home.arpa")
+    assert _entra(env, TENANT, CLIENT, SECRET).returncode == 0
+    lines = (stack / ".env").read_text().splitlines()
+    assert "XOMTRA_LOCAL_HOST=xomtra.home.arpa" in lines
+    assert "XOMTRA_AUTH_MODE=entra" in lines
 
 
 # --- The Cloudflare token block (claude-connector.md) --------------------------------------

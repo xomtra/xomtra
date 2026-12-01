@@ -68,7 +68,8 @@ it then says that xomtra is already installed (the containers were created befor
 failure), paste the upgrade block below instead: it finds the unfinished installation
 and starts it. The stack is in
 `~/xomtra/deploy/compose` (the directory `xomtra/deploy/compose` of the release tag);
-the commands below find it themselves, so you do not have to `cd` there. The block
+the commands below find it themselves, so you do not have to `cd` there (to find it
+yourself, see [Find the stack directory](#find-the-stack-directory)). The block
 installs the version written in it; the latest one is on the
 [releases page](https://github.com/xomtra/xomtra/releases). The images are pinned
 with the release's `xomtra-<version>-images.env` (lines `XOMTRA_*_IMAGE=` in `.env`);
@@ -194,8 +195,8 @@ after `docker compose restart ingest-stream`.
 
 ## Optional settings (.env)
 
-Every setting has a default. To change one, add it to `.env` in the stack directory
-(`~/xomtra/deploy/compose` after the install above; `.env.example` lists all of them),
+Every setting has a default. To change one, add it to `.env` in the
+[stack directory](#find-the-stack-directory) (`.env.example` there lists all of them),
 for example:
 
 | Setting | Default | When to change it |
@@ -240,6 +241,31 @@ you change `XOMTRA_LOCAL_HOST` later, run `docker compose up -d --force-recreate
 issues the certificate for the new address from the same local CA, so clients that
 trust the CA keep trusting the server; only the URL in the clients (MCP endpoint,
 bookmarks) has to be updated.
+
+### Find the stack directory
+
+`.env` and every `docker compose` command belong to the directory the running
+installation was started from. That is `~/xomtra/deploy/compose` of the user who ran
+the install block, but not always: another user (root's `~` is `/root`), a moved or
+restored installation. Ask Docker instead of guessing:
+
+```bash
+docker ps --filter label=com.docker.compose.project=xomtra \
+  --format '{{.Label "com.docker.compose.project.working_dir"}}' | sort -u
+```
+
+It should print one directory, that of the running containers; `cd` there before you
+edit `.env` or run `docker compose`. Do not guess when it prints two or more: then
+`docker compose` was already run in another copy and some containers come from it.
+`docker ps --filter label=com.docker.compose.project=xomtra --format '{{.Names}}\t{{.Image}}\t{{.Label "com.docker.compose.project.working_dir"}}'`
+shows which; run the [upgrade](#upgrade) or `docker compose up -d` in the copy of the
+version you want and move the other copy away. Nothing printed: xomtra is not running
+(`docker ps -a` with the same options also lists stopped containers).
+Never run `docker compose` in another copy of xomtra on the same machine, such as the
+unpacked archive of an older release: it uses the same project name `xomtra`, so
+`docker compose up` there replaces the running containers with that copy's versions
+and settings. Move or delete old copies. The blocks in these guides find the directory
+themselves.
 
 ## Access from the internet (optional)
 

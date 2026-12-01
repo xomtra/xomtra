@@ -105,6 +105,13 @@ With Entra ID, the app role of a user's first sign-in to the admin GUI seeds the
 once (upgrade from older versions); after that only the page Users counts, and the MCP
 server reads it through `access.principal_role()` (cached 30 seconds, fails closed).
 
+Changing `XOMTRA_AUTH_MODE` (for example from Home Assistant to Entra ID) changes only
+how new sign-ins are checked. Admin GUI sessions of the other provider end at their
+normal expiry (at most 8 hours), and personal MCP tokens issued by its users keep their
+role until an admin revokes them on **MCP tokens**; the
+[switch guide](setup/entra-app-registration.md#switch-an-existing-installation-to-entra-id)
+asks for that.
+
 The MCP server's database role records who signs in to the Claude connector only through
 `access.ha_user_seen_connector()` and `access.entra_user_seen_connector()`: a new user,
 their name and the time. It cannot raise a user's admin flag, make a deactivated user

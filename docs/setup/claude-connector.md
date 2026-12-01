@@ -36,7 +36,7 @@ it from the internet, so the two are not mixed.
 | `XOMTRA_AUTH_MODE` | Local access | Public access |
 | --- | --- | --- |
 | `ha` (default) | admin GUI: HA administrators; MCP: personal tokens | admin GUI and Claude connector: HA account with 2FA |
-| `entra` | admin GUI: Entra role `xomtra.Admin`; MCP: personal tokens | admin GUI and Claude connector: Entra ID |
+| `entra` | admin GUI: Entra ID ([switch](entra-app-registration.md#switch-an-existing-installation-to-entra-id)); MCP: personal tokens | admin GUI and Claude connector: Entra ID |
 | `none` | development only, the server refuses to start unless it listens on loopback | the same |
 
 In the local mode the MCP endpoint always takes personal tokens; `XOMTRA_AUTH_MODE`
