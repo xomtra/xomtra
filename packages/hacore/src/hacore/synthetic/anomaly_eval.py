@@ -330,18 +330,19 @@ def score_planted(
             r.dropped += 1
             continue
         size = size_bin(ev)
-        way = {"unrelated": unrelated, "direction": event_direction(ev, h)}
-        hit = found_event(ev, e, hours, found, cps, **way)
+        way = event_direction(ev, h)
+        hit, hit_nr, hit_nl, hit_nm = (
+            found_event(ev, e, hours, f, c, unrelated=unrelated, direction=way)
+            for f, c in ((found, cps), (found_nr, cps_nr), (found_nl, cps_nl), (found_nm, cps_nm))
+        )
         r.found[ev.kind] += hit
         r.found_size[size] += hit
-        r.found_size_no_rule[size] += found_event(ev, e, hours, found_nr, cps_nr, **way)
-        r.found_size_no_level[size] += found_event(ev, e, hours, found_nl, cps_nl, **way)
-        r.found_size_no_merge[size] += found_event(ev, e, hours, found_nm, cps_nm, **way)
+        r.found_size_no_rule[size] += hit_nr
+        r.found_size_no_level[size] += hit_nl
+        r.found_size_no_merge[size] += hit_nm
         if ev.kind == "level_shift" or anomaly_found(ev, e, hours, found):
             continue
-        r.unrelated_change_points += (
-            change_point_reports(ev, e, hours, cps, way["direction"]) and not hit
-        )
+        r.unrelated_change_points += change_point_reports(ev, e, hours, cps, way) and not hit
         if size.endswith(">=6") and anomaly_found(ev, e, hours, found_nm):
             r.hidden_by_merge[ev.kind] += 1
             r.hidden_reported[ev.kind] += hit
