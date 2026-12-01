@@ -226,7 +226,7 @@ def test_restarts_with_a_failing_server_stay_within_four_a_day(
 def test_writes_refused_without_restart_nothing_leaves(
     store: Any, net: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Fail-closed (MD 2026-12-01, N162-5): the attempt is stored before the request;
+    """Fail-closed (N162-5): the attempt is stored before the request;
     if that write fails, nothing is downloaded and no count mark is sent."""
     connect, s = store
     s.load(nn.due_state())
@@ -255,7 +255,7 @@ def test_writes_refused_and_restarts_send_nothing(
     watch(monkeypatch, rec)
     net.serve(nf.signed(nn.doc(99, wall.now)))
     lives(s, net, monkeypatch, wall, restart_every(60, 2))
-    # N162-5 fixed fail-closed (MD 2026-12-01): nothing leaves at all, checked on the
+    # N162-5 fixed fail-closed: nothing leaves at all, checked on the
     # server's side, not only through the recorder
     assert rec.feed == []
     assert net.seen == []
