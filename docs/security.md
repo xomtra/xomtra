@@ -317,6 +317,10 @@ stored, the caller gets an error instead of the data.
 - Images are built only in CI, scanned with Trivy and signed with cosign (keyless,
   Sigstore). Releases promote the tested images without rebuilding and sign them again
   with the release tag's identity ([releasing.md](releasing.md)).
+- The images upgrade their OS packages at build time. Because CI reuses cached layers, a
+  fix that a scan reports before the base image ships it is pinned as an explicit floor
+  (`APK_FLOORS` in the Caddy image, `GO_MODULE_FLOORS` for Caddy's Go modules); changing
+  the floor rebuilds the layer, and the build fails if the fixed version is not available.
 - `main` is protected: pull requests, required checks, the maintainer's approval as code
   owner, linear history; every commit on `main` is a squash commit signed by GitHub.
   Release tags are signed. Secret scanning with push protection and CodeQL run on the
@@ -433,12 +437,21 @@ decides whether such a file is trusted is in `hacore.news`.
   channel off: no job runs and nothing is sent. `XOMTRA_NEWS_COUNT=false` (option
   `news_count`) only drops the count mark. `false` in the configuration cannot be
   turned on again in the admin GUI.
-- **Audit.** The configuration at start (`admin:news_config`) and every attempt
-  (`admin:news_attempt` before it starts, `admin:news_check` with its result, which
-  names a rule, never content) are written to the audit; with the audit down no attempt
-  is made. The attempt is also stored in the database before the request (count mark
-  spent, retry scheduled); when that write fails, nothing is downloaded, so restarts
-  cannot repeat requests.
+- **Off in the admin GUI.** The card News on the overview has the same two switches
+  (role Admin). They can only turn more off: effective is configuration AND admin.
+  The job reads them before every attempt; with them unreadable nothing is attempted.
+  A change is written to the audit (`admin:news_setting`) before it takes effect.
+- **Shown as plain text.** A news item is escaped and shown as text, never rendered as
+  Markdown or HTML. Only an `https` link to `xomtra.com`, `github.com/xomtra` or
+  `www.home-assistant.io` with a plain path (no `.` or `..` segment, no percent
+  encoding, query, user or port) becomes a link, opened in a new tab without referrer.
+  The Content-Security-Policy of the admin GUI stays the second line of defence.
+- **Audit.** The configuration at start and on every change (`admin:news_config`) and
+  every attempt (`admin:news_attempt` before it starts, `admin:news_check` with its
+  result, which names a rule, never content) are written to the audit; with the audit
+  down no attempt is made. The attempt is also stored in the database before the
+  request (count mark spent, retry scheduled); when that write fails, nothing is
+  downloaded, so restarts cannot repeat requests.
 
 - **Signature before parsing.** A file is read only after its minisign signature
   (Ed25519, prehashed) by one of two public keys pinned in the code, and so in the

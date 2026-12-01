@@ -13,6 +13,7 @@ from pydantic import SecretStr
 
 from hacore.news.feed import Trust
 from hacore.news.schedule import State, after_attempt
+from hacore.news.store import Switches
 from xomtra_mcp.admin import news as job_mod
 from xomtra_mcp.admin.app import AdminApp
 from xomtra_mcp.admin.config import AdminSettings
@@ -89,6 +90,7 @@ def make_job(store: MemoryStore, clock: Clock, audit: list[tuple[str, dict[str, 
         clock=clock,
         rng=random.Random(3),  # noqa: S311 - reproducible schedule
         sleep=clock.sleep,
+        switches=Switches,  # both on in the admin GUI
     )
 
 
