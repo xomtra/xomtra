@@ -12,8 +12,9 @@ The tests run against the real migrations with the real roles: the MCP server's 
 (``audit_user``) and the admin GUI's role (``audit_admin_user``) log in with their own
 passwords, through :class:`PostgresAccessStore` as the services use it.
 
-A test marked ``xfail(strict=True)`` records a finding of this review; once it is fixed
-the test passes, the strict xfail turns red and the marker goes in the same pull request.
+Two findings of this review (N204-1: the end depended on the TimeZone of the
+connection; N204-2: the page Users called a stale directory current) were fixed in #204;
+their tests below guard the fix.
 
 Needs ``XOMTRA_TEST_PG_DSN`` (a Postgres superuser), like hacore's tests.
 """
@@ -315,13 +316,6 @@ def test_python_rule_at_the_boundary() -> None:
 TIME_ZONES = ["UTC", "Europe/Prague", "America/New_York", "Pacific/Auckland"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N204-1 (low): interval '30 days' and '1 day' count calendar days in the "
-    "session's TimeZone, so across a DST change the end moves by an hour with the "
-    "TimeZone of the connection",
-)
 @pytest.mark.parametrize("zone", ["Europe/Prague", "America/New_York"])
 def test_end_does_not_depend_on_the_connection_time_zone(migrated: Db, zone: str) -> None:
     """A sign-in on 2026-10-10 12:00 UTC without the directory (stored end 180 days later,
@@ -459,12 +453,6 @@ def test_upgrade_ends_old_sessions_without_the_directory(db: Db) -> None:
     assert listed.session.expires_at - listed.session.created_at == 180 * DAY
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N204-2 (low): the page Users calls the directory current while any user was "
-    "ever listed, the sessions count it only for a day",
-)
 async def test_users_page_says_the_directory_is_gone_when_sessions_are_short(
     migrated: Db,
 ) -> None:
