@@ -341,6 +341,21 @@ def test_connector_role_has_no_table_privileges_on_the_access_list(pg: tuple[Any
         _as(
             connect,
             None,
+            "SELECT n.nspname FROM pg_namespace n WHERE n.nspowner = (SELECT oid FROM pg_roles "
+            "WHERE rolname = %s) OR has_schema_privilege(%s, n.oid, 'CREATE') "
+            "UNION SELECT p.proname FROM pg_proc p WHERE p.proowner = (SELECT oid FROM pg_roles "
+            "WHERE rolname = %s)",
+            (MCP, MCP, MCP),
+        )
+        == []
+    )
+    assert _as(
+        connect, None, "SELECT has_database_privilege(%s, current_database(), 'CREATE')", (MCP,)
+    ) == [(False,)]
+    assert (
+        _as(
+            connect,
+            None,
             "SELECT r.rolname FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.roleid "
             "JOIN pg_roles u ON u.oid = m.member WHERE u.rolname = %s",
             (MCP,),
@@ -483,7 +498,9 @@ def test_installations_create_the_database_roles_without_attributes() -> None:
 
     root = Path(__file__).resolve().parents[3]
     script = (root / "deploy/compose/postgres/ensure-databases.sh").read_text(encoding="utf-8")
-    roles = [line for line in script.splitlines() if re.search(r"\b(CREATE|ALTER) ROLE\b", line)]
+    roles = [
+        line for line in script.splitlines() if re.search(r"\b(CREATE|ALTER) (ROLE|USER)\b", line)
+    ]
     assert roles
     for line in roles:
         assert not re.search(

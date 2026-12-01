@@ -71,7 +71,9 @@ async def test_entra_roles_use_only_the_connector_function() -> None:
 def test_mcp_server_code_calls_admin_functions_only_from_the_admin_gui() -> None:
     """Outside admin/ (the admin GUI, its own database role) no code reaches the functions
     the MCP server's role lost: no attribute, name or string with their names (getattr,
-    SQL text), except the store method of the same name that wraps the SQL."""
+    SQL text), except the store method of the same name that wraps the SQL. A tripwire
+    for literal uses only (names built at run time pass); the gate is the database grant
+    sweep in packages/hacore/tests/test_negative_connector_access_db.py."""
     sql = re.compile(r"access\.(" + "|".join(sorted(ADMIN_ONLY)) + r")\s*\(")
     offenders = []
     for path in SRC.rglob("*.py"):
