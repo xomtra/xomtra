@@ -230,6 +230,11 @@ def test_a_dropout_goes_against_the_mean_before_it() -> None:
     key = h.grid.series[j].key
     assert ev.event_direction(InsertedEvent(key, "dropout", T - 50, T - 20, 4.0), h) == -1.0
     assert ev.event_direction(InsertedEvent(key, "spike", T - 50, T - 20, 4.0), h) == 1.0
+    way = ev.event_direction(InsertedEvent(key, "dropout", T - 50, T - 20, 4.0), h)
+    cp = {"entity_id": "x", "period_start": HOURS[T - 40], "score": -3.0}
+    reported = InsertedEvent(key, "dropout", T - 50, T - 20, 4.0)
+    assert ev.found_event(reported, "x", HOURS, [], [cp], direction=way)
+    assert not ev.found_event(reported, "x", HOURS, [], [{**cp, "score": 3.0}], direction=way)
     h.grid.values[: T - 50, j] = np.nan  # no mean before it: any direction
     dropout = InsertedEvent(key, "dropout", T - 50, T - 20, 4.0)
     assert ev.event_direction(dropout, h) == 0.0

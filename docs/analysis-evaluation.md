@@ -207,7 +207,13 @@ once with them:
   least 6 deviations) and 13 of those without; it hid the anomaly of 4 drifts of at
   least 6 deviations, and their change points report all 4. Without the change-point
   credit (an event found only by an anomaly overlapping it), the merge would lose 4 of
-  the 32 drifts of at least 6 deviations (13 points), although they are reported.
+  the 32 drifts of at least 6 deviations (12.5 points), although they are reported.
+- **What the merge gives up:** a later deviation in the direction of a change point,
+  however large, is reported only as that change point while it is less than 30 days
+  old (a second rise after the heating turned on). The owner kept the merge without a
+  bound on size (2026-12-01); telling such a deviation apart from the change point
+  comes with the baseline adjusted for the outside temperature, a condition of Gate
+  1.0. The gate report counts the anomalies the merge removed and the events it hid.
 - **Cells and the week they report:** a cell is labelled by the start of its data; a
   run reports the last of its 91 days. The cell 2025-01-06 reports 2025-03-31 to
   04-06 (the end of the heating season), 04-07 the start of July, 07-07 the start of
@@ -247,6 +253,19 @@ consent for cells above 2 are unchanged; condition 6 and the recall counted from
 change points are new, fixed by ADR 118 before the run. If this run fails as well, the
 thresholds stay and the owner decides between the temperature adjustment before the
 beta and a postponement (a new ADR).
+
+**Result of the third measurement (2026-12-01, seeds 140-159, commit `2ab394c`):
+passed with the owner's consent.** All six conditions hold:
+- pooled 0.66 per 100 scanned series-weeks (interval 0.47-0.85);
+- worst cell 2.35;
+- recall lost by the weather rule 0, by the level 1.0 points and by the merge 0.
+
+One cell was above 2: house_heat_pump x 2025-07-07 (week 2025-09-29 to 10-05, the start
+of the heating season) at 2.35, 79 % of its false anomalies in 3 of its 20 households.
+The owner gave the consent on 2026-12-01; the limits box of the admin says that more
+anomalies are false when the heating season starts or ends. The cell of the first
+failure (house_pv_battery, end of March) was at 0.81. The merge hid no event of at
+least 6 deviations. Gate β point 2 is met.
 
 - **Households:** the five archetypes x four seasons (starts 2025-01-06, -04-07,
   -07-07, -10-06) x seeds 140-159 (ADR 118; earlier runs 100-119 and 120-139): 400
