@@ -404,7 +404,9 @@ decides whether such a file is trusted is in `hacore.news`.
 - **Audit.** The configuration at start (`admin:news_config`) and every attempt
   (`admin:news_attempt` before it starts, `admin:news_check` with its result, which
   names a rule, never content) are written to the audit; with the audit down no attempt
-  is made.
+  is made. The attempt is also stored in the database before the request (count mark
+  spent, retry scheduled); when that write fails, nothing is downloaded, so restarts
+  cannot repeat requests.
 
 - **Signature before parsing.** A file is read only after its minisign signature
   (Ed25519, prehashed) by one of two public keys pinned in the code, and so in the
