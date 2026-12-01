@@ -146,13 +146,13 @@ D=$(docker ps -a --filter label=com.docker.compose.project=xomtra \
 case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" >&2; exit 1;; esac
 cd "$D"
 echo "xomtra in $PWD"
-GUID='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
 printf 'Directory (tenant) id: ' > /dev/tty
 IFS= read -r TID < /dev/tty
 printf 'Application (client) id: ' > /dev/tty
 IFS= read -r CID < /dev/tty
 for v in "$TID" "$CID"; do
-  printf '%s\n' "$v" | grep -Eqx "$GUID" || { echo "ERROR: '$v' is not an id from Entra" >&2; exit 1; }
+  case "$v" in *[!0-9a-fA-F-]*) v= ;; esac
+  [ "${#v}" -eq 36 ] || { echo "ERROR: that is not an id from Entra" >&2; exit 1; }
 done
 trap 'stty echo < /dev/tty' EXIT
 printf 'Client secret value (input hidden): ' > /dev/tty
@@ -182,10 +182,11 @@ account as `xomtra.Admin`, and the **Audit log** shows the sign-in with the iden
 provider `entra`. If the admin GUI does not start, `docker compose logs admin` in the
 stack directory names the missing value.
 
-**6.** Personal tokens issued before the switch keep working with the role their Home
-Assistant user had, until you revoke them. Issue new ones on **MCP tokens** under your
-Entra account, put them into Claude Desktop and Claude Code, then revoke the old ones
-there.
+**6.** Revoke the old personal tokens. Tokens issued before the switch keep working
+with the role their Home Assistant user had until you revoke them, also for people who
+are not in your Entra tenant. Issue new ones on **MCP tokens** under your Entra account,
+put them into Claude Desktop and Claude Code, then revoke every token whose owner is a
+Home Assistant user there.
 
 With access from the internet the same block applies (the Docker installation derives
 `XOMTRA_BASE_URL` from `XOMTRA_PUBLIC_HOST` and generates the signing key itself); do
