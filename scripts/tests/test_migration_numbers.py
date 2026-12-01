@@ -151,7 +151,7 @@ def test_main_reads_the_base_branch_now(monkeypatch: pytest.MonkeyPatch, tmp_pat
         "pull_request": {
             "number": 7,
             "labels": [{"name": "infra"}],
-            "body": "## Definition of done\n\n## Security impact\n\nNo.\n",
+            "body": "## Definition of done\n\n## Security impact\n\nNo.\n\nReview rounds: 0\n",
             "base": {"ref": "main"},
             "head": {"ref": "x"},
         },
@@ -178,7 +178,7 @@ def test_main_skips_the_api_without_migrations(
         "pull_request": {
             "number": 7,
             "labels": [{"name": "infra"}],
-            "body": "## Definition of done\n\n## Security impact\n\nNo.\n",
+            "body": "## Definition of done\n\n## Security impact\n\nNo.\n\nReview rounds: 0\n",
             "base": {"ref": "main"},
             "head": {"ref": "x"},
         },
@@ -211,7 +211,7 @@ def run_main(
         "pull_request": {
             "number": 7,
             "labels": [{"name": "infra"}],
-            "body": "## Definition of done\n\n## Security impact\n\nNo.\n",
+            "body": "## Definition of done\n\n## Security impact\n\nNo.\n\nReview rounds: 0\n",
             "base": {"ref": "main"},
             "head": {"ref": "x"},
         },
