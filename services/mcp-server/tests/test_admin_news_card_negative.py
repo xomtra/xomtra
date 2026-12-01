@@ -1,5 +1,5 @@
 """Independent negative tests of the card News and the admin switches (ADR 075 v2.1
-part 2b, \u00a75 to \u00a77 and \u00a710).
+part 2b, §5 to §7 and §10).
 
 Written by a different session than the code (ADR 104), from ADR 075 and the public API
 of the PR: ``AdminApp`` (Overview, ``POST /admin/news``, ``start_news``),
@@ -75,7 +75,7 @@ SAME_ORIGIN = {"sec-fetch-site": "same-origin"}
 MARK = "x-xomtra-count"
 
 
-# --- an oracle for links, written from ADR 075 \u00a75, independent of the PR's regex ------
+# --- an oracle for links, written from ADR 075 §5, independent of the PR's regex ------
 
 HOSTS = {"xomtra.com", "www.home-assistant.io", "github.com"}
 
@@ -137,7 +137,7 @@ def assert_safe(text: str) -> list[str]:
     return hrefs
 
 
-# --- 1. Rendering: XSS and getting round the link allowlist (\u00a75) ---------------------
+# --- 1. Rendering: XSS and getting round the link allowlist (§5) ---------------------
 
 NOT_LINKS = [
     # userinfo, ports, other hosts that start or end like an allowed one
@@ -486,7 +486,7 @@ def postgres(f: Any) -> Any:
     return f
 
 
-# --- 2. The card through the real app: a hostile signed file (\u00a75, T4) -----------------
+# --- 2. The card through the real app: a hostile signed file (§5, T4) -----------------
 
 
 @postgres
@@ -555,7 +555,7 @@ def test_a_hostile_signed_file_reaches_the_overview_only_as_text(
     assert "xomtra 99.0.0 is available" in "".join(p.text)
 
 
-# --- 3. false in the configuration wins over a stored row and over POST (\u00a710, N4) -----
+# --- 3. false in the configuration wins over a stored row and over POST (§10, N4) -----
 
 
 @postgres
@@ -697,7 +697,7 @@ def test_unreadable_switches_mean_no_request(
     assert "news_attempt" not in [t for t, _ in audit.records]
     app, asgi, sink = make_app(store)
     page = request(app, asgi, "u-admin", "GET", "/admin/")
-    assert page.status_code == 200  # the Overview stays up (\u00a79)
+    assert page.status_code == 200  # the Overview stays up (§9)
     assert "News are not available" in page.text
     resp = request(app, asgi, "u-admin", "POST", "/admin/news", data={})
     assert resp.status_code == 503
@@ -769,15 +769,28 @@ def test_the_mcp_role_cannot_read_the_switches_or_the_items(db: Any) -> None:
 def test_one_row_only_and_the_name_is_bounded(db: Any) -> None:
     connect, store = db
     store.set_switches(Switches(False, True), "x" * 5000)
+    ((news, count, name),) = setting_row(connect)
+    assert (news, count) == (False, True)
+    assert 0 < len(name) <= 200
     store.set_switches(Switches(True, False), "y")
     assert setting_row(connect) == [(True, False, "y")]
     psycopg2 = pytest.importorskip("psycopg2")
-    conn = admin_connect(connect)()
-    with closing(conn), pytest.raises(psycopg2.Error), conn.cursor() as cur:
-        cur.execute("INSERT INTO news.setting (id, news, news_count) VALUES (2, true, true)")
+    # The admin role may insert (the store upserts), so a second row is refused by the
+    # table itself, not by a missing privilege; and a long name directly in SQL too.
+    assert rows(
+        connect, "SELECT has_table_privilege(%s, 'news.setting', 'INSERT')", (ADMIN_ROLE,)
+    ) == [(True,)]
+    for sql in (
+        "INSERT INTO news.setting (id, news, news_count) VALUES (2, true, true)",
+        "UPDATE news.setting SET changed_by = repeat('z', 201)",
+    ):
+        conn = admin_connect(connect)()
+        with closing(conn), pytest.raises(psycopg2.errors.CheckViolation), conn.cursor() as cur:
+            cur.execute(sql)
+    assert setting_row(connect) == [(True, False, "y")]
 
 
-# --- 7. Nothing to a prompt or the MCP server (\u00a76) ------------------------------------
+# --- 7. Nothing to a prompt or the MCP server (§6) ------------------------------------
 
 
 def _imports(path: Path) -> set[str]:
@@ -792,25 +805,27 @@ def _imports(path: Path) -> set[str]:
 
 
 def test_the_card_cannot_download_or_open_a_connection() -> None:
-    names = _imports(SRC / "admin/news_card.py")
-    for bad in (
-        "socket",
-        "ssl",
-        "urllib",
-        "urllib.request",
-        "http.client",
-        "httpx",
-        "httpx2",
-        "hacore.news.fetch",
-        "hacore.news",
-        "subprocess",
-    ):
-        assert bad not in names, bad
-    assert not {
-        n
-        for n in names
-        if n.startswith("hacore.news.") and n not in {"hacore.news.feed", "hacore.news.store"}
+    """An allowlist of what the card may import (fail closed): a new import, network
+    or not, fails here until it is looked at."""
+    allowed = {
+        "__future__",
+        "asyncio",
+        "contextlib",
+        "re",
+        "collections.abc",
+        "datetime",
+        "html",
+        "typing",
+        "starlette.requests",
+        "starlette.responses",
+        "hacore.news.feed",
+        "hacore.news.store",
+        "xomtra_mcp.admin.html",
+        "xomtra_mcp.admin.view",
+        "xomtra_mcp.audit",
     }
+    names = _imports(SRC / "admin/news_card.py")
+    assert names <= allowed, names - allowed
 
 
 def test_the_card_module_is_used_only_by_the_admin_app() -> None:
@@ -883,14 +898,14 @@ def test_after_a_revocation_the_card_shows_only_the_new_keys_items(
     assert "K1-AGAIN" not in text
 
 
-# --- 9. The card shows exactly what is sent (\u00a77) --------------------------------------
+# --- 9. The card shows exactly what is sent (§7) --------------------------------------
 
 
 @postgres
 @pytest.mark.xfail(
     strict=True,
     reason="N203-1 (low): the card omits the Accept header and the second request for "
-    "the signature that the client sends, ADR 075 \u00a77 says 'exactly'",
+    "the signature that the client sends, ADR 075 §7 says 'exactly'",
 )
 def test_the_card_shows_every_header_and_request_that_leaves(
     db: Any, net: Any, monkeypatch: pytest.MonkeyPatch

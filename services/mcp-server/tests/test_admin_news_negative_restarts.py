@@ -306,4 +306,5 @@ def test_clock_jumping_back_gives_no_burst(
     lives(s, net, monkeypatch, wall, [back + timedelta(days=2)], seed=7)
     later = sorted(rec.feed[n:])
     assert all(b - a >= timedelta(hours=1) for a, b in itertools.pairwise(later))
+    assert max(Counter(t.date() for t in later).values()) == 1  # one per local day
     assert len(later) <= 3
