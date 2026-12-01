@@ -11,7 +11,7 @@ Label: <!-- one of: analyzy, gate-beta, security, infra (ADR 099 counts them) --
 - [ ] Tests; for a security change also negative tests (the forbidden case is refused)
 - [ ] Upgrade note when a database schema or a setting changes, or not applicable
 - [ ] Affected docs updated (README, docs/, add-on DOCS.md)
-- [ ] Smaller than about 400 changed lines without tests, or the reason it is not
+- [ ] Smaller than about 400 changed lines without tests, or the reason under *Size exception*
 
 ## Security impact
 
@@ -27,6 +27,23 @@ network or the audit. "Yes" needs the label `security`. -->
 - [ ] 5. There is a negative test (a forbidden case returns a refusal).
 - [ ] 6. The action is written to the audit, and nothing secret is logged.
 - [ ] 7. The change is in CHANGELOG (Security) and in docs/security.md.
+
+## Review rounds
+
+Review rounds: 0
+
+<!-- ADR 121: a round is a run of the AI review on a new head after the author's commit,
+when the run before reported a finding of medium or high severity. A merge from the base
+branch and a repeated run on the same head do not count. Budget: 3 rounds (2 below 100
+changed lines without tests); after it, medium and low findings are listed here instead
+of fixed. A high finding is always fixed. -->
+
+## Size exception
+
+None.
+
+<!-- Over about 400 changed lines without tests, lock files and generated files: why the
+change cannot be split. Otherwise leave "None." (ADR 121). -->
 
 ## Tests
 
