@@ -203,6 +203,47 @@ def test_weather_flag(plain: duckdb.DuckDBPyConnection) -> None:
     assert "weather" in long["flags"]  # type: ignore[operator]
 
 
+def test_weather_findings_need_a_stronger_effect(plain: duckdb.DuckDBPyConnection) -> None:
+    """ADR 079: an anomaly flagged ``weather`` is reported only from
+    ``weather_min_effect_z``; the run counts the ones held back."""
+    series = seed(plain)
+    plain.execute("DELETE FROM lake.silver.statistics WHERE statistic_id = 'sensor.outside'")
+    outside = series["sensor.outside"].copy()
+    outside[-30:-25] -= 25
+    insert_stats(plain, {"sensor.outside": outside})
+    first = an.run(plain, params(weather_min_effect_z=0.0), now=NOW)
+    weather = [f for f in rows(plain, "anomaly") if "weather" in f["flags"]]  # type: ignore[operator]
+    assert weather
+    assert first.significance[an.ANOMALY]["weather_held"] == 0
+    res = an.run(plain, params(weather_min_effect_z=float("inf")), now=NOW)
+    assert res.significance[an.ANOMALY]["weather_held"] == len(weather)
+    assert res.anomalies == first.anomalies - len(weather)
+
+
+def test_weather_change_points_need_a_stronger_shift(
+    plain: duckdb.DuckDBPyConnection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR 079: a change point flagged ``weather`` is reported only from
+    ``weather_min_shift_lr``, not from the anomalies' ``weather_min_effect_z``."""
+    seed(plain)
+    monkeypatch.setattr(an, "_shift_at", lambda *_a: 10.0)  # the outside moved at every split
+    first = an.run(plain, params(weather_min_shift_lr=0.0, weather_min_effect_z=99.0), now=NOW)
+    found = rows(plain, "change_point")
+    assert [f["entity_id"] for f in found] == ["sensor.level"]
+    assert "weather" in found[0]["flags"]  # type: ignore[operator]
+    shift = abs(float(found[0]["score"]))  # type: ignore[arg-type]
+    assert first.significance[an.CHANGE_POINT]["weather_held"] == 0
+    held = an.run(plain, params(weather_min_shift_lr=shift + 0.01), now=NOW)
+    assert held.change_points == 0
+    assert held.significance[an.CHANGE_POINT]["weather_held"] == 1
+
+
+def test_held_for_weather() -> None:
+    assert an._held_for_weather({"flags": ["weather"], "score": -5.9}, 6.0)
+    assert not an._held_for_weather({"flags": ["weather"], "score": -6.0}, 6.0)
+    assert not an._held_for_weather({"flags": ["short"], "score": 3.1}, 6.0)
+
+
 def test_empty_lake(plain: duckdb.DuckDBPyConnection) -> None:
     res = an.run(plain, params(), now=NOW)
     assert res.notes == ["not enough data in the window"]
@@ -363,3 +404,105 @@ def test_run_reports_what_the_shared_detection_finds(
         assert significance is None
     else:
         assert res.significance == significance
+
+
+def _trend_grid() -> an.corr.Grid:
+    """40 noisy series; five of them start to rise four weeks before the end (spring:
+    the trend begins inside the baseline), one has a real 12-hour episode in the recent
+    week."""
+    rng = np.random.default_rng(5)
+    days, n, rising = 63, 40, 5
+    t = days * 24
+    hours = np.array([END - timedelta(hours=t - i) for i in range(t)])
+    values = rng.normal(0, 1, (t, n))
+    for j in range(n - rising, n):
+        values[-28 * 24 :, j] += np.arange(28 * 24) * 1.2 / (7 * 24)
+    values[-36:-24, 0] += 15
+    series = [an.corr.Series(f"sensor.s{j}", "mean", None) for j in range(n)]
+    local = np.array([h.hour for h in hours])
+    dow = np.array([h.isoweekday() for h in hours])
+    return an.corr.Grid(hours=hours, local_hour=local, local_dow=dow, series=series, values=values)
+
+
+def test_anomalies_v2_level_follows_a_trend() -> None:
+    """ADR 117: a trend that began inside the baseline puts the recent week above the
+    median of the whole baseline, so without the level every rising series is an
+    anomaly; with the level of the last 14 days they stay quiet and the real episode is
+    still found."""
+    grid = _trend_grid()
+    rising = {f"sensor.s{j}" for j in range(35, 40)}
+    old, _ = an.detect_anomalies_v2(grid, an.AnomalyParams(timezone="UTC", level_days=0))
+    assert rising <= {f["entity_id"] for f in old}
+    new, _ = an.detect_anomalies_v2(grid, an.AnomalyParams(timezone="UTC"))
+    ids = {f["entity_id"] for f in new}
+    assert "sensor.s0" in ids
+    assert not ids & rising
+
+
+def test_level_of_the_scored_hours() -> None:
+    """The shift comes from the last baseline hours before a block, or after it for the
+    oldest block; the baseline itself is not moved."""
+    resid = np.zeros((10 * 24, 1))
+    resid[:, 0] = np.repeat(np.arange(10.0), 24)  # residual = day number
+    baseline = np.ones(10 * 24, dtype=bool)
+    baseline[9 * 24 :] = False  # the recent day
+    baseline[:24] = False  # before the baseline window
+    baseline[3 * 24 : 4 * 24] = False  # a held-out day inside
+    shift = an._level(resid, baseline, 2 * 24)
+    assert shift[9 * 24, 0] == pytest.approx(7.5)  # days 7 and 8
+    assert shift[3 * 24, 0] == pytest.approx(1.5)  # days 1 and 2
+    longer = an._level(resid, baseline, 4 * 24)
+    assert longer[3 * 24, 0] == pytest.approx(5.5)  # only 2 days before: days 4-7 after
+    assert not shift[baseline].any()
+    # the oldest held-out day, joined to the hours before the window: baseline days 2
+    # and 4 after it (day 3 is held out as well)
+    oldest = baseline.copy()
+    oldest[24 : 2 * 24] = False
+    first = an._level(resid, oldest, 2 * 24)
+    assert first[24, 0] == pytest.approx(3.0)
+    assert first[0, 0] == pytest.approx(3.0)  # never scored
+
+
+def test_anomalies_v2_level_keeps_the_reference_on_stationary_series() -> None:
+    """Without a trend the level is about zero: the reference (each baseline week
+    against the others, the oldest one leveled by the days after it) and the findings
+    stay those of the whole-baseline median."""
+    rng = np.random.default_rng(7)
+    days, n = 63, 40
+    t = days * 24
+    hours = np.array([END - timedelta(hours=t - i) for i in range(t)])
+    values = rng.normal(0, 1, (t, n))
+    values[-36:-24, 0] += 15
+    series = [an.corr.Series(f"sensor.s{j}", "mean", None) for j in range(n)]
+    local = np.array([h.hour for h in hours])
+    dow = np.array([h.isoweekday() for h in hours])
+    grid = an.corr.Grid(hours=hours, local_hour=local, local_dow=dow, series=series, values=values)
+    old, old_stats = an.detect_anomalies_v2(grid, an.AnomalyParams(timezone="UTC", level_days=0))
+    new, new_stats = an.detect_anomalies_v2(grid, an.AnomalyParams(timezone="UTC"))
+    assert {f["entity_id"] for f in new} == {f["entity_id"] for f in old} == {"sensor.s0"}
+    assert new_stats["reference_size"] == old_stats["reference_size"]
+    for q in ("p50", "p90", "p99"):
+        assert new_stats["reference_quantiles"][q] == pytest.approx(
+            old_stats["reference_quantiles"][q], abs=0.3
+        )
+
+
+def test_a_lasting_shift_older_than_the_level_is_a_change_point() -> None:
+    """ADR 117 trade-off: a shift that began more than 14 days before the scored week is
+    part of the level, so the anomalies no longer report it; the change points (last 30
+    days) do."""
+    rng = np.random.default_rng(11)
+    days, n = 91, 40
+    t = days * 24
+    hours = np.array([END - timedelta(hours=t - i) for i in range(t)])
+    values = rng.normal(0, 1, (t, n))
+    values[-21 * 24 :, 1] += 6  # a heater or a PV fault three weeks ago
+    series = [an.corr.Series(f"sensor.s{j}", "mean", None) for j in range(n)]
+    local = np.array([h.hour for h in hours])
+    dow = np.array([h.isoweekday() for h in hours])
+    grid = an.corr.Grid(hours=hours, local_hour=local, local_dow=dow, series=series, values=values)
+    params = an.AnomalyParams(timezone="UTC")
+    found, _ = an.detect_anomalies_v2(grid, params)
+    assert "sensor.s1" not in {f["entity_id"] for f in found}
+    cps, _ = an.detect_change_points_v2(grid, params)
+    assert "sensor.s1" in {f["entity_id"] for f in cps}

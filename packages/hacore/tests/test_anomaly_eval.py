@@ -45,14 +45,120 @@ def test_a_small_run_end_to_end() -> None:
     assert r.weeks_scanned == r.series  # recent_days = 7
     assert r.weeks_grid > 12 * r.series  # the whole window, about 13 weeks
     assert set(planted[0].found) <= set(planted[0].planted)
+    # the cell is labelled by the start of the data; the run reports the turn of March
+    assert r.scanned_week == "2025-03-31/2025-04-06"
+    out = ev.summarise(null, planted)
+    assert out["scanned_week_by_start"] == {"2025-01-06": ["2025-03-31/2025-04-06"]}
 
 
-def test_check_fails_above_the_target(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ev, "run", lambda **_k: ([_null(5)], []))
+def test_cluster_share() -> None:
+    null = [_null(n) for n in (5, 3, 1, 1, 0)] + [_null(0, start="2025-07-07")]
+    share = ev.cluster_share(null)
+    assert share["apartment 2025-01-06"] == 0.9  # 9 of 10 in the top 3 households
+    assert share["apartment 2025-07-07"] is None  # no anomalies
+
+
+def _planted(found: int = 10, found_no_rule: int = 10, found_no_level: int = 10) -> ev.Result:
+    r = ev.Result("apartment", 0, "2025-01-06")
+    r.planted_size = Counter({"spike >=6": 10})
+    r.found_size = Counter({"spike >=6": found})
+    r.found_size_no_rule = Counter({"spike >=6": found_no_rule})
+    r.found_size_no_level = Counter({"spike >=6": found_no_level})
+    return r
+
+
+def test_check_fails_unless_the_gate_holds(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ev, "run", lambda **_k: ([_null(5)], [_planted()]))
     assert ev.main(["--check"]) == 1
     assert ev.main([]) == 0  # without --check only reported
-    monkeypatch.setattr(ev, "run", lambda **_k: ([_null(1)], []))
+    monkeypatch.setattr(ev, "run", lambda **_k: ([_null(1)], [_planted()]))
     assert ev.main(["--check"]) == 0
+    # a cell above 2 (but at most 3) passes only with the owner's consent: exit 3
+    monkeypatch.setattr(
+        ev,
+        "run",
+        lambda **_k: (
+            [_null(0)] * 6 + [_null(3, start="2025-07-07"), _null(2, start="2025-07-07")],
+            [_planted()],
+        ),
+    )
+    assert ev.main(["--check"]) == ev.CONSENT_EXIT
+    # the weather rule must not cost more than 5 points of recall from 6 deviations
+    monkeypatch.setattr(ev, "run", lambda **_k: ([_null(1)], [_planted(9, 10, 9)]))
+    assert ev.main(["--check"]) == 1
+    # nor the level of the last days (ADR 117)
+    monkeypatch.setattr(ev, "run", lambda **_k: ([_null(1)], [_planted(9, 9, 10)]))
+    assert ev.main(["--check"]) == 1
+
+
+def test_gate_conditions() -> None:
+    # pooled 1.5, but one cell at 3.5: the cell fails
+    null = [_null(1, start=s) for s in ("2025-01-06", "2025-04-07", "2025-07-07")]
+    null += [_null(2, start="2025-10-06")] * 3 + [_null(0, start="2025-10-06")] * 3
+    null += [_null(6, start="2025-01-06")]
+    out = ev.summarise(null, [_planted()])
+    assert out["per_100_series_weeks"] == 1.5
+    assert out["cell_max"] == 3.5
+    assert out["cell_max_at"] == "apartment 2025-01-06"
+    assert out["cells_above_consent"] == ["apartment 2025-01-06"]
+    assert out["recall_loss_6sd"] == 0.0
+    lo, hi = out["per_100_ci95"]
+    assert lo < 1.5 < hi
+    assert out["gate"]["checks"]["pooled"]
+    assert not out["gate"]["checks"]["cells"]
+    assert not out["gate"]["passed"]
+    assert not out["gate"]["passed_with_consent"]
+    assert out["gate"]["cells_needing_consent"] == ["apartment 2025-01-06"]
+
+
+def test_no_events_of_6_deviations_fail_the_gate() -> None:
+    out = ev.summarise([_null(0)], [])
+    assert out["recall_loss_6sd"] is None
+    assert not out["gate"]["checks"]["weather_rule_recall_loss"]
+    assert out["level_recall_loss_6sd"] is None
+    assert not out["gate"]["checks"]["level_recall_loss"]
+
+
+def test_the_interval_resamples_households() -> None:
+    same = ev.cluster_interval([_null(1)] * 10)
+    assert same == [1.0, 1.0]
+    spread = ev.cluster_interval([_null(0)] * 5 + [_null(4)] * 5)
+    assert spread is not None
+    assert spread[0] < 2.0 < spread[1]
+
+
+def test_size_bins() -> None:
+    assert ev.size_bin(InsertedEvent("k", "spike", 0, 1, -6.0)) == "spike >=6"
+    assert ev.size_bin(InsertedEvent("k", "dropout", 0, 1, 5.9)) == "dropout <6"
+    assert ev.size_bin(InsertedEvent("k", "level_shift", 0, 1, -2.5)) == "level_shift 1-3"
+    assert ev.size_bin(InsertedEvent("k", "level_shift", 0, 1, 3.0)) == "level_shift 3-5"
+    assert ev.size_bin(InsertedEvent("k", "level_shift", 0, 1, 7.0)) == "level_shift >=6"
+
+
+def test_without_weather_rule_keeps_everything_else() -> None:
+    p = an.AnomalyParams(seed=3)
+    q = ev.without_weather_rule(p)
+    assert q.weather_min_effect_z == p.min_effect_z
+    assert q.weather_min_shift_lr == p.min_shift_lr
+    assert q.seed == 3
+
+
+def test_without_level_keeps_everything_else() -> None:
+    p = an.AnomalyParams(seed=3)
+    assert p.level_days == 14
+    q = ev.without_level(p)
+    assert q.level_days == 0
+    assert q.weather_min_effect_z == p.weather_min_effect_z
+    assert q.seed == 3
+
+
+def test_processes_do_not_change_the_result() -> None:
+    kw = {"seeds": 1, "series": 20, "starts": ev.STARTS[:2], "archetypes": ("apartment",)}
+    one = ev.run(**kw, first_seed=5)  # type: ignore[arg-type]
+    two = ev.run(**kw, first_seed=5, jobs=2)  # type: ignore[arg-type]
+    assert [(r.seed, r.anomalies) for r in one[0]] == [(r.seed, r.anomalies) for r in two[0]]
+    assert [r.seed for r in one[0]] == [5, 5]
+    assert [r.found_size for r in one[1]] == [r.found_size for r in two[1]]
 
 
 HOURS = [datetime(2025, 1, 6, tzinfo=UTC) + timedelta(hours=i) for i in range(91 * 24)]

@@ -53,6 +53,7 @@ from hacore.analysis_settings import (
     Spec,
     Value,
 )
+from hacore.confidence import NO_PRESENCE
 from hacore.ha_connection import HAConnection, StoreError, normalize_url, seal, unseal
 from hacore.ha_connection import save as save_connection
 from hacore.ha_instance import Identity, InstanceStoreError
@@ -71,11 +72,14 @@ from xomtra_mcp.admin import bootstrap, diagnostics, i18n, setup, status, view
 from xomtra_mcp.admin.analysis import (
     FINDING_TYPES,
     Change,
+    Limits,
     PostgresSettingsStore,
     SettingsStore,
     SettingsStoreError,
     current_findings,
+    fixed_window_over_safe,
     run_confidence,
+    run_limits,
 )
 from xomtra_mcp.admin.answers import AnswersPage
 from xomtra_mcp.admin.bootstrap import (
@@ -109,6 +113,12 @@ from xomtra_mcp.admin.instance import (
 from xomtra_mcp.admin.instance import PATH as INSTANCE_PATH
 from xomtra_mcp.admin.instance import RESET_PATH as INSTANCE_RESET_PATH
 from xomtra_mcp.admin.instance import TITLE as INSTANCE_TITLE
+from xomtra_mcp.admin.limits import (
+    SEASON_ANOMALIES,
+    UNREPORTED_ANOMALIES,
+    limits_html,
+    over_safe_html,
+)
 from xomtra_mcp.admin.oidc import EntraOIDC, LoginError, LoginTransaction
 from xomtra_mcp.admin.reader import PATH as READER_PATH
 from xomtra_mcp.admin.reader import ROLE_PATH as READER_ROLE_PATH
@@ -208,6 +218,18 @@ def _default_ha_port(url: str) -> str | None:
         return None
     host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
     return parts._replace(netloc=f"{host}:8123").geturl()
+
+
+def _same_ha_url(url: str, stored: str) -> bool:
+    """Whether a normalized URL from the form is the address of the stored connection.
+
+    Exact match after normalization: another spelling of the same host (a name instead
+    of an IP, another port) needs the token again, which is the safe side.
+    """
+    try:
+        return url == normalize_url(stored)
+    except ValueError:
+        return False
 
 
 def ha_host(url: str | None) -> str:
@@ -933,7 +955,10 @@ class AdminApp:
         body = self._instance_banner(await self.reset.state()) + body
         if disk and disk[1]:
             body += disk[1]
-        body = note + body + await self._findings(request)
+        limits = await self._run_limits()
+        if limits is not None and limits.over_safe_limit:
+            body += over_safe_html(limits.estimate_mib, limits.ram_mib)
+        body = note + body + await self._findings(request, limits)
         body += (
             f"<p class=muted><a href='{prefix()}/diagnostics'>Download diagnostics</a> "
             "for a support request: versions, settings and status, without secrets, "
@@ -1402,6 +1427,12 @@ class AdminApp:
             "z thresholds, windows of the baseline) are fixed and calibrated, so they are "
             "not set here (ADR 113).</p>"
         )
+        stored_window = current.get("analysis_window")
+        if stored_window is not None and self.data is not None:
+            limits = await self._run_limits()
+            over, estimate = fixed_window_over_safe(limits, stored_window.value)
+            if over and limits is not None:
+                body += over_safe_html(estimate, limits.ram_mib)
         body += await self.time_zone.html()
         if any(k in BY_KEY for k in current):
             body += (
@@ -1516,8 +1547,9 @@ class AdminApp:
         query = f"?{request.url.query}" if request.url.query else ""
         return RedirectResponse(f"{prefix()}/{query}", status_code=301)
 
-    async def _findings(self, request: Request) -> str:
-        """Current findings with the filter and the dismissal, for the overview."""
+    async def _findings(self, request: Request, limits: Limits | None = None) -> str:
+        """Current findings with the filter and the dismissal, for the overview, with
+        the limits of the analysis (ADR 078 point 7) next to the low-power indicator."""
         title = "<h2>Current findings</h2>"
         if self.analysis is None:
             return (
@@ -1599,6 +1631,7 @@ class AdminApp:
             {3, 4, 5, 6},
             trusted_html={10},
         )
+        body += UNREPORTED_ANOMALIES + SEASON_ANOMALIES + limits_html(limits)
         body += self._confidence_html(
             await asyncio.to_thread(run_confidence, self.data) if self.data is not None else []
         )
@@ -1655,6 +1688,14 @@ class AdminApp:
                 "see, so a stricter threshold does not help. Assign the entities "
                 "below to areas in Home Assistant; that measurably lowers the false "
                 "findings.</p>"
+            )
+        if any(NO_PRESENCE in (r["reasons"] or []) for r in runs):
+            out += (
+                "<p class=warn>No presence entity was analysed. Whether someone is at home "
+                "drives most of a household, and without an entity that says so (a person "
+                "with the Home Assistant app on the phone, a presence sensor) many "
+                "correlations share that cause. xomtra does not guess the occupancy: treat "
+                "these correlations as hypotheses.</p>"
             )
         if ungrouped:
             out += (
@@ -2358,7 +2399,12 @@ class AdminApp:
 
     def _setup_form(self, code: str, current: HAConnection | None, error: str | None) -> str:
         url = current.url if current else ""
-        keep = "<p class=muted>Leave the token empty to keep the stored one.</p>" if current else ""
+        keep = (
+            "<p class=muted>Leave the token empty to keep the stored one. A changed address "
+            "needs the token again.</p>"
+            if current
+            else ""
+        )
         return (
             (f"<p class=bad>{e(error)}</p>" if error else "")
             + "<p>xomtra reads your Home Assistant with a long-lived access token of its own"
@@ -2449,17 +2495,30 @@ class AdminApp:
         who = user.get("username") if user else None
         # A token has no whitespace: a line break or space copied with it (a wrapped
         # terminal line, a trailing newline) would make Home Assistant reject it.
-        token = "".join(form.get("token", "").split()) or (current.token if current else "")
+        token = "".join(form.get("token", "").split())
         try:
             url = normalize_url(form.get("url", ""))
         except ValueError as err:
             body = self._setup_form(code, current, str(err))
             return HTMLResponse(page(title, body, who), 400, headers=self.headers)
+        # The stored token goes only to the address it is stored for: an admin of xomtra
+        # need not be an administrator of Home Assistant (Entra ID), and a changed
+        # address could take the long-lived token, which controls the house (G1).
+        stored = not token and current is not None and _same_ha_url(url, current.url)
+        if stored and current is not None:
+            token = current.token
         if not token:
-            body = self._setup_form(code, current, "Enter the access token.")
+            if current is not None:
+                await self._setup_refused(user, url, "denied", "new address without a token")
+            error = (
+                "A new address needs the access token again."
+                if current
+                else "Enter the access token."
+            )
+            body = self._setup_form(code, current, error)
             return HTMLResponse(page(title, body, who), 400, headers=self.headers)
         ha = await status.ha_status(url, token)
-        if not ha.get("ok") and (with_port := _default_ha_port(url)):
+        if not ha.get("ok") and not stored and (with_port := _default_ha_port(url)):
             # Without a port the address means 80/443, where often something else answers
             # (and may even refuse the token); Home Assistant itself listens on 8123.
             retry = await status.ha_status(with_port, token)
@@ -2471,6 +2530,7 @@ class AdminApp:
                     "8123, for example http://192.168.1.10:8123."
                 )
         if not ha.get("ok"):
+            await self._setup_refused(user, url, "error", str(ha.get("error") or "not reached"))
             body = connection_error(ha) + self._setup_form(code, current, None)
             return HTMLResponse(page(title, body, who), 400, headers=self.headers)
         actor = self._setup_actor(user)
@@ -2509,6 +2569,23 @@ class AdminApp:
             "next nightly run.</p>" + next_step
         )
         return HTMLResponse(page(title, body, who), headers=self.headers)
+
+    async def _setup_refused(
+        self, user: dict[str, Any] | None, url: str, outcome: str, error: str
+    ) -> None:
+        """Audits a connection that was not saved (the address, never the token); an
+        unavailable audit only logs, the page still refuses."""
+        try:
+            await self._audit(
+                "setup",
+                self._setup_actor(user),
+                decision="denied" if outcome == "denied" else "allowed",
+                outcome=outcome,
+                error=error[:200],
+                arguments={"url": url},
+            )
+        except AuditError:
+            logger.warning("A refused Home Assistant connection was not audited")
 
     async def _store_connection(
         self, url: str, token: str, ha_version: str | None, actor: dict[str, Any]
@@ -2598,6 +2675,17 @@ class AdminApp:
         )
         body = self.reset.ask(state, Target(identity, url, pending, code), from_setup=True)
         return HTMLResponse(page(title, body, who), 409, headers=self.headers)
+
+    async def _run_limits(self) -> Limits | None:
+        """The limits of the last analysis run, or ``None`` (no lake, no run, or an
+        error: the page then shows no box instead of failing)."""
+        if self.data is None:
+            return None
+        try:
+            return await asyncio.to_thread(run_limits, self.data)
+        except Exception:  # the box must not take the page down
+            logger.warning("reading the analysis limits failed", exc_info=True)
+            return None
 
     def _instance_banner(self, state: ha_instance.Binding | None) -> str:
         if state is None:

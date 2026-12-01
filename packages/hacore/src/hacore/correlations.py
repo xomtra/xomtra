@@ -77,7 +77,12 @@ RUN_COLUMNS = """
     ungrouped VARCHAR[],
     window_mode VARCHAR,
     window_reason VARCHAR,
-    series_dropped INTEGER
+    series_dropped INTEGER,
+    series_candidates INTEGER,
+    budget_mib INTEGER,
+    estimate_mib INTEGER,
+    safe_mib INTEGER,
+    over_safe_limit BOOLEAN
 """
 # Columns of the run record added after its first release: how the window was chosen
 # (ADR 078 point 8). Empty in the records of older runs.
@@ -85,6 +90,13 @@ RUN_ADDED_COLUMNS = (
     ("window_mode", "VARCHAR"),
     ("window_reason", "VARCHAR"),
     ("series_dropped", "INTEGER"),
+    # The memory budget behind the window (ADR 078 points 3a and 7): the admin GUI says
+    # why the window is short and warns when the estimate exceeds the safe limit.
+    ("series_candidates", "INTEGER"),
+    ("budget_mib", "INTEGER"),
+    ("estimate_mib", "INTEGER"),
+    ("safe_mib", "INTEGER"),
+    ("over_safe_limit", "BOOLEAN"),
 )
 # Reason of a shorter configured window (say 30 days next to the long one).
 CONFIGURED_WINDOW = "configured window"
@@ -275,6 +287,11 @@ class WindowLimit:
     mode: str  # auto | fixed
     reason: str
     series_dropped: int = 0  # candidate series left out by the memory budget
+    series_candidates: int | None = None  # candidate series counted before the run
+    budget_mib: int | None = None  # memory budget of the analysis
+    estimate_mib: int | None = None  # estimated peak of the chosen window (table)
+    safe_mib: int | None = None  # 25 % of the host's RAM (None: unknown)
+    over_safe_limit: bool = False  # the budget or the estimate exceeds the safe limit
 
 
 @dataclass(slots=True)
@@ -1555,9 +1572,11 @@ def write_run(
         con.execute(
             f"INSERT INTO {t} (finding_type, window_days, run_at, series, pairs_tested, "
             "findings, confidence, reasons, entities, group_coverage, drivers, ungrouped, "
-            "window_mode, window_reason, series_dropped) VALUES ($type, $window, $now, "
+            "window_mode, window_reason, series_dropped, series_candidates, budget_mib, "
+            "estimate_mib, safe_mib, over_safe_limit) VALUES ($type, $window, $now, "
             "$series, $pairs, $findings, $level, $reasons, $entities, $coverage, $drivers, "
-            "$ungrouped, $mode, $why, $dropped)",
+            "$ungrouped, $mode, $why, $dropped, $candidates, $budget, $estimate, $safe, "
+            "$over)",
             {
                 "type": finding_type,
                 "window": window_days,
@@ -1574,6 +1593,11 @@ def write_run(
                 "mode": limit.mode if limit else None,
                 "why": limit.reason if limit else None,
                 "dropped": limit.series_dropped if limit else None,
+                "candidates": limit.series_candidates if limit else None,
+                "budget": limit.budget_mib if limit else None,
+                "estimate": limit.estimate_mib if limit else None,
+                "safe": limit.safe_mib if limit else None,
+                "over": limit.over_safe_limit if limit else None,
             },
         )
         con.execute("COMMIT")
