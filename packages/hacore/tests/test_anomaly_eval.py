@@ -188,14 +188,42 @@ def test_a_spike_is_found_by_an_overlapping_anomaly_on_its_series() -> None:
 
 def test_an_event_reported_as_a_change_point_is_found() -> None:
     """ADR 118: an anomaly after a change point is merged into it, so a change point on
-    the series from 7 days before a drift to its end finds the drift."""
+    the series finds a drift from a day before the last possible split (7 days before
+    the end of the data) or the drift's start, whichever is earlier, to its end."""
     drift = InsertedEvent("sensor.a", "drift", T - 5 * 24, T - 2 * 24, 6.0)
-    near = {"entity_id": "sensor.a", "period_start": HOURS[T - 9 * 24], "score": 3.0}
-    early = {"entity_id": "sensor.a", "period_start": HOURS[T - 20 * 24], "score": 3.0}
-    other = {"entity_id": "sensor.b", "period_start": HOURS[T - 4 * 24], "score": 3.0}
+    near = {"entity_id": "sensor.a", "period_start": HOURS[T - 8 * 24], "score": 3.0}
+    early = {**near, "period_start": HOURS[T - 8 * 24 - 1]}
+    late = {**near, "period_start": HOURS[T - 1]}
+    other = {**near, "entity_id": "sensor.b", "period_start": HOURS[T - 4 * 24]}
     assert ev.found_event(drift, "sensor.a", HOURS, [], [near])
     assert not ev.found_event(drift, "sensor.a", HOURS, [], [early])
+    assert not ev.found_event(drift, "sensor.a", HOURS, [], [late])
     assert not ev.found_event(drift, "sensor.a", HOURS, [], [other])
+    # an older event: from a day before its own start
+    old = InsertedEvent("sensor.a", "drift", T - 12 * 24, T - 2 * 24, 6.0)
+    day_before = {**near, "period_start": HOURS[T - 13 * 24]}
+    two_days_before = {**near, "period_start": HOURS[T - 14 * 24]}
+    assert ev.found_event(old, "sensor.a", HOURS, [], [day_before])
+    assert not ev.found_event(old, "sensor.a", HOURS, [], [two_days_before])
+
+
+def test_a_change_point_the_household_has_without_events_finds_nothing() -> None:
+    """A change point the same household also has without the inserted events is not
+    the event's, so it does not count for the recall (ADR 118)."""
+    drift = InsertedEvent("sensor.a", "drift", T - 5 * 24, T - 2 * 24, 6.0)
+    cp = {"entity_id": "sensor.a", "period_start": HOURS[T - 6 * 24], "score": 3.0}
+    same = [("sensor.a", HOURS[T - 7 * 24])]
+    assert ev.found_event(drift, "sensor.a", HOURS, [], [cp])
+    assert not ev.found_event(drift, "sensor.a", HOURS, [], [cp], unrelated=same)
+    assert ev.found_event(
+        drift, "sensor.a", HOURS, [], [cp], unrelated=[("sensor.b", HOURS[T - 7 * 24])]
+    )
+    hit = {
+        "entity_id": "sensor.a",
+        "period_start": HOURS[T - 4 * 24],
+        "period_end": HOURS[T - 3 * 24],
+    }
+    assert ev.found_event(drift, "sensor.a", HOURS, [hit], [cp], unrelated=same)
 
 
 def test_without_merge_keeps_everything_else() -> None:
@@ -273,12 +301,16 @@ def test_score_null_counts_the_kept_series_and_the_weather(
     h = generate(HouseholdSpec("apartment", 20, days=PARAMS.window_days + 1))
     grid = corr.clean(h.grid, PARAMS.min_coverage, h.outside_temp)
     found = [{"flags": ["weather"]}, {"flags": []}]
-    monkeypatch.setattr(ev, "detect", lambda *_a: (grid, found, [{"entity_id": "x"}]))
+    at = datetime(2025, 3, 30, tzinfo=UTC)
+    monkeypatch.setattr(
+        ev, "detect", lambda *_a: (grid, found, [{"entity_id": "x", "period_start": at}])
+    )
     r = ev.score_null(h)
     outside = sum(1 for s in grid.series if s.entity_id == h.outside_temp)
     assert outside == 1  # the outside temperature is in the grid, not counted
     assert r.series == len(grid.series) - 1
     assert (r.anomalies, r.anomalies_weather, r.change_points) == (2, 1, 1)
+    assert r.change_points_at == [("x", at)]  # passed to score_planted as unrelated
     assert r.weeks_scanned == r.series * PARAMS.recent_days / 7
 
 

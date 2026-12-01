@@ -190,11 +190,20 @@ once with them:
   is merged into it (`anomalies_after_change_point = False`, after Benjamini-Hochberg
   like the weather rule; `significance.anomaly.merged_into_change_point`). In the
   evaluation a spike, dropout or drift therefore also counts as found by a change point
-  of its series that starts at most 7 days before it and at the latest at its end (a
-  level shift as before), for every compared variant alike. On the exploratory
-  households (seeds 0-9) the rate fell from 0.76 to 0.69 (interval 0.48-0.95), the
-  worst cell from 2.51 to 1.61, no cell above 2, with no recall lost; counted from the
-  anomalies alone, the drifts would lose 13 points, which the change points report.
+  of its series (a level shift as before), for every compared variant alike, when the
+  change point starts at most a day before the earlier of the event's start and the
+  last split a change point can have (7 days before the end of the data, as a split
+  needs 7 days after it; for an event of the scanned week that is the start of the
+  week) and at the latest at the event's end, and the same household without the
+  inserted events has no change point there (so an unrelated change point finds
+  nothing). On the exploratory households (seeds 0-9) the change point of a drift came
+  35 hours before its start, the household without events had no change point in any
+  of these windows, and no credit was refused. The rate fell from 0.76 to 0.69
+  (interval 0.48-0.95), the worst cell from 2.51 to 1.61, no cell above 2, with no
+  recall lost: the merge removed 25 anomalies of the households with events (14 of at
+  least 6 deviations) and 13 of those without; it hid the anomaly of 4 drifts of at
+  least 6 deviations, and their change points report all 4. Counted from the anomalies
+  alone, the drifts would lose 13 points.
 - **Cells and the week they report:** a cell is labelled by the start of its data; a
   run reports the last of its 91 days. The cell 2025-01-06 reports 2025-03-31 to
   04-06 (the end of the heating season), 04-07 the start of July, 07-07 the start of
@@ -245,7 +254,9 @@ beta and a postponement (a new ADR).
   (`--seeds 20 --first-seed 140 --jobs 4 --check`, ADR 118; the earlier runs used
   `--first-seed 100` and `120`); its job summary is the gate report. Seeds 0-19
   (exploration: 0-9 chose the weather rule, the level and the merge, 0-19 diagnosed the
-  failed cells) and 100-139 (the failed runs) are not reused.
+  failed cells) and 100-139 (the failed runs) are not reused. The run starts only
+  after the owner accepted ADR 118 and its change is merged: the acceptance fixes
+  condition 6 and the recall above before the measurement.
 - **Conditions (all must hold):**
   1. false anomalies at most **1.5** per 100 scanned series-weeks, pooled;
   2. the upper bound of its 95 % household bootstrap interval at most **2**;
@@ -260,7 +271,10 @@ beta and a postponement (a new ADR).
      households).
 
   Recall counts a spike, dropout or drift as found also by a change point of its
-  series that starts at most 7 days before it and at the latest at its end (ADR 118).
+  series in the window above, unless the same household without events has one there
+  (ADR 118). An event of at least 6 deviations whose anomaly the merge removed and no
+  change point reports is a loss of condition 6, so condition 6 is the limit of the
+  events the merge hides.
 - **Cells above 2** (but at most 3): the gate report lists them
   (`cells_above_consent`) and the job ends with exit code 3 (red) instead of 0; they
   pass only with the owner's consent written in the gate report, and the limits box of the admin says that the anomalies are less reliable
@@ -268,7 +282,11 @@ beta and a postponement (a new ADR).
 - **Reported, not conditions:** the rate without `weather` findings, over the whole
   grid, per season and archetype, the change points of the null households, the
   recall per kind and size (with and without the level, with and without the merge),
-  the week each cell reports
+  the anomalies the merge removed (`merged_into_change_points`: with and without events,
+  all and of at least 6 deviations), the events of at least 6 deviations whose anomaly
+  it removed and of those the ones a change point reports (`hidden_by_merge_6sd`,
+  `hidden_by_merge_6sd_reported_by_change_point`), the change-point credits refused as
+  unrelated, the week each cell reports
   and the share of each cell's false anomalies in its 3 households with the most. The
   gate report names every cell by its label and its reported week.
 - **If a condition fails,** Gate β point 2 fails; the remedy is decided separately (a

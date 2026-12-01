@@ -42,6 +42,7 @@ import json
 import sys
 import time
 from collections import Counter
+from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -97,6 +98,15 @@ class Result:
     found_size_no_rule: Counter[str] = field(default_factory=Counter)
     found_size_no_level: Counter[str] = field(default_factory=Counter)
     found_size_no_merge: Counter[str] = field(default_factory=Counter)
+    # ADR 118: anomalies merged into a change point (all, and those of |z| >= 6), the
+    # events of at least 6 deviations whose anomaly the merge removed, and of those the
+    # ones a change point still reports
+    merged: int = 0
+    merged_6sd: int = 0
+    hidden_by_merge: Counter[str] = field(default_factory=Counter)
+    hidden_reported: Counter[str] = field(default_factory=Counter)
+    unrelated_change_points: int = 0  # change-point credits refused: the null run has it too
+    change_points_at: list[tuple[str, datetime]] = field(default_factory=list)
     dropped: int = 0  # events on series the cleaning dropped (counted as missed)
     scanned_week: str = ""  # the dates of the week a run reports (the cell label is the start)
     seconds: float = 0.0
@@ -181,6 +191,10 @@ def score_null(h: Household, seed: int = 0) -> Result:
     started = time.perf_counter()
     grid, found, cps = detect(h, params)
     r.seconds = round(time.perf_counter() - started, 2)
+    _, found_nm, _ = detect(h, without_merge(params))
+    r.merged = len(found_nm) - len(found)
+    r.merged_6sd = _strong(found_nm) - _strong(found)
+    r.change_points_at = [(f["entity_id"], f["period_start"]) for f in cps]
     r.scanned_week = scanned_week(grid, params)
     r.series = sum(1 for s in grid.series if s.entity_id != h.outside_temp)
     r.weeks_scanned = r.series * params.recent_days / 7
@@ -192,6 +206,16 @@ def score_null(h: Household, seed: int = 0) -> Result:
 
 
 CHANGE_TOLERANCE = timedelta(days=7)  # a change point this close to a level shift finds it
+# ADR 118: a change point reports a spike, dropout or drift from this long before the
+# earlier of the event's start and the last split the change points can have (at least
+# MIN_AFTER_DAYS of data after it, so for an event of the scanned week the start of
+# that week at the latest), to the event's end: the split is a local day, and on the
+# exploratory seeds 0-9 the change point of a drift came 35 hours before its start.
+CHANGE_POINT_LEAD = timedelta(days=1)
+
+
+def _strong(found: list[dict[str, Any]]) -> int:
+    return sum(1 for f in found if abs(float(f.get("score", 0))) >= 6)
 
 
 def scanned(ev: InsertedEvent, t: int, params: an.AnomalyParams) -> bool:
@@ -208,11 +232,15 @@ def found_event(
     hours: list[datetime],
     found: list[dict[str, Any]],
     cps: list[dict[str, Any]],
+    *,
+    unrelated: Sequence[tuple[str, datetime]] = (),
 ) -> bool:
     """Any reported anomaly on ``entity`` overlapping a spike, dropout or drift (an
-    anomaly has no kind: the detector reports a deviation, not its shape); a reported
-    change point on ``entity`` in the direction of a level shift and within
-    :data:`CHANGE_TOLERANCE` of its start."""
+    anomaly has no kind: the detector reports a deviation, not its shape), or a change
+    point on ``entity`` that reports it (:func:`change_point_reports`, ADR 118) unless
+    ``unrelated`` (the change points of the same household without events) has one
+    there too; a reported change point on ``entity`` in the direction of a level
+    shift and within :data:`CHANGE_TOLERANCE` of its start."""
     if ev.kind == "level_shift":
         at = hours[ev.start]
         return any(
@@ -221,28 +249,49 @@ def found_event(
             and float(f["score"]) * ev.size > 0
             for f in cps
         )
-    lo, hi = hours[ev.start], hours[min(ev.end, len(hours)) - 1]
-    if any(
-        f["entity_id"] == entity and f["period_start"] <= hi and f["period_end"] > lo for f in found
-    ):
+    if anomaly_found(ev, entity, hours, found):
         return True
-    # ADR 118: an anomaly after a change point is reported as that change point, so a
-    # change point on the series from CHANGE_TOLERANCE before the event to its end finds it
-    return any(
-        f["entity_id"] == entity and lo - CHANGE_TOLERANCE <= f["period_start"] <= hi for f in cps
+    return change_point_reports(ev, entity, hours, cps) and not change_point_reports(
+        ev, entity, hours, [{"entity_id": e, "period_start": at} for e, at in unrelated]
     )
 
 
-def score_planted(h: Household, seed: int = 0) -> Result:
+def anomaly_found(
+    ev: InsertedEvent, entity: str, hours: list[datetime], found: list[dict[str, Any]]
+) -> bool:
+    lo, hi = hours[ev.start], hours[min(ev.end, len(hours)) - 1]
+    return any(
+        f["entity_id"] == entity and f["period_start"] <= hi and f["period_end"] > lo for f in found
+    )
+
+
+def change_point_reports(
+    ev: InsertedEvent, entity: str, hours: list[datetime], cps: list[dict[str, Any]]
+) -> bool:
+    """ADR 118: an anomaly after a change point is reported as that change point, so a
+    change point on ``entity`` from :data:`CHANGE_POINT_LEAD` before the earlier of the
+    event's start and the last possible split to the event's end reports the event."""
+    lo, hi = hours[ev.start], hours[min(ev.end, len(hours)) - 1]
+    last_split = hours[-1] + timedelta(hours=1) - timedelta(days=an.MIN_AFTER_DAYS)
+    first = min(lo, last_split) - CHANGE_POINT_LEAD
+    return any(f["entity_id"] == entity and first <= f["period_start"] <= hi for f in cps)
+
+
+def score_planted(
+    h: Household, seed: int = 0, unrelated: Sequence[tuple[str, datetime]] = ()
+) -> Result:
     """Recall of the events a run can report. An event on a series the cleaning drops
     (too little coverage, a long dropout), or on a key the grid does not have, counts
-    as missed, not as left out."""
+    as missed, not as left out. ``unrelated``: the change points of the same household
+    without events, which find no event (:func:`found_event`)."""
     params = params_of(h, seed)
     r = Result(h.spec.archetype, h.spec.seed, h.spec.start.date().isoformat())
     grid, found, cps = detect(h, params)
     _, found_nr, cps_nr = detect(h, without_weather_rule(params))
     _, found_nl, cps_nl = detect(h, without_level(params))
     _, found_nm, cps_nm = detect(h, without_merge(params))
+    r.merged = len(found_nm) - len(found)
+    r.merged_6sd = _strong(found_nm) - _strong(found)
     t = len(h.grid.hours)
     hours = [corr._to_dt(x) for x in h.grid.hours]
     entity = {s.key: s.entity_id for s in h.grid.series}
@@ -256,12 +305,25 @@ def score_planted(h: Household, seed: int = 0) -> Result:
         if e is None or e not in kept:
             r.dropped += 1
             continue
-        hit = found_event(ev, e, hours, found, cps)
+        size = size_bin(ev)
+        hit = found_event(ev, e, hours, found, cps, unrelated=unrelated)
         r.found[ev.kind] += hit
-        r.found_size[size_bin(ev)] += hit
-        r.found_size_no_rule[size_bin(ev)] += found_event(ev, e, hours, found_nr, cps_nr)
-        r.found_size_no_level[size_bin(ev)] += found_event(ev, e, hours, found_nl, cps_nl)
-        r.found_size_no_merge[size_bin(ev)] += found_event(ev, e, hours, found_nm, cps_nm)
+        r.found_size[size] += hit
+        r.found_size_no_rule[size] += found_event(
+            ev, e, hours, found_nr, cps_nr, unrelated=unrelated
+        )
+        r.found_size_no_level[size] += found_event(
+            ev, e, hours, found_nl, cps_nl, unrelated=unrelated
+        )
+        r.found_size_no_merge[size] += found_event(
+            ev, e, hours, found_nm, cps_nm, unrelated=unrelated
+        )
+        if ev.kind == "level_shift" or anomaly_found(ev, e, hours, found):
+            continue
+        r.unrelated_change_points += change_point_reports(ev, e, hours, cps) and not hit
+        if size.endswith(">=6") and anomaly_found(ev, e, hours, found_nm):
+            r.hidden_by_merge[ev.kind] += 1
+            r.hidden_reported[ev.kind] += hit
     return r
 
 
@@ -408,6 +470,19 @@ def summarise(null: list[Result], planted: list[Result]) -> dict[str, Any]:
             k: _ratio(size_found_nm[k], size_n[k]) for k in sorted(size_n)
         },
         "merge_recall_loss_6sd": round(max(merge_losses), 4) if merge_losses else None,
+        "merged_into_change_points": {
+            "null": sum(r.merged for r in null),
+            "null_6sd": sum(r.merged_6sd for r in null),
+            "planted": sum(r.merged for r in planted),
+            "planted_6sd": sum(r.merged_6sd for r in planted),
+        },
+        "hidden_by_merge_6sd": dict(sum((r.hidden_by_merge for r in planted), Counter())),
+        "hidden_by_merge_6sd_reported_by_change_point": dict(
+            sum((r.hidden_reported for r in planted), Counter())
+        ),
+        "change_point_credits_refused_as_unrelated": sum(
+            r.unrelated_change_points for r in planted
+        ),
         "planted_on_dropped_series": sum(r.dropped for r in planted),
         "seconds_per_household": _ratio(sum(r.seconds for r in null), len(null)),
     }
@@ -416,10 +491,8 @@ def summarise(null: list[Result], planted: list[Result]) -> dict[str, Any]:
 
 
 def _household(spec: HouseholdSpec) -> tuple[Result, Result]:
-    return (
-        score_null(generate(spec), spec.seed),
-        score_planted(generate(_with_events(spec)), spec.seed),
-    )
+    null = score_null(generate(spec), spec.seed)
+    return null, score_planted(generate(_with_events(spec)), spec.seed, null.change_points_at)
 
 
 def run(
