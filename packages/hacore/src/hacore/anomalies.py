@@ -256,18 +256,18 @@ def _level(resid: FloatArray, baseline: npt.NDArray[np.bool_], hours: int) -> Fl
     """The shift of the usual level for every hour outside the baseline (ADR 117): the
     median residual of the series over the last ``hours`` baseline hours before its
     block of hours, or the first ``hours`` after it when fewer than a week of baseline
-    precedes it (the oldest week left out by the reference). The shape of the usual week
-    stays that of the whole baseline; only its level follows the recent days, so the end
-    of a seasonal trend is not scored against the middle of it. Zero on the baseline and
-    where no residual is known."""
+    precedes it: the oldest week left out by the reference, whose block also holds the
+    hours before the baseline window (never scored, so their shift does not matter). The
+    shape of the usual week stays that of the whole baseline; only its level follows the
+    recent days, so the end of a seasonal trend is not scored against the middle of it.
+    Zero on the baseline and where no residual is known."""
     shift = np.zeros_like(resid)
     base_idx = np.flatnonzero(baseline)
     if base_idx.size == 0:
         return shift
     target = ~baseline
-    target[: base_idx[0]] = False  # hours before the baseline are never scored
     t_len = len(resid)
-    i = int(base_idx[0])
+    i = 0
     while i < t_len:
         if not target[i]:
             i += 1

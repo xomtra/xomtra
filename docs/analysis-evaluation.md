@@ -165,10 +165,12 @@ once with them:
   week still comes from the 56 days, but its level is moved by the median deviation of
   the series over the last 14 baseline days before the scored hours (`level_days`),
   the same for the reference weeks (the oldest one uses the 14 days after it). On the
-  exploratory households (seeds 0-9) the rate fell from 1.23 to 0.67 (interval
-  0.45-0.93), the worst cell from 3.11 to 2.00; 7 and 28 days gave the same (0.64,
-  1.91 and 0.64, 2.00). Of the events of at least 6 deviations one drift of 32 was
-  lost; dropouts and spikes kept their recall. This is not the adjustment for the
+  exploratory households (seeds 0-9) the rate fell from 1.23 to 0.76 (interval
+  0.52-1.04), the worst cell from 3.11 to 2.51 (house_heat_pump, start of October),
+  one cell above 2 instead of six. Of the events of at least 6 deviations one drift of
+  32 was lost (3 points); dropouts kept their recall and spikes gained 2 points. A
+  first version that left the oldest reference week unleveled gave 0.67 and 2.00, and
+  7 and 28 days gave about the same as 14 with it (0.64 and 0.64). This is not the adjustment for the
   outside temperature, which remains a condition of Gate 1.0.
 - **Cells and the week they report:** a cell is labelled by the start of its data; a
   run reports the last of its 91 days. The cell 2025-01-06 reports 2025-03-31 to
@@ -206,8 +208,9 @@ and new seeds.
   choose the weather rule and the level and are not reused.
 - **Run:** once, by the manual job `anomalies-gate` of the validation workflow
   (`--seeds 20 --first-seed 120 --jobs 4 --check`, ADR 117; the first run used
-  `--first-seed 100`); its job summary is the gate report. Seeds 0-19 (exploration)
-  and 100-119 (the failed run) are not reused.
+  `--first-seed 100`); its job summary is the gate report. Seeds 0-19 (exploration:
+  0-9 chose the weather rule and the level, 0-19 diagnosed the failed cell) and 100-119
+  (the failed run) are not reused.
 - **Conditions (all must hold):**
   1. false anomalies at most **1.5** per 100 scanned series-weeks, pooled;
   2. the upper bound of its 95 % household bootstrap interval at most **2**;

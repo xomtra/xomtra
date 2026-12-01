@@ -84,7 +84,7 @@ def test_check_fails_unless_the_gate_holds(monkeypatch: pytest.MonkeyPatch) -> N
     )
     assert ev.main(["--check"]) == ev.CONSENT_EXIT
     # the weather rule must not cost more than 5 points of recall from 6 deviations
-    monkeypatch.setattr(ev, "run", lambda **_k: ([_null(1)], [_planted(9, 10)]))
+    monkeypatch.setattr(ev, "run", lambda **_k: ([_null(1)], [_planted(9, 10, 9)]))
     assert ev.main(["--check"]) == 1
     # nor the level of the last days (ADR 117)
     monkeypatch.setattr(ev, "run", lambda **_k: ([_null(1)], [_planted(9, 9, 10)]))

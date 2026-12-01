@@ -446,7 +446,7 @@ def test_level_of_the_scored_hours() -> None:
     resid[:, 0] = np.repeat(np.arange(10.0), 24)  # residual = day number
     baseline = np.ones(10 * 24, dtype=bool)
     baseline[9 * 24 :] = False  # the recent day
-    baseline[:24] = False  # before the baseline: never scored
+    baseline[:24] = False  # before the baseline window
     baseline[3 * 24 : 4 * 24] = False  # a held-out day inside
     shift = an._level(resid, baseline, 2 * 24)
     assert shift[9 * 24, 0] == pytest.approx(7.5)  # days 7 and 8
@@ -454,7 +454,13 @@ def test_level_of_the_scored_hours() -> None:
     longer = an._level(resid, baseline, 4 * 24)
     assert longer[3 * 24, 0] == pytest.approx(5.5)  # only 2 days before: days 4-7 after
     assert not shift[baseline].any()
-    assert not shift[:24].any()
+    # the oldest held-out day, joined to the hours before the window: baseline days 2
+    # and 4 after it (day 3 is held out as well)
+    oldest = baseline.copy()
+    oldest[24 : 2 * 24] = False
+    first = an._level(resid, oldest, 2 * 24)
+    assert first[24, 0] == pytest.approx(3.0)
+    assert first[0, 0] == pytest.approx(3.0)  # never scored
 
 
 def test_anomalies_v2_level_keeps_the_reference_on_stationary_series() -> None:
