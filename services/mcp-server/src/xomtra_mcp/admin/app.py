@@ -3002,8 +3002,10 @@ class AdminApp:
             xomtra_edition=s.edition,
         )
         if job is None:
-            with contextlib.suppress(Exception):  # best effort: nothing is sent anyway
+            try:  # best effort: nothing is sent anyway
                 await audit("news_config", {"news": s.news, "news_count": s.news_count})
+            except Exception:
+                logger.warning("news: off, and the audit record of that was not stored")
         return job
 
     # ---- HA's user directory (ADR 098) ---------------------------------------------

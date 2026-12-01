@@ -775,20 +775,30 @@ def test_nothing_is_downloaded_when_the_state_cannot_be_stored() -> None:
 def test_the_attempt_is_stored_before_the_request() -> None:
     """A crash during the download leaves the count mark spent and a retry scheduled."""
     store = MemoryStore()
-    seen: list[tuple[str, State]] = []
+    opener = FakeOpener(signed(doc(5)))
+    seen: list[tuple[str, int, State]] = []
     save = store.save_attempt
 
     def recording(state: State, now: datetime, result: str, feed: Any = None) -> None:
-        seen.append((result, state))
+        seen.append((result, len(opener.requests), state))  # requests made so far
         save(state, now, result, feed)
 
     store.save_attempt = recording  # type: ignore[method-assign]
-    run(store, signed(doc(5)))
-    (first, claimed), (last, _) = seen
-    assert first == "attempt started"
+    news.attempt(
+        store,
+        State(first_due=NOW - timedelta(days=1)),
+        NOW,
+        version="0.12.0",
+        edition="addon",
+        count_enabled=True,
+        keys=KEYS,
+        open_=opener,  # type: ignore[arg-type]
+    )
+    (first, before, claimed), (last, after, _) = seen
+    assert (first, before) == ("attempt started", 0)  # stored before any request
     assert claimed.counted_day == NOW.date()
     assert claimed.retry_at is not None
-    assert last == "ok seq=5 key=k1"
+    assert (last, after) == ("ok seq=5 key=k1", 2)
 
 
 def test_unexpected_error_does_not_leave_the_attempt() -> None:
