@@ -493,3 +493,46 @@ def test_installations_create_the_database_roles_without_attributes() -> None:
         ), line
     for m in mig.load("audit").migrations:
         assert not re.search(r"\b(ALTER|CREATE) (ROLE|USER)\b", m.sql, re.I), m.label
+
+
+def test_who_reads_the_admin_flag_of_ha_users(pg: tuple[Any, str]) -> None:
+    """The readers of access.ha_user (and so of its admin flag) are exactly these
+    functions; access.principal_role() is used only by access.verify_token() and the
+    admin GUI. A new reader must be checked against rows the connector records."""
+    connect, db = pg
+    run(connect, db)
+    readers = _as(
+        connect,
+        None,
+        "SELECT n.nspname || '.' || p.proname FROM pg_proc p "
+        "JOIN pg_namespace n ON n.oid = p.pronamespace "
+        "WHERE p.prosrc ~ 'ha_user\\M' ORDER BY 1",
+    )
+    assert [r[0] for r in readers] == [
+        "access.ha_directory_sync",
+        "access.ha_user_seen",
+        "access.ha_user_seen_connector",
+        "access.principal_role",
+        "access.session_check",
+    ]
+    users = _as(
+        connect,
+        None,
+        "SELECT n.nspname || '.' || p.proname FROM pg_proc p "
+        "JOIN pg_namespace n ON n.oid = p.pronamespace "
+        "WHERE p.prosrc ~ 'principal_role' ORDER BY 1",
+    )
+    assert [r[0] for r in users] == ["access.verify_token"]
+    assert _as(
+        connect,
+        None,
+        "SELECT count(*) FROM pg_views WHERE definition ~ '(ha_user|principal_role)'",
+    ) == [(0,)]
+    # Rows the two consumers depend on are written by the admin GUI's role only.
+    for table in ("access.token",):
+        assert not _try(
+            connect,
+            MCP,
+            f"INSERT INTO {table} (id, token_hash, owner, description, role, user_principal) "
+            "VALUES ('z', '\\x00', 'z', 'z', 'xomtra.Admin', 'ha:new')",
+        )
