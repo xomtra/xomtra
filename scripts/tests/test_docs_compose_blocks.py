@@ -648,3 +648,13 @@ def test_entra_switch_restores_echo_on_interrupt() -> None:
     block = _block(*ENTRA)
     assert "trap 'stty echo < /dev/tty' EXIT" in block
     assert block.index("trap 'exit 130' INT TERM HUP") < block.index("stty -echo")
+
+
+def test_entra_switch_keeps_a_last_line_without_newline(env: dict[str, str]) -> None:
+    stack = _install(env)
+    with (stack / ".env").open("a") as f:
+        f.write("XOMTRA_LOCAL_HOST=xomtra.home.arpa")
+    assert _entra(env, TENANT, CLIENT, SECRET).returncode == 0
+    lines = (stack / ".env").read_text().splitlines()
+    assert "XOMTRA_LOCAL_HOST=xomtra.home.arpa" in lines
+    assert "XOMTRA_AUTH_MODE=entra" in lines

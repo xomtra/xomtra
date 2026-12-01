@@ -176,6 +176,7 @@ touch .env && chmod 600 .env
 cp -p .env ".env.bak-$(date +%Y%m%d-%H%M%S)"
 sed -i -e '/^XOMTRA_AUTH_MODE=/d' -e '/^XOMTRA_ENTRA_TENANT_ID=/d' \
   -e '/^XOMTRA_ENTRA_CLIENT_ID=/d' -e '/^XOMTRA_ENTRA_CLIENT_SECRET=/d' .env
+[ -z "$(tail -c 1 .env)" ] || echo >> .env
 printf '%s\n' XOMTRA_AUTH_MODE=entra "XOMTRA_ENTRA_TENANT_ID=$TID" \
   "XOMTRA_ENTRA_CLIENT_ID=$CID" "XOMTRA_ENTRA_CLIENT_SECRET=$S" >> .env
 docker compose up -d --wait --no-deps mcp admin \
