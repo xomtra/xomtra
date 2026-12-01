@@ -103,6 +103,15 @@ class RoleMap:
         return cls(admin=values.get("admin"), user=values.get("user"))
 
 
+#: What to do when XOMTRA_HA_REQUIRE_MFA refuses a sign-in (ADR 115): both ways out.
+NO_TWO_FACTOR_HINT = (
+    "Either turn on two-factor authentication in the Home Assistant profile "
+    "(Security, Multi-factor authentication modules) and sign in again, or have the "
+    "administrator of xomtra set XOMTRA_HA_REQUIRE_MFA=false, which is a security risk: "
+    "a password alone then signs in (see the installation guide)."
+)
+
+
 @dataclass(frozen=True, slots=True)
 class HAUser:
     id: str
@@ -121,7 +130,7 @@ class HAUser:
             is_owner=bool(reply.get("is_owner")),
             is_admin=bool(reply.get("is_admin")),
             mfa=isinstance(modules, list)
-            and any(isinstance(m, dict) and m.get("enabled") for m in modules),
+            and any(isinstance(m, dict) and m.get("enabled") is True for m in modules),
         )
 
     @property
@@ -364,7 +373,7 @@ class HomeAssistantTokenVerifier(TokenVerifier):
         if self.require_mfa and not user.mfa:
             raise RefusedError(
                 f"Home Assistant user {user.name or user.id} has no two-factor "
-                "authentication: turn it on in the Home Assistant profile (Security) first"
+                f"authentication. {NO_TWO_FACTOR_HINT}"
             )
         claims = user.claims(roles)
         sid = session_id(token) if self.store is not None else None

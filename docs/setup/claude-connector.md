@@ -35,7 +35,7 @@ it from the internet, so the two are not mixed.
 
 | `XOMTRA_AUTH_MODE` | Local access | Public access |
 | --- | --- | --- |
-| `ha` (default) | admin GUI: HA administrators; MCP: personal tokens | admin GUI and Claude connector: HA account (connector with 2FA) |
+| `ha` (default) | admin GUI: HA administrators; MCP: personal tokens | admin GUI and Claude connector: HA account with 2FA |
 | `entra` | admin GUI: Entra role `xomtra.Admin`; MCP: personal tokens | admin GUI and Claude connector: Entra ID |
 | `none` | development only, the server refuses to start unless it listens on loopback | the same |
 

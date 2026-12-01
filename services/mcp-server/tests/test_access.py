@@ -619,6 +619,11 @@ def test_ha_user_mfa_and_listed_role() -> None:
     assert HAUser.from_reply({**PLAIN_USER, **MFA}).mfa is True
     off = {"mfa_modules": [{"id": "totp", "enabled": False}]}
     assert HAUser.from_reply({**PLAIN_USER, **off}).mfa is False
+    assert HAUser.from_reply({**PLAIN_USER, "mfa_modules": []}).mfa is False
+    # Only a real boolean true counts (fail-closed, N193-1).
+    for odd in ("false", "true", 1, [1]):
+        reply = {**PLAIN_USER, "mfa_modules": [{"id": "totp", "enabled": odd}]}
+        assert HAUser.from_reply(reply).mfa is False
     # Default role map (ADR 081): other HA users need a role from the access list.
     default = RoleMap.parse(ha_auth.DEFAULT_ROLE_MAP)
     assert roles_for(plain, default) == []
@@ -659,8 +664,9 @@ async def test_verifier_access_list_and_mfa(fake_ha: tuple[FakeHA, str]) -> None
     assert claims["roles"] == ["xomtra.Reader"]
     # Without two-factor authentication: refused, also for administrators.
     fake.results["auth/current_user"] = ADMIN_USER
-    with pytest.raises(ha_auth.RefusedError, match="two-factor"):
+    with pytest.raises(ha_auth.RefusedError, match="two-factor") as refused:
         await verifier.checked_claims(VALID_TOKEN)
+    assert "XOMTRA_HA_REQUIRE_MFA=false" in str(refused.value)  # both ways out (ADR 115)
     assert await verifier.verify_token(VALID_TOKEN) is None
 
 
@@ -1039,7 +1045,7 @@ def test_connector_sign_in_never_raises_the_admin_flag_or_reactivates() -> None:
     store.ha_user_seen("u1", "Rita", False)
     store.set_ha_user_role("u1", "xomtra.Reader", "admin")
     store.ha_directory_sync([DirectoryEntry("u1", False, False), DirectoryEntry("a", True, True)])
-    store.ha_user_seen_connector("u1", "Rita", True)
+    assert store.ha_user_seen_connector("u1", "Rita", True) is None  # inactive: no role
     assert store.principal_role("ha:u1") is None
     assert not store.users["u1"].is_admin
     store.ha_user_seen_connector("a", "Adam", False)  # lowering is fine

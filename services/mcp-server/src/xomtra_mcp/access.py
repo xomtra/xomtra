@@ -193,6 +193,8 @@ class MemoryAccessStore:
     users: dict[str, HAUserAccess] = field(default_factory=dict)
     rows: dict[str, SessionInfo] = field(default_factory=dict)
     entra: dict[str, EntraUser] = field(default_factory=dict)
+    # Entra users the connector recorded before their first admin GUI sign-in.
+    unseeded: set[str] = field(default_factory=set)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def ha_user_seen(self, ha_user_id: str, name: str, is_admin: bool) -> str | None:
@@ -216,7 +218,7 @@ class MemoryAccessStore:
                 self.users[ha_user_id] = user
             user.name, user.last_seen_at = name, now
             user.is_admin = user.is_admin and is_admin
-            return user.role
+            return user.role if user.is_active else None
 
     def session_touch(
         self, session_id: str, idp: str, subject: str, name: str | None, days: int
@@ -292,8 +294,9 @@ class MemoryAccessStore:
                 role = app_role if app_role in ROLES else None
                 row = EntraUser(user, name or "", username, role, True, now)
                 self.entra[user] = row
-            elif row.role is None and row.changed_at is None and app_role in ROLES:
-                row.role = app_role
+            elif user in self.unseeded and row.changed_at is None:
+                row.role = app_role if app_role in ROLES else None
+            self.unseeded.discard(user)
             row.name, row.username, row.last_seen_at = name or "", username, now
             return row.role if row.is_active else None
 
@@ -306,6 +309,7 @@ class MemoryAccessStore:
             if row is None:
                 row = EntraUser(user, name or "", username, None, True, now)
                 self.entra[user] = row
+                self.unseeded.add(user)
             row.name, row.username, row.last_seen_at = name or "", username, now
             return row.role if row.is_active else None
 

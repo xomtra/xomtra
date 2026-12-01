@@ -146,7 +146,12 @@ continue to the page. Enter:
 - **Home Assistant URL** as this machine reaches it, e.g. `http://192.168.1.10:8123`;
 - a **long-lived access token** of a user for xomtra. In Home Assistant create a user
   (it does not need to be an administrator), sign in as that user, open its profile →
-  Security → Long-lived access tokens → Create token.
+  Security → Long-lived access tokens → Create token. Preferably turn on two-factor
+  authentication for this user too (Security → Multi-factor authentication modules):
+  the token keeps working, and the password alone no longer signs in to Home Assistant.
+  It also works without 2FA: xomtra only uses this user's token and never signs in as
+  it, so `XOMTRA_HA_REQUIRE_MFA` does not apply to it (that setting is about the people
+  who sign in, step 4).
 
 xomtra checks the connection before it saves it; the token is stored encrypted in its
 database, not in a file. The code stops working once Home Assistant is connected. The
@@ -155,8 +160,33 @@ live stream and the history import start right away (within 15 seconds).
 ## 4. Sign in and connect Claude
 
 Open `https://<address>/admin/` and sign in with your **Home Assistant administrator**
-account. Then continue with [local access](local-access.md#3-issue-a-token): issue a
+account. The account needs **two-factor authentication** in Home Assistant (profile →
+Security → Multi-factor authentication modules, e.g. an authenticator app); without it
+the sign-in is refused with a hint: turn on 2FA, or (a security risk) use the block
+below. Then continue with [local access](local-access.md#3-issue-a-token): issue a
 personal token and connect Claude Desktop, Claude Code or another MCP client.
+
+> **Security risk: only if you cannot use two-factor authentication.** The block below
+> lets every Home Assistant account with access to xomtra sign in to the admin GUI and
+> the Claude connector with a password alone. Whoever learns the password of a Home
+> Assistant administrator then manages xomtra, its Home Assistant connection and its
+> tokens. Prefer turning on 2FA in Home Assistant.
+>
+> ```bash
+> (
+> set -eu
+> D=$(docker ps -a --filter label=com.docker.compose.project=xomtra \
+>   --format '{{.Label "com.docker.compose.project.working_dir"}}' | head -n 1)
+> case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" >&2; exit 1;; esac
+> cd "$D"
+> sed -i '/^XOMTRA_HA_REQUIRE_MFA=/d' .env
+> [ -z "$(tail -c 1 .env)" ] || echo >> .env
+> echo 'XOMTRA_HA_REQUIRE_MFA=false' >> .env
+> docker compose up -d --force-recreate
+> )
+> ```
+>
+> To require 2FA again, run the same block with `true` instead of `false`.
 
 To change the Home Assistant URL or token later: Overview → "Change the Home Assistant
 URL or token" (signed-in administrators only). The live stream picks up a new token
@@ -174,6 +204,7 @@ for example:
 | `ADMIN_CIDR` | private ranges without 172.16.0.0/12 | limit the admin GUI to your admin machine's network; in the public mode always |
 | `LAN_CIDR` | private ranges without 172.16.0.0/12 | limit who may use the MCP endpoint |
 | `XOMTRA_HA_URL`, `XOMTRA_HA_TOKEN` | entered in the admin GUI | non-interactive install (they win over the GUI) |
+| `XOMTRA_HA_REQUIRE_MFA` | `true` | **security risk**, see [step 4](#4-sign-in-and-connect-claude): `false` lets HA accounts without two-factor authentication sign in |
 | `XOMTRA_TIMEZONE` | the time zone of the connected Home Assistant | another time zone than Home Assistant's (an IANA name such as `Europe/Prague`) |
 
 In the public mode ([Claude connector](claude-connector.md)), set `ADMIN_CIDR` to your
@@ -228,6 +259,11 @@ few minutes) and a hot backup (Postgres dump first, then the lake files through 
 each with its restore, are in [backup.md](backup.md).
 
 ## Upgrade
+
+An installation from 0.13.1 or older may have the old default line
+`LAN_CIDR=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fc00::/7` in `.env` (the install wrote
+it from `.env.example`). Unless your LAN uses addresses from 172.16.0.0/12, remove
+`172.16.0.0/12` from that line, as the new default does.
 
 Read the upgrade notes of the versions between yours and the new one in the
 [CHANGELOG](https://github.com/xomtra/xomtra/blob/main/CHANGELOG.md). Then back up
