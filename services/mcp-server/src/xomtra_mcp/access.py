@@ -11,7 +11,9 @@
   the GUI, or when the user is removed, deactivated or loses access in HA.
 
 Both live in the schema ``access`` of the audit database. The MCP server's role may only
-call ``access.ha_user_seen()`` and ``access.session_touch()`` (SECURITY DEFINER); the
+call ``access.ha_user_seen_connector()``, ``access.session_touch()`` and
+``access.session_check()`` (SECURITY DEFINER): it records a new user and the name and time
+of a sign-in, and may lower but never raise the admin flag or reactivate a user. The
 admin GUI's role lists, sets roles and disconnects (no DELETE: history stays) and records
 HA's user directory (``access.ha_directory_sync()``, ADR 098): the MCP server holds no
 HA token, so the admin GUI, which is not exposed to the internet, lists HA's users.
@@ -122,7 +124,16 @@ class SessionAccess:
 
 class AccessStore(Protocol):
     # MCP server
-    def ha_user_seen(self, ha_user_id: str, name: str, is_admin: bool) -> str | None: ...
+    def ha_user_seen_connector(self, ha_user_id: str, name: str, is_admin: bool) -> str | None:
+        """Records a sign-in to the connector: a new user with HA's admin flag; an existing
+        user keeps their activity and their admin flag can only go down."""
+        ...
+
+    def entra_user_seen_connector(
+        self, user: str, name: str | None, username: str | None
+    ) -> str | None:
+        """Records an Entra user of the connector (a new one without role); their role."""
+        ...
 
     def session_touch(
         self, session_id: str, idp: str, subject: str, name: str | None, days: int
@@ -131,6 +142,8 @@ class AccessStore(Protocol):
     def session_check(self, session_id: str) -> SessionAccess | None: ...
 
     # admin GUI
+    def ha_user_seen(self, ha_user_id: str, name: str, is_admin: bool) -> str | None: ...
+
     def ha_users(self) -> list[HAUserAccess]: ...
 
     def set_ha_user_role(
@@ -180,6 +193,8 @@ class MemoryAccessStore:
     users: dict[str, HAUserAccess] = field(default_factory=dict)
     rows: dict[str, SessionInfo] = field(default_factory=dict)
     entra: dict[str, EntraUser] = field(default_factory=dict)
+    # Entra users the connector recorded before their first admin GUI sign-in.
+    unseeded: set[str] = field(default_factory=set)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def ha_user_seen(self, ha_user_id: str, name: str, is_admin: bool) -> str | None:
@@ -192,6 +207,18 @@ class MemoryAccessStore:
             user.name, user.last_seen_at, user.is_admin = name, now, is_admin
             user.is_active = True
             return user.role
+
+    def ha_user_seen_connector(self, ha_user_id: str, name: str, is_admin: bool) -> str | None:
+        now = datetime.now(UTC)
+        with self._lock:
+            user = self.users.get(ha_user_id)
+            if user is None:
+                user = HAUserAccess(ha_user_id, name, None, now)
+                user.is_admin = is_admin
+                self.users[ha_user_id] = user
+            user.name, user.last_seen_at = name, now
+            user.is_admin = user.is_admin and is_admin
+            return user.role if user.is_active else None
 
     def session_touch(
         self, session_id: str, idp: str, subject: str, name: str | None, days: int
@@ -267,6 +294,22 @@ class MemoryAccessStore:
                 role = app_role if app_role in ROLES else None
                 row = EntraUser(user, name or "", username, role, True, now)
                 self.entra[user] = row
+            elif user in self.unseeded and row.changed_at is None:
+                row.role = app_role if app_role in ROLES else None
+            self.unseeded.discard(user)
+            row.name, row.username, row.last_seen_at = name or "", username, now
+            return row.role if row.is_active else None
+
+    def entra_user_seen_connector(
+        self, user: str, name: str | None, username: str | None
+    ) -> str | None:
+        now = datetime.now(UTC)
+        with self._lock:
+            row = self.entra.get(user)
+            if row is None:
+                row = EntraUser(user, name or "", username, None, True, now)
+                self.entra[user] = row
+                self.unseeded.add(user)
             row.name, row.username, row.last_seen_at = name or "", username, now
             return row.role if row.is_active else None
 
@@ -363,6 +406,20 @@ class PostgresAccessStore:
 
     def ha_user_seen(self, ha_user_id: str, name: str, is_admin: bool) -> str | None:
         rows = self._run("SELECT access.ha_user_seen(%s, %s, %s)", (ha_user_id, name, is_admin))
+        return rows[0][0] if rows else None
+
+    def ha_user_seen_connector(self, ha_user_id: str, name: str, is_admin: bool) -> str | None:
+        rows = self._run(
+            "SELECT access.ha_user_seen_connector(%s, %s, %s)", (ha_user_id, name, is_admin)
+        )
+        return rows[0][0] if rows else None
+
+    def entra_user_seen_connector(
+        self, user: str, name: str | None, username: str | None
+    ) -> str | None:
+        rows = self._run(
+            "SELECT access.entra_user_seen_connector(%s, %s, %s)", (user, name, username)
+        )
         return rows[0][0] if rows else None
 
     def session_touch(
@@ -481,8 +538,9 @@ class PostgresAccessStore:
 class EntraRoles:
     """The role xomtra gives an Entra user (ADR 097 B1), cached for ``ttl`` seconds.
 
-    Entra's app roles are only the first role of a new user. Without the database the
-    caller gets no role (fail closed)."""
+    Entra's app roles are only the first role of a new user, taken at the first sign-in
+    to the admin GUI; a user first seen here waits without a role until then or until an
+    admin gives one. Without the database the caller gets no role (fail closed)."""
 
     def __init__(self, store: AccessStore, ttl: float = 30.0) -> None:
         self.store = store
@@ -500,10 +558,9 @@ class EntraRoles:
         cached = self._cache.get(who)
         if cached and cached[0] > now:
             return cached[1]
-        app_role = ADMIN if ADMIN in ident.roles else READER if READER in ident.roles else None
         try:
             role = await asyncio.to_thread(
-                self.store.entra_user_seen, who, ident.name, ident.username, app_role
+                self.store.entra_user_seen_connector, who, ident.name, ident.username
             )
         except AccessStoreError:
             return ()
