@@ -320,12 +320,16 @@ def _first_statistic(data: DataAccess, cur: Any) -> datetime | None:
 
 def run_limits(data: DataAccess, now: datetime | None = None) -> Limits | None:
     """The limits of the longest correlation window of the last run, or ``None`` before
-    the first run. Columns missing in an older run record read as unknown."""
+    the first run. The run record holds one row per window, written longest first with
+    its own time, and a run removes the windows it no longer uses
+    (``correlations.drop_other_windows``), so the longest row is the last run's; until a
+    failed run is repeated it describes the findings still shown. Columns missing in an
+    older run record read as unknown."""
     with data.trusted_cursor() as cur:
         try:
             cur.execute(
                 "SELECT * FROM lake.catalog.analysis_run "
-                "WHERE finding_type = 'correlation' ORDER BY run_at DESC, window_days DESC LIMIT 1"
+                "WHERE finding_type = 'correlation' ORDER BY window_days DESC LIMIT 1"
             )
         except duckdb.Error:  # no run yet
             return None

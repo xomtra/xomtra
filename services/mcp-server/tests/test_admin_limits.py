@@ -218,16 +218,31 @@ def test_run_limits_reads_the_longest_window_of_the_last_run(
     assert limits.ram_mib == 4096
     assert limits.anomaly_days == 90
     assert limits.limited
-    # a later run with a shorter window wins over an older, longer record
+    # a run writes its windows longest first, each with its own time: the longest wins
+    for days, minutes in ((180, 0), (30, 5)):
+        correlations.write_run(
+            con,
+            finding_type="correlation",
+            window_days=days,
+            now=NOW + timedelta(days=1, minutes=minutes),
+            result=correlations.CorrelationResult(window_days=days, series_used=650),
+            conf=conf,
+            limit=correlations.WindowLimit("auto", "longer windows exceed the budget"),
+        )
+    nightly = run_limits(data, NOW)  # type: ignore[arg-type]
+    assert nightly is not None
+    assert (nightly.window_days, nightly.series) == (180, 650)
+    # a later run with a shorter window replaces the longer one once it drops it
     correlations.write_run(
         con,
         finding_type="correlation",
         window_days=90,
-        now=NOW + timedelta(days=1),
+        now=NOW + timedelta(days=2),
         result=correlations.CorrelationResult(window_days=90, series_used=600),
         conf=conf,
         limit=correlations.WindowLimit("fixed", "fixed window"),
     )
+    correlations.drop_other_windows(con, [90])
     later = run_limits(data, NOW)  # type: ignore[arg-type]
     assert later is not None
     assert (later.window_days, later.mode) == (90, "fixed")
