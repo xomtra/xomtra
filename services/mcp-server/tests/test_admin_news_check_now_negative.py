@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import ast
 import asyncio
-import contextlib
 import importlib.util
 import random
 import re
@@ -365,7 +364,7 @@ def test_two_admin_processes_together_stay_within_four(
     stores = [PostgresNewsStore(cn.admin_connect(connect)) for _ in range(2)]
     gate = threading.Barrier(2, timeout=10)
     loaded = threading.local()
-    raced: list[int] = []  # gate.wait() returns: both processes had read the state
+    met: list[bool] = []
 
     def gated(store: Any) -> Callable[[State], Any]:
         real = store.load
@@ -373,8 +372,11 @@ def test_two_admin_processes_together_stay_within_four(
         def load(initial: State) -> Any:
             out = real(initial)
             if getattr(loaded, "inside_attempt", False):
-                with contextlib.suppress(threading.BrokenBarrierError):
-                    raced.append(gate.wait())  # both have read the state; now both claim
+                try:
+                    gate.wait()  # both processes have read the state; now both claim
+                    met.append(True)
+                except threading.BrokenBarrierError:
+                    met.append(False)
             return out
 
         return load
@@ -405,7 +407,8 @@ def test_two_admin_processes_together_stay_within_four(
         t.start()
     for t in threads:
         t.join(60)
-    assert raced  # the race happened at least once, not only presses one after another
+    if not met or not all(met):  # the race was not set up: an error, never the finding
+        raise RuntimeError(f"the two processes did not meet before their claims: {met}")
     assert 1 <= len(feed_requests(net)) <= 4
 
 
@@ -514,7 +517,7 @@ def test_get_and_signed_out_requests_check_nothing(
 ) -> None:
     _, store = db
     app, asgi, sink, _ = with_job(store, monkeypatch)
-    assert asyncio.run(cn.call(app, asgi, "u-admin", "GET", CHECK)).status_code in {404, 405}
+    assert asyncio.run(cn.call(app, asgi, "u-admin", "GET", CHECK)).status_code == 405
 
     async def signed_out() -> Any:
         import httpx2
@@ -524,7 +527,7 @@ def test_get_and_signed_out_requests_check_nothing(
         ) as client:
             return await client.post(CHECK, headers=cn.SAME_ORIGIN)
 
-    assert asyncio.run(signed_out()).status_code in {303, 401, 403}
+    assert asyncio.run(signed_out()).status_code == 303  # to the sign-in
     assert net.seen == []
     assert tools(sink, "news_check_now", "news_attempt") == []
 
@@ -533,7 +536,9 @@ def test_get_and_signed_out_requests_check_nothing(
 
 
 def _runtime_sources() -> list[Path]:
-    return sorted([*SRC.rglob("*.py"), *HACORE.rglob("*.py")])
+    """Python, and the admin's JavaScript and data files the browser loads."""
+    kinds = ("*.py", "*.js", "*.json", "*.html")
+    return sorted(p for root in (SRC, HACORE) for k in kinds for p in root.rglob(k))
 
 
 def test_no_runtime_code_calls_a_service_or_notification_of_home_assistant() -> None:
@@ -556,15 +561,28 @@ def test_the_allowlist_of_home_assistant_has_no_writing_command() -> None:
     assert writing == set()
 
 
-def _imports(path: Path) -> set[str]:
+def _imports(path: Path, package: list[str] | None = None) -> set[str]:
+    """Absolute names of every import, relative ones resolved against the package."""
+    if package is None:
+        root = SRC.parent if path.is_relative_to(SRC) else HACORE.parent
+        package = list(path.relative_to(root).with_suffix("").parts[:-1])
     out: set[str] = set()
     for node in ast.walk(ast.parse(path.read_text())):
         if isinstance(node, ast.Import):
             out |= {a.name for a in node.names}
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            out.add(node.module)
-            out |= {f"{node.module}.{a.name}" for a in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            base = package[: len(package) - node.level + 1] if node.level else []
+            module = ".".join([*base, *([node.module] if node.module else [])])
+            out.add(module)
+            out |= {f"{module}.{a.name}" for a in node.names}
     return out
+
+
+def test_the_import_scanner_resolves_relative_imports(tmp_path: Path) -> None:
+    probe = tmp_path / "probe.py"
+    probe.write_text("from ..client import HAClient\nfrom .. import client\n")
+    found = _imports(probe, ["hacore", "news"])
+    assert {"hacore.client.HAClient", "hacore.client"} <= found
 
 
 @pytest.mark.parametrize(
@@ -596,9 +614,10 @@ def test_check_now_opens_no_connection_but_to_the_news_host(
     used: list[str] = []
     import hacore.client as client_mod
 
-    for name in ("connect", "_send", "send", "call", "request"):
-        if hasattr(client_mod.HAClient, name):
-            monkeypatch.setattr(client_mod.HAClient, name, lambda *a, _n=name, **k: used.append(_n))
+    # every way the client opens a connection or sends a command (fails if one is renamed)
+    for name in ("connect", "_send", "send_command"):
+        assert hasattr(client_mod.HAClient, name), name
+        monkeypatch.setattr(client_mod.HAClient, name, lambda *a, _n=name, **k: used.append(_n))
     app, asgi, _, _ = with_job(store, monkeypatch)
     press(app, asgi, n=3)
     assert net.connects
