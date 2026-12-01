@@ -548,7 +548,9 @@ def test_get_and_signed_out_requests_check_nothing(
 
 
 def _runtime_sources() -> list[Path]:
-    return sorted([*SRC.rglob("*.py"), *HACORE.rglob("*.py")])
+    """Python, and the admin's JavaScript and data files the browser loads."""
+    kinds = ("*.py", "*.js", "*.json", "*.html")
+    return sorted(p for root in (SRC, HACORE) for k in kinds for p in root.rglob(k))
 
 
 def test_no_runtime_code_calls_a_service_or_notification_of_home_assistant() -> None:
