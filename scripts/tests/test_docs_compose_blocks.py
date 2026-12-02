@@ -97,6 +97,16 @@ def test_backup_and_restore_download_no_helper_image() -> None:
                 if "xomtra_$v" in run:
                     assert "--network none" in run, path.name
                     assert run.rstrip(" \\").endswith('"$I"'), path.name
+            if '"$I"' in block:
+                # the image is found before it is used, after the containers exist,
+                # and before anything is stopped or copied
+                found = block.index("I=$(docker inspect --format '{{.Image}}' \"$")
+                assert found < block.index('"$I"'), path.name
+                if "docker compose create" in block:
+                    assert block.index("docker compose create") < found, path.name
+                for step in ("docker compose stop", "lake_rclone sync", "mkdir -p"):
+                    if step in block:
+                        assert found < block.index(step), (path.name, step)
 
 
 # --- The blocks run against stub `curl` and `docker` (no network, no Docker) -----------

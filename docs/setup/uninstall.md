@@ -52,8 +52,8 @@ echo "Backup in $B (it holds every key: keep it like a password)"
 
 The archive `secrets.tgz` contains every internal password and key, and `.env` may
 contain the Home Assistant token: keep the backup like a password, not in a shared
-folder. The backup uses only the images of the installation and needs no network. To restore it later,
-see [backup.md](backup.md#restore-a-cold-backup).
+folder. The backup uses only the images of the installation and needs no network. To
+restore it later, see [backup.md](backup.md#restore-a-cold-backup).
 
 ## 2. Remove the server
 

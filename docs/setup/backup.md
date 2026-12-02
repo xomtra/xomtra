@@ -124,6 +124,7 @@ In the [stack directory](docker.md#find-the-stack-directory) (if you changed `S3
 instead of `xomtra` in `lake:xomtra`):
 
 ```bash
+I=$(docker inspect --format '{{.Image}}' "$(docker compose ps -aq postgres)")  # packs the keys
 B=~/xomtra-backup/$(date +%F-%H%M); mkdir -p "$B/lake"
 RCLONE=rclone/rclone:1.71.2@sha256:3103526c506266a9ecdf064efe99bf3677d92ef6407af124d8c56b4f49cbaa51
 lake_rclone() {   # lake_rclone <rclone arguments>: rclone with the lake as "lake:"
@@ -144,7 +145,6 @@ done
 # 2. then the lake files
 lake_rclone sync lake:xomtra /backup
 # 3. the keys and the local CA (they change only at start or on a certificate renewal)
-I=$(docker inspect --format '{{.Image}}' "$(docker compose ps -aq postgres)")
 for v in secrets caddy-data; do
   docker run --rm --network none --entrypoint tar -v xomtra_$v:/v:ro -v "$B":/b "$I" \
     czf /b/$v.tgz -C /v .
