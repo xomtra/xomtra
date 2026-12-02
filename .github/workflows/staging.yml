@@ -7,9 +7,15 @@ name: Staging
 # release is promoted to `latest` after the 24 h canary. Synthetic data only; the logs
 # and the artifact are public.
 # promote.yml finds the run of a tag by this name.
-run-name: staging ${{ github.event.release.tag_name || inputs.tag }}
+run-name: staging ${{ github.event.release.tag_name || github.event.workflow_run.head_branch || inputs.tag }}
 
 on:
+  # release.yml publishes the release with GITHUB_TOKEN, whose events start no other
+  # workflow, so the event `release` comes only from a release published by hand. A tag
+  # push starts Release as the maintainer; its completion starts this workflow.
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
   release:
     types: [published]
   workflow_dispatch:
@@ -24,18 +30,24 @@ on:
 permissions: {}
 
 concurrency:
-  group: staging-${{ github.event.release.tag_name || inputs.tag }}
+  group: staging-${{ github.event.release.tag_name || github.event.workflow_run.head_branch || inputs.tag }}
   cancel-in-progress: false
 
 jobs:
   staging:
-    name: staging (${{ github.event.release.tag_name || inputs.tag }})
+    name: staging (${{ github.event.release.tag_name || github.event.workflow_run.head_branch || inputs.tag }})
+    # After Release only when it published the release of a tag.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
     runs-on: ubuntu-26.04
     timeout-minutes: 180
     permissions:
       contents: read
     env:
-      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      TAG: ${{ github.event.release.tag_name || github.event.workflow_run.head_branch || inputs.tag }}
       SOAK_MINUTES: ${{ inputs.soak_minutes || '90' }}
       OUT: staging-out
     steps:
