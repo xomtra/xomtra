@@ -23,6 +23,16 @@ in the maintainer's project records for now and come to `docs/adr/` around the b
   budget is 3 rounds (2 below 100 lines without tests). After it, medium and low
   findings go to the section *Review findings kept* instead of being fixed; a high
   finding is always fixed. `pr-rules` warns when the reported number exceeds the budget.
+- **External review.** The description carries the line
+  `External review: <PR row> · required <levels> · done <levels with links>` (ADR 124,
+  [MOST](https://github.com/xomtra/most) 1.5.0, 14.3). The author picks the row of the PR
+  (implements an accepted ADR, a fix without a decision, only security tests, a dependency
+  update) and the maintainer decides it by the merge; the template's comment lists the rows
+  and their levels. A PR that adds a network path, a role or a source of secrets that its
+  ADR does not describe also needs a review by a model of another provider, and a PR that
+  would itself be a key decision (new component, network path, change of method) needs an
+  ADR first. The AI review of the PR reviews the diff and does not count as an external
+  review of a decision. `pr-rules` does not check this line.
 - **Migration numbers.** Versioned migrations are numbered per component
   (`packages/hacore/src/hacore/migrations/<component>/NNNN_name.sql`). The maintainer's
   records hand each work session its number before it starts, so parallel pull requests

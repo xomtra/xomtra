@@ -4,6 +4,28 @@
 
 Label: <!-- one of: analyzy, gate-beta, security, infra (ADR 099 counts them) -->
 
+## External review
+
+External review: <PR row> · required <levels> · done <levels with links>
+
+<!-- MOST 1.5.0, 14.3 (ADR 124). The author proposes the row, the maintainer decides it
+by the merge. Levels: A smaller model, B comparable model of the same provider, C comparable
+model of another provider, D the maintainer (for a PR, D is the merge). The AI review of the
+PR reviews the diff; it is not an external review of a decision. Rows:
+- implements an accepted ADR within its scope: required AI review + D; add C when the PR
+  adds a network path, a role or a source of secrets that the ADR does not describe.
+  A deviation from the ADR needs a new version of the ADR first, not C on the PR.
+- security fix or calculation fix without a decision (no new network path, role or secret,
+  no change of method or thresholds): required AI review + D; with `security` also the
+  checklist below and an independent negative test.
+- R4, only security tests (no product code, no CI rules): required A + D.
+- R0, update of an existing dependency (no major version, no new runtime dependency,
+  no licence change): required AI review + D; supply-chain checks.
+- would itself be an R2 decision (new component, network path, change of method):
+  an ADR first, not this PR.
+Example: "External review: implements ADR 124 · required AI review + D · done AI review
+(comment below), D: merge". A test PR into the author's branch is not categorised. -->
+
 ## Definition of done
 
 - [ ] ADR status updated (when this implements or changes an ADR), or not applicable
