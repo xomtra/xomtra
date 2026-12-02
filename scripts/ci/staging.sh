@@ -31,12 +31,20 @@ cleanup() {
   docker rm -f "$HA" >/dev/null 2>&1 || true
   rm -rf "$WORK"
   # The output is uploaded as a public artifact: the fake HA token must not be in it.
-  if [ -n "${token:-}" ] && grep -rlF -- "$token" "$OUT" > "$OUT.leak" 2>/dev/null; then
-    echo "::error::the fake HA token is in $(tr '\n' ' ' < "$OUT.leak"); removed" >&2
-    xargs -r rm -f < "$OUT.leak"
-    status=1
+  # A scan that cannot finish (grep exit 2) keeps nothing either: fail closed.
+  if [ -n "${token:-}" ]; then
+    leak=$(mktemp) && scan=0 && { grep -rlF -- "$token" "$OUT" > "$leak" 2>/dev/null || scan=$?; }
+    if [ "${scan:-2}" -eq 0 ]; then
+      echo "::error::the fake HA token is in $(tr '\n' ' ' < "$leak"); removed" >&2
+      xargs -r rm -f < "$leak"
+      status=1
+    elif [ "${scan:-2}" -ne 1 ]; then
+      echo "::error::the token scan of $OUT failed; the output is removed" >&2
+      rm -rf "${OUT:?}"/*
+      status=1
+    fi
+    rm -f "$leak"
   fi
-  rm -f "$OUT.leak"
   exit "$status"
 }
 trap cleanup EXIT
