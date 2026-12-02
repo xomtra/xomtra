@@ -12,6 +12,7 @@ set -euo pipefail
 TAG=${1:?release tag vX.Y.Z}
 VERSION=${TAG#v}
 SOAK_MINUTES=${SOAK_MINUTES:-90}
+[[ "$SOAK_MINUTES" =~ ^[0-9]{1,3}$ ]] || { echo "SOAK_MINUTES must be a number of minutes" >&2; exit 2; }
 HISTORY_DAYS=${HISTORY_DAYS:-60}
 MAX_LAG_SECONDS=${MAX_LAG_SECONDS:-900}
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
@@ -92,6 +93,7 @@ job findings-weekly
 
 # 4. Soak: the live stream for SOAK_MINUTES, sampled every minute.
 : > "$WORK/samples.tsv"
+: > "$WORK/lags.txt"
 end=$(( $(date +%s) + SOAK_MINUTES * 60 ))
 while [ "$(date +%s)" -lt "$end" ]; do
   sleep 60
@@ -103,12 +105,16 @@ con = lake.connect(lake.LakeSettings.from_env(), read_only=True)
 print(round(time.time() - us / 1e6) if us else -1)
 PY
   ) || lag=-1
+  echo "$lag" >> "$WORK/lags.txt" # one line per minute, -1 = not measured
   docker stats --no-stream --format '{{.Name}}\t{{.MemUsage}}' |
     awk -v lag="$lag" '{ print lag "\t" $0 }' >> "$WORK/samples.tsv"
 done
 
 # 5. Metrics and verdict.
 dc ps --all --format json > "$WORK/ps.json"
+# A service that crashed and was restarted by its restart policy is running again now.
+# shellcheck disable=SC2046
+docker inspect --format '{{.Name}}	{{.RestartCount}}' $(dc ps --all -q) > "$WORK/restarts.tsv"
 dc exec -T dagster-daemon python - > "$WORK/lake.json" <<'PY'
 import json
 from hacore import lake
@@ -125,6 +131,7 @@ lake_bytes=$(docker run --rm -v "${COMPOSE_PROJECT_NAME}_seaweedfs-data:/d:ro" \
   --entrypoint python "$INGEST_IMAGE" -c \
   "import os; print(sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk('/d') for f in fs))")
 python3 "$REPO/scripts/ci/staging_report.py" --tag "$TAG" --jobs "$WORK/jobs.tsv" \
-  --samples "$WORK/samples.tsv" --ps "$WORK/ps.json" --lake "$WORK/lake.json" \
+  --samples "$WORK/samples.tsv" --lags "$WORK/lags.txt" \
+  --restarts "$WORK/restarts.tsv" --ps "$WORK/ps.json" --lake "$WORK/lake.json" \
   --lake-bytes "$lake_bytes" --startup "$WORK/startup.json" \
   --logs <(dc logs --no-color) --max-lag "$MAX_LAG_SECONDS" --out "$OUT"

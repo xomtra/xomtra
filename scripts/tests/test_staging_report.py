@@ -22,9 +22,12 @@ def run(tmp_path: Path, **override: Any) -> tuple[int, dict[str, Any]]:
     files = {
         "jobs": "sync\t12\t0\nbackfill\t140\t0\ncorrelations\t30\t0\n",
         "samples": "".join(
-            f"{lag}\txomtra-staging-dagster-daemon-1\t{300 + i}MiB / 7.7GiB\n"
+            f"{lag}\txomtra-staging-{c}-1\t{300 + i}MiB / 7.7GiB\n"
             for i, lag in enumerate([700, 40, 35, 30, 45, 50, 38, 41])
+            for c in ("dagster-daemon", "mcp")
         ),
+        "lags": "700\n40\n35\n30\n45\n50\n38\n41\n",
+        "restarts": "/xomtra-staging-mcp-1\t0\n/xomtra-staging-migrate-1\t0\n",
         "ps": "\n".join(json.dumps(s) for s in SERVICES),
         "lake": json.dumps(LAKE),
         "startup": json.dumps({"startup_s": 80}),
@@ -43,7 +46,8 @@ def run(tmp_path: Path, **override: Any) -> tuple[int, dict[str, Any]]:
 def test_a_good_run_passes_with_the_report_metrics(tmp_path: Path) -> None:
     rc, m = run(tmp_path)
     assert rc == 0, m["problems"]
-    assert m["memory_peak_mib"] == {"dagster-daemon": 307.0}
+    assert m["memory_peak_mib"] == {"dagster-daemon": 307.0, "mcp": 307.0}
+    assert m["ingest_lag_s"] == [700, 40, 35, 30, 45, 50, 38, 41]  # one per minute
     assert m["ingest_lag_s"][0] == 700  # catching up after the backfill is allowed
     assert [j["job"] for j in m["jobs"]] == ["sync", "backfill", "correlations"]
     assert "passed" in (tmp_path / "summary.md").read_text()
@@ -53,9 +57,14 @@ def test_a_good_run_passes_with_the_report_metrics(tmp_path: Path) -> None:
     ("override", "problem"),
     [
         ({"jobs": "sync\t12\t0\nanomalies\t3\t1\n"}, "job anomalies exited 1"),
-        ({"samples": "40\tx-1\t1MiB\n" * 3 + "2000\tx-1\t1MiB\n"}, "ingest lag"),
-        ({"samples": "-1\tx-1\t1MiB\n"}, "could not be measured"),
-        ({"samples": ""}, "could not be measured"),
+        ({"lags": "40\n40\n40\n2000\n"}, "ingest lag"),
+        ({"lags": "40\n-1\n40\n40\n"}, "could not be measured"),
+        ({"lags": ""}, "could not be measured"),
+        ({"restarts": "/xomtra-staging-mcp-1\t2\n"}, "service mcp restarted 2 times"),
+        (
+            {"ps": json.dumps([{**SERVICES[0], "State": "exited", "ExitCode": 0}])},
+            "service mcp exited 0",
+        ),
         ({"lake": json.dumps({**LAKE, "findings": {}})}, "no finding"),
         ({"logs": "Traceback (most recent call last):\n  boom\n"}, "tracebacks"),
         (
