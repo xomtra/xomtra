@@ -38,7 +38,8 @@
   `gate-beta` (what the beta needs), `security`, `infra` (CI, packaging, docs). A docs
   change carries `infra`, or the work label of what it documents (as `gate-beta` for
   the beta's docs); topic labels such as `documentation` or `bug` may go next to it. Until Gate β at least 3 of 5 pull requests are
-  `analyzy`, so a pull request of another kind may wait.
+  `analyzy`, so a pull request of another kind may wait; security fixes and fixes of
+  blocking bugs never wait.
 - **Review.** The check `ai-review` reviews every pull request in a session of its own,
   never the one that wrote the code; a finding of high severity fails it. The maintainer
   reviews and merges every pull request. A pull request labelled `security` also needs
