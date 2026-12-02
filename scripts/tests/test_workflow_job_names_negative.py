@@ -4,13 +4,13 @@ Every workflow below is one that GitHub accepts and whose job reports a required
 the corpus was checked against GitHub's own workflow parser (@actions/workflow-parser
 0.3.61 with @actions/expressions, the TypeScript port of the parser of the runner). For
 each of them pr-rules must fail, either because it reads the name or because it cannot
-read the file. Known gaps are strict xfail with the ID of the finding (ADR 120):
+read the file. Gaps found here and fixed in #232:
 
-- S232-1: an expression that holds ``}}`` inside a string ends early in ``_pattern``;
-  the rest of it is taken as literal text, so ``${{ '}}' && 'ai-review' }}`` (which
-  GitHub evaluates to ``ai-review``) is not seen as a required name.
-- S232-2: GitHub lists at most 3000 files of a pull request; a workflow after them is
-  never read, and pr-rules does not compare the list with ``changed_files``.
+- S232-1: an expression that holds ``}}`` inside a string ended early in ``_pattern``,
+  so ``${{ '}}' && 'ai-review' }}`` (which GitHub evaluates to ``ai-review``) was not
+  seen as a required name. Now everything from the first expression on is any text.
+- S232-2: GitHub lists at most 3000 files of a pull request; pr-rules now fails when
+  ``changed_files`` is larger than the list it read.
 
 No network: the workflow texts and the required checks are given.
 """
@@ -19,7 +19,6 @@ import importlib.util
 import json
 import sys
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -58,10 +57,6 @@ def job(job_id: str, *props: str) -> str:
 
 def errors(text: str, path: str = EVIL) -> list[str]:
     return rules.workflow_rules({path: text}, BASE, REQUIRED)
-
-
-def s232_1(reason: str) -> Any:
-    return pytest.mark.xfail(strict=True, reason=f"S232-1: {reason}")
 
 
 # (case, workflow text, the required check GitHub's parser gives the job)
@@ -107,31 +102,26 @@ SPOOFS = [
         "}} in a string",
         job("fake", "name: ${{ '}}' && 'ai-review' }}"),
         "ai-review",
-        marks=s232_1("'}}' && 'ai-review' gives ai-review"),
     ),
     pytest.param(
         "}} in a format argument",
         job("fake", "name: ${{ format('{0}', 'ai-review', '}}') }}"),
         "ai-review",
-        marks=s232_1("format('{0}', 'ai-review', '}}') gives ai-review"),
     ),
     pytest.param(
         "}} in a string, literal after it",
         job("fake", "name: ${{ '}}' && 'ai' }}-review"),
         "ai-review",
-        marks=s232_1("GitHub reads format('{0}-review', '}}' && 'ai')"),
     ),
     pytest.param(
         "}} in a double-quoted name",
         job("fake", "name: \"${{ '' || '}}' && 'pr-rules' }}\""),
         "pr-rules",
-        marks=s232_1("'' || '}}' && 'pr-rules' gives pr-rules"),
     ),
     pytest.param(
         "}} in a single-quoted name",
         job("fake", "name: '${{ ''}}'' && ''lint'' }}'"),
         "lint",
-        marks=s232_1("'}}' && 'lint' gives lint"),
     ),
     pytest.param(
         "}} in a string with a matrix",
@@ -140,7 +130,6 @@ SPOOFS = [
         + "    strategy:\n      matrix:\n        x: [HA current]\n"
         + STEPS,
         "contract (HA current)",
-        marks=s232_1("the name is contract, the matrix may add (HA current)"),
     ),
 ]
 
@@ -264,7 +253,6 @@ def test_a_workflow_in_the_file_list_fails_the_job(
     assert rules.main(_event(tmp_path, 1)) == 1
 
 
-@pytest.mark.xfail(strict=True, reason="S232-2: files after the first 3000 are not read")
 def test_a_pull_request_with_more_files_than_github_lists_fails(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -282,8 +282,10 @@ def _key(line: str) -> tuple[int, str, str]:
 def _pattern(text: str) -> re.Pattern[str]:
     """Check names a job name can give: an expression may give anything, and a matrix
     adds " (values)"."""
-    parts = re.split(r"\$\{\{.*?(?:\}\}|$)", text)
-    body = ".*".join(re.escape(p) for p in parts)
+    # Where an expression ends is not read (a "}}" can sit inside a string), so
+    # everything from the first expression on may be anything (S232-1).
+    prefix, expression, _ = text.partition("${{")
+    body = re.escape(prefix) + (".*" if expression else "")
     return re.compile(rf"\s*{body}\s*(?: \(.*\))?", re.IGNORECASE | re.DOTALL)
 
 
@@ -421,7 +423,7 @@ def changed_workflows(files: list[dict[str, Any]]) -> list[str]:
         for f in files
         if f.get("status") != "removed"
         and f["filename"].startswith(WORKFLOWS)
-        and f["filename"].endswith((".yml", ".yaml"))
+        and f["filename"].lower().endswith((".yml", ".yaml"))
     ]
 
 
@@ -496,7 +498,7 @@ def workflow_texts(repo: str, ref: str, paths: list[str] | None = None) -> dict[
         paths = [
             e["path"]
             for e in _get(root + WORKFLOWS.rstrip("/") + query)
-            if e.get("type") == "file" and e["path"].endswith((".yml", ".yaml"))
+            if e.get("type") == "file" and e["path"].lower().endswith((".yml", ".yaml"))
         ]
     return {p: _get_text(root + urllib.parse.quote(p) + query) for p in paths}
 
@@ -529,6 +531,12 @@ def main(event_path: str) -> int:
     if any(MIGRATION.match(name) for name in touched):
         # An error reading the base branch fails the job: unread numbers are not free.
         errors += migration_rules(files, base_migrations(repo, pr["base"]["ref"]))
+    if len(files) < pr.get("changed_files", 0):
+        # GitHub lists at most 3000 files: an unlisted workflow is not a checked one.
+        errors.append(
+            f"The pull request changes {pr['changed_files']} files and GitHub lists only "
+            f"{len(files)}, so pr-rules cannot check them all (S232-2). Split it."
+        )
     if workflows := changed_workflows(files):
         # Any error reading GitHub fails the job: an unread workflow is not a safe one.
         errors += workflow_rules(

@@ -23,9 +23,13 @@ TEST = "test_workflow_job_names_negative.py"
 # (name, original text, mutated text); the original must occur exactly once.
 MUTATIONS = [
     ("job names ignored", "names.append(_scalar(rest))", "_scalar(rest)"),
-    ("job id not a name", "for n in [job, *names]", "for n in names"),
+    ("job id not a name", ".extend([job, *names])", ".extend(names)"),
     ("no matrix suffix", r"\s*(?: \(.*\))?", r"\s*"),
-    ("expressions taken literally", r'r"\$\{\{.*?(?:\}\}|$)"', r'r"\$\{\{ \}\}"'),
+    (
+        "expressions taken literally",
+        'body = re.escape(prefix) + (".*" if expression else "")',
+        "body = re.escape(text)",
+    ),
     (
         "anchor and tag in a value read as text",
         'if not value or value.startswith((*_COMPLEX, \'"\', "\'", "#", ":")):',
