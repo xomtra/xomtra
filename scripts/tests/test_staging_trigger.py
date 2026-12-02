@@ -36,14 +36,26 @@ def test_release_runs_only_for_tags() -> None:
     assert release["on"]["push"] == {"tags": ["v*"]}
 
 
+GATE = (
+    "github.event_name != 'workflow_run' || "
+    "(github.event.workflow_run.conclusion == 'success' && "
+    "github.event.workflow_run.event == 'push' && "
+    "startsWith(github.event.workflow_run.head_branch, 'v'))"
+)
+
+
 def test_staging_gate_after_release() -> None:
+    # The exact expression: a changed operator or a dropped condition fails here.
     job = _load("staging.yml")["jobs"]["staging"]
-    gate = " ".join(job["if"].split())
-    assert "github.event_name != 'workflow_run'" in gate
-    assert "github.event.workflow_run.conclusion == 'success'" in gate
-    assert "github.event.workflow_run.event == 'push'" in gate
-    assert "startsWith(github.event.workflow_run.head_branch, 'v')" in gate
+    assert " ".join(job["if"].split()) == GATE
     assert job["permissions"] == {"contents": "read"}
+
+
+def test_gate_prefix_matches_the_release_tags() -> None:
+    # The gate's prefix `v` is the prefix of the only tags that start Release.
+    tags = _load("release.yml")["on"]["push"]["tags"]
+    assert tags == ["v*"]
+    assert "head_branch, 'v')" in GATE
 
 
 def test_staging_takes_the_tag_from_each_trigger() -> None:
@@ -62,10 +74,29 @@ def test_staging_takes_the_tag_from_each_trigger() -> None:
     assert "secrets." not in text
 
 
+def _gh_release_commands(text: str, verb: str) -> list[str]:
+    joined = re.sub(r"\s*\\\n\s*", " ", text)  # shell line continuations
+    return re.findall(rf"gh release {verb} [^\n]*", joined)
+
+
 def test_publishing_the_draft_keeps_latest_off() -> None:
     text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
-    edits = re.findall(r"gh release edit [^\n]*", text)
+    creates = _gh_release_commands(text, "create")
+    assert creates
+    for line in creates:
+        assert "--draft" in line, line
+        assert '"${flags[@]}"' in line, line
+    # Both values of the flags keep the draft off latest.
+    for flags in re.findall(r"flags=\(([^)]*)\)", text):
+        assert "--latest=false" in flags, flags
+    edits = [e for e in _gh_release_commands(text, "edit") if "--draft=false" in e]
     assert edits
     for line in edits:
-        if "--draft=false" in line:
-            assert "--latest=false" in line, line
+        assert "--latest=false" in line, line
+
+
+def test_continued_lines_are_joined() -> None:
+    # A flag on a continuation line still counts (negative case of the reader).
+    text = 'gh release edit "$TAG" \\\n            --draft=false --latest=false\n'
+    expected = ['gh release edit "$TAG" --draft=false --latest=false']
+    assert _gh_release_commands(text, "edit") == expected
