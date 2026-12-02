@@ -216,7 +216,9 @@ addresses from 172.16.0.0/12, add its range to `LAN_CIDR` and `ADMIN_CIDR`.
 Caddy decides `ADMIN_CIDR` and `LAN_CIDR` by the address a connection comes from. Two kinds
 of connection reach Caddy from the gateway of xomtra's Docker network instead:
 
-- connections from the Docker host itself (for example `curl https://localhost/admin/`);
+- connections from the Docker host itself (for example `curl https://localhost/admin/`):
+  with the default ranges they are refused, unless xomtra's networks lie in
+  192.168.0.0/16 (see below);
 - connections over IPv6, if `XOMTRA_HTTPS_BIND` is `::` or empty: the networks of the
   stack are IPv4 only, so Docker forwards IPv6 through its proxy. Keep the default
   `0.0.0.0` (or another IPv4 address); Docker then does not listen on IPv6 at all.
@@ -226,8 +228,8 @@ with many Docker networks, check that xomtra's networks are outside `ADMIN_CIDR`
 `LAN_CIDR`, or narrow both to your LAN:
 
 ```sh
-docker network inspect $(docker network ls -q --filter name=xomtra) \
-  --format '{{.Name}} {{range .IPAM.Config}}{{.Subnet}} {{end}}'
+docker network ls -q --filter label=com.docker.compose.project=xomtra \
+  | xargs -r docker network inspect --format '{{.Name}} {{range .IPAM.Config}}{{.Subnet}} {{end}}'
 ```
 
 **Time zone (ADR 108).** The lake stores UTC. The time zone decides when the daily jobs

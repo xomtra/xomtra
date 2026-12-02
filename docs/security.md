@@ -226,8 +226,9 @@ stored, the caller gets an error instead of the data.
   `frame-ancestors 'self'`, because Home Assistant shows the GUI in its own frame); fonts
   and scripts are bundled, no third-party requests.
 - In Docker and on the VM, Caddy lets `/admin` through only from `ADMIN_CIDR` (default:
-  the private ranges without 172.16.0.0/12, where Docker puts its own networks; the
-  same for `LAN_CIDR`). In the public mode, set `ADMIN_CIDR` to your admin machine's
+  the private ranges without 172.16.0.0/12, where Docker puts its first networks; the
+  same for `LAN_CIDR`). On a host with many Docker networks, Docker continues in
+  192.168.0.0/16, which the default includes: narrow both there. In the public mode, set `ADMIN_CIDR` to your admin machine's
   network only. Caddy listens on an IPv4 address (`XOMTRA_HTTPS_BIND`), so that IPv6
   clients do not reach it through Docker's proxy from a Docker gateway; connections from
   the Docker host itself still do (docs/setup/docker.md).
