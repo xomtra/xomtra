@@ -12,10 +12,10 @@ advanced setup on top of this one: [Claude connector](claude-connector.md). An
 installation runs one of the two, not both.
 
 Requirements: Docker Engine with the Compose plugin v2 ([official install](https://docs.docker.com/engine/install/),
-check with `docker compose version`), 2 CPU
-cores and 4 GB RAM, a few GB of disk,
-and Home Assistant reachable from this machine, usually on port 8123
-(`http://<ha-address>:8123`).
+check with `docker compose version`) on amd64 (the images are not built for arm64
+yet), 2 CPU cores, at least 4 GB RAM (8 GB recommended), an SSD with 20 GB of free
+space for a typical home (more for years of state history), and Home Assistant
+reachable from this machine, usually on port 8123 (`http://<ha-address>:8123`).
 
 Tools: `curl` to download the release (`sudo apt-get install -y curl` on Debian and
 Ubuntu, `sudo dnf install -y curl` on Fedora and RHEL); git is not needed. Verifying the
@@ -68,7 +68,8 @@ it then says that xomtra is already installed (the containers were created befor
 failure), paste the upgrade block below instead: it finds the unfinished installation
 and starts it. The stack is in
 `~/xomtra/deploy/compose` (the directory `xomtra/deploy/compose` of the release tag);
-the commands below find it themselves, so you do not have to `cd` there. The block
+the commands below find it themselves, so you do not have to `cd` there (to find it
+yourself, see [Find the stack directory](#find-the-stack-directory)). The block
 installs the version written in it; the latest one is on the
 [releases page](https://github.com/xomtra/xomtra/releases). The images are pinned
 with the release's `xomtra-<version>-images.env` (lines `XOMTRA_*_IMAGE=` in `.env`);
@@ -194,8 +195,8 @@ after `docker compose restart ingest-stream`.
 
 ## Optional settings (.env)
 
-Every setting has a default. To change one, add it to `.env` in the stack directory
-(`~/xomtra/deploy/compose` after the install above; `.env.example` lists all of them),
+Every setting has a default. To change one, add it to `.env` in the
+[stack directory](#find-the-stack-directory) (`.env.example` there lists all of them),
 for example:
 
 | Setting | Default | When to change it |
@@ -205,11 +206,33 @@ for example:
 | `LAN_CIDR` | private ranges without 172.16.0.0/12 | limit who may use the MCP endpoint |
 | `XOMTRA_HA_URL`, `XOMTRA_HA_TOKEN` | entered in the admin GUI | non-interactive install (they win over the GUI) |
 | `XOMTRA_HA_REQUIRE_MFA` | `true` | **security risk**, see [step 4](#4-sign-in-and-connect-claude): `false` lets HA accounts without two-factor authentication sign in |
+| `XOMTRA_HTTPS_BIND` | `0.0.0.0` | an IPv4 address of the host (for example the VM's DMZ address), not an IPv6 address such as `::`; see below |
 | `XOMTRA_TIMEZONE` | the time zone of the connected Home Assistant | another time zone than Home Assistant's (an IANA name such as `Europe/Prague`) |
 
 In the public mode ([Claude connector](claude-connector.md)), set `ADMIN_CIDR` to your
 admin machine's network only, for example `ADMIN_CIDR=192.168.1.0/24`. If your LAN uses
 addresses from 172.16.0.0/12, add its range to `LAN_CIDR` and `ADMIN_CIDR`.
+
+Caddy decides `ADMIN_CIDR` and `LAN_CIDR` by the address a connection comes from. Some
+connections come from a Docker address instead of the client's:
+
+- connections from the Docker host itself (for example `curl https://localhost/admin/`)
+  come from the gateway of xomtra's Docker network, and connections from other
+  containers on the host from their own network. With the default ranges they are
+  refused, unless those networks lie in 192.168.0.0/16 (see below);
+- connections over IPv6, if `XOMTRA_HTTPS_BIND` is an IPv6 address such as `::`, come
+  from the gateway of xomtra's Docker network: the networks of the
+  stack are IPv4 only, so Docker forwards IPv6 through its proxy. Keep the default
+  `0.0.0.0` (or another IPv4 address); Docker then does not listen on IPv6 at all.
+
+By default, Docker takes its networks from 172.17-172.31 first, then from 192.168.0.0/16. On a host
+with many Docker networks, check that xomtra's networks are outside `ADMIN_CIDR` and
+`LAN_CIDR`, or narrow both to your LAN:
+
+```sh
+docker network ls -q --filter label=com.docker.compose.project=xomtra \
+  | xargs -r docker network inspect --format '{{.Name}} {{range .IPAM.Config}}{{.Subnet}} {{end}}'
+```
 
 **Time zone (ADR 108).** The lake stores UTC. The time zone decides when the daily jobs
 run (retention 03:30, catalog 04:15, weekly findings Monday 07:00), where days and weeks
@@ -228,6 +251,13 @@ The admin GUI shows the time zone in use and its source. A change takes effect w
 10 minutes without a restart; a change in Home Assistant counts only where no source
 above it is set.
 
+Stored results are not recomputed when the time zone changes: every finding and run
+record keeps the zone it was computed in (`time_zone` in `catalog.finding`,
+`catalog.finding_weekly` and `catalog.analysis_run`). Where it differs from the current
+zone, `get_findings` and `get_weekly_summary` return it as `computed_in_time_zone` and
+the admin GUI shows it on *Findings*; the next nightly run computes the findings in the
+current zone. Results of earlier versions have no zone.
+
 `./init-env.sh` asks these questions and writes `.env` for you (answer `local` to the
 access mode). After changing `.env`,
 run `docker compose up -d --force-recreate`: the address is part of the links of the
@@ -240,6 +270,31 @@ you change `XOMTRA_LOCAL_HOST` later, run `docker compose up -d --force-recreate
 issues the certificate for the new address from the same local CA, so clients that
 trust the CA keep trusting the server; only the URL in the clients (MCP endpoint,
 bookmarks) has to be updated.
+
+### Find the stack directory
+
+`.env` and every `docker compose` command belong to the directory the running
+installation was started from. That is `~/xomtra/deploy/compose` of the user who ran
+the install block, but not always: another user (root's `~` is `/root`), a moved or
+restored installation. Ask Docker instead of guessing:
+
+```bash
+docker ps --filter label=com.docker.compose.project=xomtra \
+  --format '{{.Label "com.docker.compose.project.working_dir"}}' | sort -u
+```
+
+It should print one directory, that of the running containers; `cd` there before you
+edit `.env` or run `docker compose`. Do not guess when it prints two or more: then
+`docker compose` was already run in another copy and some containers come from it.
+`docker ps --filter label=com.docker.compose.project=xomtra --format '{{.Names}}\t{{.Image}}\t{{.Label "com.docker.compose.project.working_dir"}}'`
+shows which; run the [upgrade](#upgrade) or `docker compose up -d` in the copy of the
+version you want and move the other copy away. Nothing printed: xomtra is not running
+(`docker ps -a` with the same options also lists stopped containers).
+Never run `docker compose` in another copy of xomtra on the same machine, such as the
+unpacked archive of an older release: it uses the same project name `xomtra`, so
+`docker compose up` there replaces the running containers with that copy's versions
+and settings. Move or delete old copies. The blocks in these guides find the directory
+themselves.
 
 ## Access from the internet (optional)
 

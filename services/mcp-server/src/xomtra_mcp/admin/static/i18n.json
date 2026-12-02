@@ -48,6 +48,7 @@
  "text": {
   "cs": {
    "(max 300)": "(max. 300)",
+   "). In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": "). Ve veřejném režimu se Claude připojuje přes OAuth (docs/setup/claude-connector.md).",
    "+ Bearer token": "+ bearer token",
    "+ Issue a token": "+ Vydat token",
    ", see docs/setup/local-access.md). In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": ", viz docs/setup/local-access.md). Ve veřejném režimu se Claude připojuje přes OAuth (docs/setup/claude-connector.md).",
@@ -561,10 +562,12 @@
    "days). Anomalies and change points are computed from the last": "dní). Anomálie a body změny se počítají z posledních",
    "days. Anomalies and change points are computed from the last": "dní. Anomálie a body změny se počítají z posledních",
    "In winter and when the heating season starts or ends, more of the reported anomalies are false: the usual week of a series is not yet adjusted for the outside temperature. This comes with version 1.0.": "V zimě a při začátku nebo konci topné sezóny je víc nahlášených anomálií falešných: obvyklý týden řady se zatím neočišťuje o venkovní teplotu. To přinese verze 1.0.",
-   "While xomtra does not see the users of Home Assistant, a sign-in ends 30 days after it started at the latest.": "Dokud xomtra nevidí uživatele Home Assistantu, přihlášení skončí nejpozději 30 dní po svém začátku."
+   "While xomtra does not see the users of Home Assistant, a sign-in ends 30 days after it started at the latest.": "Dokud xomtra nevidí uživatele Home Assistantu, přihlášení skončí nejpozději 30 dní po svém začátku.",
+   "Some findings were computed in another time zone than the current one: their hours, days and weeks follow the zone in the time zone column. The next analysis run computes them in the current zone.": "Některé nálezy byly spočítány v jiném časovém pásmu než v aktuálním: jejich hodiny, dny a týdny se řídí pásmem ve sloupci časové pásmo. Příští běh analýzy je spočítá v aktuálním pásmu."
   },
   "de": {
    "(max 300)": "(max. 300)",
+   "). In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": "). Im öffentlichen Modus verbindet sich Claude per OAuth (docs/setup/claude-connector.md).",
    "+ Bearer token": "+ Bearer-Token",
    "+ Issue a token": "+ Token ausstellen",
    "+ token": "+ Token",
@@ -1080,10 +1083,12 @@
    "days). Anomalies and change points are computed from the last": "Tage). Anomalien und Wendepunkte werden aus den letzten",
    "days. Anomalies and change points are computed from the last": "Tagen berechnet. Anomalien und Wendepunkte werden aus den letzten",
    "In winter and when the heating season starts or ends, more of the reported anomalies are false: the usual week of a series is not yet adjusted for the outside temperature. This comes with version 1.0.": "Im Winter und wenn die Heizsaison beginnt oder endet, sind mehr der gemeldeten Anomalien falsch: Die übliche Woche einer Reihe wird noch nicht um die Außentemperatur bereinigt. Das kommt mit Version 1.0.",
-   "While xomtra does not see the users of Home Assistant, a sign-in ends 30 days after it started at the latest.": "Solange xomtra die Benutzer von Home Assistant nicht sieht, endet eine Anmeldung spätestens 30 Tage nach ihrem Beginn."
+   "While xomtra does not see the users of Home Assistant, a sign-in ends 30 days after it started at the latest.": "Solange xomtra die Benutzer von Home Assistant nicht sieht, endet eine Anmeldung spätestens 30 Tage nach ihrem Beginn.",
+   "Some findings were computed in another time zone than the current one: their hours, days and weeks follow the zone in the time zone column. The next analysis run computes them in the current zone.": "Einige Befunde wurden in einer anderen Zeitzone als der aktuellen berechnet: Ihre Stunden, Tage und Wochen richten sich nach der Zone in der Spalte Zeitzone. Der nächste Analyselauf berechnet sie in der aktuellen Zone."
   },
   "nl": {
    "(max 300)": "(max. 300)",
+   "). In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": "). In de openbare modus verbindt Claude via OAuth (docs/setup/claude-connector.md).",
    "+ Bearer token": "+ bearer-token",
    "+ Issue a token": "+ Token uitgeven",
    ", see docs/setup/local-access.md). In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": ", zie docs/setup/local-access.md). In de openbare modus verbindt Claude via OAuth (docs/setup/claude-connector.md).",
@@ -1597,10 +1602,12 @@
    "days). Anomalies and change points are computed from the last": "dagen). Anomalieën en omslagpunten worden berekend uit de laatste",
    "days. Anomalies and change points are computed from the last": "dagen. Anomalieën en omslagpunten worden berekend uit de laatste",
    "In winter and when the heating season starts or ends, more of the reported anomalies are false: the usual week of a series is not yet adjusted for the outside temperature. This comes with version 1.0.": "In de winter en wanneer het stookseizoen begint of eindigt, zijn meer van de gemelde anomalieën vals: de gebruikelijke week van een reeks wordt nog niet gecorrigeerd voor de buitentemperatuur. Dat komt met versie 1.0.",
-   "While xomtra does not see the users of Home Assistant, a sign-in ends 30 days after it started at the latest.": "Zolang xomtra de gebruikers van Home Assistant niet ziet, eindigt een aanmelding uiterlijk 30 dagen na het begin."
+   "While xomtra does not see the users of Home Assistant, a sign-in ends 30 days after it started at the latest.": "Zolang xomtra de gebruikers van Home Assistant niet ziet, eindigt een aanmelding uiterlijk 30 dagen na het begin.",
+   "Some findings were computed in another time zone than the current one: their hours, days and weeks follow the zone in the time zone column. The next analysis run computes them in the current zone.": "Sommige bevindingen zijn in een andere tijdzone dan de huidige berekend: hun uren, dagen en weken volgen de zone in de kolom tijdzone. De volgende analyserun berekent ze in de huidige zone."
   },
   "pl": {
    "(max 300)": "(maks. 300)",
+   "). In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": "). W trybie publicznym Claude łączy się przez OAuth (docs/setup/claude-connector.md).",
    "+ Bearer token": "+ token bearer",
    "+ Issue a token": "+ Wydaj token",
    ", see docs/setup/local-access.md). In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": ", zob. docs/setup/local-access.md). W trybie publicznym Claude łączy się przez OAuth (docs/setup/claude-connector.md).",
@@ -2116,7 +2123,8 @@
    "days). Anomalies and change points are computed from the last": "dni). Anomalie i punkty zmiany są liczone z ostatnich",
    "days. Anomalies and change points are computed from the last": "dni. Anomalie i punkty zmiany są liczone z ostatnich",
    "In winter and when the heating season starts or ends, more of the reported anomalies are false: the usual week of a series is not yet adjusted for the outside temperature. This comes with version 1.0.": "Zimą oraz na początku lub końcu sezonu grzewczego więcej zgłoszonych anomalii jest fałszywych: zwykły tydzień serii nie jest jeszcze korygowany o temperaturę zewnętrzną. To przyniesie wersja 1.0.",
-   "While xomtra does not see the users of Home Assistant, a sign-in ends 30 days after it started at the latest.": "Dopóki xomtra nie widzi użytkowników Home Assistanta, logowanie kończy się najpóźniej 30 dni po jego rozpoczęciu."
+   "While xomtra does not see the users of Home Assistant, a sign-in ends 30 days after it started at the latest.": "Dopóki xomtra nie widzi użytkowników Home Assistanta, logowanie kończy się najpóźniej 30 dni po jego rozpoczęciu.",
+   "Some findings were computed in another time zone than the current one: their hours, days and weeks follow the zone in the time zone column. The next analysis run computes them in the current zone.": "Niektóre wyniki obliczono w innej strefie czasowej niż obecna: ich godziny, dni i tygodnie odpowiadają strefie w kolumnie strefa czasowa. Następne uruchomienie analizy obliczy je w obecnej strefie."
   }
  },
  "th": {
@@ -2205,7 +2213,8 @@
    "for Reader": "pro Readera",
    "may read": "smí číst",
    "account": "účet",
-   "sees": "vidí"
+   "sees": "vidí",
+   "time zone": "časové pásmo"
   },
   "de": {
    "allowed": "erlaubt",
@@ -2292,7 +2301,8 @@
    "for Reader": "für Reader",
    "may read": "darf lesen",
    "account": "Konto",
-   "sees": "sieht"
+   "sees": "sieht",
+   "time zone": "Zeitzone"
   },
   "nl": {
    "allowed": "toegestaan",
@@ -2379,7 +2389,8 @@
    "for Reader": "voor Reader",
    "may read": "mag lezen",
    "account": "account",
-   "sees": "ziet"
+   "sees": "ziet",
+   "time zone": "tijdzone"
   },
   "pl": {
    "allowed": "dozwolone",
@@ -2466,7 +2477,8 @@
    "for Reader": "dla Readera",
    "may read": "może czytać",
    "account": "konto",
-   "sees": "widzi"
+   "sees": "widzi",
+   "time zone": "strefa czasowa"
   }
  }
 }

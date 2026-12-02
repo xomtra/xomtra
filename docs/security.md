@@ -105,6 +105,13 @@ With Entra ID, the app role of a user's first sign-in to the admin GUI seeds the
 once (upgrade from older versions); after that only the page Users counts, and the MCP
 server reads it through `access.principal_role()` (cached 30 seconds, fails closed).
 
+Changing `XOMTRA_AUTH_MODE` (for example from Home Assistant to Entra ID) changes only
+how new sign-ins are checked. Admin GUI sessions of the other provider end at their
+normal expiry (at most 8 hours), and personal MCP tokens issued by its users keep their
+role until an admin revokes them on **MCP tokens**; the
+[switch guide](setup/entra-app-registration.md#switch-an-existing-installation-to-entra-id)
+asks for that.
+
 The MCP server's database role records who signs in to the Claude connector only through
 `access.ha_user_seen_connector()` and `access.entra_user_seen_connector()`: a new user,
 their name and the time. It cannot raise a user's admin flag, make a deactivated user
@@ -219,9 +226,13 @@ stored, the caller gets an error instead of the data.
   `frame-ancestors 'self'`, because Home Assistant shows the GUI in its own frame); fonts
   and scripts are bundled, no third-party requests.
 - In Docker and on the VM, Caddy lets `/admin` through only from `ADMIN_CIDR` (default:
-  the private ranges without 172.16.0.0/12, where Docker puts its own networks; the
-  same for `LAN_CIDR`). In the public mode, set `ADMIN_CIDR` to your admin machine's
-  network only.
+  the private ranges without 172.16.0.0/12, where Docker puts its first networks; the
+  same for `LAN_CIDR`). On a host with many Docker networks, Docker continues in
+  192.168.0.0/16, which the default includes: narrow both there. In the public mode,
+  set `ADMIN_CIDR` to your admin machine's network only. Caddy listens on an IPv4
+  address (`XOMTRA_HTTPS_BIND`), so that IPv6 clients do not reach it through Docker's
+  proxy from a Docker gateway; connections from the Docker host itself and from its
+  other containers still come from Docker addresses (docs/setup/docker.md).
 - One-time codes (ADR 098 N4): the setup link (Docker, ADR 077) and the first admin with
   Entra ID come from `xomtra-admin setup-link` in the admin container (whoever can run
   it owns the server). A code has 160 random bits, only its SHA-256 hash is stored
@@ -349,6 +360,37 @@ stored, the caller gets an error instead of the data.
   pull requests labelled `security` and changes to `.github/` are reviewed by the
   maintainer. Pull requests from Claude sessions come from the account `xomtra-bot`, so
   the maintainer's approval as code owner is required by the ruleset of `main`.
+
+- `ai-review` passes a high finding or skips the review only on records of the
+  maintainer's account checked through the API for the exact head commit (comments not
+  edited since, to the second), on strict pull requests also with the maintainer's
+  approval of that commit (ADR 120, 121). The maintainer's credentials can pass it.
+- `ai-review` and `pr-rules` cancel only an older run of the same event (push or review):
+  a cancelled latest run of either blocks the merge, so a review cannot cancel the run of
+  a push. The review rounds `ai-review` shows come from annotations of earlier runs; a
+  workflow of the pull request could fake them, so they only inform and never change the
+  result; one function reads them (a test pins it). Counting stops above 60 commits or
+  150 requests, at most about 15 % of the hourly quota of the job token (1000).
+- The ruleset of `main` requires checks by name and by the app GitHub Actions; it cannot
+  name the workflow file. A job with the name of a required check in another workflow of
+  the pull request could therefore report it (or the review rounds). `pr-rules`, from the
+  base branch, reads every added or changed file under `.github/workflows/` and fails
+  when a job (its id or `name`, an expression counting as any name, a matrix suffix
+  allowed) could report a required check that its own workflows on the base branch
+  report, or when the YAML is not plain enough to read the job names. A base workflow
+  is a check's home only through the same name, or an expression only inside a bracketed
+  suffix (`contract (HA ${{ matrix.ha }})`). Its own workflow may not gain a second job that could report
+  the check either. The required checks come from the rules of
+  the base branch through the API, not from a list in the script; none read, or an API
+  error, fails the job. The limit: the check runs only from the pull request's own
+  `.github/workflows/pr-rules.yml`. A pull request that fakes a job named `pr-rules`
+  can show it green: GitHub takes the latest run of a name, and if the pull request also
+  removes or disables `pr-rules.yml`, no real run exists at all. Only pinning the
+  workflow file in a ruleset closes that (an idea in the maintainer's backlog); until
+  then the maintainer checks every change to `.github/workflows/`, above all to
+  `pr-rules.yml` and `ai-review.yml`, and the job names (checklist in
+  [development.md](development.md)). Moving a required check to another workflow file
+  needs the maintainer to change the ruleset for that merge.
 
 How to verify a released image: [releasing.md](releasing.md); a build of `main`:
 [README](../README.md).

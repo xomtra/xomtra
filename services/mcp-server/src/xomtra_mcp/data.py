@@ -116,7 +116,9 @@ VIEWS: dict[str, View] = {
             "rulebook, rules_version); rank 1 = most useful within type and window "
             "(unflagged first; ranking_version). Provenance: analyzer (correlations or "
             "anomalies), pack and pack_version (parameter pack, here home), source_instance "
-            "(data source instance, here ha); NULL in rows written by earlier versions.",
+            "(data source instance, here ha); NULL in rows written by earlier versions. "
+            "time_zone = the zone the analysis counted hours of the day, days and weeks in "
+            "(ADR 108); results are not recomputed when the zone changes.",
             ("entity_group", "related_group", "explained_by"),
         ),
         View(
@@ -606,7 +608,7 @@ class DataAccess:
             "f.entity_group, f.usefulness, f.action_category, f.trivial_rule, "
             "coalesce(f.hidden, len(coalesce(f.flags, [])) > 0) AS hidden, "
             "f.related_group, f.period_start, f.period_end, f.first_detected_at, "
-            "f.detected_at, f.finding_id"
+            "f.detected_at, f.finding_id, f.time_zone"
         )
         if not (names and access.can_view("catalog_entity")):
             return f"SELECT {cols} FROM {source} AS f"
@@ -618,6 +620,16 @@ class DataAccess:
             "LEFT JOIN catalog_entity AS e ON e.entity_id = f.entity_id "
             "LEFT JOIN catalog_entity AS r ON r.entity_id = f.related_entity_id"
         )
+
+    def _zoned(self, row: Row) -> Row:
+        """Keep the zone of a stored result only when it differs from the effective one
+        (ADR 108 point 6): its hours, days and weeks follow the zone it was computed
+        in, and nothing is recomputed when the zone changes."""
+        out = {k: v for k, v in row.items() if k != "time_zone"}
+        zone = row.get("time_zone")
+        if zone and zone != self.timezone:
+            out["computed_in_time_zone"] = zone
+        return out
 
     @staticmethod
     def _compact(row: Row) -> Row:
@@ -697,7 +709,7 @@ class DataAccess:
                     f"f.ranking_version {base} ORDER BY 1, 2",
                     params,
                 ).fetchall()
-                rows = self._rows(cur.execute(sql, params))
+                rows = [self._zoned(r) for r in self._rows(cur.execute(sql, params))]
                 return {
                     "findings": [self._compact(r) for r in rows[:limit]],
                     "row_count": min(len(rows), limit),
@@ -713,6 +725,8 @@ class DataAccess:
                         for t, w, m, r in methods
                     ],
                     **self._last_runs(),
+                    "time_zone": self.timezone,
+                    **_zone_note(rows[:limit]),
                 }
 
             return self._timed(cur, run)
@@ -784,8 +798,12 @@ class DataAccess:
                 cur.execute(
                     f"SELECT * FROM ({select}) WHERE week_start IN (?, ?)", [chosen, previous]
                 )
-                rows = self._rows(cur)
-                return _summarise(rows, chosen, previous, tz, top)
+                rows = [self._zoned(r) for r in self._rows(cur)]
+                return {
+                    **_summarise(rows, chosen, previous, tz, top),
+                    "time_zone": self.timezone,
+                    **_zone_note(rows),  # both weeks: gone correlations come from the earlier
+                }
 
             return self._timed(cur, run)
 
@@ -802,6 +820,19 @@ RUN_COLUMNS = (
     "group_coverage",
 )
 RUN_WINDOW_COLUMNS = ("window_mode", "window_reason", "series_dropped")
+
+
+def _zone_note(rows: list[Row]) -> Row:
+    """A note when some stored results were computed in another time zone (ADR 108)."""
+    if not any(r.get("computed_in_time_zone") for r in rows):
+        return {}
+    return {
+        "time_zone_note": (
+            "findings with computed_in_time_zone were computed in that zone, not in the "
+            "current one: their hours of the day, days and weeks follow it; say so when you "
+            "quote their times. The next analysis run computes them in the current zone."
+        )
+    }
 
 
 def _run_confidence(run: Row) -> Row:

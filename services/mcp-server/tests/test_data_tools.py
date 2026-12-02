@@ -157,6 +157,14 @@ async def test_get_findings(data: DataAccess) -> None:
     assert "related_entity_id" not in a1  # empty columns are left out
     f1 = reader["findings"][1]
     assert f1["related_name"] == "Vstupní dveře"
+    # ADR 108 point 6: the zone is named only where a finding was computed in another
+    assert reader["time_zone"] == "Europe/Prague"
+    assert "computed_in_time_zone" not in a1
+    assert "time_zone" not in a1
+    assert f1["computed_in_time_zone"] == "UTC"
+    assert "not in the current one" in reader["time_zone_note"]
+    anomalies = await call(server(data, READER), "get_findings", finding_type="anomaly")
+    assert "time_zone_note" not in anomalies
     assert f1["entity_group"] == ["sensor.temp_copy"]
     everything = await call(server(data, ADMIN), "get_findings", include_flagged=True)
     assert [f["finding_id"] for f in everything["findings"]] == ["a1", "a2", "a3", "f1", "f2", "f3"]
@@ -193,10 +201,14 @@ async def test_get_weekly_summary(data: DataAccess) -> None:
     assert summary["new_correlations"] == []
     assert [c["finding_id"] for c in summary["gone_correlations"]] == ["f9"]
     assert summary["counts"]["anomaly"] == {"total": 2, "flagged": 1}
+    assert summary["time_zone"] == "Europe/Prague"
+    assert "computed_in_time_zone" not in summary["anomalies"][0]
+    assert "time_zone_note" in summary  # the week's correlations were computed in UTC
     admin = await call(server(data, ADMIN), "get_weekly_summary")
     assert [c["finding_id"] for c in admin["new_correlations"]] == ["f2"]
     earlier = await call(server(data, ADMIN), "get_weekly_summary", week=summary["compared_with"])
     assert earlier["compared_with"] is None
+    assert "time_zone_note" not in earlier  # rows of an older release have no zone
     with pytest.raises(ToolError, match="No snapshot"):
         await call(server(data, ADMIN), "get_weekly_summary", week="2020-01-01")
 

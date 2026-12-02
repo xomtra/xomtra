@@ -1641,6 +1641,17 @@ class AdminApp:
                 f"<select name=days>{until}</select><button>Dismiss</button></form>"
             )
 
+        # ADR 108 point 6: stored findings keep the zone they were computed in.
+        # Read only when a row has a zone (rows come from self.data, so it is set).
+        zones = {r["time_zone"] for r in rows if r.get("time_zone")}
+        zone = self.data.timezone if zones and self.data is not None else None
+        other = zones - {zone}
+        if other:
+            body += (
+                "<p class=warn>Some findings were computed in another time zone than the "
+                "current one: their hours, days and weeks follow the zone in the time zone "
+                "column. The next analysis run computes them in the current zone.</p>"
+            )
         body += f"<p class=muted>{len(rows)} (max 300)</p>" + table(
             [
                 "type",
@@ -1653,6 +1664,7 @@ class AdminApp:
                 "action",
                 "flags",
                 "period start",
+                "time zone",
                 "",
             ],
             [
@@ -1667,12 +1679,13 @@ class AdminApp:
                     r.get("action_category"),
                     r["flags"],
                     r["period_start"],
+                    r.get("time_zone") if r.get("time_zone") != zone else None,
                     form(r),
                 ]
                 for r in rows
             ],
             {3, 4, 5, 6},
-            trusted_html={10},
+            trusted_html={11},
         )
         body += UNREPORTED_ANOMALIES + SEASON_ANOMALIES + limits_html(limits)
         body += self._confidence_html(
@@ -1844,9 +1857,11 @@ class AdminApp:
         return HTMLResponse(page(title, self._local_only_note(), user.get("username")))
 
     def _local_only_note(self) -> str:
+        # With Entra ID the pointer to the local-access guide does not help, so it is left out.
+        see = "" if self.settings.auth_mode == "entra" else ", see docs/setup/local-access.md"
         return (
             "<p class=warn>Personal tokens are used only in the local access mode "
-            "(<code>XOMTRA_ACCESS_MODE=local</code>, see docs/setup/local-access.md). "
+            f"(<code>XOMTRA_ACCESS_MODE=local</code>{see}). "
             "In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md)."
             "</p>" + self._entra_note()
         )

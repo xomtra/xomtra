@@ -400,6 +400,11 @@ def test_run_reports_what_the_shared_detection_finds(
     assert anomalies  # the seeded episode
     assert change_points  # the level shift
     assert res.series_used == 3  # the cleaned grid, without the outside temperature
+    # ADR 108 point 6: the stored results say in which zone the hours were counted
+    assert {
+        r[0]
+        for r in plain.execute("SELECT DISTINCT time_zone FROM lake.catalog.finding").fetchall()
+    } == {params().timezone}
     if method == "v1":
         assert significance is None
     else:

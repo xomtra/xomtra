@@ -1,11 +1,12 @@
 # Home Assistant add-on (lite edition)
 
-Status: **in development** (phase 1c.2, PR 9). The add-on image is built, scanned and
-started in CI on every pull request and published with every release.
+The add-on image is built, scanned and started in CI on every pull request and
+published with every release (pre-beta: settings and tools may still change between
+minor versions, see the [changelog](../../CHANGELOG.md)).
 
 The add-on needs Home Assistant OS or Supervised (installations with the Supervisor).
 Home Assistant Container and Core have no add-ons; there xomtra runs next to Home
-Assistant with Docker Compose ([lite or full edition](README.md)).
+Assistant with [Docker Compose](docker.md) ([which installation to choose](choose-edition.md)).
 
 ## Installing
 
@@ -76,8 +77,8 @@ loads the history again from what Home Assistant still holds (states for the rec
 (database `audit`) stay.
 
 Requirements: SSD, at least 4 GB RAM and 20 GB of free space. Home Assistant Green
-(32 GB eMMC) and SD cards are not supported; for state retention over one year use the
-virtual appliance.
+(32 GB eMMC) and SD cards are not supported; for state retention over one year run
+xomtra on its own machine with [Docker Compose](docker.md).
 
 ## Options
 
@@ -88,6 +89,7 @@ virtual appliance.
 | `statistics_5min_retention_days` | 90 | days of 5-minute statistics |
 | `statistics_hour_retention_days` | 1825 | days of hourly statistics |
 | `mcp_url` | empty | MCP endpoint as clients in the LAN reach it, e.g. `http://homeassistant.local:8000/mcp`; shown with new tokens |
+| `analysis_memory_budget` | empty | memory the nightly analysis may use, e.g. `2GiB` (at least `128MiB`); empty: the smaller of 1 GiB and a quarter of the RAM |
 
 The time zone is Home Assistant's (`TZ` from the Supervisor).
 

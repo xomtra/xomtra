@@ -150,6 +150,7 @@ def test_main_reads_the_base_branch_now(monkeypatch: pytest.MonkeyPatch, tmp_pat
         "repository": {"full_name": "o/r"},
         "pull_request": {
             "number": 7,
+            "changed_files": 1,
             "labels": [{"name": "infra"}],
             "body": "## Definition of done\n\n## Security impact\n\nNo.\n\nReview rounds: 0\n",
             "base": {"ref": "main"},
@@ -177,6 +178,7 @@ def test_main_skips_the_api_without_migrations(
         "repository": {"full_name": "o/r"},
         "pull_request": {
             "number": 7,
+            "changed_files": 1,
             "labels": [{"name": "infra"}],
             "body": "## Definition of done\n\n## Security impact\n\nNo.\n\nReview rounds: 0\n",
             "base": {"ref": "main"},
@@ -210,6 +212,7 @@ def run_main(
         "repository": {"full_name": "o/r"},
         "pull_request": {
             "number": 7,
+            "changed_files": 1,
             "labels": [{"name": "infra"}],
             "body": "## Definition of done\n\n## Security impact\n\nNo.\n\nReview rounds: 0\n",
             "base": {"ref": "main"},

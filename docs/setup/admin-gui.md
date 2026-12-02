@@ -161,9 +161,11 @@ Every page view, sign-in and refused sign-in lands in the audit table
 ## Setup
 
 1. **Entra:** app registration → **Authentication → Add a platform → Web**, redirect URI
-   `https://<public-host>/admin/auth/callback` (next to the existing
-   `https://<public-host>/auth/callback`). The first admin signs in through the one-time
-   link of `xomtra-admin setup-link` (step 6 of [the Entra guide](entra-app-registration.md)).
+   `https://<host>/admin/auth/callback` (with access from the internet next to the
+   existing `https://<public-host>/auth/callback`). The first admin signs in through the
+   one-time link of `xomtra-admin setup-link` (step 6 of
+   [the Entra guide](entra-app-registration.md); an installation that already runs:
+   [switch to Entra ID](entra-app-registration.md#switch-an-existing-installation-to-entra-id)).
 2. **`.env`:**
 
    ```dotenv

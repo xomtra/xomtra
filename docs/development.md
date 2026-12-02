@@ -23,6 +23,19 @@ in the maintainer's project records for now and come to `docs/adr/` around the b
   budget is 3 rounds (2 below 100 lines without tests). After it, medium and low
   findings go to the section *Review findings kept* instead of being fixed; a high
   finding is always fixed. `pr-rules` warns when the reported number exceeds the budget.
+  `ai-review` counts the rounds by this definition from the counts each of its runs
+  leaves on its check run, shows them with the budget in its comment and says when the
+  description gives another number; the count never changes the check's result.
+- **External review.** The description carries the line
+  `External review: <PR row> · required <levels> · done <levels with links>` (ADR 124,
+  [MOST](https://github.com/xomtra/most) 1.5.0, 14.3). The author picks the row of the PR
+  (implements an accepted ADR, a fix without a decision, only security tests, a dependency
+  update) and the maintainer decides it by the merge; the template's comment lists the rows
+  and their levels. A PR that adds a network path, a role or a source of secrets that its
+  ADR does not describe also needs a review by a model of another provider, and a PR that
+  would itself be a key decision (new component, network path, change of method) needs an
+  ADR first. The AI review of the PR reviews the diff and does not count as an external
+  review of a decision. `pr-rules` does not check this line.
 - **Migration numbers.** Versioned migrations are numbered per component
   (`packages/hacore/src/hacore/migrations/<component>/NNNN_name.sql`). The maintainer's
   records hand each work session its number before it starts, so parallel pull requests
@@ -79,6 +92,19 @@ in the maintainer's project records for now and come to `docs/adr/` around the b
     nearly all of them.
   - Only the variable `XOMTRA_REVIEW_OFF=true` turns the review off, never a deleted
     key; the maintainer then reviews every pull request against the checklist.
+  - **The maintainer's decisions** (ADR 120, 121). Each finding has a class
+    (confidentiality, integrity, authorization, secrets, availability, other). A high
+    finding the maintainer decided otherwise on purpose stops failing the check with the
+    label `risk-ack` and a maintainer comment with one line per finding: `/risk-ack <full
+    head sha> <file> <class> <ADR-123 or https link>` (the comment of the review prints
+    them). `review-skip` with `/review-skip <full head sha> <reason>` skips the review of
+    one pull request. Both count only when the API shows the maintainer's account added
+    the label and wrote the line, unedited, for the current head; anything else has no
+    effect. Strict pull requests (below) also need the maintainer's approval of that
+    commit after the checklist (part B), and a skip there passes 24 hours after it. A
+    review by another account keeps the latest verdict and never calls the model. A
+    comment alone starts no run: write it first, then add the label or re-run the job. More than 5 decisions in a
+    calendar month: the brief or the reviewer changes.
 - **Approval.** Pull requests from Claude sessions are opened by the account
   `xomtra-bot`; the maintainer approves every pull request as a code owner
   ([CODEOWNERS](../.github/CODEOWNERS)) before merge. A new push dismisses the approval.
@@ -93,6 +119,14 @@ in the maintainer's project records for now and come to `docs/adr/` around the b
   5. Is there a negative test (a forbidden case returns a refusal)?
   6. Is the action written to the audit, with nothing secret logged?
   7. Is the change in CHANGELOG (Security) and in docs/security.md?
+
+  For every change under `.github/workflows/` (also without the label `security`), the
+  maintainer also checks the job ids and names: no job outside its own workflow may
+  carry the name of a required check (`lint`, `test`, `trivy`, `build`, `contract (...)`,
+  `authz-matrix`, `pr-rules`, `ai-review`; the ruleset of `main` is the list), that
+  `pr-rules.yml` and `ai-review.yml` still run on every pull request, and that every run
+  of `pr-rules` is green. `pr-rules` checks the names too, but a fake job named
+  `pr-rules`, or a disabled `pr-rules.yml`, could hide its result ([security.md](security.md#10-supply-chain)).
 
 ## Pull requests labelled `security`
 
@@ -139,3 +173,8 @@ until green.
 Once a week on a fixed day, through the `beta` channel with 24 hours on a canary
 installation before `stable`; patches only for security and blocking bugs. See
 [releasing](releasing.md).
+
+## Continuity
+
+What keeps the project releasable when the maintainer is unavailable, and how keys,
+accounts and the web services are recovered: [continuity runbook](continuity.md).
