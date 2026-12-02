@@ -108,20 +108,22 @@ role xomtra gives. What each role may do is described in
 
 ## `.env` summary
 
-The Docker installation needs only the first four lines in either mode: it derives
-`XOMTRA_BASE_URL` from `XOMTRA_LOCAL_HOST` or `XOMTRA_PUBLIC_HOST` and generates the
-signing key itself. The other lines are for an installation without that (set them
-only when you know you need them; a wrong `XOMTRA_BASE_URL` breaks the redirect):
+The Docker installation needs these four lines in either access mode:
 
 ```dotenv
 XOMTRA_AUTH_MODE=entra
 XOMTRA_ENTRA_TENANT_ID=<tenant-id>
 XOMTRA_ENTRA_CLIENT_ID=<client-id>
 XOMTRA_ENTRA_CLIENT_SECRET=<secret value>
-XOMTRA_BASE_URL=https://<public-host>
-XOMTRA_ENTRA_REQUIRED_SCOPES=mcp.access
-XOMTRA_JWT_SIGNING_KEY=<openssl rand -hex 32>
 ```
+
+Do not add `XOMTRA_BASE_URL` or `XOMTRA_JWT_SIGNING_KEY`: the installation derives the
+address from `XOMTRA_LOCAL_HOST` or `XOMTRA_PUBLIC_HOST` and generates the signing key
+itself, and a wrong `XOMTRA_BASE_URL` breaks the redirect. `XOMTRA_ENTRA_REQUIRED_SCOPES`
+defaults to `mcp.access` (step 3). If your `.env` still has `XOMTRA_BASE_URL` from an
+earlier version of this guide, remove it unless it is exactly `https://<host>` of your
+access mode; a `XOMTRA_JWT_SIGNING_KEY` there is harmless (the stored key wins). These
+notes are for the Docker installation; the Home Assistant add-on has no Entra ID sign-in.
 
 ## Switch an existing installation to Entra ID
 
@@ -204,10 +206,17 @@ are not in your Entra tenant. Issue new ones on **MCP tokens** under your Entra 
 put them into Claude Desktop and Claude Code, then revoke there every token
 of a Home Assistant user (column *user*).
 
-With access from the internet the same block applies (the Docker installation derives
-`XOMTRA_BASE_URL` from `XOMTRA_PUBLIC_HOST` and generates the signing key itself); do
-steps 2 and 3 of the registration as well. The Claude connector then signs in with Entra
-ID: disconnect it in claude.ai and connect it again.
+With access from the internet the same block applies; do steps 2 and 3 of the
+registration as well. Switch to the public mode first, with the Home Assistant sign-in
+([Access from the internet](claude-connector.md)), and check it from outside; then run the
+block. Until then keep `XOMTRA_HA_URL` in `.env`: with `XOMTRA_AUTH_MODE=ha` the MCP
+server does not start without it in the public mode. Leave it there after the switch
+too: going back to Home Assistant needs it again, and ingest reads it when
+`XOMTRA_HA_TOKEN` is in `.env` as well. The admin GUI, and with it the one-time link, stays reachable only from
+`ADMIN_CIDR`, so open the link from a computer in that network; the Claude connector signs
+in with Entra ID from anywhere. If it was connected before, disconnect it in claude.ai and
+connect it again. Step 6 applies only if you switch back to local clients later: in the
+public mode the page **MCP tokens** issues none.
 
 Once Entra ID works, delete the `.env.bak-*` copies the block made: a copy from a second
 run holds the secret.
@@ -220,3 +229,5 @@ after an upgrade in between):
 sed -i -e '/^XOMTRA_AUTH_MODE=/d' -e '/^XOMTRA_ENTRA_/d' .env
 docker compose up -d --no-deps mcp admin
 ```
+
+With access from the internet `XOMTRA_HA_URL` must still be in `.env` (see above).

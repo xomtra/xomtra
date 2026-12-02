@@ -308,3 +308,6 @@ Set `XOMTRA_ACCESS_MODE=local` in `.env` (the public values can stay, they are i
 and run `docker compose up -d --force-recreate`. Remove the connector in claude.ai, the
 port forward and, if you no longer need it, the DNS record and the Cloudflare token.
 Clients use personal tokens again; the admin GUI is back at `https://<local-host>/admin/`.
+With Entra ID the app registration also needs the redirect URI of the local address,
+`https://<local-host>/admin/auth/callback`, or the admin sign-in fails
+([Entra ID app registration](entra-app-registration.md#local-access-or-access-from-the-internet)).
