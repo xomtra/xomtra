@@ -379,7 +379,8 @@ stored, the caller gets an error instead of the data.
   allowed) could report a required check that its own workflows on the base branch
   report, or when the YAML is not plain enough to read the job names. A base workflow
   is a check's home only through the same name, or an expression only inside a bracketed
-  suffix (`contract (HA ${{ matrix.ha }})`). The required checks come from the rules of
+  suffix (`contract (HA ${{ matrix.ha }})`). Its own workflow may not gain a second job that could report
+  the check either. The required checks come from the rules of
   the base branch through the API, not from a list in the script; none read, or an API
   error, fails the job. The limit: the check runs only from the pull request's own
   `.github/workflows/pr-rules.yml`. A pull request that fakes a job named `pr-rules`

@@ -67,7 +67,12 @@ MUTATIONS = [
     ("only .yml is a workflow", 'endswith((".yml", ".yaml"))\n    ]', 'endswith(".yml")\n    ]'),
     ("workflows not checked", "if workflows := changed_workflows(files):", "if False:"),
     ("unbound contexts dropped", "in (None, ACTIONS_APP)", "== ACTIONS_APP"),
-    ("any file owns every check", "if path not in owners[name] and", "if"),
+    ("any file owns every check", "if path not in owners[name]:", "if False:"),
+    (
+        "owner may add a job of its check",
+        "if path in owners[name] and reporting",
+        "if False and reporting",
+    ),
 ]
 
 

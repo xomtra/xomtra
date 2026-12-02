@@ -177,6 +177,13 @@ def test_the_owner_may_still_change_its_own_workflow() -> None:
     assert rules.workflow_rules({path: BASE[path] + "\n"}, BASE, REQUIRED) == []
 
 
+def test_the_owner_may_not_add_a_second_job_of_its_check() -> None:
+    # Added in #232 after the review: a skipped or trivial second `lint` passes the check.
+    path = ".github/workflows/ci.yml"
+    spoof = BASE[path] + "  lint-2:\n    name: lint\n    if: false\n"
+    assert rules.workflow_rules({path: spoof}, BASE, REQUIRED)
+
+
 def test_a_job_moved_from_its_owner_to_another_file_fails() -> None:
     assert errors(BASE[".github/workflows/pr-rules.yml"])
 
@@ -256,7 +263,7 @@ def test_a_workflow_in_the_file_list_fails_the_job(
 def test_a_pull_request_with_more_files_than_github_lists_fails(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    # The evil workflow is file 3001: the list ends before it.
+    # GitHub lists 3000 of 3001 files: the unlisted one could be a workflow.
     listed = [{"filename": f".a/{i:04}", "status": "added"} for i in range(3000)]
     _offline(monkeypatch, listed)
     assert rules.main(_event(tmp_path, 3001)) == 1

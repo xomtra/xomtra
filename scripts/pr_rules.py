@@ -403,17 +403,48 @@ def workflow_rules(
                 "plain block YAML (S229-3)."
             )
             continue
+        reporting = dict.fromkeys(required, 0)
         for job, names in jobs.items():
             patterns = [_pattern(n) for n in names]
             for name in sorted(required):
-                if path not in owners[name] and any(p.fullmatch(name) for p in patterns):
+                if not any(p.fullmatch(name) for p in patterns):
+                    continue
+                reporting[name] += 1
+                if path not in owners[name]:
                     own = ", ".join(sorted(owners[name])) or "none on the base branch"
                     errors.append(
                         f"{path}: job `{job}` could report the required check `{name}`, "
                         f"which belongs to {own}. Rename the job; moving a required check "
                         "to another workflow needs the maintainer (S229-3)."
                     )
+        errors += _added_jobs(path, base.get(path, ""), reporting, owners)
     return errors
+
+
+def _added_jobs(
+    path: str, before: str, reporting: dict[str, int], owners: dict[str, set[str]]
+) -> list[str]:
+    """An owner workflow may not gain a job that could report its own check: a second
+    job of that name could report it green."""
+    errors: list[str] = []
+    for name in sorted(reporting):
+        was = _reporting(before, name)
+        if path in owners[name] and reporting[name] > was:
+            errors.append(
+                f"{path}: {reporting[name]} jobs could report the required check `{name}`, "
+                f"{was} on the base branch. A second job of that name could report it "
+                "green; rename it (S229-3)."
+            )
+    return errors
+
+
+def _reporting(text: str, name: str) -> int:
+    """How many jobs of a base workflow could report the check ``name``."""
+    try:
+        jobs = job_names(text)
+    except UnreadableError:
+        return 0
+    return sum(any(_pattern(n).fullmatch(name) for n in names) for names in jobs.values())
 
 
 def changed_workflows(files: list[dict[str, Any]]) -> list[str]:
@@ -531,7 +562,7 @@ def main(event_path: str) -> int:
     if any(MIGRATION.match(name) for name in touched):
         # An error reading the base branch fails the job: unread numbers are not free.
         errors += migration_rules(files, base_migrations(repo, pr["base"]["ref"]))
-    if len(files) < pr.get("changed_files", 0):
+    if len(files) < pr["changed_files"]:
         # GitHub lists at most 3000 files: an unlisted workflow is not a checked one.
         errors.append(
             f"The pull request changes {pr['changed_files']} files and GitHub lists only "

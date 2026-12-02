@@ -187,6 +187,7 @@ def test_an_api_error_fails_the_job(
                     "number": 1,
                     "head": {"sha": "h"},
                     "base": {"sha": "b", "ref": "main"},
+                    "changed_files": 1,
                 },
             }
         )
@@ -338,6 +339,7 @@ def test_main_reads_rules_and_workflows_only_for_a_workflow_change(
                     "number": 1,
                     "head": {"sha": "h"},
                     "base": {"sha": "b", "ref": "main"},
+                    "changed_files": 1,
                 },
             }
         )
@@ -348,3 +350,35 @@ def test_main_reads_rules_and_workflows_only_for_a_workflow_change(
     files[:] = [{"filename": NEW, "status": "added"}]
     assert rules.main(str(event)) == 1
     assert calls == ["h", "b", "rules"]
+
+
+def test_an_owner_workflow_may_not_add_a_second_job_with_its_check_name() -> None:
+    path = ".github/workflows/ci.yml"
+    ci = BASE[path]
+    assert rules.workflow_rules({path: ci + "  lint2:\n    name: lint\n"}, BASE, REQUIRED)
+    out = rules.workflow_rules({path: ci + "  other:\n    name: lints\n"}, BASE, REQUIRED)
+    assert out == []
+
+
+def test_a_missing_changed_files_fails_the_job(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import json
+
+    monkeypatch.setattr(rules, "pr_files", lambda repo, n: [])
+    monkeypatch.setattr(rules, "check", lambda pr, files: ([], []))
+    event = tmp_path / "e.json"
+    event.write_text(
+        json.dumps(
+            {
+                "repository": {"full_name": "o/r"},
+                "pull_request": {
+                    "number": 1,
+                    "head": {"sha": "h"},
+                    "base": {"sha": "b", "ref": "main"},
+                },
+            }
+        )
+    )
+    with pytest.raises(KeyError):
+        rules.main(str(event))
