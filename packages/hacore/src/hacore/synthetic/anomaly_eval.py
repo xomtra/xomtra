@@ -45,8 +45,8 @@ recall of the strong events (Gate 1.0), not a condition of the gate.
 temperature was from its usual value during them (the absolute value of the mean z of
 the outside temperature over the episode, as the ``weather`` flag computes it),
 against the scanned series-weeks spent at that deviation: how much of the false rate
-the weather explains, per archetype x season cell too. The evidence for the baseline adjusted for the outside temperature (Gate
-1.0), not a condition of the gate.
+the weather explains, per archetype x season cell too. The evidence for the baseline
+adjusted for the outside temperature (Gate 1.0), not a condition of the gate.
 """
 
 from __future__ import annotations
