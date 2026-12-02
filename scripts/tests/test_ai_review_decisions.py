@@ -456,7 +456,7 @@ def test_rounds_that_cannot_be_counted_do_not_change_the_result(monkeypatch, cap
 
 
 def test_the_requests_of_the_count_are_bounded(monkeypatch, capsys) -> None:
-    many = [(f"{i:040d}", 1, [CLEAN] * 4) for i in range(ai.MAX_ROUND_COMMITS)]
+    many = [(f"{i:040d}", 1, [CLEAN] * 4) for i in range(ai.MAX_ROUND_COMMITS - 1)]
     fake = Fake(commits=[*many, (HEAD, 1, [])])
     calls: list[str] = []
     real = fake.state
@@ -469,6 +469,7 @@ def test_the_requests_of_the_count_are_bounded(monkeypatch, capsys) -> None:
     assert drive(monkeypatch, capsys, fake, [high()])[0] == 1
     assert "Review rounds: could not be counted" in fake.posted[-1]
     assert len(calls) <= ai.MAX_ROUND_REQUESTS + 2  # and the list of commits
+    assert len(calls) > ai.MAX_ROUND_REQUESTS / 2  # stopped by requests, not by commits
 
 
 def test_forged_counts_change_only_the_comment(monkeypatch, capsys) -> None:
