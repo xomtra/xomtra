@@ -625,10 +625,11 @@ class DataAccess:
         """Keep the zone of a stored result only when it differs from the effective one
         (ADR 108 point 6): its hours, days and weeks follow the zone it was computed
         in, and nothing is recomputed when the zone changes."""
-        zone = row.pop("time_zone", None)
+        out = {k: v for k, v in row.items() if k != "time_zone"}
+        zone = row.get("time_zone")
         if zone and zone != self.timezone:
-            row["computed_in_time_zone"] = zone
-        return row
+            out["computed_in_time_zone"] = zone
+        return out
 
     @staticmethod
     def _compact(row: Row) -> Row:
@@ -708,9 +709,9 @@ class DataAccess:
                     f"f.ranking_version {base} ORDER BY 1, 2",
                     params,
                 ).fetchall()
-                rows = self._rows(cur.execute(sql, params))
+                rows = [self._zoned(r) for r in self._rows(cur.execute(sql, params))]
                 return {
-                    "findings": [self._compact(self._zoned(r)) for r in rows[:limit]],
+                    "findings": [self._compact(r) for r in rows[:limit]],
                     "row_count": min(len(rows), limit),
                     "truncated": len(rows) > limit,
                     "counts": {
@@ -801,7 +802,7 @@ class DataAccess:
                 return {
                     **_summarise(rows, chosen, previous, tz, top),
                     "time_zone": self.timezone,
-                    **_zone_note([r for r in rows if r.get("week_start") == chosen.isoformat()]),
+                    **_zone_note(rows),  # both weeks: gone correlations come from the earlier
                 }
 
             return self._timed(cur, run)

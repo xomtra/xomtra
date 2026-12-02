@@ -159,8 +159,24 @@ def test_time_zone_is_added_to_existing_tables(plain: duckdb.DuckDBPyConnection)
         for line in corr.FINDING_COLUMNS.strip().splitlines()
         if line.strip().split(" ")[0] != "time_zone"
     )
+    old_run = ",\n".join(
+        line.rstrip(",")
+        for line in corr.RUN_COLUMNS.strip().splitlines()
+        if line.strip().split(" ")[0] != "time_zone"
+    )
     plain.execute("CREATE SCHEMA lake.catalog")
     plain.execute(f"CREATE TABLE lake.catalog.finding ({old})")
+    plain.execute(
+        "CREATE TABLE lake.catalog.finding_weekly "
+        f"(week_start DATE NOT NULL, snapshot_at TIMESTAMPTZ NOT NULL, {old})"
+    )
+    plain.execute(f"CREATE TABLE lake.catalog.analysis_run ({old_run})")
+    for table in ("finding", "finding_weekly", "analysis_run"):  # all three are old
+        assert plain.execute(
+            "SELECT count(*) FROM duckdb_columns() WHERE database_name = 'lake' "
+            "AND table_name = ? AND column_name = 'time_zone'",
+            [table],
+        ).fetchone() == (0,)
     findings.ensure_schema(plain)
     for table in ("finding", "finding_weekly", "analysis_run"):
         assert plain.execute(
