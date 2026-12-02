@@ -10,10 +10,9 @@ and the pull request template cite them by number.
   deferred number stays in the list and is never reused.
 - Numbers below 021 are not tracked. 082, 083, 085 and 088 were working numbers of a
   review and never became ADRs; 086 and 087 were working numbers replaced by 100 and 101.
-- Decisions about the maintainer's internal records, about security findings that are
-  still being worked on, and about one feature that is announced only with its release
-  are left out of this index until they are public; their numbers are skipped here.
-  Proposed and deferred decisions are listed.
+- Decisions about the maintainer's internal records and about security findings that
+  are still being worked on are left out of this index until they are public; their
+  numbers are skipped here. Proposed, deferred and rejected decisions are listed.
 - Status: **Implemented**, **Accepted** (decided, the work is open or the decision is a
   rule), **Proposed**, **Deferred**, **Superseded**, **Rejected**. The date is the date of
   the status.
@@ -74,6 +73,7 @@ and the pull request template cite them by number.
 | 072 | Pause collection when the disk is full; a free-disk card | Proposed | 2026-11-26 |
 | 073 | Default guardrails in the MCP instructions | Superseded by 080 and 090 | 2026-11-28 |
 | 074 | Contributor licence agreement through cla-assistant.io | Implemented | 2026-11-26 |
+| 075 | Signed news channel: signed Markdown, opt-out, a daily count of subscribers without ids | Accepted | 2026-11-29 |
 | 076 | Optional TLS for MCP in the add-on | Proposed | 2026-11-26 |
 | 077 | Compose initialises itself (`docker compose up` only) | Implemented | 2026-11-26 |
 | 078 | Analysis window sized by memory; retention unchanged | Accepted | 2026-11-29 |
@@ -86,11 +86,13 @@ and the pull request template cite them by number.
 | 089 | Target architecture: a core and data plugins (only the first step started) | Accepted | 2026-11-27 |
 | 090 | Guardrails as local named sets in the admin GUI | Implemented | 2026-11-27 |
 | 091 | Forecasts of consumption and trends | Proposed | 2026-11-27 |
+| 092 | Non-commercial licence | Rejected by 102 | 2026-11-28 |
 | 093 | Moving data to a new installation (export and import, after 1.0) | Accepted | 2026-11-29 |
 | 094 | Retention periods set in the admin GUI | Implemented | 2026-11-28 |
 | 095 | Docker Compose only for the standard edition; the light edition only as the add-on | Implemented | 2026-11-28 |
 | 096 | Data bound to one Home Assistant instance | Implemented | 2026-11-28 |
 | 097 | What the Reader role does not see; roles and users kept in xomtra's database | Implemented | 2026-11-28 |
+| 098 | Hardening of authentication (only some points implemented; the rest is in the backlog) | Accepted | 2026-12-02 |
 | 099 | Gate β and Gate 1.0 instead of one gate; work in progress and cadence | Accepted | 2026-11-28 |
 | 100 | Light Docker edition (after the beta starts) | Accepted | 2026-11-28 |
 | 101 | Schema versions, migrations in one place, upgrade test N-1 → N | Implemented | 2026-11-29 |
