@@ -6,8 +6,9 @@ finding is fixed, so the fix removes the marker in the same commit.
 
 * ``marker_errors`` checks every xfail marker the PR adds or changes: it is a call with
   ``strict=True``, a ``reason`` naming the finding (``N189-1``, ``NEG-U1``, ``F3``,
-  ``S1``) and ``raises=`` naming the exception (not ``Exception``, not left out). A bare ``@pytest.mark.xfail`` and the imperative
-  ``pytest.xfail()`` are refused, they cannot be strict. Markers the PR does not touch
+  ``S1``) and ``raises=`` naming the exception (not ``Exception``, not left out). A
+  bare ``@pytest.mark.xfail`` and the imperative ``pytest.xfail()`` are refused, they
+  cannot be strict. Markers the PR does not touch
   are not checked.
 * ``removal_warnings`` warns when a PR removes an xfail marker and changes anything else
   in the same test file: the commit that removes a marker changes only the marker, the
