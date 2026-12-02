@@ -33,6 +33,13 @@ consent in the gate report. Findings flagged ``weather`` need a stronger effect
 that rule is reported beside the recall without it (the rule must not cost more than
 5 percentage points on events of at least 6 deviations). The measurement of the gate
 is preregistered in docs/analysis-evaluation.md (seeds, households, thresholds).
+
+``loss_by_size`` says where each planted event of the scanned window ends in the
+pipeline (:func:`stage`): found, or the first step that loses it (the cleaning, no
+candidate, p, Benjamini-Hochberg, the weather rule, the top N, the merge into a change
+point). It comes from one more detection with every gate open
+(:func:`detect_open`) and changes no default: the evidence for the method of the
+recall of the strong events (Gate 1.0), not a condition of the gate.
 """
 
 from __future__ import annotations
@@ -108,6 +115,8 @@ class Result:
     unrelated_change_points: int = 0  # change-point credits refused: the null run has it too
     change_points_at: list[tuple[str, datetime]] = field(default_factory=list)
     dropped: int = 0  # events on series the cleaning dropped (counted as missed)
+    # "size|stage" (:func:`stage`): where the planted events end in the pipeline
+    stages: Counter[str] = field(default_factory=Counter)
     scanned_week: str = ""  # the dates of the week a run reports (the cell label is the start)
     seconds: float = 0.0
 
@@ -149,6 +158,15 @@ def size_bin(ev: InsertedEvent) -> str:
     return f"{ev.kind} <6"
 
 
+def reported_from(end: datetime, params: an.AnomalyParams) -> tuple[datetime, datetime]:
+    """From when a run that ends at ``end`` reports anomalies (the scanned week: they end
+    after it) and change points (they start at or after it)."""
+    return (
+        end - timedelta(days=params.recent_days),
+        end - timedelta(days=params.changepoint_recent_days),
+    )
+
+
 def detect(
     h: Household, params: an.AnomalyParams
 ) -> tuple[corr.Grid, list[dict[str, Any]], list[dict[str, Any]]]:
@@ -157,9 +175,7 @@ def detect(
     what a run reports: anomalies ending in the scanned week, change points starting in
     the change-point window, on the counted series (not the outside temperature)."""
     grid, cps, found, _ = an.detect(h.grid, params)
-    end = corr._to_dt(grid.hours[-1]) + timedelta(hours=1)
-    first = end - timedelta(days=params.recent_days)
-    first_cp = end - timedelta(days=params.changepoint_recent_days)
+    first, first_cp = reported_from(corr._to_dt(grid.hours[-1]) + timedelta(hours=1), params)
     found = [f for f in found if f["period_end"] > first and f["entity_id"] != h.outside_temp]
     cps = [f for f in cps if f["period_start"] >= first_cp and f["entity_id"] != h.outside_temp]
     return grid, found, cps
@@ -304,6 +320,149 @@ def event_direction(ev: InsertedEvent, h: Household) -> float:
     return -float(np.sign(known.mean())) if known.size else 0.0
 
 
+# Where an event ends in the pipeline, in its order (:func:`stage`). ``found`` and
+# ``found_by_change_point`` are reported; the rest name the first step that loses it.
+STAGES = (
+    "found",
+    "found_by_change_point",
+    "dropped",  # the cleaning dropped the series
+    "no_candidate",  # no episode (|z| below the effect, beyond the strongest 3) or no shift
+    "p",  # p above max_q
+    "bh",  # p at most max_q, q above it (Benjamini-Hochberg)
+    "weather",  # held back by the weather rule (ADR 079)
+    "top",  # below the top N of the run
+    "merged",  # merged into a change point (ADR 118)
+    "inconsistent",  # reported by the open run but not found: a defect of this module
+)
+_PIPELINE = ("p", "bh", "weather", "top", "merged", "found")  # how far a candidate got
+
+
+@dataclass(slots=True)
+class OpenRun:
+    """Every candidate of a run with its p and q (all gates open) and what a run keeps
+    of them: the reported change points and the anomalies before and after the merge."""
+
+    anomalies: list[dict[str, Any]]
+    change_points: list[dict[str, Any]]
+    reported_change_points: list[dict[str, Any]]
+    ranked_anomalies: list[dict[str, Any]]
+    reported_anomalies: list[dict[str, Any]]
+
+
+def _open(params: an.AnomalyParams) -> an.AnomalyParams:
+    """``params`` releasing every candidate: q up to 1, no weather rule, no top N. The
+    candidates, p and q do not depend on these (BH runs over all candidates)."""
+    return replace(
+        params,
+        max_q=1.0,
+        top=sys.maxsize,
+        weather_min_effect_z=params.min_effect_z,
+        weather_min_shift_lr=params.min_shift_lr,
+    )
+
+
+def _kept(
+    cands: list[dict[str, Any]], params: an.AnomalyParams, weather_min: float, key: Any
+) -> list[dict[str, Any]]:
+    """What a run releases of ``cands``: q, the weather rule, then its top N."""
+    out = [
+        dict(f)
+        for f in cands
+        if f["q_value"] <= params.max_q and not an._held_for_weather(f, weather_min)
+    ]
+    return an._rank(out, params.top, key=key)
+
+
+def detect_open(h: Household, params: an.AnomalyParams) -> OpenRun:
+    """The detection of :func:`hacore.anomalies.detect` with every gate open, and what a
+    run with ``params`` keeps: the same functions, so the kept findings are the run's
+    (a test holds them equal). The anomalies take the change points the run reports, as
+    the run does: they only flag ``level_shift`` and leave days after a change out of
+    the reference, so the candidates, p and q of the anomalies are the run's."""
+    grid = corr.clean(h.grid, params.min_coverage, params.outside_temp)
+    wide = _open(params)
+    cps, _ = an.detect_change_points_v2(grid, wide)
+    reported_cps = _kept(
+        cps, params, params.weather_min_shift_lr, lambda f: -abs(float(f["score"]))
+    )
+    anomalies, _ = an.detect_anomalies_v2(grid, wide, an._shift_hours(grid, reported_cps))
+    ranked = _kept(
+        anomalies,
+        params,
+        params.weather_min_effect_z,
+        lambda f: (f["q_value"], -abs(float(f["score"]))),
+    )
+    reported, _ = an.merge_into_change_points(ranked, reported_cps, params)
+    return OpenRun(anomalies, cps, reported_cps, ranked, reported)
+
+
+def stage(
+    ev: InsertedEvent,
+    entity: str | None,
+    hours: list[datetime],
+    run: OpenRun,
+    params: an.AnomalyParams,
+    *,
+    hit: bool,
+    by_anomaly: bool = False,
+) -> str:
+    """Where ``ev`` ends (:data:`STAGES`): found when ``hit`` (``by_anomaly``: the run
+    reports an anomaly overlapping it; otherwise a change point reports it); otherwise,
+    of its candidates (anomalies overlapping it, or change points near a level shift and
+    in its direction), the one that went furthest names the step that lost it. Where the
+    open run and the run disagree, ``inconsistent``: a defect of this module."""
+    if entity is None:
+        return "dropped"
+    if ev.kind == "level_shift":
+        at = hours[ev.start]
+        _, first_cp = reported_from(hours[-1] + timedelta(hours=1), params)
+        cands = [
+            f
+            for f in run.change_points
+            if f["entity_id"] == entity
+            and f["period_start"] >= first_cp
+            and abs(f["period_start"] - at) <= CHANGE_TOLERANCE
+            and float(f["score"]) * ev.size > 0
+        ]
+        kept, weather_min, merged = run.reported_change_points, params.weather_min_shift_lr, None
+        reported = {f["finding_id"] for f in kept} & {f["finding_id"] for f in cands}
+        if hit:
+            return "found" if reported else "inconsistent"
+    else:
+        lo, hi = hours[ev.start], hours[min(ev.end, len(hours)) - 1]
+        cands = [
+            f
+            for f in run.anomalies
+            if f["entity_id"] == entity and f["period_start"] <= hi and f["period_end"] > lo
+        ]
+        kept, weather_min = run.ranked_anomalies, params.weather_min_effect_z
+        merged = {f["finding_id"] for f in run.reported_anomalies}
+        if hit:
+            if anomaly_found(ev, entity, hours, run.reported_anomalies) != by_anomaly:
+                return "inconsistent"
+            return "found" if by_anomaly else "found_by_change_point"
+    if not cands:
+        return "no_candidate"
+    kept_ids = {f["finding_id"] for f in kept}
+
+    def reached(f: dict[str, Any]) -> str:
+        if f["p_value"] > params.max_q:
+            return "p"
+        if f["q_value"] > params.max_q:
+            return "bh"
+        if an._held_for_weather(f, weather_min):
+            return "weather"
+        if f["finding_id"] not in kept_ids:
+            return "top"
+        # kept but not reported: only the merge removes a kept anomaly
+        return "merged" if merged is not None and f["finding_id"] not in merged else "found"
+
+    furthest = max((reached(f) for f in cands), key=_PIPELINE.index)
+    # a reported candidate finds the event by the same rule as ``hit``; should the two
+    # ever disagree, the report says so instead of counting a missed event as found
+    return "inconsistent" if furthest == "found" else furthest
+
+
 def score_planted(
     h: Household, seed: int = 0, unrelated: Sequence[tuple[str, datetime]] = ()
 ) -> Result:
@@ -317,6 +476,7 @@ def score_planted(
     _, found_nr, cps_nr = detect(h, without_weather_rule(params))
     _, found_nl, cps_nl = detect(h, without_level(params))
     _, found_nm, cps_nm = detect(h, without_merge(params))
+    wide = detect_open(h, params)
     r.merged = len(found_nm) - len(found)
     r.merged_6sd = _strong(found_nm) - _strong(found)
     t = len(h.grid.hours)
@@ -331,6 +491,7 @@ def score_planted(
         e = entity.get(ev.key)
         if e is None or e not in kept:
             r.dropped += 1
+            r.stages[f"{size_bin(ev)}|dropped"] += 1
             continue
         size = size_bin(ev)
         way = event_direction(ev, h)
@@ -343,6 +504,8 @@ def score_planted(
         r.found_size_no_rule[size] += hit_nr
         r.found_size_no_level[size] += hit_nl
         r.found_size_no_merge[size] += hit_nm
+        by_anomaly = anomaly_found(ev, e, hours, found)
+        r.stages[f"{size}|{stage(ev, e, hours, wide, params, hit=hit, by_anomaly=by_anomaly)}"] += 1
         if ev.kind == "level_shift" or anomaly_found(ev, e, hours, found):
             continue
         r.unrelated_change_points += change_point_reports(ev, e, hours, cps, way) and not hit
@@ -443,7 +606,9 @@ def summarise(null: list[Result], planted: list[Result]) -> dict[str, Any]:
     size_found_nr: Counter[str] = Counter()
     size_found_nl: Counter[str] = Counter()
     size_found_nm: Counter[str] = Counter()
+    stages: Counter[str] = Counter()
     for r in planted:
+        stages.update(r.stages)
         planted_n.update(r.planted)
         found_n.update(r.found)
         size_n.update(r.planted_size)
@@ -513,10 +678,23 @@ def summarise(null: list[Result], planted: list[Result]) -> dict[str, Any]:
             r.unrelated_change_points for r in planted
         ),
         "planted_on_dropped_series": sum(r.dropped for r in planted),
+        "loss_by_size": loss_by_size(stages),
         "seconds_per_household": _ratio(sum(r.seconds for r in null), len(null)),
     }
     out["gate"] = gate(out)
     return out
+
+
+def loss_by_size(stages: Counter[str]) -> dict[str, dict[str, int]]:
+    """``{size: {stage: events}}`` in the order of :data:`STAGES`, empty stages left out."""
+    out: dict[str, dict[str, int]] = {}
+    for key in sorted(stages):
+        size, where = key.split("|")
+        out.setdefault(size, {})[where] = stages[key]
+    return {
+        size: dict(sorted(by.items(), key=lambda kv: STAGES.index(kv[0])))
+        for size, by in out.items()
+    }
 
 
 def _household(spec: HouseholdSpec) -> tuple[Result, Result]:
