@@ -206,24 +206,26 @@ for example:
 | `LAN_CIDR` | private ranges without 172.16.0.0/12 | limit who may use the MCP endpoint |
 | `XOMTRA_HA_URL`, `XOMTRA_HA_TOKEN` | entered in the admin GUI | non-interactive install (they win over the GUI) |
 | `XOMTRA_HA_REQUIRE_MFA` | `true` | **security risk**, see [step 4](#4-sign-in-and-connect-claude): `false` lets HA accounts without two-factor authentication sign in |
-| `XOMTRA_HTTPS_BIND` | `0.0.0.0` | an IPv4 address of the host (for example the VM's DMZ address); not `::` and not empty, see below |
+| `XOMTRA_HTTPS_BIND` | `0.0.0.0` | an IPv4 address of the host (for example the VM's DMZ address), not an IPv6 address such as `::`; see below |
 | `XOMTRA_TIMEZONE` | the time zone of the connected Home Assistant | another time zone than Home Assistant's (an IANA name such as `Europe/Prague`) |
 
 In the public mode ([Claude connector](claude-connector.md)), set `ADMIN_CIDR` to your
 admin machine's network only, for example `ADMIN_CIDR=192.168.1.0/24`. If your LAN uses
 addresses from 172.16.0.0/12, add its range to `LAN_CIDR` and `ADMIN_CIDR`.
 
-Caddy decides `ADMIN_CIDR` and `LAN_CIDR` by the address a connection comes from. Two kinds
-of connection reach Caddy from the gateway of xomtra's Docker network instead:
+Caddy decides `ADMIN_CIDR` and `LAN_CIDR` by the address a connection comes from. Some
+connections come from a Docker address instead of the client's:
 
-- connections from the Docker host itself (for example `curl https://localhost/admin/`):
-  with the default ranges they are refused, unless xomtra's networks lie in
-  192.168.0.0/16 (see below);
-- connections over IPv6, if `XOMTRA_HTTPS_BIND` is `::` or empty: the networks of the
+- connections from the Docker host itself (for example `curl https://localhost/admin/`)
+  come from the gateway of xomtra's Docker network, and connections from other
+  containers on the host from their own network. With the default ranges they are
+  refused, unless those networks lie in 192.168.0.0/16 (see below);
+- connections over IPv6, if `XOMTRA_HTTPS_BIND` is an IPv6 address such as `::`, come
+  from the gateway of xomtra's Docker network: the networks of the
   stack are IPv4 only, so Docker forwards IPv6 through its proxy. Keep the default
   `0.0.0.0` (or another IPv4 address); Docker then does not listen on IPv6 at all.
 
-Docker takes its networks from 172.17-172.31 first, then from 192.168.0.0/16. On a host
+By default, Docker takes its networks from 172.17-172.31 first, then from 192.168.0.0/16. On a host
 with many Docker networks, check that xomtra's networks are outside `ADMIN_CIDR` and
 `LAN_CIDR`, or narrow both to your LAN:
 
