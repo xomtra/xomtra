@@ -442,6 +442,13 @@ def test_the_open_detection_keeps_what_the_run_reports(start: datetime) -> None:
     assert _ids(run.reported_change_points) == _ids(cps)
     assert {f["finding_id"] for f in run.reported_anomalies} == {f["finding_id"] for f in anomalies}
     assert len(run.anomalies) >= len(run.ranked_anomalies) >= len(run.reported_anomalies)
+    # every open candidate is one a run can report: it ends in the scanned week, on a
+    # counted series, so detect()'s filters drop none of the open run's anomalies
+    _, kept, _ = ev.detect(h, params)
+    first, _ = ev.reported_from(corr._to_dt(h.grid.hours[-1]) + timedelta(hours=1), params)
+    assert all(f["period_end"] > first for f in run.anomalies)
+    assert all(f["entity_id"] != h.outside_temp for f in run.anomalies)
+    assert {f["finding_id"] for f in kept} == {f["finding_id"] for f in run.reported_anomalies}
 
 
 def _cand(entity: str, start: int, end: int, **kw: object) -> dict[str, object]:
@@ -493,10 +500,23 @@ def test_the_candidate_that_got_furthest_names_the_stage() -> None:
 def test_a_found_event_says_how() -> None:
     spike = InsertedEvent("k", "spike", T - 50, T - 47, 7.0)
     cand = _cand("sensor.a", T - 49, T - 48)
-    assert ev.stage(spike, "sensor.a", HOURS, _open_run([cand], 1, 1), PARAMS, hit=True) == "found"
+    run = _open_run([cand], 1, 1)
+    assert ev.stage(spike, "sensor.a", HOURS, run, PARAMS, hit=True, by_anomaly=True) == "found"
     # merged, but the change point reports it
     merged = _open_run([cand], 1, 0)
     assert ev.stage(spike, "sensor.a", HOURS, merged, PARAMS, hit=True) == "found_by_change_point"
+
+
+def test_a_found_event_the_open_run_disagrees_on_is_inconsistent() -> None:
+    spike = InsertedEvent("k", "spike", T - 50, T - 47, 7.0)
+    cand = _cand("sensor.a", T - 49, T - 48)
+    # the run reports an anomaly the open run does not, and the other way round
+    run = _open_run([cand], 1, 0)
+    assert ev.stage(spike, "sensor.a", HOURS, run, PARAMS, hit=True, by_anomaly=True) == (
+        "inconsistent"
+    )
+    run = _open_run([cand], 1, 1)
+    assert ev.stage(spike, "sensor.a", HOURS, run, PARAMS, hit=True) == "inconsistent"
 
 
 def test_a_lost_level_shift_looks_at_change_points_near_it_in_its_direction() -> None:
@@ -542,5 +562,9 @@ def test_a_reported_candidate_of_a_missed_event_is_inconsistent() -> None:
 
 def test_a_found_level_shift_is_found() -> None:
     shift = InsertedEvent("k", "level_shift", T - 10 * 24, T, 4.0)
-    run = ev.OpenRun([], [], [], [], [])
+    near = _cand("sensor.a", T - 9 * 24, T - 1, score=3.0)
+    run = ev.OpenRun([], [near], [near], [], [])
     assert ev.stage(shift, "sensor.a", HOURS, run, PARAMS, hit=True) == "found"
+    # the run finds it, the open run keeps no change point there
+    run = ev.OpenRun([], [near], [], [], [])
+    assert ev.stage(shift, "sensor.a", HOURS, run, PARAMS, hit=True) == "inconsistent"

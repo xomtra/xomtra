@@ -402,17 +402,15 @@ def stage(
     params: an.AnomalyParams,
     *,
     hit: bool,
+    by_anomaly: bool = False,
 ) -> str:
-    """Where ``ev`` ends (:data:`STAGES`): found when ``hit`` (by an anomaly, or by a
-    change point that reports it); otherwise, of its candidates (anomalies overlapping it,
-    or change points near a level shift and in its direction), the one that went
-    furthest names the step that lost it."""
+    """Where ``ev`` ends (:data:`STAGES`): found when ``hit`` (``by_anomaly``: the run
+    reports an anomaly overlapping it; otherwise a change point reports it); otherwise,
+    of its candidates (anomalies overlapping it, or change points near a level shift and
+    in its direction), the one that went furthest names the step that lost it. Where the
+    open run and the run disagree, ``inconsistent``: a defect of this module."""
     if entity is None:
         return "dropped"
-    if hit:
-        if ev.kind == "level_shift" or anomaly_found(ev, entity, hours, run.reported_anomalies):
-            return "found"
-        return "found_by_change_point"
     if ev.kind == "level_shift":
         at = hours[ev.start]
         _, first_cp = reported_from(hours[-1] + timedelta(hours=1), params)
@@ -425,6 +423,9 @@ def stage(
             and float(f["score"]) * ev.size > 0
         ]
         kept, weather_min, merged = run.reported_change_points, params.weather_min_shift_lr, None
+        reported = {f["finding_id"] for f in kept} & {f["finding_id"] for f in cands}
+        if hit:
+            return "found" if reported else "inconsistent"
     else:
         lo, hi = hours[ev.start], hours[min(ev.end, len(hours)) - 1]
         cands = [
@@ -434,6 +435,10 @@ def stage(
         ]
         kept, weather_min = run.ranked_anomalies, params.weather_min_effect_z
         merged = {f["finding_id"] for f in run.reported_anomalies}
+        if hit:
+            if anomaly_found(ev, entity, hours, run.reported_anomalies) != by_anomaly:
+                return "inconsistent"
+            return "found" if by_anomaly else "found_by_change_point"
     if not cands:
         return "no_candidate"
     kept_ids = {f["finding_id"] for f in kept}
@@ -497,7 +502,8 @@ def score_planted(
         r.found_size_no_rule[size] += hit_nr
         r.found_size_no_level[size] += hit_nl
         r.found_size_no_merge[size] += hit_nm
-        r.stages[f"{size}|{stage(ev, e, hours, wide, params, hit=hit)}"] += 1
+        by_anomaly = anomaly_found(ev, e, hours, found)
+        r.stages[f"{size}|{stage(ev, e, hours, wide, params, hit=hit, by_anomaly=by_anomaly)}"] += 1
         if ev.kind == "level_shift" or anomaly_found(ev, e, hours, found):
             continue
         r.unrelated_change_points += change_point_reports(ev, e, hours, cps, way) and not hit
