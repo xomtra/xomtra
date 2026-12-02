@@ -1,5 +1,59 @@
 # Changelog
 
+## 0.14.0 - 2026-12-02
+
+### Upgrade notes
+
+- Upgrade note: After the upgrade the admin GUI starts downloading the signed news once a day, the first time 1 to 24 hours after the start. To keep it off, set `XOMTRA_NEWS=false` in `.env` before upgrading (compose), or switch off the add-on option `news` right after the upgrade, within that first delay. (#162)
+- Upgrade note: Docker Compose with Home Assistant sign-in (not the add-on, where Home Assistant's own sign-in decides): Home Assistant users without two-factor authentication can no longer sign in to the admin GUI after the upgrade: turn it on in the Home Assistant profile (Security → Multi-factor authentication modules). `XOMTRA_HA_REQUIRE_MFA=false` turns the check off for the admin GUI and the Claude connector, which is a security risk (see docs/setup/docker.md, step 4). (#193)
+- Upgrade note: The run record of the analyses (`catalog.analysis_run` in the lake) gets five columns (`series_candidates`, `budget_mib`, `estimate_mib`, `safe_mib`, `over_safe_limit`), added by the first analysis run after the upgrade; records of earlier runs keep them empty. The box *Analysis limits* shows from the existing records right away (windows and dropped series); the budget, the estimate and the memory warning appear after the first nightly run on the new version. (#199)
+- Upgrade note: Migration `audit/0008` adds the table of the switches of the card News; without a row both stay on, as before. The channel can now also be turned off on the Overview. (#203)
+- Upgrade note: The audit database gets migration 0007 (the end of connector sign-ins, ADR 098); as with every schema change, make a backup first. A sign-in of the Claude connector older than 30 days ends at the upgrade when the admin GUI has not read Home Assistant's user list within the last day (its Home Assistant token has no administrator rights, or the admin GUI was not running): the user connects the connector again. (#204)
+- Upgrade note: The audit database gets the migration `0006_connector_user_seen` (new functions, changed grants of the MCP server's role and a column `role_seeded` on `access.entra_user`; existing rows keep their role); as with every schema change, back up first. With Entra ID, a user who first signs in through the Claude connector waits for a role until their first sign-in to the admin GUI (which takes over their app role) or until an admin gives one on the page Users. An HA user who became an administrator in Home Assistant, or was reactivated there, gets that in xomtra at their next sign-in to the admin GUI or with the next listing of HA's user directory. (#205)
+- Upgrade note: Docker: if your LAN (or the computer you open the admin GUI from) uses addresses from 172.16.0.0/12 and you did not set `ADMIN_CIDR` and `LAN_CIDR` in `.env`, add your LAN's range to both before the upgrade; the defaults no longer include that range. In the public mode, set `ADMIN_CIDR` to your admin machine's network only. (#205)
+- Upgrade note: Docker: installations set up from `.env.example` have the old default `LAN_CIDR=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fc00::/7` written in `.env`, which the new default does not replace; unless your LAN uses addresses from 172.16.0.0/12, remove `172.16.0.0/12` from that line. (#205)
+- Upgrade note: The lake schema goes to version 2 (`0002_result_time_zone`): `catalog.finding`, `catalog.finding_weekly` and `catalog.analysis_run` get a `time_zone` column, added by the init step (`ducklake-init`, the add-on's `init-databases`) before the services start. Results of earlier runs keep it empty. As with every schema change, take a backup before the upgrade (docs/setup/backup.md); an older version refuses the migrated lake. (#224)
+
+### Added
+
+- `python -m hacore.synthetic.anomaly_eval` reports the conditions of Gate β point 2 (ADR 079): a household bootstrap interval of the false anomaly rate, the rate per archetype and season, and the recall by event size with and without the weather rule; `--check` fails unless they hold. The validation workflow has a manual job for the preregistered gate measurement (400 households). (#195)
+- Docs: [troubleshooting](docs/setup/troubleshooting.md) with common problems, the diagnostics, and a copy-paste block that saves the last 24 hours of the Docker Compose log with tokens, passwords, addresses and entity IDs replaced and the audit lines left out. The bug form points to it. (#198)
+- The admin *Overview* says what the analysis leaves out (ADR 078): a box *Analysis limits* when the correlation window is shorter than a year or series were left out (windows, history in the lake, why, how to make the window longer), a warning while the memory budget or a fixed window exceeds 25 % of the host's RAM (also on *Analysis parameters*), a sentence that anomalies are reported for the last 7 days only and a missing one does not mean that nothing happened, and one that more of them are false in winter and when the heating season starts or ends (the usual week is not yet adjusted for the outside temperature; ADR 079). (#199)
+- Docs: [known limitations](docs/known-limitations.md) of the pre-beta, and how to run xomtra [together with ha-mcp](docs/setup/with-ha-mcp.md) or the built-in MCP server of Home Assistant in one AI client, including what does not carry over to the other server (read only, roles, guidelines, audit). (#202)
+- The Overview has a card News: exactly what the channel sends, the last attempt and the news for this version and edition as plain text (links only to xomtra.com, github.com/xomtra and www.home-assistant.io). An admin can turn the channel or only the anonymous count off there; `false` in the configuration still wins and cannot be turned on in the admin GUI. Every change is written to the audit. (#203)
+- The card News has a button "Check now": it brings today's next download forward, with the same rules as the scheduled one (at most 4 requests a day, audited). (#215)
+
+### Changed
+
+- Anomalies and change points flagged `weather` (the outside temperature moved at the same time) are reported only with a stronger effect: an anomaly from a peak |z| of 6, a change point from a shift of 3 long-run deviations (ADR 079). A warm or cold spell no longer brings a row of small indoor anomalies; the run counts the findings held back (`weather_held` in its significance statistics). (#195)
+- `python -m hacore.public.crosshouse` counts anomalies per series-week of the scanned week, as the nightly run reports them (ADR 079); the rate over the whole grid, the former `anomalies_per_100_series_weeks`, is now `anomalies_per_100_series_weeks_of_grid`. (#195)
+- A correlation run without an analysed presence entity (person, device tracker, zone, presence sensor) now reports low confidence, in `get_findings` and the admin GUI, with a note that xomtra does not estimate the occupancy (ADR 099). (#199)
+- Anomalies compare a recent hour with the usual week whose level follows the last 14 days of the series (ADR 117): the shape of the week still comes from 56 days. At the end of a seasonal trend (spring, autumn) rising indoor temperatures or PV power are no longer reported as anomalies; on exploratory synthetic households the false anomalies fell from 1.23 to 0.76 per 100 series-weeks (the preregistered gate measurement follows). A deviation that has lasted more than two weeks is no longer an anomaly: within 30 days it is reported as a change point, an older one by neither. (#200)
+- An anomaly that comes after a reported change point of the same series and deviates in its direction is no longer reported separately (ADR 118): the user sees the event once, as the change point (e.g. the heating turning on in autumn). An anomaly in the other direction stays, flagged `level_shift`. On exploratory synthetic households the false anomalies fell from 0.76 to 0.69 per 100 series-weeks, the worst cell from 2.51 to 1.61 (the preregistered gate measurement with new seeds follows). (#201)
+- The guide for access from the internet explains how to create the Cloudflare API token (Zone DNS Edit and Zone Read, one zone), save it to `.env` without it showing on screen, check it and rotate it. (#218)
+- The guide for access from the internet explains `CLAUDE_IP_RANGES`: where Anthropic publishes the outbound ranges, the current values and a block to update them. (#219)
+- Docs: how to switch a running installation to Entra ID sign-in (local access: admin GUI only, redirect `/admin/auth/callback`), and how to find the directory of the running installation before editing `.env`. (#220)
+- The note on MCP tokens and on Connect clients in the public access mode no longer points to docs/setup/local-access.md when the admin signs in with Entra ID. (#221)
+- Analysis results keep the time zone they were computed in (ADR 108): findings, weekly snapshots and run records record it, `get_findings` and `get_weekly_summary` name it as `computed_in_time_zone` where it differs from the current zone, and the admin page *Findings* shows it with a warning. Nothing is recomputed when the zone changes; the next nightly run computes the findings in the current zone. (#224)
+- Docs: the add-on guide lists `analysis_memory_budget` and no longer mentions a virtual appliance; the Docker requirements match the website (amd64, 4 GB RAM with 8 GB recommended, 20 GB SSD); local access points to the right install steps. (#226)
+- Release channels: the image tag `latest` and the latest GitHub release now move to a stable release only after it ran 24 hours on the `beta` channel and passed the staging run with a replayed synthetic household (ADR 103); until then a new stable release is available as `X.Y.Z`, `X.Y` and `beta`. Installations that pin `X.Y.Z` or a digest, as the docs recommend, are not affected. (#238)
+
+### Security
+
+- The admin GUI downloads the signed news file from `news.xomtra.com` once a day, at a random time; only the admin process connects. The request carries only the version and edition and at most once a day an anonymous count mark. `XOMTRA_NEWS=false` (add-on option `news`) turns the channel off, `XOMTRA_NEWS_COUNT=false` (`news_count`) only the count mark. The configuration and every attempt are written to the audit. (#162)
+- Sign-in to the admin GUI with a Home Assistant account now requires two-factor authentication turned on for the user in Home Assistant, like the Claude connector (`XOMTRA_HA_REQUIRE_MFA`, default `true`, ADR 115). xomtra checks that the user has a multi-factor module enabled; whether Home Assistant asked for the second factor at this sign-in is Home Assistant's decision (its trusted networks provider skips it). In the Home Assistant add-on Home Assistant's own sign-in decides; with Entra ID the tenant does. (#193)
+- News are shown in the admin GUI only as escaped plain text; only `https` links to xomtra.com, github.com/xomtra and www.home-assistant.io with a plain path become links. The switches of the card News (role Admin) can only turn the channel off further: `false` in the configuration always wins, and a change is written to the audit (`admin:news_setting`) before it takes effect. The new table `news.setting` is readable only by the admin role. (#203)
+- A sign-in of the Claude connector with a Home Assistant account ends 30 days after it started at the latest while xomtra does not see Home Assistant's user list (its Home Assistant token has no administrator rights); with the list it still lasts `XOMTRA_SESSION_DAYS` (180 days by default). A user removed or deactivated in Home Assistant therefore loses the connector within 30 days, even when nobody disconnects them (ADR 098). (#204)
+- Narrower database privileges of the MCP server on the list of users: the Claude connector only records who signs in (a new user with Home Assistant's admin flag of that sign-in, the name and the time); for a known user it can lower the admin flag but not raise it or make a deactivated user active again. Raising the admin flag and the activity come only from the admin GUI and Home Assistant's user directory, and the first role of an Entra user from the app role at the first sign-in to the admin GUI. (#205)
+- Docker: the default `ADMIN_CIDR` and `LAN_CIDR` no longer include 172.16.0.0/12, where Docker puts its own networks. In the public mode, the docs now ask to set `ADMIN_CIDR` to the admin machine's network only. (#205)
+- `ai-review` lets a high finding pass only when the maintainer's account acknowledges it for the exact commit (verified through the GitHub API) and classifies each finding. (#212)
+- "Check now" on the card News (role Admin) is written to the audit before anything is attempted, cannot bypass `XOMTRA_NEWS=false` or the switches of the admin GUI, and adds no request once today's attempts are over. xomtra writes nothing to Home Assistant: a notification there is postponed until after the beta. (#215)
+- The attempt claims its slot in one transaction with the stored schedule: two admin processes on one database (a restart overlap, two containers) also stay within the daily limit; an unreadable schedule before an attempt means no attempt. (#215)
+- The Caddy image (`xomtra-caddy`) now ships OpenSSL 3.5.9-r2 (`libcrypto3`, `libssl3`), which fixes CVE-2026-124709 (denial of service through a memory leak in QUIC). The rebuilt package layer also brings zlib 1.4, zstd 1.6.0, busybox and apk-tools 3.0.11. (#216)
+- Docs: Caddy is published on an IPv4 address (`XOMTRA_HTTPS_BIND`), and how to check that the stack's Docker networks lie outside `ADMIN_CIDR` and `LAN_CIDR`. (#223)
+- `ai-review` and `pr-rules` no longer cancel the run of another event, so a review cannot leave a cancelled check that blocks the merge; `ai-review` shows the review rounds and their budget. (#229)
+- The check `pr-rules` fails when a pull request adds or changes a workflow whose job could report a required check (such as `ai-review`) outside that check's own workflow, so a job of the same name cannot fake it. (#232)
+
 ## 0.13.1 - 2026-11-30
 
 ### Upgrade notes
@@ -166,144 +220,5 @@
 - The time zone that Home Assistant reports is stored only after it is checked as an IANA name, and the MCP server can read the stored time zone only through one read-only database function (ADR 108). (#129)
 - The SQL guard of `query_sql` resolves the names of common table expressions by their scope, as DuckDB does, and refuses CTEs named like DuckDB's catalog views. Update to this release. (#131)
 - The one-time decision that keeps an upgraded Docker installation on UTC can only be made by the ingest's database role, once, and only to pin UTC; every service still reads the time zone through one read-only function (ADR 108). (#134)
-
-## 0.11.0 - 2026-11-28
-
-**Upgrade: read this first.** This release changes how sign-in, roles and tokens work
-(ADR 096–098). After the upgrade:
-
-- **Everyone is signed out of the admin GUI once**: sessions now live in the database.
-- **Roles are xomtra's own**, given on the page *Access*. With Entra ID, a user's app
-  role is taken over **once**, at their first sign-in after the upgrade; later changes
-  of app roles in Entra have no effect.
-- **MCP tokens issued before keep their fixed role** until you revoke them; new tokens
-  follow the role of the user who issued them. `XOMTRA_HA_ALLOWED_USERS` matches HA
-  user **ids only**, no names.
-- **The MCP server no longer has the Home Assistant token**. Nothing to do: the admin
-  GUI and the ingest keep theirs. Connector access tokens now live 60 minutes; Claude
-  renews them on its own.
-- **Setup codes work once** (and for 24 hours); `xomtra-admin setup-link` prints a new
-  one each time. The first Entra admin signs in through that link.
-- **The data are bound to one Home Assistant instance**: the first connection after the
-  upgrade binds the existing data; a different instance is refused until an admin
-  decides on the page *HA instance*.
-
-### Security
-
-- The MCP server holds no Home Assistant token any more (ADR 098). It is the service
-  facing the AI clients (and the internet in the public mode), so a compromise of it
-  must not give a token that can control the house. It no longer gets
-  `XOMTRA_HA_TOKEN` or `XOMTRA_SETTINGS_KEY`, and its database role can no longer read
-  the stored (encrypted) token, only the address and version (`setup.ha_status()`).
-  The admin GUI now reads Home Assistant's user list every 5 minutes for the Claude
-  connector (`access.ha_user.is_active`); before, the MCP server did.
-- Claude connector with the Home Assistant sign-in: access tokens live 60 minutes
-  (`XOMTRA_ACCESS_TOKEN_MINUTES`, 15–60) instead of the whole session. Claude renews
-  them with its refresh token; the renewal is checked against the session and the
-  user's state and never goes to Home Assistant. The sign-in still lasts
-  `XOMTRA_SESSION_DAYS`. Upgrade note: access tokens issued before keep their lifetime;
-  *Disconnect* on the page *Access* ends such a sign-in at once, as before.
-- The OAuth consent screen is set on explicitly for both sign-ins, so a change of the
-  library default cannot turn it off.
-- Users and roles are xomtra's own (ADR 097 B). Home Assistant and Entra ID only say who
-  someone is (`ha:<user id>`, `entra:<tenant>:<object id>`); the role is given on the
-  admin page *Access*, in the add-on and the Docker edition alike. The admin GUI checks
-  the roles of every page and action on the server and refuses everything else (403,
-  written to the audit log). A user with `xomtra.Reader` signs in only for their own
-  MCP tokens: no settings, audit log, catalog, findings or entity changes.
-- MCP tokens have the role of the user who issued them, like long-lived tokens in Home
-  Assistant: when the user's role changes or they lose access, their tokens follow
-  within 30 seconds. An admin may limit a token to `xomtra.Reader`. Admins see and
-  revoke every token, everyone else only their own.
-- Admin GUI sessions live in the database (ADR 098): sign-out ends the session, every
-  request reads the current role, and *Disconnect everywhere* on the page *Access* ends
-  all sessions of a user.
-- One-time codes (ADR 098 N4): the setup link and the first Entra admin come from
-  `xomtra-admin setup-link`; a code has 160 bits, is stored only as a hash, works once
-  and for 24 hours.
-- Access lists match Home Assistant users by id only (ADR 098 N7); names are not
-  unique.
-- The page *Access* says when xomtra cannot see users removed or deactivated in Home
-  Assistant (its own HA token has no admin rights), and to disconnect them by hand
-  (ADR 098 N1.1).
-
-### Added
-
-- The data are bound to one Home Assistant instance (ADR 096). xomtra recognises the
-  instance by a fingerprint of the random ids of its devices and entities (Home
-  Assistant gives API clients no instance id) and checks it on every new connection: a
-  new URL or token in the admin GUI, and every connect of the ingest. When another
-  instance answers, nothing of it is written; the admin GUI asks whether to keep the
-  data (nothing changes) or to drop them and start over with the new instance, after a
-  backup step and a typed confirmation word. New admin page *HA instance* with the
-  instance, conflicts and the history of resets. An existing installation binds its
-  data on the first connection after the upgrade, checked against the registries in
-  its lake. See [Admin GUI](docs/setup/admin-gui.md#home-assistant-instance-of-the-data-adr-096).
-- The live stream reads the Home Assistant connection again before every reconnect: a
-  new token entered in the admin GUI no longer needs a restart of the ingest.
-- Admin: a new page *Hidden from Reader* (`/admin/reader`, cs *Co Reader nevidí*, ADR 097)
-  sets what the role `xomtra.Reader` does not see: whole domains with their numbers of
-  entities, the location patterns, exceptions for single entities (show one
-  `device_tracker`, hide one sensor), the state attributes, the views it may read and its
-  rows per call. The defaults are those of the policy file, so nothing changes until an
-  admin saves. Every change is kept in the audit database with who, when and why and is
-  written to the audit log; the MCP server applies it within 30 seconds in every tool,
-  `query_sql` included. Tools stay as in the policy file; `xomtra.Admin` is unchanged.
-  Domains added in Home Assistant since the last change are marked *new*.
-- Admin: a new token chooses its role on two cards: `xomtra.Reader` (recommended, the
-  default) lists what is hidden from it with the numbers of entities and links to the new
-  page; `xomtra.Admin` warns that a leaked Admin token reveals more.
-
-### Changed
-
-- Entra ID: app roles are no longer needed. The first admin signs in through the
-  one-time link of `xomtra-admin setup-link`, and gives everyone else their role on the
-  page *Access*. Upgrade note: a user's app role becomes their role in xomtra once, at
-  their first sign-in after the upgrade; later changes of app roles in Entra have no
-  effect.
-- Upgrade notes for ADR 097 B: MCP tokens issued before keep their fixed role until
-  revoked. `XOMTRA_HA_ALLOWED_USERS` takes HA user ids only; names no longer match.
-  Setup codes are longer (eight groups of four); `xomtra-admin setup-link` prints a new
-  one each time, and a used one does not work again. The token form has no field
-  *for whom* any more: the token is the issuer's.
-- Live stream: commits to the lake every 5 minutes instead of every 30 s (buffer up to
-  20,000 rows), about 90 % fewer DuckLake snapshots from the stream (issue #101).
-  Answers and analyses are unchanged: they read silver, rebuilt hourly. The admin card
-  *Last data state change* may now be up to 5 minutes behind. Docker: set
-  `XOMTRA_STREAM_FLUSH_SECONDS` / `XOMTRA_STREAM_MAX_BUFFER` in `.env`; the health check
-  of `ingest-stream` follows the interval (unhealthy after three missed commits).
-- `ha_overview` (Admin) counts floors, areas and devices with entities and the
-  entities per domain from the registries in the Data Lake instead of asking Home
-  Assistant live; its `home_assistant_version` is the one recorded when the connection
-  was set up (empty when it is set in `.env`).
-- Admin: the page *Retention* says at the top that its periods are those of the xomtra
-  Data Lake, not of Home Assistant (whose recorder has its own retention).
-- Admin: the page *Retention* has a new section *Data Lake* above the lake's tables,
-  opening with a highlighted panel on backups. In the add-on it is the note that Home
-  Assistant backups do not include the lake (moved from *Overview*); in the Docker
-  edition it says to back up the Data Lake and the other volumes and links the
-  [backup guide](docs/setup/backup.md).
-- Admin: the pages *Answers* and *Tokens* are called *MCP setup* and *MCP tokens*
-  (cs *MCP Setup*, *MCP Tokeny*), so it is clear they set up the MCP connection of the
-  AI assistants; their addresses `/admin/answers` and `/admin/tokens` stay.
-- Admin: the page *Analysis settings* is called *Analysis parameters* (cs *Parametry
-  Analýz*); its address `/admin/analysis` stays.
-- Admin: the page *Audit* is called *Audit log* (cs *Audit Log*); its address
-  `/admin/audit` stays.
-
-### Fixed
-
-- Local access: `https://<address>/` redirects to the admin GUI (`/admin/`) instead of
-  answering "Not found".
-- Docs: [Docker Compose](docs/setup/docker.md) names the admin GUI address
-  `https://<address>/admin/` and that `docker compose up -d` alone does not print the
-  setup link.
-- A new installation before its first catalog run: `search_catalog` and `get_findings`
-  return an empty result with a note that the catalog is not built yet, and
-  `describe_entity` says so, instead of the DuckDB error *Table with name
-  catalog_entity does not exist*.
-- `xomtra-ingest catalog` on a new installation before the first hourly ingest runs the
-  ingest sync first (registries, statistics, SQLMesh) instead of failing with *Table
-  silver.entities does not exist*.
 
 Older versions: https://github.com/xomtra/xomtra/blob/main/CHANGELOG.md
