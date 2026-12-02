@@ -4,6 +4,28 @@
 
 Label: <!-- one of: analyzy, gate-beta, security, infra (ADR 099 counts them) -->
 
+## External review
+
+External review: <PR row> · required <levels> · done <levels with links>
+
+<!-- MOST 1.5.0, 14.3 (ADR 124). The author proposes the row, the maintainer decides it
+by the merge. Levels: A smaller model, B comparable model of the same provider, C comparable
+model of another provider, D the maintainer (for a PR, D is the merge). The AI review of the
+PR reviews the diff; it is not an external review of a decision. Rows:
+- implements an accepted ADR within its scope: required AI review + D; add C when the PR
+  adds a network path, a role or a source of secrets that the ADR does not describe.
+  A deviation from the ADR needs a new version of the ADR first, not C on the PR.
+- security fix or calculation fix without a decision (no new network path, role or secret,
+  no change of method or thresholds): required AI review + D; with `security` also the
+  checklist below and an independent negative test.
+- R4, only security tests (no product code, no CI rules): required A + D.
+- R0, update of an existing dependency (no major version, no new runtime dependency,
+  no licence change): required AI review + D; supply-chain checks.
+- would itself be an R2 decision (new component, network path, change of method):
+  an ADR first, not this PR.
+Example: "External review: implements ADR 124 · required AI review + D · done AI review
+(comment below), D: merge". A test PR into the author's branch is not categorised. -->
+
 ## Definition of done
 
 - [ ] ADR status updated (when this implements or changes an ADR), or not applicable
@@ -11,7 +33,7 @@ Label: <!-- one of: analyzy, gate-beta, security, infra (ADR 099 counts them) --
 - [ ] Tests; for a security change also negative tests (the forbidden case is refused)
 - [ ] Upgrade note when a database schema or a setting changes, or not applicable
 - [ ] Affected docs updated (README, docs/, add-on DOCS.md)
-- [ ] Smaller than about 400 changed lines without tests, or the reason it is not
+- [ ] Smaller than about 400 changed lines without tests, or the reason under *Size exception*
 
 ## Security impact
 
@@ -27,6 +49,31 @@ network or the audit. "Yes" needs the label `security`. -->
 - [ ] 5. There is a negative test (a forbidden case returns a refusal).
 - [ ] 6. The action is written to the audit, and nothing secret is logged.
 - [ ] 7. The change is in CHANGELOG (Security) and in docs/security.md.
+
+## Review rounds
+
+Review rounds: 0
+
+<!-- ADR 121: a round is a run of the AI review on a new head after the author's commit,
+when the run before reported a finding of medium or high severity. A merge from the base
+branch and a repeated run on the same head do not count. Budget: 3 rounds (2 below 100
+added and changed lines without tests); after it, medium and low findings go to
+*Review findings kept* instead of being fixed. A high finding is always fixed. -->
+
+## Review findings kept
+
+None.
+
+<!-- Each medium or low finding of the review that is not fixed: the finding, why it is
+kept (with the evidence its class needs, PRCAT 8), and the follow-up PR or issue. -->
+
+## Size exception
+
+None.
+
+<!-- Over about 400 added and changed lines without tests and lock files: the number of
+lines, why splitting would leave a broken or unsafe intermediate state, and which parts
+the review must read together. Otherwise leave "None." (ADR 121). -->
 
 ## Tests
 

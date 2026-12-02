@@ -1,0 +1,717 @@
+"""The card News on the Overview (ADR 075 part 2b): plain text with allowlisted links,
+the items that apply, the switches of the admin GUI and "configuration AND admin"."""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import random
+import re
+from datetime import UTC, datetime, timedelta
+from html.parser import HTMLParser
+from typing import Any
+
+import pytest
+
+from hacore.news.feed import Item, Trust
+from hacore.news.fetch import FetchError
+from hacore.news.schedule import State, after_attempt
+from hacore.news.store import Shown, Switches
+from xomtra_mcp.admin import news as job_mod
+from xomtra_mcp.admin.news import NewsJob
+from xomtra_mcp.admin.news_card import _LINK, NewsCard, applies, render_text, version_matches
+from xomtra_mcp.audit import AuditError
+
+NOW = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+
+
+# --- rendering: escaped text, links only from the allowlist (§5) ----------------------
+
+
+class Tags(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.tags: list[tuple[str, dict[str, str | None]]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.tags.append((tag, dict(attrs)))
+
+
+def tags(html: str) -> list[tuple[str, dict[str, str | None]]]:
+    p = Tags()
+    p.feed(html)
+    p.close()
+    return p.tags
+
+
+XSS = [
+    "<script>alert(1)</script>",
+    '"><img src=x onerror=alert(1)>',
+    "<a href='javascript:alert(1)'>x</a>",
+    "[click](javascript:alert(1))",
+    "[x](data:text/html;base64,PHNjcmlwdD4=)",
+    "<svg/onload=alert(1)>",
+    "<iframe src=https://xomtra.com/></iframe>",
+    "&lt;script&gt;",
+    'https://xomtra.com/a"onmouseover=alert(1)',
+    "https://xomtra.com/a'onmouseover='alert(1)",
+    "https://xomtra.com/<script>",
+    "<style>*{display:none}</style>",
+    "![img](https://xomtra.com/pixel.png)",
+]
+NOT_LINKS = [
+    "http://xomtra.com/",
+    "HTTPS://XOMTRA.COM/",
+    "https://xomtra.com.evil.example/",
+    "https://xomtra.com@evil.example/",
+    "https://evil.example/https://xomtra.com/",
+    "https://xomtra.com:8443/",
+    "https://xomtra.com/../evil",
+    "https://xomtra.com/a/./b",
+    "https://xomtra.com/%2e%2e/evil",
+    "https://xomtra.com/a?b=c",
+    "https://xomtra.com\\@evil.example",
+    "https://github.com/xomtraevil/x",
+    "https://github.com/other/xomtra",
+    "https://home-assistant.io/",
+    "https://xomtra.com/.well-known/x",
+    "https://xomtra.\u0441om/",  # Cyrillic es
+]
+LINKS = [
+    ("see https://xomtra.com/blog/release-0-13/.", "https://xomtra.com/blog/release-0-13/"),
+    ("https://github.com/xomtra/xomtra/releases", "https://github.com/xomtra/xomtra/releases"),
+    (
+        "(https://www.home-assistant.io/integrations/recorder#purge)",
+        "https://www.home-assistant.io/integrations/recorder#purge",
+    ),
+    ("[notes](https://xomtra.com/changelog)", "https://xomtra.com/changelog"),
+]
+
+
+@pytest.mark.parametrize("text", XSS + NOT_LINKS)
+def test_hostile_or_foreign_text_never_becomes_markup_or_a_link(text: str) -> None:
+    html = render_text(text)
+    for tag, attrs in tags(html):
+        assert tag == "a"
+        assert set(attrs) == {"href", "target", "rel"}
+        assert _LINK.fullmatch(attrs["href"] or "")
+    if text in NOT_LINKS:
+        assert tags(html) == []
+    bare = re.sub(
+        r'<a href="[^"<>]*" target="_blank" rel="noopener noreferrer nofollow">|</a>', "", html
+    )
+    assert "<" not in bare
+
+
+@pytest.mark.parametrize(("text", "href"), LINKS)
+def test_allowlisted_links_become_links(text: str, href: str) -> None:
+    (a,) = tags(render_text(text))
+    assert a == (
+        "a",
+        {"href": href, "target": "_blank", "rel": "noopener noreferrer nofollow"},
+    )
+
+
+def test_text_around_links_is_kept_escaped() -> None:
+    html = render_text("a <b> https://xomtra.com/x & c\nnext")
+    assert html == (
+        'a &lt;b&gt; <a href="https://xomtra.com/x" target="_blank" '
+        'rel="noopener noreferrer nofollow">https://xomtra.com/x</a> &amp; c\nnext'
+    )
+
+
+# --- which items apply ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("versions", "version", "ok"),
+    [
+        (">=0.12.0", "0.13.0", True),
+        (">=0.12.0,<0.13.1", "0.13.1", False),
+        ("<0.13.0", "0.13.0-rc.1", True),
+        ("=0.13.0", "0.13.0", True),
+        ("0.13.0", "0.13.1", False),
+        (">=0.12.0", "dev", False),
+    ],
+)
+def test_version_range(versions: str, version: str, ok: bool) -> None:
+    assert version_matches(versions, version) is ok
+
+
+def item(**kw: Any) -> Item:
+    values: dict[str, Any] = {
+        "id": "a-1",
+        "severity": "info",
+        "editions": ("addon",),
+        "versions": ">=0.1.0",
+        "published": NOW - timedelta(days=1),
+        "expires": NOW + timedelta(days=5),
+        "title": {"en": "Title <i>", "cs": "Nadpis"},
+        "body_md": {"en": "Body <script>x</script> https://xomtra.com/x", "cs": "Tělo"},
+    }
+    values.update(kw)
+    return Item(**values)
+
+
+@pytest.mark.parametrize(
+    ("kw", "ok"),
+    [
+        ({}, True),
+        ({"editions": ("compose",)}, False),
+        ({"published": NOW + timedelta(hours=1)}, False),
+        ({"expires": NOW}, False),
+        ({"versions": "<0.1.0"}, False),
+    ],
+)
+def test_applies(kw: dict[str, Any], ok: bool) -> None:
+    assert applies(item(**kw), edition="addon", version="0.13.0", now=NOW) is ok
+
+
+# --- the card and its switches -------------------------------------------------------
+
+
+class Store:
+    def __init__(self, switches: Switches | None = None, shown: Shown | None = None) -> None:
+        self.stored = switches or Switches()
+        self.data = shown or Shown()
+        self.writes: list[tuple[Switches, str]] = []
+        self.down = False
+
+    def switches(self) -> Switches:
+        if self.down:
+            raise RuntimeError("database down")
+        return self.stored
+
+    def set_switches(self, switches: Switches, by_whom: str) -> None:
+        if self.down:
+            raise RuntimeError("database down")
+        self.writes.append((switches, by_whom))
+        self.stored = switches
+
+    def shown(self) -> Shown:
+        if self.down:
+            raise RuntimeError("database down")
+        return dataclasses.replace(self.data, switches=self.stored)
+
+
+class Audit:
+    def __init__(self, *, down: bool = False) -> None:
+        self.records: list[tuple[str, dict[str, Any]]] = []
+        self.down = down
+
+    async def __call__(self, tool: str, user: Any = None, **kw: Any) -> None:
+        if self.down:
+            raise AuditError("down")
+        self.records.append((tool, kw))
+
+
+def card(
+    store: Store | None,
+    audit: Audit | None = None,
+    form: dict[str, str] | None = None,
+    configured: Switches | None = None,
+) -> NewsCard:
+    async def read_form(_: Any) -> dict[str, str]:
+        return form or {}
+
+    return NewsCard(
+        store,
+        audit or Audit(),
+        read_form,
+        news=(configured or Switches()).news,
+        news_count=(configured or Switches()).news_count,
+        version="0.13.0",
+        edition="addon",
+        clock=lambda: NOW,
+    )
+
+
+def shown(*items: Item, **kw: Any) -> Shown:
+    values: dict[str, Any] = {
+        "last_attempt_at": NOW - timedelta(hours=2),
+        "last_result": "ok seq=3 key=k1",
+        "last_success_at": NOW - timedelta(hours=2),
+        "expires": NOW + timedelta(days=7),
+        "latest": {"stable": "0.13.2"},
+        "items": items,
+    }
+    values.update(kw)
+    return Shown(**values)
+
+
+def test_card_shows_the_request_the_items_and_the_switches() -> None:
+    html = asyncio.run(card(Store(shown=shown(item(), item(id="b", editions=("compose",))))).html())
+    assert "User-Agent: xomtra/0.13.0 (addon)" in html
+    assert "X-Xomtra-Count: 1" in html
+    assert "Title &lt;i&gt;" in html
+    assert "Nadpis" not in html
+    assert "&lt;script&gt;" in html
+    assert "<script" not in html
+    assert html.count("<h3") == 1  # the compose item does not apply
+    assert "xomtra 0.13.2 is available" in html
+    assert "name=news value=1 checked" in html
+
+
+def test_card_hides_items_of_an_expired_file() -> None:
+    html = asyncio.run(card(Store(shown=shown(item(), expires=NOW))).html())
+    assert "<h3" not in html
+    assert "has expired" in html
+
+
+def test_off_in_the_admin_shows_no_request_and_no_items() -> None:
+    html = asyncio.run(card(Store(Switches(news=False), shown(item()))).html())
+    assert "Off in the admin GUI" in html
+    assert "GET /v1/feed.json" not in html
+    assert "<h3" not in html
+    assert "name=news value=1>" in html  # unchecked, can be turned on again
+
+
+def test_count_off_in_the_configuration_cannot_be_turned_on() -> None:
+    html = asyncio.run(card(Store(), configured=Switches(news_count=False)).html())
+    assert "X-Xomtra-Count" not in html
+    assert "name=news_count value=1 disabled" in html
+
+
+def test_count_off_in_the_admin_drops_the_mark_from_the_request() -> None:
+    html = asyncio.run(card(Store(Switches(news_count=False))).html())
+    assert "X-Xomtra-Count" not in html
+    assert "GET /v1/feed.json" in html
+
+
+def test_database_down_keeps_the_overview_up() -> None:
+    store = Store()
+    store.down = True
+    html = asyncio.run(card(store).html())
+    assert "not available" in html
+    assert "<form" not in html
+
+
+async def render(_: Any, __: Any, *, note: str = "", status_code: int = 200) -> Any:
+    return (status_code, note)
+
+
+@pytest.mark.parametrize(
+    ("form", "wanted"),
+    [
+        ({"news": "1", "news_count": "1"}, Switches(True, True)),
+        ({"news": "1"}, Switches(True, False)),
+        ({}, Switches(False, False)),
+        ({"news": "on", "news_count": "yes"}, Switches(False, False)),
+    ],
+)
+def test_post_audits_then_stores(form: dict[str, str], wanted: Switches) -> None:
+    store, audit = Store(), Audit()
+    response = asyncio.run(card(store, audit, form).post(None, {"username": "ann"}, render))  # type: ignore[arg-type]
+    assert response.status_code == 303
+    assert store.writes == [(wanted, "ann")]
+    assert audit.records == [
+        ("news_setting", {"arguments": {"news": wanted.news, "news_count": wanted.news_count}})
+    ]
+
+
+def test_count_off_in_the_configuration_keeps_the_admins_own_choice() -> None:
+    """N203-2: the disabled box sends nothing; the stored choice stays as it was."""
+    for stored in (True, False):
+        store = Store(Switches(news=True, news_count=stored))
+        c = card(store, Audit(), {"news": "1"}, configured=Switches(news_count=False))
+        asyncio.run(c.post(None, {"username": "ann"}, render))  # type: ignore[arg-type]
+        assert store.writes == [(Switches(True, stored), "ann")]
+
+
+def test_the_card_names_both_requests_and_every_header() -> None:
+    lines = card(Store()).request_lines(count=True)
+    assert "GET /v1/feed.json HTTP/1.1" in lines
+    assert "GET /v1/feed.json.minisig HTTP/1.1" in lines
+    assert lines.count("Accept: application/json") == 2
+    assert lines.count("X-Xomtra-Count") == 1
+
+
+def test_post_with_the_audit_down_changes_nothing() -> None:
+    store = Store()
+    result = asyncio.run(card(store, Audit(down=True), {}).post(None, {}, render))  # type: ignore[arg-type]
+    assert result[0] == 503
+    assert store.writes == []
+
+
+def test_post_with_the_store_down_is_recorded_as_an_error() -> None:
+    store, audit = Store(), Audit()
+    store.down = True
+    result = asyncio.run(card(store, audit, {}).post(None, {}, render))  # type: ignore[arg-type]
+    assert result[0] == 503
+    assert [r[1].get("outcome") for r in audit.records] == [None, "error"]
+    assert audit.records[1][1]["error"] == "RuntimeError"
+
+
+@pytest.mark.parametrize("form", [{"news": "1", "news_count": "1"}, {}])
+def test_false_in_the_configuration_wins_over_the_admin(form: dict[str, str]) -> None:
+    """XOMTRA_NEWS=false: the card says so, offers no switch and refuses a change (N4)."""
+    store, audit = Store(), Audit()
+    c = card(store, audit, form, configured=Switches(news=False))
+    html = asyncio.run(c.html())
+    assert "Off in the configuration" in html
+    assert "<form" not in html
+    result = asyncio.run(c.post(None, {}, render))  # type: ignore[arg-type]
+    assert result[0] == 409
+    assert store.writes == []
+    assert audit.records == []
+
+
+# --- the job follows the switches (configuration AND admin) --------------------------
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = NOW
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        self.now += timedelta(seconds=seconds)
+
+
+class Stop(BaseException):
+    pass
+
+
+def run_job(
+    switches: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    count_enabled: bool = True,
+    hours: int = 72,
+    attempts: list[dict[str, Any]] | None = None,
+) -> tuple[list[dict[str, Any]], list[tuple[str, dict[str, Any]]]]:
+    clock, audit = Clock(), []
+    attempts = [] if attempts is None else attempts
+
+    class MemoryStore:
+        state: State | None = None
+
+        def load(self, initial: State) -> Any:
+            self.state = self.state or initial
+            return self.state, None
+
+    store = MemoryStore()
+
+    def fake_attempt(_: Any, state: State, now: datetime, **kw: Any) -> tuple[State, str]:
+        attempts.append(kw)
+        new = after_attempt(state, now, ok=True, responded=True, marked=False)
+        store.state = new
+        return new, "ok"
+
+    async def write(tool: str, arguments: dict[str, Any]) -> None:
+        audit.append((tool, arguments))
+
+    async def sleep(seconds: float) -> None:
+        await clock.sleep(seconds)
+        if clock.now > NOW + timedelta(hours=hours):
+            raise Stop
+
+    monkeypatch.setattr(job_mod.news, "attempt", fake_attempt)
+    job = NewsJob(
+        store,  # type: ignore[arg-type]
+        write,
+        version="0.13.0",
+        edition="addon",
+        count_enabled=count_enabled,
+        clock=clock,
+        rng=random.Random(5),  # noqa: S311 - reproducible schedule
+        sleep=sleep,
+        switches=switches,
+    )
+    with pytest.raises(Stop):
+        asyncio.run(job.run())
+    return attempts, audit
+
+
+def test_off_in_the_admin_means_no_attempt(monkeypatch: pytest.MonkeyPatch) -> None:
+    attempts, audit = run_job(lambda: Switches(news=False), monkeypatch)
+    assert attempts == []
+    assert next(a for t, a in audit if t == "news_config")["news"] is False
+
+
+def test_count_off_in_the_admin_or_the_configuration_drops_the_mark(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for switches, configured in [(Switches(news_count=False), True), (Switches(), False)]:
+        attempts, _ = run_job(lambda s=switches: s, monkeypatch, count_enabled=configured)
+        assert attempts
+        assert all(a["count_enabled"] is False for a in attempts)
+    attempts, _ = run_job(Switches, monkeypatch)
+    assert attempts
+    assert all(a["count_enabled"] is True for a in attempts)
+
+
+def test_switches_unreadable_means_no_attempt(monkeypatch: pytest.MonkeyPatch) -> None:
+    def down() -> Switches:
+        raise RuntimeError("database down")
+
+    attempts, audit = run_job(down, monkeypatch)
+    assert attempts == []
+    assert audit == []
+
+
+def test_turned_off_while_running_stops_the_next_attempt(monkeypatch: pytest.MonkeyPatch) -> None:
+    attempts: list[dict[str, Any]] = []
+    _, audit = run_job(
+        lambda: Switches(news=len(attempts) < 2), monkeypatch, hours=24 * 6, attempts=attempts
+    )
+    configs = [a["news"] for t, a in audit if t == "news_config"]
+    assert configs == [True, False]
+    assert len(attempts) == 2
+
+
+def test_check_itself_reads_the_switches(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#203 AI review: every caller of check() (a later "check now" too) is gated."""
+    sent: list[Any] = []
+    monkeypatch.setattr(job_mod.news, "attempt", lambda *a, **kw: sent.append(kw))
+    records: list[str] = []
+
+    async def write(tool: str, _: dict[str, Any]) -> None:
+        records.append(tool)
+
+    def job(switches: Any) -> NewsJob:
+        return NewsJob(
+            None,  # type: ignore[arg-type]
+            write,
+            version="0.13.0",
+            edition="addon",
+            count_enabled=True,
+            switches=switches,
+        )
+
+    state = State(first_due=NOW)
+    assert asyncio.run(job(lambda: Switches(news=False)).check(state)) == (
+        state,
+        "off in the admin GUI",
+    )
+
+    def down() -> Switches:
+        raise RuntimeError("database down")
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(job(down).check(state))
+    assert sent == []
+    assert records == []
+
+
+def test_a_job_needs_a_source_of_the_switches() -> None:
+    with pytest.raises(TypeError):
+        NewsJob(None, None, version="0", edition="addon", count_enabled=True)  # type: ignore[call-arg,arg-type]
+
+
+# --- "check now" (part 2b-2) ----------------------------------------------------------
+
+
+def test_check_now_is_offered_only_when_the_channel_is_on() -> None:
+    assert "/news/check" in asyncio.run(card(Store()).html())
+    assert "/news/check" not in asyncio.run(card(Store(Switches(news=False))).html())
+    assert "/news/check" not in asyncio.run(card(Store(), configured=Switches(news=False)).html())
+
+
+def test_check_now_audits_first_and_shows_the_result() -> None:
+    audit, calls = Audit(), []
+
+    async def run() -> str:
+        calls.append(list(audit.records))
+        return "ok seq=3 key=k1 <b>"
+
+    status, note = asyncio.run(card(Store(), audit).check_now(None, {}, render, run))  # type: ignore[arg-type]
+    assert calls == [[("news_check_now", {})]]
+    assert status == 200
+    assert "ok seq=3 key=k1 &lt;b&gt;" in note
+
+
+def test_check_now_with_false_in_the_configuration_uses_no_job() -> None:
+    """N4 of the 2a tests: XOMTRA_NEWS=false is not bypassed by "check now", even if a
+    job were passed."""
+    audit, calls = Audit(), []
+
+    async def run() -> str:
+        calls.append(1)
+        return "ok"
+
+    c = card(Store(), audit, configured=Switches(news=False))
+    status, note = asyncio.run(c.check_now(None, {}, render, run))  # type: ignore[arg-type]
+    assert status == 409
+    assert "configuration" in note
+    assert calls == []
+    assert audit.records == []
+
+
+def test_check_now_without_a_job_names_the_missing_database() -> None:
+    audit = Audit()
+    status, note = asyncio.run(card(Store(), audit).check_now(None, {}, render, None))  # type: ignore[arg-type]
+    assert status == 409
+    assert "audit database" in note
+    assert audit.records == []
+
+
+def test_check_now_with_the_audit_down_attempts_nothing() -> None:
+    calls = []
+
+    async def run() -> str:
+        calls.append(1)
+        return "ok"
+
+    status, _ = asyncio.run(card(Store(), Audit(down=True)).check_now(None, {}, render, run))  # type: ignore[arg-type]
+    assert status == 503
+    assert calls == []
+
+
+def test_check_now_with_the_database_down_is_recorded_as_an_error() -> None:
+    audit = Audit()
+
+    async def run() -> str:
+        raise RuntimeError("database down")
+
+    status, _ = asyncio.run(card(Store(), audit).check_now(None, {}, render, run))  # type: ignore[arg-type]
+    assert status == 503
+    assert [r[1].get("outcome") for r in audit.records] == [None, "error"]
+
+
+def test_a_check_after_todays_attempts_are_over_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """At most the scheduled 1 to 4 requests a day, however often "check now" is
+    pressed: the stored state decides, not the caller (ADR 075 §9)."""
+    sent: list[Any] = []
+
+    class DayStore:
+        state = State(first_due=NOW - timedelta(days=1))
+
+        def load(self, initial: State) -> tuple[State, Any]:
+            return self.state, None
+
+    store = DayStore()
+
+    def fake_attempt(_: Any, state: State, now: datetime, **kw: Any) -> tuple[State, str]:
+        sent.append(kw)
+        store.state = after_attempt(store.state, now, ok=False, responded=True, marked=False)
+        return store.state, "download failed: 503"
+
+    monkeypatch.setattr(job_mod.news, "attempt", fake_attempt)
+
+    async def write(tool: str, _: dict[str, Any]) -> None:
+        pass
+
+    job = NewsJob(
+        store,  # type: ignore[arg-type]
+        write,
+        version="0.13.0",
+        edition="addon",
+        count_enabled=True,
+        clock=lambda: NOW,
+        switches=Switches,
+    )
+    results = [asyncio.run(job.check_now()) for _ in range(10)]
+    assert len(sent) == 4
+    assert results[4:] == [job_mod.DONE_TODAY] * 6
+
+
+class SavingStore:
+    """In memory, with save_attempt: the real news.attempt runs against it."""
+
+    def __init__(self, *, readable: bool = True) -> None:
+        self.state: State | None = None
+        self.readable = readable
+
+    def load(self, initial: State) -> tuple[State, Any]:
+        if not self.readable:
+            raise RuntimeError("database down")
+        if self.state is None:
+            self.state = initial
+        return self.state, Trust()
+
+    def save_attempt(
+        self, state: State, now: datetime, result: str, feed: Any = None, **_: Any
+    ) -> None:
+        self.state = state
+
+
+def real_job(store: SavingStore, monkeypatch: pytest.MonkeyPatch) -> tuple[NewsJob, list[Any]]:
+    """The job with the real news.attempt; only the download is replaced (it fails)."""
+    sent: list[Any] = []
+
+    def download(*args: Any, **kw: Any) -> Any:
+        sent.append(kw)
+        raise FetchError("503", responded=True)
+
+    monkeypatch.setattr(job_mod.news, "download", download)
+
+    async def write(tool: str, _: dict[str, Any]) -> None:
+        pass
+
+    job = NewsJob(
+        store,  # type: ignore[arg-type]
+        write,
+        version="0.13.0",
+        edition="addon",
+        count_enabled=True,
+        clock=lambda: NOW,
+        rng=random.Random(1),  # noqa: S311 - a test schedule
+        switches=Switches,
+    )
+    return job, sent
+
+
+def test_check_now_and_scheduled_attempts_share_the_daily_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The real attempt path: presses of "check now" mixed with scheduled attempts that
+    hold a stale copy of the state still give at most 4 requests a day, and the count
+    mark goes only once."""
+    store = SavingStore()
+    job, sent = real_job(store, monkeypatch)
+    stale = State(first_due=NOW - timedelta(days=1))
+
+    async def mixed() -> list[str]:
+        out = []
+        for i in range(10):
+            if i % 2:
+                out.append(await job.check_now())
+            else:
+                out.append((await job.check(stale))[1])
+        return out
+
+    results = asyncio.run(mixed())
+    assert len(sent) == 4
+    assert [kw.get("count") for kw in sent] == [True, False, False, False]
+    assert results[4:] == [job_mod.DONE_TODAY] * 6
+    assert store.state is not None
+    assert store.state.done_day == NOW.date()
+
+
+def test_a_state_read_failing_once_still_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The daily gate is fail-closed: a read that fails before the attempt sends
+    nothing, even when the next read (inside attempt()) would succeed."""
+    store = SavingStore()
+    job, sent = real_job(store, monkeypatch)
+    store.state = State(first_due=NOW - timedelta(days=1), done_day=NOW.date())
+    loads = {"n": 0}
+    real_load = store.load
+
+    def flaky(initial: State) -> tuple[State, Any]:
+        loads["n"] += 1
+        if loads["n"] == 1:
+            raise RuntimeError("transient")
+        return real_load(initial)
+
+    store.load = flaky  # type: ignore[method-assign]
+    _, result = asyncio.run(job.check(State(first_due=NOW - timedelta(days=1))))
+    assert (sent, result) == ([], "store unavailable")
+
+
+def test_check_now_with_the_state_unreadable_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job, sent = real_job(SavingStore(readable=False), monkeypatch)
+
+    _, result = asyncio.run(job.check(State(first_due=NOW - timedelta(days=1))))
+    assert (sent, result) == ([], "store unavailable")
+    with pytest.raises(RuntimeError):  # check_now: the state is not readable at all
+        asyncio.run(job.check_now())
+    assert sent == []

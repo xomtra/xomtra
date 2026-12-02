@@ -3,14 +3,16 @@
 
 import io
 import json
+import os
 import shutil
 import socket
 import subprocess
 import threading
 import time
+import uuid
 import zipfile
 from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -24,10 +26,14 @@ from pydantic import SecretStr, ValidationError
 
 from xomtra_mcp import desktop, ha_auth
 from xomtra_mcp.access import (
+    DIRECTORY_FRESH,
+    NO_DIRECTORY_SESSION_DAYS,
     AccessStoreError,
     DirectoryEntry,
     MemoryAccessStore,
+    PostgresAccessStore,
     expiry_warning,
+    session_ends,
 )
 from xomtra_mcp.audit import MemoryAuditSink
 from xomtra_mcp.config import Settings
@@ -294,13 +300,18 @@ def test_identity_of_entra_and_others() -> None:
 
 
 async def test_entra_users_get_their_role_from_xomtra() -> None:
-    """ADR 097 B1: the app role is taken over once; then xomtra's database decides."""
+    """ADR 097 B1: the app role is taken over once, at the first sign-in to the admin GUI;
+    then xomtra's database decides. The connector itself never takes it over."""
     from xomtra_mcp.access import EntraRoles
 
     access = MemoryAccessStore()
     roles = EntraRoles(access, ttl=0)
     first = identity_from_claims({"tid": "t", "oid": "a", "roles": ["xomtra.Admin"]}, [])
     other = identity_from_claims({"tid": "t", "oid": "b", "roles": []}, [])
+    assert await roles(first) == ()  # first seen by the connector: waits for a role
+    assert access.entra["entra:t:a"].role is None
+    # The first sign-in to the admin GUI takes the app role over.
+    access.entra_user_seen("entra:t:a", "A", "a", "xomtra.Admin")
     assert await roles(first) == ("xomtra.Admin",)
     assert await roles(other) == ()  # waits for a role
     access.set_entra_user_role("entra:t:a", "xomtra.Reader", "admin")
@@ -309,7 +320,7 @@ async def test_entra_users_get_their_role_from_xomtra() -> None:
     assert await roles(other) == ("xomtra.Reader",)
 
     class Down(MemoryAccessStore):
-        def entra_user_seen(self, *args: Any) -> str | None:
+        def entra_user_seen_connector(self, *args: Any) -> str | None:
             raise AccessStoreError("down")
 
     assert await EntraRoles(Down())(first) == ()  # fail closed
@@ -322,6 +333,7 @@ async def test_policy_takes_entra_roles_from_xomtra() -> None:
 
     access = MemoryAccessStore()
     ident = identity_from_claims({"tid": "t", "oid": "a", "roles": ["xomtra.Admin"]}, [])
+    access.entra_user_seen("entra:t:a", "A", "a", "xomtra.Admin")  # admin GUI sign-in
     guard = PolicyMiddleware(
         Policy.load(None),
         MemoryAuditSink(),
@@ -613,6 +625,11 @@ def test_ha_user_mfa_and_listed_role() -> None:
     assert HAUser.from_reply({**PLAIN_USER, **MFA}).mfa is True
     off = {"mfa_modules": [{"id": "totp", "enabled": False}]}
     assert HAUser.from_reply({**PLAIN_USER, **off}).mfa is False
+    assert HAUser.from_reply({**PLAIN_USER, "mfa_modules": []}).mfa is False
+    # Only a real boolean true counts (fail-closed, N193-1).
+    for odd in ("false", "true", 1, [1]):
+        reply = {**PLAIN_USER, "mfa_modules": [{"id": "totp", "enabled": odd}]}
+        assert HAUser.from_reply(reply).mfa is False
     # Default role map (ADR 081): other HA users need a role from the access list.
     default = RoleMap.parse(ha_auth.DEFAULT_ROLE_MAP)
     assert roles_for(plain, default) == []
@@ -653,8 +670,9 @@ async def test_verifier_access_list_and_mfa(fake_ha: tuple[FakeHA, str]) -> None
     assert claims["roles"] == ["xomtra.Reader"]
     # Without two-factor authentication: refused, also for administrators.
     fake.results["auth/current_user"] = ADMIN_USER
-    with pytest.raises(ha_auth.RefusedError, match="two-factor"):
+    with pytest.raises(ha_auth.RefusedError, match="two-factor") as refused:
         await verifier.checked_claims(VALID_TOKEN)
+    assert "XOMTRA_HA_REQUIRE_MFA=false" in str(refused.value)  # both ways out (ADR 115)
     assert await verifier.verify_token(VALID_TOKEN) is None
 
 
@@ -674,6 +692,9 @@ async def test_verifier_sessions_end_and_disconnect(
         session_days=180,
         cache_seconds=0,
     )
+    # HA's user directory lists the user (an admin token of HA): XOMTRA_SESSION_DAYS.
+    store.ha_user_seen("u1", "Jana", True)
+    store.ha_directory_sync([DirectoryEntry("u1", True, True)])
     claims = await verifier.checked_claims(VALID_TOKEN)
     assert claims["sid"] == "rt-1"
     ends = datetime.fromisoformat(claims["session_expires_at"])
@@ -693,6 +714,151 @@ async def test_verifier_sessions_end_and_disconnect(
     store.rows["rt-1"].expires_at = datetime.now(UTC) - timedelta(seconds=1)
     with pytest.raises(ha_auth.RefusedError, match="has ended"):
         await verifier.checked_claims(VALID_TOKEN)
+
+
+def test_session_ends_without_the_directory() -> None:
+    """ADR 098 O1: without HA's user directory a sign-in ends 30 days after it started."""
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+    start = now - timedelta(days=40)
+    full = start + timedelta(days=180)
+    assert session_ends("ha", start, full, None, now) == start + timedelta(days=30)
+    assert session_ends("ha", start, full, now - timedelta(minutes=5), now) == full
+    # A directory last listed more than a day ago no longer counts.
+    stale = now - DIRECTORY_FRESH - timedelta(seconds=1)
+    assert session_ends("ha", start, full, stale, now) == start + timedelta(days=30)
+    assert session_ends("ha", start, full, now - DIRECTORY_FRESH, now) == full
+    # A shorter XOMTRA_SESSION_DAYS stays; other identity providers are not HA users.
+    short = start + timedelta(days=7)
+    assert session_ends("ha", start, short, None, now) == short
+    assert session_ends("entra", start, full, None, now) == full
+    assert NO_DIRECTORY_SESSION_DAYS == 30
+
+
+async def test_verifier_session_without_the_directory(
+    fake_ha: tuple[FakeHA, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR 098 O1: a removed HA user keeps no connector past 30 days without the directory;
+    the end follows the directory as it appears or goes away."""
+    fake, url = fake_ha
+    fake.results["auth/current_user"] = {**ADMIN_USER, **MFA}
+    fake.results["auth/delete_refresh_token"] = None
+    monkeypatch.setattr(ha_auth, "session_id", lambda _token: "rt-1")
+    store = MemoryAccessStore()
+    audit = MemoryAuditSink()
+    verifier = HomeAssistantTokenVerifier(
+        ha_url=url,
+        role_map=RoleMap(),
+        store=store,
+        require_mfa=True,
+        session_days=180,
+        cache_seconds=0,
+        audit=audit,
+    )
+    claims = await verifier.checked_claims(VALID_TOKEN)
+    ends = datetime.fromisoformat(claims["session_expires_at"])
+    assert timedelta(days=29) < ends - datetime.now(UTC) <= timedelta(days=30)
+    (row,) = store.sessions()
+    assert row.expires_at == ends
+    # 31 days later: refused, with or without the HA token (checked against the session).
+    store.rows["rt-1"].created_at -= timedelta(days=31)
+    with pytest.raises(ha_auth.RefusedError, match="has ended"):
+        await verifier.checked_claims(VALID_TOKEN)
+    assert await verifier.verify_token(VALID_TOKEN) is None
+    (refused,) = [r for r in audit.records if r.tool == "connector:session_refused"]
+    assert refused.arguments == {"session": "rt-1"}
+    assert refused.error is not None
+    assert "has ended" in refused.error
+    assert not store.sessions()[0].active()
+    # The admin adds an admin token of HA: the directory lists the user, 180 days apply.
+    store.ha_directory_sync([DirectoryEntry("u1", True, True)])
+    state = store.session_check("rt-1")
+    assert state is not None
+    assert state.session.active()
+    assert (await verifier.session_claims(state))["sid"] == "rt-1"
+    # The directory stops (token without admin rights again): after a day, 30 days apply.
+    store.users["u1"].directory_at = datetime.now(UTC) - timedelta(days=2)
+    state = store.session_check("rt-1")
+    assert state is not None
+    assert not state.session.active()
+    with pytest.raises(ha_auth.RefusedError, match="has ended"):
+        await verifier.session_claims(state)
+
+
+@pytest.mark.skipif(not os.environ.get("XOMTRA_TEST_PG_DSN"), reason="needs XOMTRA_TEST_PG_DSN")
+def test_postgres_store_session_without_the_directory() -> None:
+    """ADR 098 O1 against the migrated audit database, through PostgresAccessStore: the
+    MCP server's role (touch, check) and the admin GUI's role (sessions) see the same end."""
+    psycopg2 = pytest.importorskip("psycopg2")
+    from hacore import migrations as mig
+
+    dsn = os.environ["XOMTRA_TEST_PG_DSN"]
+    suffix = uuid.uuid4().hex[:10]
+    name = f"o1_{suffix}"
+    roles = {
+        "audit_user": f"o1_mcp_{suffix}",
+        "audit_admin_user": f"o1_adm_{suffix}",
+        "ops_user": f"o1_ops_{suffix}",
+    }
+    su = psycopg2.connect(dsn)
+    su.autocommit = True
+    with su.cursor() as cur:
+        for role in roles.values():
+            cur.execute(f"CREATE ROLE {role}")
+        cur.execute(f"CREATE DATABASE {name}")
+
+    def as_role(role: str) -> PostgresAccessStore:
+        return PostgresAccessStore(
+            psycopg2.extensions.make_dsn(dsn, dbname=name, options=f"-c role={role}")
+        )
+
+    try:
+        with closing(psycopg2.connect(dsn, dbname=name)) as conn:
+            mig.migrate(
+                conn,
+                mig.load("audit"),
+                mig.Params({**roles, "audit_db": name}, {"audit_retention_days": 90}),
+                lambda n: '"' + n.replace('"', '""') + '"',
+                version="test",
+            )
+        mcp, admin = as_role(roles["audit_user"]), as_role(roles["audit_admin_user"])
+        mcp.ha_user_seen_connector("u1", "Jana", True)
+        row = mcp.session_touch("rt-1", "ha", "u1", "Jana", 180)
+        assert timedelta(days=29) < row.expires_at - datetime.now(UTC) <= timedelta(days=30)
+        (listed,) = admin.sessions()
+        assert listed.expires_at == row.expires_at
+        # The MCP server's role does not list sessions (nor call the rule directly).
+        with pytest.raises(AccessStoreError):
+            mcp.sessions()
+        # HA's user directory lists the user: 180 days for both roles.
+        assert admin.ha_directory_sync([DirectoryEntry("u1", True, True)]) == 1
+        state = mcp.session_check("rt-1")
+        assert state is not None
+        assert state.session.expires_at - state.session.created_at == timedelta(days=180)
+        assert admin.sessions()[0].expires_at == state.session.expires_at
+        # 40 days later, directory last listed two days ago: ended for both; Entra stays.
+        with closing(psycopg2.connect(dsn, dbname=name)) as conn, conn.cursor() as cur:
+            cur.execute(
+                "UPDATE access.session SET created_at = created_at - interval '40 days', "
+                "expires_at = expires_at - interval '40 days'"
+            )
+            cur.execute("UPDATE access.ha_user SET directory_at = now() - interval '2 days'")
+            cur.execute(
+                "INSERT INTO access.session (id, idp, subject, created_at, expires_at) VALUES "
+                "('e-1', 'entra', 't:o', now() - interval '40 days', now() + interval '140 days')"
+            )
+            conn.commit()
+        state = mcp.session_check("rt-1")
+        assert state is not None
+        assert not state.session.active()
+        by_id = {s.id: s for s in admin.sessions()}
+        assert not by_id["rt-1"].active()
+        assert by_id["e-1"].active()
+    finally:
+        with su.cursor() as cur:
+            cur.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
+            for role in roles.values():
+                cur.execute(f"DROP ROLE IF EXISTS {role}")
+        su.close()
 
 
 def test_provider_session_lifetime_and_settings() -> None:
@@ -1022,3 +1188,19 @@ def test_entra_consent_stays_on() -> None:
     assert auth._require_authorization_consent is True  # type: ignore[union-attr]
     with pytest.raises(ValidationError):
         Settings(auth_mode="ha", access_token_minutes=5, **AUDIT)  # type: ignore[arg-type]
+
+
+def test_connector_sign_in_never_raises_the_admin_flag_or_reactivates() -> None:
+    """The connector records a sign-in; HA's admin flag and the activity come from the
+    admin GUI (its sign-in and HA's user directory)."""
+    store = MemoryAccessStore()
+    store.ha_user_seen_connector("a", "Adam", True)  # new: HA's flag of the sign-in
+    assert store.principal_role("ha:a") == "xomtra.Admin"
+    store.ha_user_seen("u1", "Rita", False)
+    store.set_ha_user_role("u1", "xomtra.Reader", "admin")
+    store.ha_directory_sync([DirectoryEntry("u1", False, False), DirectoryEntry("a", True, True)])
+    assert store.ha_user_seen_connector("u1", "Rita", True) is None  # inactive: no role
+    assert store.principal_role("ha:u1") is None
+    assert not store.users["u1"].is_admin
+    store.ha_user_seen_connector("a", "Adam", False)  # lowering is fine
+    assert store.principal_role("ha:a") is None

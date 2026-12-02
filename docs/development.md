@@ -12,7 +12,39 @@ in the maintainer's project records for now and come to `docs/adr/` around the b
 - **One work label:** `analyzy` (analyses and their usefulness), `gate-beta` (what the
   beta needs), `security`, `infra` (CI, packaging, docs). Until Gate β at least 3 of 5
   pull requests are `analyzy`. Renovate's `dependencies` updates (opened by Renovate) are exempt.
-- **Small.** Aim for fewer than 400 changed lines without tests; `pr-rules` warns above.
+- **Small.** Aim for fewer than 400 added and changed lines without tests and lock files
+  (deleted lines do not count). Above that, `pr-rules` fails unless the section *Size exception* of
+  the description says why the change cannot be split; a given reason only warns.
+  The check sees only that a reason is there; the reviewer and the maintainer judge it.
+- **Review rounds.** The description carries the line `Review rounds: <n>`, and
+  `pr-rules` fails without it. A round is a run of the AI review on a new head after the
+  author's commit, when the run before reported a finding of medium or high severity; a
+  merge from the base branch and a repeated run on the same head do not count. The
+  budget is 3 rounds (2 below 100 lines without tests). After it, medium and low
+  findings go to the section *Review findings kept* instead of being fixed; a high
+  finding is always fixed. `pr-rules` warns when the reported number exceeds the budget.
+- **External review.** The description carries the line
+  `External review: <PR row> · required <levels> · done <levels with links>` (ADR 124,
+  [MOST](https://github.com/xomtra/most) 1.5.0, 14.3). The author picks the row of the PR
+  (implements an accepted ADR, a fix without a decision, only security tests, a dependency
+  update) and the maintainer decides it by the merge; the template's comment lists the rows
+  and their levels. A PR that adds a network path, a role or a source of secrets that its
+  ADR does not describe also needs a review by a model of another provider, and a PR that
+  would itself be a key decision (new component, network path, change of method) needs an
+  ADR first. The AI review of the PR reviews the diff and does not count as an external
+  review of a decision. `pr-rules` does not check this line.
+- **Migration numbers.** Versioned migrations are numbered per component
+  (`packages/hacore/src/hacore/migrations/<component>/NNNN_name.sql`). The maintainer's
+  records hand each work session its number before it starts, so parallel pull requests
+  do not pick the same one. `pr-rules` reads the base branch as it is at the time of the
+  run and fails when a new migration reuses a number, leaves a gap, or when a migration
+  of the base branch is removed or renamed. It runs again on every push, not when the
+  base branch moves. It also runs when a review is submitted, so the maintainer's
+  approval checks the numbers against the base branch at that moment; otherwise re-run
+  the job or bring the branch up to date before merge. A collision that still slips
+  through turns `main` red (the loader refuses duplicates and gaps). Tests find a
+  migration by its name, not by its number. The lake's steps (`migrations/lake.py`)
+  are a list in code, not numbered files, and are not checked here.
 - **AI review.** The check `ai-review` sends the diff to a model in a session of its
   own, never the session that wrote the code, with an adversarial brief. It posts one
   comment (updated on every push) with findings, the definition of done, the checklist

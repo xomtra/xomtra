@@ -287,7 +287,8 @@ def find_correlations(
     with open_lake() as con:
         base = correlations.CorrelationParams(
             outside_temp=s.correlation_outside_temp or None,
-            timezone=s.timezone,
+            # the effective zone (ADR 108): XOMTRA_TIMEZONE is empty unless set
+            timezone=s.time_zone().name,
             labels=s.labels,
         )
         # Counted over 30 days, which is enough for every window: clean() keeps only
@@ -331,6 +332,11 @@ def find_correlations(
                     choice.reason if days == choice.window_days else correlations.CONFIGURED_WINDOW
                 ),
                 series_dropped=choice.series_dropped,
+                series_candidates=choice.series,
+                budget_mib=choice.budget_mib,
+                estimate_mib=choice.estimate_mib,
+                safe_mib=choice.safe_mib,
+                over_safe_limit=choice.over_safe_limit,
             )
             result = correlations.run(con, params, limit=limit)
             out.append({**result.as_dict(), "window": choice.as_dict()})

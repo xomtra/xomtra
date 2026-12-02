@@ -7,11 +7,15 @@
   Assistant refresh token of that sign-in (the ``iss`` of HA's access tokens). xomtra
   revokes that HA token right after the sign-in, so no HA token of the user stays in
   xomtra; the session row is what keeps the connector working. It ends
-  ``XOMTRA_SESSION_DAYS`` after the sign-in (default 180), when an admin disconnects it in
-  the GUI, or when the user is removed, deactivated or loses access in HA.
+  ``XOMTRA_SESSION_DAYS`` after the sign-in (default 180), at the latest 30 days after it
+  while xomtra does not see HA's user directory (ADR 098 O1, :func:`session_ends`), when
+  an admin disconnects it in the GUI, or when the user is removed, deactivated or loses
+  access in HA.
 
 Both live in the schema ``access`` of the audit database. The MCP server's role may only
-call ``access.ha_user_seen()`` and ``access.session_touch()`` (SECURITY DEFINER); the
+call ``access.ha_user_seen_connector()``, ``access.session_touch()`` and
+``access.session_check()`` (SECURITY DEFINER): it records a new user and the name and time
+of a sign-in, and may lower but never raise the admin flag or reactivate a user. The
 admin GUI's role lists, sets roles and disconnects (no DELETE: history stays) and records
 HA's user directory (``access.ha_directory_sync()``, ADR 098): the MCP server holds no
 HA token, so the admin GUI, which is not exposed to the internet, lists HA's users.
@@ -26,6 +30,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 DEFAULT_SESSION_DAYS = 180
+# ADR 098 O1: without HA's user directory a removed or deactivated HA user would keep the
+# connector, so a sign-in then lasts at most this many days. The directory counts while
+# the admin GUI listed the user within DIRECTORY_FRESH (it lists every 5 minutes).
+# The audit database applies the same rule (access.session_ends, migration 0007).
+NO_DIRECTORY_SESSION_DAYS = 30
+DIRECTORY_FRESH = timedelta(hours=24)  # fixed hours, as in SQL (no calendar days)
 # server_info warns this many days before a session ends.
 WARN_DAYS = 14
 ADMIN = "xomtra.Admin"
@@ -46,6 +56,22 @@ def principal(idp: str | None, subject: str | None) -> str | None:
     if idp == "entra" and subject.count(":") == 1:
         return f"entra:{subject}"
     return None
+
+
+def session_ends(
+    idp: str,
+    created_at: datetime,
+    expires_at: datetime,
+    directory_at: datetime | None,
+    now: datetime | None = None,
+) -> datetime:
+    """When a connector sign-in ends (ADR 098 O1): at ``expires_at`` while HA's user
+    directory lists the user, else at the latest 30 days after the sign-in. Worked out at
+    every check, so the end follows the directory as it appears or goes away."""
+    now = now or datetime.now(UTC)
+    if idp != "ha" or (directory_at is not None and directory_at >= now - DIRECTORY_FRESH):
+        return expires_at
+    return min(expires_at, created_at + timedelta(days=NO_DIRECTORY_SESSION_DAYS))
 
 
 def capped(role: str | None, cap: str | None) -> str | None:
@@ -122,7 +148,16 @@ class SessionAccess:
 
 class AccessStore(Protocol):
     # MCP server
-    def ha_user_seen(self, ha_user_id: str, name: str, is_admin: bool) -> str | None: ...
+    def ha_user_seen_connector(self, ha_user_id: str, name: str, is_admin: bool) -> str | None:
+        """Records a sign-in to the connector: a new user with HA's admin flag; an existing
+        user keeps their activity and their admin flag can only go down."""
+        ...
+
+    def entra_user_seen_connector(
+        self, user: str, name: str | None, username: str | None
+    ) -> str | None:
+        """Records an Entra user of the connector (a new one without role); their role."""
+        ...
 
     def session_touch(
         self, session_id: str, idp: str, subject: str, name: str | None, days: int
@@ -131,6 +166,8 @@ class AccessStore(Protocol):
     def session_check(self, session_id: str) -> SessionAccess | None: ...
 
     # admin GUI
+    def ha_user_seen(self, ha_user_id: str, name: str, is_admin: bool) -> str | None: ...
+
     def ha_users(self) -> list[HAUserAccess]: ...
 
     def set_ha_user_role(
@@ -180,6 +217,8 @@ class MemoryAccessStore:
     users: dict[str, HAUserAccess] = field(default_factory=dict)
     rows: dict[str, SessionInfo] = field(default_factory=dict)
     entra: dict[str, EntraUser] = field(default_factory=dict)
+    # Entra users the connector recorded before their first admin GUI sign-in.
+    unseeded: set[str] = field(default_factory=set)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def ha_user_seen(self, ha_user_id: str, name: str, is_admin: bool) -> str | None:
@@ -193,6 +232,18 @@ class MemoryAccessStore:
             user.is_active = True
             return user.role
 
+    def ha_user_seen_connector(self, ha_user_id: str, name: str, is_admin: bool) -> str | None:
+        now = datetime.now(UTC)
+        with self._lock:
+            user = self.users.get(ha_user_id)
+            if user is None:
+                user = HAUserAccess(ha_user_id, name, None, now)
+                user.is_admin = is_admin
+                self.users[ha_user_id] = user
+            user.name, user.last_seen_at = name, now
+            user.is_admin = user.is_admin and is_admin
+            return user.role if user.is_active else None
+
     def session_touch(
         self, session_id: str, idp: str, subject: str, name: str | None, days: int
     ) -> SessionInfo:
@@ -203,7 +254,14 @@ class MemoryAccessStore:
                 row = SessionInfo(session_id, idp, subject, name, now, now + timedelta(days=days))
                 self.rows[session_id] = row
             row.last_used_at = now
-            return replace(row)
+            return self._effective(row)
+
+    def _effective(self, row: SessionInfo) -> SessionInfo:
+        user = self.users.get(row.subject)
+        listed = user.directory_at if user else None
+        return replace(
+            row, expires_at=session_ends(row.idp, row.created_at, row.expires_at, listed)
+        )
 
     def session_check(self, session_id: str) -> SessionAccess | None:
         with self._lock:
@@ -213,7 +271,7 @@ class MemoryAccessStore:
             row.last_used_at = datetime.now(UTC)
             user = self.users.get(row.subject)
             return SessionAccess(
-                replace(row),
+                self._effective(row),
                 bool(user and user.is_admin),
                 user.role if user else None,
                 user.is_active if user else True,
@@ -231,7 +289,7 @@ class MemoryAccessStore:
 
     def sessions(self) -> list[SessionInfo]:
         return sorted(
-            (replace(r) for r in self.rows.values() if r.kind == CONNECTOR),
+            (self._effective(r) for r in self.rows.values() if r.kind == CONNECTOR),
             key=lambda r: r.created_at,
             reverse=True,
         )
@@ -267,6 +325,22 @@ class MemoryAccessStore:
                 role = app_role if app_role in ROLES else None
                 row = EntraUser(user, name or "", username, role, True, now)
                 self.entra[user] = row
+            elif user in self.unseeded and row.changed_at is None:
+                row.role = app_role if app_role in ROLES else None
+            self.unseeded.discard(user)
+            row.name, row.username, row.last_seen_at = name or "", username, now
+            return row.role if row.is_active else None
+
+    def entra_user_seen_connector(
+        self, user: str, name: str | None, username: str | None
+    ) -> str | None:
+        now = datetime.now(UTC)
+        with self._lock:
+            row = self.entra.get(user)
+            if row is None:
+                row = EntraUser(user, name or "", username, None, True, now)
+                self.entra[user] = row
+                self.unseeded.add(user)
             row.name, row.username, row.last_seen_at = name or "", username, now
             return row.role if row.is_active else None
 
@@ -365,6 +439,20 @@ class PostgresAccessStore:
         rows = self._run("SELECT access.ha_user_seen(%s, %s, %s)", (ha_user_id, name, is_admin))
         return rows[0][0] if rows else None
 
+    def ha_user_seen_connector(self, ha_user_id: str, name: str, is_admin: bool) -> str | None:
+        rows = self._run(
+            "SELECT access.ha_user_seen_connector(%s, %s, %s)", (ha_user_id, name, is_admin)
+        )
+        return rows[0][0] if rows else None
+
+    def entra_user_seen_connector(
+        self, user: str, name: str | None, username: str | None
+    ) -> str | None:
+        rows = self._run(
+            "SELECT access.entra_user_seen_connector(%s, %s, %s)", (user, name, username)
+        )
+        return rows[0][0] if rows else None
+
     def session_touch(
         self, session_id: str, idp: str, subject: str, name: str | None, days: int
     ) -> SessionInfo:
@@ -399,9 +487,14 @@ class PostgresAccessStore:
         return bool(rows)
 
     def sessions(self) -> list[SessionInfo]:
+        # expires_at as the MCP server applies it (ADR 098 O1); columns in the order of
+        # SESSION_COLUMNS, which SessionInfo(*r) relies on.
         rows = self._run(
-            f"SELECT {SESSION_COLUMNS} FROM access.session WHERE kind = %s "
-            "ORDER BY created_at DESC LIMIT 500",
+            "SELECT s.id, s.idp, s.subject, s.name, s.created_at, "
+            "access.session_ends(s.idp, s.created_at, s.expires_at, u.directory_at), "
+            "s.last_used_at, s.revoked_at, s.revoked_by FROM access.session s "
+            "LEFT JOIN access.ha_user u ON u.ha_user_id = s.subject WHERE s.kind = %s "
+            "ORDER BY s.created_at DESC LIMIT 500",
             (CONNECTOR,),
         )
         return [SessionInfo(*r) for r in rows]
@@ -481,8 +574,9 @@ class PostgresAccessStore:
 class EntraRoles:
     """The role xomtra gives an Entra user (ADR 097 B1), cached for ``ttl`` seconds.
 
-    Entra's app roles are only the first role of a new user. Without the database the
-    caller gets no role (fail closed)."""
+    Entra's app roles are only the first role of a new user, taken at the first sign-in
+    to the admin GUI; a user first seen here waits without a role until then or until an
+    admin gives one. Without the database the caller gets no role (fail closed)."""
 
     def __init__(self, store: AccessStore, ttl: float = 30.0) -> None:
         self.store = store
@@ -500,10 +594,9 @@ class EntraRoles:
         cached = self._cache.get(who)
         if cached and cached[0] > now:
             return cached[1]
-        app_role = ADMIN if ADMIN in ident.roles else READER if READER in ident.roles else None
         try:
             role = await asyncio.to_thread(
-                self.store.entra_user_seen, who, ident.name, ident.username, app_role
+                self.store.entra_user_seen_connector, who, ident.name, ident.username
             )
         except AccessStoreError:
             return ()

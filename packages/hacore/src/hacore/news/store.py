@@ -1,4 +1,4 @@
-"""State of the news channel in the audit database, schema ``news`` (migration 0004).
+"""State of the news channel in the audit database, schema ``news`` (migrations 0004, 0008).
 
 Takes a ``connect`` callable (DB-API, the admin role) so that hacore needs no driver.
 Accepting a file is one transaction: items, trust and the result of the attempt change
@@ -12,10 +12,11 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from contextlib import closing
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from hacore.news.feed import Feed, Trust
+from hacore.news.feed import Feed, Item, Trust
 from hacore.news.schedule import State
 
 Connect = Callable[[], Any]
@@ -25,6 +26,28 @@ _STATE_COLUMNS = "first_due, done_day, counted_day, failures, failure_day, retry
 
 class StaleAttemptError(RuntimeError):
     """Another attempt stored a newer trust since this one loaded it."""
+
+
+@dataclass(frozen=True)
+class Switches:
+    """The switches of the admin GUI (ADR 075 §10); no stored row means both on."""
+
+    news: bool = True
+    news_count: bool = True
+
+
+@dataclass(frozen=True)
+class Shown:
+    """What the admin GUI shows: the switches, the last attempt, the last verified file
+    and its items, read in one snapshot."""
+
+    last_attempt_at: datetime | None = None
+    last_result: str | None = None
+    last_success_at: datetime | None = None
+    expires: datetime | None = None
+    latest: dict[str, str] = field(default_factory=dict)
+    items: tuple[Item, ...] = ()
+    switches: Switches = field(default_factory=Switches)
 
 
 class PostgresNewsStore:
@@ -54,12 +77,28 @@ class PostgresNewsStore:
         return state, trust
 
     def save_attempt(
-        self, state: State, now: datetime, result: str, feed: Feed | None = None
+        self,
+        state: State,
+        now: datetime,
+        result: str,
+        feed: Feed | None = None,
+        *,
+        expected: State | None = None,
     ) -> None:
-        """Store the schedule and the result; with ``feed`` also the accepted file."""
+        """Store the schedule and the result; with ``feed`` also the accepted file.
+
+        With ``expected`` (the claim before a download) only if the stored schedule is
+        still the one this attempt loaded: else another process claimed or finished an
+        attempt meanwhile and :class:`StaleAttemptError` is raised (#215 review N215-2).
+        """
         with closing(self._connect()) as conn, conn, conn.cursor() as cur:
             # Serializes overlapping attempts; the checks below see what the other committed.
-            cur.execute("SELECT 1 FROM news.feed_state WHERE id = 1 FOR UPDATE")
+            cur.execute(
+                f"SELECT {_STATE_COLUMNS} FROM news.feed_state WHERE id = 1 FOR UPDATE"  # noqa: S608
+            )
+            row = cur.fetchone()
+            if expected is not None and (row is None or State(*row) != _persisted(expected)):
+                raise StaleAttemptError("another attempt was stored meanwhile")
             if feed is not None:
                 _check_still_trusted(cur, feed)
             cur.execute(
@@ -105,6 +144,52 @@ class PostgresNewsStore:
                     ),
                 )
 
+    def switches(self) -> Switches:
+        with closing(self._connect()) as conn, conn, conn.cursor() as cur:
+            cur.execute("SELECT news, news_count FROM news.setting WHERE id = 1")
+            row = cur.fetchone()
+        return Switches(bool(row[0]), bool(row[1])) if row else Switches()
+
+    def set_switches(self, switches: Switches, by_whom: str) -> None:
+        with closing(self._connect()) as conn, conn, conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO news.setting (id, news, news_count, changed_at, changed_by) "
+                "VALUES (1, %s, %s, now(), %s) ON CONFLICT (id) DO UPDATE SET "
+                "news = EXCLUDED.news, news_count = EXCLUDED.news_count, "
+                "changed_at = EXCLUDED.changed_at, changed_by = EXCLUDED.changed_by",
+                (switches.news, switches.news_count, by_whom[:200]),
+            )
+
+    def shown(self) -> Shown:
+        """Read only, one connection and one snapshot (a save in between cannot mix old
+        and new); the items as stored (the GUI picks what applies to this installation)."""
+        with closing(self._connect()) as conn, conn, conn.cursor() as cur:
+            cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            cur.execute("SELECT news, news_count FROM news.setting WHERE id = 1")
+            setting = cur.fetchone()
+            cur.execute(
+                "SELECT last_attempt_at, last_result, last_success_at, expires, latest "
+                "FROM news.feed_state WHERE id = 1"
+            )
+            row = cur.fetchone()
+            cur.execute(
+                "SELECT id, severity, editions, versions, published, expires, title, body_md "
+                "FROM news.item ORDER BY published DESC, id"
+            )
+            items = tuple(
+                Item(r[0], r[1], tuple(r[2]), r[3], r[4], r[5], _texts(r[6]), _texts(r[7]))
+                for r in cur.fetchall()
+            )
+        switches = Switches(bool(setting[0]), bool(setting[1])) if setting else Switches()
+        if row is None:
+            return Shown(items=items, switches=switches)
+        return Shown(row[0], row[1], row[2], row[3], _texts(row[4]), items, switches)
+
+
+def _texts(value: Any) -> dict[str, str]:
+    data = json.loads(value) if isinstance(value, str | bytes) else value
+    return {str(k): str(v) for k, v in (data or {}).items()}
+
 
 def _check_still_trusted(cur: Any, feed: Feed) -> None:
     cur.execute("SELECT 1 FROM news.revoked_key WHERE key_name = %s", (feed.key_name,))
@@ -116,6 +201,11 @@ def _check_still_trusted(cur: Any, feed: Feed) -> None:
         int(row[0]) > feed.seq or (int(row[0]) == feed.seq and row[1] != feed.sha256)
     ):
         raise StaleAttemptError("a newer file was stored meanwhile")
+
+
+def _persisted(state: State) -> State:
+    """The part of the schedule that is stored (the slot lives in memory only)."""
+    return State(*_state_row(state))
 
 
 def _state_row(state: State) -> tuple[Any, ...]:

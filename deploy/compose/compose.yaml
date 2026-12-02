@@ -80,7 +80,7 @@ services:
   # own file in the volume "secrets" (ADR 077). Runs in the host network only to find
   # the server's LAN address for the local access mode; it sends nothing.
   secrets-init:
-    image: ${XOMTRA_MCP_IMAGE:-ghcr.io/xomtra/xomtra-mcp:0.13.0}
+    image: ${XOMTRA_MCP_IMAGE:-ghcr.io/xomtra/xomtra-mcp:0.13.1}
     entrypoint: ["python", "-m", "hacore.secrets_init"]
     user: "0:0"
     network_mode: host
@@ -168,7 +168,7 @@ services:
   # xomtra_schema; refuses a database migrated by a newer version. As the superuser, with
   # the password file of postgres-init.
   migrate:
-    image: ${XOMTRA_MCP_IMAGE:-ghcr.io/xomtra/xomtra-mcp:0.13.0}
+    image: ${XOMTRA_MCP_IMAGE:-ghcr.io/xomtra/xomtra-mcp:0.13.1}
     entrypoint:
       - /bin/sh
       - -c
@@ -231,7 +231,7 @@ services:
     network_mode: "service:seaweedfs"
 
   ducklake-init:
-    image: ${XOMTRA_MCP_IMAGE:-ghcr.io/xomtra/xomtra-mcp:0.13.0}
+    image: ${XOMTRA_MCP_IMAGE:-ghcr.io/xomtra/xomtra-mcp:0.13.1}
     # Catalog, meta schema and the versioned schema of the lake (ADR 101).
     entrypoint: ["python", "-m", "hacore.migrations.lake"]
     environment:
@@ -249,7 +249,7 @@ services:
 
   mcp:
     <<: *hardening
-    image: ${XOMTRA_MCP_IMAGE:-ghcr.io/xomtra/xomtra-mcp:0.13.0}
+    image: ${XOMTRA_MCP_IMAGE:-ghcr.io/xomtra/xomtra-mcp:0.13.1}
     # Own uid (ADR 107 point 5): reads only /secrets/mcp.env, not the files of admin and
     # ingest (settings key, admin keys). Must match hacore.secretstore.UID_MCP.
     user: "10003:10003"
@@ -305,7 +305,7 @@ services:
   # Live state_changed stream with catch-up (writes bronze.ha_states continuously).
   ingest-stream:
     <<: *hardening
-    image: ${XOMTRA_INGEST_IMAGE:-ghcr.io/xomtra/xomtra-ingest:0.13.0}
+    image: ${XOMTRA_INGEST_IMAGE:-ghcr.io/xomtra/xomtra-ingest:0.13.1}
     command: ["xomtra-ingest", "stream"]
     environment:
       <<: *ingest-env
@@ -336,7 +336,7 @@ services:
   # retention). Runs execute in this container.
   dagster-daemon:
     <<: *hardening
-    image: ${XOMTRA_INGEST_IMAGE:-ghcr.io/xomtra/xomtra-ingest:0.13.0}
+    image: ${XOMTRA_INGEST_IMAGE:-ghcr.io/xomtra/xomtra-ingest:0.13.1}
     command: ["dagster-daemon", "run", "-w", "/app/dagster/workspace.yaml"]
     environment:
       <<: *ingest-env
@@ -359,7 +359,7 @@ services:
   # http://127.0.0.1:3000/admin/dagster/
   dagster-webserver:
     <<: *hardening
-    image: ${XOMTRA_INGEST_IMAGE:-ghcr.io/xomtra/xomtra-ingest:0.13.0}
+    image: ${XOMTRA_INGEST_IMAGE:-ghcr.io/xomtra/xomtra-ingest:0.13.1}
     command:
       [
         "dagster-webserver", "-h", "0.0.0.0", "-p", "3000",
@@ -389,7 +389,7 @@ services:
   # retention, audit; guards the Dagster UI for Caddy (forward_auth).
   admin:
     <<: *hardening
-    image: ${XOMTRA_MCP_IMAGE:-ghcr.io/xomtra/xomtra-mcp:0.13.0}
+    image: ${XOMTRA_MCP_IMAGE:-ghcr.io/xomtra/xomtra-mcp:0.13.1}
     # The image entrypoint is xomtra-mcp; the admin GUI is another program in it.
     entrypoint: ["xomtra-admin"]
     # Own uid (ADR 107 point 5), hacore.secretstore.UID_ADMIN.
@@ -418,6 +418,10 @@ services:
       XOMTRA_HA_URL: ${XOMTRA_HA_URL:-}
       XOMTRA_HA_TOKEN: ${XOMTRA_HA_TOKEN:-}
       XOMTRA_TIMEZONE: ${XOMTRA_TIMEZONE:-}
+      # News channel (ADR 075): false turns it off for good; NEWS_COUNT=false only the
+      # anonymous daily count mark.
+      XOMTRA_NEWS: ${XOMTRA_NEWS:-true}
+      XOMTRA_NEWS_COUNT: ${XOMTRA_NEWS_COUNT:-true}
       # Defaults of the page Hidden from Reader (ADR 097): the same file as for mcp.
       XOMTRA_POLICY_FILE: ${XOMTRA_POLICY_FILE:-}
       XOMTRA_AUDIT_PG_HOST: postgres
@@ -451,7 +455,7 @@ services:
 
   caddy:
     <<: *hardening
-    image: ${XOMTRA_CADDY_IMAGE:-ghcr.io/xomtra/xomtra-caddy:0.13.0}
+    image: ${XOMTRA_CADDY_IMAGE:-ghcr.io/xomtra/xomtra-caddy:0.13.1}
     # The image checks the values its access mode needs at start (deploy/caddy/start.sh).
     environment:
       # XOMTRA_LOCAL_HOST: from .env, else the LAN address found by secrets-init.
@@ -462,9 +466,11 @@ services:
       CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
       CLAUDE_IP_RANGES: ${CLAUDE_IP_RANGES:-}
       XOMTRA_LOCAL_HOST: ${XOMTRA_LOCAL_HOST:-}
-      LAN_CIDR: ${LAN_CIDR:-10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fc00::/7}
+      # Private networks without 172.16.0.0/12, where Docker puts its own networks; a LAN
+      # in that range is set in .env.
+      LAN_CIDR: ${LAN_CIDR:-10.0.0.0/8 192.168.0.0/16 fc00::/7}
       # Admin GUI from private networks unless narrowed in .env (sign-in still required).
-      ADMIN_CIDR: ${ADMIN_CIDR:-10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fc00::/7}
+      ADMIN_CIDR: ${ADMIN_CIDR:-10.0.0.0/8 192.168.0.0/16 fc00::/7}
     ports:
       - "${XOMTRA_HTTPS_BIND:-0.0.0.0}:443:8443"
     volumes:

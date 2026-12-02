@@ -1,7 +1,7 @@
 import pytest
 from pydantic import SecretStr
 
-from hacore.analysis_settings import BY_KEY, SPECS, parse_stored
+from hacore.analysis_settings import BY_KEY, REMOVED_KEYS, SPECS, STORED_BY_KEY, parse_stored
 from xomtra_ingest import analysis_store
 from xomtra_ingest.settings import IngestSettings
 
@@ -25,36 +25,62 @@ def test_specs_match_ingest_settings() -> None:
 
 
 def test_spec_parse() -> None:
-    q = BY_KEY["correlation_max_q"]
-    assert q.parse("0,02") == pytest.approx(0.02)
-    for bad in ("0", "1.5", "x", "nan"):
-        with pytest.raises(ValueError, match="correlation_max_q"):
-            q.parse(bad)
-    assert BY_KEY["correlation_top"].parse("50") == 50
+    top = BY_KEY["correlation_top"]
+    assert top.parse("50") == 50
+    for bad in ("0", "1001", "x", "nan"):
+        with pytest.raises(ValueError, match="correlation_top"):
+            top.parse(bad)
     with pytest.raises(ValueError, match="whole number"):
-        BY_KEY["correlation_top"].parse("50.5")
+        top.parse("50.5")
     assert BY_KEY["anomalies_enabled"].parse("off") is False
     with pytest.raises(ValueError, match="one of"):
-        BY_KEY["correlation_method"].parse("v3")
+        BY_KEY["analysis_window"].parse("45")
 
 
-def test_parse_stored_skips_unknown_and_invalid() -> None:
+def test_parse_stored_skips_unknown_invalid_and_removed() -> None:
     values, problems = parse_stored(
-        [("correlation_min_r", 0.4), ("ha_token", "x"), ("anomaly_max_q", 7)]
+        [("anomaly_top", 40), ("ha_token", "x"), ("correlation_top", 0), ("anomaly_max_q", 0.2)]
     )
-    assert values == {"correlation_min_r": 0.4}
-    assert len(problems) == 2
+    assert values == {"anomaly_top": 40}
+    assert len(problems) == 3
+    assert any("anomaly_max_q" in p and "ADR 113" in p for p in problems)
+
+
+def test_the_statistical_parameters_are_not_stored() -> None:
+    # ADR 113: fixed core (ADR 090); the admin GUI cannot store them
+    for key in ("correlation_max_q", "correlation_min_r", "anomaly_max_q", "anomaly_z_cap"):
+        assert key not in STORED_BY_KEY
+        assert key in REMOVED_KEYS
 
 
 def test_stored_values_win_over_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("XOMTRA_CORRELATION_MIN_R", "0.35")
+    monkeypatch.setenv("XOMTRA_CORRELATION_TOP", "30")
     monkeypatch.setenv("XOMTRA_ANOMALY_MAX_Q", "0.1")
     s = IngestSettings()
-    out = analysis_store.with_overrides(s, {"correlation_min_r": 0.5, "ha_token": "x"})  # type: ignore[dict-item]
-    assert out.correlation_min_r == 0.5
+    out = analysis_store.with_overrides(s, {"correlation_top": 50, "ha_token": "x"})  # type: ignore[dict-item]
+    assert out.correlation_top == 50
     assert out.anomaly_max_q == 0.1  # environment, not stored
     assert out.ha_token.get_secret_value() == s.ha_token.get_secret_value()
+    # a statistical value stored before ADR 113 is not applied
+    kept = analysis_store.with_overrides(s, {"anomaly_max_q": 0.5})
+    assert kept.anomaly_max_q == 0.1
     assert analysis_store.with_overrides(s, {}) is s
+
+
+def test_stored_rows_of_removed_keys_do_not_reach_the_analysis(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """ADR 113 on the path the ingest uses: rows from the store, parse_stored, the
+    settings of the run."""
+    monkeypatch.setenv("XOMTRA_ANOMALY_Z", "4.5")
+    rows = [("anomaly_max_q", 0.5), ("anomaly_z", 2.0), ("correlation_top", 40)]
+    monkeypatch.setattr(analysis_store, "_query", lambda *_a: rows)
+    s = IngestSettings()
+    out = analysis_store.with_overrides(s)
+    assert out.correlation_top == 40  # an operational setting still applies
+    assert out.anomaly_max_q == s.anomaly_max_q  # the default
+    assert out.anomaly_z == 4.5  # the environment, not the stored 2.0
+    assert "no longer set in the admin GUI (ADR 113)" in caplog.text
 
 
 def test_no_database_means_no_overrides() -> None:
@@ -214,6 +240,12 @@ def test_find_correlations_wiring(monkeypatch: pytest.MonkeyPatch) -> None:
             mode="auto",
             reason="too many series for the budget: only the longest ones are analysed",
             series_dropped=4000,
+            # the budget behind it, for the admin GUI (ADR 078 points 3a and 7)
+            series_candidates=5000,
+            budget_mib=1024,
+            estimate_mib=670,
+            safe_mib=2048,
+            over_safe_limit=False,
         )
     ]
     # The stored result (jsonb, as the worker writes it) reads back as history.
@@ -251,20 +283,36 @@ def test_find_correlations_records_why_each_window(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(tasks.analysis_store, "with_overrides", lambda s: s)
     monkeypatch.setattr(tasks, "_dismiss", lambda con, s: None)
     monkeypatch.setattr(tasks.analysis_window, "mem_total_mib", lambda: 8192)
-    monkeypatch.setattr(tasks.correlations, "count_series", lambda con, params: 80)
+    zones: list[str] = []
+
+    def count(con: object, params: object) -> int:
+        zones.append(params.timezone)  # type: ignore[attr-defined]
+        return 80
+
+    monkeypatch.setattr(tasks.correlations, "count_series", count)
     monkeypatch.setattr(tasks.correlations, "run", run)
     monkeypatch.setattr(tasks.correlations, "drop_other_windows", lambda con, w: 0)
-    tasks.find_correlations(IngestSettings(edition="lite", analysis_window="120"))
-    limit = tasks.correlations.WindowLimit
-    assert limits == {
-        120: limit(mode="fixed", reason="fixed window"),
-        30: limit(mode="fixed", reason=tasks.correlations.CONFIGURED_WINDOW),
+    tasks.find_correlations(IngestSettings(edition="lite", analysis_window="120", timezone=""))
+    # the count uses the effective zone, not the empty XOMTRA_TIMEZONE (ADR 108)
+    assert zones
+    assert zones[0]
+
+    def why(d: dict[int, object]) -> dict[int, tuple[object, ...]]:
+        return {k: (v.mode, v.reason, v.series_dropped) for k, v in d.items()}  # type: ignore[attr-defined]
+
+    assert why(limits) == {
+        120: ("fixed", "fixed window", 0),
+        30: ("fixed", tasks.correlations.CONFIGURED_WINDOW, 0),
     }
+    # both windows of the run carry the same budget, estimate and verdict
+    budgets = {
+        (v.series_candidates, v.budget_mib, v.estimate_mib, v.safe_mib, v.over_safe_limit)  # type: ignore[attr-defined]
+        for v in limits.values()
+    }
+    assert budgets == {(80, 1024, 240, 2048, False)}
     # A configured window that the budget shortens is the chosen one, with its reason:
     # 365 and 180 configured, the budget allows 120 days for 700 series.
     limits.clear()
     monkeypatch.setattr(tasks.correlations, "count_series", lambda con, params: 700)
     tasks.find_correlations(IngestSettings(edition="lite", correlation_windows_days=[365, 180]))
-    assert limits == {
-        120: limit(mode="auto", reason="longer windows exceed the budget"),
-    }
+    assert why(limits) == {120: ("auto", "longer windows exceed the budget", 0)}

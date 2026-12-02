@@ -19,8 +19,8 @@ HA sign-in is then used for the admin GUI only.
 | `XOMTRA_AUTH_MODE` | `ha` | `entra` for Entra ID instead |
 | `XOMTRA_HA_URL` | – | HA as the xomtra server reaches it (token exchange, identity) |
 | `XOMTRA_HA_AUTH_URL` | `XOMTRA_HA_URL` | HA as **your browser** reaches it (sign-in page) |
-| `XOMTRA_HA_REQUIRE_MFA` | `true` | Claude connector: only HA users with two-factor authentication |
-| `XOMTRA_SESSION_DAYS` | `180` | Claude connector: a sign-in ends this many days after it started (7–365) |
+| `XOMTRA_HA_REQUIRE_MFA` | `true` | Claude connector and admin GUI: only HA users with two-factor authentication (`false` turns it off for both) |
+| `XOMTRA_SESSION_DAYS` | `180` | Claude connector: a sign-in ends this many days after it started (7–365); at most 30 while xomtra does not see HA's user list (token without admin rights) |
 | `XOMTRA_ACCESS_TOKEN_MINUTES` | `60` | Claude connector: lifetime of one access token (15–60); Claude renews it against the sign-in, without Home Assistant |
 | `XOMTRA_HA_ROLE_MAP` | `admin=xomtra.Admin,user=` | role of HA administrators (and the owner) and the default role of other HA users; empty = no access until given on the page Users |
 | `XOMTRA_HA_ALLOWED_USERS` | empty | optional hard limit: comma separated HA user ids (not names, which are not unique); nobody else may sign in at all |
@@ -46,9 +46,13 @@ Home Assistant only says **who** someone is; the **role** is xomtra's own (ADR 0
   rights, only when its own Home Assistant token may list users (an administrator's
   token; checked every 5 minutes). Otherwise the page Users says so: after you remove
   someone in Home Assistant, also click **Disconnect everywhere** for them.
-* For the Claude connector the HA user needs **two-factor authentication** (Home
-  Assistant → profile → Security → Multi-factor authentication modules). Without it the
-  sign-in is refused with a hint.
+* For the Claude connector and the admin GUI the HA user needs **two-factor
+  authentication** (Home Assistant → profile → Security → Multi-factor authentication
+  modules). Without it the sign-in is refused with a hint naming both ways out (turn on
+  2FA, or `XOMTRA_HA_REQUIRE_MFA=false` with its risk) and the page Users still lists
+  the user. In the Home Assistant add-on the admin GUI opens through Home Assistant
+  itself, so there Home Assistant's own sign-in decides: turn on 2FA for its
+  administrators.
 
 ## How it works
 
@@ -77,8 +81,10 @@ anywhere. xomtra does not make Home Assistant reachable from the internet itself
 
 You connect again when:
 
-* the session ends (`XOMTRA_SESSION_DAYS`, default 180 days after the sign-in); in the
-  last 14 days `server_info` asks the assistant to tell you,
+* the session ends (`XOMTRA_SESSION_DAYS`, default 180 days after the sign-in, but 30 days
+  while xomtra's Home Assistant token has no administrator rights and xomtra therefore
+  does not see HA's user list); in the last 14 days `server_info` asks the assistant to
+  tell you,
 * an administrator disconnects it on the page MCP tokens, removes your role on the page Users, or removes
   or deactivates your HA user,
 * `XOMTRA_JWT_SIGNING_KEY` changes or the `/data` volume of the MCP server is lost,
@@ -89,15 +95,18 @@ Claude then shows that the connector needs to be connected again. Nothing is los
 ## Limits
 
 * HA is not a full identity provider: no conditional access. Two-factor authentication
-  is enforced by xomtra for the Claude connector (`XOMTRA_HA_REQUIRE_MFA`). If HA's
+  is enforced by xomtra for the Claude connector and the admin GUI
+  (`XOMTRA_HA_REQUIRE_MFA`) as "the user has it turned on"; whether HA asked for the
+  second factor at this sign-in is HA's decision (the trusted networks provider skips
+  it), so do not use trusted networks where xomtra's sign-in page is reached. If HA's
   sign-in page is reachable from the internet, also turn on HA's `ip_ban_enabled` and
   `login_attempts_threshold`.
 * xomtra learns about removed or deactivated HA users from HA's user list, which only
   an administrator token can read. The admin GUI reads it every 5 minutes with
   xomtra's own HA connection (the MCP server holds no HA token at all). With a token of
   a user without admin rights, as recommended, a user removed or deactivated in HA keeps
-  the connector until the session ends or an administrator disconnects them on the page
-  Access.
+  the connector until the session ends (at most 30 days after the sign-in, ADR 098) or
+  an administrator disconnects them on the page Users.
 * Audit records carry `idp = ha`, the HA user id as subject and the HA display name.
   Every sign-in of the connector is recorded as `connector:sign_in` (allowed or denied,
   with `ha_token_revoked`), a refused session as `connector:session_refused`, role

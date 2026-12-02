@@ -86,7 +86,7 @@ Caddy obtains and renews the certificate itself (Let's Encrypt, ACME DNS-01).
 | # | What | Why / watch out |
 | --- | --- | --- |
 | 1 | **The domain's DNS at Cloudflare** (the free plan is enough) | the `xomtra-caddy` image has only the `caddy-dns/cloudflare` plugin; other DNS providers are not supported yet |
-| 2 | **A Cloudflare API token** with *Zone → DNS → Edit*, limited **to this zone only** (optionally also to your public IP) → `.env` `CLOUDFLARE_API_TOKEN` | Caddy uses it to create the `_acme-challenge` record at every issue and renewal; do not delete it |
+| 2 | **A Cloudflare API token** with *Zone → DNS → Edit* and *Zone → Zone → Read*, limited **to this zone only** (optionally also to your public IP) → `.env` `CLOUDFLARE_API_TOKEN` ([how](claude-connector.md#cloudflare-api-token)) | Caddy uses it to create the `_acme-challenge` record at every issue and renewal; do not delete it, rotate it at least once a year |
 | 3 | The A record **DNS only** (grey cloud), not proxied | behind Cloudflare's proxy Caddy would not see Claude's addresses and the IP filter could not work |
 | 4 | If the domain has a **CAA** record, it must allow `letsencrypt.org` | otherwise issuing fails |
 | 5 | `XOMTRA_PUBLIC_HOST` / `XOMTRA_BASE_URL` = exactly this name, `ACME_EMAIL` | the certificate is for this name; Let's Encrypt writes to the e-mail address |

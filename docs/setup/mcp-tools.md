@@ -112,8 +112,9 @@ strongest pairs to `catalog.finding` (view `catalog_finding`, `finding_type =
    The run logs the histogram of p- and q-values (no entity names) for the
    calibration of `q`.
    Every run records its **confidence** (ADR 067), returned by `get_findings` per
-   window: `low` with fewer than 30 analysed series or less than 80 % of the analysed
-   entities in an area. The thresholds stay the same (false correlations of a small or
+   window: `low` with fewer than 30 analysed series, less than 80 % of the analysed
+   entities in an area, or without an analysed presence entity (person, device
+   tracker, zone, presence sensor). The thresholds stay the same (false correlations of a small or
    poorly described home are strong ones with a cause the analysis cannot see, a
    stricter threshold does not remove them); a low-power run's correlations are
    hypotheses, and assigning areas in Home Assistant raises the confidence.
@@ -253,7 +254,13 @@ After the correlations, `catalog_daily` looks at every series of the same hourly
   the median of the same local hour of the week over the 56 days before
   (`XOMTRA_ANOMALY_BASELINE_DAYS`; an hour of the week with fewer than 3 values uses
   the hour of the day). The deviation is scaled by the robust standard deviation
-  (1.4826 × MAD) of that hour, shrunk towards the series' overall one. Hours with
+  (1.4826 × MAD) of that hour, shrunk towards the series' overall one. The level of
+  the usual week then follows the last 14 days of the baseline (the median deviation
+  of the series over them, ADR 117), so the end of a seasonal trend is not compared
+  with its middle; the shape of the week stays that of the 56 days. The price: a
+  deviation that has covered most of those 14 days (a stuck sensor, a heater or PV
+  fault of two weeks and more) is part of the usual level and no longer an anomaly; a
+  `change_point` reports it while it is less than 30 days old. Hours with
   `|z| >= 4` (`XOMTRA_ANOMALY_Z`) of the same sign form an episode (one normal hour in
   between is bridged); one finding per episode, at most 3 per series: `score` = peak z,
   `n_eff` = anomalous hours, `observed`/`expected` = mean value and usual value of
@@ -302,6 +309,15 @@ Flags (the finding is kept but ranked last and hidden by `get_findings` by defau
 was itself unusual: mean `|z| >= 3` over the episode, or a shift of 3 at the same day),
 `level_shift` (an anomaly after a change point of the same series: the level changed,
 the hours are not unusual for the new one).
+
+An anomaly that starts at or after a reported change point of the same series and
+deviates in the direction of its shift is not reported at all (ADR 118): it is the same
+event, which the user sees once, as the change point (e.g. the heating turned on in
+autumn). Change points are reported only in the last 30 days, so the merge reaches
+no further back; within them, a later deviation in the same direction (a second rise)
+is part of the change point too. The run counts them
+(`significance.anomaly.merged_into_change_point`). An
+anomaly in the other direction stays, flagged `level_shift`.
 
 ```sh
 sudo docker compose exec dagster-daemon xomtra-ingest anomalies

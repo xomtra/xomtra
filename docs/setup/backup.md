@@ -58,29 +58,46 @@ Stop the stack for the time of the copy (minutes), copy the volumes, start it ag
 Nothing is lost: after the start the live stream fills the gap from the Home Assistant
 history (catch-up, up to 10 days), and the hourly ingest picks up the statistics.
 
-In `xomtra/deploy/compose`:
+Copy the block into a terminal on the server, from any directory: it finds the
+installation, stops it, packs the four volumes and `.env` into
+`~/xomtra-backup/<date>` (the directory is yours with mode 0700; the archives are written
+by root with mode 0600, so the restore below and `sudo` can read them) and starts it again, also when a step
+fails.
 
 ```bash
-B=~/xomtra-backup/$(date +%F-%H%M); mkdir -p "$B"
+(
+set -eu
+D=$(docker ps -a --filter label=com.docker.compose.project=xomtra \
+  --format '{{.Label "com.docker.compose.project.working_dir"}}' | head -n 1)
+case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" >&2; exit 1;; esac
+B="$HOME/xomtra-backup/$(date +%F-%H%M)"
+mkdir -p "$B" && chmod 700 "$HOME/xomtra-backup" "$B"
+cd "$D"
+trap 'docker compose up -d' EXIT
 docker compose stop
 for v in secrets postgres-data seaweedfs-data caddy-data; do
-  docker run --rm -v xomtra_$v:/v:ro -v "$B":/b alpine tar czf /b/$v.tgz -C /v .
+  docker run --rm -v "xomtra_$v":/v:ro -v "$B":/b alpine \
+    sh -c "umask 077 && tar czf /b/$v.tgz -C /v ."
 done
-[ ! -f .env ] || cp .env "$B/"   # if you have one
-docker compose up -d
+[ ! -f .env ] || cp -p .env "$B/"
 ls -lh "$B"
+echo "Backup in $B (it holds every key: keep it like a password)"
+)
 ```
 
 ### Restore a cold backup
 
 On the same version of xomtra as the backup (upgrade afterwards). On a new machine
-download and unpack that release first ([Docker Compose, step 1](docker.md#1-start))
-without starting it; on the same machine remove the old stack first with `docker compose down -v`
-(this deletes its volumes).
+download and unpack that release first with the block of [Docker Compose, step 1](docker.md#1-install),
+its `VERSION=` set to the version of the backup and without its last two `docker compose`
+lines, so that it does not start. On the same machine keep the stack directory: in it remove the old stack with
+`docker compose down -v` (this deletes its volumes), and in the block below `cd` to that
+directory instead of `~/xomtra/deploy/compose`.
 
 ```bash
+cd ~/xomtra/deploy/compose               # the stack directory
 B=~/xomtra-backup/<date>                 # the backup to restore
-[ ! -f "$B/.env" ] || cp "$B/.env" .    # if the backup has one
+[ ! -f "$B/.env" ] || cp -p "$B/.env" .  # if the backup has one (mode 0600)
 docker compose create                    # creates the containers and empty volumes
 for v in secrets postgres-data seaweedfs-data caddy-data; do
   docker run --rm -v xomtra_$v:/v -v "$B":/b:ro alpine tar xzf /b/$v.tgz -C /v
@@ -97,7 +114,7 @@ not know is done, and every run is idempotent. The lake is copied with
 [rclone](https://rclone.org) in its official container, over the internal network of
 the stack, with the S3 keys from the volume `secrets`.
 
-In `xomtra/deploy/compose` (if you changed `S3_BUCKET` in `.env`, use that name
+In the [stack directory](docker.md#find-the-stack-directory) (if you changed `S3_BUCKET` in `.env`, use that name
 instead of `xomtra` in `lake:xomtra`):
 
 ```bash
@@ -140,7 +157,7 @@ without starting it, on the same machine after `docker compose down -v`. Define 
 `RCLONE` and `lake_rclone` as above, with `B` pointing to the backup.
 
 ```bash
-[ ! -f "$B/.env" ] || cp "$B/.env" .    # if the backup has one
+[ ! -f "$B/.env" ] || cp -p "$B/.env" .  # if the backup has one (mode 0600)
 docker compose create                    # creates the containers and empty volumes
 for v in secrets caddy-data; do
   docker run --rm -v xomtra_$v:/v -v "$B":/b:ro alpine tar xzf /b/$v.tgz -C /v

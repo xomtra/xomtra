@@ -150,3 +150,51 @@ def test_planted_stages_narrow_to_recall() -> None:
         assert st["detected"] >= st["candidate"] >= st["raw_p"] >= st["found"]
         assert st["found"] == s["recall_by_magnitude"][k]
     assert s["candidates_median"] is not None
+
+
+def test_anomalies_are_counted_per_scanned_series_week() -> None:
+    """ADR 079: the denominator is the scanned week, the whole grid is reported beside."""
+    rng = np.random.default_rng(3)
+    houses = [fake_house(f"h{i:02d}", rng) for i in range(4)]
+    mixed = ch.mixed_grid(houses, 90, 2, np.random.default_rng(0))
+    assert mixed is not None
+    grid = mixed[0]
+    m = ch.RunMetrics(seed=0, houses=4, series=len(grid.series), cross_pairs=0)
+    ch.score_anomalies(m, grid, ch.an.AnomalyParams(timezone="UTC"), rng)
+    series = len(ch.corr.clean(grid, 0.7, None).series)
+    assert m.series_weeks == series  # recent_days = 7: one week per series
+    assert m.series_weeks_grid >= 12 * series  # about 13 weeks
+    out = ch.summarise([m], 2)
+    rate = out["anomalies_per_100_series_weeks"]
+    grid_rate = out["anomalies_per_100_series_weeks_of_grid"]
+    assert rate == round(100 * m.anomalies / m.series_weeks, 4)
+    assert grid_rate == round(100 * m.anomalies / m.series_weeks_grid, 4)
+
+
+def test_the_anomalies_merge_into_change_points(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The cross-household null measures the nightly pipeline, with the merge (ADR 118)."""
+    rng = np.random.default_rng(3)
+    mixed = ch.mixed_grid([fake_house(f"h{i:02d}", rng) for i in range(4)], 90, 2, rng)
+    assert mixed is not None
+    calls: list[tuple[object, object, object]] = []
+    merged = [{"entity_id": "merged"}]
+
+    def spy(found: list[dict[str, object]], cps: object, params: object) -> tuple[list, int]:
+        calls.append((found, cps, params))
+        return merged, len(found)
+
+    monkeypatch.setattr(ch.an, "merge_into_change_points", spy)
+    params = ch.an.AnomalyParams(timezone="UTC")
+    found, n_cps = ch._anomalies(mixed[0], params)
+    assert len(calls) == 1
+    given, cps, used = calls[0]
+    assert used is params
+    assert isinstance(cps, list)
+    expected, _ = ch.an.detect_change_points_v2(mixed[0], params)
+    assert cps == expected  # the change points of the grid, as the run finds them
+    assert n_cps == len(expected)
+    detected, _ = ch.an.detect_anomalies_v2(
+        mixed[0], params, ch.an._shift_hours(mixed[0], expected)
+    )
+    assert given == detected  # the anomalies of the grid go into the merge
+    assert found is merged  # the merged anomalies are what the null counts

@@ -7,6 +7,11 @@ name: PR rules
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]
+  # ADR 120: the maintainer's approval is the last step before merge. Running again then
+  # reads the base branch's migrations as they are at that moment, so a number taken by
+  # a merge since the last push is caught. A manual "Re-run job" does the same.
+  pull_request_review:
+    types: [submitted]
 
 permissions: {}
 

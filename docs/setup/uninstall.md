@@ -6,7 +6,7 @@ Assistant. xomtra never changed anything in Home Assistant itself, so nothing el
 to be undone there. (The Home Assistant add-on is removed in Home Assistant: Settings →
 Add-ons → xomtra → Uninstall.)
 
-> **This cannot be undone.** Step 2 deletes the history collected by xomtra (the lake),
+> **This cannot be undone.** Deleting everything (step 2) deletes the history collected by xomtra (the lake),
 > its catalog and settings, the issued tokens, the internal passwords and keys (volume
 > `secrets`) and the local certificate authority (volume `caddy-data`). Without the
 > volume `secrets` a backup of the databases cannot be opened, and a new installation
@@ -14,54 +14,100 @@ Add-ons → xomtra → Uninstall.)
 > history; only xomtra's copy is deleted. If you might come back, make the backup in
 > step 1 first.
 
-Run the commands on the server in `xomtra/deploy/compose` (the directory where you ran
-`docker compose up`).
+Run the blocks on the server, from any directory: each finds the installation itself.
 
-## 1. Back up the volumes (optional)
+## 1. Back up (optional)
 
-Stop the stack so that the databases are consistent, then pack every volume of the
-project into `~/xomtra-backup`:
+The cold backup from [backup.md](backup.md#cold-backup-simplest): it stops the stack,
+packs the volumes `secrets`, `postgres-data`, `seaweedfs-data`, `caddy-data` and
+`.env` into `~/xomtra-backup/<date>` and starts the stack again (also when the backup
+fails). The other volumes (`caddy-config`, `mcp-data`, `ingest-data`) hold only Caddy's
+autosaved config, temporary query files and Dagster logs, which a new installation
+recreates ([backup.md](backup.md#what-to-back-up)).
 
 ```bash
+(
+set -eu
+D=$(docker ps -a --filter label=com.docker.compose.project=xomtra \
+  --format '{{.Label "com.docker.compose.project.working_dir"}}' | head -n 1)
+case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" >&2; exit 1;; esac
+B="$HOME/xomtra-backup/$(date +%F-%H%M)"
+mkdir -p "$B" && chmod 700 "$HOME/xomtra-backup" "$B"
+cd "$D"
+trap 'docker compose up -d' EXIT
 docker compose stop
-mkdir -p ~/xomtra-backup
-for v in $(docker volume ls -q --filter label=com.docker.compose.project=xomtra); do
-  docker run --rm -v "$v":/v:ro -v ~/xomtra-backup:/b alpine \
-    tar czf "/b/$v.tgz" -C /v .
+for v in secrets postgres-data seaweedfs-data caddy-data; do
+  docker run --rm -v "xomtra_$v":/v:ro -v "$B":/b alpine \
+    sh -c "umask 077 && tar czf /b/$v.tgz -C /v ."
 done
-cp .env ~/xomtra-backup/ 2>/dev/null   # if you have one
-ls -lh ~/xomtra-backup
+[ ! -f .env ] || cp -p .env "$B/"
+ls -lh "$B"
+echo "Backup in $B (it holds every key: keep it like a password)"
+)
 ```
 
-The archive `xomtra_secrets.tgz` contains every internal password and key, and `.env`
-may contain the Home Assistant token: keep the backup like a password, not in a shared
-folder. Afterwards `docker rmi alpine` removes the helper image.
-To restore it later, see [backup.md](backup.md#restore-a-cold-backup) (here the
-archives are named after the Docker volume, e.g. `xomtra_secrets.tgz`).
+The archive `secrets.tgz` contains every internal password and key, and `.env` may
+contain the Home Assistant token: keep the backup like a password, not in a shared
+folder. Afterwards `docker rmi alpine` removes the helper image. To restore it later,
+see [backup.md](backup.md#restore-a-cold-backup).
 
 ## 2. Remove the server
 
+**Only stop it, keep the data.** If you may come back, stop xomtra instead of deleting
+it. It no longer runs (not even after a reboot), and its data stay in the Docker volumes;
+`docker compose up -d` in the printed directory, or the [upgrade](docker.md#upgrade),
+starts it again:
+
 ```bash
+(
+set -eu
+D=$(docker ps -a --filter label=com.docker.compose.project=xomtra \
+  --format '{{.Label "com.docker.compose.project.working_dir"}}' | head -n 1)
+case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" >&2; exit 1;; esac
+cd "$D"
+docker compose stop
+echo "xomtra is stopped; its data stay in the Docker volumes and $D."
+echo "Start it again with: cd $D && docker compose up -d"
+)
+```
+
+**Delete everything.** The block lists the volumes it deletes and asks you to type
+`DELETE`; anything else stops it without a change. It then deletes the containers, the
+networks, the volumes of the project `xomtra` (`secrets`, `postgres-data`,
+`seaweedfs-data`, `caddy-data`, `caddy-config`, `mcp-data`, `ingest-data`, in Docker
+named `xomtra_…`), the images it used (`ghcr.io/xomtra/xomtra-*`, `postgres`,
+`chrislusf/seaweedfs`; one that another container still uses is kept, and Docker says
+so), the directory `xomtra` of the installation with `.env` and its copies, and the dangling
+image layers of the whole machine (`docker image prune -f`). It ends with `Volumes left: 0`.
+
+```bash
+(
+set -eu
+D=$(docker ps -a --filter label=com.docker.compose.project=xomtra \
+  --format '{{.Label "com.docker.compose.project.working_dir"}}' | head -n 1)
+case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" >&2; exit 1;; esac
+R=$(cd "$D/../.." && pwd)
+case "$R" in /|"$HOME") echo "Refusing to delete $R" >&2; exit 1;; */xomtra) ;; *) exit 1;; esac
+[ -f "$D/compose.yaml" ] || { echo "No compose.yaml in $D" >&2; exit 1; }
+echo "This deletes xomtra in $R with ALL its data (history, settings, tokens, keys):"
+docker volume ls -q --filter label=com.docker.compose.project=xomtra
+printf 'This cannot be undone. Type DELETE to continue: '
+read -r answer < /dev/tty
+[ "$answer" = DELETE ] || { echo "Nothing deleted."; exit 1; }
+cd "$D"
 docker compose down -v --rmi all --remove-orphans
-```
-
-This stops and deletes the containers and the networks of the project `xomtra`, its
-volumes (`-v`: `secrets`, `postgres-data`, `seaweedfs-data`,
-`caddy-data`, `caddy-config`, `mcp-data`, `ingest-data`, in Docker named `xomtra_…`)
-and the images it used (`--rmi all`: `ghcr.io/xomtra/xomtra-*`, `postgres`,
-`chrislusf/seaweedfs`). An image that another container on this machine still uses is
-kept, and Docker says so.
-
-Check that nothing is left, then delete the downloaded release (with `.env`) and unused
-image layers:
-
-```bash
-docker ps -a --filter label=com.docker.compose.project=xomtra       # empty
-docker volume ls --filter label=com.docker.compose.project=xomtra   # empty
-cd ../../.. && rm -rf xomtra xomtra-*-compose.tar.gz SHA256SUMS       # the release directory
-docker image rm $(docker images -q ghcr.io/sigstore/cosign/cosign) 2>/dev/null   # cosign container, if used
+cd /
+rm -rf "$R"
 docker image prune -f
+echo "Done. Volumes left: $(docker volume ls -q --filter label=com.docker.compose.project=xomtra | wc -l)"
+)
 ```
+
+A backup in `~/xomtra-backup` stays; delete it yourself once you do not need it. An
+installation made with an older guide may have left the downloaded `xomtra-*-compose.tar.gz`,
+`xomtra-*-images.env` and `SHA256SUMS` next to the directory `xomtra`; delete them too.
+If you verified images with cosign in its container, remove that image with
+`docker image rm $(docker images -q ghcr.io/sigstore/cosign/cosign)`.
 
 If you reserved an address or added a DNS name (`XOMTRA_LOCAL_HOST`) in your router or
 DNS server for xomtra, remove that entry too.

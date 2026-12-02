@@ -587,7 +587,9 @@ class MemoryStore:
             self.state = initial
         return self.state, self.trust
 
-    def save_attempt(self, state: State, now: datetime, result: str, feed: Any = None) -> None:
+    def save_attempt(
+        self, state: State, now: datetime, result: str, feed: Any = None, **_: Any
+    ) -> None:
         self.state = state
         self.results.append(result)
         if feed is not None:
@@ -748,11 +750,59 @@ def test_result_names_the_rule_never_the_content(caplog: pytest.LogCaptureFixtur
         run(store, files)
     run(store, None, fail=urllib.error.HTTPError(MARKER, 500, MARKER, None, None))  # type: ignore[arg-type]
     run(store, None, fail=OSError(MARKER))
-    assert len(store.results) == 5
+    # Each attempt is stored first as "attempt started" (fail-closed, #162), then its result.
+    assert [r for r in store.results if r != "attempt started"] == store.results[1::2]
+    assert len(store.results[1::2]) == 5
     for result in store.results:
         assert MARKER not in result
         assert len(result) <= 80
     assert MARKER not in caplog.text
+
+
+class ReadOnlyStore(MemoryStore):
+    """Reads work, writes are refused (disk full, a lost grant on news.feed_state)."""
+
+    def save_attempt(
+        self, state: State, now: datetime, result: str, feed: Any = None, **_: Any
+    ) -> None:
+        raise RuntimeError("could not extend file: No space left on device")
+
+
+def test_nothing_is_downloaded_when_the_state_cannot_be_stored() -> None:
+    """Fail-closed (maintainer 2026-12-01, #162): no request and no count mark."""
+    for _ in range(5):  # as after five restarts
+        result, opener = run(ReadOnlyStore(), signed(doc(5)))
+        assert result == "store failed"
+        assert opener.requests == []
+
+
+def test_the_attempt_is_stored_before_the_request() -> None:
+    """A crash during the download leaves the count mark spent and a retry scheduled."""
+    store = MemoryStore()
+    opener = FakeOpener(signed(doc(5)))
+    seen: list[tuple[str, int, State]] = []
+    save = store.save_attempt
+
+    def recording(state: State, now: datetime, result: str, feed: Any = None, **kw: Any) -> None:
+        seen.append((result, len(opener.requests), state))  # requests made so far
+        save(state, now, result, feed, **kw)
+
+    store.save_attempt = recording  # type: ignore[method-assign]
+    news.attempt(
+        store,
+        State(first_due=NOW - timedelta(days=1)),
+        NOW,
+        version="0.12.0",
+        edition="addon",
+        count_enabled=True,
+        keys=KEYS,
+        open_=opener,  # type: ignore[arg-type]
+    )
+    (first, before, claimed), (last, after, _) = seen
+    assert (first, before) == ("attempt started", 0)  # stored before any request
+    assert claimed.counted_day == NOW.date()
+    assert claimed.retry_at is not None
+    assert (last, after) == ("ok seq=5 key=k1", 2)
 
 
 def test_unexpected_error_does_not_leave_the_attempt() -> None:
@@ -1083,3 +1133,24 @@ def test_overlapping_attempt_cannot_store_a_revoked_key_file(pg: tuple[Any, str]
     )
     assert _rows(connect, "SELECT key_name FROM news.feed_state") == [("k2",)]
     assert _rows(connect, "SELECT title->>'en' FROM news.item") != [("Attacker",)]
+
+
+@pytest.mark.postgres
+@needs_pg
+def test_the_claim_of_postgres_refuses_a_changed_schedule(pg: tuple[Any, str]) -> None:
+    """PostgresNewsStore.save_attempt(expected=...) itself: a schedule stored by another
+    process since the load means StaleAttemptError and an unchanged row (#215 review)."""
+    from hacore.news.store import PostgresNewsStore, StaleAttemptError
+
+    connect, _ = pg
+    store = PostgresNewsStore(connect)
+    loaded, _ = store.load(State(first_due=NOW - timedelta(days=1)))
+    other = State(first_due=loaded.first_due, done_day=NOW.date())  # another process finished
+    store.save_attempt(other, NOW, "ok seq=5 key=k1")
+    claim = State(first_due=loaded.first_due, failures=1, failure_day=NOW.date())
+    with pytest.raises(StaleAttemptError):
+        store.save_attempt(claim, NOW, "attempt started", expected=loaded)
+    assert store.load(loaded)[0] == other
+    # with the current schedule as expected the claim is stored
+    store.save_attempt(claim, NOW, "attempt started", expected=other)
+    assert store.load(loaded)[0] == claim

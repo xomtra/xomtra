@@ -2,7 +2,7 @@
 # Postgres (DuckLake catalog, audit, tokens), the worker (live stream + scheduled jobs),
 # the MCP server for the LAN (local access, ADR 056) and the admin GUI (Ingress, ADR 070).
 name: xomtra
-version: "0.13.0"
+version: "0.13.1"
 slug: xomtra
 description: History and analyses of your Home Assistant for Claude (MCP server)
 url: https://xomtra.com
@@ -39,6 +39,8 @@ options:
   states_retention_days: 90
   statistics_5min_retention_days: 90
   statistics_hour_retention_days: 1825
+  news: true
+  news_count: true
 # Optional options (schema "?") stay out of the defaults: the Supervisor validates an
 # empty string against the type and refuses to start (url? does not accept "").
 schema:
@@ -46,5 +48,7 @@ schema:
   states_retention_days: int(1,3650)
   statistics_5min_retention_days: int(1,3650)
   statistics_hour_retention_days: int(1,3650)
+  news: bool
+  news_count: bool
   mcp_url: url?
   analysis_memory_budget: match(^[ \t]*[0-9]+([.,][0-9]+)?[ \t]*[KMGTkmgt]([iI]?[bB])?[ \t]*$)?
