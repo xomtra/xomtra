@@ -471,6 +471,13 @@ def test_the_counts_have_one_reader() -> None:
     assert code.count("flagged(") == 2  # the definition and rounds()
     assert code.count("rounds(") == 2  # the definition and rounds_note()
     assert code.count("rounds_note(") == 2  # the definition and finish()
+    assert code.count("title={STATE_TITLE}::") == 1  # the one writer: finish()
+
+
+def test_a_stated_number_that_is_no_int_keeps_the_comment(monkeypatch, capsys) -> None:
+    fake = Fake(body="Review rounds: " + "9" * 5000)
+    assert drive(monkeypatch, capsys, fake, [high()])[0] == 1
+    assert "Review rounds: could not be counted" in fake.posted[-1]
 
 
 def test_a_pr_with_too_many_commits_is_not_counted(monkeypatch, capsys) -> None:

@@ -874,7 +874,8 @@ def rounds_note(repo: str, pr: dict[str, Any], number: int) -> list[str]:
         n = rounds(repo, number, pr["head"]["sha"])
         small = pr_rules.changed_lines(listing(f"/repos/{repo}/pulls/{number}/files"))
         budget = SMALL_BUDGET if small < pr_rules.SMALL_PR else ROUND_BUDGET
-        stated = pr_rules.ROUNDS.search(pr.get("body") or "")
+        found = pr_rules.ROUNDS.search(pr.get("body") or "")
+        stated = int(found.group(1)) if found else None
     except Exception as err:
         print(f"::warning::The review rounds could not be counted ({type(err).__name__}).")
         return [f"Review rounds: could not be counted ({md(type(err).__name__)}).", ""]
@@ -885,8 +886,8 @@ def rounds_note(repo: str, pr: dict[str, Any], number: int) -> list[str]:
             "in the PR; the maintainer decides them (checklist part B). A finding of high "
             "severity always blocks."
         )
-    if stated and int(stated.group(1)) != n:
-        out.append(f"⚠️ The description says {stated.group(1)} rounds; this script counts {n}.")
+    if stated is not None and stated != n:
+        out.append(f"⚠️ The description says {stated} rounds; this script counts {n}.")
     return [*out, ""]
 
 
