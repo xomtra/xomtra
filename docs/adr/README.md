@@ -2,9 +2,10 @@
 
 xomtra records its decisions as numbered ADRs (architecture decision records). The
 full records live in the maintainer's project records; this page is their public index.
-Selected key decisions are published here in full, in English; their numbers in the table link to them. Every ADR states
-the decision, the alternatives and the reason; the [development rules](../development.md)
-and the pull request template cite them by number.
+Selected key decisions are published here in full, in English; their numbers in the
+table link to them. Every ADR states the decision, the alternatives and the reason; the
+[development rules](../development.md) and the pull request template cite them by number.
+A published text may cite an ADR that is only in the index below.
 
 - One series of numbers for all repositories of the project. A rejected, superseded or
   deferred number stays in the list and is never reused.
@@ -42,7 +43,7 @@ and the pull request template cite them by number.
 | 039 | `query_sql`: SQL guard and a locked-down DuckDB | Implemented | 2026-11-23 |
 | 040 | Audit of MCP calls in Postgres, insert-only, fail-closed, 90 days | Implemented | 2026-11-23 |
 | 041 | Admin GUI and Dagster UI only from the admin network and with the Admin role | Implemented | 2026-11-23 |
-| 042 | Correlations: hourly grid, residuals, lag 0–24 h, false discovery rate | Implemented | 2026-11-23 |
+| [042](042-correlations.md) | Correlations: hourly grid, residuals, lag 0–24 h, false discovery rate | Implemented | 2026-11-23 |
 | 043 | Outdoor temperature from the Open-Meteo archive | Implemented | 2026-11-23 |
 | 044 | Entities excluded from ingest and analysis by Home Assistant labels | Implemented | 2026-11-23 |
 | 045 | Release management: SemVer tags, the release promotes the images built by CI on `main` | Implemented | 2026-11-24 |
@@ -81,8 +82,8 @@ and the pull request template cite them by number.
 | 078 | Analysis window sized by memory; retention unchanged | Accepted | 2026-11-29 |
 | 079 | Conditions on the analyses for Gate β and Gate 1.0 | Accepted | 2026-11-30 |
 | 080 | Guardrails also outside the MCP instructions | Implemented | 2026-11-26 |
-| 081 | Home Assistant sign-in first, Microsoft Entra ID optional | Implemented | 2026-11-27 |
-| 084 | Sign-in through Home Assistant without holding a Home Assistant token | Implemented | 2026-11-27 |
+| [081](081-sign-in-home-assistant-first.md) | Home Assistant sign-in first, Microsoft Entra ID optional | Implemented | 2026-11-27 |
+| [084](084-no-home-assistant-token-kept.md) | Sign-in through Home Assistant without keeping a Home Assistant token | Implemented | 2026-11-27 |
 | 086 | Working number (light Docker edition) | Superseded by 100 | 2026-11-28 |
 | 087 | Working number (schema migrations) | Superseded by 101 | 2026-11-28 |
 | 089 | Target architecture: a core and data plugins (only the first step started) | Accepted | 2026-11-27 |
@@ -93,7 +94,7 @@ and the pull request template cite them by number.
 | 094 | Retention periods set in the admin GUI | Implemented | 2026-11-28 |
 | 095 | Docker Compose only for the standard edition; the light edition only as the add-on | Implemented | 2026-11-28 |
 | 096 | Data bound to one Home Assistant instance | Implemented | 2026-11-28 |
-| 097 | What the Reader role does not see; roles and users kept in xomtra's database | Implemented | 2026-11-28 |
+| [097](097-roles-and-reader.md) | What the Reader role does not see; users and roles in xomtra | Implemented | 2026-11-28 |
 | 098 | Hardening of authentication ([docs/security.md](../security.md)) | Accepted | 2026-12-02 |
 | [099](099-gate-beta-and-gate-1-0.md) | Gate β and Gate 1.0 instead of one gate; work in progress and cadence | Accepted | 2026-11-28 |
 | 100 | Light Docker edition (after the beta starts) | Accepted | 2026-11-28 |
@@ -103,7 +104,7 @@ and the pull request template cite them by number.
 | 104 | Adoption of the development methodology 1.1 | Implemented | 2026-12-02 |
 | 105 | Methodology 1.2: pull requests from a bot account, AI review, CHANGELOG fragments | Implemented | 2026-11-29 |
 | 106 | No required commit signatures on pull requests to `main` | Implemented | 2026-11-29 |
-| 107 | Read only enforced by permissions, not only by code paths | Implemented | 2026-11-30 |
+| [107](107-read-only-enforced-by-permissions.md) | Read only enforced by permissions | Implemented | 2026-11-30 |
 | 108 | Effective time zone: admin setting, `XOMTRA_TIMEZONE`, Home Assistant, OS, UTC | Implemented | 2026-12-02 |
 | 109 | Named custom MCP roles | Rejected | 2026-11-29 |
 | 111 | Documentation chatbot on the website (implementation deferred) | Accepted | 2026-11-30 |
