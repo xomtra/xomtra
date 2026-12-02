@@ -15,8 +15,10 @@ from websockets.asyncio.server import serve
 from hacore.client import HAClient
 from hacore.errors import HAAuthError
 from hacore.ingest import backfill_history, sync_registries, sync_statistics
+from xomtra_testing import replay_ha
 from xomtra_testing.fake_ha import FakeHA
 from xomtra_testing.replay_ha import HOUR, ReplayHome, install, pump
+from xomtra_testing.replay_ha import main as replay_main
 
 NOW = datetime(2026, 11, 30, 10, 30, tzinfo=UTC)
 TOKEN = "replay-token-0123456789"
@@ -152,3 +154,45 @@ async def test_empty_token_refuses_everyone() -> None:
         with pytest.raises(HAAuthError):
             async with HAClient(f"http://127.0.0.1:{port}", ""):
                 pass
+
+
+def test_tick_by_tick_equals_one_window() -> None:
+    """The pump asks for one short window per tick: no state repeats at the window edges."""
+    home = make_home()
+    lower, upper = NOW.timestamp(), NOW.timestamp() + 6 * HOUR
+    for e in home.entities.values():
+        ticks: list[tuple[float, str]] = []
+        t = lower
+        while t < upper:
+            ticks += home.timeline(e, t, t + 7)
+            t += 7
+        assert ticks == home.timeline(e, lower, upper), e.entity_id
+
+
+@pytest.mark.parametrize("token", [None, "", "short-token"])
+async def test_cli_refuses_a_missing_or_short_token(
+    token: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("XOMTRA_FAKE_HA_TOKEN", raising=False)
+    if token is not None:
+        monkeypatch.setenv("XOMTRA_FAKE_HA_TOKEN", token)
+    with pytest.raises(SystemExit, match="XOMTRA_FAKE_HA_TOKEN"):
+        await replay_main(["--port", "0"])
+
+
+async def test_cli_listens_on_loopback_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, Any] = {}
+
+    class StopError(Exception):
+        pass
+
+    def fake_serve(_handler: Any, host: str, port: int, **kwargs: Any) -> Any:
+        seen.update(host=host, port=port, **kwargs)
+        raise StopError
+
+    monkeypatch.setenv("XOMTRA_FAKE_HA_TOKEN", TOKEN)
+    monkeypatch.setattr(replay_ha, "serve", fake_serve)
+    with pytest.raises(StopError):
+        await replay_main(["--history-days", "14", "--series", "8"])
+    assert seen["host"] == "127.0.0.1"
+    assert seen["max_size"] == 2**20

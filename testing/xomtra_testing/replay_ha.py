@@ -348,7 +348,8 @@ async def main(argv: list[str] | None = None) -> None:
     )
     fake = FakeHA(token=token)
     install(fake, home)
-    async with serve(fake.handler, args.host, args.port, max_size=None):
+    # Ingest sends only short commands; the answers (history) are not bounded by this.
+    async with serve(fake.handler, args.host, args.port, max_size=2**20):
         print(f"replay HA: {len(home.entities)} entities on port {args.port}", flush=True)
         await pump(fake, home)
 
