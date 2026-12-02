@@ -21,7 +21,7 @@ the website ([xomtra/website `README.md`](https://github.com/xomtra/website#clou
 | Add-on store and `latest`/`beta` tags (they keep pointing to the last release) | – | – |
 | Website and `news.xomtra.com` (Cloudflare Workers, no server to maintain) | – | – |
 | The news feed | admins show "news are not current"; installations keep the last valid file and nothing else happens | 14 days after the last signature |
-| Private vulnerability reporting, issues and discussions | no answer within the promised time | 48 working hours |
+| Private vulnerability reporting, issues and discussions | no answer within the promised time | 7 days for security reports ([SECURITY.md](../SECURITY.md)), 48 working hours for issues during the beta |
 | CI of `main`, Renovate pull requests | nothing is merged: every pull request needs the code owner's approval | at once |
 
 xomtra never updates itself. An unavailable maintainer therefore cannot break an
@@ -39,11 +39,10 @@ pinned release and follow [SECURITY.md](../SECURITY.md).
 ### Unplanned absence
 
 If the private part names a trusted person, it also says how they reach the sealed
-recovery material (break-glass). That person does not develop or release. They may only:
+recovery material (break-glass). That person does not develop, release or sign anything, and holds no
+signing key. They may only:
 
 - post a short notice in Discussions and pin it;
-- sign a news file with the operational key if they hold its sealed copy, saying that
-  releases are paused;
 - in a security emergency, ask GitHub to restrict the affected repository or ask
   Cloudflare to take a Worker down (see section 6).
 
@@ -73,9 +72,10 @@ Regular release: [releasing.md](releasing.md), weekly release train (ADR 103 poi
 
 A **security patch** follows the same steps, with these differences:
 
-1. Work on the fix in a temporary private fork of a draft security advisory
-   (Security › Advisories), not in a public pull request, while the issue is not public.
-2. The fix is a pull request labelled `security` with the checklist and an independent
+1. While the issue is not public, the fix is a pull request inside the temporary private
+   fork of a draft security advisory (Security › Advisories), never a public pull
+   request.
+2. That pull request is labelled `security` and has the checklist and an independent
    negative test ([development.md](development.md)). Its CHANGELOG fragment says what is
    fixed, not how to exploit it.
 3. Release it as a patch (`X.Y.Z+1`) with the upgrade test and the 24 h on the canary,
@@ -112,7 +112,8 @@ Lost or leaked:
 3. Sign the next tag with the new key; `release.yml` only checks that GitHub verifies it.
 4. If it leaked: check the tags of the repositories for tags you did not create. The tag
    ruleset lets only the organisation owner create, move or delete `v*` tags, so a leaked
-   key alone cannot publish a release.
+   signing key alone cannot publish a release, as long as the same key is not also an
+   SSH authentication key of that account (keep the two keys separate).
 
 ### 4.3 News keys
 
