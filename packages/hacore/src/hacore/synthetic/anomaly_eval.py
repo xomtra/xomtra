@@ -376,7 +376,9 @@ def _kept(
 def detect_open(h: Household, params: an.AnomalyParams) -> OpenRun:
     """The detection of :func:`hacore.anomalies.detect` with every gate open, and what a
     run with ``params`` keeps: the same functions, so the kept findings are the run's
-    (a test holds them equal)."""
+    (a test holds them equal). The anomalies take the change points the run reports, as
+    the run does: they only flag ``level_shift`` and leave days after a change out of
+    the reference, so the candidates, p and q of the anomalies are the run's."""
     grid = corr.clean(h.grid, params.min_coverage, params.outside_temp)
     wide = _open(params)
     cps, _ = an.detect_change_points_v2(grid, wide)

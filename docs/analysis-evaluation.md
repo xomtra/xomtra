@@ -153,10 +153,12 @@ once with them:
   `max_q`), `bh` (p at most `max_q`, q above it: lost to Benjamini-Hochberg), `weather`
   (the rule below), `top` (outside the top N of the run) and `merged` (merged into a
   change point that does not report it); `inconsistent` would mean this report and the
-  recall disagree (a test holds it at 0). With several candidates the one that got
+  recall disagree (a test on small households of two archetypes in every season holds
+  it at 0; the nightly report shows it if a larger run ever finds one). With several candidates the one that got
   furthest counts. It comes from one more detection with q up to 1, without the weather
-  rule and the top N: candidates, p and q do not depend on these, and a test holds what
-  it keeps equal to the run's findings. It changes no default and is not a condition of
+  rule and the top N: candidates, p and q do not depend on these (the anomalies take the
+  change points the run reports, as the run does), and a test holds what it keeps equal
+  to the run's findings. It changes no default and is not a condition of
   the gate; it is the evidence for the method of the recall of strong events (Gate 1.0).
 - **Weather rule (ADR 079):** the synthetic indoor climate follows the outside
   temperature, and so does a real one: a warm or cold spell moves many indoor series a
