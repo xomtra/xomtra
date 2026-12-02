@@ -72,21 +72,23 @@ def test_the_home_of_each_required_check_is_pinned() -> None:
 
 
 @pytest.mark.parametrize(
-    ("name", "owns"),
+    ("name", "check", "owns"),
     [
-        ("ai-review", True),
-        (" AI-Review ", True),
-        ("ai-review (x)", False),
-        ("${{ 'ai-review' }}", False),
-        ("ai-${{ x }}", False),
-        ("${{ x }} (HA current)", False),
-        ("contract (HA ${{ matrix.ha }})", True),
-        ("contract (${{ matrix.ha }})", True),
-        ("other (HA ${{ matrix.ha }})", False),
+        ("ai-review", "ai-review", True),
+        (" AI-Review ", "ai-review", True),
+        ("ai-review (x)", "ai-review", False),
+        ("${{ 'ai-review' }}", "ai-review", False),
+        ("ai-${{ x }}", "ai-review", False),
+        ("${{ x }} (HA current)", "contract (HA current)", False),
+        ("contract (HA ${{ matrix.ha }})", "contract (HA current)", True),
+        ("contract (${{ matrix.ha }})", "contract (HA current)", True),
+        ("other (HA ${{ matrix.ha }})", "contract (HA current)", False),
+        ("contract", "contract (HA current)", False),
     ],
 )
-def test_only_a_fixed_name_makes_a_workflow_the_home_of_a_check(name: str, owns: bool) -> None:
-    check = "contract (HA current)" if name.startswith(("contract", "${{ x }} (")) else "ai-review"
+def test_only_a_fixed_name_makes_a_workflow_the_home_of_a_check(
+    name: str, check: str, owns: bool
+) -> None:
     assert rules._owns(name, check) is owns
 
 
@@ -127,7 +129,21 @@ def test_required_checks_takes_only_github_actions_checks(
     ]
     monkeypatch.setattr(rules, "_get", lambda url: urls.append(url) or answer)
     assert rules.required_checks("o/r", "release/x") == {"ai-review", "any-app", "lint"}
-    assert urls == ["https://api.github.com/repos/o/r/rules/branches/release/x?per_page=100"]
+    assert urls == ["https://api.github.com/repos/o/r/rules/branches/release/x?per_page=100&page=1"]
+
+
+def test_required_checks_reads_every_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    other = {"type": "pull_request", "parameters": {}}
+    checks = {
+        "type": "required_status_checks",
+        "parameters": {"required_status_checks": [{"context": "ai-review"}]},
+    }
+    pages = {1: [other] * 100, 2: [other, checks]}
+    monkeypatch.setattr(rules, "_get", lambda url: pages[int(url.rsplit("=", 1)[1])])
+    assert rules.required_checks("o/r", "main") == {"ai-review"}
+    monkeypatch.setattr(rules, "_get", lambda url: [other] * 100)
+    with pytest.raises(RuntimeError):
+        rules.required_checks("o/r", "main")
 
 
 def test_workflow_texts_reads_the_given_ref(monkeypatch: pytest.MonkeyPatch) -> None:

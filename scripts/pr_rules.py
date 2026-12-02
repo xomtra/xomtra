@@ -475,13 +475,17 @@ def required_checks(repo: str, branch: str) -> set[str]:
     """Names of the checks of GitHub Actions the rulesets require on ``branch``."""
     url = f"https://api.github.com/repos/{repo}/rules/branches/{urllib.parse.quote(branch)}"
     names: set[str] = set()
-    for rule in _get(url + "?per_page=100"):
-        if rule.get("type") != "required_status_checks":
-            continue
-        for check in rule.get("parameters", {}).get("required_status_checks", []):
-            if check.get("integration_id") in (None, ACTIONS_APP):
-                names.add(check["context"])
-    return names
+    for page in range(1, 11):
+        rules = _get(f"{url}?per_page=100&page={page}")
+        for rule in rules:
+            if rule.get("type") != "required_status_checks":
+                continue
+            for check in rule.get("parameters", {}).get("required_status_checks", []):
+                if check.get("integration_id") in (None, ACTIONS_APP):
+                    names.add(check["context"])
+        if len(rules) < 100:
+            return names
+    raise RuntimeError("more than 1000 rules on the base branch; pr-rules reads no further")
 
 
 def workflow_texts(repo: str, ref: str, paths: list[str] | None = None) -> dict[str, str]:

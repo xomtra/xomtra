@@ -381,10 +381,13 @@ stored, the caller gets an error instead of the data.
   is a check's home only through the same name, or an expression only inside a bracketed
   suffix (`contract (HA ${{ matrix.ha }})`). The required checks come from the rules of
   the base branch through the API, not from a list in the script; none read, or an API
-  error, fails the job. The limit: the fake job also runs, and GitHub takes the latest run of a name,
-  so a pull request that fakes `pr-rules` itself can still show it green; the red run of
-  the real `pr-rules` stays in the list of checks, and the maintainer checks the job names
-  of every change to `.github/workflows/` (checklist in
+  error, fails the job. The limit: the check runs only from the pull request's own
+  `.github/workflows/pr-rules.yml`. A pull request that fakes a job named `pr-rules`
+  can show it green: GitHub takes the latest run of a name, and if the pull request also
+  removes or disables `pr-rules.yml`, no real run exists at all. Only pinning the
+  workflow file in a ruleset closes that (an idea in the maintainer's backlog); until
+  then the maintainer checks every change to `.github/workflows/`, above all to
+  `pr-rules.yml` and `ai-review.yml`, and the job names (checklist in
   [development.md](development.md)). Moving a required check to another workflow file
   needs the maintainer to change the ruleset for that merge.
 
