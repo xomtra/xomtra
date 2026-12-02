@@ -37,7 +37,9 @@ def _stub(bin_dir: Path, name: str, body: str) -> None:
     path.chmod(0o755)
 
 
-def run(tmp_path: Path, *, sums: str | None = None, cosign_rc: int = 0) -> tuple[int, str]:
+def run(
+    tmp_path: Path, *, sums: str | None = None, cosign_rc: int = 0, docker: str | None = None
+) -> tuple[int, str]:
     release = tmp_path / "release"
     release.mkdir()
     files = {
@@ -54,7 +56,11 @@ def run(tmp_path: Path, *, sums: str | None = None, cosign_rc: int = 0) -> tuple
     # curl -fsSLO <url>: copy the file of that name from the fake release.
     _stub(bin_dir, "curl", f'cp "{release}/$(basename "${{!#}}")" .\n')
     _stub(bin_dir, "cosign", f"exit {cosign_rc}\n")
-    _stub(bin_dir, "docker", f'echo docker "$@" >> "{tmp_path}/docker.calls"\nexit 1\n')
+    _stub(
+        bin_dir,
+        "docker",
+        f'echo docker "$@" >> "{tmp_path}/docker.calls"\n' + (docker or "exit 1\n"),
+    )
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "OUT": str(tmp_path / "out")}
     proc = subprocess.run(  # noqa: S603
         ["/bin/bash", str(SCRIPT), f"v{VERSION}"],
@@ -65,6 +71,7 @@ def run(tmp_path: Path, *, sums: str | None = None, cosign_rc: int = 0) -> tuple
     )
     calls = (tmp_path / "docker.calls").read_text() if (tmp_path / "docker.calls").exists() else ""
     started = "\n".join(c for c in calls.splitlines() if " up " in c or " run " in c)
+    (tmp_path / "stderr").write_text(proc.stderr)
     return proc.returncode, started
 
 
@@ -91,3 +98,27 @@ def test_an_unverified_release_starts_nothing(tmp_path: Path, case: str) -> None
         rc, started = run(tmp_path, sums=sums)
     assert rc != 0
     assert started == "", f"{case}: docker was started: {started}"
+
+
+def test_a_token_in_the_output_is_removed_and_fails_the_run(tmp_path: Path) -> None:
+    """The output is a public artifact: a log that echoes the fake HA token is removed."""
+    args = tmp_path / "run.args"
+    docker = f"""case "$*" in
+  *--no-start*) exit 0 ;;
+  run\\ *) echo "$@" > "{args}"; exit 0 ;;
+  logs\\ *) cat "{args}" 2>/dev/null; exit 0 ;;
+  *) exit 1 ;;
+esac
+"""
+    rc, _ = run(tmp_path, docker=docker)
+    token = next(
+        a.split("=", 1)[1]
+        for a in args.read_text().split()
+        if a.startswith("XOMTRA_FAKE_HA_TOKEN=")
+    )
+    assert len(token) >= 16
+    out = tmp_path / "out"
+    assert rc != 0
+    assert not (out / "replay-ha.log").exists()
+    assert all(token not in f.read_text() for f in out.iterdir() if f.is_file())
+    assert "fake HA token is in" in (tmp_path / "stderr").read_text()
