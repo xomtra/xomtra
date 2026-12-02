@@ -228,7 +228,9 @@ stored, the caller gets an error instead of the data.
 - In Docker and on the VM, Caddy lets `/admin` through only from `ADMIN_CIDR` (default:
   the private ranges without 172.16.0.0/12, where Docker puts its own networks; the
   same for `LAN_CIDR`). In the public mode, set `ADMIN_CIDR` to your admin machine's
-  network only.
+  network only. Caddy listens on an IPv4 address (`XOMTRA_HTTPS_BIND`), so that IPv6
+  clients do not reach it through Docker's proxy from a Docker gateway; connections from
+  the Docker host itself still do (docs/setup/docker.md).
 - One-time codes (ADR 098 N4): the setup link (Docker, ADR 077) and the first admin with
   Entra ID come from `xomtra-admin setup-link` in the admin container (whoever can run
   it owns the server). A code has 160 random bits, only its SHA-256 hash is stored

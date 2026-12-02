@@ -206,11 +206,29 @@ for example:
 | `LAN_CIDR` | private ranges without 172.16.0.0/12 | limit who may use the MCP endpoint |
 | `XOMTRA_HA_URL`, `XOMTRA_HA_TOKEN` | entered in the admin GUI | non-interactive install (they win over the GUI) |
 | `XOMTRA_HA_REQUIRE_MFA` | `true` | **security risk**, see [step 4](#4-sign-in-and-connect-claude): `false` lets HA accounts without two-factor authentication sign in |
+| `XOMTRA_HTTPS_BIND` | `0.0.0.0` | an IPv4 address of the host (for example the VM's DMZ address); not `::` and not empty, see below |
 | `XOMTRA_TIMEZONE` | the time zone of the connected Home Assistant | another time zone than Home Assistant's (an IANA name such as `Europe/Prague`) |
 
 In the public mode ([Claude connector](claude-connector.md)), set `ADMIN_CIDR` to your
 admin machine's network only, for example `ADMIN_CIDR=192.168.1.0/24`. If your LAN uses
 addresses from 172.16.0.0/12, add its range to `LAN_CIDR` and `ADMIN_CIDR`.
+
+Caddy decides `ADMIN_CIDR` and `LAN_CIDR` by the address a connection comes from. Two kinds
+of connection reach Caddy from the gateway of xomtra's Docker network instead:
+
+- connections from the Docker host itself (for example `curl https://localhost/admin/`);
+- connections over IPv6, if `XOMTRA_HTTPS_BIND` is `::` or empty: the networks of the
+  stack are IPv4 only, so Docker forwards IPv6 through its proxy. Keep the default
+  `0.0.0.0` (or another IPv4 address); Docker then does not listen on IPv6 at all.
+
+Docker takes its networks from 172.17-172.31 first, then from 192.168.0.0/16. On a host
+with many Docker networks, check that xomtra's networks are outside `ADMIN_CIDR` and
+`LAN_CIDR`, or narrow both to your LAN:
+
+```sh
+docker network inspect $(docker network ls -q --filter name=xomtra) \
+  --format '{{.Name}} {{range .IPAM.Config}}{{.Subnet}} {{end}}'
+```
 
 **Time zone (ADR 108).** The lake stores UTC. The time zone decides when the daily jobs
 run (retention 03:30, catalog 04:15, weekly findings Monday 07:00), where days and weeks
