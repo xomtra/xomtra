@@ -15,8 +15,10 @@ on:
 
 permissions: {}
 
+# GitHub shows the check of each event (push, review) apart, and a cancelled latest run of
+# either blocks the merge: a run only cancels an older run of the same event.
 concurrency:
-  group: pr-rules-${{ github.event.pull_request.number }}
+  group: pr-rules-${{ github.event.pull_request.number }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:

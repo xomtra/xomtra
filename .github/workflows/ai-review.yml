@@ -37,9 +37,12 @@ on:
 
 permissions: {}
 
-# A review by another account runs in a group of its own, so it cannot cancel a review.
+# GitHub shows the check of each event (push, review) apart, and a cancelled latest run of
+# either blocks the merge. So a run only cancels an older run of the same event: a review
+# never cancels the run of a push, nor a push the run of a review. A review by another
+# account runs in a group of its own, so it cannot cancel the maintainer's review.
 concurrency:
-  group: ai-review-${{ github.event.pull_request.number }}${{ github.event_name == 'pull_request_review' && github.event.review.user.login != 'xomtra-admin' && format('-{0}', github.run_id) || '' }}
+  group: ai-review-${{ github.event.pull_request.number }}-${{ github.event_name }}${{ github.event_name == 'pull_request_review' && github.event.review.user.login != 'xomtra-admin' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 env:

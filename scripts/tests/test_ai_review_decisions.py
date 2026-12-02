@@ -71,7 +71,29 @@ class Fake:
         self.comments: list[dict[str, Any]] = kw.get("comments", [])
         self.reviews: list[dict[str, Any]] = kw.get("reviews", [])
         self.runs: list[dict[str, Any]] = kw.get("runs", [])
+        # (sha, number of parents, the counts each finished review of it left)
+        self.commits: list[tuple[str, int, list[str]]] = kw.get("commits", [(HEAD, 1, [])])
+        self.body: str = kw.get("body", "")
         self.posted: list[str] = []
+
+    def state(self, path: str) -> Any:
+        """The commits of the PR, their review runs and the counts those runs left."""
+        if "/annotations" in path:
+            sha, i = path.split("/check-runs/")[1].split("/", maxsplit=1)[0].split("-")
+            counts = next(c for s, _, c in self.commits if s == sha)[int(i)]
+            return [{"title": ai.STATE_TITLE, "message": counts}]
+        if "/pulls/7/commits" in path:
+            return [{"sha": s, "parents": [{}] * p} for s, p, _ in self.commits]
+        sha = path.split("/commits/")[1].split("/", maxsplit=1)[0]
+        counts = next((c for s, _, c in self.commits if s == sha), [])
+        if not counts:
+            return {"check_runs": self.runs}
+        return {
+            "check_runs": [
+                {"id": f"{sha}-{i}", "status": "completed", "app": {"slug": "github-actions"}}
+                for i in range(len(counts))
+            ]
+        }
 
     def __call__(  # noqa: PLR0911 - one answer per endpoint
         self, method: str, path: str, body: Any = None, accept: str | None = None
@@ -88,15 +110,17 @@ class Fake:
                 return self.comments if page == 1 else []
             self.posted.append(body["body"])
             return None
-        if "/check-runs?" in path:
-            return {"check_runs": self.runs}
+        if "/check-runs?" in path or "/annotations" in path:  # one page, not listing()
+            return self.state(path)
+        if "/pulls/7/commits" in path:
+            return self.state(path) if page == 1 else []
         if "/reviews" in path:
             return self.reviews if page == 1 else []
         if "/files" in path:
             return self.files if page == 1 else []
         return {
             "title": "t",
-            "body": "",
+            "body": self.body,
             "labels": [{"name": n} for n in self.labels],
             "head": {"sha": HEAD},
         }
@@ -358,6 +382,147 @@ def test_more_than_five_decisions_a_month_ask_for_a_new_brief(monkeypatch, capsy
     assert "6 acknowledgements and skips this month" in fake.posted[-1]
 
 
+# --- rounds (PRCAT 6.4, ADR 121) ---------------------------------------------------------
+
+FLAG = "high=0 medium=1 low=0"
+CLEAN = "high=0 medium=0 low=2"
+C1, C2, C3, C4 = ("1" * 40, "2" * 40, "3" * 40, "4" * 40)
+
+
+@pytest.mark.parametrize(
+    ("commits", "now_findings", "expected"),
+    [
+        ([(HEAD, 1, [])], [], 0),
+        ([(C1, 1, [FLAG]), (HEAD, 1, [])], [], 1),
+        ([(C1, 1, [CLEAN]), (HEAD, 1, [])], [], 0),
+        ([(C1, 1, [FLAG]), (C2, 1, [CLEAN]), (HEAD, 1, [])], [], 1),  # fixed in C2
+        ([(C1, 1, ["high=1 medium=0 low=0"]), (HEAD, 1, [])], [], 1),
+        ([(C1, 1, [FLAG]), (C2, 2, [FLAG]), (HEAD, 1, [])], [], 1),  # a merge from base
+        ([(C1, 1, [FLAG]), (C2, 1, []), (HEAD, 1, [])], [], 1),  # C2 was never reviewed
+        ([(C1, 1, [CLEAN, FLAG]), (C2, 1, [FLAG]), (HEAD, 1, [])], [], 2),  # a re-run on C1
+        ([(C1, 1, [FLAG]), (C2, 1, [FLAG]), (C3, 1, [FLAG]), (HEAD, 1, [])], [], 3),
+        (
+            [(C1, 1, [FLAG]), (C2, 1, [FLAG]), (C3, 1, [FLAG]), (C4, 1, [FLAG]), (HEAD, 1, [])],
+            [],
+            4,
+        ),
+    ],
+)
+def test_rounds_follow_the_definition(monkeypatch, capsys, commits, now_findings, expected):
+    fake = Fake(commits=commits)
+    assert drive(monkeypatch, capsys, fake, now_findings)[0] == 0
+    assert f"**Review rounds: {expected}** of a budget of 3" in fake.posted[-1]
+    assert "budget is spent" not in fake.posted[-1] or expected > 3
+
+
+def test_a_small_pr_has_a_budget_of_two_and_the_spent_budget_is_shown(monkeypatch, capsys):
+    fake = Fake(
+        commits=[(C1, 1, [FLAG]), (C2, 1, [FLAG]), (C3, 1, [FLAG]), (HEAD, 1, [])],
+        files=[
+            {"filename": "a.py", "additions": 99, "deletions": 400},
+            {"filename": "tests/test_a.py", "additions": 900, "deletions": 0},
+        ],
+        body="Review rounds: 2",
+    )
+    assert drive(monkeypatch, capsys, fake)[0] == 0
+    assert "of a budget of 2" in fake.posted[-1]
+    assert "budget is spent" in fake.posted[-1]
+    assert "says 2 rounds; this script counts 3" in fake.posted[-1]
+
+
+def test_a_pr_of_100_counted_lines_has_the_full_budget(monkeypatch, capsys) -> None:
+    fake = Fake(files=[{"filename": "a.py", "additions": 100, "deletions": 0}], body="x")
+    drive(monkeypatch, capsys, fake)
+    assert "of a budget of 3" in fake.posted[-1]
+    assert "description says" not in fake.posted[-1]
+
+
+def test_the_current_review_counts_for_the_next_round_only(monkeypatch, capsys) -> None:
+    fake = Fake(commits=[(C1, 1, [CLEAN]), (HEAD, 1, [FLAG])])
+    drive(monkeypatch, capsys, fake, [{**high(), "severity": "medium"}])
+    assert "**Review rounds: 0**" in fake.posted[-1]
+
+
+@pytest.mark.parametrize("missing", ["head", "listing"])
+def test_rounds_that_cannot_be_counted_do_not_change_the_result(monkeypatch, capsys, missing):
+    fake = Fake(commits=[(OLD, 1, [])])  # the head is missing from the commits
+    if missing == "listing":
+        fake.state = lambda path: {"not": "a list"}  # type: ignore[method-assign]
+    status, out, _ = drive(monkeypatch, capsys, fake)
+    assert status == 0
+    assert "Review rounds: could not be counted" in fake.posted[-1]
+    assert "::warning::The review rounds could not be counted" in out
+    assert drive(monkeypatch, capsys, fake, [high()])[0] == 1
+
+
+def test_the_requests_of_the_count_are_bounded(monkeypatch, capsys) -> None:
+    many = [(f"{i:040d}", 1, [CLEAN] * 4) for i in range(ai.MAX_ROUND_COMMITS - 1)]
+    fake = Fake(commits=[*many, (HEAD, 1, [])])
+    calls: list[str] = []
+    real = fake.state
+
+    def counted(path: str) -> Any:
+        calls.append(path)
+        return real(path)
+
+    fake.state = counted  # type: ignore[method-assign]
+    assert drive(monkeypatch, capsys, fake, [high()])[0] == 1
+    assert "Review rounds: could not be counted" in fake.posted[-1]
+    assert len(calls) <= ai.MAX_ROUND_REQUESTS + 2  # and the list of commits
+    assert len(calls) > ai.MAX_ROUND_REQUESTS / 2  # stopped by requests, not by commits
+
+
+def test_forged_counts_change_only_the_comment(monkeypatch, capsys) -> None:
+    """Accepted risk (integrity, PRCAT 8): a workflow of the PR could write the counts.
+    They only inform: forged counts never let a high finding pass."""
+    forged = Fake(commits=[(C1, 1, [CLEAN]), (C2, 1, [CLEAN]), (HEAD, 1, [CLEAN])])
+    assert drive(monkeypatch, capsys, forged, [high()])[0] == 1
+    assert drive(monkeypatch, capsys, forged, [])[0] == 0
+
+
+def test_the_counts_have_one_reader() -> None:
+    """Evidence for the accepted risk: only flagged() reads annotations, and only
+    rounds_note() uses what it returns. A new reader fails here and needs its own case."""
+    code = (SCRIPTS / "ai_review.py").read_text()
+    assert code.count("/annotations") == 1
+    assert code.count("flagged(") == 2  # the definition and rounds()
+    assert code.count("rounds(") == 2  # the definition and rounds_note()
+    assert code.count("rounds_note(") == 2  # the definition and finish()
+    assert code.count("title={STATE_TITLE}::") == 1  # the one writer: finish()
+
+
+def test_a_stated_number_that_is_no_int_keeps_the_comment(monkeypatch, capsys) -> None:
+    fake = Fake(body="Review rounds: " + "9" * 5000)
+    assert drive(monkeypatch, capsys, fake, [high()])[0] == 1
+    assert "Review rounds: could not be counted" in fake.posted[-1]
+
+
+def test_a_pr_with_too_many_commits_is_not_counted(monkeypatch, capsys) -> None:
+    many = [(f"{i:040d}", 1, []) for i in range(ai.MAX_ROUND_COMMITS)]
+    fake = Fake(commits=[*many, (HEAD, 1, [])])
+    assert drive(monkeypatch, capsys, fake)[0] == 0
+    assert "Review rounds: could not be counted" in fake.posted[-1]
+    fake = Fake(commits=[*many[1:], (HEAD, 1, [])])
+    drive(monkeypatch, capsys, fake)
+    assert "**Review rounds: 0**" in fake.posted[-1]
+
+
+def test_only_the_runners_counts_of_this_check_count(monkeypatch, capsys) -> None:
+    fake = Fake(commits=[(C1, 1, [FLAG]), (HEAD, 1, [])])
+    real = fake.state
+
+    def foreign(path: str) -> Any:
+        got = real(path)
+        if "/check-runs?" in path and isinstance(got, dict):
+            for run in got["check_runs"]:
+                run["app"] = {"slug": "some-app"}
+        return got
+
+    fake.state = foreign  # type: ignore[method-assign]
+    drive(monkeypatch, capsys, fake)
+    assert "**Review rounds: 0**" in fake.posted[-1]
+
+
 # --- prompt and workflow -----------------------------------------------------------------
 
 
@@ -458,6 +623,17 @@ def test_a_review_by_another_account_cannot_cancel_a_review() -> None:
     group = next(ln for ln in CODE.splitlines() if ln.strip().startswith("group:"))
     assert "github.event.review.user.login != 'xomtra-admin'" in group
     assert "github.run_id" in group
+
+
+@pytest.mark.parametrize("workflow", ["ai-review", "pr-rules"])
+def test_a_run_never_cancels_the_run_of_another_event(workflow: str) -> None:
+    """A cancelled latest run of the push or of the review blocks the merge (N-026)."""
+    text = (SCRIPTS.parent / f".github/workflows/{workflow}.yml").read_text()
+    code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+    group = next(ln for ln in code.splitlines() if ln.strip().startswith("group:"))
+    prefix = f"group: {workflow}-${{{{ github.event.pull_request.number }}}}-"
+    assert group.strip().startswith(prefix + "${{ github.event_name }}")
+    assert code.count("group:") == 1
 
 
 WORKFLOW = (SCRIPTS.parent / ".github/workflows/ai-review.yml").read_text()
