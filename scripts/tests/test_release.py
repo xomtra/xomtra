@@ -77,8 +77,8 @@ def tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.mark.parametrize(
     ("text", "pep440", "tags"),
     [
-        ("v0.2.0", "0.2.0", ["0.2.0", "0.2", "latest", "beta"]),
-        ("1.4.2", "1.4.2", ["1.4.2", "1.4", "1", "latest", "beta"]),
+        ("v0.2.0", "0.2.0", ["0.2.0", "0.2", "beta"]),
+        ("1.4.2", "1.4.2", ["1.4.2", "1.4", "1", "beta"]),
         ("v0.3.0-rc.2", "0.3.0rc2", ["0.3.0-rc.2", "beta"]),
         ("v1.0.0-beta.1", "1.0.0b1", ["1.0.0-beta.1", "beta"]),
     ],
