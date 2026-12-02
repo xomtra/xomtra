@@ -1642,8 +1642,10 @@ class AdminApp:
             )
 
         # ADR 108 point 6: stored findings keep the zone they were computed in.
-        zone = self.data.timezone if self.data is not None else None
-        other = {r["time_zone"] for r in rows if r.get("time_zone") not in (None, zone)}
+        # Read only when a row has a zone (rows come from self.data, so it is set).
+        zones = {r["time_zone"] for r in rows if r.get("time_zone")}
+        zone = self.data.timezone if zones and self.data is not None else None
+        other = zones - {zone}
         if other:
             body += (
                 "<p class=warn>Some findings were computed in another time zone than the "
