@@ -217,6 +217,10 @@ stored, the caller gets an error instead of the data.
 - Sessions live in the database (`access.session`, ADR 098 N5): the cookie carries only
   the session id, every request reads the user's current role, sign-out ends the session
   and **Disconnect everywhere** on the page Users ends all sessions of a user.
+- Sign-out ends at the page *Signed out*, which starts no new sign-in: the sign-in of
+  Entra ID (or Home Assistant with trusted networks) would otherwise sign the browser in
+  again at once. It signs out of xomtra only, not of Entra ID or Home Assistant; *Sign in
+  again* after an Entra sign-out asks which account (`prompt=select_account`).
 - With the Home Assistant sign-in the GUI asks Home Assistant who the user is and then
   **revokes the Home Assistant token right away**; it keeps no Home Assistant token of the
   person who signed in.

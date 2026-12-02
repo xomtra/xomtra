@@ -61,7 +61,8 @@ class EntraOIDC:
     def issuer(self) -> str:
         return f"{LOGIN}/{self.tenant_id}/v2.0"
 
-    def authorize_url(self, tx: LoginTransaction) -> str:
+    def authorize_url(self, tx: LoginTransaction, *, choose: bool = False) -> str:
+        """``choose``: Entra asks which account (after signing out), not the last one."""
         query = {
             "client_id": self.client_id,
             "response_type": "code",
@@ -73,6 +74,8 @@ class EntraOIDC:
             "code_challenge": tx.challenge,
             "code_challenge_method": "S256",
         }
+        if choose:
+            query["prompt"] = "select_account"
         return f"{LOGIN}/{self.tenant_id}/oauth2/v2.0/authorize?{urlencode(query)}"
 
     async def _client(self) -> httpx2.AsyncClient:

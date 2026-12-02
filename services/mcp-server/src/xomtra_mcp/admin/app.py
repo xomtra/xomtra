@@ -159,6 +159,7 @@ logger = logging.getLogger(__name__)
 DIRECTORY_SECONDS = 300
 SESSION_COOKIE = "xomtra_admin"
 TX_COOKIE = "xomtra_admin_tx"
+SIGNED_OUT_PATH = "/signed-out"
 KINDS = ("measurement", "counter", "binary", "enum", "event", "text", "unknown")
 HEADERS = {
     "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; form-action "
@@ -755,7 +756,8 @@ class AdminApp:
         if self.oidc is None:
             return RedirectResponse(f"{prefix()}/", status_code=303)
         tx = LoginTransaction.new()
-        resp = RedirectResponse(self.oidc.authorize_url(tx), status_code=303)
+        choose = request.query_params.get("account") == "choose"
+        resp = RedirectResponse(self.oidc.authorize_url(tx, choose=choose), status_code=303)
         data = {"state": tx.state, "nonce": tx.nonce, "verifier": tx.verifier}
         code = request.query_params.get("bootstrap", "")[:64]
         if code and bootstrap.plausible(code):
@@ -925,9 +927,23 @@ class AdminApp:
         if isinstance(sid, str):
             with suppress(AccessStoreError):
                 await asyncio.to_thread(self.access.revoke_session, sid, "signed out")
-        resp = RedirectResponse(f"{prefix()}/login", status_code=303)
-        resp.delete_cookie(SESSION_COOKIE, path=prefix())
+        # Not to /login: that goes straight on to the identity provider, and Entra ID
+        # (or Home Assistant with trusted networks) signs the browser in again at once
+        # with its own session, so the user seemed never to sign out.
+        resp = RedirectResponse(f"{prefix()}{SIGNED_OUT_PATH}", status_code=303)
+        resp.delete_cookie(
+            SESSION_COOKIE, path=prefix(), secure=self.secure, httponly=True, samesite="lax"
+        )
         return resp
+
+    async def signed_out(self, request: Request) -> Response:
+        """The page after signing out; it starts no sign-in by itself."""
+        again = f"{prefix()}/login"
+        if self.oidc is not None and await self._ha_login() is None:
+            # Entra ID would pick the same account again without asking.
+            again += "?account=choose"
+        body = f'<p>You are signed out of xomtra.</p><p><a href="{again}">Sign in again</a></p>'
+        return HTMLResponse(page("Signed out", body, None), headers=self.headers)
 
     async def check(self, request: Request) -> Response:
         """Caddy forward_auth for the Dagster UI: 200 for admins, else to sign-in."""
@@ -3035,6 +3051,7 @@ class AdminApp:
             Route(f"{PREFIX}/auth/callback", self.callback),
             Route(f"{PREFIX}/auth/check", self.check),
             Route(f"{PREFIX}/logout", self.logout, methods=["POST"]),
+            Route(f"{PREFIX}{SIGNED_OUT_PATH}", self.signed_out),
         ]
 
         @contextlib.asynccontextmanager

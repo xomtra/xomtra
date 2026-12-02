@@ -281,6 +281,30 @@ async def test_forged_session_cookie_is_ignored() -> None:
         assert (await client.get("/admin/")).status_code == 303
 
 
+async def test_logout_does_not_sign_in_again_at_once() -> None:
+    """Signing out ends at a page of its own, not at /login: that goes straight on to
+    Entra ID, which signs the browser in again with its own session (seen on compose)."""
+    entra, audit = FakeEntra(), MemoryAuditSink()
+    async with client_for(make_app(entra, None, audit)) as client:
+        await sign_in(client, entra)
+        out = await client.post("/admin/logout", headers={"origin": BASE})
+        assert out.status_code == 303
+        assert out.headers["location"] == "/admin/signed-out"
+        assert SESSION_COOKIE not in client.cookies
+        page = await client.get("/admin/signed-out")
+        assert page.status_code == 200
+        assert "signed out" in page.text
+        assert "login.microsoftonline.com" not in page.text
+        assert 'href="/admin/login?account=choose"' in page.text
+        # a reload of the page signed out from stays signed out
+        assert (await client.get("/admin/")).headers["location"] == "/admin/login"
+        again = await client.get("/admin/login", params={"account": "choose"})
+        query = parse_qs(urlparse(again.headers["location"]).query)
+        assert query["prompt"] == ["select_account"]
+        plain = await client.get("/admin/login")
+        assert "prompt" not in parse_qs(urlparse(plain.headers["location"]).query)
+
+
 async def test_logout_refuses_cross_site() -> None:
     async with client_for(make_app(FakeEntra(), None, MemoryAuditSink())) as client:
         resp = await client.post("/admin/logout", headers={"origin": "https://evil.example"})
