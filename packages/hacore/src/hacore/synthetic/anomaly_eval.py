@@ -43,15 +43,16 @@ recall of the strong events (Gate 1.0), not a condition of the gate.
 
 ``null_by_outside_deviation`` splits the false anomalies by how far the outside
 temperature was from its usual value during them (the absolute value of the mean z of
-the outside temperature over the episode, as the ``weather`` flag computes it), against the scanned series-weeks spent at that
-deviation: how much of the false rate the weather explains, per archetype x season
-cell too. The evidence for the baseline adjusted for the outside temperature (Gate
+the outside temperature over the episode, as the ``weather`` flag computes it),
+against the scanned series-weeks spent at that deviation: how much of the false rate
+the weather explains, per archetype x season cell too. The evidence for the baseline adjusted for the outside temperature (Gate
 1.0), not a condition of the gate.
 """
 
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import sys
 import time
@@ -217,7 +218,7 @@ def cluster_share(null: list[Result], top: int = 3) -> dict[str, float | None]:
 OUTSIDE_EDGES = (1.0, 2.0, an.WEATHER_Z)
 OUTSIDE_BINS = (
     f"<{OUTSIDE_EDGES[0]:g}",
-    *(f"{lo:g}-{hi:g}" for lo, hi in zip(OUTSIDE_EDGES, OUTSIDE_EDGES[1:], strict=False)),
+    *(f"{lo:g}-{hi:g}" for lo, hi in itertools.pairwise(OUTSIDE_EDGES)),
     f">={OUTSIDE_EDGES[-1]:g}",
     "unknown",
 )
