@@ -371,6 +371,20 @@ stored, the caller gets an error instead of the data.
   workflow of the pull request could fake them, so they only inform and never change the
   result; one function reads them (a test pins it). Counting stops above 60 commits or
   150 requests, at most about 15 % of the hourly quota of the job token (1000).
+- The ruleset of `main` requires checks by name and by the app GitHub Actions; it cannot
+  name the workflow file. A job with the name of a required check in another workflow of
+  the pull request could therefore report it (or the review rounds). `pr-rules`, from the
+  base branch, reads every added or changed file under `.github/workflows/` and fails
+  when a job (its id or `name`, an expression counting as any name, a matrix suffix
+  allowed) could report a required check that its own workflows on the base branch
+  report, or when the YAML is not plain enough to read the job names. The required
+  checks come from the rules of the base branch through the API, not from a list in the
+  script. The limit: the fake job also runs, and GitHub takes the latest run of a name,
+  so a pull request that fakes `pr-rules` itself can still show it green; the red run of
+  the real `pr-rules` stays in the list of checks, and the maintainer checks the job names
+  of every change to `.github/workflows/` (checklist in
+  [development.md](development.md)). Moving a required check to another workflow file
+  needs the maintainer to change the ruleset for that merge.
 
 How to verify a released image: [releasing.md](releasing.md); a build of `main`:
 [README](../README.md).

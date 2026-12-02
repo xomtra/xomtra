@@ -49,6 +49,8 @@ network or the audit. "Yes" needs the label `security`. -->
 - [ ] 5. There is a negative test (a forbidden case returns a refusal).
 - [ ] 6. The action is written to the audit, and nothing secret is logged.
 - [ ] 7. The change is in CHANGELOG (Security) and in docs/security.md.
+- [ ] Changes under `.github/workflows/`: no job outside its own workflow carries the name
+  of a required check, and every `pr-rules` run is green (or no such change).
 
 ## Review rounds
 
