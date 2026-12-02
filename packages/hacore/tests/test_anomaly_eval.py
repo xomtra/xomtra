@@ -519,11 +519,28 @@ def test_loss_by_size_in_the_order_of_the_pipeline() -> None:
     assert list(out["spike >=6"]) == ["found", "bh", "merged"]
 
 
-def test_every_planted_event_has_a_stage() -> None:
-    _, planted = ev.run(seeds=1, series=20, starts=ev.STARTS[:1], archetypes=("apartment",))
-    r = planted[0]
-    assert sum(r.stages.values()) == sum(r.planted.values())
-    found = sum(n for k, n in r.stages.items() if k.split("|")[1].startswith("found"))
-    assert found == sum(r.found.values())
+@pytest.mark.parametrize("archetype", ["apartment", "house_heat_pump"])
+def test_every_planted_event_has_a_stage(archetype: str) -> None:
+    """In every season: one stage per planted event, the found ones are the recall, and
+    the open run never reports what the run does not find."""
+    _, planted = ev.run(seeds=1, series=20, archetypes=(archetype,))
+    for r in planted:
+        assert sum(r.stages.values()) == sum(r.planted.values())
+        found = sum(n for k, n in r.stages.items() if k.split("|")[1].startswith("found"))
+        assert found == sum(r.found.values())
+        assert not any(k.endswith("|inconsistent") for k in r.stages)
     by_size = ev.summarise([], planted)["loss_by_size"]
-    assert {k: sum(v.values()) for k, v in by_size.items()} == dict(r.planted_size)
+    sizes = sum((r.planted_size for r in planted), Counter())
+    assert {k: sum(v.values()) for k, v in by_size.items()} == dict(sizes)
+
+
+def test_a_reported_candidate_of_a_missed_event_is_inconsistent() -> None:
+    spike = InsertedEvent("k", "spike", T - 50, T - 47, 7.0)
+    run = _open_run([_cand("sensor.a", T - 49, T - 48)], 1, 1)
+    assert ev.stage(spike, "sensor.a", HOURS, run, PARAMS, hit=False) == "inconsistent"
+
+
+def test_a_found_level_shift_is_found() -> None:
+    shift = InsertedEvent("k", "level_shift", T - 10 * 24, T, 4.0)
+    run = ev.OpenRun([], [], [], [], [])
+    assert ev.stage(shift, "sensor.a", HOURS, run, PARAMS, hit=True) == "found"

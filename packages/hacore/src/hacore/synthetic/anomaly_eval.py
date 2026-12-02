@@ -158,6 +158,15 @@ def size_bin(ev: InsertedEvent) -> str:
     return f"{ev.kind} <6"
 
 
+def reported_from(end: datetime, params: an.AnomalyParams) -> tuple[datetime, datetime]:
+    """From when a run that ends at ``end`` reports anomalies (the scanned week: they end
+    after it) and change points (they start at or after it)."""
+    return (
+        end - timedelta(days=params.recent_days),
+        end - timedelta(days=params.changepoint_recent_days),
+    )
+
+
 def detect(
     h: Household, params: an.AnomalyParams
 ) -> tuple[corr.Grid, list[dict[str, Any]], list[dict[str, Any]]]:
@@ -166,9 +175,7 @@ def detect(
     what a run reports: anomalies ending in the scanned week, change points starting in
     the change-point window, on the counted series (not the outside temperature)."""
     grid, cps, found, _ = an.detect(h.grid, params)
-    end = corr._to_dt(grid.hours[-1]) + timedelta(hours=1)
-    first = end - timedelta(days=params.recent_days)
-    first_cp = end - timedelta(days=params.changepoint_recent_days)
+    first, first_cp = reported_from(corr._to_dt(grid.hours[-1]) + timedelta(hours=1), params)
     found = [f for f in found if f["period_end"] > first and f["entity_id"] != h.outside_temp]
     cps = [f for f in cps if f["period_start"] >= first_cp and f["entity_id"] != h.outside_temp]
     return grid, found, cps
@@ -325,6 +332,7 @@ STAGES = (
     "weather",  # held back by the weather rule (ADR 079)
     "top",  # below the top N of the run
     "merged",  # merged into a change point (ADR 118)
+    "inconsistent",  # reported by the open run but not found: a defect of this module
 )
 _PIPELINE = ("p", "bh", "weather", "top", "merged", "found")  # how far a candidate got
 
@@ -407,7 +415,7 @@ def stage(
         return "found_by_change_point"
     if ev.kind == "level_shift":
         at = hours[ev.start]
-        first_cp = hours[-1] + timedelta(hours=1) - timedelta(days=params.changepoint_recent_days)
+        _, first_cp = reported_from(hours[-1] + timedelta(hours=1), params)
         cands = [
             f
             for f in run.change_points
@@ -442,7 +450,10 @@ def stage(
         # kept but not reported: only the merge removes a kept anomaly
         return "merged" if merged is not None and f["finding_id"] not in merged else "found"
 
-    return max((reached(f) for f in cands), key=_PIPELINE.index)
+    furthest = max((reached(f) for f in cands), key=_PIPELINE.index)
+    # a reported candidate finds the event by the same rule as ``hit``; should the two
+    # ever disagree, the report says so instead of counting a missed event as found
+    return "inconsistent" if furthest == "found" else furthest
 
 
 def score_planted(

@@ -152,7 +152,8 @@ once with them:
   change point near its start in its direction with the effect it needs), `p` (p above
   `max_q`), `bh` (p at most `max_q`, q above it: lost to Benjamini-Hochberg), `weather`
   (the rule below), `top` (outside the top N of the run) and `merged` (merged into a
-  change point that does not report it). With several candidates the one that got
+  change point that does not report it); `inconsistent` would mean this report and the
+  recall disagree (a test holds it at 0). With several candidates the one that got
   furthest counts. It comes from one more detection with q up to 1, without the weather
   rule and the top N: candidates, p and q do not depend on these, and a test holds what
   it keeps equal to the run's findings. It changes no default and is not a condition of
