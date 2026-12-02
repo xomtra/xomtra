@@ -52,11 +52,13 @@ jobs:
           age=$(( ($(date +%s) - published) / 3600 ))
           [ "$age" -ge "$CANARY_HOURS" ] \
             || { echo "::error::$TAG was published ${age} h ago; the canary needs ${CANARY_HOURS} h"; exit 1; }
-          # Only a run of the reviewed staging: the release event of this tag, or a manual
-          # run from main. A run dispatched from another branch does not count.
+          # Only a run of the reviewed staging: the release event of this tag, the run after
+          # the workflow Release (main's file), or a manual run from main. A run dispatched
+          # from another branch does not count.
           green=$(gh api "repos/$GH_REPO/actions/workflows/staging.yml/runs?status=success&per_page=100" \
             --jq "[.workflow_runs[] | select(.display_title == \"staging $TAG\")
               | select((.event == \"release\" and .head_branch == \"$TAG\")
+                or (.event == \"workflow_run\" and .head_branch == \"main\")
                 or (.event == \"workflow_dispatch\" and .head_branch == \"main\"))] | length")
           [ "$green" -ge 1 ] \
             || { echo "::error::no successful staging run of $TAG (Actions -> Staging)"; exit 1; }

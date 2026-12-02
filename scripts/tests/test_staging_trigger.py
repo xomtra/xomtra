@@ -100,3 +100,10 @@ def test_continued_lines_are_joined() -> None:
     text = 'gh release edit "$TAG" \\\n            --draft=false --latest=false\n'
     expected = ['gh release edit "$TAG" --draft=false --latest=false']
     assert _gh_release_commands(text, "edit") == expected
+
+
+def test_promote_counts_the_run_after_release() -> None:
+    # promote.yml accepts the staging run started by workflow_run, from main's file only.
+    text = (WORKFLOWS / "promote.yml").read_text(encoding="utf-8")
+    assert '(.event == \\"workflow_run\\" and .head_branch == \\"main\\")' in text
+    assert '(.event == \\"workflow_dispatch\\" and .head_branch == \\"main\\")' in text
