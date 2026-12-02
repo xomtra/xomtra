@@ -23,6 +23,9 @@ in the maintainer's project records for now and come to `docs/adr/` around the b
   budget is 3 rounds (2 below 100 lines without tests). After it, medium and low
   findings go to the section *Review findings kept* instead of being fixed; a high
   finding is always fixed. `pr-rules` warns when the reported number exceeds the budget.
+  `ai-review` counts the rounds by this definition from the counts each of its runs
+  leaves on its check run, shows them with the budget in its comment and says when the
+  description gives another number; the count never changes the check's result.
 - **External review.** The description carries the line
   `External review: <PR row> · required <levels> · done <levels with links>` (ADR 124,
   [MOST](https://github.com/xomtra/most) 1.5.0, 14.3). The author picks the row of the PR
@@ -162,3 +165,8 @@ until green.
 Once a week on a fixed day, through the `beta` channel with 24 hours on a canary
 installation before `stable`; patches only for security and blocking bugs. See
 [releasing](releasing.md).
+
+## Continuity
+
+What keeps the project releasable when the maintainer is unavailable, and how keys,
+accounts and the web services are recovered: [continuity runbook](continuity.md).

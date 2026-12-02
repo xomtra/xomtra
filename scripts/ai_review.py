@@ -38,6 +38,7 @@ PR_NUMBER, optional XOMTRA_REVIEW_MODEL, XOMTRA_REVIEW_EFFORT, GITHUB_STEP_SUMMA
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -46,6 +47,7 @@ import sys
 import urllib.error
 import urllib.request
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 API = "https://api.github.com"
@@ -55,6 +57,12 @@ MARKER = "<!-- xomtra-ai-review -->"
 DEFAULT_MODEL = "claude-haiku-5-5"
 # A PR above this is not reviewed (ADR 103, point 10: aim for < 400 lines without tests).
 MAX_DIFF_CHARS = 1_200_000
+# The size and the "Review rounds" line as the PR rules count them (same base checkout).
+_spec = importlib.util.spec_from_file_location("pr_rules", Path(__file__).with_name("pr_rules.py"))
+if _spec is None or _spec.loader is None:
+    raise ImportError("scripts/pr_rules.py is missing next to this script")
+pr_rules = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(pr_rules)
 # A PR that changes these paths can weaken the checks that guard it, so it is never let
 # through without a review. They are read from this file on the base branch.
 CI_PATHS = (".github/", "scripts/")
@@ -108,9 +116,15 @@ CLASSES = ("confidentiality", "integrity", "authorization", "secrets", "availabi
 # More acknowledgements and skips than this in a calendar month: change the brief.
 MONTHLY_LIMIT = 5
 # Each run leaves its counts as an annotation of its check run, to count the review
-# rounds (PRCAT 6.4). Annotations come from the runner, not from text anyone can edit.
+# rounds (PRCAT 6.4). A workflow of the PR could write such a run too: the count only informs.
 STATE_TITLE = "xomtra-review-state"
+STATE = re.compile(r"high=(\d+) medium=(\d+) low=(\d+)")
 SKIP_WAIT_HOURS = 24
+# Rounds of the review (PRCAT 6.4, ADR 121): a budget of 3, of 2 below 100 counted lines.
+ROUND_BUDGET, SMALL_BUDGET = 3, 2
+# Counting reads one check-runs page per commit and one annotations page per finished run:
+# above this many commits, or this many requests in all, the rounds are not counted.
+MAX_ROUND_COMMITS, MAX_ROUND_REQUESTS = 60, 150
 
 SYSTEM = """\
 You are an independent, adversarial code reviewer for xomtra, an open-source (Apache 2.0,
@@ -813,6 +827,74 @@ def counts(findings: list[dict[str, Any]]) -> str:
     return f"high={n['high']} medium={n['medium']} low={n['low']}"
 
 
+def flagged(repo: str, sha: str, spent: list[int]) -> bool | None:
+    """Did a finished review of this commit report a finding of medium or high severity?
+    None when no finished review of the commit left its counts."""
+    path = f"/repos/{repo}/commits/{sha}/check-runs?check_name=ai-review&filter=all&per_page=100"
+    seen = None
+    spent[0] += 1
+    for run in github("GET", path).get("check_runs") or []:
+        if run.get("status") != "completed" or (run.get("app") or {}).get("slug") != (
+            "github-actions"
+        ):
+            continue
+        spent[0] += 1
+        if spent[0] > MAX_ROUND_REQUESTS:
+            raise RuntimeError(f"more than {MAX_ROUND_REQUESTS} requests")
+        notes = github("GET", f"/repos/{repo}/check-runs/{run['id']}/annotations?per_page=100")
+        if not isinstance(notes, list):
+            raise TypeError("the GitHub API did not answer the annotations with a list")
+        for a in notes:
+            m = STATE.search(a.get("message") or "") if a.get("title") == STATE_TITLE else None
+            if m and int(m.group(1)) + int(m.group(2)):
+                return True
+            seen = False if m else seen
+    return seen
+
+
+def rounds(repo: str, number: int, sha: str) -> int:
+    """Rounds so far (PRCAT 6.4): a reviewed head after a commit of the author, when the
+    review before it reported a finding of medium or high severity. A merge commit (the
+    branch brought up to date) and a repeated run on the same head do not count. The head
+    is under review now; its own findings count for the next round."""
+    n, before, spent = 0, None, [0]
+    commits = listing(f"/repos/{repo}/pulls/{number}/commits", pages=3)  # the API lists 250
+    if len(commits) > MAX_ROUND_COMMITS:
+        raise RuntimeError(f"more than {MAX_ROUND_COMMITS} commits")
+    for c in commits:
+        head = c["sha"] == sha
+        this = None if head else flagged(repo, c["sha"], spent)
+        if head or this is not None:
+            n += bool(before) and len(c.get("parents") or []) < 2
+            before = this
+        if head:
+            return n
+    raise RuntimeError("the head commit is not among the commits of the PR")
+
+
+def rounds_note(repo: str, pr: dict[str, Any], number: int) -> list[str]:
+    """The rounds and the budget for the comment; never changes the result."""
+    try:
+        n = rounds(repo, number, pr["head"]["sha"])
+        small = pr_rules.changed_lines(listing(f"/repos/{repo}/pulls/{number}/files"))
+        budget = SMALL_BUDGET if small < pr_rules.SMALL_PR else ROUND_BUDGET
+        found = pr_rules.ROUNDS.search(pr.get("body") or "")
+        stated = int(found.group(1)) if found else None
+    except Exception as err:
+        print(f"::warning::The review rounds could not be counted ({type(err).__name__}).")
+        return [f"Review rounds: could not be counted ({md(type(err).__name__)}).", ""]
+    out = [f"**Review rounds: {n}** of a budget of {budget} (ADR 121)."]
+    if n > budget:
+        out.append(
+            "The budget is spent: list the findings of medium and low severity you keep "
+            "in the PR; the maintainer decides them (checklist part B). A finding of high "
+            "severity always blocks."
+        )
+    if stated is not None and stated != n:
+        out.append(f"⚠️ The description says {stated} rounds; this script counts {n}.")
+    return [*out, ""]
+
+
 def monthly(repo: str) -> str:
     """Acknowledgements and skips by the maintainer in this calendar month (UTC); after
     10000 events of the month it reports a lower bound ("at least")."""
@@ -895,6 +977,7 @@ def finish(
         notes += [f"⚠️ {md(ack_note)}", ""]
         print(f"::warning::{escape(ack_note)}")
     notes += [line for note in monthly_note(repo, labels) for line in (note, "")]
+    notes += rounds_note(repo, pr, number)
     post(repo, number, render(result, pr["head"]["sha"], notes))
     for f in result["findings"]:
         level = {"high": "error", "medium": "warning", "low": "notice"}[f["severity"]]

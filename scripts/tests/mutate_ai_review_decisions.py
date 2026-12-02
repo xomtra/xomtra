@@ -80,8 +80,8 @@ MUTATIONS = [
     ),
     (
         "verdict of any app stands",
-        'if (r.get("app") or {}).get("slug") == "github-actions"\n',
-        "if True\n",
+        'if (r.get("app") or {}).get("slug") == "github-actions"\n        and own',
+        "if own",
     ),
     ("monthly limit off by one", "<= MONTHLY_LIMIT:", "<= MONTHLY_LIMIT + 1:"),
     (
@@ -139,6 +139,8 @@ def main() -> int:
         shutil.copy(
             REPO / ".github/workflows/ai-review.yml", tree / ".github/workflows/ai-review.yml"
         )
+        # The reviewer loads pr_rules.py from its own folder (PR #229).
+        shutil.copy(REPO / "scripts" / "pr_rules.py", tree / "scripts" / "pr_rules.py")
         target = tree / "scripts" / "ai_review.py"
         target.write_text(source)
         failed, bad = run(tree)
