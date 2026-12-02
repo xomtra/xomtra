@@ -1,0 +1,138 @@
+"""The replay Home Assistant of the staging installation (ADR 103 point 4) against the
+real ingest code: registries, history, statistics and live events of one household."""
+
+import asyncio
+import itertools
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import duckdb
+import pytest
+import pytest_asyncio
+from websockets.asyncio.server import serve
+
+from hacore.client import HAClient
+from hacore.errors import HAAuthError
+from hacore.ingest import backfill_history, sync_registries, sync_statistics
+from xomtra_testing.fake_ha import FakeHA
+from xomtra_testing.replay_ha import HOUR, ReplayHome, install, pump
+
+NOW = datetime(2026, 11, 30, 10, 30, tzinfo=UTC)
+TOKEN = "replay-token-0123456789"
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = NOW.timestamp()
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def make_home() -> ReplayHome:
+    return ReplayHome(seed=3, archetype="house_pv_battery", n_series=24, history_days=14,
+                      live_days=2, now=NOW)  # fmt: skip
+
+
+@pytest_asyncio.fixture
+async def replay() -> AsyncIterator[tuple[FakeHA, ReplayHome, Clock, str]]:
+    home, clock, fake = make_home(), Clock(), FakeHA(token=TOKEN)
+    install(fake, home, clock)
+    async with serve(fake.handler, "127.0.0.1", 0, max_size=None) as server:
+        port = next(iter(server.sockets)).getsockname()[1]
+        yield fake, home, clock, f"http://127.0.0.1:{port}"
+
+
+def test_same_seed_same_household() -> None:
+    a, b = make_home(), make_home()
+    assert list(a.entities) == list(b.entities)
+    e = next(iter(a.entities.values()))
+    assert a.timeline(e, a.t0, NOW.timestamp()) == b.timeline(e, b.t0, NOW.timestamp())
+
+
+def test_timeline_has_no_repeated_states_and_stays_in_range() -> None:
+    home = make_home()
+    lower, upper = home.t0 + 24 * HOUR, home.t0 + 48 * HOUR
+    for e in home.entities.values():
+        rows = home.timeline(e, lower, upper)
+        assert all(lower <= w < upper for w, _ in rows)
+        assert all(x[1] != y[1] for x, y in itertools.pairwise(rows))
+        assert [w for w, _ in rows] == sorted(w for w, _ in rows)
+
+
+def test_entities_look_like_home_assistant() -> None:
+    home = make_home()
+    shares = [e for e in home.entities.values() if e.metric == "share"]
+    states = {s for e in shares for _, s in home.timeline(e, home.t0, NOW.timestamp())}
+    assert states <= {"on", "off", "home", "not_home", "unavailable"}
+    power = [e for e in home.entities.values() if e.entity_id.endswith("_power")]
+    assert power
+    assert all(e.attributes["unit_of_measurement"] == "W" for e in power)
+    assert all(e.attributes["state_class"] == "measurement" for e in power)
+    meters = [e for e in home.entities.values() if e.metric == "delta"]
+    for e in meters:
+        values = [float(s) for _, s in home.timeline(e, home.t0, NOW.timestamp())
+                  if s != "unavailable"]  # fmt: skip
+        assert values == sorted(values), "an energy meter only counts up"
+    # Nothing after the clock: the future of the household is not history yet.
+    assert all(
+        _parse(s["last_updated"]) <= NOW.timestamp() for s in home.get_states(NOW.timestamp())
+    )
+
+
+def _parse(value: str) -> float:
+    return datetime.fromisoformat(value).timestamp()
+
+
+async def test_wrong_token_is_refused(replay: tuple[FakeHA, ReplayHome, Clock, str]) -> None:
+    _, _, _, url = replay
+    with pytest.raises(HAAuthError):
+        async with HAClient(url, "wrong-token-0123456789"):
+            pass
+
+
+async def test_ingest_reads_the_household(
+    replay: tuple[FakeHA, ReplayHome, Clock, str], lake: duckdb.DuckDBPyConnection
+) -> None:
+    _, home, _, url = replay
+    async with HAClient(url, TOKEN) as ha:
+        config = await ha.get_config()
+        assert config["time_zone"] == "Europe/Prague"
+        registries = await sync_registries(ha, lake)
+        assert registries.written["entities"] == len(home.entities)
+        assert registries.written["areas"] == len(home.household.areas)
+        start = NOW - timedelta(days=2)
+        history = await backfill_history(ha, lake, start, NOW)
+        statistics = await sync_statistics(ha, lake, start=start, end=NOW)
+    assert history.written["states"] > 2 * 24 * len(home.entities) // 2
+    assert statistics.written["hour"] > 0
+    assert statistics.written["5minute"] > 0
+    (n,) = lake.execute("SELECT count(DISTINCT entity_id) FROM lake.bronze.ha_states").fetchone()  # type: ignore[misc]
+    assert n == len(home.entities)
+
+
+async def test_live_events_follow_the_clock(
+    replay: tuple[FakeHA, ReplayHome, Clock, str],
+) -> None:
+    fake, home, clock, url = replay
+    events: list[dict[str, Any]] = []
+    task = asyncio.create_task(pump(fake, home, clock, tick=0.01))
+    try:
+        async with HAClient(url, TOKEN) as ha:
+            await ha.subscribe_events(events.append, "state_changed")
+            clock.now += HOUR
+            for _ in range(200):
+                await asyncio.sleep(0.01)
+                if len(events) >= len(home.entities):
+                    break
+    finally:
+        task.cancel()
+    assert len(events) >= len(home.entities) // 2
+    new = events[0]["data"]["new_state"]
+    assert NOW.timestamp() < _parse(new["last_updated"]) <= clock.now
+    # The live event is the same row the history returns for that moment.
+    e = home.entities[new["entity_id"]]
+    assert (_parse(new["last_updated"]), new["state"]) in home.timeline(
+        e, NOW.timestamp(), clock.now
+    )
