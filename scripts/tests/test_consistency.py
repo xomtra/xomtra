@@ -154,7 +154,8 @@ def test_consistent_project_has_no_finding(tmp_path: Path) -> None:
         ({JOUR: ("nemění HLD", "mění HLD")}, ("K1", "chyba", "RM-002")),
         ({JOUR: ("„doplň návod“", "doplň návod")}, ("K1", "chyba", "RM-002")),
         ({ROAD: ("| – | docs | S |", "| – | analyzy | S |")}, ("K1", "chyba", "RM-002")),
-        # ... whose entry has another date, or only a range of IDs.
+        # ... without a date, whose entry has another date, or only a range of IDs.
+        ({ROAD: ("pokyn vlastníka 2026-01-05", "pokyn vlastníka")}, ("K1", "chyba", "RM-002")),
         (
             {ROAD: ("pokyn vlastníka 2026-01-05", "pokyn vlastníka 2026-01-04")},
             ("K1", "chyba", "RM-002"),
@@ -219,6 +220,14 @@ def test_running_item_without_pr_is_not_k11(tmp_path: Path) -> None:
         ),
         # Done without a closing entry in the journal.
         ({JOUR: ("· RM-001 · uzavření ·", "· RM-001 · poznámka ·")}, ("K8", "chyba", "RM-001")),
+        # Done with a remark still needs a closing entry.
+        (
+            {
+                ROAD: ("| Teď | Hotovo | – | #10 |", "| Teď | Hotovo (ověřeno) | – | #10 |"),
+                JOUR: ("· RM-001 · uzavření ·", "· RM-001 · poznámka ·"),
+            },
+            ("K8", "chyba", "RM-001"),
+        ),
         # A row gone without vyřazení or komprese.
         ({ROAD: ("| RM-004 | zálohy", "| RM-006 | zálohy")}, ("K8", "chyba", "RM-004")),
         # A journal entry with four fields.
@@ -355,3 +364,25 @@ def test_no_network_no_processes_no_writes() -> None:
     }
     # An allowlist, not a denylist: any other call (Path.touch, symlink_to, open, …) fails.
     assert calls - own <= SAFE_CALLS
+    # The script's own names may not hide a writing or process call behind that exemption.
+    assert not own & {"open", "touch", "unlink", "write_text", "write_bytes", "mkdir", "rmdir"}
+    assert not own & {"rename", "replace", "symlink_to", "chmod", "system", "popen", "exec"}
+
+
+@pytest.mark.parametrize(
+    ("source", "valid"),
+    [
+        # MOST 4.6 K1: a blocking bug with an issue and a small debt in the budget of a
+        # review are sources; offline (ADR 124 point 4) their reference is not looked up.
+        ("issue #12", True),
+        ("chyba #12", True),
+        ("dluh S, rozpočet malého dluhu z revize 2026-01-31", True),
+        # Anything else without ADR, idea, gate or owner's order is no source.
+        ("issue 12", False),
+        ("rozpočet bez revize", False),
+        ("výběr vlastníka", False),
+    ],
+)
+def test_accepted_free_text_sources(tmp_path: Path, source: str, valid: bool) -> None:
+    root = project(tmp_path, **{ROAD: ("| bod 1.0/1 |", f"| {source} |")})
+    assert (("K1", "chyba", "RM-004") in rules(root)) is not valid

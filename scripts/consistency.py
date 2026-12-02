@@ -45,9 +45,8 @@ CLOSED = ("Hotovo", "Vyřazeno", "Nahrazeno")
 IDEA_STATES = ("Nový", "Posouzeno", "Vybráno", "Odloženo", "Zamítnuto", "Sloučeno", "Přijatý dluh")
 IDEA_INVALID = ("Zamítnuto", "Odloženo", "Přijatý dluh")
 NEEDS_ADR = ("hodnota", "analyza", "analyzy", "security")  # never from an owner's order
-NEAREST = ["ID", "Výsledek", "Zdroj", "Vazba", "Štítek", "Náklad", "Horizont", "Stav"]
-NEAREST += ["Závisí na", "Odkazy"]
-LATER = [c for c in NEAREST if c != "Horizont"]
+LATER = ["ID", "Výsledek", "Zdroj", "Vazba", "Štítek", "Náklad", "Stav", "Závisí na", "Odkazy"]
+NEAREST = [*LATER[:6], "Horizont", *LATER[6:]]
 COND = ["ID", "Výsledek", "Zdroj", "Vazba", "Spouštěč", "Stav"]
 REGISTER = ["ADR", "Název", "Stav", "Datum stavu", "Soubor", "Mění", "Roadmapa"]
 JOURNAL_FIELDS, ROADMAP_BYTES = 5, 8192  # date, IDs, operation, source, who (17.13); ~8 KB
@@ -56,8 +55,7 @@ RM_RANGE = re.compile(rf"\bRM-(\d{{3}})\s*[{DASH}-]\s*RM-(\d{{3}})\b")
 ADR_REF = re.compile(rf"\bADR[ -](\d{{3}})\b((?:\s*(?:,|{DASH}|a)\s*\d{{3}}\b)*)")
 DATE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 HEADER = re.compile(
-    r"^Stav k \d{4}-\d{2}-\d{2} \d{2}:\d{2}( \w+)? · poslední ADR \d{3}"
-    r" · poslední změna RM-\d{3}$"
+    r"^Stav k [\d-]{10} \d\d:\d\d( \w+)? · poslední ADR \d{3} · poslední změna RM-\d{3}$"
 )
 GATE_REF = re.compile(r"\bbod (?:([^\W\d_])|(\d+\.\d+)/)(\d+)\b")  # bod β1, bod 1.0/2
 QUOTE = re.compile(r"„[^“]+“|\"[^\"]+\"")
@@ -317,6 +315,7 @@ def source_other(
             if OWNER_NOTE in e.text
             and QUOTE.search(e.text)
             and not RM_RANGE.search(e.text.split(" · ")[1])
+            and DATE.search(src)
             and all(d in e.text for d in DATE.findall(src))
         ]
         if not quoted:
@@ -348,7 +347,8 @@ def check_sources(p: Project, plan: list[str]) -> None:
 def check_items(p: Project) -> None:
     """K8: closing entries, the cap of Teď and rows gone without a journal entry."""
     for rid, row in p.items.items():
-        if row.get("Stav") == "Hotovo" and not p.entries(rid, "uzavření"):
+        finished = state(row, ITEM_STATES) == "Hotovo" and "čeká" not in row.get("Stav")
+        if finished and not p.entries(rid, "uzavření"):
             p.add("K8", ERR, row.where, rid, "Hotovo bez záznamu uzavření v žurnálu")
     now = [r for r in p.items.values() if r.get("Horizont") == "Teď" and not state(r, CLOSED)]
     if len(now) > p.now_cap:
