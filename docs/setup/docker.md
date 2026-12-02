@@ -251,6 +251,13 @@ The admin GUI shows the time zone in use and its source. A change takes effect w
 10 minutes without a restart; a change in Home Assistant counts only where no source
 above it is set.
 
+Stored results are not recomputed when the time zone changes: every finding and run
+record keeps the zone it was computed in (`time_zone` in `catalog.finding`,
+`catalog.finding_weekly` and `catalog.analysis_run`). Where it differs from the current
+zone, `get_findings` and `get_weekly_summary` return it as `computed_in_time_zone` and
+the admin GUI shows it on *Findings*; the next nightly run computes the findings in the
+current zone. Results of earlier versions have no zone.
+
 `./init-env.sh` asks these questions and writes `.env` for you (answer `local` to the
 access mode). After changing `.env`,
 run `docker compose up -d --force-recreate`: the address is part of the links of the

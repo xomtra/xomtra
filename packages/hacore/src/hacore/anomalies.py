@@ -1166,6 +1166,7 @@ def run(
         now=now,
         finding_type=ANOMALY,
         analyzer=ANALYZER,
+        time_zone=params.timezone,
         alias=alias,
     )
     corr.write_findings(
@@ -1178,6 +1179,7 @@ def run(
         now=now,
         finding_type=CHANGE_POINT,
         analyzer=ANALYZER,
+        time_zone=params.timezone,
         alias=alias,
     )
     result.anomalies = len(anomalies)

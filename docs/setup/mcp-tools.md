@@ -365,7 +365,9 @@ current findings to `catalog.finding_weekly` under the Monday of the week just e
 `get_weekly_summary` compares a snapshot with the one before: anomalies and change
 points of that week, correlations that are new or gone, and counts per type. It is
 rendered when read, under the caller's policy, so a role never sees entities it may
-not see. Create the first snapshot by hand after deploying:
+not see. A snapshot keeps the time zone its findings were computed in
+([docker.md](docker.md#optional-settings-env), ADR 108). Create the first snapshot by
+hand after deploying:
 
 ```sh
 sudo docker compose exec dagster-daemon xomtra-ingest findings-weekly
