@@ -562,6 +562,11 @@ def main(event_path: str) -> int:
     if any(MIGRATION.match(name) for name in touched):
         # An error reading the base branch fails the job: unread numbers are not free.
         errors += migration_rules(files, base_migrations(repo, pr["base"]["ref"]))
+    if "changed_files" not in pr:
+        # The payload of a review event lacks the count: read the pull request itself.
+        pr["changed_files"] = _get(f"https://api.github.com/repos/{repo}/pulls/{pr['number']}")[
+            "changed_files"
+        ]
     if len(files) < pr["changed_files"]:
         # GitHub lists at most 3000 files: an unlisted workflow is not a checked one.
         errors.append(
