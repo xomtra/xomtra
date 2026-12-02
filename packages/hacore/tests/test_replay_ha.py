@@ -116,23 +116,39 @@ async def test_live_events_follow_the_clock(
     replay: tuple[FakeHA, ReplayHome, Clock, str],
 ) -> None:
     fake, home, clock, url = replay
+    lower, upper = NOW.timestamp(), NOW.timestamp() + HOUR
+    expected = sorted(
+        (e.entity_id, w, s)
+        for e in home.entities.values()
+        for w, s in home.timeline(e, lower, upper)
+    )
+    # Measurements change every hour; an on/off entity only when its state changes.
+    assert len({e for e, _, _ in expected}) > len(home.entities) // 2
     events: list[dict[str, Any]] = []
     task = asyncio.create_task(pump(fake, home, clock, tick=0.01))
     try:
         async with HAClient(url, TOKEN) as ha:
             await ha.subscribe_events(events.append, "state_changed")
-            clock.now += HOUR
-            for _ in range(200):
+            clock.now = upper
+            for _ in range(500):
                 await asyncio.sleep(0.01)
-                if len(events) >= len(home.entities):
+                if len(events) >= len(expected):
                     break
     finally:
         task.cancel()
-    assert len(events) >= len(home.entities) // 2
-    new = events[0]["data"]["new_state"]
-    assert NOW.timestamp() < _parse(new["last_updated"]) <= clock.now
-    # The live event is the same row the history returns for that moment.
-    e = home.entities[new["entity_id"]]
-    assert (_parse(new["last_updated"]), new["state"]) in home.timeline(
-        e, NOW.timestamp(), clock.now
-    )
+    # Exactly the rows the history returns for that hour, each once, nothing after it.
+    got = sorted(
+        (ev["data"]["new_state"]["entity_id"], _parse(ev["data"]["new_state"]["last_updated"]),
+         ev["data"]["new_state"]["state"])
+        for ev in events
+    )  # fmt: skip
+    assert got == expected
+
+
+async def test_empty_token_refuses_everyone() -> None:
+    fake = FakeHA(token="")
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        port = next(iter(server.sockets)).getsockname()[1]
+        with pytest.raises(HAAuthError):
+            async with HAClient(f"http://127.0.0.1:{port}", ""):
+                pass

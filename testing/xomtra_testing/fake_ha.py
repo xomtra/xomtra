@@ -38,7 +38,7 @@ class FakeHA:
     async def _serve(self, ws: ServerConnection) -> None:
         await ws.send(json.dumps({"type": "auth_required", "ha_version": "2026.11.0"}))
         auth = json.loads(await ws.recv())
-        if auth.get("access_token") != self.token:
+        if not self.token or auth.get("access_token") != self.token:
             await ws.send(json.dumps({"type": "auth_invalid", "message": "Invalid password"}))
             await ws.close()
             return

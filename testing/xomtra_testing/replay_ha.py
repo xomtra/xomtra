@@ -141,15 +141,17 @@ class ReplayHome:
         if math.isnan(v):
             return [(start + e.offset, "unavailable")]
         if e.metric == "mean":
-            return [(start + e.offset, f"{round(v, 2):g}")]
+            return [(start + e.offset, str(round(v, 2)))]
         on, off = ("home", "not_home") if e.entity_id.startswith("person.") else ("on", "off")
         share = min(max(v, 0.0), 1.0)
         if share >= 0.999:
             return [(start + e.offset, on)]
         if share <= 0.001:
             return [(start + e.offset, off)]
-        begin = start + (e.offset / HOUR) * (1 - share) * HOUR
-        return [(begin, on), (begin + share * HOUR, off)]
+        # Whole seconds, so that the ISO time of an event and the float of the history
+        # give the same microsecond key in bronze.
+        begin = start + round(e.offset * (1 - share))
+        return [(begin, on), (begin + round(share * HOUR), off)]
 
     def timeline(self, e: Entity, lower: float, upper: float) -> list[tuple[float, str]]:
         """Changes with ``lower <= time < upper``, without repeats of the same state."""
@@ -325,7 +327,8 @@ async def pump(fake: FakeHA, home: ReplayHome, clock: Any = None, tick: float = 
 
 async def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("--host", default="0.0.0.0")  # noqa: S104 - inside a container
+    # Loopback unless told otherwise; staging passes 0.0.0.0 inside its container network.
+    p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8123)
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--archetype", choices=ARCHETYPES, default="house_pv_battery")
