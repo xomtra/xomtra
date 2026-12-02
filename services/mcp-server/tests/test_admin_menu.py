@@ -7,7 +7,7 @@ import httpx2
 from pydantic import SecretStr
 
 from xomtra_mcp.access import READER, MemoryAccessStore
-from xomtra_mcp.admin import html, view
+from xomtra_mcp.admin import html, i18n, view
 from xomtra_mcp.admin.analysis import MemorySettingsStore
 from xomtra_mcp.admin.app import SESSION_COOKIE, AdminApp
 from xomtra_mcp.admin.config import PREFIX, AdminSettings
@@ -350,3 +350,28 @@ async def test_reader_gets_no_roles_and_no_redirect() -> None:
             assert resp.status_code == 403, path
             assert "location" not in resp.headers
             assert "hidden domains" not in resp.text
+
+
+def test_entra_token_note_has_no_local_access_pointer() -> None:
+    """With Entra ID the MCP tokens note does not point to docs/setup/local-access.md."""
+    entra = AdminSettings(
+        auth_mode="entra",
+        access_mode="public",
+        base_url=BASE,  # type: ignore[arg-type]
+        entra_tenant_id="00000000-0000-0000-0000-000000000001",
+        entra_client_id="00000000-0000-0000-0000-000000000002",
+        entra_client_secret=SecretStr("secret"),
+        admin_session_key=SecretStr("m" * 40),
+    )
+    ha, _ = _session_app("public")
+    for admin, pointer in (
+        (AdminApp(entra, data=None, audit=MemoryAuditSink()), False),
+        (ha, True),
+    ):
+        note = admin._local_only_note()
+        assert ("local-access.md" in note) is pointer
+        assert "<code>XOMTRA_ACCESS_MODE=local</code>" in note
+        for lang in ("cs", "de", "pl", "nl"):
+            translated = i18n.translate(note, lang)
+            assert "In the public mode" not in translated
+            assert "only in the local access mode" not in translated

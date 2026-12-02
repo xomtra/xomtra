@@ -1844,9 +1844,11 @@ class AdminApp:
         return HTMLResponse(page(title, self._local_only_note(), user.get("username")))
 
     def _local_only_note(self) -> str:
+        # With Entra ID the pointer to the local-access guide does not help, so it is left out.
+        see = "" if self.settings.auth_mode == "entra" else ", see docs/setup/local-access.md"
         return (
             "<p class=warn>Personal tokens are used only in the local access mode "
-            "(<code>XOMTRA_ACCESS_MODE=local</code>, see docs/setup/local-access.md). "
+            f"(<code>XOMTRA_ACCESS_MODE=local</code>{see}). "
             "In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md)."
             "</p>" + self._entra_note()
         )

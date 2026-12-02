@@ -48,6 +48,7 @@
  "text": {
   "cs": {
    "(max 300)": "(max. 300)",
+   "). In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": "). Ve veřejném režimu se Claude připojuje přes OAuth (docs/setup/claude-connector.md).",
    "+ Bearer token": "+ bearer token",
    "+ Issue a token": "+ Vydat token",
    ", see docs/setup/local-access.md). In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": ", viz docs/setup/local-access.md). Ve veřejném režimu se Claude připojuje přes OAuth (docs/setup/claude-connector.md).",
@@ -565,6 +566,7 @@
   },
   "de": {
    "(max 300)": "(max. 300)",
+   "). In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": "). Im öffentlichen Modus verbindet sich Claude per OAuth (docs/setup/claude-connector.md).",
    "+ Bearer token": "+ Bearer-Token",
    "+ Issue a token": "+ Token ausstellen",
    "+ token": "+ Token",
@@ -1084,6 +1086,7 @@
   },
   "nl": {
    "(max 300)": "(max. 300)",
+   "). In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": "). In de openbare modus verbindt Claude via OAuth (docs/setup/claude-connector.md).",
    "+ Bearer token": "+ bearer-token",
    "+ Issue a token": "+ Token uitgeven",
    ", see docs/setup/local-access.md). In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": ", zie docs/setup/local-access.md). In de openbare modus verbindt Claude via OAuth (docs/setup/claude-connector.md).",
@@ -1601,6 +1604,7 @@
   },
   "pl": {
    "(max 300)": "(maks. 300)",
+   "). In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": "). W trybie publicznym Claude łączy się przez OAuth (docs/setup/claude-connector.md).",
    "+ Bearer token": "+ token bearer",
    "+ Issue a token": "+ Wydaj token",
    ", see docs/setup/local-access.md). In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": ", zob. docs/setup/local-access.md). W trybie publicznym Claude łączy się przez OAuth (docs/setup/claude-connector.md).",
