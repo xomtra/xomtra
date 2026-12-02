@@ -40,6 +40,7 @@ candidate, p, Benjamini-Hochberg, the weather rule, the top N, the merge into a 
 point). It comes from one more detection with every gate open
 (:func:`detect_open`) and changes no default: the evidence for the method of the
 recall of the strong events (Gate 1.0), not a condition of the gate.
+<<<<<<< HEAD
 
 ``null_by_outside_deviation`` splits the false anomalies by how far the outside
 temperature was from its usual value during them (|z| of the outside temperature, as
@@ -47,6 +48,8 @@ the ``weather`` flag computes it), against the scanned series-weeks spent at tha
 deviation: how much of the false rate the weather explains, per archetype x season
 cell too. The evidence for the baseline adjusted for the outside temperature (Gate
 1.0), not a condition of the gate.
+=======
+>>>>>>> b908ca69f219e2c3d3d7f6ec27e7e9759e37ca4b
 """
 
 from __future__ import annotations
@@ -123,10 +126,13 @@ class Result:
     unrelated_change_points: int = 0  # change-point credits refused: the null run has it too
     change_points_at: list[tuple[str, datetime]] = field(default_factory=list)
     dropped: int = 0  # events on series the cleaning dropped (counted as missed)
+<<<<<<< HEAD
     # by |z| of the outside temperature (:func:`outside_bin`): false anomalies, and the
     # scanned series-weeks at that deviation
     outside_anomalies: Counter[str] = field(default_factory=Counter)
     outside_weeks: dict[str, float] = field(default_factory=dict)
+=======
+>>>>>>> b908ca69f219e2c3d3d7f6ec27e7e9759e37ca4b
     # "size|stage" (:func:`stage`): where the planted events end in the pipeline
     stages: Counter[str] = field(default_factory=Counter)
     scanned_week: str = ""  # the dates of the week a run reports (the cell label is the start)
