@@ -162,3 +162,8 @@ until green.
 Once a week on a fixed day, through the `beta` channel with 24 hours on a canary
 installation before `stable`; patches only for security and blocking bugs. See
 [releasing](releasing.md).
+
+## Continuity
+
+What keeps the project releasable when the maintainer is unavailable, and how keys,
+accounts and the web services are recovered: [continuity runbook](continuity.md).
