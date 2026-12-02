@@ -369,7 +369,8 @@ stored, the caller gets an error instead of the data.
   a cancelled latest run of either blocks the merge, so a review cannot cancel the run of
   a push. The review rounds `ai-review` shows come from annotations of earlier runs; a
   workflow of the pull request could fake them, so they only inform and never change the
-  result. Counting stops above 60 commits, which bounds the API requests of a run.
+  result; one function reads them (a test pins it). Counting stops above 60 commits and
+  reads one page per commit and per finished review run of it.
 
 How to verify a released image: [releasing.md](releasing.md); a build of `main`:
 [README](../README.md).

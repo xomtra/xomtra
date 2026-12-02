@@ -455,6 +455,24 @@ def test_rounds_that_cannot_be_counted_do_not_change_the_result(monkeypatch, cap
     assert drive(monkeypatch, capsys, fake, [high()])[0] == 1
 
 
+def test_forged_counts_change_only_the_comment(monkeypatch, capsys) -> None:
+    """Accepted risk (integrity, PRCAT 8): a workflow of the PR could write the counts.
+    They only inform: forged counts never let a high finding pass."""
+    forged = Fake(commits=[(C1, 1, [CLEAN]), (C2, 1, [CLEAN]), (HEAD, 1, [CLEAN])])
+    assert drive(monkeypatch, capsys, forged, [high()])[0] == 1
+    assert drive(monkeypatch, capsys, forged, [])[0] == 0
+
+
+def test_the_counts_have_one_reader() -> None:
+    """Evidence for the accepted risk: only flagged() reads annotations, and only
+    rounds_note() uses what it returns. A new reader fails here and needs its own case."""
+    code = (SCRIPTS / "ai_review.py").read_text()
+    assert code.count("/annotations") == 1
+    assert code.count("flagged(") == 2  # the definition and rounds()
+    assert code.count("rounds(") == 2  # the definition and rounds_note()
+    assert code.count("rounds_note(") == 2  # the definition and finish()
+
+
 def test_a_pr_with_too_many_commits_is_not_counted(monkeypatch, capsys) -> None:
     many = [(f"{i:040d}", 1, []) for i in range(ai.MAX_ROUND_COMMITS)]
     fake = Fake(commits=[*many, (HEAD, 1, [])])
