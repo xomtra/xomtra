@@ -15,7 +15,7 @@ and the pull request template cite them by number.
   numbers are skipped here. Proposed, deferred and rejected decisions are listed.
 - Status: **Implemented**, **Accepted** (decided, the work is open or the decision is a
   rule), **Proposed**, **Deferred**, **Superseded**, **Rejected**. The date is the date of
-  the status.
+  the status; a dash means it was not recorded.
 
 | ADR | Decision | Status | Date |
 |---|---|---|---|
@@ -92,7 +92,7 @@ and the pull request template cite them by number.
 | 095 | Docker Compose only for the standard edition; the light edition only as the add-on | Implemented | 2026-11-28 |
 | 096 | Data bound to one Home Assistant instance | Implemented | 2026-11-28 |
 | 097 | What the Reader role does not see; roles and users kept in xomtra's database | Implemented | 2026-11-28 |
-| 098 | Hardening of authentication (only some points implemented; the rest is in the backlog) | Accepted | 2026-12-02 |
+| 098 | Hardening of authentication: sessions in the database, one-time setup codes, allowlists by id ([docs/security.md](../security.md)) | Accepted | 2026-12-02 |
 | 099 | Gate β and Gate 1.0 instead of one gate; work in progress and cadence | Accepted | 2026-11-28 |
 | 100 | Light Docker edition (after the beta starts) | Accepted | 2026-11-28 |
 | 101 | Schema versions, migrations in one place, upgrade test N-1 → N | Implemented | 2026-11-29 |
@@ -107,7 +107,7 @@ and the pull request template cite them by number.
 | 111 | Documentation chatbot on the website (implementation deferred) | Accepted | 2026-11-30 |
 | 113 | The admin GUI holds only operational parameters of the analyses | Implemented | 2026-11-30 |
 | 114 | Diagnostic bundle and log collection for support | Accepted | 2026-11-30 |
-| 115 | Two-factor authentication also for the admin GUI sign-in with Home Assistant | Accepted | 2026-11-30 |
+| 115 | Two-factor authentication also for the admin GUI sign-in with Home Assistant (in `main`, ships with the next release) | Accepted | 2026-11-30 |
 | 117 | Anomaly baseline level from the last 14 days | Implemented | 2026-12-01 |
 | 118 | An anomaly after a change point is reported as the change point | Implemented | 2026-12-01 |
 | 120 | Adoption of the development methodology 1.3 | Accepted | 2026-12-01 |

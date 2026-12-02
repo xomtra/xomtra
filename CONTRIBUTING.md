@@ -35,8 +35,9 @@
 ## Labels, review and releases
 
 - **One work label per pull request:** `analyzy` (analyses and their usefulness),
-  `gate-beta` (what the beta needs), `security`, `infra` (CI, packaging, docs). Topic
-  labels such as `documentation` or `bug` may go next to it. Until Gate β at least 3 of 5 pull requests are
+  `gate-beta` (what the beta needs), `security`, `infra` (CI, packaging, docs). A docs
+  change carries `infra`, or the work label of what it documents (as `gate-beta` for
+  the beta's docs); topic labels such as `documentation` or `bug` may go next to it. Until Gate β at least 3 of 5 pull requests are
   `analyzy`, so a pull request of another kind may wait.
 - **Review.** The check `ai-review` reviews every pull request in a session of its own,
   never the one that wrote the code; a finding of high severity fails it. The maintainer
