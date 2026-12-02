@@ -229,10 +229,15 @@ def reviewed(
     upto = [c[0] for c in api.commits].index(sha) + 1
     api.head, api.commits, api.faults = sha, api.commits[:upto], {}
     try:
-        _, out, _ = drive(monkeypatch, capsys, api, [finding(s) for s in severities], number)
+        status, out, _ = drive(monkeypatch, capsys, api, [finding(s) for s in severities], number)
     finally:
         api.head, api.commits, api.faults = saved_head, saved_commits, saved_faults
-    api.run(sha, annotations_of(out), pr=number)
+    # The earlier run must have finished as a review, or the cases built on it prove nothing.
+    assert "crashed" not in out
+    assert status == int("high" in severities)
+    notes = annotations_of(out)
+    assert [a["title"] for a in notes].count(STATE) == 1, out
+    api.run(sha, notes, pr=number)
 
 
 def history(monkeypatch, capsys, api: Api, *reviews: tuple[str, list[str]]) -> None:
@@ -409,6 +414,7 @@ def test_a_head_missing_from_the_commits_cannot_be_counted(monkeypatch, capsys, 
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="S229-2 (low): check runs belong to a commit, not to a PR; the reviews of a "
     "commit in another PR (a stacked PR retargeted after a squash merge) count here",
 )
@@ -421,6 +427,7 @@ def test_reviews_of_a_shared_commit_in_another_pr_do_not_count(monkeypatch, caps
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="S229-3 (low): a job named ai-review in another workflow (one the PR adds) runs "
     "as the github-actions app too, and its annotation with the state title counts; "
     "docs/security.md names this risk (the count only informs): the maintainer decides",
