@@ -142,6 +142,7 @@ button[value=reset], button[value=preview] { background:var(--surface);
 button.secondary { background:var(--surface); color:var(--ink); border-color:var(--line); }
 label.choice { display:flex; margin:14px 0 2px; }
 form.filters { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:14px; }
+form.filters.row { flex-wrap:nowrap; margin-bottom:0; white-space:nowrap; }
 p.filters { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
 .rolecards { display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr));
   gap:12px; flex-basis:100%; }

@@ -1633,7 +1633,7 @@ class AdminApp:
                 return "dismissed"
             related = r.get("related_entity_id") or ""
             return (
-                f"<form class=filters method=post action='{prefix()}/findings/dismiss'>"
+                f"<form class='filters row' method=post action='{prefix()}/findings/dismiss'>"
                 f"<input type=hidden name=type value='{e(r['finding_type'])}'>"
                 f"<input type=hidden name=entity value='{e(r['entity_id'])}'>"
                 f"<input type=hidden name=related value='{e(related)}'>"
@@ -1652,9 +1652,12 @@ class AdminApp:
                 "current one: their hours, days and weeks follow the zone in the time zone "
                 "column. The next analysis run computes them in the current zone.</p>"
             )
+        # The action comes right after the type: the table is wider than the page and
+        # scrolls sideways, so a last column is out of sight (macOS hides the scrollbar).
         body += f"<p class=muted>{len(rows)} (max 300)</p>" + table(
             [
                 "type",
+                "",
                 "entity",
                 "related",
                 "window",
@@ -1665,11 +1668,11 @@ class AdminApp:
                 "flags",
                 "period start",
                 "time zone",
-                "",
             ],
             [
                 [
                     r["finding_type"],
+                    form(r),
                     r["entity_id"],
                     r["related_entity_id"],
                     r["window_days"],
@@ -1680,12 +1683,11 @@ class AdminApp:
                     r["flags"],
                     r["period_start"],
                     r.get("time_zone") if r.get("time_zone") != zone else None,
-                    form(r),
                 ]
                 for r in rows
             ],
-            {3, 4, 5, 6},
-            trusted_html={11},
+            {4, 5, 6, 7},
+            trusted_html={1},
         )
         body += UNREPORTED_ANOMALIES + SEASON_ANOMALIES + limits_html(limits)
         body += self._confidence_html(
