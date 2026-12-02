@@ -77,6 +77,8 @@ testpaths = [
   "packages/hacore/tests", "services/mcp-server/tests", "services/ingest/tests", "scripts/tests",
 ]
 addopts = "--import-mode=importlib -ra"
+# ADR 120: an xfail that passes is red; the marker of a fixed finding goes with the fix.
+xfail_strict = true
 # Test helpers outside the runtime packages (ADR 107 point 4).
 pythonpath = ["testing"]
 markers = [
