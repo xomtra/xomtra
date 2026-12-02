@@ -22,6 +22,8 @@ concurrency:
 jobs:
   promote:
     name: promote (${{ inputs.tag }})
+    # Only the reviewed copy of this gate on main may promote.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
     # The same protected environment as release.yml.
     environment: release
@@ -84,9 +86,15 @@ jobs:
           digest_of() {
             docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -r .digest
           }
+          # The digests release.yml recorded in the GitHub release (the ones the canary and
+          # staging ran); X.Y.Z must still point to them.
+          gh api "repos/$GH_REPO/releases/tags/$TAG" --jq .body > notes.md
           for image in $IMAGES; do
-            digest=$(digest_of "$REGISTRY/$image:$VERSION")
-            # Only the digest release.yml signed for this tag (the one the canary ran).
+            digest=$(grep -F "| \`$REGISTRY/$image:$VERSION\` |" notes.md | grep -oE 'sha256:[0-9a-f]{64}' | head -n 1)
+            [ -n "$digest" ] || { echo "::error::$image has no digest in the release notes"; exit 1; }
+            [ "$(digest_of "$REGISTRY/$image:$VERSION")" = "$digest" ] \
+              || { echo "::error::$image:$VERSION no longer points to the released $digest"; exit 1; }
+            # And release.yml signed it for this tag.
             cosign verify "$REGISTRY/$image@$digest" \
               --certificate-identity "https://github.com/$GH_REPO/.github/workflows/release.yml@refs/tags/$TAG" \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
