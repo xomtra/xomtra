@@ -331,14 +331,18 @@ set -eu
 D=$(docker ps -a --filter label=com.docker.compose.project=xomtra \
   --format '{{.Label "com.docker.compose.project.working_dir"}}' | head -n 1)
 case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" >&2; exit 1;; esac
+cd "$D"
+# packed with the stack's own Postgres image: nothing is downloaded
+P=$(docker compose ps -aq postgres)
+[ -n "$P" ] || { echo "No postgres container: start xomtra first (docker compose up -d in $D)" >&2; exit 1; }
+I=$(docker inspect --format '{{.Image}}' "$P")
 B="$HOME/xomtra-backup/$(date +%F-%H%M)"
 mkdir -p "$B" && chmod 700 "$HOME/xomtra-backup" "$B"
-cd "$D"
 trap 'docker compose up -d' EXIT
 docker compose stop
 for v in secrets postgres-data seaweedfs-data caddy-data; do
-  docker run --rm -v "xomtra_$v":/v:ro -v "$B":/b alpine \
-    sh -c "umask 077 && tar czf /b/$v.tgz -C /v ."
+  docker run --rm --network none --entrypoint sh -v "xomtra_$v":/v:ro -v "$B":/b "$I" \
+    -c "umask 077 && tar czf /b/$v.tgz -C /v ."
 done
 [ ! -f .env ] || cp -p .env "$B/"
 ls -lh "$B"

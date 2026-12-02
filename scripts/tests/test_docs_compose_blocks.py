@@ -87,6 +87,18 @@ def test_backup_block_is_the_same_everywhere() -> None:
     assert len(backups) == 1
 
 
+def test_backup_and_restore_download_no_helper_image() -> None:
+    # A pull of a helper image hung on a host without DNS while the stack was stopped:
+    # the archives are packed with the stack's own Postgres image, without network.
+    for path in DOCS:
+        for block in re.findall(r"```bash\n(.*?)```", path.read_text(encoding="utf-8"), re.DOTALL):
+            assert "alpine" not in block, path.name
+            for run in re.findall(r"docker run --rm [^\n]*", block):
+                if "xomtra_$v" in run:
+                    assert "--network none" in run, path.name
+                    assert run.rstrip(" \\").endswith('"$I"'), path.name
+
+
 # --- The blocks run against stub `curl` and `docker` (no network, no Docker) -----------
 
 CURL = r"""#!/bin/sh
@@ -109,6 +121,10 @@ case "$1 $2" in
   "volume ls") [ -f "$STATE/volumes" ] && echo xomtra_secrets; exit 0 ;;
   "run --rm") [ -f "$STATE/fail_run" ] && exit 1; exit 0 ;;
 esac
+if [ "$*" = "compose ps -aq postgres" ]; then
+  [ -f "$STATE/no_postgres" ] || echo 0123456789ab; exit 0
+fi
+[ "$1" = inspect ] && echo sha256:stack-postgres-image && exit 0
 if [ "$1 $2" = "compose logs" ]; then
   cat "$STATE/logs"; [ -f "$STATE/fail_logs" ] && exit 1; exit 0
 fi
@@ -275,6 +291,29 @@ def test_upgrade_without_installation(env: dict[str, str]) -> None:
     result = _run(_block(*UPGRADE), env, "1.1.0")
     assert result.returncode != 0
     assert "No xomtra installation found" in result.stderr
+
+
+def test_backup_packs_with_the_stack_image(env: dict[str, str]) -> None:
+    _install(env)
+    log = Path(env["STATE"]) / "log"
+    log.write_text("")
+    result = _run(_block(*BACKUP), env, "1.0.0")
+    assert result.returncode == 0, result.stderr
+    runs = [c for c in log.read_text().splitlines() if c.startswith("docker run")]
+    assert len(runs) == 4
+    assert all("--network none" in c and "sha256:stack-postgres-image" in c for c in runs)
+
+
+def test_backup_without_postgres_container_stops_nothing(env: dict[str, str]) -> None:
+    _install(env)
+    (Path(env["STATE"]) / "no_postgres").touch()
+    log = Path(env["STATE"]) / "log"
+    log.write_text("")
+    result = _run(_block(*BACKUP), env, "1.0.0")
+    assert result.returncode != 0
+    assert "No postgres container" in result.stderr
+    assert "docker compose stop" not in log.read_text()
+    assert not (Path(env["HOME"]) / "xomtra-backup").exists()
 
 
 def test_failed_backup_starts_the_stack_again(env: dict[str, str]) -> None:
