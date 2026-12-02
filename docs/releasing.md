@@ -19,7 +19,7 @@ release carries the same version (ADR 045).
   | --- | --- | --- |
   | `X.Y.Z`, `X.Y.Z-rc.N` | never | exactly one release |
   | `X.Y` (and `X` from 1.0) | yes | latest patch of that line |
-  | `latest` | yes | stable channel: latest stable release |
+  | `latest` | yes | stable channel: latest stable release that passed the 24 h canary (`promote.yml`) |
   | `beta` | yes | beta channel: latest release or pre-release |
   | `main`, `sha-<commit>` | `main` yes | development builds of every commit of `main` |
 
@@ -38,7 +38,8 @@ which
 2. waits for the main CI images of that commit and verifies they were signed by `ci.yml`
    on `main` for exactly that commit;
 3. adds the release tags to those images (same digests) and signs them again with the
-   identity `release.yml@refs/tags/vX.Y.Z`; an existing `X.Y.Z` is never moved;
+   identity `release.yml@refs/tags/vX.Y.Z`; an existing `X.Y.Z` is never moved; `latest`
+   is not among them (see *Canary and the stable channel*);
 4. publishes a GitHub release with the CHANGELOG section, the digests and the asset
    `xomtra-X.Y.Z-images.env` (pinned image references), `xomtra-X.Y.Z-compose.tar.gz`
    (the directory `xomtra/deploy/compose` of the tag, for an installation without git)
@@ -72,6 +73,21 @@ git switch main && git pull
 git tag -s v0.2.0 -m "xomtra 0.2.0"
 git push origin v0.2.0
 ```
+
+### Canary and the stable channel (ADR 103)
+
+A stable release first reaches the `beta` channel only: its images get `X.Y.Z`, `X.Y`
+and `beta`, and its GitHub release is published but not marked as latest. The
+maintainer's own installation runs it as the canary for 24 hours, while `staging.yml`
+checks it next to the replay Home Assistant (see *Staging*). After that the maintainer
+runs [`promote.yml`](../.github/workflows/promote.yml) with the tag (*Run workflow*). It
+refuses a pre-release, a release published less than 24 hours ago, a tag without a green
+staging run and a tag older than the current latest release; otherwise it moves `latest`
+of every image to the digest of `X.Y.Z` (nothing rebuilt or re-signed) and marks the
+GitHub release as latest. If the canary shows a problem, do not promote: fix forward
+with a patch release. The add-on has one channel: the Supervisor offers the version of
+`addon/xomtra/config.yaml` on `main` as soon as its images exist, so the canary does not
+hold back add-on users.
 
 Pre-release: `prepare 0.2.0-rc.1` bumps the versions but leaves the CHANGELOG and the
 fragments alone; its release notes are the `[Unreleased]` section with the fragments. The

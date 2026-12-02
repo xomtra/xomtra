@@ -155,13 +155,14 @@ class Version:
         return f"v{self.semver}"
 
     def image_tags(self) -> list[str]:
-        """Image tags of this release; ``beta`` follows every release, ``latest`` only stable."""
+        """Image tags of this release; ``beta`` follows every release. ``latest`` (stable
+        channel) is not among them: promote.yml moves it after the 24 h canary (ADR 103)."""
         if self.prerelease:
             return [self.semver, "beta"]
         tags = [self.core, f"{self.major}.{self.minor}"]
         if self.major > 0:
             tags.append(str(self.major))
-        return [*tags, "latest", "beta"]
+        return [*tags, "beta"]
 
 
 def _read(path: str) -> str:

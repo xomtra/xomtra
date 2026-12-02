@@ -79,11 +79,14 @@ def read_restarts(text: str) -> dict[str, int]:
 
 
 def read_ps(text: str) -> list[dict[str, Any]]:
-    """``docker compose ps --format json``: one JSON array, or one object per line."""
-    text = text.strip()
-    if text.startswith("["):
-        return list(json.loads(text))
-    return [json.loads(line) for line in text.splitlines() if line.strip()]
+    """``docker compose ps --format json`` (one JSON array or one object per line), plus
+    the line of the replay Home Assistant that staging.sh appends."""
+    out: list[dict[str, Any]] = []
+    for line in text.splitlines():
+        if line.strip():
+            item = json.loads(line)
+            out.extend(item if isinstance(item, list) else [item])
+    return out
 
 
 def errors_in(logs: str) -> dict[str, int]:
@@ -99,8 +102,19 @@ ONE_SHOT = frozenset(
 )
 
 
+# Services that must be listed and running at the end (the four staging.sh starts, their
+# dependencies and the replay Home Assistant).
+REQUIRED = frozenset(
+    {"postgres", "seaweedfs", "mcp", "admin", "ingest-stream", "dagster-daemon", "replay-ha"}
+)
+
+
 def verdict(metrics: dict[str, Any], max_lag: int) -> list[str]:
     problems = [f"job {j['job']} exited {j['exit']}" for j in metrics["jobs"] if j["exit"]]
+    listed = {s["Service"] for s in metrics["services"]}
+    problems += [f"service {name} is missing" for name in sorted(REQUIRED - listed)]
+    if not metrics["log_bytes"]:
+        problems.append("no logs collected")
     for s in metrics["services"]:
         name, state = s["Service"], s.get("State")
         if s.get("Health") == "unhealthy" or state not in ("running", "exited"):
@@ -171,6 +185,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--max-lag", type=int, default=900)
     a = p.parse_args(argv)
     lags = read_lags(Path(a.lags).read_text())
+    logs = Path(a.logs).read_text(errors="replace")
     peak = read_samples(Path(a.samples).read_text())
     metrics = {
         "tag": a.tag,
@@ -182,7 +197,8 @@ def main(argv: list[str] | None = None) -> int:
         "lake_bytes": a.lake_bytes,
         "services": read_ps(Path(a.ps).read_text()),
         "restarts": read_restarts(Path(a.restarts).read_text()),
-        "errors": errors_in(Path(a.logs).read_text(errors="replace")),
+        "errors": errors_in(logs),
+        "log_bytes": len(logs),
     }
     problems = verdict(metrics, a.max_lag)
     metrics["problems"] = problems
