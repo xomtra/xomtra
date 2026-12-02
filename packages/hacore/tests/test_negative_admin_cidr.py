@@ -6,6 +6,10 @@ by default in 172.16.0.0/12 (172.17-172.31). The defaults of ``ADMIN_CIDR`` and
 ``LAN_CIDR`` must therefore leave that range out, stay private, and reach Caddy's
 ``remote_ip`` matchers unchanged in both access modes.
 
+The tests at the end (R2, #223) check that every published port, Caddy's above all,
+names an IPv4 host address, so that Docker does not listen on IPv6 and hand such
+connections to Caddy from a Docker gateway.
+
 Known residual (not tested here): Docker's default address pools continue in
 192.168.0.0/16 once 172.17-172.31 are used up; a host with that many networks needs
 ``ADMIN_CIDR`` set (docs/setup/docker.md).
@@ -159,3 +163,113 @@ def test_caddy_gates_routes_by_the_peer_address(
         _gate(text, route, matcher, var)
     assert "client_ip" not in text
     assert "trusted_proxies" not in text
+
+
+# --- Published ports: IPv4 only (R2, #223) ----------------------------------------------
+# Docker publishes a port whose host address is IPv4 only on IPv4. With "::", "[::]" or
+# no address it listens on IPv6 as well and forwards such connections through its own
+# proxy, so Caddy sees a Docker gateway as remote_ip - an address inside a default
+# ADMIN_CIDR could let /admin through from outside the range. Every published port in
+# the compose files must therefore name an IPv4 host address, also when the variable is
+# set but empty in .env (hence ':-', not '-').
+
+COMPOSE_FILES = (COMPOSE, ROOT / "deploy/compose/compose.dev.yaml")
+
+
+def _host_ipv4(entry: object) -> ipaddress.IPv4Address:
+    """The IPv4 host address of a published port as compose resolves it with an empty or
+    unset variable; AssertionError for none, IPv6 or a default an empty value would drop."""
+    if isinstance(entry, dict):  # long syntax
+        host = entry.get("host_ip")
+        assert host is not None, f"{entry!r}: no host_ip"
+        host = str(host)
+    else:
+        parts = str(entry).split("/", 1)[0].rsplit(":", 2)
+        assert len(parts) == 3, f"{entry!r}: no host address (binds :: as well)"
+        host = parts[0]
+    var = re.fullmatch(r"\$\{([A-Z0-9_]+)(:?-)?([^}]*)\}", host)
+    if var:
+        assert var.group(2) == ":-", f"{entry!r}: an empty {var.group(1)} would drop the address"
+        host = var.group(3)
+    assert "$" not in host, f"{entry!r}: {host!r} is not a literal address"
+    host = host.strip("[]")
+    assert host, f"{entry!r}: empty host address (binds :: as well)"
+    addr = ipaddress.ip_address(host)  # ValueError for a name
+    assert addr.version == 4, f"{entry!r}: {addr} is IPv6"
+    return addr
+
+
+def _published() -> list[tuple[str, str, object]]:
+    out = []
+    for path in COMPOSE_FILES:
+        services = yaml.safe_load(path.read_text(encoding="utf-8"))["services"]
+        for name, service in services.items():
+            for entry in (service or {}).get("ports") or []:
+                out.append((path.name, name, entry))
+    return out
+
+
+def test_caddy_is_published_on_ipv4() -> None:
+    services = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
+    (caddy,) = [s for s in services.values() if "ADMIN_CIDR" in (s.get("environment") or {})]
+    ports = caddy["ports"]
+    assert ports, "Caddy publishes no port"
+    for entry in ports:
+        assert _host_ipv4(entry) == ipaddress.ip_address("0.0.0.0"), entry
+
+
+def test_every_published_port_names_an_ipv4_host_address() -> None:
+    published = _published()
+    assert published
+    for file, service, entry in published:
+        try:
+            _host_ipv4(entry)
+        except (AssertionError, ValueError) as exc:
+            raise AssertionError(f"{file}: {service}: {exc}") from exc
+
+
+def test_env_example_sets_an_ipv4_bind() -> None:
+    """.env.example is copied to .env; an empty or IPv6 bind there would override the
+    compose default."""
+    for line in ENV_EXAMPLE.read_text(encoding="utf-8").splitlines():
+        m = re.fullmatch(r"(XOMTRA_[A-Z_]*BIND)=(.*)", line.strip())
+        if m:
+            value = m.group(2).strip().strip("'\"")
+            assert value, f"{m.group(1)} is empty"
+            assert ipaddress.ip_address(value.strip("[]")).version == 4, line
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "443:8443",
+        "8443",
+        ":443:8443",
+        "[::]:443:8443",
+        ":::443:8443",
+        "${XOMTRA_HTTPS_BIND:-::}:443:8443",
+        "${XOMTRA_HTTPS_BIND:-}:443:8443",
+        "${XOMTRA_HTTPS_BIND-0.0.0.0}:443:8443",
+        "${XOMTRA_HTTPS_BIND}:443:8443",
+        "${XOMTRA_HTTPS_BIND:-[::]}:443:8443/tcp",
+        {"target": 8443, "published": 443},
+        {"target": 8443, "published": 443, "host_ip": "::"},
+        {"target": 8443, "published": 443, "host_ip": ""},
+    ],
+)
+def test_check_refuses_ipv6_and_missing_addresses(entry: object) -> None:
+    """The check itself: every way of publishing on IPv6 fails it."""
+    with pytest.raises((AssertionError, ValueError)):
+        _host_ipv4(entry)
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "${XOMTRA_HTTPS_BIND:-0.0.0.0}:443:8443",
+        "192.0.2.10:443:8443/tcp",
+        {"target": 8443, "published": 443, "host_ip": "0.0.0.0"},
+    ],
+)
+def test_check_accepts_ipv4(entry: object) -> None:
+    assert _host_ipv4(entry).version == 4

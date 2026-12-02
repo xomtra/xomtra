@@ -6,7 +6,7 @@ finding is fixed, so the fix removes the marker in the same commit.
 
 * ``marker_errors`` checks every xfail marker the PR adds or changes: it is a call with
   ``strict=True``, a ``reason`` naming the finding (``N189-1``, ``NEG-U1``, ``F3``,
-  ``S1``) and no ``raises=Exception``. A bare ``@pytest.mark.xfail`` and the imperative
+  ``S1``) and ``raises=`` naming the exception (not ``Exception``, not left out). A bare ``@pytest.mark.xfail`` and the imperative
   ``pytest.xfail()`` are refused, they cannot be strict. Markers the PR does not touch
   are not checked.
 * ``removal_warnings`` warns when a PR removes an xfail marker and changes anything else
@@ -114,8 +114,11 @@ def _problems(call: ast.Call) -> list[str]:
     if text is None or not FINDING.search(text):
         problems.append("name the finding in reason (N…, F…, S…: 'N189-1: …')")
     raises = keywords.get("raises")
-    if raises is not None and BROAD & set(_names(raises)):
-        problems.append("name the exception of the finding in raises=, not Exception")
+    if raises is None or BROAD & set(_names(raises)):
+        # Without raises= pytest expects any exception, a NameError or a typo included.
+        problems.append(
+            "name the exception of the finding in raises= (not Exception, not left out)"
+        )
     return problems
 
 

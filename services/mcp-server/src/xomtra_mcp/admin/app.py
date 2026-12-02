@@ -122,6 +122,7 @@ from xomtra_mcp.admin.limits import (
     over_safe_html,
 )
 from xomtra_mcp.admin.news import NewsJob, build_job, card_store, news_edition
+from xomtra_mcp.admin.news_card import CHECK_PATH as NEWS_CHECK_PATH
 from xomtra_mcp.admin.news_card import PATH as NEWS_PATH
 from xomtra_mcp.admin.news_card import NewsCard
 from xomtra_mcp.admin.oidc import EntraOIDC, LoginError, LoginTransaction
@@ -334,6 +335,9 @@ _POST_FORM = re.compile(rb"<form\b[^>]*\bmethod=[\"']?post\b[^>]*>", re.IGNORECA
 
 
 class AdminApp:
+    # The news job of this process (set by start_news), for an admin's "check now".
+    _news_job: NewsJob | None = None
+
     def __init__(
         self,
         settings: AdminSettings,
@@ -1541,6 +1545,12 @@ class AdminApp:
     async def news_post(self, request: Request, user: dict[str, Any]) -> Response:
         return await self.news.post(request, user, self.overview)
 
+    async def news_check_post(self, request: Request, user: dict[str, Any]) -> Response:
+        job = self._news_job
+        return await self.news.check_now(
+            request, user, self.overview, job.check_now if job is not None else None
+        )
+
     async def time_zone_post(self, request: Request, user: dict[str, Any]) -> Response:
         return await self.time_zone.post(request, user, self.analysis_page)
 
@@ -1631,6 +1641,17 @@ class AdminApp:
                 f"<select name=days>{until}</select><button>Dismiss</button></form>"
             )
 
+        # ADR 108 point 6: stored findings keep the zone they were computed in.
+        # Read only when a row has a zone (rows come from self.data, so it is set).
+        zones = {r["time_zone"] for r in rows if r.get("time_zone")}
+        zone = self.data.timezone if zones and self.data is not None else None
+        other = zones - {zone}
+        if other:
+            body += (
+                "<p class=warn>Some findings were computed in another time zone than the "
+                "current one: their hours, days and weeks follow the zone in the time zone "
+                "column. The next analysis run computes them in the current zone.</p>"
+            )
         body += f"<p class=muted>{len(rows)} (max 300)</p>" + table(
             [
                 "type",
@@ -1643,6 +1664,7 @@ class AdminApp:
                 "action",
                 "flags",
                 "period start",
+                "time zone",
                 "",
             ],
             [
@@ -1657,12 +1679,13 @@ class AdminApp:
                     r.get("action_category"),
                     r["flags"],
                     r["period_start"],
+                    r.get("time_zone") if r.get("time_zone") != zone else None,
                     form(r),
                 ]
                 for r in rows
             ],
             {3, 4, 5, 6},
-            trusted_html={10},
+            trusted_html={11},
         )
         body += UNREPORTED_ANOMALIES + SEASON_ANOMALIES + limits_html(limits)
         body += self._confidence_html(
@@ -1834,9 +1857,11 @@ class AdminApp:
         return HTMLResponse(page(title, self._local_only_note(), user.get("username")))
 
     def _local_only_note(self) -> str:
+        # With Entra ID the pointer to the local-access guide does not help, so it is left out.
+        see = "" if self.settings.auth_mode == "entra" else ", see docs/setup/local-access.md"
         return (
             "<p class=warn>Personal tokens are used only in the local access mode "
-            "(<code>XOMTRA_ACCESS_MODE=local</code>, see docs/setup/local-access.md). "
+            f"(<code>XOMTRA_ACCESS_MODE=local</code>{see}). "
             "In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md)."
             "</p>" + self._entra_note()
         )
@@ -2934,6 +2959,11 @@ class AdminApp:
                 p("news_setting", self.news_post, audit=False),
                 methods=["POST"],
             ),
+            Route(
+                f"{PREFIX}{NEWS_CHECK_PATH}",
+                p("news_check_now", self.news_check_post, audit=False),
+                methods=["POST"],
+            ),
             Route(f"{PREFIX}/answers", p("answers", self.answers.show)),
             Route(
                 f"{PREFIX}/answers",
@@ -3061,6 +3091,7 @@ class AdminApp:
                 await audit("news_config", {"news": s.news, "news_count": s.news_count})
             except Exception:
                 logger.warning("news: off, and the audit record of that was not stored")
+        self._news_job = job
         return job
 
     # ---- HA's user directory (ADR 098) ---------------------------------------------

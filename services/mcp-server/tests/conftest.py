@@ -137,6 +137,7 @@ def _seed(catalog_path: str, data_path: str) -> None:
             "rank": 3,
             "flags": ["same_device"],
         }
+        # Computed before the zone changed to Europe/Prague (ADR 108 point 6).
         correlations.write_findings(
             con,
             [*findings, trivial],
@@ -145,6 +146,7 @@ def _seed(catalog_path: str, data_path: str) -> None:
             period_end=NOW,
             method="test",
             now=NOW,
+            time_zone="UTC",
         )
         # Confidence of the 30-day correlation run (ADR 067): a small installation.
         correlations.write_run(
@@ -202,6 +204,7 @@ def _seed(catalog_path: str, data_path: str) -> None:
             method="anomaly test",
             now=NOW,
             finding_type="anomaly",
+            time_zone=TZ,
         )
         findings_mod.snapshot_week(con, timezone=TZ, now=NOW)
     finally:

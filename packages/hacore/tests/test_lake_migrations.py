@@ -38,7 +38,10 @@ def tables(con: duckdb.DuckDBPyConnection) -> set[str]:
 
 
 def test_new_lake_gets_the_baseline_once(empty_lake: duckdb.DuckDBPyConnection) -> None:
-    assert lake_schema.migrate(empty_lake, LAKE_ALIAS, version="t") == ["0001_baseline"]
+    assert lake_schema.migrate(empty_lake, LAKE_ALIAS, version="t") == [
+        "0001_baseline",
+        "0002_result_time_zone",
+    ]
     assert lake_schema.current_version(empty_lake, LAKE_ALIAS) == lake_schema.LATEST
     found = tables(empty_lake)
     for table in (
@@ -56,14 +59,20 @@ def test_new_lake_gets_the_baseline_once(empty_lake: duckdb.DuckDBPyConnection) 
 def test_lake_from_before_the_versioned_schema(lake: duckdb.DuckDBPyConnection) -> None:
     """0.11 lakes have the tables (the writers create them) but no version."""
     assert lake_schema.current_version(lake, LAKE_ALIAS) == 0
-    assert lake_schema.migrate(lake, LAKE_ALIAS, version="t") == ["0001_baseline"]
-    assert lake_schema.current_version(lake, LAKE_ALIAS) == 1
+    assert lake_schema.migrate(lake, LAKE_ALIAS, version="t") == [
+        "0001_baseline",
+        "0002_result_time_zone",
+    ]
+    assert lake_schema.current_version(lake, LAKE_ALIAS) == 2
 
 
 def test_newer_lake_is_refused(empty_lake: duckdb.DuckDBPyConnection) -> None:
-    two = (*lake_schema.STEPS, lake_schema.Step(2, "later", lambda con, alias: None))
-    assert lake_schema.migrate(empty_lake, LAKE_ALIAS, two, version="t")[-1] == "0002_later"
-    with pytest.raises(mig.SchemaTooNewError, match=r"schema version 2.*only up to 1"):
+    later = lake_schema.LATEST + 1
+    newer = (*lake_schema.STEPS, lake_schema.Step(later, "later", lambda con, alias: None))
+    assert lake_schema.migrate(empty_lake, LAKE_ALIAS, newer, version="t")[-1].endswith("_later")
+    with pytest.raises(
+        mig.SchemaTooNewError, match=rf"schema version {later}.*only up to {later - 1}"
+    ):
         lake_schema.migrate(empty_lake, LAKE_ALIAS, version="t")
 
 
@@ -72,16 +81,20 @@ def test_failed_step_rolls_back(empty_lake: duckdb.DuckDBPyConnection) -> None:
         con.execute(f"CREATE TABLE {alias}.meta.half (x INTEGER)")
         con.execute("SELECT error('boom')")
 
-    steps = (*lake_schema.STEPS, lake_schema.Step(2, "bad", bad))
-    with pytest.raises(mig.MigrationError, match=r"0002_bad failed.*stays at schema version 1"):
+    latest = lake_schema.LATEST
+    steps = (*lake_schema.STEPS, lake_schema.Step(latest + 1, "bad", bad))
+    with pytest.raises(
+        mig.MigrationError, match=rf"{latest + 1:04d}_bad failed.*stays at schema version {latest}"
+    ):
         lake_schema.migrate(empty_lake, LAKE_ALIAS, steps, version="t")
     assert "meta.half" not in tables(empty_lake)
-    assert lake_schema.current_version(empty_lake, LAKE_ALIAS) == 1
+    assert lake_schema.current_version(empty_lake, LAKE_ALIAS) == latest
 
 
 def test_steps_must_be_contiguous(empty_lake: duckdb.DuckDBPyConnection) -> None:
-    gap = (*lake_schema.STEPS, lake_schema.Step(3, "gap", lambda con, alias: None))
-    with pytest.raises(mig.MigrationError, match="0002 expected"):
+    latest = lake_schema.LATEST
+    gap = (*lake_schema.STEPS, lake_schema.Step(latest + 2, "gap", lambda con, alias: None))
+    with pytest.raises(mig.MigrationError, match=f"{latest + 1:04d} expected"):
         lake_schema.migrate(empty_lake, LAKE_ALIAS, gap)
 
 
@@ -89,5 +102,37 @@ def test_wiped_lake_is_migrated_again(empty_lake: duckdb.DuckDBPyConnection) -> 
     lake_schema.migrate(empty_lake, LAKE_ALIAS, version="t")
     wipe(empty_lake)
     assert lake_schema.current_version(empty_lake, LAKE_ALIAS) == 0
-    assert lake_schema.migrate(empty_lake, LAKE_ALIAS, version="t") == ["0001_baseline"]
+    assert lake_schema.migrate(empty_lake, LAKE_ALIAS, version="t") == [
+        "0001_baseline",
+        "0002_result_time_zone",
+    ]
     assert "bronze.ha_states" in tables(empty_lake)
+
+
+def test_results_of_an_older_lake_get_the_time_zone(
+    empty_lake: duckdb.DuckDBPyConnection,
+) -> None:
+    """0002 (ADR 108 point 6): the result tables of a lake at version 1 get the column,
+    the existing rows keep it empty."""
+    con, a = empty_lake, LAKE_ALIAS
+    con.execute(f"CREATE SCHEMA {a}.catalog")
+    con.execute(f"CREATE TABLE {a}.catalog.finding (finding_id VARCHAR)")
+    con.execute(f"CREATE TABLE {a}.catalog.finding_weekly (week_start DATE)")
+    con.execute(f"CREATE TABLE {a}.catalog.analysis_run (finding_type VARCHAR)")
+    con.execute(f"INSERT INTO {a}.catalog.finding VALUES ('old')")
+    noop = (lake_schema.Step(1, "baseline", lambda con, alias: None),)
+    lake_schema.migrate(con, a, noop, version="t")  # a lake of 0.14 without the column
+    assert lake_schema.migrate(con, a, version="t") == ["0002_result_time_zone"]
+    for table in ("finding", "finding_weekly", "analysis_run"):
+        cols = [
+            r[0]
+            for r in con.execute(
+                "SELECT column_name FROM duckdb_columns() WHERE database_name = ? "
+                "AND schema_name = 'catalog' AND table_name = ?",
+                [a, table],
+            ).fetchall()
+        ]
+        assert "time_zone" in cols, (table, cols)
+    assert con.execute(f"SELECT finding_id, time_zone FROM {a}.catalog.finding").fetchall() == [
+        ("old", None)
+    ]

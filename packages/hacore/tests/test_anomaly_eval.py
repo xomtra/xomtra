@@ -347,7 +347,9 @@ def test_score_null_counts_the_kept_series_and_the_weather(
 ) -> None:
     h = generate(HouseholdSpec("apartment", 20, days=PARAMS.window_days + 1))
     grid = corr.clean(h.grid, PARAMS.min_coverage, h.outside_temp)
-    found = [{"flags": ["weather"]}, {"flags": []}]
+    end = corr._to_dt(grid.hours[-1]) + timedelta(hours=1)
+    week = {"period_start": end - timedelta(days=2), "period_end": end - timedelta(days=1)}
+    found = [{"flags": ["weather"], **week}, {"flags": [], **week}]
     at = datetime(2025, 3, 30, tzinfo=UTC)
     monkeypatch.setattr(
         ev, "detect", lambda *_a: (grid, found, [{"entity_id": "x", "period_start": at}])
@@ -421,3 +423,226 @@ def test_a_level_shift_needs_a_change_point_in_its_direction() -> None:
 def test_check_fails_without_households(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ev, "run", lambda **_k: ([], []))
     assert ev.main(["--check"]) == 1
+
+
+# ---- where the planted events end (loss_by_size) -----------------------------------
+
+
+def _ids(findings: list[dict[str, object]]) -> list[object]:
+    return [(f["finding_id"], f["rank"]) for f in findings]
+
+
+@pytest.mark.parametrize("start", [ev.STARTS[0], ev.STARTS[3]])
+def test_the_open_detection_keeps_what_the_run_reports(start: datetime) -> None:
+    """The open run changes no candidate, p or q: what it keeps is the run's findings."""
+    h = generate(
+        HouseholdSpec("apartment", 30, days=PARAMS.window_days + 1, start=start, events=True)
+    )
+    params = ev.params_of(h, seed=1)
+    _, cps, anomalies, _ = an.detect(h.grid, params)
+    run = ev.detect_open(h, params)
+    assert _ids(run.reported_change_points) == _ids(cps)
+    assert {f["finding_id"] for f in run.reported_anomalies} == {f["finding_id"] for f in anomalies}
+    assert len(run.anomalies) >= len(run.ranked_anomalies) >= len(run.reported_anomalies)
+    # every open candidate is one a run can report: it ends in the scanned week, on a
+    # counted series, so detect()'s filters drop none of the open run's anomalies
+    _, kept, _ = ev.detect(h, params)
+    first, _ = ev.reported_from(corr._to_dt(h.grid.hours[-1]) + timedelta(hours=1), params)
+    assert all(f["period_end"] > first for f in run.anomalies)
+    assert all(f["entity_id"] != h.outside_temp for f in run.anomalies)
+    assert {f["finding_id"] for f in kept} == {f["finding_id"] for f in run.reported_anomalies}
+
+
+def _cand(entity: str, start: int, end: int, **kw: object) -> dict[str, object]:
+    f: dict[str, object] = {
+        "finding_id": f"{entity}-{start}",
+        "entity_id": entity,
+        "period_start": HOURS[start],
+        "period_end": HOURS[end],
+        "score": 8.0,
+        "flags": [],
+        "p_value": 0.001,
+        "q_value": 0.01,
+    }
+    return f | kw
+
+
+def _open_run(cands: list[dict[str, object]], ranked: int, reported: int) -> ev.OpenRun:
+    return ev.OpenRun(cands, [], [], cands[:ranked], cands[:reported])
+
+
+def test_a_lost_spike_names_the_step_that_lost_it() -> None:
+    spike = InsertedEvent("k", "spike", T - 50, T - 47, 7.0)
+
+    def where(**kw: object) -> str:
+        run = _open_run([_cand("sensor.a", T - 49, T - 48, **kw)], 0, 0)
+        return ev.stage(spike, "sensor.a", HOURS, run, PARAMS, hit=False)
+
+    assert where(p_value=0.2, q_value=0.4) == "p"
+    assert where(p_value=0.01, q_value=0.2) == "bh"
+    assert where(flags=["weather"], score=4.0) == "weather"
+    assert where() == "top"  # released, but not ranked into the top N
+    cand = _cand("sensor.a", T - 49, T - 48)
+    run = _open_run([cand], 1, 0)
+    assert ev.stage(spike, "sensor.a", HOURS, run, PARAMS, hit=False) == "merged"
+    # elsewhere, or on another series: no candidate
+    run = _open_run([_cand("sensor.a", T - 30, T - 20), _cand("sensor.b", T - 49, T - 48)], 0, 0)
+    assert ev.stage(spike, "sensor.a", HOURS, run, PARAMS, hit=False) == "no_candidate"
+    assert ev.stage(spike, None, HOURS, run, PARAMS, hit=False) == "dropped"
+
+
+def test_the_candidate_that_got_furthest_names_the_stage() -> None:
+    spike = InsertedEvent("k", "spike", T - 50, T - 40, 7.0)
+    weak = _cand("sensor.a", T - 49, T - 48, p_value=0.3, q_value=0.5)
+    strong = _cand("sensor.a", T - 45, T - 44, p_value=0.01, q_value=0.1)
+    run = _open_run([weak, strong], 0, 0)
+    assert ev.stage(spike, "sensor.a", HOURS, run, PARAMS, hit=False) == "bh"
+
+
+def test_a_found_event_says_how() -> None:
+    spike = InsertedEvent("k", "spike", T - 50, T - 47, 7.0)
+    cand = _cand("sensor.a", T - 49, T - 48)
+    run = _open_run([cand], 1, 1)
+    assert ev.stage(spike, "sensor.a", HOURS, run, PARAMS, hit=True, by_anomaly=True) == "found"
+    # merged, but the change point reports it
+    merged = _open_run([cand], 1, 0)
+    assert ev.stage(spike, "sensor.a", HOURS, merged, PARAMS, hit=True) == "found_by_change_point"
+
+
+def test_a_found_event_the_open_run_disagrees_on_is_inconsistent() -> None:
+    spike = InsertedEvent("k", "spike", T - 50, T - 47, 7.0)
+    cand = _cand("sensor.a", T - 49, T - 48)
+    # the run reports an anomaly the open run does not, and the other way round
+    run = _open_run([cand], 1, 0)
+    assert ev.stage(spike, "sensor.a", HOURS, run, PARAMS, hit=True, by_anomaly=True) == (
+        "inconsistent"
+    )
+    run = _open_run([cand], 1, 1)
+    assert ev.stage(spike, "sensor.a", HOURS, run, PARAMS, hit=True) == "inconsistent"
+
+
+def test_a_lost_level_shift_looks_at_change_points_near_it_in_its_direction() -> None:
+    shift = InsertedEvent("k", "level_shift", T - 10 * 24, T, 4.0)
+    near = _cand("sensor.a", T - 9 * 24, T - 1, p_value=0.01, q_value=0.2, score=3.0)
+    wrong_way = {**near, "score": -3.0, "p_value": 0.001, "q_value": 0.001}
+    run = ev.OpenRun([], [near, wrong_way], [], [], [])
+    assert ev.stage(shift, "sensor.a", HOURS, run, PARAMS, hit=False) == "bh"
+    far = {**near, "period_start": HOURS[T - 20 * 24]}
+    run = ev.OpenRun([], [far, wrong_way], [], [], [])
+    assert ev.stage(shift, "sensor.a", HOURS, run, PARAMS, hit=False) == "no_candidate"
+
+
+def test_loss_by_size_in_the_order_of_the_pipeline() -> None:
+    stages = Counter(
+        {"spike >=6|merged": 1, "spike >=6|bh": 3, "spike >=6|found": 5, "drift <6|p": 2}
+    )
+    out = ev.loss_by_size(stages)
+    assert out == {"drift <6": {"p": 2}, "spike >=6": {"found": 5, "bh": 3, "merged": 1}}
+    assert list(out["spike >=6"]) == ["found", "bh", "merged"]
+
+
+@pytest.mark.parametrize("archetype", ["apartment", "house_heat_pump"])
+def test_every_planted_event_has_a_stage(archetype: str) -> None:
+    """In every season: one stage per planted event, the found ones are the recall, and
+    the open run never reports what the run does not find."""
+    _, planted = ev.run(seeds=1, series=20, archetypes=(archetype,))
+    for r in planted:
+        assert sum(r.stages.values()) == sum(r.planted.values())
+        found = sum(n for k, n in r.stages.items() if k.split("|")[1].startswith("found"))
+        assert found == sum(r.found.values())
+        assert not any(k.endswith("|inconsistent") for k in r.stages)
+    by_size = ev.summarise([], planted)["loss_by_size"]
+    sizes = sum((r.planted_size for r in planted), Counter())
+    assert {k: sum(v.values()) for k, v in by_size.items()} == dict(sizes)
+
+
+def test_a_reported_candidate_of_a_missed_event_is_inconsistent() -> None:
+    spike = InsertedEvent("k", "spike", T - 50, T - 47, 7.0)
+    run = _open_run([_cand("sensor.a", T - 49, T - 48)], 1, 1)
+    assert ev.stage(spike, "sensor.a", HOURS, run, PARAMS, hit=False) == "inconsistent"
+
+
+def test_a_found_level_shift_is_found() -> None:
+    shift = InsertedEvent("k", "level_shift", T - 10 * 24, T, 4.0)
+    near = _cand("sensor.a", T - 9 * 24, T - 1, score=3.0)
+    run = ev.OpenRun([], [near], [near], [], [])
+    assert ev.stage(shift, "sensor.a", HOURS, run, PARAMS, hit=True) == "found"
+    # the run finds it, the open run keeps no change point there
+    run = ev.OpenRun([], [near], [], [], [])
+    assert ev.stage(shift, "sensor.a", HOURS, run, PARAMS, hit=True) == "inconsistent"
+
+
+# ---- false anomalies by the deviation of the outside temperature -------------------
+
+
+def test_outside_bins() -> None:
+    assert [ev.outside_bin(z) for z in (0.0, -0.99, 1.0, -2.5, 3.0, -7.0)] == [
+        "<1",
+        "<1",
+        "1-2",
+        "2-3",
+        ">=3",
+        ">=3",
+    ]
+    assert ev.outside_bin(float("nan")) == "unknown"
+
+
+@pytest.mark.parametrize("start", [ev.STARTS[0], ev.STARTS[3]])
+def test_the_outside_deviation_is_the_one_the_weather_flag_uses(start: datetime) -> None:
+    """Every candidate is flagged weather exactly when its mean |z| of the outside
+    temperature reaches WEATHER_Z: the evaluation measures the flag's own deviation."""
+    h = generate(HouseholdSpec("apartment", 30, days=PARAMS.window_days + 1, start=start))
+    params = ev.params_of(h)
+    run = ev.detect_open(h, params)
+    grid = corr.clean(h.grid, params.min_coverage, params.outside_temp)
+    tz = ev.outside_z(grid, params)
+    assert tz is not None
+    assert run.anomalies
+    first = corr._to_dt(grid.hours[0])
+    for f in run.anomalies:
+        a = int((f["period_start"] - first).total_seconds() // 3600)
+        b = int((f["period_end"] - first).total_seconds() // 3600) - 1
+        m = ev._episode_mean(tz, a, b)
+        flagged = bool(np.isfinite(m)) and abs(m) >= an.WEATHER_Z
+        assert flagged == ("weather" in f["flags"]), f
+
+
+def test_the_episode_deviation_is_the_absolute_value_of_the_mean() -> None:
+    """As the flag (``anomalies._anomaly_flags``): a warm and a cold hour cancel out."""
+    z = np.array([3.5, -3.5, 4.0, 4.0, np.nan])
+    assert ev._episode_mean(z, 0, 1) == 0.0
+    assert ev.outside_bin(ev._episode_mean(z, 2, 4)) == ">=3"
+    assert np.isnan(ev._episode_mean(z, 4, 4))
+    assert ev.outside_bin(ev._episode_mean(z, 4, 4)) == "unknown"
+    # the flag of an episode with the same z
+    sel = slice(2, 5)
+    assert "weather" in an._anomaly_flags(3, sel, z, None, 0)
+    assert "weather" not in an._anomaly_flags(3, slice(0, 2), z, None, 0)
+
+
+def test_the_bins_follow_the_edges() -> None:
+    assert ev.OUTSIDE_BINS[-2] == f">={an.WEATHER_Z:g}"
+    assert len(ev.OUTSIDE_BINS) == len(ev.OUTSIDE_EDGES) + 2
+
+
+def test_the_null_is_counted_by_the_outside_deviation() -> None:
+    h = generate(HouseholdSpec("apartment", 20, days=PARAMS.window_days + 1))
+    r = ev.score_null(h)
+    assert sum(r.outside_anomalies.values()) == r.anomalies
+    assert sum(r.outside_weeks.values()) == pytest.approx(r.weeks_scanned)
+    assert "unknown" not in r.outside_weeks
+
+
+def test_rates_by_the_outside_deviation() -> None:
+    cold, mild = _null(2), _null(1, start="2025-07-07")
+    cold.outside_anomalies, cold.outside_weeks = Counter({">=3": 2}), {">=3": 20.0, "<1": 80.0}
+    mild.outside_anomalies, mild.outside_weeks = Counter({"<1": 1}), {"<1": 100.0}
+    out = ev.summarise([cold, mild], [])
+    assert out["null_by_outside_deviation"] == {
+        "<1": {"anomalies": 1, "series_weeks": 180.0, "per_100": round(100 / 180, 4)},
+        ">=3": {"anomalies": 2, "series_weeks": 20.0, "per_100": 10.0},
+    }
+    assert out["per_100_by_cell_and_outside_deviation"]["apartment 2025-01-06"] == {
+        "<1": 0.0,
+        ">=3": 10.0,
+    }

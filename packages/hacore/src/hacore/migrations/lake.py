@@ -54,7 +54,19 @@ def _baseline(con: duckdb.DuckDBPyConnection, alias: str) -> None:
     weather.ensure_table(con, alias)
 
 
-STEPS: tuple[Step, ...] = (Step(1, "baseline", _baseline, transactional=False),)
+def _result_time_zone(con: duckdb.DuckDBPyConnection, alias: str) -> None:
+    """The time zone an analysis used, on the stored results (ADR 108 point 6). Empty
+    in the results of earlier runs; the next nightly run fills it."""
+    for table in ("finding", "finding_weekly", "analysis_run"):
+        con.execute(
+            f"ALTER TABLE {alias}.catalog.{table} ADD COLUMN IF NOT EXISTS time_zone VARCHAR"
+        )
+
+
+STEPS: tuple[Step, ...] = (
+    Step(1, "baseline", _baseline, transactional=False),
+    Step(2, "result_time_zone", _result_time_zone),
+)
 LATEST = STEPS[-1].version
 
 

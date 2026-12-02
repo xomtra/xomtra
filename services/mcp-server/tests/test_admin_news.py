@@ -48,7 +48,9 @@ class MemoryStore:
         self.state = self.state or initial
         return self.state, Trust()
 
-    def save_attempt(self, state: State, now: datetime, result: str, feed: Any = None) -> None:
+    def save_attempt(
+        self, state: State, now: datetime, result: str, feed: Any = None, **_: Any
+    ) -> None:
         self.state = state
 
 

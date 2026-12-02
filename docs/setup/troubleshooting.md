@@ -24,6 +24,7 @@ Security problems go to private vulnerability reporting, never to a public issue
 | --- | --- | --- |
 | The upgrade block ends with `ERROR` | A service does not run or still has an old image | `docker compose logs <service>` in the directory the block printed; the block can be pasted again |
 | `migrate`: *has schema version …, but this version of xomtra knows only up to …* | An older version was started on databases a newer one migrated | There is no downgrade: restore the backup from before the upgrade ([backup.md](backup.md)) |
+| `docker compose up` pulls or starts an older version than the one installed | It ran in another copy of xomtra (an older unpacked release, another user's home) with the same project name | Stop it (Ctrl+C) and run it in the directory of the running installation ([Find the stack directory](docker.md#find-the-stack-directory)); move or delete the old copy |
 | Services stay on the old version after a manual upgrade | `XOMTRA_*_IMAGE=` lines in `.env` pin the old images | Use the upgrade block ([docker.md](docker.md#upgrade)); it replaces the pins |
 
 ### Memory and disk

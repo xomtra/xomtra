@@ -56,7 +56,11 @@ def test_strict_marker_with_finding_passes() -> None:
     ["N175-2 (low): …", "NEG-U1: …", "F3: names are refused", "S1 CTE scope", "see N204-1"],
 )
 def test_finding_ids_of_the_repo_pass(reason: str) -> None:
-    source = f"import pytest\n@pytest.mark.xfail(strict=True, reason={reason!r})\ndef t(): ...\n"
+    source = (
+        "import pytest\n"
+        f"@pytest.mark.xfail(strict=True, raises=AssertionError, reason={reason!r})\n"
+        "def t(): ...\n"
+    )
     assert errors(source) == []
 
 
@@ -65,7 +69,9 @@ def test_f_string_reason_is_read() -> None:
     source = (
         "import pytest\n"
         "def t(request, n):\n"
-        "    request.applymarker(pytest.mark.xfail(strict=True, reason=f'F3: {n} refused'))\n"
+        "    request.applymarker(\n"
+        "        pytest.mark.xfail(strict=True, raises=KeyError, reason=f'F3: {n} refused')\n"
+        "    )\n"
     )
     assert errors(source) == []
 
@@ -94,6 +100,13 @@ def test_reason_without_finding_fails(reason: str) -> None:
 def test_no_reason_fails() -> None:
     (error,) = errors("import pytest\n@pytest.mark.xfail(strict=True)\ndef t(): ...\n")
     assert "name the finding" in error
+
+
+def test_missing_raises_fails() -> None:
+    """Without raises= pytest expects any exception, a NameError or a typo included."""
+    source = "import pytest\n@pytest.mark.xfail(strict=True, reason='S2: x')\ndef t(): ...\n"
+    (error,) = errors(source)
+    assert "raises=" in error
 
 
 @pytest.mark.parametrize("raises", ["Exception", "BaseException", "(ValueError, Exception)"])
@@ -362,6 +375,7 @@ def test_main_fails_on_a_new_loose_marker_and_warns_on_a_removal(
                     "body": "## Definition of done\n## Security impact\nNo.\nReview rounds: 0",
                     "base": {"ref": "main"},
                     "head": {"ref": "x", "sha": "abc123"},
+                    "changed_files": 2,
                 },
             }
         ),
