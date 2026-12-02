@@ -421,3 +421,109 @@ def test_a_level_shift_needs_a_change_point_in_its_direction() -> None:
 def test_check_fails_without_households(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ev, "run", lambda **_k: ([], []))
     assert ev.main(["--check"]) == 1
+
+
+# ---- where the planted events end (loss_by_size) -----------------------------------
+
+
+def _ids(findings: list[dict[str, object]]) -> list[object]:
+    return [(f["finding_id"], f["rank"]) for f in findings]
+
+
+@pytest.mark.parametrize("start", [ev.STARTS[0], ev.STARTS[3]])
+def test_the_open_detection_keeps_what_the_run_reports(start: datetime) -> None:
+    """The open run changes no candidate, p or q: what it keeps is the run's findings."""
+    h = generate(
+        HouseholdSpec("apartment", 30, days=PARAMS.window_days + 1, start=start, events=True)
+    )
+    params = ev.params_of(h, seed=1)
+    _, cps, anomalies, _ = an.detect(h.grid, params)
+    run = ev.detect_open(h, params)
+    assert _ids(run.reported_change_points) == _ids(cps)
+    assert {f["finding_id"] for f in run.reported_anomalies} == {f["finding_id"] for f in anomalies}
+    assert len(run.anomalies) >= len(run.ranked_anomalies) >= len(run.reported_anomalies)
+
+
+def _cand(entity: str, start: int, end: int, **kw: object) -> dict[str, object]:
+    f: dict[str, object] = {
+        "finding_id": f"{entity}-{start}",
+        "entity_id": entity,
+        "period_start": HOURS[start],
+        "period_end": HOURS[end],
+        "score": 8.0,
+        "flags": [],
+        "p_value": 0.001,
+        "q_value": 0.01,
+    }
+    return f | kw
+
+
+def _open_run(cands: list[dict[str, object]], ranked: int, reported: int) -> ev.OpenRun:
+    return ev.OpenRun(cands, [], [], cands[:ranked], cands[:reported])
+
+
+def test_a_lost_spike_names_the_step_that_lost_it() -> None:
+    spike = InsertedEvent("k", "spike", T - 50, T - 47, 7.0)
+
+    def where(**kw: object) -> str:
+        run = _open_run([_cand("sensor.a", T - 49, T - 48, **kw)], 0, 0)
+        return ev.stage(spike, "sensor.a", HOURS, run, PARAMS, hit=False)
+
+    assert where(p_value=0.2, q_value=0.4) == "p"
+    assert where(p_value=0.01, q_value=0.2) == "bh"
+    assert where(flags=["weather"], score=4.0) == "weather"
+    assert where() == "top"  # released, but not ranked into the top N
+    cand = _cand("sensor.a", T - 49, T - 48)
+    run = _open_run([cand], 1, 0)
+    assert ev.stage(spike, "sensor.a", HOURS, run, PARAMS, hit=False) == "merged"
+    # elsewhere, or on another series: no candidate
+    run = _open_run([_cand("sensor.a", T - 30, T - 20), _cand("sensor.b", T - 49, T - 48)], 0, 0)
+    assert ev.stage(spike, "sensor.a", HOURS, run, PARAMS, hit=False) == "no_candidate"
+    assert ev.stage(spike, None, HOURS, run, PARAMS, hit=False) == "dropped"
+
+
+def test_the_candidate_that_got_furthest_names_the_stage() -> None:
+    spike = InsertedEvent("k", "spike", T - 50, T - 40, 7.0)
+    weak = _cand("sensor.a", T - 49, T - 48, p_value=0.3, q_value=0.5)
+    strong = _cand("sensor.a", T - 45, T - 44, p_value=0.01, q_value=0.1)
+    run = _open_run([weak, strong], 0, 0)
+    assert ev.stage(spike, "sensor.a", HOURS, run, PARAMS, hit=False) == "bh"
+
+
+def test_a_found_event_says_how() -> None:
+    spike = InsertedEvent("k", "spike", T - 50, T - 47, 7.0)
+    cand = _cand("sensor.a", T - 49, T - 48)
+    assert ev.stage(spike, "sensor.a", HOURS, _open_run([cand], 1, 1), PARAMS, hit=True) == "found"
+    # merged, but the change point reports it
+    merged = _open_run([cand], 1, 0)
+    assert ev.stage(spike, "sensor.a", HOURS, merged, PARAMS, hit=True) == "found_by_change_point"
+
+
+def test_a_lost_level_shift_looks_at_change_points_near_it_in_its_direction() -> None:
+    shift = InsertedEvent("k", "level_shift", T - 10 * 24, T, 4.0)
+    near = _cand("sensor.a", T - 9 * 24, T - 1, p_value=0.01, q_value=0.2, score=3.0)
+    wrong_way = {**near, "score": -3.0, "p_value": 0.001, "q_value": 0.001}
+    run = ev.OpenRun([], [near, wrong_way], [], [], [])
+    assert ev.stage(shift, "sensor.a", HOURS, run, PARAMS, hit=False) == "bh"
+    far = {**near, "period_start": HOURS[T - 20 * 24]}
+    run = ev.OpenRun([], [far, wrong_way], [], [], [])
+    assert ev.stage(shift, "sensor.a", HOURS, run, PARAMS, hit=False) == "no_candidate"
+
+
+def test_loss_by_size_in_the_order_of_the_pipeline() -> None:
+    stages = Counter(
+        {"spike >=6|merged": 1, "spike >=6|bh": 3, "spike >=6|found": 5, "drift <6|p": 2}
+    )
+    out = ev.loss_by_size(stages)
+    assert out == {"drift <6": {"p": 2}, "spike >=6": {"found": 5, "bh": 3, "merged": 1}}
+    assert list(out["spike >=6"]) == ["found", "bh", "merged"]
+
+
+def test_every_planted_event_has_a_stage() -> None:
+    _, planted = ev.run(seeds=1, series=20, starts=ev.STARTS[:1], archetypes=("apartment",))
+    r = planted[0]
+    assert sum(r.stages.values()) == sum(r.planted.values())
+    found = sum(n for k, n in r.stages.items() if k.split("|")[1].startswith("found"))
+    assert found == sum(r.found.values())
+    by_size = ev.summarise([], planted)["loss_by_size"]
+    assert {k: sum(v.values()) for k, v in by_size.items()} == dict(r.planted_size)
