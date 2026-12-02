@@ -30,7 +30,9 @@ from typing import Any
 FINDING = re.compile(r"\b[NFS](?:[A-Z]{0,3}-?[A-Z]?)?\d+(?:-\d+)?\b")
 BROAD = {"Exception", "BaseException"}
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
-MARK_START = re.compile(r"\bxfail\b")
+# A marker starts with a decorator, ``mark.xfail`` or ``pytest.xfail(``: a removed assert
+# that only mentions the word stays a change of the test.
+MARK_START = re.compile(r"^\s*@[\w.]*\bxfail\b|\bmark\.xfail\b|\bpytest\.xfail\s*\(")
 
 
 def is_python_test(path: str) -> bool:
@@ -212,8 +214,8 @@ def _balance(text: str) -> int:
 def split_removal(patch: str) -> tuple[list[str], int]:
     """(removed xfail markers, other changed lines) of one file's diff.
 
-    A removed marker is a run of removed lines that starts with ``xfail`` and ends where
-    its brackets close. Blank lines do not count as changes.
+    A removed marker is a run of removed lines that starts with an xfail marker
+    (``MARK_START``) and ends where its brackets close. Blank lines do not count as changes.
     """
     lines = patch.split("\n")
     markers: list[str] = []
@@ -221,7 +223,7 @@ def split_removal(patch: str) -> tuple[list[str], int]:
     i = 0
     while i < len(lines):
         line = lines[i]
-        if line.startswith("-") and not line.startswith("---") and MARK_START.search(line):
+        if line.startswith("-") and not line.startswith("---") and MARK_START.search(line[1:]):
             block = [line[1:]]
             depth = _balance(line[1:])
             i += 1
@@ -244,7 +246,13 @@ def removal_warnings(files: list[dict[str, Any]]) -> list[str]:
     for f in files:
         path = f["filename"]
         patch = f.get("patch")
-        if not is_python_test(path) or not patch:
+        if not is_python_test(path) or f.get("status") == "added":
+            continue
+        if not patch:
+            warnings.append(
+                f"GitHub gives no diff of {path}, so pr-rules cannot see whether it removes "
+                "an xfail marker. Review the test diff by hand (ADR 120, 121)."
+            )
             continue
         markers, other = split_removal(patch)
         if not markers or not other:

@@ -151,8 +151,8 @@ in the maintainer's project records for now and come to `docs/adr/` around the b
   nothing else in the test; when the fix comes first, the author of the tests removes
   the marker. Only the author of the tests changes what a test expects (the maintainer
   decides when that session has ended). `pr-rules` warns when a pull request removes a
-  marker and changes other lines of the same test file; the AI review and the
-  maintainer then check the test diff.
+  marker and changes other lines of the same test file, and when GitHub gives no diff of
+  a changed test file; the AI review and the maintainer then check the test diff.
 - Tests written after the code are reviewed like code: do they test the requirement
   or only the implementation?
 - A destructive change of a database schema (dropping or renaming) takes two steps over

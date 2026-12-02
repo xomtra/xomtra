@@ -336,6 +336,39 @@ def test_adding_a_marker_does_not_warn() -> None:
     assert xfail.removal_warnings(files((TEST, patch, "modified"))) == []
 
 
+def test_a_removed_assert_that_mentions_xfail_is_a_change_of_the_test() -> None:
+    patch = REMOVE_ONLY + "-    assert 'xfail' in out  # xfail\n"
+    markers, other = xfail.split_removal(patch)
+    assert len(markers) == 1
+    assert other == 1
+    (warning,) = xfail.removal_warnings(files((TEST, patch, "modified")))
+    assert "changes 1 lines outside the marker" in warning
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "-@pytest.mark.xfail(strict=True, reason='S2: x')",
+        "-@mark.xfail(strict=True, reason='S2: x')",
+        "-pytestmark = pytest.mark.xfail(strict=True, reason='S2: x')",
+        "-    pytest.param(1, marks=pytest.mark.xfail(strict=True, reason='S2: x')),",
+        "-    pytest.xfail('S2: x')",
+    ],
+)
+def test_every_marker_form_starts_a_marker(line: str) -> None:
+    markers, other = xfail.split_removal("@@ -1,1 +1,0 @@\n" + line + "\n")
+    assert len(markers) == 1
+    assert other == 0
+
+
+def test_a_changed_test_file_without_a_diff_warns() -> None:
+    (warning,) = xfail.removal_warnings(files((TEST, None, "modified")))
+    assert "gives no diff" in warning
+    assert TEST in warning
+    assert xfail.removal_warnings(files((TEST, None, "added"))) == []
+    assert xfail.removal_warnings(files(("packages/hacore/src/x.py", None, "modified"))) == []
+
+
 # --- configuration ----------------------------------------------------------------------
 
 
