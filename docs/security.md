@@ -328,6 +328,12 @@ stored, the caller gets an error instead of the data.
 - Images are built only in CI, scanned with Trivy and signed with cosign (keyless,
   Sigstore). Releases promote the tested images without rebuilding and sign them again
   with the release tag's identity ([releasing.md](releasing.md)).
+- Stable channel (ADR 103): `latest` moves only through the manual workflow `promote.yml`
+  in the protected environment `release`, after the release ran 24 h on the canary and
+  its staging run (release installed from its assets next to a replayed synthetic
+  household, checksums and release signatures verified) passed, and only to a digest
+  whose release signature verifies. The add-on has one channel and is not held back by
+  this gate; it is covered by the CI smoke and upgrade tests only.
 - The images upgrade their OS packages at build time. Because CI reuses cached layers, a
   fix that a scan reports before the base image ships it is pinned as an explicit floor
   (`APK_FLOORS` in the Caddy image, `GO_MODULE_FLOORS` for Caddy's Go modules); changing

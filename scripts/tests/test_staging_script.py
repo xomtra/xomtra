@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+ISSUER = "https://token.actions.githubusercontent.com"
 SCRIPT = Path(__file__).resolve().parents[1] / "ci" / "staging.sh"
 VERSION = "0.14.0"
 IMAGES = (
@@ -55,7 +56,17 @@ def run(
     bin_dir.mkdir()
     # curl -fsSLO <url>: copy the file of that name from the fake release.
     _stub(bin_dir, "curl", f'cp "{release}/$(basename "${{!#}}")" .\n')
-    _stub(bin_dir, "cosign", f"exit {cosign_rc}\n")
+    # cosign accepts only the release identity of this tag and the GitHub issuer.
+    identity = (
+        f"https://github.com/xomtra/xomtra/.github/workflows/release.yml@refs/tags/v{VERSION}"
+    )
+    _stub(
+        bin_dir,
+        "cosign",
+        f'[ "$1" = verify ] && [[ "$*" == *"--certificate-identity {identity} "* ]] '
+        f'&& [[ "$*" == *"--certificate-oidc-issuer {ISSUER}"* ]] '
+        f"|| exit 3\nexit {cosign_rc}\n",
+    )
     _stub(
         bin_dir,
         "docker",
