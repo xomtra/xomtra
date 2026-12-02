@@ -32,7 +32,7 @@ AI assistants that can connect (they run on a computer in your network):
 The token travels unencrypted inside your network (HTTP). Away from home use a VPN
 (WireGuard, Tailscale or similar); never forward port 8000 to the internet.
 
-## 2. Own machine (Docker Compose; Proxmox and VMware images later)
+## 2. Own machine (Docker Compose)
 
 | | |
 | --- | --- |
