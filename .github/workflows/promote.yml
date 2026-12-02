@@ -89,8 +89,10 @@ jobs:
           # The digests release.yml recorded in the GitHub release (the ones the canary and
           # staging ran); X.Y.Z must still point to them.
           gh api "repos/$GH_REPO/releases/tags/$TAG" --jq .body > notes.md
+          # Check every image first: a refusal must not leave latest mixed across images.
+          : > promote.txt
           for image in $IMAGES; do
-            digest=$(grep -F "| \`$REGISTRY/$image:$VERSION\` |" notes.md | grep -oE 'sha256:[0-9a-f]{64}' | head -n 1)
+            digest=$(grep -F "| \`$REGISTRY/$image:$VERSION\` |" notes.md | grep -oE 'sha256:[0-9a-f]{64}' | head -n 1 || true)
             [ -n "$digest" ] || { echo "::error::$image has no digest in the release notes"; exit 1; }
             [ "$(digest_of "$REGISTRY/$image:$VERSION")" = "$digest" ] \
               || { echo "::error::$image:$VERSION no longer points to the released $digest"; exit 1; }
@@ -98,11 +100,14 @@ jobs:
             cosign verify "$REGISTRY/$image@$digest" \
               --certificate-identity "https://github.com/$GH_REPO/.github/workflows/release.yml@refs/tags/$TAG" \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+            echo "$image $digest" >> promote.txt
+          done
+          while read -r image digest; do
             docker buildx imagetools create --tag "$REGISTRY/$image:latest" "$REGISTRY/$image@$digest"
             [ "$(digest_of "$REGISTRY/$image:latest")" = "$digest" ] \
               || { echo "::error::$image:latest is not $digest"; exit 1; }
             echo "$image:latest -> $digest"
-          done
+          done < promote.txt
 
       - name: Mark the GitHub release as latest
         run: gh release edit "$TAG" --latest
