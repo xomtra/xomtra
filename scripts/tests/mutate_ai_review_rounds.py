@@ -102,6 +102,12 @@ MUTATIONS = [
         "pr-rules-${{ github.event.pull_request.number }}-${{ github.event_name }}",
         "pr-rules-${{ github.event.pull_request.number }}",
     ),
+    (
+        "pr-rules reads the reviewer",
+        FILES[1],
+        '    repo = event["repository"]["full_name"]\n',
+        '    repo = event["repository"]["full_name"]\n    _ = event.get("review")\n',
+    ),
 ]
 
 

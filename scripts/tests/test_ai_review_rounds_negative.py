@@ -700,18 +700,31 @@ def test_the_maintainer_in_the_group_is_the_maintainer_of_the_script() -> None:
 def test_pr_rules_does_not_depend_on_who_reviewed() -> None:
     """pr-rules keeps one group for all reviews: a review by another account may cancel
     the maintainer's run only because it runs the same check. Its script must not read
-    the review."""
+    the review: of the event only the PR and the repository, and no reviews endpoint."""
     tree = ast.parse((SCRIPTS / "pr_rules.py").read_text(encoding="utf-8"))
-    keys = {
-        n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)
+    texts = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)]
+    strings = [t.lower() for t in texts if isinstance(t, str)]
+    for word in ("/reviews", "pull_request_review", "sender", "requested_reviewers"):
+        assert not any(word in t for t in strings), word
+    assert not any(re.search(r"\breview\b\W*\]?$", t) for t in strings)
+    read = {
+        k.value
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Subscript)
+        and isinstance(n.value, ast.Name)
+        and n.value.id == "event"
+        and isinstance(k := n.slice, ast.Constant)
     }
-    assert "review" not in keys
-    assert "sender" not in keys
+    assert read == {"pull_request", "repository"}
+    for n in ast.walk(tree):  # nothing reads the event in another way (get, items, a loop)
+        if isinstance(n, ast.Name) and n.id == "event" and isinstance(n.ctx, ast.Load):
+            parent = next(p for p in ast.walk(tree) if any(c is n for c in ast.iter_child_nodes(p)))
+            assert isinstance(parent, ast.Subscript), ast.unparse(parent)
     wf = load("pr-rules.yml")
     steps = json.dumps(wf["jobs"])
-    assert "github.event.review" not in steps
-    assert "github.actor" not in steps
-    assert "github.triggering_actor" not in steps
+    for context in ("github.event.review", "github.actor", "github.triggering_actor"):
+        assert context not in steps
+    assert "github.event.sender" not in steps
 
 
 def test_the_evaluator_reads_the_expressions_as_github_does() -> None:
