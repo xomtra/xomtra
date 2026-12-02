@@ -370,7 +370,7 @@ stored, the caller gets an error instead of the data.
   a push. The review rounds `ai-review` shows come from annotations of earlier runs; a
   workflow of the pull request could fake them, so they only inform and never change the
   result; one function reads them (a test pins it). Counting stops above 60 commits or
-  150 requests, about a tenth of the token's hourly quota per run at most.
+  150 requests, at most about 15 % of the hourly quota of the job token (1000).
 
 How to verify a released image: [releasing.md](releasing.md); a build of `main`:
 [README](../README.md).
