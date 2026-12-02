@@ -86,6 +86,15 @@ def test_a_good_run_passes_with_the_report_metrics(tmp_path: Path) -> None:
         ),
         ({"ps": json.dumps([{**SERVICES[0], "State": "restarting"}])}, "service mcp"),
         ({"ps": json.dumps([{**SERVICES[1], "ExitCode": 2}])}, "service migrate exited 2"),
+        # staging.sh does not wait for the stream at startup (#248): its health counts here.
+        (
+            {"ps": json.dumps([*(x for x in SERVICES if x["Service"] != "ingest-stream"), REPLAY])},
+            "service ingest-stream is missing",
+        ),
+        (
+            {"ps": json.dumps([*SERVICES, {**SERVICES[5], "Health": "unhealthy"}, REPLAY])},
+            "service ingest-stream is running unhealthy",
+        ),
     ],
 )
 def test_a_bad_run_fails(tmp_path: Path, override: dict[str, str], problem: str) -> None:

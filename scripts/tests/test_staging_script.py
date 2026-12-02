@@ -72,7 +72,12 @@ def run(
         "docker",
         f'echo docker "$@" >> "{tmp_path}/docker.calls"\n' + (docker or "exit 1\n"),
     )
-    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "OUT": str(tmp_path / "out")}
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "OUT": str(tmp_path / "out"),
+        "SOAK_MINUTES": "0",
+    }
     proc = subprocess.run(  # noqa: S603
         ["/bin/bash", str(SCRIPT), f"v{VERSION}"],
         env=env,
@@ -90,6 +95,17 @@ def test_a_verified_release_gets_to_docker(tmp_path: Path) -> None:
     rc, started = run(tmp_path)
     assert rc != 0  # the docker stub fails
     assert "up --no-start" in started
+
+
+def test_startup_does_not_wait_for_the_first_commit_of_the_stream(tmp_path: Path) -> None:
+    """The stream reports healthy only after its first commit (300 s by default)."""
+    docker = 'case "$*" in *" up "*|run\\ *) exit 0 ;; *) exit 1 ;; esac\n'
+    run(tmp_path, docker=docker)
+    calls = (tmp_path / "docker.calls").read_text().splitlines()
+    waits = [c for c in calls if "--wait" in c]
+    assert waits, calls
+    assert all("ingest-stream" not in c for c in waits), waits
+    assert any(" up -d ingest-stream" in c for c in calls), calls
 
 
 @pytest.mark.parametrize(

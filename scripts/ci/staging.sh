@@ -83,10 +83,12 @@ docker run -d --name "$HA" --network "${COMPOSE_PROJECT_NAME}_egress" --network-
   echo "XOMTRA_HA_TOKEN=$token"
 } >> "$COMPOSE_DIR/.env"
 
-SERVICES="mcp admin ingest-stream dagster-daemon"
 start=$(date +%s)
-# shellcheck disable=SC2086
-dc up -d --wait --wait-timeout 300 $SERVICES
+# The stream is healthy only after its first commit (XOMTRA_STREAM_FLUSH_SECONDS, 300 s
+# by default, as a user runs it): waiting for it here would time out. Its health counts
+# in the verdict at the end of the soak.
+dc up -d ingest-stream
+dc up -d --wait --wait-timeout 300 mcp admin dagster-daemon
 echo "{\"startup_s\": $(( $(date +%s) - start ))}" > "$WORK/startup.json"
 
 # 3. The daily work, timed.
