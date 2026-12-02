@@ -2,8 +2,8 @@
 
 What keeps xomtra releasable, signed and reachable when the maintainer is unavailable,
 and what to do when a key, an account or a service is lost (ADR 103 point 8). This file
-is public, so it names no secret, no person, no address of a machine and no place where
-a key is kept. The maintainer keeps that part in a private copy of the asset table
+is public, so it names no secret, no person, no address of a machine and no concrete
+place where a key is kept (only kinds of places, such as "offline"). The maintainer keeps that part in a private copy of the asset table
 below, with one row per asset: where it is, its backup, who else can reach it and when it
 expires.
 
@@ -38,9 +38,10 @@ pinned release and follow [SECURITY.md](../SECURITY.md).
 
 ### Unplanned absence
 
-If the private part names a trusted person, it also says how they reach the sealed
-recovery material (break-glass). That person does not develop, release or sign anything, and holds no
-signing key. They may only:
+If the private part names a trusted person, it also says how they reach the material
+they need for the steps below. That person is not an owner of the organisation, does not
+develop, release or sign anything, and never receives a signing key or the recovery
+codes of an owner account. They may only:
 
 - post a short notice in Discussions and pin it;
 - in a security emergency, ask GitHub to restrict the affected repository or ask
@@ -91,8 +92,10 @@ Tags are never moved or deleted after a release; a wrong release is fixed forwar
 
 - Keep at least two ways into the owner account: the recovery codes offline and a second
   2FA method (security key or passkey). Organisation 2FA is required.
-- The organisation should have a second owner held as break-glass (no daily use), so
-  that the loss of one account does not lose the organisation.
+- The organisation should have a second owner account held as break-glass by the
+  maintainer (no daily use, its own recovery codes kept apart from those of the first),
+  so that the loss of one account does not lose the organisation. It is not the trusted
+  person of section 1.
 - If the only owner account is lost for good, GitHub Support can restore access only with
   proof of ownership; keep the recovery codes and the account's verified e-mail
   reachable.
@@ -106,9 +109,9 @@ on this key.
 Lost or leaked:
 
 1. Remove the key from the account (Settings › SSH and GPG keys).
-2. Create a new key on the signing machine, register it as a *signing key*, and keep a
-   copy of its private part with the other offline recovery material (ADR 103 point 8:
-   a backup signing key held offline).
+2. Create a new key on the signing machine and register it as a *signing key*. Keep the
+   backup signing key offline (ADR 103 point 8) in a place apart from the recovery codes
+   of the owner accounts, so that one lost or leaked medium never exposes both.
 3. Sign the next tag with the new key; `release.yml` only checks that GitHub verifies it.
 4. If it leaked: check the tags of the repositories for tags you did not create. The tag
    ruleset lets only the organisation owner create, move or delete `v*` tags, so a leaked
