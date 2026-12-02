@@ -123,8 +123,8 @@ SKIP_WAIT_HOURS = 24
 # Rounds of the review (PRCAT 6.4, ADR 121): a budget of 3, of 2 below 100 counted lines.
 ROUND_BUDGET, SMALL_BUDGET = 3, 2
 # Counting reads one check-runs page per commit and one annotations page per finished run:
-# above this many commits the rounds are not counted, which bounds the API requests.
-MAX_ROUND_COMMITS = 60
+# above this many commits, or this many requests in all, the rounds are not counted.
+MAX_ROUND_COMMITS, MAX_ROUND_REQUESTS = 60, 150
 
 SYSTEM = """\
 You are an independent, adversarial code reviewer for xomtra, an open-source (Apache 2.0,
@@ -827,16 +827,20 @@ def counts(findings: list[dict[str, Any]]) -> str:
     return f"high={n['high']} medium={n['medium']} low={n['low']}"
 
 
-def flagged(repo: str, sha: str) -> bool | None:
+def flagged(repo: str, sha: str, spent: list[int]) -> bool | None:
     """Did a finished review of this commit report a finding of medium or high severity?
     None when no finished review of the commit left its counts."""
     path = f"/repos/{repo}/commits/{sha}/check-runs?check_name=ai-review&filter=all&per_page=100"
     seen = None
+    spent[0] += 1
     for run in github("GET", path).get("check_runs") or []:
         if run.get("status") != "completed" or (run.get("app") or {}).get("slug") != (
             "github-actions"
         ):
             continue
+        spent[0] += 1
+        if spent[0] > MAX_ROUND_REQUESTS:
+            raise RuntimeError(f"more than {MAX_ROUND_REQUESTS} requests")
         notes = github("GET", f"/repos/{repo}/check-runs/{run['id']}/annotations?per_page=100")
         if not isinstance(notes, list):
             raise TypeError("the GitHub API did not answer the annotations with a list")
@@ -853,13 +857,13 @@ def rounds(repo: str, number: int, sha: str) -> int:
     review before it reported a finding of medium or high severity. A merge commit (the
     branch brought up to date) and a repeated run on the same head do not count. The head
     is under review now; its own findings count for the next round."""
-    n, before = 0, None
+    n, before, spent = 0, None, [0]
     commits = listing(f"/repos/{repo}/pulls/{number}/commits", pages=3)  # the API lists 250
     if len(commits) > MAX_ROUND_COMMITS:
         raise RuntimeError(f"more than {MAX_ROUND_COMMITS} commits")
     for c in commits:
         head = c["sha"] == sha
-        this = None if head else flagged(repo, c["sha"])
+        this = None if head else flagged(repo, c["sha"], spent)
         if head or this is not None:
             n += bool(before) and len(c.get("parents") or []) < 2
             before = this
