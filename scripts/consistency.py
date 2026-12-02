@@ -42,8 +42,7 @@ ITEM_GRAMMAR = re.compile(
 )
 NOTE = re.compile(r"(?<!Nahrazeno) \((?!RM-\d{3}\)$).*\)$")  # a remark in brackets
 CLOSED = ("Hotovo", "Vyřazeno", "Nahrazeno")
-IDEA_STATES: tuple[str, ...] = ("Nový", "Posouzeno", "Vybráno", "Odloženo", "Zamítnuto")
-IDEA_STATES += ("Sloučeno", "Přijatý dluh")
+IDEA_STATES = ("Nový", "Posouzeno", "Vybráno", "Odloženo", "Zamítnuto", "Sloučeno", "Přijatý dluh")
 IDEA_INVALID = ("Zamítnuto", "Odloženo", "Přijatý dluh")
 NEEDS_ADR = ("hodnota", "analyza", "analyzy", "security")  # never from an owner's order
 NEAREST = ["ID", "Výsledek", "Zdroj", "Vazba", "Štítek", "Náklad", "Horizont", "Stav"]
@@ -51,8 +50,7 @@ NEAREST += ["Závisí na", "Odkazy"]
 LATER = [c for c in NEAREST if c != "Horizont"]
 COND = ["ID", "Výsledek", "Zdroj", "Vazba", "Spouštěč", "Stav"]
 REGISTER = ["ADR", "Název", "Stav", "Datum stavu", "Soubor", "Mění", "Roadmapa"]
-JOURNAL_FIELDS = 5  # date, IDs, operation, source, who (17.13)
-ROADMAP_BYTES = 8192
+JOURNAL_FIELDS, ROADMAP_BYTES = 5, 8192  # date, IDs, operation, source, who (17.13); ~8 KB
 RM = re.compile(r"\bRM-(\d{3})\b")
 RM_RANGE = re.compile(rf"\bRM-(\d{{3}})\s*[{DASH}-]\s*RM-(\d{{3}})\b")
 ADR_REF = re.compile(rf"\bADR[ -](\d{{3}})\b((?:\s*(?:,|{DASH}|a)\s*\d{{3}}\b)*)")
@@ -62,6 +60,7 @@ HEADER = re.compile(
     r" · poslední změna RM-\d{3}$"
 )
 GATE_REF = re.compile(r"\bbod (?:([^\W\d_])|(\d+\.\d+)/)(\d+)\b")  # bod β1, bod 1.0/2
+QUOTE = re.compile(r"„[^“]+“|\"[^\"]+\"")
 OWNER_NOTE = "nemění HLD, Plán ani výchozí chování"
 
 
@@ -307,15 +306,18 @@ def source_other(
     for letter, number, n in GATE_REF.findall(src):
         known, gate = True, letter or number
         if int(n) not in plan_gates.get(gate, set()):
-            bad.append(("K1", f"kritérium brány {gate}/{n} v Plánu neexistuje"))
+            bad.append(("K1", "kritérium brány v Plánu neexistuje"))
     if re.search(r"\b(issue|chyba) #\d+|rozpočet.*revize \d{4}-", src):
         known = True
     if "pokyn vlastníka" in src:
         known = True
-        quoted = [
+        quoted = [  # one entry for this order: no range, its date, a quote, the sentence
             e
             for e in p.entries(rid, "zařazení")
-            if OWNER_NOTE in e.text and ("„" in e.text or '"' in e.text)
+            if OWNER_NOTE in e.text
+            and QUOTE.search(e.text)
+            and not RM_RANGE.search(e.text.split(" · ")[1])
+            and all(d in e.text for d in DATE.findall(src))
         ]
         if not quoted:
             bad.append(("K1", "pokyn vlastníka bez záznamu v žurnálu (citace, věta 4.6)"))

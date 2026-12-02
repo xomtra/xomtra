@@ -154,6 +154,15 @@ def test_consistent_project_has_no_finding(tmp_path: Path) -> None:
         ({JOUR: ("nemění HLD", "mění HLD")}, ("K1", "chyba", "RM-002")),
         ({JOUR: ("„doplň návod“", "doplň návod")}, ("K1", "chyba", "RM-002")),
         ({ROAD: ("| – | docs | S |", "| – | analyzy | S |")}, ("K1", "chyba", "RM-002")),
+        # ... whose entry has another date, or only a range of IDs.
+        (
+            {ROAD: ("pokyn vlastníka 2026-01-05", "pokyn vlastníka 2026-01-04")},
+            ("K1", "chyba", "RM-002"),
+        ),
+        (
+            {JOUR: ("2026-01-05 · RM-002 · zařazení", "2026-01-05 · RM-001–RM-002 · zařazení")},
+            ("K1", "chyba", "RM-002"),
+        ),
         # K1: an item of Podmíněně needs an ADR as its source.
         ({ROAD: ("| ADR 002 | Plán 4 |", "| bod 1.0/1 | Plán 4 |")}, ("K1", "chyba", "RM-005")),
     ],
@@ -174,8 +183,16 @@ def test_k11_implementation_without_valid_source_blocks(tmp_path: Path) -> None:
 def test_running_item_without_pr_is_not_k11(tmp_path: Path) -> None:
     root = project(tmp_path, **{IDEA: ("| Vybráno → RM-003 |", "| Nový |")})
     assert ("K11", "chyba", "RM-003") in rules(root)
-    root = project(tmp_path, **{ROAD: ("| Běží | – | #11 |", "| Běží | – | – |")})
-    assert not [f for f in run(root) if f[0] == "K11"]
+    root = project(
+        tmp_path,
+        **{
+            IDEA: ("| Vybráno → RM-003 |", "| Nový |"),
+            ROAD: ("| Běží | – | #11 |", "| Běží | – | – |"),
+        },
+    )
+    found = rules(root)
+    assert ("K1", "chyba", "RM-003") in found
+    assert not [f for f in found if f[0] == "K11"]
 
 
 @pytest.mark.parametrize(
@@ -184,7 +201,10 @@ def test_running_item_without_pr_is_not_k11(tmp_path: Path) -> None:
         ({ROAD: ("Stav k 2026-01-10 10:00", "Stav 2026-01-10")}, ("K8", "chyba", "-")),
         ({ROAD: ("| Horizont | Stav |", "| Stav | Horizont |")}, ("K8", "chyba", "-")),
         ({ROAD: ("| RM-004 |", "| RM-003 |")}, ("K8", "chyba", "RM-003")),
-        ({ROAD: ("| Další | Plán | RM-001 |", "| Další | Hotovo |")}, ("K8", "chyba", "RM-002")),
+        (
+            {ROAD: ("| Další | Plán | RM-001 |", "| Další | Hotovo | RM-001 |")},
+            ("K8", "chyba", "RM-002"),
+        ),
         (
             {ROAD: ("| Další | Plán | RM-001 |", "| Další | Rozpracováno | RM-001 |")},
             ("K8", "chyba", "RM-002"),
@@ -300,7 +320,7 @@ def test_output_has_ids_and_lines_but_no_quotes(
 ALLOWED = {"__future__", "argparse", "re", "sys", "dataclasses", "datetime", "pathlib"}
 SAFE_CALLS = {
     # builtins without side effects, print and sys.exit
-    *("any", "bool", "chr", "dict", "enumerate", "int", "len", "max", "min", "next"),
+    *("all", "any", "bool", "chr", "dict", "enumerate", "int", "len", "max", "min", "next"),
     *("print", "range", "set", "sorted", "str", "sum", "zip", "exit"),
     # argparse, dataclasses, datetime, re
     *("ArgumentParser", "add_argument", "parse_args", "field", "timedelta", "fromisoformat"),
