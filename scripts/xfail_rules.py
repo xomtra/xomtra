@@ -42,7 +42,7 @@ def added_lines(patch: str) -> set[int]:
     """Line numbers in the new file of the lines a unified diff adds."""
     lines: set[int] = set()
     new = 0
-    for line in patch.splitlines():
+    for line in patch.split("\n"):
         hunk = HUNK.match(line)
         if hunk:
             new = int(hunk.group(1))
@@ -215,7 +215,7 @@ def split_removal(patch: str) -> tuple[list[str], int]:
     A removed marker is a run of removed lines that starts with ``xfail`` and ends where
     its brackets close. Blank lines do not count as changes.
     """
-    lines = patch.splitlines()
+    lines = patch.split("\n")
     markers: list[str] = []
     other = 0
     i = 0

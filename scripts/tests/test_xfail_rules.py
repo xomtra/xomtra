@@ -188,6 +188,12 @@ def test_only_markers_on_added_lines_are_checked() -> None:
     assert len(errors(source, None)) == 2
 
 
+def test_a_form_feed_or_line_separator_is_no_line_break() -> None:
+    """Python and git count only newlines; str.splitlines() would shift the numbers."""
+    patch = "@@ -1,2 +1,3 @@\n a = 1\x0c b = 2\n c = '\u2028 d'\n+@pytest.mark.xfail(reason='x')"
+    assert xfail.added_lines(patch) == {3}
+
+
 def test_added_lines_of_a_patch() -> None:
     patch = (
         "@@ -1,3 +1,4 @@\n"
