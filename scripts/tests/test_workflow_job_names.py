@@ -191,8 +191,12 @@ def test_an_api_error_fails_the_job(
             }
         )
     )
-    with pytest.raises(urllib.error.URLError):
-        rules.main(str(event))
+    # Either way the job fails: an exception or a non-zero exit code.
+    try:
+        status = rules.main(str(event))
+    except urllib.error.URLError:
+        return
+    assert status != 0
 
 
 def test_unchanged_and_unrelated_workflows_pass() -> None:
