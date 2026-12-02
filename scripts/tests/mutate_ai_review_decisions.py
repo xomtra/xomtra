@@ -150,7 +150,11 @@ def main() -> int:
         missed = 0
         for name, old, new in MUTATIONS:
             if source.count(old) != 1:
-                print(f"NOT APPLIED  {name} (text found {source.count(old)}x)")
+                # The code moved on: an out-of-date mutation fails the check, never passes.
+                print(
+                    f"NOT APPLIED  {name} (text found {source.count(old)}x): update the "
+                    "mutation to the current scripts/ai_review.py"
+                )
                 missed += 1
                 continue
             target.write_text(source.replace(old, new))
