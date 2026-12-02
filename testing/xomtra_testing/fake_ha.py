@@ -15,7 +15,8 @@ type Handler = Callable[[dict[str, Any]], Any]
 
 
 class FakeHA:
-    def __init__(self) -> None:
+    def __init__(self, token: str = VALID_TOKEN) -> None:
+        self.token = token
         self.results: dict[str, Any] = {}
         # Computed results: command type -> function of the request message.
         self.handlers: dict[str, Handler] = {}
@@ -37,7 +38,7 @@ class FakeHA:
     async def _serve(self, ws: ServerConnection) -> None:
         await ws.send(json.dumps({"type": "auth_required", "ha_version": "2026.11.0"}))
         auth = json.loads(await ws.recv())
-        if auth.get("access_token") != VALID_TOKEN:
+        if not self.token or auth.get("access_token") != self.token:
             await ws.send(json.dumps({"type": "auth_invalid", "message": "Invalid password"}))
             await ws.close()
             return
