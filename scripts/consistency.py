@@ -215,7 +215,8 @@ def load_roadmap(p: Project) -> None:
         for row in rows:
             rid = row.get("ID")
             if not re.fullmatch(r"RM-\d{3}", rid) or "#shape" in row.cells:
-                p.add("K8", ERR, row.where, rid or "-", "řádek neodpovídá gramatice 17.13")
+                tag = rid if re.fullmatch(r"RM-\d{3}", rid) else "-"  # never a raw cell
+                p.add("K8", ERR, row.where, tag, "řádek neodpovídá gramatice 17.13")
                 continue
             if rid in p.items:
                 p.add("K8", ERR, row.where, rid, "ID není jedinečné")
@@ -247,7 +248,7 @@ def load_register(p: Project) -> None:
         for row in rows:
             num = row.get("ADR")
             if not re.fullmatch(r"\d{3}", num):
-                p.add("K8", ERR, row.where, num or "-", "číslo není NNN (jeden řádek na ADR)")
+                p.add("K8", ERR, row.where, "-", "číslo není NNN (jeden řádek na ADR)")
                 continue
             if int(num) in p.adrs:
                 p.add("K8", ERR, row.where, f"ADR {num}", "číslo není jedinečné")
@@ -355,9 +356,7 @@ def check_items(p: Project) -> None:
             continue
         for rid in sorted(e.ids - set(p.items)):
             done = [x.day for x in p.entries(rid, "uzavření")]
-            packed = bool(done) and any(
-                x.op.startswith("komprese") and x.day >= min(done) for x in p.journal
-            )
+            packed = bool(done) and any(x.day >= min(done) for x in p.entries(rid, "komprese"))
             if not (p.entries(rid, "vyřazení", "nahrazení") or packed):
                 p.add("K8", ERR, e.where, rid, "položka zmizela bez vyřazení nebo komprese")
 

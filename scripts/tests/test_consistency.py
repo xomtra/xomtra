@@ -225,12 +225,39 @@ def test_shape_rules(
 def test_closed_row_removed_by_compression_is_fine(tmp_path: Path) -> None:
     road = ROADMAP.splitlines(keepends=True)
     row = next(ln for ln in road if ln.startswith("| RM-001 "))
-    entry = "2026-01-10 · – · komprese: hotové řádky do historie · ADR 001 · vlákno\n"
+    entry = "2026-01-10 · RM-001 · komprese: hotové řádky do historie · ADR 001 · vlákno\n"
     root = project(
         tmp_path,
         **{ROAD: (row, ""), JOUR: ("· merge #10 · vlákno\n", "· merge #10 · vlákno\n" + entry)},
     )
     assert not [f for f in run(root) if "zmizela" in f[3]]
+
+
+def test_compression_of_another_row_does_not_cover_a_vanished_row(tmp_path: Path) -> None:
+    road = ROADMAP.splitlines(keepends=True)
+    row = next(ln for ln in road if ln.startswith("| RM-001 "))
+    entry = "2026-01-10 · RM-004 · komprese: hotové řádky do historie · ADR 001 · vlákno\n"
+    root = project(
+        tmp_path,
+        **{ROAD: (row, ""), JOUR: ("· merge #10 · vlákno\n", "· merge #10 · vlákno\n" + entry)},
+    )
+    assert ("K8", "chyba", "RM-001") in rules(root)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {ROAD: ("| RM-004 | zálohy", "| vnitřní-údaj-43 | zálohy")},
+        {REG: ("| 003 | Rezerva |", "| vnitřní-údaj-43 | Rezerva |")},
+    ],
+)
+def test_invalid_id_cell_is_not_printed(
+    tmp_path: Path, change: dict[str, tuple[str, str]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert c.main(["--root", str(project(tmp_path, **change))]) == 1
+    out = capsys.readouterr().out
+    assert "neodpovídá gramatice 17.13" in out or "číslo není NNN" in out
+    assert "vnitřní-údaj-43" not in out
 
 
 def test_now_cap(tmp_path: Path) -> None:
@@ -271,6 +298,18 @@ def test_output_has_ids_and_lines_but_no_quotes(
 
 
 ALLOWED = {"__future__", "argparse", "re", "sys", "dataclasses", "datetime", "pathlib"}
+SAFE_CALLS = {
+    # builtins without side effects, print and sys.exit
+    *("any", "bool", "chr", "dict", "enumerate", "int", "len", "max", "min", "next"),
+    *("print", "range", "set", "sorted", "str", "sum", "zip", "exit"),
+    # argparse, dataclasses, datetime, re
+    *("ArgumentParser", "add_argument", "parse_args", "field", "timedelta", "fromisoformat"),
+    *("today", "compile", "escape", "findall", "fullmatch", "match", "search", "group"),
+    # reading paths and str, list, dict and set methods
+    *("glob", "is_file", "read_text", "relative_to", "encode", "isdigit", "join", "lstrip"),
+    *("rpartition", "split", "splitlines", "startswith", "strip", "append", "get", "items"),
+    *("setdefault", "values"),
+}
 
 
 def test_no_network_no_processes_no_writes() -> None:
@@ -288,22 +327,11 @@ def test_no_network_no_processes_no_writes() -> None:
         if isinstance(node, ast.ImportFrom)
     }
     assert imported <= ALLOWED
+    own = {node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef | ast.ClassDef)}
     calls = {
         node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
     }
-    assert not calls & {
-        "open",
-        "write_text",
-        "write_bytes",
-        "unlink",
-        "eval",
-        "exec",
-        "__import__",
-        "system",
-        "popen",
-        "mkdir",
-        "rename",
-        "replace",
-    }
+    # An allowlist, not a denylist: any other call (Path.touch, symlink_to, open, …) fails.
+    assert calls - own <= SAFE_CALLS
