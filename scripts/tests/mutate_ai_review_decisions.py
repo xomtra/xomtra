@@ -80,14 +80,14 @@ MUTATIONS = [
     ),
     (
         "verdict of any app stands",
-        ' and (r.get("app") or {}).get("slug") == "github-actions"',
-        "",
+        'if (r.get("app") or {}).get("slug") == "github-actions"\n',
+        "if True\n",
     ),
-    ("monthly limit off by one", "> MONTHLY_LIMIT:", "> MONTHLY_LIMIT + 1:"),
+    ("monthly limit off by one", "<= MONTHLY_LIMIT:", "<= MONTHLY_LIMIT + 1:"),
     (
         "a foreign review without a finished run passes",
-        're-run the job.")\n        return 1',
-        're-run the job.")\n        return 0',
+        'repeats its failure)."\n        )\n        return 1',
+        'repeats its failure)."\n        )\n        return 0',
     ),
     (
         "unclassified finding becomes other",
@@ -148,7 +148,11 @@ def main() -> int:
         missed = 0
         for name, old, new in MUTATIONS:
             if source.count(old) != 1:
-                print(f"NOT APPLIED  {name} (text found {source.count(old)}x)")
+                # The code moved on: an out-of-date mutation fails the check, never passes.
+                print(
+                    f"NOT APPLIED  {name} (text found {source.count(old)}x): update the "
+                    "mutation to the current scripts/ai_review.py"
+                )
                 missed += 1
                 continue
             target.write_text(source.replace(old, new))
