@@ -1,0 +1,117 @@
+name: Promote
+
+# The stable channel (ADR 103 points 4 and 5, docs/releasing.md): a stable release gets
+# the moving tag `latest` and becomes the latest GitHub release only here, run by the
+# maintainer after the release ran 24 h on the canary installation (channel `beta`).
+# Starting this workflow is the maintainer's statement that the canary passed. It also
+# requires a green staging run of the tag and refuses a tag older than the current
+# `latest`. Nothing is rebuilt or re-signed: `latest` points to the signed digest of X.Y.Z.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable release tag (vX.Y.Z) that passed the 24 h canary
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: promote (${{ inputs.tag }})
+    # Only the reviewed copy of this gate on main may promote.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    # The same protected environment as release.yml.
+    environment: release
+    timeout-minutes: 15
+    permissions:
+      contents: write # mark the GitHub release as latest
+      packages: write # move `latest` in GHCR
+      actions: read # find the staging run of the tag
+    env:
+      TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      REGISTRY: ghcr.io/xomtra
+      IMAGES: xomtra-mcp xomtra-ingest xomtra-caddy xomtra-addon-amd64 xomtra-addon-aarch64
+      CANARY_HOURS: "24"
+    steps:
+      - name: Check the release, the canary time and the staging run
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "::error::only a stable release tag vX.Y.Z is promoted: $TAG"; exit 1; }
+          release=$(gh api "repos/$GH_REPO/releases/tags/$TAG")
+          [ "$(jq -r '.draft or .prerelease' <<<"$release")" = false ] \
+            || { echo "::error::$TAG is a draft or a pre-release"; exit 1; }
+          published=$(date -d "$(jq -r .published_at <<<"$release")" +%s)
+          age=$(( ($(date +%s) - published) / 3600 ))
+          [ "$age" -ge "$CANARY_HOURS" ] \
+            || { echo "::error::$TAG was published ${age} h ago; the canary needs ${CANARY_HOURS} h"; exit 1; }
+          # Only a run of the reviewed staging: the release event of this tag, or a manual
+          # run from main. A run dispatched from another branch does not count.
+          green=$(gh api "repos/$GH_REPO/actions/workflows/staging.yml/runs?status=success&per_page=100" \
+            --jq "[.workflow_runs[] | select(.display_title == \"staging $TAG\")
+              | select((.event == \"release\" and .head_branch == \"$TAG\")
+                or (.event == \"workflow_dispatch\" and .head_branch == \"main\"))] | length")
+          [ "$green" -ge 1 ] \
+            || { echo "::error::no successful staging run of $TAG (Actions -> Staging)"; exit 1; }
+          # No latest release yet is a 404; any other error stops (fail-closed).
+          if latest=$(gh api "repos/$GH_REPO/releases/latest" 2>err.txt); then
+            current=$(jq -r .tag_name <<<"$latest")
+          elif grep -q 'HTTP 404' err.txt; then
+            current=
+          else
+            cat err.txt >&2; echo "::error::cannot read the latest release"; exit 1
+          fi
+          if [ -n "$current" ] && [ "$current" != "$TAG" ]; then
+            newest=$(printf '%s\n%s\n' "$current" "$TAG" | sort -V | tail -n 1)
+            [ "$newest" = "$TAG" ] \
+              || { echo "::error::$TAG is older than the latest release $current"; exit 1; }
+          fi
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+          echo "$TAG: published ${age} h ago, ${green} green staging run(s), latest was ${current:-none}"
+
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Move latest to the digests of the release
+        run: |
+          set -euo pipefail
+          digest_of() {
+            docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -r .digest
+          }
+          # The digests release.yml recorded in the GitHub release (the ones the canary and
+          # staging ran); X.Y.Z must still point to them.
+          gh api "repos/$GH_REPO/releases/tags/$TAG" --jq .body > notes.md
+          # Check every image first: a refusal must not leave latest mixed across images.
+          : > promote.txt
+          for image in $IMAGES; do
+            digest=$(grep -F "| \`$REGISTRY/$image:$VERSION\` |" notes.md | grep -oE 'sha256:[0-9a-f]{64}' | head -n 1 || true)
+            [ -n "$digest" ] || { echo "::error::$image has no digest in the release notes"; exit 1; }
+            [ "$(digest_of "$REGISTRY/$image:$VERSION")" = "$digest" ] \
+              || { echo "::error::$image:$VERSION no longer points to the released $digest"; exit 1; }
+            # And release.yml signed it for this tag.
+            cosign verify "$REGISTRY/$image@$digest" \
+              --certificate-identity "https://github.com/$GH_REPO/.github/workflows/release.yml@refs/tags/$TAG" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+            echo "$image $digest" >> promote.txt
+          done
+          while read -r image digest; do
+            docker buildx imagetools create --tag "$REGISTRY/$image:latest" "$REGISTRY/$image@$digest"
+            [ "$(digest_of "$REGISTRY/$image:latest")" = "$digest" ] \
+              || { echo "::error::$image:latest is not $digest"; exit 1; }
+            echo "$image:latest -> $digest"
+          done < promote.txt
+
+      - name: Mark the GitHub release as latest
+        run: gh release edit "$TAG" --latest

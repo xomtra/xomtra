@@ -14,7 +14,12 @@ SCRIPT = Path(__file__).resolve().parents[1] / "ci" / "staging_report.py"
 SERVICES = [
     {"Service": "mcp", "State": "running", "Health": "healthy", "ExitCode": 0},
     {"Service": "migrate", "State": "exited", "Health": "", "ExitCode": 0},
+    *(
+        {"Service": name, "State": "running", "Health": "", "ExitCode": 0}
+        for name in ("postgres", "seaweedfs", "admin", "ingest-stream", "dagster-daemon")
+    ),
 ]
+REPLAY = {"Service": "replay-ha", "State": "running", "Health": "", "ExitCode": 0}
 LAKE = {"states": 50000, "entities": 40, "findings": {"correlation": 7, "anomaly": 2}}
 
 
@@ -28,7 +33,8 @@ def run(tmp_path: Path, **override: Any) -> tuple[int, dict[str, Any]]:
         ),
         "lags": "700\n40\n35\n30\n45\n50\n38\n41\n",
         "restarts": "/xomtra-staging-mcp-1\t0\n/xomtra-staging-migrate-1\t0\n",
-        "ps": "\n".join(json.dumps(s) for s in SERVICES),
+        # compose writes one array; staging.sh appends the replay HA as one object.
+        "ps": json.dumps(SERVICES) + "\n" + json.dumps(REPLAY),
         "lake": json.dumps(LAKE),
         "startup": json.dumps({"startup_s": 80}),
         "logs": "mcp-1 | INFO started\n",
@@ -66,6 +72,13 @@ def test_a_good_run_passes_with_the_report_metrics(tmp_path: Path) -> None:
             "service mcp exited 0",
         ),
         ({"lake": json.dumps({**LAKE, "findings": {}})}, "no finding"),
+        ({"ps": json.dumps(SERVICES)}, "service replay-ha is missing"),
+        (
+            {"ps": json.dumps([*SERVICES, {**REPLAY, "State": "exited", "ExitCode": 1}])},
+            "service replay-ha exited 1",
+        ),
+        ({"restarts": "/xomtra-staging-replay-ha\t1\n"}, "service replay-ha restarted 1"),
+        ({"logs": ""}, "no logs collected"),
         ({"logs": "Traceback (most recent call last):\n  boom\n"}, "tracebacks"),
         (
             {"ps": json.dumps([{**SERVICES[0], "Health": "unhealthy"}])},

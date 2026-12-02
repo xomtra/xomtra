@@ -597,6 +597,11 @@ def main(event_path: str) -> int:
         files, lambda path: head_file(repo, path, pr["head"]["sha"])
     )
     warnings += xfail_rules.removal_warnings(files)
+    if "changed_files" not in pr:
+        # The payload of a review event lacks the count: read the pull request itself.
+        pr["changed_files"] = _get(f"https://api.github.com/repos/{repo}/pulls/{pr['number']}")[
+            "changed_files"
+        ]
     if len(files) < pr["changed_files"]:
         # GitHub lists at most 3000 files: an unlisted workflow is not a checked one.
         errors.append(

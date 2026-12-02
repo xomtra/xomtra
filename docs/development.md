@@ -1,8 +1,8 @@
 # How xomtra is developed
 
 xomtra is written largely with AI assistance and has one maintainer. These rules keep
-the checks independent of whoever wrote the code (ADR 103). The ADRs cited here are kept
-in the maintainer's project records for now and come to `docs/adr/` around the beta.
+the checks independent of whoever wrote the code (ADR 103). The ADRs cited here are
+listed in the [ADR index](adr/README.md).
 
 ## Every pull request
 

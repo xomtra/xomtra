@@ -31,3 +31,43 @@
   copyright in your contribution and grant the maintainer a licence to use it, including
   under other licence terms in future versions. Released versions stay under the Apache
   License 2.0.
+
+## Labels, review and releases
+
+- **One work label per pull request:** `analyzy` (analyses and their usefulness),
+  `gate-beta` (what the beta needs), `security`, `infra` (CI, packaging, docs). A docs
+  change carries `infra`, or the work label of what it documents (as `gate-beta` for
+  the beta's docs); topic labels such as `documentation` or `bug` may go next to it. Until Gate β at least 3 of 5 pull requests are
+  `analyzy`, so a pull request of another kind may wait; security fixes and fixes of
+  blocking bugs never wait.
+- **Review.** The check `ai-review` reviews every pull request in a session of its own,
+  never the one that wrote the code; a finding of high severity fails it. The maintainer
+  reviews and merges every pull request. A pull request labelled `security` also needs
+  the security checklist of the template and a negative test (a forbidden case is
+  refused) written by someone other than the author. Details:
+  [docs/development.md](docs/development.md).
+- **Release train.** A release goes out once a week on a fixed day, through the `beta`
+  channel with 24 hours on a canary installation before `stable`. A merged pull request
+  ships with the next train; patch releases are only for security and blocking bugs
+  ([docs/releasing.md](docs/releasing.md)).
+
+## Decisions
+
+Larger changes (a new component, network path, role, source of secrets, or a change of
+an analysis method) need a decision first. Open an issue or a discussion before the
+code; the maintainer records the decision as an ADR. The decisions so far:
+[docs/adr/](docs/adr/README.md).
+
+## Where to start
+
+Issues labelled
+[`good first issue`](https://github.com/xomtra/xomtra/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
+are small, touch no sign-in, role or secret, and say which files they concern. Comment
+on the issue before you start, so two people do not work on the same one. The
+development environment is set up with `uv sync` ([README](README.md#quick-start-local-development)).
+
+## Contacts
+
+- Development: dev@xomtra.com
+- Support: support@xomtra.com
+- Everything else: info@xomtra.com

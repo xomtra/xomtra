@@ -176,8 +176,10 @@ jobs:
       - name: Publish the GitHub release
         run: |
           set -euo pipefail
+          # A stable release becomes "latest" only through promote.yml after the 24 h
+          # canary and a green staging run (ADR 103).
           flags=(--prerelease --latest=false)
-          [ "$PRERELEASE" = true ] || flags=(--latest)
+          [ "$PRERELEASE" = true ] || flags=(--latest=false)
           # Draft first: with immutable releases the assets cannot be added after publishing.
           gh release create "$TAG" --verify-tag --draft --title "xomtra $VERSION" \
             --notes-file notes.md "${flags[@]}" dist/*

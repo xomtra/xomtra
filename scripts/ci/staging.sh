@@ -19,7 +19,7 @@ REPO=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=$(mkdir -p "${OUT:-staging-out}" && cd "${OUT:-staging-out}" && pwd)
 
 WORK=$(mktemp -d)
-HA=xomtra-staging-ha
+HA=xomtra-staging-replay-ha
 export COMPOSE_PROJECT_NAME=xomtra-staging
 COMPOSE_DIR=$WORK/xomtra/deploy/compose
 dc() { docker compose -f "$COMPOSE_DIR/compose.yaml" "$@"; }
@@ -30,6 +30,21 @@ cleanup() {
   dc down -v --remove-orphans >/dev/null 2>&1 || true
   docker rm -f "$HA" >/dev/null 2>&1 || true
   rm -rf "$WORK"
+  # The output is uploaded as a public artifact: the fake HA token must not be in it.
+  # A scan that cannot finish (grep exit 2) keeps nothing either: fail closed.
+  if [ -n "${token:-}" ]; then
+    leak=$(mktemp) && scan=0 && { grep -rlF -- "$token" "$OUT" > "$leak" 2>/dev/null || scan=$?; }
+    if [ "${scan:-2}" -eq 0 ]; then
+      echo "::error::the fake HA token is in $(tr '\n' ' ' < "$leak"); removed" >&2
+      xargs -r rm -f < "$leak"
+      status=1
+    elif [ "${scan:-2}" -ne 1 ]; then
+      echo "::error::the token scan of $OUT failed; the output is removed" >&2
+      rm -rf "${OUT:?}"/*
+      status=1
+    fi
+    rm -f "$leak"
+  fi
   exit "$status"
 }
 trap cleanup EXIT
@@ -112,9 +127,15 @@ done
 
 # 5. Metrics and verdict.
 dc ps --all --format json > "$WORK/ps.json"
+# The replay HA runs outside compose: its state joins the listing as service replay-ha.
+docker inspect --format \
+  '{"Service":"replay-ha","State":"{{.State.Status}}","Health":"","ExitCode":{{.State.ExitCode}}}' \
+  "$HA" >> "$WORK/ps.json"
 # A service that crashed and was restarted by its restart policy is running again now.
 # shellcheck disable=SC2046
-docker inspect --format '{{.Name}}	{{.RestartCount}}' $(dc ps --all -q) > "$WORK/restarts.tsv"
+docker inspect --format '{{.Name}}	{{.RestartCount}}' $(dc ps --all -q) "$HA" > "$WORK/restarts.tsv"
+# Logs to a file with a checked exit: an empty log must not pass the traceback check.
+{ dc logs --no-color && docker logs "$HA" 2>&1; } > "$WORK/all.log"
 dc exec -T dagster-daemon python - > "$WORK/lake.json" <<'PY'
 import json
 from hacore import lake
@@ -134,4 +155,4 @@ python3 "$REPO/scripts/ci/staging_report.py" --tag "$TAG" --jobs "$WORK/jobs.tsv
   --samples "$WORK/samples.tsv" --lags "$WORK/lags.txt" \
   --restarts "$WORK/restarts.tsv" --ps "$WORK/ps.json" --lake "$WORK/lake.json" \
   --lake-bytes "$lake_bytes" --startup "$WORK/startup.json" \
-  --logs <(dc logs --no-color) --max-lag "$MAX_LAG_SECONDS" --out "$OUT"
+  --logs "$WORK/all.log" --max-lag "$MAX_LAG_SECONDS" --out "$OUT"
