@@ -89,6 +89,19 @@ in the maintainer's project records for now and come to `docs/adr/` around the b
     nearly all of them.
   - Only the variable `XOMTRA_REVIEW_OFF=true` turns the review off, never a deleted
     key; the maintainer then reviews every pull request against the checklist.
+  - **The maintainer's decisions** (ADR 120, 121). Each finding has a class
+    (confidentiality, integrity, authorization, secrets, availability, other). A high
+    finding the maintainer decided otherwise on purpose stops failing the check with the
+    label `risk-ack` and a maintainer comment with one line per finding: `/risk-ack <full
+    head sha> <file> <class> <ADR-123 or https link>` (the comment of the review prints
+    them). `review-skip` with `/review-skip <full head sha> <reason>` skips the review of
+    one pull request. Both count only when the API shows the maintainer's account added
+    the label and wrote the line, unedited, for the current head; anything else has no
+    effect. Strict pull requests (below) also need the maintainer's approval of that
+    commit after the checklist (part B), and a skip there passes 24 hours after it. A
+    review by another account keeps the latest verdict and never calls the model. A
+    comment alone starts no run: write it first, then add the label or re-run the job. More than 5 decisions in a
+    calendar month: the brief or the reviewer changes.
 - **Approval.** Pull requests from Claude sessions are opened by the account
   `xomtra-bot`; the maintainer approves every pull request as a code owner
   ([CODEOWNERS](../.github/CODEOWNERS)) before merge. A new push dismisses the approval.

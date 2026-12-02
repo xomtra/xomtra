@@ -20,14 +20,26 @@ name: AI review
 #   so a PR that gets the label `security` after an outage fails instead of keeping the
 #   passed check. Text changes do not start a review.
 
+#
+# The maintainer's decisions (ADR 120, 121): labels `risk-ack` and `review-skip` count only
+# with the maintainer's own comment for the head commit, and on a strict PR only with the
+# maintainer's approval of that commit. A submitted or dismissed review therefore runs the
+# check again. The job never has an `if:` on who reviewed: a skipped job would count as a
+# passed check. A review by another account (anyone may review a public PR) keeps the
+# verdict of the latest finished run on the head instead of calling the model again
+# (`checks: read`).
+
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+  pull_request_review:
+    types: [submitted, dismissed]
 
 permissions: {}
 
+# A review by another account runs in a group of its own, so it cannot cancel a review.
 concurrency:
-  group: ai-review-${{ github.event.pull_request.number }}
+  group: ai-review-${{ github.event.pull_request.number }}${{ github.event_name == 'pull_request_review' && github.event.review.user.login != 'xomtra-admin' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 env:
@@ -43,6 +55,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: write # the review comment
+      issues: read # who added a label (issue events)
+      checks: read # the verdict of the latest run, for a review by another account
     steps:
       - name: Pull requests from forks get no secrets
         if: github.event.pull_request.head.repo.full_name != github.repository

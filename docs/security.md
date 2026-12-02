@@ -361,6 +361,11 @@ stored, the caller gets an error instead of the data.
   maintainer. Pull requests from Claude sessions come from the account `xomtra-bot`, so
   the maintainer's approval as code owner is required by the ruleset of `main`.
 
+- `ai-review` passes a high finding or skips the review only on records of the
+  maintainer's account checked through the API for the exact head commit (comments not
+  edited since, to the second), on strict pull requests also with the maintainer's
+  approval of that commit (ADR 120, 121). The maintainer's credentials can pass it.
+
 How to verify a released image: [releasing.md](releasing.md); a build of `main`:
 [README](../README.md).
 
