@@ -287,6 +287,18 @@ def _pattern(text: str) -> re.Pattern[str]:
     return re.compile(rf"\s*{body}\s*(?: \(.*\))?", re.IGNORECASE | re.DOTALL)
 
 
+def _owns(name: str, check: str) -> bool:
+    """Whether a job name of the base branch makes its workflow the home of ``check``:
+    the same text, or an expression only inside a bracketed suffix after the same
+    words (``contract (HA ${{ matrix.ha }})``). A name that an expression could turn
+    into anything owns nothing, so a later change cannot hide a check there."""
+    name = name.strip()
+    if "${{" not in name:
+        return name.lower() == check.lower()
+    prefix = name.split("${{", 1)[0]
+    return " (" in prefix and _pattern(name).fullmatch(check) is not None
+
+
 def _lines(text: str) -> list[tuple[int, str]]:
     """(indent, line) of the lines that are not blank or comments, one YAML document."""
     if re.search("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x85\u2028\u2029]", text):
@@ -325,8 +337,8 @@ def _job(lines: list[tuple[int, str]], i: int, job_ind: int) -> tuple[list[str],
     return names, i
 
 
-def job_names(text: str) -> dict[str, list[re.Pattern[str]]]:
-    """Job id -> patterns of the check names it can report (its id and every ``name``).
+def job_names(text: str) -> dict[str, list[str]]:
+    """Job id -> the id and every ``name`` of the job, as written.
 
     Reads plain block YAML as the workflows of this repository use it and raises
     UnreadableError for anything else: flow style, anchors, tags, quoted keys with
@@ -334,7 +346,7 @@ def job_names(text: str) -> dict[str, list[re.Pattern[str]]]:
     """
     lines = _lines(text)
     top = lines[0][0] if lines else 0
-    jobs: dict[str, list[re.Pattern[str]]] = {}
+    jobs: dict[str, list[str]] = {}
     i = 0
     while i < len(lines):
         ind, raw = lines[i]
@@ -352,7 +364,7 @@ def job_names(text: str) -> dict[str, list[re.Pattern[str]]]:
             if rest:
                 raise UnreadableError(f"job {job!r} has a value on its own line")
             names, i = _job(lines, i + 1, job_ind)
-            jobs.setdefault(job, []).extend(_pattern(n) for n in [job, *names])
+            jobs.setdefault(job, []).extend([job, *names])
     return jobs
 
 
@@ -367,13 +379,19 @@ def workflow_rules(
     owners: dict[str, set[str]] = {name: set() for name in required}
     for path, text in base.items():
         try:
-            patterns = [p for names in job_names(text).values() for p in names]
+            names = [n for job in job_names(text).values() for n in job]
         except UnreadableError:
             continue  # owns nothing: a job there that reports a check is flagged
-        for name in required:
-            if any(p.fullmatch(name) for p in patterns):
-                owners[name].add(path)
+        for check in required:
+            if any(_owns(n, check) for n in names):
+                owners[check].add(path)
     errors: list[str] = []
+    if not required:
+        # No required check read means the rules were not read as expected: refuse.
+        errors.append(
+            "pr-rules read no required check of GitHub Actions from the rules of the base "
+            "branch, so it cannot check the workflow change (S229-3)."
+        )
     for path in sorted(head):
         try:
             jobs = job_names(head[path])
@@ -383,7 +401,8 @@ def workflow_rules(
                 "plain block YAML (S229-3)."
             )
             continue
-        for job, patterns in jobs.items():
+        for job, names in jobs.items():
+            patterns = [_pattern(n) for n in names]
             for name in sorted(required):
                 if path not in owners[name] and any(p.fullmatch(name) for p in patterns):
                     own = ", ".join(sorted(owners[name])) or "none on the base branch"

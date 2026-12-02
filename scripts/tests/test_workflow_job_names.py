@@ -48,6 +48,137 @@ def test_the_repository_workflows_are_readable_and_own_every_required_check() ->
     assert errors(dict(BASE)) == []
 
 
+def test_the_home_of_each_required_check_is_pinned() -> None:
+    """A change of which base workflow owns a check must show up here."""
+    owners = {
+        check: sorted(
+            path
+            for path, text in BASE.items()
+            if any(rules._owns(n, check) for job in rules.job_names(text).values() for n in job)
+        )
+        for check in sorted(REQUIRED)
+    }
+    ci = [".github/workflows/ci.yml"]
+    assert owners == {
+        "ai-review": [".github/workflows/ai-review.yml"],
+        "authz-matrix": ci,
+        "build": ci,
+        "contract (HA current)": ci,
+        "lint": ci,
+        "pr-rules": [".github/workflows/pr-rules.yml"],
+        "test": ci,
+        "trivy": ci,
+    }
+
+
+@pytest.mark.parametrize(
+    ("name", "owns"),
+    [
+        ("ai-review", True),
+        (" AI-Review ", True),
+        ("ai-review (x)", False),
+        ("${{ 'ai-review' }}", False),
+        ("ai-${{ x }}", False),
+        ("${{ x }} (HA current)", False),
+        ("contract (HA ${{ matrix.ha }})", True),
+        ("contract (${{ matrix.ha }})", True),
+        ("other (HA ${{ matrix.ha }})", False),
+    ],
+)
+def test_only_a_fixed_name_makes_a_workflow_the_home_of_a_check(name: str, owns: bool) -> None:
+    check = "contract (HA current)" if name.startswith(("contract", "${{ x }} (")) else "ai-review"
+    assert rules._owns(name, check) is owns
+
+
+def test_a_base_workflow_with_an_expression_name_does_not_own_the_check() -> None:
+    base = dict(BASE)
+    base[NEW] = wf("  x:\n    name: ${{ github.event_name }}\n")
+    assert rules.workflow_rules({NEW: wf("  x:\n    name: ai-review\n")}, base, REQUIRED)
+
+
+def test_no_required_check_read_fails() -> None:
+    out = rules.workflow_rules({NEW: wf("  docs:\n    x: 1\n")}, BASE, set())
+    assert out
+    assert "no required check" in out[0]
+
+
+def test_required_checks_takes_only_github_actions_checks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    urls: list[str] = []
+    answer = [
+        {"type": "pull_request", "parameters": {}},
+        {
+            "type": "required_status_checks",
+            "parameters": {
+                "required_status_checks": [
+                    {"context": "ai-review", "integration_id": 15368},
+                    {"context": "any-app"},
+                    {"context": "other-app", "integration_id": 1},
+                ]
+            },
+        },
+        {
+            "type": "required_status_checks",
+            "parameters": {
+                "required_status_checks": [{"context": "lint", "integration_id": 15368}]
+            },
+        },
+    ]
+    monkeypatch.setattr(rules, "_get", lambda url: urls.append(url) or answer)
+    assert rules.required_checks("o/r", "release/x") == {"ai-review", "any-app", "lint"}
+    assert urls == ["https://api.github.com/repos/o/r/rules/branches/release/x?per_page=100"]
+
+
+def test_workflow_texts_reads_the_given_ref(monkeypatch: pytest.MonkeyPatch) -> None:
+    listing = [
+        {"type": "file", "path": ".github/workflows/a.yml"},
+        {"type": "file", "path": ".github/workflows/README.md"},
+        {"type": "dir", "path": ".github/workflows/sub"},
+    ]
+    monkeypatch.setattr(rules, "_get", lambda url: listing)
+    monkeypatch.setattr(rules, "_get_text", lambda url: url)
+    root = "https://api.github.com/repos/o/r/contents/"
+    assert rules.workflow_texts("o/r", "abc") == {
+        ".github/workflows/a.yml": root + ".github/workflows/a.yml?ref=abc"
+    }
+    assert rules.workflow_texts("o/r", "h", [".github/workflows/b.yml"]) == {
+        ".github/workflows/b.yml": root + ".github/workflows/b.yml?ref=h"
+    }
+
+
+@pytest.mark.parametrize("broken", ["required_checks", "workflow_texts"])
+def test_an_api_error_fails_the_job(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, broken: str
+) -> None:
+    import json
+    import urllib.error
+
+    def fail(*args: object) -> None:
+        raise urllib.error.URLError("down")
+
+    monkeypatch.setattr(rules, "pr_files", lambda repo, n: [{"filename": NEW, "status": "added"}])
+    monkeypatch.setattr(rules, "check", lambda pr, files: ([], []))
+    monkeypatch.setattr(rules, "required_checks", lambda repo, ref: REQUIRED)
+    monkeypatch.setattr(rules, "workflow_texts", lambda repo, ref, paths=None: {})
+    monkeypatch.setattr(rules, broken, fail)
+    event = tmp_path / "e.json"
+    event.write_text(
+        json.dumps(
+            {
+                "repository": {"full_name": "o/r"},
+                "pull_request": {
+                    "number": 1,
+                    "head": {"sha": "h"},
+                    "base": {"sha": "b", "ref": "main"},
+                },
+            }
+        )
+    )
+    with pytest.raises(urllib.error.URLError):
+        rules.main(str(event))
+
+
 def test_unchanged_and_unrelated_workflows_pass() -> None:
     ok = wf(
         "  docs:\n    name: docs check\n    runs-on: ubuntu-latest\n    steps:\n"

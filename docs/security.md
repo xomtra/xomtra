@@ -377,9 +377,11 @@ stored, the caller gets an error instead of the data.
   base branch, reads every added or changed file under `.github/workflows/` and fails
   when a job (its id or `name`, an expression counting as any name, a matrix suffix
   allowed) could report a required check that its own workflows on the base branch
-  report, or when the YAML is not plain enough to read the job names. The required
-  checks come from the rules of the base branch through the API, not from a list in the
-  script. The limit: the fake job also runs, and GitHub takes the latest run of a name,
+  report, or when the YAML is not plain enough to read the job names. A base workflow
+  is a check's home only through the same name, or an expression only inside a bracketed
+  suffix (`contract (HA ${{ matrix.ha }})`). The required checks come from the rules of
+  the base branch through the API, not from a list in the script; none read, or an API
+  error, fails the job. The limit: the fake job also runs, and GitHub takes the latest run of a name,
   so a pull request that fakes `pr-rules` itself can still show it green; the red run of
   the real `pr-rules` stays in the list of checks, and the maintainer checks the job names
   of every change to `.github/workflows/` (checklist in
