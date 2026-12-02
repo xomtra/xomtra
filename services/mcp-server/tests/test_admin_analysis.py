@@ -209,6 +209,11 @@ async def test_findings_page_lists_current_findings(data: DataAccess) -> None:
         assert "Confidence of the correlations" in page
         assert "Low power" in page
         assert "3 analysed entities without an area" in page
+        # ADR 108 point 6: the correlations of the fixture were computed in UTC
+        assert "computed in another time zone" in page
+        assert "<td>UTC</td>" in page
+        anomalies = (await client.get("/admin/?type=anomaly")).text
+        assert "computed in another time zone" not in anomalies  # in Europe/Prague
         flagged = (await client.get("/admin/?type=correlation&flagged=1")).text
         assert "same_device" in flagged
 

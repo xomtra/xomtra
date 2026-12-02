@@ -1641,6 +1641,15 @@ class AdminApp:
                 f"<select name=days>{until}</select><button>Dismiss</button></form>"
             )
 
+        # ADR 108 point 6: stored findings keep the zone they were computed in.
+        zone = self.data.timezone if self.data is not None else None
+        other = {r["time_zone"] for r in rows if r.get("time_zone") not in (None, zone)}
+        if other:
+            body += (
+                "<p class=warn>Some findings were computed in another time zone than the "
+                "current one: their hours, days and weeks follow the zone in the time zone "
+                "column. The next analysis run computes them in the current zone.</p>"
+            )
         body += f"<p class=muted>{len(rows)} (max 300)</p>" + table(
             [
                 "type",
@@ -1653,6 +1662,7 @@ class AdminApp:
                 "action",
                 "flags",
                 "period start",
+                "time zone",
                 "",
             ],
             [
@@ -1667,12 +1677,13 @@ class AdminApp:
                     r.get("action_category"),
                     r["flags"],
                     r["period_start"],
+                    r.get("time_zone") if r.get("time_zone") != zone else None,
                     form(r),
                 ]
                 for r in rows
             ],
             {3, 4, 5, 6},
-            trusted_html={10},
+            trusted_html={11},
         )
         body += UNREPORTED_ANOMALIES + SEASON_ANOMALIES + limits_html(limits)
         body += self._confidence_html(

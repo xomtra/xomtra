@@ -127,3 +127,44 @@ def test_provenance_columns_are_added_to_existing_tables(
     assert plain.execute(
         "SELECT finding_id, analyzer, source_instance FROM lake.catalog.finding"
     ).fetchall() == [("new", "correlations", "ha")]
+
+
+def test_findings_and_snapshots_record_their_time_zone(plain: duckdb.DuckDBPyConnection) -> None:
+    """ADR 108 point 6: a stored result says in which zone it was computed."""
+    corr.write_findings(
+        plain,
+        [{"finding_id": "a1", "entity_id": "sensor.a", "rank": 1}],
+        window_days=7,
+        period_start=NOW - timedelta(days=7),
+        period_end=NOW,
+        method="test",
+        now=NOW,
+        finding_type="anomaly",
+        analyzer="anomalies",
+        time_zone="Europe/Prague",
+    )
+    write(plain, ["c1"], NOW)  # no zone given: an older writer
+    assert plain.execute(
+        "SELECT finding_id, time_zone FROM lake.catalog.finding ORDER BY finding_id"
+    ).fetchall() == [("a1", "Europe/Prague"), ("c1", None)]
+    findings.snapshot_week(plain, timezone="Europe/Prague", now=NOW)
+    assert plain.execute(
+        "SELECT finding_id, time_zone FROM lake.catalog.finding_weekly ORDER BY finding_id"
+    ).fetchall() == [("a1", "Europe/Prague"), ("c1", None)]
+
+
+def test_time_zone_is_added_to_existing_tables(plain: duckdb.DuckDBPyConnection) -> None:
+    old = ",\n".join(
+        line.rstrip(",")
+        for line in corr.FINDING_COLUMNS.strip().splitlines()
+        if line.strip().split(" ")[0] != "time_zone"
+    )
+    plain.execute("CREATE SCHEMA lake.catalog")
+    plain.execute(f"CREATE TABLE lake.catalog.finding ({old})")
+    findings.ensure_schema(plain)
+    for table in ("finding", "finding_weekly", "analysis_run"):
+        assert plain.execute(
+            "SELECT count(*) FROM duckdb_columns() WHERE database_name = 'lake' "
+            "AND table_name = ? AND column_name = 'time_zone'",
+            [table],
+        ).fetchone() == (1,)

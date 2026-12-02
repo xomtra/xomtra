@@ -582,3 +582,16 @@ def test_run_record_of_an_older_release_gets_the_new_columns(
         "ORDER BY window_days DESC"
     ).fetchall()
     assert rows == [(365, None, None), (30, "fixed", "fixed window")]
+
+
+def test_correlations_record_the_time_zone_of_the_run(plain: duckdb.DuckDBPyConnection) -> None:
+    """ADR 108 point 6: the hour-of-week profile follows the zone, so the findings and
+    the run record keep it."""
+    seed(plain)
+    corr.run(plain, params(window_days=30, timezone="Asia/Kathmandu"), now=NOW)
+    assert plain.execute(
+        "SELECT DISTINCT time_zone FROM lake.catalog.finding WHERE finding_type = 'correlation'"
+    ).fetchall() == [("Asia/Kathmandu",)]
+    assert plain.execute("SELECT time_zone FROM lake.catalog.analysis_run").fetchall() == [
+        ("Asia/Kathmandu",)
+    ]

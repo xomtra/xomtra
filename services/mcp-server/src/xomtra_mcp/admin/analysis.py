@@ -236,7 +236,8 @@ def current_findings(
         where.append(f"NOT {HIDDEN}")
     sql = (
         "SELECT finding_type, entity_id, related_entity_id, window_days, "  # noqa: S608
-        "round(score, 3) AS score, q_value, usefulness, action_category, flags, period_start "
+        "round(score, 3) AS score, q_value, usefulness, action_category, flags, period_start, "
+        "time_zone "
         "FROM lake.catalog.finding "
         f"WHERE {' AND '.join(where)} ORDER BY finding_type, window_days DESC, rank LIMIT $limit"
     )

@@ -97,6 +97,8 @@ RUN_ADDED_COLUMNS = (
     ("estimate_mib", "INTEGER"),
     ("safe_mib", "INTEGER"),
     ("over_safe_limit", "BOOLEAN"),
+    # The time zone the run used (ADR 108 point 6); lake migration 0002.
+    ("time_zone", "VARCHAR"),
 )
 # Reason of a shorter configured window (say 30 days next to the long one).
 CONFIGURED_WINDOW = "configured window"
@@ -169,6 +171,10 @@ ADDED_COLUMNS = (
     ("pack", "VARCHAR"),
     ("pack_version", "VARCHAR"),
     ("source_instance", "VARCHAR"),
+    # The time zone the analysis used for the hours of the day and the days of the week
+    # (ADR 108 point 6): stored results are not recomputed when the zone changes, so the
+    # readers say "computed in zone X". NULL in rows written before lake migration 0002.
+    ("time_zone", "VARCHAR"),
 )
 # Columns of one finding as produced by an analysis (the rest is set when writing).
 _ROW_DEFAULTS: dict[str, Any] = {
@@ -1331,6 +1337,7 @@ def write_findings(
     now: datetime,
     finding_type: str = FINDING_TYPE,
     analyzer: str = ANALYZER,
+    time_zone: str | None = None,
     alias: str = LAKE_ALIAS,
 ) -> None:
     """Replace the findings of ``finding_type`` and ``window_days`` in one transaction.
@@ -1338,14 +1345,15 @@ def write_findings(
     ``period_start``/``period_end`` of a finding default to the given ones (the data
     window); an anomaly or a change point carries its own. Every row records its
     provenance: ``analyzer``, the parameter pack and its version and the source
-    instance (ADR 089).
+    instance (ADR 089), and the time zone of the analysis (ADR 108).
     """
     ensure_schema(con, alias)
     t = f"{alias}.{SCHEMA}.{FINDING}"
     con.execute(
         "CREATE OR REPLACE TEMP TABLE new_finding AS "
         f"SELECT * EXCLUDE (finding_type, window_days, method, first_detected_at, "
-        f"detected_at, analyzer, pack, pack_version, source_instance) FROM {t} WHERE FALSE"
+        f"detected_at, analyzer, pack, pack_version, source_instance, time_zone) "
+        f"FROM {t} WHERE FALSE"
     )
     try:
         if findings:
@@ -1387,7 +1395,7 @@ INSERT INTO {t} BY NAME
 SELECT n.*, $type AS finding_type, $window AS window_days, $method AS method,
        coalesce(o.first_detected_at, $now) AS first_detected_at, $now AS detected_at,
        $analyzer AS analyzer, $pack AS pack, $pack_version AS pack_version,
-       $source_instance AS source_instance
+       $source_instance AS source_instance, $time_zone AS time_zone
 FROM new_finding AS n
 LEFT JOIN (
   SELECT finding_id, min(first_detected_at) AS first_detected_at FROM {t}
@@ -1403,6 +1411,7 @@ LEFT JOIN (
                     "pack": PACK,
                     "pack_version": PACK_VERSION,
                     "source_instance": SOURCE_INSTANCE,
+                    "time_zone": time_zone,
                 },
             )
             con.execute(
@@ -1507,6 +1516,7 @@ def run(
         period_end=result.period_end,
         method=_method(params, used_temp),
         now=now,
+        time_zone=params.timezone,
         alias=alias,
     )
     result.findings = len(findings)
@@ -1519,6 +1529,7 @@ def run(
         conf=conf,
         alias=alias,
         limit=limit,
+        time_zone=params.timezone,
     )
     logger.info("Correlations: %s", result.as_dict())
     return result
@@ -1559,6 +1570,7 @@ def write_run(
     conf: confidence.Confidence,
     alias: str = LAKE_ALIAS,
     limit: WindowLimit | None = None,
+    time_zone: str | None = None,
 ) -> None:
     """Replace the run record of ``finding_type`` and ``window_days`` (ADR 067; how the
     window was chosen, ADR 078 point 8)."""
@@ -1573,10 +1585,10 @@ def write_run(
             f"INSERT INTO {t} (finding_type, window_days, run_at, series, pairs_tested, "
             "findings, confidence, reasons, entities, group_coverage, drivers, ungrouped, "
             "window_mode, window_reason, series_dropped, series_candidates, budget_mib, "
-            "estimate_mib, safe_mib, over_safe_limit) VALUES ($type, $window, $now, "
-            "$series, $pairs, $findings, $level, $reasons, $entities, $coverage, $drivers, "
-            "$ungrouped, $mode, $why, $dropped, $candidates, $budget, $estimate, $safe, "
-            "$over)",
+            "estimate_mib, safe_mib, over_safe_limit, time_zone) VALUES ($type, $window, "
+            "$now, $series, $pairs, $findings, $level, $reasons, $entities, $coverage, "
+            "$drivers, $ungrouped, $mode, $why, $dropped, $candidates, $budget, $estimate, "
+            "$safe, $over, $time_zone)",
             {
                 "type": finding_type,
                 "window": window_days,
@@ -1598,6 +1610,7 @@ def write_run(
                 "estimate": limit.estimate_mib if limit else None,
                 "safe": limit.safe_mib if limit else None,
                 "over": limit.over_safe_limit if limit else None,
+                "time_zone": time_zone,
             },
         )
         con.execute("COMMIT")
