@@ -560,6 +560,9 @@ def base_migrations(repo: str, ref: str) -> dict[str, set[str]]:
 
 def head_file(repo: str, path: str, sha: str) -> str:
     """A file of the PR as it is on ``sha`` (a fork's commit is readable by its SHA)."""
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        # An empty or short ref would make GitHub serve the default branch instead.
+        raise ValueError(f"not a full commit sha: {sha!r}")
     url = (
         f"https://api.github.com/repos/{repo}/contents/{urllib.parse.quote(path)}"
         f"?ref={urllib.parse.quote(sha, safe='')}"

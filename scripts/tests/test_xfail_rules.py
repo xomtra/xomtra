@@ -387,3 +387,41 @@ def test_main_fails_on_a_new_loose_marker_and_warns_on_a_removal(
     assert f"::error::{TEST}:2: xfail marker" in out
     assert out.count("::error::") == 1  # the old marker of test_other.py is not touched
     assert "::warning::Removing xfail N208-1" in out
+
+
+@pytest.mark.parametrize("sha", ["", "abc123", "main", "A" * 40])
+def test_head_file_reads_only_a_full_commit_sha(monkeypatch: pytest.MonkeyPatch, sha: str) -> None:
+    """Never the default branch: GitHub serves it for an empty or other ref."""
+    rules = load("pr_rules_head", HERE.parent / "pr_rules.py")
+    opened: list[str] = []
+    monkeypatch.setattr(rules.urllib.request, "urlopen", lambda req, **kw: opened.append(req))
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    with pytest.raises(ValueError, match="full commit sha"):
+        rules.head_file("o/r", "tests/test_a.py", sha)
+    assert opened == []
+
+
+def test_head_file_asks_for_the_file_at_the_commit(monkeypatch: pytest.MonkeyPatch) -> None:
+    rules = load("pr_rules_head_ok", HERE.parent / "pr_rules.py")
+    sha = "a" * 40
+    seen: list[Any] = []
+
+    class Answer:
+        def __enter__(self) -> Answer:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return b"x = 1\n"
+
+    def urlopen(req: Any, **kw: Any) -> Answer:
+        seen.append(req)
+        return Answer()
+
+    monkeypatch.setattr(rules.urllib.request, "urlopen", urlopen)
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    assert rules.head_file("o/r", "tests/test a.py", sha) == "x = 1\n"
+    (req,) = seen
+    assert req.full_url == f"https://api.github.com/repos/o/r/contents/tests/test%20a.py?ref={sha}"
