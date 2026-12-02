@@ -10,9 +10,10 @@ and the pull request template cite them by number.
   deferred number stays in the list and is never reused.
 - Numbers below 021 are not tracked. 082, 083, 085 and 088 were working numbers of a
   review and never became ADRs; 086 and 087 were working numbers replaced by 100 and 101.
-- Some decisions about internal records, open security work and features that are not
-  released yet are left out of this index until they are public; their numbers are
-  skipped here.
+- Decisions about the maintainer's internal records, about security findings that are
+  still being worked on, and about one feature that is announced only with its release
+  are left out of this index until they are public; their numbers are skipped here.
+  Proposed and deferred decisions are listed.
 - Status: **Implemented**, **Accepted** (decided, the work is open or the decision is a
   rule), **Proposed**, **Deferred**, **Superseded**, **Rejected**. The date is the date of
   the status.
