@@ -31,6 +31,8 @@ pinned release and follow [SECURITY.md](../SECURITY.md).
 ### Planned absence (more than 7 days)
 
 1. Sign a news file just before leaving (valid 14 days); say in it when releases resume.
+   For an absence longer than 14 days, take the signing machine along and sign weekly,
+   or accept that admins show "news are not current" until you are back.
 2. Post the dates in Discussions (category Beta during the beta).
 3. Skip the release train; merge nothing that would need a fix while away.
 4. Check that no token or certificate in the private asset table expires during the
@@ -148,7 +150,8 @@ This section is about a compromised account, key or service of the project.
    access tokens and authorised OAuth apps.
 2. **Check GitHub:** the organisation audit log; rulesets of `main` and of `v*` tags,
    CODEOWNERS, environments `release` and `production` and their reviewers; workflow
-   changes on `main`; new tags, releases and package versions.
+   changes on `main`; new tags, releases and package versions. If a workflow changed
+   without review, rotate every secret that workflow could read (section 5).
 3. **Check Cloudflare:** the account audit log, DNS records of `xomtra.com`, the
    deployments of both Workers, API tokens and e-mail routing rules.
 4. **Users:** if a release, image or news file may have been tampered with, publish a
@@ -160,7 +163,11 @@ This section is about a compromised account, key or service of the project.
 ## 7. Restoring the website and the news service
 
 Both are Cloudflare Workers built from their repositories; the repositories are the
-source of truth. Nothing on them holds user data.
+source of truth. Nothing on them holds user data. Every step below needs the maintainer
+(or the break-glass owner account): a revert is a pull request that needs the code
+owner's approval, and a news deployment needs the approval of the environment
+`production`. During an unplanned absence nobody else restores them; the trusted person
+can only ask Cloudflare to take a Worker down (section 1).
 
 **Website (xomtra/website).** A bad deployment: revert the pull request, or roll back
 to the previous version in the Worker's deployments in the Cloudflare dashboard. Lost
@@ -183,7 +190,7 @@ last valid news file.
 |---|---|
 | Weekly | sign a news file; check the D1 roll-up (keys.md §3); release train |
 | Monthly | expiry dates in the private asset table (tokens, domain, payment method) |
-| Quarterly | recovery codes and the offline backups are readable; the break-glass person still has access to the sealed material |
+| Quarterly | recovery codes and the offline backups are readable; the break-glass owner account still signs in; the trusted person (if named) still has their contact routes |
 | After each incident or change of an account | update this runbook and the private table |
 
 ## 9. Contacts
