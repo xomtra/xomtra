@@ -42,8 +42,8 @@ point). It comes from one more detection with every gate open
 recall of the strong events (Gate 1.0), not a condition of the gate.
 
 ``null_by_outside_deviation`` splits the false anomalies by how far the outside
-temperature was from its usual value during them (|z| of the outside temperature, as
-the ``weather`` flag computes it), against the scanned series-weeks spent at that
+temperature was from its usual value during them (the absolute value of the mean z of
+the outside temperature over the episode, as the ``weather`` flag computes it), against the scanned series-weeks spent at that
 deviation: how much of the false rate the weather explains, per archetype x season
 cell too. The evidence for the baseline adjusted for the outside temperature (Gate
 1.0), not a condition of the gate.
@@ -215,11 +215,17 @@ def cluster_share(null: list[Result], top: int = 3) -> dict[str, float | None]:
 
 # Edges of |z| of the outside temperature; from WEATHER_Z an anomaly is flagged weather.
 OUTSIDE_EDGES = (1.0, 2.0, an.WEATHER_Z)
-OUTSIDE_BINS = ("<1", "1-2", "2-3", ">=3", "unknown")
+OUTSIDE_BINS = (
+    f"<{OUTSIDE_EDGES[0]:g}",
+    *(f"{lo:g}-{hi:g}" for lo, hi in zip(OUTSIDE_EDGES, OUTSIDE_EDGES[1:], strict=False)),
+    f">={OUTSIDE_EDGES[-1]:g}",
+    "unknown",
+)
 
 
 def outside_bin(z: float) -> str:
-    """The bin of a |z| of the outside temperature (``unknown`` without one)."""
+    """The bin of the absolute value of a z of the outside temperature (``unknown``
+    without one)."""
     if not np.isfinite(z):
         return "unknown"
     return OUTSIDE_BINS[int(np.searchsorted(OUTSIDE_EDGES, abs(z), side="right"))]
@@ -253,9 +259,12 @@ def outside_z(grid: corr.Grid, params: an.AnomalyParams) -> npt.NDArray[np.float
 
 
 def _episode_mean(z: npt.NDArray[np.float64], a: int, b: int) -> float:
-    """Mean of the known ``z`` in hours ``a`` .. ``b`` (0 when none is known, as the flag)."""
+    """Mean of the known signed ``z`` in hours ``a`` .. ``b``, NaN when none is known. The
+    ``weather`` flag compares the absolute value of this mean with WEATHER_Z (it takes 0
+    when none is known, so it does not flag; the report counts such an episode as
+    ``unknown``)."""
     known = z[a : b + 1][~np.isnan(z[a : b + 1])]
-    return float(known.mean()) if known.size else 0.0
+    return float(known.mean()) if known.size else float("nan")
 
 
 def count_by_outside(

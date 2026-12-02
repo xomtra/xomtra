@@ -602,8 +602,27 @@ def test_the_outside_deviation_is_the_one_the_weather_flag_uses(start: datetime)
     for f in run.anomalies:
         a = int((f["period_start"] - first).total_seconds() // 3600)
         b = int((f["period_end"] - first).total_seconds() // 3600) - 1
-        flagged = abs(ev._episode_mean(tz, a, b)) >= an.WEATHER_Z
+        m = ev._episode_mean(tz, a, b)
+        flagged = bool(np.isfinite(m)) and abs(m) >= an.WEATHER_Z
         assert flagged == ("weather" in f["flags"]), f
+
+
+def test_the_episode_deviation_is_the_absolute_value_of_the_mean() -> None:
+    """As the flag (``anomalies._anomaly_flags``): a warm and a cold hour cancel out."""
+    z = np.array([3.5, -3.5, 4.0, 4.0, np.nan])
+    assert ev._episode_mean(z, 0, 1) == 0.0
+    assert ev.outside_bin(ev._episode_mean(z, 2, 4)) == ">=3"
+    assert np.isnan(ev._episode_mean(z, 4, 4))
+    assert ev.outside_bin(ev._episode_mean(z, 4, 4)) == "unknown"
+    # the flag of an episode with the same z
+    sel = slice(2, 5)
+    assert "weather" in an._anomaly_flags(3, sel, z, None, 0)
+    assert "weather" not in an._anomaly_flags(3, slice(0, 2), z, None, 0)
+
+
+def test_the_bins_follow_the_edges() -> None:
+    assert ev.OUTSIDE_BINS[-2] == f">={an.WEATHER_Z:g}"
+    assert len(ev.OUTSIDE_BINS) == len(ev.OUTSIDE_EDGES) + 2
 
 
 def test_the_null_is_counted_by_the_outside_deviation() -> None:
