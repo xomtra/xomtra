@@ -12,10 +12,12 @@ the base branch as it is now: a number used twice, a gap or a number already tak
 change is larger than about 400 added and changed lines without tests and lock files and
 the section "Size exception" gives no reason (ADR 121). Warns (does not fail) when product
 code changes without a fragment, when a size exception is used and when the reported
-rounds exceed the review budget.
+rounds exceed the review budget. Fails when a changed workflow outside a required
+check's own workflow has a job that could report that check (S229-3).
 
-Reads only the event payload, the PR's file list and the base branch's list of
-migrations; needs no secret.
+Reads only the event payload, the PR's file list, the base branch's list of migrations,
+and for a change under .github/workflows/ the base branch's required checks and the
+workflow files; needs no secret.
 """
 
 from __future__ import annotations
@@ -59,6 +61,16 @@ MIGRATIONS = "packages/hacore/src/hacore/migrations/"
 MIGRATION = re.compile(
     r"^packages/hacore/src/hacore/migrations/([a-z0-9_]+)/(\d{4})_[a-z0-9_]+\.sql$"
 )
+# S229-3: the ruleset requires a check by its name and GitHub Actions (app 15368), not by
+# its workflow file, so a job of another workflow with the same name could report it.
+WORKFLOWS = ".github/workflows/"
+ACTIONS_APP = 15368
+_KEY = re.compile(
+    r"^(?P<ind> *)(?:(?P<plain>[A-Za-z0-9_][A-Za-z0-9_.-]*)"
+    r"""|"(?P<dq>[^"\\]*)"|'(?P<sq>(?:[^']|'')*)')"""
+    r"[ \t]*:(?:[ \t]+(?P<rest>.*))?$"
+)
+_COMPLEX = ("?", "<<", "&", "*", "{", "[", "-", "!", "|", ">", "%", "@", "`", "\t")
 # Product code: a change here is usually user-visible and wants a fragment.
 PRODUCT = ("services/", "packages/", "addon/", "deploy/")
 
@@ -240,6 +252,212 @@ def check(pr: dict[str, Any], files: list[dict[str, Any]]) -> tuple[list[str], l
     return errors, warnings
 
 
+class UnreadableError(ValueError):
+    """A workflow file the job names cannot be read from with certainty."""
+
+
+def _scalar(rest: str) -> str:
+    """The value of ``key: rest`` as one line; anything that is not a plain one-line
+    scalar is unreadable (a check name hidden in YAML syntax must not pass)."""
+    rest = rest.strip()
+    if m := re.fullmatch(r'"([^"\\]*)"[ \t]*(?:#.*)?', rest):
+        return m.group(1)
+    if m := re.fullmatch(r"'((?:[^']|'')*)'[ \t]*(?:#.*)?", rest):
+        return m.group(1).replace("''", "'")
+    value = re.split(r"[ \t]#", rest, maxsplit=1)[0].strip()
+    if not value or value.startswith((*_COMPLEX, '"', "'", "#", ":")):
+        raise UnreadableError(f"value {rest!r} is not a plain one-line string")
+    return value
+
+
+def _key(line: str) -> tuple[int, str, str]:
+    m = _KEY.match(line)
+    if not m or line.lstrip().startswith(_COMPLEX):
+        raise UnreadableError(f"line {line.strip()!r} is not a plain key")
+    key = m["plain"] or m["dq"] or (m["sq"] or "").replace("''", "'")
+    rest = m["rest"] or ""
+    return len(m["ind"]), key, "" if rest.lstrip().startswith("#") else rest
+
+
+def _pattern(text: str) -> re.Pattern[str]:
+    """Check names a job name can give: an expression may give anything, and a matrix
+    adds " (values)"."""
+    # Where an expression ends is not read (a "}}" can sit inside a string), so
+    # everything from the first expression on may be anything (S232-1).
+    prefix, expression, _ = text.partition("${{")
+    body = re.escape(prefix) + (".*" if expression else "")
+    return re.compile(rf"\s*{body}\s*(?: \(.*\))?", re.IGNORECASE | re.DOTALL)
+
+
+def _owns(name: str, check: str) -> bool:
+    """Whether a job name of the base branch makes its workflow the home of ``check``:
+    the same text, or an expression only inside a bracketed suffix after the same
+    words (``contract (HA ${{ matrix.ha }})``). A name that an expression could turn
+    into anything owns nothing, so a later change cannot hide a check there."""
+    name = name.strip()
+    if "${{" not in name:
+        return name.lower() == check.lower()
+    prefix = name.split("${{", 1)[0]
+    return " (" in prefix and _pattern(name).fullmatch(check) is not None
+
+
+def _lines(text: str) -> list[tuple[int, str]]:
+    """(indent, line) of the lines that are not blank or comments, one YAML document."""
+    if re.search("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x85\u2028\u2029]", text):
+        raise UnreadableError("control characters or other line breaks than CR and LF")
+    lines = [
+        (len(raw) - len(raw.lstrip(" ")), raw.rstrip())
+        for raw in re.split(r"\r\n|\r|\n", text.removeprefix("\ufeff"))
+        if raw.strip() and not raw.lstrip(" ").startswith("#")
+    ]
+    if lines and lines[0][1].startswith("%"):
+        raise UnreadableError("YAML directives are not read")
+    if lines and lines[0][1] == "---":
+        lines = lines[1:]
+    if any(re.match(r"(---|\.\.\.)(\s|$)", raw) for _, raw in lines):
+        raise UnreadableError("more than one YAML document")
+    if lines and any(ind < lines[0][0] for ind, _ in lines):
+        raise UnreadableError("a line is left of the top level")
+    return lines
+
+
+def _job(lines: list[tuple[int, str]], i: int, job_ind: int) -> tuple[list[str], int]:
+    """The ``name`` values of the job whose properties start at ``lines[i]``."""
+    names: list[str] = []
+    prop = lines[i][0] if i < len(lines) else job_ind
+    while i < len(lines) and lines[i][0] > job_ind:
+        ind, raw = lines[i]
+        i += 1
+        if ind < prop:
+            raise UnreadableError(f"line {raw.strip()!r} is between two levels")
+        if ind == prop:
+            _, key, rest = _key(raw)
+            if key.lower() == "name":
+                names.append(_scalar(rest))
+                if i < len(lines) and lines[i][0] > prop:
+                    raise UnreadableError(f"a job name goes on to the next line: {raw.strip()!r}")
+    return names, i
+
+
+def job_names(text: str) -> dict[str, list[str]]:
+    """Job id -> the id and every ``name`` of the job, as written.
+
+    Reads plain block YAML as the workflows of this repository use it and raises
+    UnreadableError for anything else: flow style, anchors, tags, quoted keys with
+    escapes, multi-line names, a jobs key that is not plain.
+    """
+    lines = _lines(text)
+    top = lines[0][0] if lines else 0
+    jobs: dict[str, list[str]] = {}
+    i = 0
+    while i < len(lines):
+        ind, raw = lines[i]
+        i += 1
+        if ind > top or _key(raw)[1] != "jobs":
+            continue
+        if _key(raw)[2]:
+            raise UnreadableError("the jobs key has a value on its own line")
+        job_ind = lines[i][0] if i < len(lines) else top
+        while i < len(lines) and lines[i][0] > top:
+            ind, raw = lines[i]
+            if ind != job_ind:
+                raise UnreadableError(f"line {raw.strip()!r} does not start a job")
+            _, job, rest = _key(raw)
+            if rest:
+                raise UnreadableError(f"job {job!r} has a value on its own line")
+            names, i = _job(lines, i + 1, job_ind)
+            jobs.setdefault(job, []).extend([job, *names])
+    return jobs
+
+
+def workflow_rules(
+    head: dict[str, str],
+    base: dict[str, str],
+    required: set[str],
+) -> list[str]:
+    """Errors for a changed workflow whose job could report a required check that its
+    own workflows on the base branch report (S229-3). ``head`` and ``base`` map the path
+    of a workflow file to its text."""
+    owners: dict[str, set[str]] = {name: set() for name in required}
+    for path, text in base.items():
+        try:
+            names = [n for job in job_names(text).values() for n in job]
+        except UnreadableError:
+            continue  # owns nothing: a job there that reports a check is flagged
+        for check in required:
+            if any(_owns(n, check) for n in names):
+                owners[check].add(path)
+    errors: list[str] = []
+    if not required:
+        # No required check read means the rules were not read as expected: refuse.
+        errors.append(
+            "pr-rules read no required check of GitHub Actions from the rules of the base "
+            "branch, so it cannot check the workflow change (S229-3)."
+        )
+    for path in sorted(head):
+        try:
+            jobs = job_names(head[path])
+        except UnreadableError as exc:
+            errors.append(
+                f"{path}: pr-rules cannot read its job names ({exc}); write the jobs as "
+                "plain block YAML (S229-3)."
+            )
+            continue
+        reporting = dict.fromkeys(required, 0)
+        for job, names in jobs.items():
+            patterns = [_pattern(n) for n in names]
+            for name in sorted(required):
+                if not any(p.fullmatch(name) for p in patterns):
+                    continue
+                reporting[name] += 1
+                if path not in owners[name]:
+                    own = ", ".join(sorted(owners[name])) or "none on the base branch"
+                    errors.append(
+                        f"{path}: job `{job}` could report the required check `{name}`, "
+                        f"which belongs to {own}. Rename the job; moving a required check "
+                        "to another workflow needs the maintainer (S229-3)."
+                    )
+        errors += _added_jobs(path, base.get(path, ""), reporting, owners)
+    return errors
+
+
+def _added_jobs(
+    path: str, before: str, reporting: dict[str, int], owners: dict[str, set[str]]
+) -> list[str]:
+    """An owner workflow may not gain a job that could report its own check: a second
+    job of that name could report it green."""
+    errors: list[str] = []
+    for name in sorted(reporting):
+        was = _reporting(before, name)
+        if path in owners[name] and reporting[name] > was:
+            errors.append(
+                f"{path}: {reporting[name]} jobs could report the required check `{name}`, "
+                f"{was} on the base branch. A second job of that name could report it "
+                "green; rename it (S229-3)."
+            )
+    return errors
+
+
+def _reporting(text: str, name: str) -> int:
+    """How many jobs of a base workflow could report the check ``name``."""
+    try:
+        jobs = job_names(text)
+    except UnreadableError:
+        return 0
+    return sum(any(_pattern(n).fullmatch(name) for n in names) for names in jobs.values())
+
+
+def changed_workflows(files: list[dict[str, Any]]) -> list[str]:
+    """Added, changed and renamed workflow files of the pull request."""
+    return [
+        f["filename"]
+        for f in files
+        if f.get("status") != "removed"
+        and f["filename"].startswith(WORKFLOWS)
+        and f["filename"].lower().endswith((".yml", ".yaml"))
+    ]
+
+
 def pr_files(repo: str, number: int) -> list[dict[str, Any]]:
     files: list[dict[str, Any]] = []
     for page in range(1, 31):  # GitHub lists at most 3000 files
@@ -272,6 +490,50 @@ def _get(url: str) -> Any:
         return json.load(resp)
 
 
+def _get_text(url: str) -> str:
+    req = urllib.request.Request(  # noqa: S310 - https URLs built from fixed parts
+        url,
+        headers={
+            "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+            "Accept": "application/vnd.github.raw+json",
+            "User-Agent": "xomtra-pr-rules",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 - fixed https URL
+        body: bytes = resp.read()
+    return body.decode("utf-8")
+
+
+def required_checks(repo: str, branch: str) -> set[str]:
+    """Names of the checks of GitHub Actions the rulesets require on ``branch``."""
+    url = f"https://api.github.com/repos/{repo}/rules/branches/{urllib.parse.quote(branch)}"
+    names: set[str] = set()
+    for page in range(1, 11):
+        rules = _get(f"{url}?per_page=100&page={page}")
+        for rule in rules:
+            if rule.get("type") != "required_status_checks":
+                continue
+            for check in rule.get("parameters", {}).get("required_status_checks", []):
+                if check.get("integration_id") in (None, ACTIONS_APP):
+                    names.add(check["context"])
+        if len(rules) < 100:
+            return names
+    raise RuntimeError("more than 1000 rules on the base branch; pr-rules reads no further")
+
+
+def workflow_texts(repo: str, ref: str, paths: list[str] | None = None) -> dict[str, str]:
+    """Text of the workflow files on ``ref``: ``paths``, or all of them."""
+    root = f"https://api.github.com/repos/{repo}/contents/"
+    query = "?ref=" + urllib.parse.quote(ref, safe="")
+    if paths is None:
+        paths = [
+            e["path"]
+            for e in _get(root + WORKFLOWS.rstrip("/") + query)
+            if e.get("type") == "file" and e["path"].lower().endswith((".yml", ".yaml"))
+        ]
+    return {p: _get_text(root + urllib.parse.quote(p) + query) for p in paths}
+
+
 def base_migrations(repo: str, ref: str) -> dict[str, set[str]]:
     """File names of the versioned migrations per component on ``ref`` as it is now."""
     root = f"https://api.github.com/repos/{repo}/contents/{MIGRATIONS.rstrip('/')}"
@@ -300,6 +562,19 @@ def main(event_path: str) -> int:
     if any(MIGRATION.match(name) for name in touched):
         # An error reading the base branch fails the job: unread numbers are not free.
         errors += migration_rules(files, base_migrations(repo, pr["base"]["ref"]))
+    if len(files) < pr["changed_files"]:
+        # GitHub lists at most 3000 files: an unlisted workflow is not a checked one.
+        errors.append(
+            f"The pull request changes {pr['changed_files']} files and GitHub lists only "
+            f"{len(files)}, so pr-rules cannot check them all (S232-2). Split it."
+        )
+    if workflows := changed_workflows(files):
+        # Any error reading GitHub fails the job: an unread workflow is not a safe one.
+        errors += workflow_rules(
+            workflow_texts(repo, pr["head"]["sha"], workflows),
+            workflow_texts(repo, pr["base"]["sha"]),
+            required_checks(repo, pr["base"]["ref"]),
+        )
     for w in warnings:
         print(f"::warning::{w}")
     for e in errors:

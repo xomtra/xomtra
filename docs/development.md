@@ -120,6 +120,14 @@ in the maintainer's project records for now and come to `docs/adr/` around the b
   6. Is the action written to the audit, with nothing secret logged?
   7. Is the change in CHANGELOG (Security) and in docs/security.md?
 
+  For every change under `.github/workflows/` (also without the label `security`), the
+  maintainer also checks the job ids and names: no job outside its own workflow may
+  carry the name of a required check (`lint`, `test`, `trivy`, `build`, `contract (...)`,
+  `authz-matrix`, `pr-rules`, `ai-review`; the ruleset of `main` is the list), that
+  `pr-rules.yml` and `ai-review.yml` still run on every pull request, and that every run
+  of `pr-rules` is green. `pr-rules` checks the names too, but a fake job named
+  `pr-rules`, or a disabled `pr-rules.yml`, could hide its result ([security.md](security.md#10-supply-chain)).
+
 ## Pull requests labelled `security`
 
 - Not merged without the maintainer's checklist; a postponed checklist means the pull
