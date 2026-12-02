@@ -116,7 +116,7 @@ CLASSES = ("confidentiality", "integrity", "authorization", "secrets", "availabi
 # More acknowledgements and skips than this in a calendar month: change the brief.
 MONTHLY_LIMIT = 5
 # Each run leaves its counts as an annotation of its check run, to count the review
-# rounds (PRCAT 6.4). Annotations come from the runner, not from text anyone can edit.
+# rounds (PRCAT 6.4). A workflow of the PR could write such a run too: the count only informs.
 STATE_TITLE = "xomtra-review-state"
 STATE = re.compile(r"high=(\d+) medium=(\d+) low=(\d+)")
 SKIP_WAIT_HOURS = 24
