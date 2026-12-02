@@ -49,7 +49,12 @@ def test_staging_gate_after_release() -> None:
 def test_staging_takes_the_tag_from_each_trigger() -> None:
     staging = _load("staging.yml")
     tag = staging["jobs"]["staging"]["env"]["TAG"]
-    for source in ("github.event.release.tag_name", "github.event.workflow_run.head_branch", "inputs.tag"):
+    sources = (
+        "github.event.release.tag_name",
+        "github.event.workflow_run.head_branch",
+        "inputs.tag",
+    )
+    for source in sources:
         assert source in tag
     # promote.yml finds the run of a tag by this name.
     assert staging["run-name"].startswith("staging ${{")
