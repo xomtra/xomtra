@@ -122,6 +122,9 @@ STATE = re.compile(r"high=(\d+) medium=(\d+) low=(\d+)")
 SKIP_WAIT_HOURS = 24
 # Rounds of the review (PRCAT 6.4, ADR 121): a budget of 3, of 2 below 100 counted lines.
 ROUND_BUDGET, SMALL_BUDGET = 3, 2
+# Counting reads one check-runs page per commit and one annotations page per finished run:
+# above this many commits the rounds are not counted, which bounds the API requests.
+MAX_ROUND_COMMITS = 60
 
 SYSTEM = """\
 You are an independent, adversarial code reviewer for xomtra, an open-source (Apache 2.0,
@@ -834,7 +837,10 @@ def flagged(repo: str, sha: str) -> bool | None:
             "github-actions"
         ):
             continue
-        for a in listing(f"/repos/{repo}/check-runs/{run['id']}/annotations", pages=3):
+        notes = github("GET", f"/repos/{repo}/check-runs/{run['id']}/annotations?per_page=100")
+        if not isinstance(notes, list):
+            raise TypeError("the GitHub API did not answer the annotations with a list")
+        for a in notes:
             m = STATE.search(a.get("message") or "") if a.get("title") == STATE_TITLE else None
             if m and int(m.group(1)) + int(m.group(2)):
                 return True
@@ -848,7 +854,10 @@ def rounds(repo: str, number: int, sha: str) -> int:
     branch brought up to date) and a repeated run on the same head do not count. The head
     is under review now; its own findings count for the next round."""
     n, before = 0, None
-    for c in listing(f"/repos/{repo}/pulls/{number}/commits", pages=3):  # the API lists 250
+    commits = listing(f"/repos/{repo}/pulls/{number}/commits", pages=3)  # the API lists 250
+    if len(commits) > MAX_ROUND_COMMITS:
+        raise RuntimeError(f"more than {MAX_ROUND_COMMITS} commits")
+    for c in commits:
         head = c["sha"] == sha
         this = None if head else flagged(repo, c["sha"])
         if head or this is not None:
@@ -865,6 +874,7 @@ def rounds_note(repo: str, pr: dict[str, Any], number: int) -> list[str]:
         n = rounds(repo, number, pr["head"]["sha"])
         small = pr_rules.changed_lines(listing(f"/repos/{repo}/pulls/{number}/files"))
         budget = SMALL_BUDGET if small < pr_rules.SMALL_PR else ROUND_BUDGET
+        stated = pr_rules.ROUNDS.search(pr.get("body") or "")
     except Exception as err:
         print(f"::warning::The review rounds could not be counted ({type(err).__name__}).")
         return [f"Review rounds: could not be counted ({md(type(err).__name__)}).", ""]
@@ -875,7 +885,6 @@ def rounds_note(repo: str, pr: dict[str, Any], number: int) -> list[str]:
             "in the PR; the maintainer decides them (checklist part B). A finding of high "
             "severity always blocks."
         )
-    stated = pr_rules.ROUNDS.search(pr.get("body") or "")
     if stated and int(stated.group(1)) != n:
         out.append(f"⚠️ The description says {stated.group(1)} rounds; this script counts {n}.")
     return [*out, ""]

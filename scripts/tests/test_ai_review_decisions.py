@@ -110,9 +110,9 @@ class Fake:
                 return self.comments if page == 1 else []
             self.posted.append(body["body"])
             return None
-        if "/check-runs?" in path:  # one page, read without listing()
+        if "/check-runs?" in path or "/annotations" in path:  # one page, not listing()
             return self.state(path)
-        if "/annotations" in path or "/pulls/7/commits" in path:
+        if "/pulls/7/commits" in path:
             return self.state(path) if page == 1 else []
         if "/reviews" in path:
             return self.reviews if page == 1 else []
@@ -453,6 +453,16 @@ def test_rounds_that_cannot_be_counted_do_not_change_the_result(monkeypatch, cap
     assert "Review rounds: could not be counted" in fake.posted[-1]
     assert "::warning::The review rounds could not be counted" in out
     assert drive(monkeypatch, capsys, fake, [high()])[0] == 1
+
+
+def test_a_pr_with_too_many_commits_is_not_counted(monkeypatch, capsys) -> None:
+    many = [(f"{i:040d}", 1, []) for i in range(ai.MAX_ROUND_COMMITS)]
+    fake = Fake(commits=[*many, (HEAD, 1, [])])
+    assert drive(monkeypatch, capsys, fake)[0] == 0
+    assert "Review rounds: could not be counted" in fake.posted[-1]
+    fake = Fake(commits=[*many[1:], (HEAD, 1, [])])
+    drive(monkeypatch, capsys, fake)
+    assert "**Review rounds: 0**" in fake.posted[-1]
 
 
 def test_only_the_runners_counts_of_this_check_count(monkeypatch, capsys) -> None:

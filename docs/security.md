@@ -365,6 +365,11 @@ stored, the caller gets an error instead of the data.
   maintainer's account checked through the API for the exact head commit (comments not
   edited since, to the second), on strict pull requests also with the maintainer's
   approval of that commit (ADR 120, 121). The maintainer's credentials can pass it.
+- `ai-review` and `pr-rules` cancel only an older run of the same event (push or review):
+  a cancelled latest run of either blocks the merge, so a review cannot cancel the run of
+  a push. The review rounds `ai-review` shows come from annotations of earlier runs; a
+  workflow of the pull request could fake them, so they only inform and never change the
+  result. Counting stops above 60 commits, which bounds the API requests of a run.
 
 How to verify a released image: [releasing.md](releasing.md); a build of `main`:
 [README](../README.md).
