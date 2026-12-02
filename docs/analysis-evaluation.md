@@ -144,6 +144,32 @@ once with them:
   this adds well under a percentage point. The recall is reported per kind and size
   (level shifts of 1-3 and 3-5 deviations, the other events below and from 6), with
   and without the weather rule below.
+- **Where the recall is lost (`loss_by_size`):** for each kind and size, where the
+  planted events of the scanned window end: `found` (by an anomaly),
+  `found_by_change_point` (ADR 118), or the first step that loses them: `dropped` (the
+  cleaning dropped the series), `no_candidate` (no episode with a peak |z| of at least
+  3 overlapping it, or not among the 3 strongest of its series; for a level shift no
+  change point near its start in its direction with the effect it needs), `p` (p above
+  `max_q`), `bh` (p at most `max_q`, q above it: lost to Benjamini-Hochberg), `weather`
+  (the rule below), `top` (outside the top N of the run) and `merged` (merged into a
+  change point that does not report it); `inconsistent` would mean this report and the
+  recall disagree (a test on small households of two archetypes in every season holds
+  it at 0; the nightly report shows it if a larger run ever finds one). With several candidates the one that got
+  furthest counts. It comes from one more detection with q up to 1, without the weather
+  rule and the top N: candidates, p and q do not depend on these (the anomalies take the
+  change points the run reports, as the run does), and a test holds what it keeps equal
+  to the run's findings. It changes no default and is not a condition of
+  the gate; it is the evidence for the method of the recall of strong events (Gate 1.0).
+- **False anomalies by the outside temperature (`null_by_outside_deviation`):** the
+  false anomalies and the scanned series-weeks split by how far the outside temperature
+  was from its usual hour of the week over the baseline (|z| below 1, 1-2, 2-3, from 3;
+  `unknown` without an outside temperature), with the rate in each bin, pooled and per
+  archetype x season cell (`per_100_by_cell_and_outside_deviation`). An anomaly counts
+  by the absolute value of the mean z over its episode (`unknown` when no hour of it is
+  known), the deviation its `weather` flag uses (a test holds
+  them equal), a scanned hour by its own. It changes no default and is not a condition
+  of the gate; it shows how much of the false rate the weather explains, the evidence
+  for the baseline adjusted for the outside temperature (Gate 1.0).
 - **Weather rule (ADR 079):** the synthetic indoor climate follows the outside
   temperature, and so does a real one: a warm or cold spell moves many indoor series a
   little at once. A significant finding flagged `weather` is therefore reported only
