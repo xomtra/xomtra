@@ -116,9 +116,9 @@ while [ "$(date +%s)" -lt "$end" ]; do
   sleep 60
   lag=$(dc exec -T dagster-daemon python - <<'PY' | tail -n 1
 import time
-from hacore import lake
+from hacore import bronze, lake
 con = lake.connect(lake.LakeSettings.from_env(), read_only=True)
-(us,) = con.execute("SELECT max(last_updated_us) FROM lake.bronze.ha_states").fetchone()
+us = bronze.state_watermark_us(con)  # the stream's own watermark (epoch microseconds)
 print(round(time.time() - us / 1e6) if us else -1)
 PY
   ) || lag=-1
