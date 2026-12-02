@@ -95,8 +95,6 @@ case "$R" in /|"$HOME") echo "Refusing to delete $R" >&2; exit 1;; */xomtra) ;; 
 [ -f "$D/compose.yaml" ] || { echo "No compose.yaml in $D" >&2; exit 1; }
 echo "This deletes xomtra in $R with ALL its data (history, settings, tokens, keys):"
 docker volume ls -q --filter label=com.docker.compose.project=xomtra
-# drop what the paste left in the terminal (a trailing empty line would answer the prompt)
-while IFS= read -r -t 1 _ < /dev/tty; do :; done 2>/dev/null
 printf 'This cannot be undone. Type DELETE to continue: '
 read -r answer < /dev/tty
 [ "$answer" = DELETE ] || { echo "Nothing deleted."; exit 1; }

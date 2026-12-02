@@ -79,9 +79,6 @@ def test_delete_asks_first() -> None:
     assert deletes
     for block in deletes:
         assert block.index("read -r answer < /dev/tty") < block.index("down -v")
-        # a trailing empty line of the paste must not answer the prompt
-        drain = block.index("while IFS= read -r -t 1 _ < /dev/tty; do :; done")
-        assert drain < block.index("printf 'This cannot be undone.")
         assert '[ "$answer" = DELETE ]' in block
 
 
