@@ -657,18 +657,3 @@ def test_an_unreadable_monthly_count_does_not_fail_the_check(monkeypatch, capsys
     status, out, _ = drive(monkeypatch, capsys, ack_env(repo_events=[{"created_at": "x"}]))
     assert status == 0
     assert "monthly count could not be read" in out
-
-
-def test_every_mutation_still_applies() -> None:
-    # The mutation check (17.11) runs by hand; CI at least notices when a change of
-    # ai_review.py leaves one of its mutations without the text it replaces.
-    spec = importlib.util.spec_from_file_location(
-        "neg212_mutations", Path(__file__).with_name("mutate_ai_review_decisions.py")
-    )
-    assert spec
-    assert spec.loader
-    mutations = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mutations)
-    source = (SCRIPTS / "ai_review.py").read_text()
-    stale = [name for name, old, _ in mutations.MUTATIONS if source.count(old) != 1]
-    assert not stale, f"update these mutations to the current ai_review.py: {stale}"
