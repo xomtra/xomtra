@@ -13,7 +13,7 @@ An installation runs one of the two modes, not both.
 
 ## 1. Install
 
-Follow the [Docker Compose install](docker.md), steps 1 and 2: download the release,
+Follow the [Docker Compose install](docker.md), steps 1 to 3: download the release,
 `docker compose up -d`, connect Home Assistant with the one-time setup link. Nothing has
 to be prepared (ADR 077) and nothing has to be set for the local mode: it is the default
 (`XOMTRA_ACCESS_MODE=local`).
@@ -32,10 +32,11 @@ Code, browsers and other clients.
 
 Download the
 CA certificate once from `https://<local-host>/xomtra-ca.crt` (your browser warns the
-first time, which is expected) and compare its fingerprint with the server:
+first time, which is expected) and compare its fingerprint with the server (from any
+directory):
 
 ```bash
-docker compose exec caddy cat /data/caddy/pki/authorities/local/root.crt \
+docker exec xomtra-caddy-1 cat /data/caddy/pki/authorities/local/root.crt \
   | openssl x509 -noout -fingerprint -sha256
 ```
 
