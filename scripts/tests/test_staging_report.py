@@ -1,0 +1,72 @@
+"""The verdict of a staging run (ADR 103 point 4) fails on every kind of misbehaviour."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "ci" / "staging_report.py"
+SERVICES = [
+    {"Service": "mcp", "State": "running", "Health": "healthy", "ExitCode": 0},
+    {"Service": "migrate", "State": "exited", "Health": "", "ExitCode": 0},
+]
+LAKE = {"states": 50000, "entities": 40, "findings": {"correlation": 7, "anomaly": 2}}
+
+
+def run(tmp_path: Path, **override: Any) -> tuple[int, dict[str, Any]]:
+    files = {
+        "jobs": "sync\t12\t0\nbackfill\t140\t0\ncorrelations\t30\t0\n",
+        "samples": "".join(
+            f"{lag}\txomtra-staging-dagster-daemon-1\t{300 + i}MiB / 7.7GiB\n"
+            for i, lag in enumerate([700, 40, 35, 30, 45, 50, 38, 41])
+        ),
+        "ps": "\n".join(json.dumps(s) for s in SERVICES),
+        "lake": json.dumps(LAKE),
+        "startup": json.dumps({"startup_s": 80}),
+        "logs": "mcp-1 | INFO started\n",
+    }
+    files.update(override)
+    args = [sys.executable, str(SCRIPT), "--tag", "v0.14.0", "--lake-bytes", "1048576"]
+    for name, text in files.items():
+        (tmp_path / name).write_text(text)
+        args += [f"--{name}", str(tmp_path / name)]
+    args += ["--out", str(tmp_path)]
+    rc = subprocess.run(args, capture_output=True, text=True, check=False).returncode  # noqa: S603
+    return rc, json.loads((tmp_path / "staging.json").read_text())
+
+
+def test_a_good_run_passes_with_the_report_metrics(tmp_path: Path) -> None:
+    rc, m = run(tmp_path)
+    assert rc == 0, m["problems"]
+    assert m["memory_peak_mib"] == {"dagster-daemon": 307.0}
+    assert m["ingest_lag_s"][0] == 700  # catching up after the backfill is allowed
+    assert [j["job"] for j in m["jobs"]] == ["sync", "backfill", "correlations"]
+    assert "passed" in (tmp_path / "summary.md").read_text()
+
+
+@pytest.mark.parametrize(
+    ("override", "problem"),
+    [
+        ({"jobs": "sync\t12\t0\nanomalies\t3\t1\n"}, "job anomalies exited 1"),
+        ({"samples": "40\tx-1\t1MiB\n" * 3 + "2000\tx-1\t1MiB\n"}, "ingest lag"),
+        ({"samples": "-1\tx-1\t1MiB\n"}, "could not be measured"),
+        ({"samples": ""}, "could not be measured"),
+        ({"lake": json.dumps({**LAKE, "findings": {}})}, "no finding"),
+        ({"logs": "Traceback (most recent call last):\n  boom\n"}, "tracebacks"),
+        (
+            {"ps": json.dumps([{**SERVICES[0], "Health": "unhealthy"}])},
+            "service mcp is running unhealthy",
+        ),
+        ({"ps": json.dumps([{**SERVICES[0], "State": "restarting"}])}, "service mcp"),
+        ({"ps": json.dumps([{**SERVICES[1], "ExitCode": 2}])}, "service migrate exited 2"),
+    ],
+)
+def test_a_bad_run_fails(tmp_path: Path, override: dict[str, str], problem: str) -> None:
+    rc, m = run(tmp_path, **override)
+    assert rc == 1
+    assert any(problem in p for p in m["problems"]), m["problems"]

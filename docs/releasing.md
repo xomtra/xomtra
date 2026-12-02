@@ -44,6 +44,21 @@ which
    (the directory `xomtra/deploy/compose` of the tag, for an installation without git)
    and the Claude Desktop extension, plus `SHA256SUMS`.
 
+## Staging (ADR 103)
+
+Every published release (pre-releases included) starts
+[`staging.yml`](../.github/workflows/staging.yml): it installs the release from its
+assets as a user would (archive, `images.env`, `SHA256SUMS`, release signature of each
+image) next to a fake Home Assistant that replays a synthetic household
+(`testing/xomtra_testing/replay_ha.py`, 60 days of history, live events), runs the daily
+jobs (sync, backfill, transform, catalog, correlations, anomalies) and then 90 minutes of
+the live stream. It fails when a job fails, a service restarts or is unhealthy, the
+stream falls more than 15 minutes behind, the household yields no finding or a service
+logs a traceback. The job summary and the artifact `staging-<tag>` hold the metrics of
+the weekly dogfooding report (start-up time, ingest lag, lake size, memory peak per
+service, findings, errors, job durations). Synthetic data only. Re-run it for any tag
+with *Run workflow* (`tag`, `soak_minutes`).
+
 ## Cutting a release (maintainer)
 
 ```bash
