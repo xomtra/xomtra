@@ -40,11 +40,19 @@ candidate, p, Benjamini-Hochberg, the weather rule, the top N, the merge into a 
 point). It comes from one more detection with every gate open
 (:func:`detect_open`) and changes no default: the evidence for the method of the
 recall of the strong events (Gate 1.0), not a condition of the gate.
+
+``null_by_outside_deviation`` splits the false anomalies by how far the outside
+temperature was from its usual value during them (the absolute value of the mean z of
+the outside temperature over the episode, as the ``weather`` flag computes it),
+against the scanned series-weeks spent at that deviation: how much of the false rate
+the weather explains, per archetype x season cell too. The evidence for the baseline
+adjusted for the outside temperature (Gate 1.0), not a condition of the gate.
 """
 
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import sys
 import time
@@ -56,6 +64,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 
 from hacore import anomalies as an
 from hacore import correlations as corr
@@ -115,6 +124,10 @@ class Result:
     unrelated_change_points: int = 0  # change-point credits refused: the null run has it too
     change_points_at: list[tuple[str, datetime]] = field(default_factory=list)
     dropped: int = 0  # events on series the cleaning dropped (counted as missed)
+    # by |z| of the outside temperature (:func:`outside_bin`): false anomalies, and the
+    # scanned series-weeks at that deviation
+    outside_anomalies: Counter[str] = field(default_factory=Counter)
+    outside_weeks: dict[str, float] = field(default_factory=dict)
     # "size|stage" (:func:`stage`): where the planted events end in the pipeline
     stages: Counter[str] = field(default_factory=Counter)
     scanned_week: str = ""  # the dates of the week a run reports (the cell label is the start)
@@ -201,6 +214,82 @@ def cluster_share(null: list[Result], top: int = 3) -> dict[str, float | None]:
     return out
 
 
+# Edges of |z| of the outside temperature; from WEATHER_Z an anomaly is flagged weather.
+OUTSIDE_EDGES = (1.0, 2.0, an.WEATHER_Z)
+OUTSIDE_BINS = (
+    f"<{OUTSIDE_EDGES[0]:g}",
+    *(f"{lo:g}-{hi:g}" for lo, hi in itertools.pairwise(OUTSIDE_EDGES)),
+    f">={OUTSIDE_EDGES[-1]:g}",
+    "unknown",
+)
+
+
+def outside_bin(z: float) -> str:
+    """The bin of the absolute value of a z of the outside temperature (``unknown``
+    without one)."""
+    if not np.isfinite(z):
+        return "unknown"
+    return OUTSIDE_BINS[int(np.searchsorted(OUTSIDE_EDGES, abs(z), side="right"))]
+
+
+def outside_z(grid: corr.Grid, params: an.AnomalyParams) -> npt.NDArray[np.float64] | None:
+    """z of the outside temperature in every hour of ``grid`` (cleaned), against its
+    usual hour of the week over the baseline: what the anomalies' ``weather`` flag
+    averages over an episode (:func:`hacore.anomalies.detect_anomalies_v2`)."""
+    j = next(
+        (
+            i
+            for i, s in enumerate(grid.series)
+            if s.entity_id == params.outside_temp and s.metric == "mean"
+        ),
+        None,
+    )
+    t_len = len(grid.hours)
+    first_recent = t_len - params.recent_days * 24
+    if j is None or first_recent <= 0:
+        return None
+    idx = np.arange(t_len)
+    baseline = (idx < first_recent) & (idx >= first_recent - params.baseline_days * 24)
+    values = grid.values[:, [j]]
+    how = (grid.local_dow - 1) * 24 + grid.local_hour
+    exp = an.expectation(
+        values, how, grid.local_hour, baseline, [grid.series[j]], level_days=params.level_days
+    )
+    z = an._z(values, exp, an.scale_floor(values, baseline, exp))
+    return np.asarray(z[:, 0], dtype=np.float64)
+
+
+def _episode_mean(z: npt.NDArray[np.float64], a: int, b: int) -> float:
+    """Mean of the known signed ``z`` in hours ``a`` .. ``b``, NaN when none is known. The
+    ``weather`` flag compares the absolute value of this mean with WEATHER_Z (it takes 0
+    when none is known, so it does not flag; the report counts such an episode as
+    ``unknown``)."""
+    known = z[a : b + 1][~np.isnan(z[a : b + 1])]
+    return float(known.mean()) if known.size else float("nan")
+
+
+def count_by_outside(
+    r: Result, grid: corr.Grid, params: an.AnomalyParams, found: list[dict[str, Any]]
+) -> None:
+    """The false anomalies of ``r`` and its scanned series-weeks by the deviation of the
+    outside temperature: an anomaly by its mean over the episode, a scanned hour by its
+    own."""
+    tz = outside_z(grid, params)
+    first = corr._to_dt(grid.hours[0])
+    recent = params.recent_days * 24
+    if tz is None:
+        r.outside_anomalies["unknown"] += len(found)
+        r.outside_weeks["unknown"] = r.outside_weeks.get("unknown", 0.0) + r.series * recent / 168
+        return
+    for f in found:
+        a = int((f["period_start"] - first).total_seconds() // 3600)
+        b = int((f["period_end"] - first).total_seconds() // 3600) - 1
+        r.outside_anomalies[outside_bin(_episode_mean(tz, a, b))] += 1
+    for z in tz[-recent:]:
+        k = outside_bin(float(z))
+        r.outside_weeks[k] = r.outside_weeks.get(k, 0.0) + r.series / 168
+
+
 def score_null(h: Household, seed: int = 0) -> Result:
     params = params_of(h, seed)
     r = Result(h.spec.archetype, h.spec.seed, h.spec.start.date().isoformat())
@@ -218,6 +307,7 @@ def score_null(h: Household, seed: int = 0) -> Result:
     r.anomalies = len(found)
     r.anomalies_weather = sum(1 for f in found if "weather" in f.get("flags", ()))
     r.change_points = len(cps)  # in the change-point window (changepoint_recent_days)
+    count_by_outside(r, grid, params, found)
     return r
 
 
@@ -544,6 +634,31 @@ def cells(null: list[Result]) -> dict[str, float | None]:
     return out
 
 
+def by_outside(null: list[Result]) -> dict[str, dict[str, float | None]]:
+    """Pooled false anomalies, scanned series-weeks and their rate by the deviation of
+    the outside temperature (:func:`outside_bin`), bins without either left out."""
+    a: Counter[str] = sum((r.outside_anomalies for r in null), Counter())
+    w = {k: sum(r.outside_weeks.get(k, 0.0) for r in null) for k in OUTSIDE_BINS}
+    return {
+        k: {
+            "anomalies": a[k],
+            "series_weeks": round(w[k], 1),
+            "per_100": _ratio(100 * a[k], w[k]),
+        }
+        for k in OUTSIDE_BINS
+        if a[k] or w[k]
+    }
+
+
+def cells_by_outside(null: list[Result]) -> dict[str, dict[str, float | None]]:
+    """The rate per archetype x season cell and deviation of the outside temperature."""
+    out: dict[str, dict[str, float | None]] = {}
+    for key in sorted({(r.archetype, r.start) for r in null}):
+        rs = [r for r in null if (r.archetype, r.start) == key]
+        out[" ".join(key)] = {k: v["per_100"] for k, v in by_outside(rs).items()}
+    return out
+
+
 def gate(out: dict[str, Any]) -> dict[str, Any]:
     """The conditions of Gate β point 2 (ADR 079) on a summary."""
     rate, interval = out["per_100_series_weeks"], out["per_100_ci95"]
@@ -648,6 +763,8 @@ def summarise(null: list[Result], planted: list[Result]) -> dict[str, Any]:
             for start in sorted({r.start for r in null})
         },
         "top3_household_share_by_cell": cluster_share(null),
+        "null_by_outside_deviation": by_outside(null),
+        "per_100_by_cell_and_outside_deviation": cells_by_outside(null),
         "planted": dict(planted_n),
         "recall": {k: _ratio(found_n[k], planted_n[k]) for k in sorted(planted_n)},
         "planted_by_size": dict(sorted(size_n.items())),

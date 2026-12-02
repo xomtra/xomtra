@@ -160,6 +160,16 @@ once with them:
   change points the run reports, as the run does), and a test holds what it keeps equal
   to the run's findings. It changes no default and is not a condition of
   the gate; it is the evidence for the method of the recall of strong events (Gate 1.0).
+- **False anomalies by the outside temperature (`null_by_outside_deviation`):** the
+  false anomalies and the scanned series-weeks split by how far the outside temperature
+  was from its usual hour of the week over the baseline (|z| below 1, 1-2, 2-3, from 3;
+  `unknown` without an outside temperature), with the rate in each bin, pooled and per
+  archetype x season cell (`per_100_by_cell_and_outside_deviation`). An anomaly counts
+  by the absolute value of the mean z over its episode (`unknown` when no hour of it is
+  known), the deviation its `weather` flag uses (a test holds
+  them equal), a scanned hour by its own. It changes no default and is not a condition
+  of the gate; it shows how much of the false rate the weather explains, the evidence
+  for the baseline adjusted for the outside temperature (Gate 1.0).
 - **Weather rule (ADR 079):** the synthetic indoor climate follows the outside
   temperature, and so does a real one: a warm or cold spell moves many indoor series a
   little at once. A significant finding flagged `weather` is therefore reported only
