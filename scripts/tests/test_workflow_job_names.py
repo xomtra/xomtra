@@ -360,20 +360,50 @@ def test_an_owner_workflow_may_not_add_a_second_job_with_its_check_name() -> Non
     assert out == []
 
 
-def test_a_missing_changed_files_fails_the_job(
+def test_a_review_payload_without_changed_files_reads_the_pull_request(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     import json
 
+    urls: list[str] = []
     monkeypatch.setattr(rules, "pr_files", lambda repo, n: [])
     monkeypatch.setattr(rules, "check", lambda pr, files: ([], []))
+    monkeypatch.setattr(rules, "_get", lambda url: urls.append(url) or {"changed_files": count})
     event = tmp_path / "e.json"
     event.write_text(
         json.dumps(
             {
                 "repository": {"full_name": "o/r"},
                 "pull_request": {
-                    "number": 1,
+                    "number": 7,
+                    "head": {"sha": "h"},
+                    "base": {"sha": "b", "ref": "main"},
+                },
+            }
+        )
+    )
+    count = 0
+    assert rules.main(str(event)) == 0
+    assert urls == ["https://api.github.com/repos/o/r/pulls/7"]
+    count = 3001
+    assert rules.main(str(event)) == 1
+
+
+def test_an_unreadable_changed_files_fails_the_job(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import json
+
+    monkeypatch.setattr(rules, "pr_files", lambda repo, n: [])
+    monkeypatch.setattr(rules, "check", lambda pr, files: ([], []))
+    monkeypatch.setattr(rules, "_get", lambda url: {})
+    event = tmp_path / "e.json"
+    event.write_text(
+        json.dumps(
+            {
+                "repository": {"full_name": "o/r"},
+                "pull_request": {
+                    "number": 7,
                     "head": {"sha": "h"},
                     "base": {"sha": "b", "ref": "main"},
                 },
