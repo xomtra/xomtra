@@ -19,8 +19,9 @@
 | Docker Compose, local | Home Assistant account or Entra ID | personal tokens in the LAN |
 | Docker Compose, public | Home Assistant account or Entra ID | claude.ai through the OAuth proxy (Home Assistant or Entra ID provider) |
 
-4. **Access in public mode:** by default only administrators of Home Assistant; others
-   get access in the admin GUI. Identity is the Home Assistant user id, never the name.
+4. **Access in public mode:** by default only administrators of Home Assistant may sign
+   in. Any other Home Assistant user is refused until an Admin of xomtra adds them in the
+   admin GUI with a role (fail-closed). Identity is the Home Assistant user id, never the name.
    **Two-factor authentication in Home Assistant is required** by default.
 5. Removal in Home Assistant or in the access list takes effect within minutes.
 

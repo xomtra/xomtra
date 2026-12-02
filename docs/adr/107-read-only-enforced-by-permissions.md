@@ -34,6 +34,11 @@ assumption means a change of this ADR, never a silent workaround in a pull reque
 docs state exactly what is isolated (user ids, environment, file permissions) and what
 is shared (container, kernel, network namespace).
 
+## Release
+
+Released in 0.13.0 (see [CHANGELOG](../../CHANGELOG.md)). Installations on an earlier
+release do not have these protections; upgrade.
+
 ## Alternatives
 
 - Keep the convention and only sharpen the docs: "read only by design" would stay a promise.

@@ -33,6 +33,11 @@ Assistant and broken "read only by design".
 - Keep it only to check users on Docker installations: brings part of the risk back.
 - Proxy the Home Assistant login page or an own form: rejected in ADR 081.
 
+## Release
+
+Released in 0.8.0 (see [CHANGELOG](../../CHANGELOG.md)); an earlier release kept the
+token. Upgrade, and reconnect the connector once.
+
 ## Consequences
 
 A compromise of the MCP server gives at most the data xomtra already has, not control of
