@@ -2,7 +2,7 @@
 
 xomtra records its decisions as numbered ADRs (architecture decision records). The
 full records live in the maintainer's project records; this page is their public index.
-Selected key decisions are added here in full, in English. Every ADR states
+Selected key decisions are published here in full, in English; their numbers in the table link to them. Every ADR states
 the decision, the alternatives and the reason; the [development rules](../development.md)
 and the pull request template cite them by number.
 
@@ -74,7 +74,7 @@ and the pull request template cite them by number.
 | 071 | Rename to xomtra everywhere, without fallback names | Implemented | 2026-11-26 |
 | 072 | Pause collection when the disk is full; a free-disk card | Proposed | 2026-11-26 |
 | 073 | Default guardrails in the MCP instructions | Superseded by 080 and 090 | 2026-11-28 |
-| 074 | Contributor licence agreement through cla-assistant.io | Implemented | 2026-11-26 |
+| [074](074-contributor-licence-agreement.md) | Contributor licence agreement through cla-assistant.io | Implemented | 2026-11-26 |
 | 075 | Signed news channel: signed Markdown, opt-out, a daily count of subscribers without ids | Accepted | 2026-11-29 |
 | 076 | Optional TLS for MCP in the add-on | Proposed | 2026-11-26 |
 | 077 | Compose initialises itself (`docker compose up` only) | Implemented | 2026-11-26 |
@@ -95,11 +95,11 @@ and the pull request template cite them by number.
 | 096 | Data bound to one Home Assistant instance | Implemented | 2026-11-28 |
 | 097 | What the Reader role does not see; roles and users kept in xomtra's database | Implemented | 2026-11-28 |
 | 098 | Hardening of authentication ([docs/security.md](../security.md)) | Accepted | 2026-12-02 |
-| 099 | Gate β and Gate 1.0 instead of one gate; work in progress and cadence | Accepted | 2026-11-28 |
+| [099](099-gate-beta-and-gate-1-0.md) | Gate β and Gate 1.0 instead of one gate; work in progress and cadence | Accepted | 2026-11-28 |
 | 100 | Light Docker edition (after the beta starts) | Accepted | 2026-11-28 |
-| 101 | Schema versions, migrations in one place, upgrade test N-1 → N | Implemented | 2026-11-29 |
-| 102 | Position "long memory and analyst next to ha-mcp"; Apache 2.0 for good | Accepted | 2026-11-28 |
-| 103 | How xomtra is developed with AI: definition of done, review, CI, cadence, what we will not do | Accepted | 2026-11-28 |
+| [101](101-schema-versions-and-upgrade-test.md) | Schema versions, migrations in one place, upgrade test N-1 → N | Implemented | 2026-11-29 |
+| [102](102-position-and-licence.md) | Position "long memory and analyst next to ha-mcp"; Apache 2.0 for good | Accepted | 2026-11-28 |
+| [103](103-development-with-ai.md) | How xomtra is developed with AI: definition of done, review, CI, cadence, what we will not do | Accepted | 2026-11-28 |
 | 104 | Adoption of the development methodology 1.1 | Implemented | 2026-12-02 |
 | 105 | Methodology 1.2: pull requests from a bot account, AI review, CHANGELOG fragments | Implemented | 2026-11-29 |
 | 106 | No required commit signatures on pull requests to `main` | Implemented | 2026-11-29 |
