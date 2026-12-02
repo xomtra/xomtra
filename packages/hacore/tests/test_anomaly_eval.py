@@ -347,7 +347,9 @@ def test_score_null_counts_the_kept_series_and_the_weather(
 ) -> None:
     h = generate(HouseholdSpec("apartment", 20, days=PARAMS.window_days + 1))
     grid = corr.clean(h.grid, PARAMS.min_coverage, h.outside_temp)
-    found = [{"flags": ["weather"]}, {"flags": []}]
+    end = corr._to_dt(grid.hours[-1]) + timedelta(hours=1)
+    week = {"period_start": end - timedelta(days=2), "period_end": end - timedelta(days=1)}
+    found = [{"flags": ["weather"], **week}, {"flags": [], **week}]
     at = datetime(2025, 3, 30, tzinfo=UTC)
     monkeypatch.setattr(
         ev, "detect", lambda *_a: (grid, found, [{"entity_id": "x", "period_start": at}])
@@ -568,3 +570,60 @@ def test_a_found_level_shift_is_found() -> None:
     # the run finds it, the open run keeps no change point there
     run = ev.OpenRun([], [near], [], [], [])
     assert ev.stage(shift, "sensor.a", HOURS, run, PARAMS, hit=True) == "inconsistent"
+
+
+# ---- false anomalies by the deviation of the outside temperature -------------------
+
+
+def test_outside_bins() -> None:
+    assert [ev.outside_bin(z) for z in (0.0, -0.99, 1.0, -2.5, 3.0, -7.0)] == [
+        "<1",
+        "<1",
+        "1-2",
+        "2-3",
+        ">=3",
+        ">=3",
+    ]
+    assert ev.outside_bin(float("nan")) == "unknown"
+
+
+@pytest.mark.parametrize("start", [ev.STARTS[0], ev.STARTS[3]])
+def test_the_outside_deviation_is_the_one_the_weather_flag_uses(start: datetime) -> None:
+    """Every candidate is flagged weather exactly when its mean |z| of the outside
+    temperature reaches WEATHER_Z: the evaluation measures the flag's own deviation."""
+    h = generate(HouseholdSpec("apartment", 30, days=PARAMS.window_days + 1, start=start))
+    params = ev.params_of(h)
+    run = ev.detect_open(h, params)
+    grid = corr.clean(h.grid, params.min_coverage, params.outside_temp)
+    tz = ev.outside_z(grid, params)
+    assert tz is not None
+    assert run.anomalies
+    first = corr._to_dt(grid.hours[0])
+    for f in run.anomalies:
+        a = int((f["period_start"] - first).total_seconds() // 3600)
+        b = int((f["period_end"] - first).total_seconds() // 3600) - 1
+        flagged = abs(ev._episode_mean(tz, a, b)) >= an.WEATHER_Z
+        assert flagged == ("weather" in f["flags"]), f
+
+
+def test_the_null_is_counted_by_the_outside_deviation() -> None:
+    h = generate(HouseholdSpec("apartment", 20, days=PARAMS.window_days + 1))
+    r = ev.score_null(h)
+    assert sum(r.outside_anomalies.values()) == r.anomalies
+    assert sum(r.outside_weeks.values()) == pytest.approx(r.weeks_scanned)
+    assert "unknown" not in r.outside_weeks
+
+
+def test_rates_by_the_outside_deviation() -> None:
+    cold, mild = _null(2), _null(1, start="2025-07-07")
+    cold.outside_anomalies, cold.outside_weeks = Counter({">=3": 2}), {">=3": 20.0, "<1": 80.0}
+    mild.outside_anomalies, mild.outside_weeks = Counter({"<1": 1}), {"<1": 100.0}
+    out = ev.summarise([cold, mild], [])
+    assert out["null_by_outside_deviation"] == {
+        "<1": {"anomalies": 1, "series_weeks": 180.0, "per_100": round(100 / 180, 4)},
+        ">=3": {"anomalies": 2, "series_weeks": 20.0, "per_100": 10.0},
+    }
+    assert out["per_100_by_cell_and_outside_deviation"]["apartment 2025-01-06"] == {
+        "<1": 0.0,
+        ">=3": 10.0,
+    }
