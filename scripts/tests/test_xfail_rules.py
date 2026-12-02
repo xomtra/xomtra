@@ -109,7 +109,9 @@ def test_missing_raises_fails() -> None:
     assert "raises=" in error
 
 
-@pytest.mark.parametrize("raises", ["Exception", "BaseException", "(ValueError, Exception)"])
+@pytest.mark.parametrize(
+    "raises", ["Exception", "BaseException", "(ValueError, Exception)", "None"]
+)
 def test_raises_any_exception_fails(raises: str) -> None:
     source = (
         "import pytest\n"

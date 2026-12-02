@@ -115,12 +115,17 @@ def _problems(call: ast.Call) -> list[str]:
     if text is None or not FINDING.search(text):
         problems.append("name the finding in reason (N…, F…, S…: 'N189-1: …')")
     raises = keywords.get("raises")
-    if raises is None or BROAD & set(_names(raises)):
+    if raises is None or _is_none(raises) or BROAD & set(_names(raises)):
         # Without raises= pytest expects any exception, a NameError or a typo included.
         problems.append(
             "name the exception of the finding in raises= (not Exception, not left out)"
         )
     return problems
+
+
+def _is_none(node: ast.expr) -> bool:
+    """``raises=None`` is pytest's default: any exception."""
+    return isinstance(node, ast.Constant) and node.value is None
 
 
 def file_errors(path: str, source: str, lines: set[int] | None) -> list[str]:
