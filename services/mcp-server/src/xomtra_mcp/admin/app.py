@@ -160,6 +160,11 @@ DIRECTORY_SECONDS = 300
 SESSION_COOKIE = "xomtra_admin"
 TX_COOKIE = "xomtra_admin_tx"
 SIGNED_OUT_PATH = "/signed-out"
+# Set at sign-out, removed at the next sign-in: while it is there, only a deliberate
+# sign-in (the link on the page Signed out) goes on to the identity provider, so opening
+# any page of the GUI does not sign the browser in again through Entra ID's own session.
+SIGNED_OUT_COOKIE = "xomtra_admin_out"
+SIGNED_OUT_SECONDS = 30 * 24 * 3600
 KINDS = ("measurement", "counter", "binary", "enum", "event", "text", "unknown")
 HEADERS = {
     "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; form-action "
@@ -740,9 +745,16 @@ class AdminApp:
 
     # ---- auth routes ---------------------------------------------------------------
 
-    async def login(self, request: Request) -> Response:
+    async def login(self, request: Request) -> Response:  # noqa: PLR0911
         if self.ingress:
             return RedirectResponse(f"{prefix()}/", status_code=303)
+        query = request.query_params
+        if (
+            request.cookies.get(SIGNED_OUT_COOKIE)
+            and query.get("start") != "1"
+            and not query.get("bootstrap")
+        ):
+            return RedirectResponse(f"{prefix()}{SIGNED_OUT_PATH}", status_code=303)
         ha_login = await self._ha_login()
         if ha_login is None and self.settings.auth_mode == "ha":
             if self.ha.storable:
@@ -910,7 +922,11 @@ class AdminApp:
         resp = RedirectResponse(f"{prefix()}{start}", status_code=303)
         self._cookie(resp, SESSION_COOKIE, cookie, hours * 3600)
         resp.delete_cookie(TX_COOKIE, path=prefix())
+        self._delete_cookie(resp, SIGNED_OUT_COOKIE)
         return resp
+
+    def _delete_cookie(self, resp: Response, name: str) -> None:
+        resp.delete_cookie(name, path=prefix(), secure=self.secure, httponly=True, samesite="lax")
 
     def _login_failed(self, message: str, status_code: int = 400) -> Response:
         body = f"<p class=bad>{e(message)}</p><p><a href='{prefix()}/login'>Sign in again</a></p>"
@@ -922,26 +938,30 @@ class AdminApp:
             return RedirectResponse(f"{prefix()}/", status_code=303)
         if not self._same_origin(request):
             return Response("Cross-site request refused", status_code=403)
+        user = None
+        with suppress(AccessStoreError):
+            user = await self.user(request)
         data = self.sessions.loads(request.cookies.get(SESSION_COOKIE))
         sid = data.get("sid") if data else None
         if isinstance(sid, str):
             with suppress(AccessStoreError):
                 await asyncio.to_thread(self.access.revoke_session, sid, "signed out")
+        if user is not None:
+            await self._audit("logout", user)
         # Not to /login: that goes straight on to the identity provider, and Entra ID
         # (or Home Assistant with trusted networks) signs the browser in again at once
         # with its own session, so the user seemed never to sign out.
         resp = RedirectResponse(f"{prefix()}{SIGNED_OUT_PATH}", status_code=303)
-        resp.delete_cookie(
-            SESSION_COOKIE, path=prefix(), secure=self.secure, httponly=True, samesite="lax"
-        )
+        self._delete_cookie(resp, SESSION_COOKIE)
+        self._cookie(resp, SIGNED_OUT_COOKIE, "1", SIGNED_OUT_SECONDS)
         return resp
 
     async def signed_out(self, request: Request) -> Response:
         """The page after signing out; it starts no sign-in by itself."""
-        again = f"{prefix()}/login"
-        if self.oidc is not None and await self._ha_login() is None:
+        again = f"{prefix()}/login?start=1"
+        if self.oidc is not None and self.settings.auth_mode != "ha":
             # Entra ID would pick the same account again without asking.
-            again += "?account=choose"
+            again += "&amp;account=choose"
         body = f'<p>You are signed out of xomtra.</p><p><a href="{again}">Sign in again</a></p>'
         return HTMLResponse(page("Signed out", body, None), headers=self.headers)
 

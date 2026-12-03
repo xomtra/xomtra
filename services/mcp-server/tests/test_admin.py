@@ -283,7 +283,8 @@ async def test_forged_session_cookie_is_ignored() -> None:
 
 async def test_logout_does_not_sign_in_again_at_once() -> None:
     """Signing out ends at a page of its own, not at /login: that goes straight on to
-    Entra ID, which signs the browser in again with its own session (seen on compose)."""
+    Entra ID, which signs the browser in again with its own session (seen on compose).
+    Until the next deliberate sign-in, no page of the GUI goes on to Entra ID."""
     entra, audit = FakeEntra(), MemoryAuditSink()
     async with client_for(make_app(entra, None, audit)) as client:
         await sign_in(client, entra)
@@ -291,18 +292,46 @@ async def test_logout_does_not_sign_in_again_at_once() -> None:
         assert out.status_code == 303
         assert out.headers["location"] == "/admin/signed-out"
         assert SESSION_COOKIE not in client.cookies
+        assert [r.tool for r in audit.records][-1] == "admin:logout"
         page = await client.get("/admin/signed-out")
         assert page.status_code == 200
         assert "signed out" in page.text
         assert "login.microsoftonline.com" not in page.text
-        assert 'href="/admin/login?account=choose"' in page.text
-        # a reload of the page signed out from stays signed out
-        assert (await client.get("/admin/")).headers["location"] == "/admin/login"
-        again = await client.get("/admin/login", params={"account": "choose"})
+        assert 'href="/admin/login?start=1&amp;account=choose"' in page.text
+        # Opening the GUI again (a reload, a bookmark, a new browser window) is refused
+        # without reaching Entra ID, which would sign in without asking.
+        for path in ("/admin/", "/admin/tokens", "/admin/auth/check"):
+            first = await client.get(path)
+            assert first.headers["location"] == "/admin/login", path
+            then = await client.get("/admin/login")
+            assert then.status_code == 303
+            assert then.headers["location"] == "/admin/signed-out", path
+        assert (await client.get("/admin/")).status_code == 303
+        # Only the deliberate sign-in goes on, and Entra ID asks for the account.
+        again = await client.get("/admin/login", params={"start": "1", "account": "choose"})
+        assert again.headers["location"].startswith("https://login.microsoftonline.com/")
         query = parse_qs(urlparse(again.headers["location"]).query)
         assert query["prompt"] == ["select_account"]
+        entra.nonce = query["nonce"][0]
+        done = await client.get(
+            "/admin/auth/callback", params={"code": "c", "state": query["state"][0]}
+        )
+        assert done.status_code == 303
+        assert (await client.get("/admin/tokens")).status_code == 200
+        # Signed in again: the mark is gone, a later sign-in goes on without a question.
         plain = await client.get("/admin/login")
+        assert plain.headers["location"].startswith("https://login.microsoftonline.com/")
         assert "prompt" not in parse_qs(urlparse(plain.headers["location"]).query)
+
+
+async def test_signed_out_page_with_home_assistant_sign_in_asks_for_no_account() -> None:
+    s = settings(auth_mode="ha", ha_url="http://ha.example:8123")
+    app = AdminApp(s, data=None, audit=MemoryAuditSink()).build()
+    async with client_for(app) as client:
+        page = await client.get("/admin/signed-out")
+    assert page.status_code == 200
+    assert 'href="/admin/login?start=1"' in page.text
+    assert "account=choose" not in page.text
 
 
 async def test_logout_refuses_cross_site() -> None:
