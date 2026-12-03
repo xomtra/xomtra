@@ -938,14 +938,25 @@ class AdminApp:
             return RedirectResponse(f"{prefix()}/", status_code=303)
         if not self._same_origin(request):
             return Response("Cross-site request refused", status_code=403)
-        user = None
-        with suppress(AccessStoreError):
-            user = await self.user(request)
         data = self.sessions.loads(request.cookies.get(SESSION_COOKIE))
         sid = data.get("sid") if data else None
-        if isinstance(sid, str):
-            with suppress(AccessStoreError):
+        try:
+            user = await self.user(request)
+            if isinstance(sid, str):
                 await asyncio.to_thread(self.access.revoke_session, sid, "signed out")
+        except AccessStoreError:
+            # Fail-closed: the session row would stay valid, so say so and keep the
+            # cookie instead of showing "Signed out" for a session that still works.
+            return HTMLResponse(
+                page(
+                    "Sign-out failed",
+                    "<p class=bad>The database is unavailable: you are still signed in. "
+                    "Try to sign out again later.</p>",
+                    None,
+                ),
+                503,
+                headers=self.headers,
+            )
         if user is not None:
             await self._audit("logout", user)
         # Not to /login: that goes straight on to the identity provider, and Entra ID

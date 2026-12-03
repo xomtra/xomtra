@@ -10,7 +10,7 @@ from joserfc import jwt
 from joserfc.jwk import RSAKey
 from pydantic import SecretStr
 
-from xomtra_mcp.access import MemoryAccessStore
+from xomtra_mcp.access import AccessStoreError, MemoryAccessStore
 from xomtra_mcp.admin import bootstrap, status
 from xomtra_mcp.admin.app import SESSION_COOKIE, AdminApp, ha_host, lake_size
 from xomtra_mcp.admin.bootstrap import MemoryBootstrapStore
@@ -335,6 +335,30 @@ async def test_logout_does_not_sign_in_again_at_once() -> None:
         plain = await client.get("/admin/login")
         assert plain.headers["location"].startswith("https://login.microsoftonline.com/")
         assert "prompt" not in parse_qs(urlparse(plain.headers["location"]).query)
+
+
+async def test_logout_with_the_database_down_says_so_and_keeps_the_session() -> None:
+    """The session row would stay valid: no "Signed out" and no mark (N251-1)."""
+
+    class Down(MemoryAccessStore):
+        down = False
+
+        def revoke_session(self, session_id: str, revoked_by: str | None) -> bool:
+            if self.down:
+                raise AccessStoreError("down")
+            return super().revoke_session(session_id, revoked_by)
+
+    entra, audit, access = FakeEntra(), MemoryAuditSink(), Down()
+    async with client_for(make_app(entra, None, audit, access=access)) as client:
+        await sign_in(client, entra)
+        access.down = True
+        out = await client.post("/admin/logout", headers={"origin": BASE})
+        assert out.status_code == 503
+        assert "still signed in" in out.text
+        assert "set-cookie" not in out.headers
+        assert "admin:logout" not in [r.tool for r in audit.records]
+        access.down = False
+        assert (await client.get("/admin/tokens")).status_code == 200
 
 
 async def test_signed_out_page_with_home_assistant_sign_in_asks_for_no_account() -> None:
