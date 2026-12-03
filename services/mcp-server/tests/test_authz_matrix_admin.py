@@ -94,6 +94,7 @@ PUBLIC: dict[str, str] = {
     f"{PREFIX}/login": "starts the sign-in",
     f"{PREFIX}/auth/callback": "ends the sign-in (state checked)",
     f"{PREFIX}/logout": "ends the own session",
+    f"{PREFIX}/signed-out": "page after signing out, no data and no sign-in",
     f"{PREFIX}/setup": "own check: admin, or the one-time setup code (ADR 077)",
     f"{PREFIX}/instance/reset": "own check: admin, or the setup code (ADR 096)",
     f"{PREFIX}/auth/check": "own check: forward_auth of the Dagster UI, admins only",
