@@ -240,13 +240,6 @@ class FailingRevoke(MemoryAccessStore):
         raise AccessStoreError("database unavailable")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N251-1: sign-out swallows AccessStoreError of revoke_session, deletes the "
-    "cookie and shows 'Signed out' although the session in the database stays valid; "
-    "a copied cookie keeps working for up to admin_session_hours",
-)
 async def test_failed_revoke_is_not_reported_as_signed_out() -> None:
     entra, access = FakeEntra(), FailingRevoke()
     async with client_for(make_app(entra, None, MemoryAuditSink(), access=access)) as client:
