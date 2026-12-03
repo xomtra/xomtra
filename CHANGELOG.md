@@ -12,6 +12,16 @@ fragments here (ADR 105). Only the release pull request edits this file.
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-03
+
+### Fixed
+
+- The GitHub release of a stable version is no longer marked as the latest release when it is published; only Promote marks it, after the 24-hour canary and a green staging run (ADR 103). The Staging run now starts by itself after the release workflow. (#246)
+
+### Security
+
+- Admin GUI: signing out no longer signs the browser in again at once through Entra ID (or Home Assistant with trusted networks), also not after a reload or a browser restart. Sign-out ends at a page of its own and is written to the audit; *Sign in again* lets Entra ID ask which account. (#251)
+
 ## [0.14.0] - 2026-12-02
 
 ### Upgrade notes
@@ -1054,7 +1064,8 @@ with Entra ID as before.
 - Role `HAmmond.Reader` no longer sees state attributes; audit records are kept for
   90 days (`AUDIT_RETENTION_DAYS`) (#17).
 
-[Unreleased]: https://github.com/xomtra/xomtra/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/xomtra/xomtra/compare/v0.14.1...HEAD
+[0.14.1]: https://github.com/xomtra/xomtra/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/xomtra/xomtra/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/xomtra/xomtra/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/xomtra/xomtra/compare/v0.12.1...v0.13.0
