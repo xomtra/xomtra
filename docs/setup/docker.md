@@ -32,7 +32,7 @@ for step 3. Nothing has to be filled in:
 ```bash
 (
 set -eu
-VERSION=0.14.0
+VERSION=0.14.1
 if [ -n "$(docker ps -aq --filter label=com.docker.compose.project=xomtra)" ]; then
   echo "xomtra is already installed on this machine; use the upgrade" >&2; exit 1
 fi
