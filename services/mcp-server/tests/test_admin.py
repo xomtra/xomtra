@@ -292,6 +292,16 @@ async def test_logout_does_not_sign_in_again_at_once() -> None:
         assert out.status_code == 303
         assert out.headers["location"] == "/admin/signed-out"
         assert SESSION_COOKIE not in client.cookies
+        set_cookies = {c.split("=", 1)[0]: c for c in out.headers.get_list("set-cookie")}
+        for name in (SESSION_COOKIE, "xomtra_admin_out"):
+            attrs = set_cookies[name].lower()
+            for attr in ("path=/admin", "secure", "httponly", "samesite=lax"):
+                assert attr in attrs, (name, attr)
+        assert set_cookies["xomtra_admin_out"].startswith("xomtra_admin_out=1;")
+        # an implausible bootstrap value does not get past the mark
+        for code in ("x", "<script>"):
+            refused = await client.get("/admin/login", params={"bootstrap": code})
+            assert refused.headers["location"] == "/admin/signed-out", code
         assert [r.tool for r in audit.records][-1] == "admin:logout"
         page = await client.get("/admin/signed-out")
         assert page.status_code == 200
@@ -317,6 +327,9 @@ async def test_logout_does_not_sign_in_again_at_once() -> None:
             "/admin/auth/callback", params={"code": "c", "state": query["state"][0]}
         )
         assert done.status_code == 303
+        gone = next(c for c in done.headers.get_list("set-cookie") if "xomtra_admin_out" in c)
+        assert "max-age=0" in gone.lower() or "expires=" in gone.lower()
+        assert "path=/admin" in gone.lower()
         assert (await client.get("/admin/tokens")).status_code == 200
         # Signed in again: the mark is gone, a later sign-in goes on without a question.
         plain = await client.get("/admin/login")
@@ -332,6 +345,21 @@ async def test_signed_out_page_with_home_assistant_sign_in_asks_for_no_account()
     assert page.status_code == 200
     assert 'href="/admin/login?start=1"' in page.text
     assert "account=choose" not in page.text
+
+
+async def test_signed_out_mark_stops_the_home_assistant_sign_in() -> None:
+    """Home Assistant with trusted networks would sign in again without asking."""
+    s = settings(auth_mode="ha", ha_url="http://ha.example:8123")
+    app = AdminApp(s, data=None, audit=MemoryAuditSink()).build()
+    async with client_for(app) as client:
+        client.cookies.set("xomtra_admin_out", "1", path="/admin")
+        held = await client.get("/admin/login")
+        assert held.status_code == 303
+        assert held.headers["location"] == "/admin/signed-out"
+        assert SESSION_COOKIE not in client.cookies
+        started = await client.get("/admin/login", params={"start": "1"})
+    # the deliberate sign-in passes the mark (here: HA is not connected yet)
+    assert started.headers.get("location") != "/admin/signed-out"
 
 
 async def test_logout_refuses_cross_site() -> None:

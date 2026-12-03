@@ -752,7 +752,7 @@ class AdminApp:
         if (
             request.cookies.get(SIGNED_OUT_COOKIE)
             and query.get("start") != "1"
-            and not query.get("bootstrap")
+            and not bootstrap.plausible(query.get("bootstrap", "")[:64])
         ):
             return RedirectResponse(f"{prefix()}{SIGNED_OUT_PATH}", status_code=303)
         ha_login = await self._ha_login()
