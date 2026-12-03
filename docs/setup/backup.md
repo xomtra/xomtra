@@ -70,14 +70,18 @@ set -eu
 D=$(docker ps -a --filter label=com.docker.compose.project=xomtra \
   --format '{{.Label "com.docker.compose.project.working_dir"}}' | head -n 1)
 case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" >&2; exit 1;; esac
+cd "$D"
+# packed with the stack's own Postgres image: nothing is downloaded
+P=$(docker compose ps -aq postgres)
+[ -n "$P" ] || { echo "No postgres container: start xomtra first (docker compose up -d in $D)" >&2; exit 1; }
+I=$(docker inspect --format '{{.Image}}' "$P")
 B="$HOME/xomtra-backup/$(date +%F-%H%M)"
 mkdir -p "$B" && chmod 700 "$HOME/xomtra-backup" "$B"
-cd "$D"
 trap 'docker compose up -d' EXIT
 docker compose stop
 for v in secrets postgres-data seaweedfs-data caddy-data; do
-  docker run --rm -v "xomtra_$v":/v:ro -v "$B":/b alpine \
-    sh -c "umask 077 && tar czf /b/$v.tgz -C /v ."
+  docker run --rm --network none --entrypoint sh -v "xomtra_$v":/v:ro -v "$B":/b "$I" \
+    -c "umask 077 && tar czf /b/$v.tgz -C /v ."
 done
 [ ! -f .env ] || cp -p .env "$B/"
 ls -lh "$B"
@@ -99,8 +103,10 @@ cd ~/xomtra/deploy/compose               # the stack directory
 B=~/xomtra-backup/<date>                 # the backup to restore
 [ ! -f "$B/.env" ] || cp -p "$B/.env" .  # if the backup has one (mode 0600)
 docker compose create                    # creates the containers and empty volumes
+I=$(docker inspect --format '{{.Image}}' "$(docker compose ps -aq postgres)")
 for v in secrets postgres-data seaweedfs-data caddy-data; do
-  docker run --rm -v xomtra_$v:/v -v "$B":/b:ro alpine tar xzf /b/$v.tgz -C /v
+  docker run --rm --network none --entrypoint tar -v xomtra_$v:/v -v "$B":/b:ro "$I" \
+    xzf /b/$v.tgz -C /v
 done
 docker compose up -d
 ```
@@ -118,6 +124,7 @@ In the [stack directory](docker.md#find-the-stack-directory) (if you changed `S3
 instead of `xomtra` in `lake:xomtra`):
 
 ```bash
+I=$(docker inspect --format '{{.Image}}' "$(docker compose ps -aq postgres)")  # packs the keys
 B=~/xomtra-backup/$(date +%F-%H%M); mkdir -p "$B/lake"
 RCLONE=rclone/rclone:1.71.2@sha256:3103526c506266a9ecdf064efe99bf3677d92ef6407af124d8c56b4f49cbaa51
 lake_rclone() {   # lake_rclone <rclone arguments>: rclone with the lake as "lake:"
@@ -139,7 +146,8 @@ done
 lake_rclone sync lake:xomtra /backup
 # 3. the keys and the local CA (they change only at start or on a certificate renewal)
 for v in secrets caddy-data; do
-  docker run --rm -v xomtra_$v:/v:ro -v "$B":/b alpine tar czf /b/$v.tgz -C /v .
+  docker run --rm --network none --entrypoint tar -v xomtra_$v:/v:ro -v "$B":/b "$I" \
+    czf /b/$v.tgz -C /v .
 done
 [ ! -f .env ] || cp .env "$B/"   # if you have one
 ls -lh "$B"
@@ -159,8 +167,10 @@ without starting it, on the same machine after `docker compose down -v`. Define 
 ```bash
 [ ! -f "$B/.env" ] || cp -p "$B/.env" .  # if the backup has one (mode 0600)
 docker compose create                    # creates the containers and empty volumes
+I=$(docker inspect --format '{{.Image}}' "$(docker compose ps -aq postgres)")
 for v in secrets caddy-data; do
-  docker run --rm -v xomtra_$v:/v -v "$B":/b:ro alpine tar xzf /b/$v.tgz -C /v
+  docker run --rm --network none --entrypoint tar -v xomtra_$v:/v -v "$B":/b:ro "$I" \
+    xzf /b/$v.tgz -C /v
 done
 # an empty Postgres and the empty bucket, nothing else yet
 docker compose up -d postgres seaweedfs-init
@@ -212,4 +222,4 @@ alternative once it exists.
 hashes of the database roles, and `.env` may contain the Home Assistant token. The lake
 and the databases hold the history of your home. Keep the backup like a password: not
 in a shared folder, encrypted if it leaves the machine. Afterwards
-`docker image rm alpine "$RCLONE"` removes the helper images.
+`docker image rm "$RCLONE"` removes the helper image.
