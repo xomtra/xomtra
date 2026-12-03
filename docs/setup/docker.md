@@ -13,7 +13,7 @@ installation runs one of the two, not both.
 
 Requirements: Docker Engine with the Compose plugin v2 ([official install](https://docs.docker.com/engine/install/),
 check with `docker compose version`) on amd64 (the images are not built for arm64
-yet), 2 CPU cores, at least 4 GB RAM (8 GB recommended), an SSD with 20 GB of free
+yet), 2 CPU cores, at least 8 GB RAM, an SSD with 20 GB of free
 space for a typical home (more for years of state history), and Home Assistant
 reachable from this machine, usually on port 8123 (`http://<ha-address>:8123`).
 
