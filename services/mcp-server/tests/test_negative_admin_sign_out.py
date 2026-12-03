@@ -50,6 +50,10 @@ class FakeEntra:
     def __init__(self) -> None:
         self.nonce = ""
         self.token_calls = 0
+        self.roles = ["xomtra.Admin"]
+        self.oid = "user-oid"
+        self.name = "Admin"
+        self.username = "admin@example.org"
 
     def handler(self, request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/discovery/v2.0/keys"):
@@ -63,10 +67,10 @@ class FakeEntra:
                 "iat": int(time.time()),
                 "nonce": self.nonce,
                 "tid": TENANT,
-                "oid": "user-oid",
-                "name": "Admin",
-                "preferred_username": "admin@example.org",
-                "roles": ["xomtra.Admin"],
+                "oid": self.oid,
+                "name": self.name,
+                "preferred_username": self.username,
+                "roles": self.roles,
             }
             token = jwt.encode({"alg": "RS256", "kid": "neg"}, claims, KEY)
             return httpx2.Response(200, json={"id_token": token})
@@ -246,8 +250,12 @@ class FailingRevoke(MemoryAccessStore):
 async def test_failed_revoke_is_not_reported_as_signed_out() -> None:
     entra, access = FakeEntra(), FailingRevoke()
     async with client_for(make_app(entra, None, MemoryAuditSink(), access=access)) as client:
-        cookie, _ = await signed_in(client, entra)
-        out = await logout(client)
+        try:  # a broken sign-in must fail this test, not count as the expected failure
+            cookie, _ = await signed_in(client, entra)
+            out = await logout(client)
+            assert out.status_code in {303, 503}
+        except AssertionError as err:
+            raise RuntimeError("setup failed, not N251-1") from err
         replay(client, cookie)
         still = (await client.get("/admin/")).status_code == 200
         # Either the session really ended, or the user is told sign-out failed.
@@ -388,8 +396,10 @@ async def test_signed_out_page_starts_no_sign_in() -> None:
 
 
 async def test_signed_out_page_ignores_cookies_and_shows_no_data() -> None:
-    """Neither a revoked nor a valid session makes the page show anything of xomtra."""
+    """Neither a revoked nor a valid session makes the page show anything of xomtra:
+    its content is the fixed text, and no canary of the signed-in user appears."""
     entra = FakeEntra()
+    entra.name, entra.username, entra.oid = "Canary-Name-7f3", "canary-7f3@example.org", "oid-7f3"
     async with client_for(make_app(entra, None, MemoryAuditSink())) as client:
         cookie, _ = await signed_in(client, entra)
         valid = await client.get("/admin/signed-out")
@@ -401,8 +411,30 @@ async def test_signed_out_page_ignores_cookies_and_shows_no_data() -> None:
         assert "set-cookie" not in page.headers
         assert page.headers.get("cache-control") == "no-store"
         assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
-        for secret in ("admin@example.org", "user-oid", "Data lake size", "Sign out"):
-            assert secret not in page.text
+        main = page.text.split("<main>", 1)[1].split("</main>", 1)[0]
+        assert main == (
+            "<h1>Signed out</h1><p>You are signed out of xomtra.</p><p>"
+            '<a href="/admin/login?start=1&amp;account=choose">Sign in again</a></p>'
+        )
+        for canary in ("7f3", "Sign out", "/admin/logout", cookie):
+            assert canary not in page.text
+
+
+@pytest.mark.parametrize("roles", [[], ["xomtra.Reader2"], ["Admin"], ["xomtra.admin"]])
+async def test_sign_in_again_without_role_is_refused(roles: list[str]) -> None:
+    """The deliberate sign-in gives no access to a new account without a role."""
+    entra, access = FakeEntra(), MemoryAccessStore()
+    async with client_for(make_app(entra, None, MemoryAuditSink(), access=access)) as client:
+        await signed_in(client, entra)
+        await logout(client)
+        entra.oid, entra.username, entra.roles = "other-oid", "other@example.org", roles
+        query = await start(client, account="choose")
+        done = await finish(client, entra, query)
+        assert done.status_code == 403
+        assert SESSION_COOKIE not in client.cookies
+        assert client.cookies.get(SIGNED_OUT_MARK)
+        assert not [r for r in access.rows.values() if r.active()]
+        await assert_not_signed_in(client)
 
 
 async def test_signed_out_page_has_only_get() -> None:
