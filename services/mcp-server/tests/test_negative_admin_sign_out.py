@@ -14,7 +14,7 @@ the implementation:
 - neither sign-out, the page *Signed out* nor the sign-in it links to redirect anywhere
   but to fixed paths of xomtra and to Entra ID with the fixed redirect URI.
 
-Open finding (strict xfail, see the test): N251-1.
+N251-1 (failed revoke reported as signed out) is fixed in #251; its test is a plain test.
 """
 
 from __future__ import annotations
