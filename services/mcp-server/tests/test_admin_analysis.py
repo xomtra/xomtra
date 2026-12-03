@@ -274,3 +274,34 @@ async def test_overview_shows_free_disk_of_the_docker_volumes(
     assert "collecting is paused" not in low.text  # the worker runs in the add-on only
     assert "50.0 GiB · 50%" in roomy.text
     assert "Little free space" not in roomy.text
+
+
+async def test_dismiss_form_is_next_to_the_type(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The findings table scrolls sideways; the dismissal sits right after the type so
+    it is in sight without scrolling, and the form does not wrap the row."""
+    from types import SimpleNamespace
+
+    from starlette.requests import Request
+
+    from xomtra_mcp.admin import app as app_module
+
+    row = {
+        "finding_type": "anomaly",
+        "entity_id": "sensor.a",
+        "related_entity_id": None,
+        "window_days": 7,
+        "score": 11.25,
+        "q_value": None,
+        "flags": [],
+        "period_start": None,
+        "time_zone": None,
+    }
+    monkeypatch.setattr(app_module, "current_findings", lambda *_: [row])
+    monkeypatch.setattr(app_module, "run_confidence", lambda *_: [])
+    admin = AdminApp(settings(), data=None, audit=MemoryAuditSink(), analysis=MemorySettingsStore())
+    admin.data = SimpleNamespace(timezone="UTC")  # type: ignore[assignment]
+    request = Request({"type": "http", "method": "GET", "path": "/admin/", "query_string": b""})
+    html = await admin._findings(request)
+    cells = html.split("<td>sensor.a</td>")[0].rsplit("<tr>", 1)[1]
+    assert cells.startswith("<td>anomaly</td><td><form class='filters row'")
+    assert "<button>Dismiss</button>" in cells
