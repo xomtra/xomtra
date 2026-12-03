@@ -183,4 +183,5 @@ jobs:
           # Draft first: with immutable releases the assets cannot be added after publishing.
           gh release create "$TAG" --verify-tag --draft --title "xomtra $VERSION" \
             --notes-file notes.md "${flags[@]}" dist/*
-          gh release edit "$TAG" --draft=false
+          # Publishing a draft makes it the latest release unless told otherwise.
+          gh release edit "$TAG" --draft=false --latest=false

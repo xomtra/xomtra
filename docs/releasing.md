@@ -48,7 +48,8 @@ which
 ## Staging (ADR 103)
 
 Every published release (pre-releases included) starts
-[`staging.yml`](../.github/workflows/staging.yml): it installs the release from its
+[`staging.yml`](../.github/workflows/staging.yml) when the workflow *Release* of its tag
+has succeeded (a release published by hand starts it too): it installs the release from its
 assets as a user would (archive, `images.env`, `SHA256SUMS`, release signature of each
 image) next to a fake Home Assistant that replays a synthetic household
 (`testing/xomtra_testing/replay_ha.py`, 60 days of history, live events), runs the daily
