@@ -89,8 +89,10 @@ Assistant, see [xomtra with ha-mcp](setup/with-ha-mcp.md).
 
 - **Add-on:** Home Assistant OS or Supervised, amd64 or aarch64, SSD, at least 4 GB RAM
   and 20 GB free space. Not Home Assistant Green (eMMC), not SD cards.
-- **Docker Compose: amd64 only** (no Raspberry Pi or ARM NAS yet), 4 GB RAM minimum,
-  8 GB recommended. Proxmox and VMware images are not available.
+- **Docker Compose: amd64 only** (no Raspberry Pi or ARM NAS yet), **8 GB RAM minimum**:
+  the memory limits of the services add up to more than 7 GB. On a 4 GB machine the
+  nightly analysis can push the host into swap for hours, and the run gives no results.
+  For 4 GB use the add-on. Proxmox and VMware images are not available.
 - Pre-beta: settings and tools can change between minor versions; every release lists
   them in [CHANGELOG.md](../CHANGELOG.md) with upgrade notes.
 

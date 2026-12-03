@@ -38,7 +38,7 @@ The token travels unencrypted inside your network (HTTP). Away from home use a V
 | --- | --- |
 | Data | large installations; limited by the machine's memory and disk |
 | History | configurable, several years; limited by the disk only |
-| Hardware | a VM or computer with Docker, 8 GB RAM recommended, SSD, disk by history |
+| Hardware | a VM or computer with Docker, at least 8 GB RAM, SSD, disk by history |
 | Backups | back up the whole machine or its volumes, including the history |
 
 ### 2a. Local connector
