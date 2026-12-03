@@ -6,6 +6,9 @@ no new sign-in; *Sign in again* after an Entra sign-out asks which account), not
 the implementation:
 
 - after signing out no valid session is left, and the old cookie is refused everywhere;
+- until a deliberate sign-in, no page of the GUI goes on to the identity provider (the
+  mark ``xomtra_admin_out``), and the mark itself grants nothing;
+- sign-out is written to the audit, without cookie or session values;
 - the page *Signed out* signs nobody in, sets no cookie and shows no data;
 - a callback with the state of an earlier sign-in is refused, also after signing out;
 - neither sign-out, the page *Signed out* nor the sign-in it links to redirect anywhere
@@ -105,8 +108,9 @@ def client_for(app: Any) -> httpx2.AsyncClient:
 
 
 async def start(client: httpx2.AsyncClient, **params: str) -> dict[str, list[str]]:
-    """Start a sign-in; returns the query of the authorize URL."""
-    resp = await client.get("/admin/login", params=params)
+    """Start a deliberate sign-in (the link Sign in again); returns the query of the
+    authorize URL."""
+    resp = await client.get("/admin/login", params={"start": "1", **params})
     assert resp.status_code == 303
     url = urlparse(resp.headers["location"])
     assert url.scheme == "https"
@@ -248,6 +252,112 @@ async def test_failed_revoke_is_not_reported_as_signed_out() -> None:
         still = (await client.get("/admin/")).status_code == 200
         # Either the session really ended, or the user is told sign-out failed.
         assert not still or out.headers.get("location") != "/admin/signed-out"
+
+
+# ---- the mark "signed out" holds until a deliberate sign-in ---------------------------
+
+SIGNED_OUT_MARK = "xomtra_admin_out"
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {},
+        {"account": "choose"},
+        {"start": "0"},
+        {"start": "true"},
+        {"start": "1 "},
+        {"prompt": "select_account"},
+    ],
+)
+async def test_no_page_goes_on_to_entra_after_sign_out(params: dict[str, str]) -> None:
+    """Reload, bookmark or a crafted link: only ``start=1`` goes on to Entra ID."""
+    entra = FakeEntra()
+    async with client_for(make_app(entra, None, MemoryAuditSink())) as client:
+        await signed_in(client, entra)
+        await logout(client)
+        assert client.cookies.get(SIGNED_OUT_MARK)
+        calls = entra.token_calls
+        for path in ("/admin/", "/admin/users", "/admin/tokens"):
+            first = await client.get(path)
+            assert first.headers["location"] == "/admin/login", path
+        resp = await client.get("/admin/login", params=params)
+        assert resp.status_code == 303
+        assert resp.headers["location"] == "/admin/signed-out"
+        assert TX_COOKIE not in client.cookies  # no sign-in was started
+        assert entra.token_calls == calls
+        await assert_not_signed_in(client)
+
+
+async def test_mark_grants_nothing() -> None:
+    """A forged mark (any value) only shows the page Signed out; it signs nobody in."""
+    entra = FakeEntra()
+    async with client_for(make_app(entra, None, MemoryAuditSink())) as client:
+        for value in ("1", "0", "admin", '{"sid": "x"}'):
+            client.cookies.clear()
+            client.cookies.set(SIGNED_OUT_MARK, value, path="/admin")
+            await assert_not_signed_in(client)
+            assert (await client.get("/admin/login")).headers["location"] == ("/admin/signed-out")
+        assert entra.token_calls == 0
+
+
+async def test_deliberate_sign_in_removes_the_mark_and_old_cookie_stays_dead() -> None:
+    entra = FakeEntra()
+    async with client_for(make_app(entra, None, MemoryAuditSink())) as client:
+        old, _ = await signed_in(client, entra)
+        await logout(client)
+        query = await start(client, account="choose")
+        assert query["prompt"] == ["select_account"]
+        assert (await finish(client, entra, query)).status_code == 303
+        assert SIGNED_OUT_MARK not in client.cookies
+        assert (await client.get("/admin/")).status_code == 200
+        replay(client, old)
+        await assert_not_signed_in(client)
+
+
+async def test_failed_sign_in_keeps_the_mark() -> None:
+    """A deliberate sign-in that fails (bad state) leaves the browser signed out."""
+    entra = FakeEntra()
+    async with client_for(make_app(entra, None, MemoryAuditSink())) as client:
+        await signed_in(client, entra)
+        await logout(client)
+        query = await start(client, account="choose")
+        bad = await client.get("/admin/auth/callback", params={"code": "c", "state": "x"})
+        assert bad.status_code == 400
+        assert client.cookies.get(SIGNED_OUT_MARK)
+        assert SESSION_COOKIE not in client.cookies
+        assert (await client.get("/admin/login")).headers["location"] == "/admin/signed-out"
+        assert query["state"]
+
+
+# ---- sign-out is audited ------------------------------------------------------------
+
+
+async def test_sign_out_is_audited_without_secrets() -> None:
+    entra, audit = FakeEntra(), MemoryAuditSink()
+    async with client_for(make_app(entra, None, audit)) as client:
+        cookie, query = await signed_in(client, entra)
+        await logout(client)
+    out = [r for r in audit.records if r.tool == "admin:logout"]
+    assert len(out) == 1
+    record = repr(out[0])
+    assert out[0].username == "admin@example.org"
+    for secret in (cookie, query["state"][0], query["nonce"][0]):
+        assert secret not in record
+
+
+async def test_sign_out_with_dead_cookie_writes_no_logout_of_someone() -> None:
+    """A replayed or forged cookie does not put a sign-out of its user into the audit."""
+    entra, audit = FakeEntra(), MemoryAuditSink()
+    async with client_for(make_app(entra, None, audit)) as client:
+        cookie, _ = await signed_in(client, entra)
+        await logout(client)
+        replay(client, cookie)
+        await logout(client)
+        client.cookies.clear()
+        client.cookies.set(SESSION_COOKIE, "forged", path="/admin")
+        await logout(client)
+    assert [r.tool for r in audit.records].count("admin:logout") == 1
 
 
 # ---- the page "Signed out" signs nobody in -------------------------------------------
@@ -395,7 +505,7 @@ async def test_signed_out_page_links_only_to_own_sign_in(query: str) -> None:
         assert page.status_code == 200
         assert EVIL not in page.text
         assert "<script>alert" not in page.text
-        assert 'href="/admin/login?account=choose"' in page.text
+        assert 'href="/admin/login?start=1&amp;account=choose"' in page.text
 
 
 @pytest.mark.parametrize(
@@ -446,6 +556,6 @@ async def test_signed_out_page_without_entra_does_not_ask_entra() -> None:
     async with client_for(app) as client:
         page = await client.get("/admin/signed-out")
         assert page.status_code == 200
-        assert 'href="/admin/login"' in page.text
+        assert 'href="/admin/login?start=1"' in page.text
         assert "account=choose" not in page.text
         assert ENTRA_HOST not in page.text
