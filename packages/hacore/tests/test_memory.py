@@ -33,6 +33,17 @@ def test_cgroup_v1_unlimited_reads_as_a_huge_number(tmp_path: Path) -> None:
     assert memory.cgroup_limit_mib(files(tmp_path, v1="9223372036854771712")) is None
 
 
+def test_unexpected_content_fails_closed(tmp_path: Path) -> None:
+    assert memory.cgroup_limit_mib(files(tmp_path, v2="garbage")) == 0
+    assert memory.cgroup_limit_mib(files(tmp_path, v2="")) == 0
+    bad = tmp_path / "bad"
+    bad.write_bytes(b"\xff\xfe")
+    assert memory.cgroup_limit_bytes((str(bad),)) == 0
+    assert memory.swap_limited((str(bad),)) is True
+    # ... and the caps fall to their floors.
+    assert memory.capped_duckdb_limit("2GB", 0, 1024) == "128MiB"
+
+
 def test_no_cgroup_means_no_limit(tmp_path: Path) -> None:
     assert memory.cgroup_limit_bytes(files(tmp_path)) is None
 

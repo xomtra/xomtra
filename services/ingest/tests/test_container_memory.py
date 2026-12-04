@@ -102,3 +102,9 @@ def test_memory_warnings_never_stop_the_start(monkeypatch: pytest.MonkeyPatch) -
 
     monkeypatch.setattr(memory, "swap_limited", broken)
     assert tasks.log_memory_warnings("full") == []
+
+    def worse(*_: Any) -> None:
+        raise RuntimeError("anything else")
+
+    monkeypatch.setattr(memory, "swap_limited", worse)
+    assert tasks.log_memory_warnings("full") == []

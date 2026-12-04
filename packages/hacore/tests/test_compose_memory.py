@@ -11,6 +11,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 COMPOSE = ROOT / "deploy/compose/compose.yaml"
+CAPPED = {"mcp", "ingest-stream", "dagster-daemon", "dagster-webserver", "admin"}
 
 
 def services() -> dict[str, dict[str, Any]]:
@@ -19,7 +20,7 @@ def services() -> dict[str, dict[str, Any]]:
 
 def test_every_capped_service_has_memswap_equal_to_its_cap() -> None:
     capped = {name: s for name, s in services().items() if "mem_limit" in s}
-    assert {"mcp", "dagster-daemon", "admin"} <= set(capped)
+    assert set(capped) == CAPPED  # a new capped service is a decision (ADR 125)
     for name, s in capped.items():
         assert s.get("memswap_limit") == s["mem_limit"], name
 
@@ -30,10 +31,10 @@ def test_memswap_never_without_a_cap() -> None:
 
 
 def test_catalog_and_object_store_stay_uncapped() -> None:
-    for name, s in services().items():
-        image = str(s.get("image", ""))
-        if "postgres" in image or "seaweedfs" in image:
-            assert "mem_limit" not in s, name
+    all_services = services()
+    for name in ("postgres", "seaweedfs"):
+        assert name in all_services
+        assert "mem_limit" not in all_services[name], name
 
 
 def test_no_service_mounts_the_docker_socket() -> None:

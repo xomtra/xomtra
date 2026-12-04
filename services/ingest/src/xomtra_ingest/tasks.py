@@ -72,7 +72,7 @@ def log_memory_warnings(edition: str | None = None) -> list[str]:
             memory.cgroup_limit_mib(),
             memory.swap_limited(),
         )
-    except (OSError, ValueError):  # a check, never a reason not to start
+    except Exception:  # a check, never a reason not to start
         logger.exception("Memory check failed (ADR 125)")
         return []
     for text in warnings:

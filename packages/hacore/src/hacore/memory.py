@@ -40,15 +40,22 @@ _reported: set[tuple[str, int]] = set()  # lowered DuckDB limits already logged
 
 
 def _read_limit(paths: Iterable[str]) -> tuple[bool, int | None]:
-    """(found, bytes): the first readable file; bytes None when it sets no bound."""
+    """(found, bytes): the first readable file; bytes None when it sets no bound ("max"
+    or a v1 number of 2^60 and more). Content that is neither fails closed: a limit of 0,
+    so the budget and the DuckDB limit fall to their floors, with a warning."""
     for path in paths:
         try:
             raw = Path(path).read_text(encoding="ascii").strip()
         except OSError:
             continue
-        if raw.isdigit() and int(raw) < UNLIMITED:
+        except ValueError:  # not ASCII
+            raw = "?"
+        if raw == "max" or (raw.isdigit() and int(raw) >= UNLIMITED):
+            return True, None
+        if raw.isdigit():
             return True, int(raw)
-        return True, None
+        logger.warning("Unexpected content of %s: %r; treated as no memory", path, raw[:40])
+        return True, 0
     return False, None
 
 
