@@ -702,6 +702,7 @@ async def run_worker(
     import signal  # noqa: PLC0415
 
     await asyncio.to_thread(prepare)
+    tasks.log_memory_warnings(settings.edition.value)
 
     from hacore import lake  # noqa: PLC0415
 

@@ -23,9 +23,11 @@ from hacore import (
     ingest,
     lake,
     maintenance,
+    memory,
     weather,
 )
 from hacore.client import HAClient
+from hacore.edition import edition_from_env
 from xomtra_ingest import analysis_store, transform
 from xomtra_ingest.settings import IngestSettings
 
@@ -53,13 +55,38 @@ def instance_gate(settings: IngestSettings | None = None) -> ha_instance.Instanc
     return _gate
 
 
+def job_lake_settings() -> lake.LakeSettings:
+    """Lake settings of the job processes: the DuckDB limit is at most the limit of the
+    container less the reserve (ADR 125 point 3). Only here, not in the MCP server or the
+    stream, whose limits keep their own ratio; SQLMesh (transform) does the same."""
+    return memory.cap_lake_settings(lake.LakeSettings.from_env(), edition_from_env().value)
+
+
+def log_memory_warnings(edition: str | None = None) -> list[str]:
+    """Warnings at the start of a job process (ADR 125 point 5): host RAM under the
+    minimum of the edition, swap of the container not limited. Own cgroup only."""
+    try:
+        warnings = memory.startup_warnings(
+            edition or edition_from_env().value,
+            analysis_window.mem_total_mib(),
+            memory.cgroup_limit_mib(),
+            memory.swap_limited(),
+        )
+    except Exception:  # a check, never a reason not to start
+        logger.exception("Memory check failed (ADR 125)")
+        return []
+    for text in warnings:
+        logger.warning("Memory: %s (ADR 125)", text)
+    return warnings
+
+
 @contextmanager
 def open_lake() -> Iterator[duckdb.DuckDBPyConnection]:
     if instance_gate().resetting():
         raise ha_instance.DataResetError(
             "The data are being reset in the admin GUI (ADR 096); try again afterwards"
         )
-    con = lake.connect(lake.LakeSettings.from_env())
+    con = lake.connect(job_lake_settings())
     try:
         bronze.ensure_schema(con)
         # Finding tables with the columns of this release, before any analysis runs:
@@ -221,7 +248,14 @@ def analysis_memory_limit_mib(
         if s.analysis_window != "auto":
             return None
     ram = analysis_window.mem_total_mib()
-    return analysis_window.budget(s.edition.value, s.analysis_memory_budget, ram).mib
+    cgroup_mib = memory.cgroup_limit_mib()
+    return analysis_window.budget(
+        s.edition.value,
+        s.analysis_memory_budget,
+        ram,
+        cgroup_mib=cgroup_mib,
+        reserve_mib=memory.reserve_mib(s.edition.value),
+    ).mib
 
 
 def correlation_windows(
@@ -232,6 +266,7 @@ def correlation_windows(
     history: Sequence[analysis_window.PastRun] = (),
     step_down: int = 0,
     retry: bool = False,
+    cgroup_mib: int | None = None,
 ) -> tuple[list[int], analysis_window.WindowChoice]:
     """Windows of this run and the choice of the long one (ADR 078).
 
@@ -241,9 +276,16 @@ def correlation_windows(
     nights (``history``, newest first) cap the window (point 4); ``step_down`` shortens
     it in both modes, for the nights after running out of memory. A ``retry`` that
     cannot get shorter raises :class:`~hacore.analysis_window.NoShorterWindow` instead
-    of repeating the run that just ran out of memory.
+    of repeating the run that just ran out of memory. ``cgroup_mib``: the limit of the
+    container, an upper bound of the safe limit (ADR 125 point 3).
     """
-    b = analysis_window.budget(s.edition.value, s.analysis_memory_budget, ram_mib)
+    b = analysis_window.budget(
+        s.edition.value,
+        s.analysis_memory_budget,
+        ram_mib,
+        cgroup_mib=cgroup_mib,
+        reserve_mib=memory.reserve_mib(s.edition.value),
+    )
     longest = max(s.correlation_windows_days)
     allowed = tuple(sorted({w for w in analysis_window.WINDOWS if w < longest} | {longest}))
     choice = analysis_window.choose(
@@ -301,6 +343,7 @@ def find_correlations(
             history=history,
             step_down=step_down,
             retry=retry,
+            cgroup_mib=memory.cgroup_limit_mib(),
         )
         logger.info("Correlation windows %s: %s", windows, choice.as_dict())
         if choice.over_safe_limit:

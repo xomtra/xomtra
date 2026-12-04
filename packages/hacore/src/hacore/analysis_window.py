@@ -14,7 +14,8 @@ shorter one. The number of series is rounded up to the next measured row and a w
 to the next measured window; above the largest row or window it does not fit.
 
 Budget: the manual value (``XOMTRA_ANALYSIS_MEMORY_BUDGET``, e.g. ``3GiB``) always
-wins; ``auto`` is min(default of the edition, 25 % of the host's RAM). A budget or a
+wins; ``auto`` is min(default of the edition, 25 % of the host's RAM, limit of the
+container less the reserve of the edition (ADR 125)). A budget or a
 fixed window over the safe limit (25 % of the RAM, estimate within 90 % of the budget)
 is allowed but reported with ``over_safe_limit``.
 
@@ -56,6 +57,7 @@ TARGET_SHARE = 0.90  # reserve for the difference between the synthetic lake and
 
 # A unit is required: a bare number (bytes? MiB?) is refused with a clear message.
 _SIZE = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*([KMGT])(i?B)?\s*$", re.IGNORECASE)
+MIN_BUDGET_MIB = 128
 _UNIT_MIB = {"K": 1 / 1024, "M": 1, "G": 1024, "T": 1024 * 1024}
 
 
@@ -66,7 +68,7 @@ def parse_size_mib(text: str) -> int:
         raise ValueError(f"not a memory size: {text!r} (e.g. 1GiB, 1536MiB)")
     number = float(m.group(1).replace(",", "."))
     mib = round(number * _UNIT_MIB[m.group(2).upper()])
-    if mib < 128:
+    if mib < MIN_BUDGET_MIB:
         raise ValueError(f"memory budget {text!r} is below 128 MiB")
     return mib
 
@@ -86,20 +88,34 @@ def mem_total_mib(meminfo: Path = Path("/proc/meminfo")) -> int | None:
 class Budget:
     mib: int
     source: str  # auto | manual
-    safe_mib: int | None  # 25 % of the RAM; None when the RAM is unknown
+    safe_mib: int | None  # 25 % of the RAM, at most the container less its reserve
 
     @property
     def target_mib(self) -> float:
         return self.mib * TARGET_SHARE
 
 
-def budget(edition: str, setting: str = "auto", ram_mib: int | None = None) -> Budget:
-    """The memory budget of the analysis (ADR 078 point 2)."""
+def budget(
+    edition: str,
+    setting: str = "auto",
+    ram_mib: int | None = None,
+    *,
+    cgroup_mib: int | None = None,
+    reserve_mib: int = 0,
+) -> Budget:
+    """The memory budget of the analysis (ADR 078 point 2). The limit of the container
+    (``cgroup_mib``) less the reserve of the edition is an upper bound of the safe limit
+    (ADR 125 point 3); the share of the host's RAM stays as it is."""
     safe = int(ram_mib * SAFE_RAM_SHARE) if ram_mib else None
+    if cgroup_mib is not None:
+        # Never below the smallest budget a user can set: a container whose limit does
+        # not exceed its reserve gets the shortest window, not a budget of 0.
+        room = max(cgroup_mib - reserve_mib, MIN_BUDGET_MIB)
+        safe = room if safe is None else min(safe, room)
     if setting.strip().lower() != "auto":
         return Budget(parse_size_mib(setting), "manual", safe)
     default = DEFAULT_BUDGET_MIB.get(str(edition).lower(), DEFAULT_BUDGET_MIB["lite"])
-    return Budget(min(default, safe) if safe else default, "auto", safe)
+    return Budget(min(default, safe) if safe is not None else default, "auto", safe)
 
 
 def row_for(series: int, table: Mapping[int, Mapping[int, int]]) -> int | None:

@@ -32,6 +32,7 @@ from urllib.parse import urlparse
 
 import duckdb
 
+from hacore import memory
 from hacore.analysis_settings import RETENTION_SPECS, SPECS
 from hacore.edition import edition_from_env
 from hacore.migrations import lake as lake_schema
@@ -204,15 +205,7 @@ def _memory_total() -> int | None:
 
 def _memory_limit() -> int | None:
     """The cgroup limit of this container (v2, then v1); None without one."""
-    for path in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
-        try:
-            raw = Path(path).read_text().strip()
-        except OSError:
-            continue
-        if raw.isdigit() and int(raw) < 2**60:
-            return int(raw)
-        return None
-    return None
+    return memory.cgroup_limit_bytes()
 
 
 def _environment(app: AdminApp) -> dict[str, Any]:
