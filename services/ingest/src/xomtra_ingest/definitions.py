@@ -134,7 +134,7 @@ def analyse_isolated(context: OpExecutionContext) -> None:
             IngestSettings(), store, memory_limit=tasks.job_memory_limit_mib
         )
         ok = scheduler.run_job(worker.ANALYSIS_JOB, "dagster")
-        last = store.recent(1)
+        last = [r for r in store.recent(5) if r.job == worker.ANALYSIS_JOB][:1]
     finally:
         close = getattr(store, "close", None)
         if close is not None:

@@ -115,7 +115,11 @@ def test_job_reserve_and_child_limit() -> None:
     assert memory.job_reserve_mib({memory.JOB_RESERVE_ENV: "1GiB"}) == 1024
     assert memory.job_reserve_mib({memory.JOB_RESERVE_ENV: "lots"}) == 512
     assert memory.job_rss_limit_mib(3072, 512) == 2560
-    assert memory.job_rss_limit_mib(512, 512) == 256  # floor
+    assert memory.job_rss_limit_mib(512, 512) == 256  # half of the container
+    for container in (64, 200, 512, 700, 1024):  # always below the container
+        limit = memory.job_rss_limit_mib(container, 512)
+        assert limit is not None
+        assert limit < container
     assert memory.job_rss_limit_mib(None, 512) is None
 
 

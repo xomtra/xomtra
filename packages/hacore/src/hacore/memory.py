@@ -198,7 +198,8 @@ def job_reserve_mib(env: Mapping[str, str] | None = None) -> int:
 
 def job_rss_limit_mib(cgroup_mib: int | None, reserve: int) -> int | None:
     """The limit of an isolated job's child: the container's limit less the reserve,
-    at least 256 MiB; None without a limit (nothing to protect, only measured)."""
+    but at least half of the limit, so a small container never lets the child reach the
+    container's own limit; None without a limit (nothing to protect, only measured)."""
     if cgroup_mib is None:
         return None
-    return max(cgroup_mib - reserve, 256)
+    return max(cgroup_mib - reserve, cgroup_mib // 2)
