@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import functools
 import logging
 from collections.abc import Awaitable, Callable, Iterator, Sequence
@@ -56,21 +55,11 @@ def instance_gate(settings: IngestSettings | None = None) -> ha_instance.Instanc
     return _gate
 
 
-def container_memory() -> tuple[int | None, int]:
-    """(limit of this container in MiB or None, reserve of the edition in MiB) for the
-    analysis (ADR 125 point 3)."""
-    return memory.cgroup_limit_mib(), memory.reserve_mib(edition_from_env().value)
-
-
 def job_lake_settings() -> lake.LakeSettings:
     """Lake settings of the job processes: the DuckDB limit is at most the limit of the
     container less the reserve (ADR 125 point 3). Only here, not in the MCP server or the
-    stream, whose limits keep their own ratio."""
-    settings = lake.LakeSettings.from_env()
-    limit = memory.capped_duckdb_limit(settings.memory_limit, *container_memory())
-    if limit == settings.memory_limit:
-        return settings
-    return dataclasses.replace(settings, memory_limit=limit)
+    stream, whose limits keep their own ratio; SQLMesh (transform) does the same."""
+    return memory.cap_lake_settings(lake.LakeSettings.from_env(), edition_from_env().value)
 
 
 def log_memory_warnings(edition: str | None = None) -> list[str]:

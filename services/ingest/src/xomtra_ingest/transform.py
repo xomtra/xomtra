@@ -33,6 +33,7 @@ from sqlmesh.core.config import (
 from sqlmesh.core.config.connection import DuckDBAttachOptions
 from sqlmesh.utils import CompletionStatus
 
+from hacore import memory
 from hacore.lake import LAKE_ALIAS, LakeSettings
 from xomtra_ingest.settings import IngestSettings
 
@@ -113,8 +114,9 @@ def build_config(
 
 
 def config_from_env() -> Config:
-    lake = LakeSettings.from_env()
     ingest = IngestSettings()
+    # The DuckDB of SQLMesh runs in the job process too (ADR 125 point 3).
+    lake = memory.cap_lake_settings(LakeSettings.from_env(), ingest.edition.value)
     state = PostgresConnectionConfig(
         host=ingest.ops_pg_host,
         port=ingest.ops_pg_port,

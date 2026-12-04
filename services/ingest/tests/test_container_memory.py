@@ -74,6 +74,28 @@ def test_open_lake_connects_with_the_capped_duckdb_limit(
     assert seen[0].memory_limit == "1024MiB"
 
 
+def test_sqlmesh_connects_with_the_capped_duckdb_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from xomtra_ingest import transform
+
+    base = lake.LakeSettings(
+        pg_host="db",
+        pg_db="d",
+        pg_user="u",
+        pg_password="p",
+        local_data_path="/data/lake",
+        memory_limit="2GB",
+    )
+    monkeypatch.setattr(transform.LakeSettings, "from_env", staticmethod(lambda *_: base))
+    seen: list[lake.LakeSettings] = []
+    monkeypatch.setattr(transform, "lake_connection", seen.append)
+    monkeypatch.setattr(transform, "build_config", lambda *_: None)
+    limit(monkeypatch, 2048)
+    transform.config_from_env()
+    assert seen[0].memory_limit == "1024MiB"
+
+
 def test_memory_warnings_never_stop_the_start(monkeypatch: pytest.MonkeyPatch) -> None:
     def broken(*_: Any) -> None:
         raise OSError("no /sys")

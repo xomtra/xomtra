@@ -8,10 +8,12 @@ are measured (ADR 125 point 7c) and can be set with ``XOMTRA_ANALYSIS_MEMORY_RES
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import os
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import Any
 
 from hacore.analysis_window import parse_size_mib
 
@@ -117,6 +119,18 @@ def capped_duckdb_limit(configured: str, cgroup_mib: int | None, reserve: int) -
         reserve,
     )
     return f"{lowered}MiB"
+
+
+def cap_lake_settings[S](settings: S, edition: str) -> S:
+    """Lake settings of a job process with the DuckDB ``memory_limit`` at most the limit
+    of this container less the reserve of the edition (ADR 125 point 3). Used by the
+    jobs only (analysis, SQLMesh), not by the MCP server or the stream, whose limits keep
+    their own ratio."""
+    configured: Any = getattr(settings, "memory_limit")  # noqa: B009 - generic dataclass
+    capped = capped_duckdb_limit(configured, cgroup_limit_mib(), reserve_mib(edition))
+    if capped == configured:
+        return settings
+    return dataclasses.replace(settings, memory_limit=capped)  # type: ignore[type-var]
 
 
 def startup_warnings(
