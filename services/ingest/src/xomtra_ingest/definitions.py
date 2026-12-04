@@ -6,7 +6,8 @@ Jobs
     ``catalog_daily``     entity profile and drift into ``catalog.*``, the Open-Meteo
                           outside temperature archive (if enabled), correlations
                           between entities, then anomalies and change points of single
-                          entities into ``catalog.finding`` (scheduled daily)
+                          entities into ``catalog.finding`` (scheduled daily); in a
+                          child process with the worker's run history (ADR 125)
     ``findings_weekly``   snapshot of the findings of the week just ended into
                           ``catalog.finding_weekly`` (scheduled on Monday morning)
     ``history_backfill``  state history of a range from the HA recorder (manual)
@@ -27,6 +28,7 @@ from dagster import (
     DefaultScheduleStatus,
     DefaultSensorStatus,
     Definitions,
+    Failure,
     In,
     JobDefinition,
     Nothing,
@@ -43,7 +45,7 @@ from dagster import (
     sensor,
 )
 
-from xomtra_ingest import tasks
+from xomtra_ingest import tasks, worker
 from xomtra_ingest.settings import IngestSettings
 
 HA_RETRY = RetryPolicy(max_retries=3, delay=30, backoff=Backoff.EXPONENTIAL)
@@ -102,11 +104,6 @@ def lake_maintenance(context: OpExecutionContext) -> None:
     context.log.info("DuckLake maintenance done")
 
 
-@op
-def profile_catalog(context: OpExecutionContext) -> None:
-    context.log.info(f"Catalog: {tasks.profile_catalog()}")
-
-
 @job(tags={"dagster/max_retries": 1})
 def ingest_hourly() -> None:
     transform(after=sync_statistics(after=sync_registries()))
@@ -117,26 +114,41 @@ def retention_daily() -> None:
     lake_maintenance(after=retention())
 
 
-@op(ins={"after": In(Nothing)})
-def sync_outside_temperature(context: OpExecutionContext) -> None:
-    context.log.info(f"Outside temperature archive: {tasks.sync_outside_temperature()}")
+def run_store() -> worker.RunStore:
+    """The run history of the worker (``worker.job_run`` in the ops database, the
+    existing ops role): the analysis's past nights, peaks and retries (ADR 125)."""
+    s = IngestSettings()
+    return worker.PostgresRunStore(s.ops_pg_uri(s.worker_pg_db), keep_days=s.worker_runs_keep_days)
 
 
-@op(ins={"after": In(Nothing)})
-def find_correlations(context: OpExecutionContext) -> None:
-    for window in tasks.find_correlations():
-        context.log.info(f"Correlations: {window}")
-
-
-@op(ins={"after": In(Nothing)})
-def find_anomalies(context: OpExecutionContext) -> None:
-    context.log.info(f"Anomalies: {tasks.find_anomalies()}")
+@op
+def analyse_isolated(context: OpExecutionContext) -> None:
+    """Profile, outside temperature, correlations and anomalies in a child process, as in
+    the worker (ADR 125 point 4): a run out of memory ends the child, not the daemon;
+    the peak of each step goes into the run history, and only the correlations are
+    retried one window step shorter. The child is stopped above the container's limit
+    less ``XOMTRA_JOB_MEMORY_RESERVE``."""
+    store = run_store()
+    try:
+        scheduler = worker.Scheduler(
+            IngestSettings(), store, memory_limit=tasks.job_memory_limit_mib
+        )
+        ok = scheduler.run_job(worker.ANALYSIS_JOB, "dagster")
+        last = store.recent(1)
+    finally:
+        close = getattr(store, "close", None)
+        if close is not None:
+            close()
+    if not ok:
+        error = last[0].error if last else "see the log"
+        raise Failure(f"The nightly analysis failed: {error}")
+    context.log.info("Nightly analysis done (run history: worker.job_run)")
 
 
 @job
 def catalog_daily() -> None:
     # Correlations and anomalies pick binary/enum states from the fresh profile.
-    find_anomalies(after=find_correlations(after=sync_outside_temperature(after=profile_catalog())))
+    analyse_isolated()
 
 
 @op

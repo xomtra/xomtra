@@ -39,7 +39,8 @@ def test_unexpected_content_fails_closed(tmp_path: Path) -> None:
     bad = tmp_path / "bad"
     bad.write_bytes(b"\xff\xfe")
     assert memory.cgroup_limit_bytes((str(bad),)) == 0
-    assert memory.swap_limited((str(bad),)) is True
+    assert memory.swap_limited((str(bad),)) is False  # not known: the warning stays
+    assert memory.cgroup_limit_shown((str(bad),)) is None  # the Overview shows none
     # ... and the caps fall to their floors.
     assert memory.capped_duckdb_limit("2GB", 0, 1024) == "128MiB"
 
@@ -90,6 +91,10 @@ def test_duckdb_limit_capped_by_the_container(
     assert memory.capped_duckdb_limit("2GB", 512, 1024) == "128MiB"  # floor
     assert memory.capped_duckdb_limit("not a size", 2048, 1024) == "1024MiB"
     assert memory.capped_duckdb_limit("not a size", None, 1024) == "not a size"
+    # A small valid setting is never raised.
+    assert memory.capped_duckdb_limit("64MB", 2048, 1024) == "64MB"
+    assert memory.capped_duckdb_limit("64MB", 512, 1024) == "64MB"
+    assert memory.capped_duckdb_limit("200MB", 512, 1024) == "128MiB"
 
 
 def test_startup_warnings() -> None:
@@ -103,3 +108,17 @@ def test_startup_warnings() -> None:
     assert "memswap_limit" in swap[0]
     # Without a limit the swap of the container does not matter.
     assert memory.startup_warnings("full", 16000, None, False) == []
+
+
+def test_job_reserve_and_child_limit() -> None:
+    assert memory.job_reserve_mib({}) == 512
+    assert memory.job_reserve_mib({memory.JOB_RESERVE_ENV: "1GiB"}) == 1024
+    assert memory.job_reserve_mib({memory.JOB_RESERVE_ENV: "lots"}) == 512
+    assert memory.job_rss_limit_mib(3072, 512) == 2560
+    assert memory.job_rss_limit_mib(512, 512) == 256  # floor
+    assert memory.job_rss_limit_mib(None, 512) is None
+
+
+def test_shown_limit(tmp_path: Path) -> None:
+    assert memory.cgroup_limit_shown(files(tmp_path, v2=str(2**30))) == 2**30
+    assert memory.cgroup_limit_shown(files(tmp_path, v2="max")) is None

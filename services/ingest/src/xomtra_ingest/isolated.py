@@ -15,7 +15,9 @@ memory.
 
 The job names its current step with :func:`set_phase` (shared memory, so the parent
 knows it also after a kill): a run that ran out of memory in the anomalies is not
-retried with a shorter correlation window.
+retried with a shorter correlation window. The parent also keeps the peak resident
+memory of each step (``phase_peaks_mib``, ADR 125 point 4), sampled every
+``POLL_SECONDS``, so it can miss a spike shorter than that.
 
 When the child dies (``MemoryError``, the kernel's OOM killer, any signal), the parent
 raises :class:`IsolatedJobError`; the worker records the run as failed and the stream
@@ -37,7 +39,7 @@ import resource
 import sys
 import traceback
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from multiprocessing.connection import Connection
 from pathlib import Path
 from typing import Any
@@ -61,17 +63,20 @@ class IsolatedJobError(RuntimeError):
         peak_rss_mib: float | None,
         out_of_memory: bool,
         phase: str | None = None,
+        phase_peaks_mib: dict[str, int] | None = None,
     ) -> None:
         super().__init__(message)
         self.peak_rss_mib = peak_rss_mib
         self.out_of_memory = out_of_memory
         self.phase = phase  # the step the job was in, None when it named none
+        self.phase_peaks_mib = phase_peaks_mib or {}
 
 
 @dataclass(frozen=True, slots=True)
 class IsolatedResult:
     result: Any
     peak_rss_mib: float | None
+    phase_peaks_mib: dict[str, int] = field(default_factory=dict)
 
 
 def _status_kib(pid: int, field: str) -> int | None:
@@ -132,18 +137,28 @@ def _receive(conn: Connection) -> tuple[str, Any, float] | None:
 
 
 def _watch(
-    proc: Any, conn: Connection, rss_limit_mib: float | None, poll_seconds: float
+    proc: Any,
+    conn: Connection,
+    rss_limit_mib: float | None,
+    poll_seconds: float,
+    *,
+    phase: Any = None,
+    phase_peaks: dict[str, int] | None = None,
 ) -> tuple[tuple[str, Any, float] | None, int, bool]:
-    """Wait for the child's message; (message, peak VmHWM in KiB, stopped for memory)."""
+    """Wait for the child's message; (message, peak VmHWM in KiB, stopped for memory).
+    ``phase_peaks`` gets the peak resident memory (KiB) of each step it saw."""
     pid = int(proc.pid)
     peak_kib = 0
     while True:
         hwm = _status_kib(pid, "VmHWM")
         if hwm is not None:
             peak_kib = max(peak_kib, hwm)
+        rss = _status_kib(pid, "VmRSS")
+        step = _read_phase(phase) if phase is not None else None
+        if rss is not None and step is not None and phase_peaks is not None:
+            phase_peaks[step] = max(phase_peaks.get(step, 0), rss)
         if conn.poll(0):  # a finished result wins over the limit
             return _receive(conn), peak_kib, False
-        rss = _status_kib(pid, "VmRSS") if rss_limit_mib is not None else None
         if rss is not None and rss_limit_mib is not None and rss / 1024 > rss_limit_mib:
             logger.error(
                 "Analysis process uses %.0f MiB, over the limit of %.0f MiB: stopped",
@@ -170,6 +185,7 @@ def run_isolated(
     parent, child = ctx.Pipe(duplex=False)
     phase = ctx.Array("c", PHASE_BYTES, lock=False)
     proc = ctx.Process(target=_child, args=(child, fn, args, phase), name="xomtra-analysis")
+    phase_kib: dict[str, int] = {}
     try:
         proc.start()
     except BaseException:
@@ -178,7 +194,9 @@ def run_isolated(
     finally:
         child.close()
     try:
-        message, peak_kib, stopped_for_memory = _watch(proc, parent, rss_limit_mib, poll_seconds)
+        message, peak_kib, stopped_for_memory = _watch(
+            proc, parent, rss_limit_mib, poll_seconds, phase=phase, phase_peaks=phase_kib
+        )
         proc.join(RESULT_GRACE_SECONDS)
     finally:
         # Also when watching failed: no analysis keeps running without its parent.
@@ -189,12 +207,14 @@ def run_isolated(
 
     peak = max(peak_kib / 1024, message[2] if message else 0.0) or None
     step = _read_phase(phase)
+    peaks = {name: round(kib / 1024) for name, kib in phase_kib.items()}
     if stopped_for_memory:
         raise IsolatedJobError(
             f"analysis stopped over the memory limit of {rss_limit_mib:.0f} MiB",
             peak_rss_mib=peak,
             out_of_memory=True,
             phase=step,
+            phase_peaks_mib=peaks,
         )
     if message is None:
         code = proc.exitcode
@@ -204,15 +224,19 @@ def run_isolated(
             peak_rss_mib=peak,
             out_of_memory=code == -9,
             phase=step,
+            phase_peaks_mib=peaks,
         )
     kind, payload, _ = message
     if kind == "ok":
-        return IsolatedResult(payload, peak)
+        return IsolatedResult(payload, peak, peaks)
     if kind == "memory":
         raise IsolatedJobError(
             "analysis ran out of memory (MemoryError)",
             peak_rss_mib=peak,
             out_of_memory=True,
             phase=step,
+            phase_peaks_mib=peaks,
         )
-    raise IsolatedJobError(str(payload), peak_rss_mib=peak, out_of_memory=False, phase=step)
+    raise IsolatedJobError(
+        str(payload), peak_rss_mib=peak, out_of_memory=False, phase=step, phase_peaks_mib=peaks
+    )
