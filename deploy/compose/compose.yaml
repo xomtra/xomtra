@@ -55,6 +55,8 @@ x-ingest-env: &ingest-env
   # 3GiB; auto, or 30..365 days (the admin page of the analysis parameters wins).
   XOMTRA_ANALYSIS_MEMORY_BUDGET: ${XOMTRA_ANALYSIS_MEMORY_BUDGET:-auto}
   XOMTRA_ANALYSIS_WINDOW: ${XOMTRA_ANALYSIS_WINDOW:-auto}
+  # Kept off the container's limit for the rest of the job (ADR 125); empty = 1GiB.
+  XOMTRA_ANALYSIS_MEMORY_RESERVE: ${XOMTRA_ANALYSIS_MEMORY_RESERVE:-}
   # Outside temperature history from the Open-Meteo archive (ADR 043); sends the HA
   # home coordinates rounded to ~1 km to archive-api.open-meteo.com.
   XOMTRA_OPEN_METEO_ENABLED: ${XOMTRA_OPEN_METEO_ENABLED:-false}
@@ -292,6 +294,7 @@ services:
       XOMTRA_DUCKDB_TEMP_DIR: /data/duckdb-tmp
       XOMTRA_DUCKDB_MAX_TEMP_SIZE: ${XOMTRA_MCP_DUCKDB_MAX_TEMP_SIZE:-2GB}
     mem_limit: ${XOMTRA_MCP_MEM_LIMIT:-1536m}
+    memswap_limit: ${XOMTRA_MCP_MEM_LIMIT:-1536m}
     volumes:
       - mcp-data:/data
       - secrets:/secrets:ro
@@ -314,7 +317,9 @@ services:
       XOMTRA_STREAM_FLUSH_SECONDS: ${XOMTRA_STREAM_FLUSH_SECONDS:-300}
       XOMTRA_STREAM_MAX_BUFFER: ${XOMTRA_STREAM_MAX_BUFFER:-20000}
     # Hard caps per container: a runaway query is killed here, not the whole VM.
+    # memswap_limit = mem_limit: no swap above the cap (ADR 125), on every capped service.
     mem_limit: ${XOMTRA_STREAM_MEM_LIMIT:-1g}
+    memswap_limit: ${XOMTRA_STREAM_MEM_LIMIT:-1g}
     volumes:
       - secrets:/secrets:ro
     read_only: true
@@ -344,6 +349,7 @@ services:
       XOMTRA_DUCKDB_TEMP_DIR: /data/duckdb-tmp
     # Keep above XOMTRA_DUCKDB_MEMORY_LIMIT + ~1 GB for Python, Dagster and SQLMesh.
     mem_limit: ${XOMTRA_DAGSTER_MEM_LIMIT:-3g}
+    memswap_limit: ${XOMTRA_DAGSTER_MEM_LIMIT:-3g}
     volumes:
       - ingest-data:/data
       - secrets:/secrets:ro
@@ -367,6 +373,7 @@ services:
       ]
     environment: *ingest-env
     mem_limit: ${XOMTRA_DAGSTER_WEBSERVER_MEM_LIMIT:-1g}
+    memswap_limit: ${XOMTRA_DAGSTER_WEBSERVER_MEM_LIMIT:-1g}
     ports:
       - "${XOMTRA_DAGSTER_BIND:-127.0.0.1}:3000:3000"
     volumes:
@@ -437,6 +444,7 @@ services:
       # Free space on the Overview: the disk that holds the data volumes.
       XOMTRA_DISK_PATH: /disk
     mem_limit: ${XOMTRA_ADMIN_MEM_LIMIT:-512m}
+    memswap_limit: ${XOMTRA_ADMIN_MEM_LIMIT:-512m}
     volumes:
       - secrets:/secrets:ro
       - seaweedfs-data:/disk:ro

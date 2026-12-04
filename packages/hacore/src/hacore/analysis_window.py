@@ -14,7 +14,8 @@ shorter one. The number of series is rounded up to the next measured row and a w
 to the next measured window; above the largest row or window it does not fit.
 
 Budget: the manual value (``XOMTRA_ANALYSIS_MEMORY_BUDGET``, e.g. ``3GiB``) always
-wins; ``auto`` is min(default of the edition, 25 % of the host's RAM). A budget or a
+wins; ``auto`` is min(default of the edition, 25 % of the host's RAM, limit of the
+container less the reserve of the edition (ADR 125)). A budget or a
 fixed window over the safe limit (25 % of the RAM, estimate within 90 % of the budget)
 is allowed but reported with ``over_safe_limit``.
 
@@ -86,20 +87,32 @@ def mem_total_mib(meminfo: Path = Path("/proc/meminfo")) -> int | None:
 class Budget:
     mib: int
     source: str  # auto | manual
-    safe_mib: int | None  # 25 % of the RAM; None when the RAM is unknown
+    safe_mib: int | None  # 25 % of the RAM, at most the container less its reserve
 
     @property
     def target_mib(self) -> float:
         return self.mib * TARGET_SHARE
 
 
-def budget(edition: str, setting: str = "auto", ram_mib: int | None = None) -> Budget:
-    """The memory budget of the analysis (ADR 078 point 2)."""
+def budget(
+    edition: str,
+    setting: str = "auto",
+    ram_mib: int | None = None,
+    *,
+    cgroup_mib: int | None = None,
+    reserve_mib: int = 0,
+) -> Budget:
+    """The memory budget of the analysis (ADR 078 point 2). The limit of the container
+    (``cgroup_mib``) less the reserve of the edition is an upper bound of the safe limit
+    (ADR 125 point 3); the share of the host's RAM stays as it is."""
     safe = int(ram_mib * SAFE_RAM_SHARE) if ram_mib else None
+    if cgroup_mib is not None:
+        room = max(cgroup_mib - reserve_mib, 0)
+        safe = room if safe is None else min(safe, room)
     if setting.strip().lower() != "auto":
         return Budget(parse_size_mib(setting), "manual", safe)
     default = DEFAULT_BUDGET_MIB.get(str(edition).lower(), DEFAULT_BUDGET_MIB["lite"])
-    return Budget(min(default, safe) if safe else default, "auto", safe)
+    return Budget(min(default, safe) if safe is not None else default, "auto", safe)
 
 
 def row_for(series: int, table: Mapping[int, Mapping[int, int]]) -> int | None:

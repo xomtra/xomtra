@@ -161,9 +161,11 @@ about 1000 series the part that grows with the square of the series wins); the
 retention does not matter. Before the run, `catalog_daily` counts the candidate series
 cheaply and picks the long window:
 
-- `XOMTRA_ANALYSIS_MEMORY_BUDGET` (default `auto`): `auto` is the smaller of 1 GiB
-  (lite, add-on) or 2 GiB (full, compose) and 25 % of the host's RAM; a size such as
-  `3GiB` or `1536MiB` always wins.
+- `XOMTRA_ANALYSIS_MEMORY_BUDGET` (default `auto`): `auto` is the smallest of 1 GiB
+  (lite, add-on) or 2 GiB (full, compose), 25 % of the host's RAM and, in a container
+  with a memory limit, that limit less a reserve (`XOMTRA_ANALYSIS_MEMORY_RESERVE`,
+  1 GiB full, 512 MiB lite); a size such as `3GiB` or `1536MiB` always wins. The DuckDB
+  memory limit of the jobs is lowered the same way, with a warning in the log.
 - `XOMTRA_ANALYSIS_WINDOW` (default `auto`; the admin page of the analysis parameters
   sets it too, and wins): `auto` takes the longest of 30, 60, 90, 120, 180, 270 and
   365 days whose measured peak (the table `CORRELATION_PEAK_MIB` in

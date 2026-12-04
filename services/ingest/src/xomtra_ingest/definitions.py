@@ -255,4 +255,6 @@ def build_definitions() -> Definitions:
     )
 
 
+# Loaded by the daemon and by each run process: the memory check of ADR 125 point 5.
+tasks.log_memory_warnings()
 defs = build_definitions()
