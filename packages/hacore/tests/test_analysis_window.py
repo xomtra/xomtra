@@ -52,11 +52,17 @@ def test_container_limit_less_reserve_caps_the_budget_adr_125() -> None:
     assert (b.mib, b.safe_mib) == (1024, 1024)
     # Without the RAM of the host the cgroup alone bounds it.
     assert aw.budget("full", "auto", None, cgroup_mib=1536, reserve_mib=1024).mib == 512
+    # A limit at or below the reserve gives the smallest budget, never 0.
+    assert aw.budget("lite", "auto", 8192, cgroup_mib=512, reserve_mib=512).mib == 128
+    tight = aw.budget("lite", "auto", 8192, cgroup_mib=512, reserve_mib=512)
+    c = aw.choose(80, tight, max_series=2000)
+    assert c.window_days == aw.SHORT_WINDOW
 
 
 def test_manual_budget_over_the_container_is_flagged_not_lowered() -> None:
     b = aw.budget("full", "3GiB", 16384, cgroup_mib=3072, reserve_mib=1024)
     assert (b.mib, b.source, b.safe_mib) == (3072, "manual", 2048)
+    assert aw.choose(80, b, max_series=2000).over_safe_limit
 
 
 def test_manual_budget_wins_even_over_the_safe_limit() -> None:

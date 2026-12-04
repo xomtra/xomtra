@@ -71,10 +71,16 @@ def swap_limited(paths: Iterable[str] = SWAP_FILES) -> bool | None:
 
 def reserve_mib(edition: str, env: Mapping[str, str] | None = None) -> int:
     """The reserve a process with a limit keeps for what is not the analysis."""
+    default = DEFAULT_RESERVE_MIB.get(str(edition).lower(), DEFAULT_RESERVE_MIB["lite"])
     value = ((os.environ if env is None else env).get(RESERVE_ENV) or "").strip()
-    if value:
+    if not value:
+        return default
+    try:
         return parse_size_mib(value)
-    return DEFAULT_RESERVE_MIB.get(str(edition).lower(), DEFAULT_RESERVE_MIB["lite"])
+    except ValueError:
+        # A typo must not stop every nightly job: the default, and say so.
+        logger.warning("%s=%r is not a memory size; using %s MiB", RESERVE_ENV, value, default)
+        return default
 
 
 def headroom_mib(cgroup_mib: int | None, reserve: int) -> int | None:
@@ -86,8 +92,9 @@ def headroom_mib(cgroup_mib: int | None, reserve: int) -> int | None:
 
 def capped_duckdb_limit(configured: str, cgroup_mib: int | None, reserve: int) -> str:
     """The DuckDB ``memory_limit`` with the limit of the container as an upper bound:
-    min(configured, limit - reserve). The configured value is returned as it is when
-    nothing lowers it, so the setting a user wrote stays readable in the logs."""
+    min(configured, limit - reserve), but never below 128 MiB (DuckDB needs some memory
+    to start). The configured value is returned as it is when nothing lowers it, so the
+    setting a user wrote stays readable in the logs."""
     room = headroom_mib(cgroup_mib, reserve)
     if room is None:
         return configured

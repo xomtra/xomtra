@@ -55,7 +55,17 @@ def test_reserve_by_edition_and_env() -> None:
     assert memory.reserve_mib("full", {memory.RESERVE_ENV: " "}) == 1024
 
 
-def test_duckdb_limit_capped_by_the_container(caplog: pytest.LogCaptureFixture) -> None:
+def test_invalid_reserve_falls_back_to_the_default(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING, logger="hacore.memory"):
+        assert memory.reserve_mib("full", {memory.RESERVE_ENV: "a lot"}) == 1024
+        assert memory.reserve_mib("lite", {memory.RESERVE_ENV: "10MiB"}) == 512
+    assert "not a memory size" in caplog.text
+
+
+def test_duckdb_limit_capped_by_the_container(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(memory, "_reported", set())  # logged once per process
     # compose defaults: daemon 3g, DuckDB 2GB, reserve 1 GiB -> unchanged
     assert memory.capped_duckdb_limit("2GB", 3072, 1024) == "2GB"
     assert memory.capped_duckdb_limit("2GB", None, 1024) == "2GB"

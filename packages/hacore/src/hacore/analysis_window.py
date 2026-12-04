@@ -57,6 +57,7 @@ TARGET_SHARE = 0.90  # reserve for the difference between the synthetic lake and
 
 # A unit is required: a bare number (bytes? MiB?) is refused with a clear message.
 _SIZE = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*([KMGT])(i?B)?\s*$", re.IGNORECASE)
+MIN_BUDGET_MIB = 128
 _UNIT_MIB = {"K": 1 / 1024, "M": 1, "G": 1024, "T": 1024 * 1024}
 
 
@@ -67,7 +68,7 @@ def parse_size_mib(text: str) -> int:
         raise ValueError(f"not a memory size: {text!r} (e.g. 1GiB, 1536MiB)")
     number = float(m.group(1).replace(",", "."))
     mib = round(number * _UNIT_MIB[m.group(2).upper()])
-    if mib < 128:
+    if mib < MIN_BUDGET_MIB:
         raise ValueError(f"memory budget {text!r} is below 128 MiB")
     return mib
 
@@ -107,7 +108,9 @@ def budget(
     (ADR 125 point 3); the share of the host's RAM stays as it is."""
     safe = int(ram_mib * SAFE_RAM_SHARE) if ram_mib else None
     if cgroup_mib is not None:
-        room = max(cgroup_mib - reserve_mib, 0)
+        # Never below the smallest budget a user can set: a container whose limit does
+        # not exceed its reserve gets the shortest window, not a budget of 0.
+        room = max(cgroup_mib - reserve_mib, MIN_BUDGET_MIB)
         safe = room if safe is None else min(safe, room)
     if setting.strip().lower() != "auto":
         return Budget(parse_size_mib(setting), "manual", safe)
