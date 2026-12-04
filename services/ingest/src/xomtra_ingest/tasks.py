@@ -62,6 +62,13 @@ def job_lake_settings() -> lake.LakeSettings:
     return memory.cap_lake_settings(lake.LakeSettings.from_env(), edition_from_env().value)
 
 
+def job_memory_limit_mib() -> int | None:
+    """The limit of the nightly analysis's child process in the Dagster job: the
+    container's limit less ``XOMTRA_JOB_MEMORY_RESERVE`` (ADR 125 point 4), not the
+    budget, which only chooses the window."""
+    return memory.job_rss_limit_mib(memory.cgroup_limit_mib(), memory.job_reserve_mib())
+
+
 def log_memory_warnings(edition: str | None = None) -> list[str]:
     """Warnings at the start of a job process (ADR 125 point 5): host RAM under the
     minimum of the edition, swap of the container not limited. Own cgroup only."""

@@ -185,10 +185,10 @@ the add-on fall back to `auto` with a line in its log instead of stopping the wo
 
 The choice (`window_days`, `mode`, `series`, `max_series`, `series_dropped`,
 `estimate_mib`, `budget_mib`, `over_safe_limit`, `reason`) is logged and stored with
-each window's result (key `window`; in the add-on in `worker.job_run`). A budget or
-window over the safe limit (25 % of the RAM, or an estimate above 90 % of the budget)
-is allowed and logged as a warning. The RAM is `MemTotal` of `/proc/meminfo`; a memory
-limit of the container itself is not taken into account.
+each window's result (key `window`; in `worker.job_run`). A budget or window over the
+safe limit (25 % of the RAM, or an estimate above 90 % of the budget) is allowed and
+logged as a warning. The RAM is `MemTotal` of `/proc/meminfo`; a memory limit of the
+container lowers the safe limit to that limit less the reserve (ADR 125).
 
 | Series | 1 GiB budget | 2 GiB budget |
 |---|---|---|
@@ -199,8 +199,8 @@ limit of the container itself is not taken into account.
 | 1500 | 30 days, 1000 series | 270 days |
 | 2000 | 30 days, 1000 series | 30 days, 1500 series |
 
-The table is the start; in the add-on (the worker of the lite edition) the real nights
-correct it (ADR 078 points 4 and 6). Every run stores its peak memory (`peak_rss_mib`),
+The table is the start; the real nights correct it (ADR 078 points 4 and 6, in compose
+since ADR 125). Every run stores its peak memory (`peak_rss_mib`),
 and in `auto` the next night's window follows the past nights with the same budget:
 
 - a peak above 90 % of the budget: one step shorter (say 180 → 120 days) the next night;
@@ -218,7 +218,15 @@ once, one step shorter, also with a fixed window; the retry is the run with the 
 failed run records the step it was in (`phase`: `catalog`, `outside_temperature`,
 `correlations`, `anomalies`); only the correlations (or a run that died before naming
 a step) are retried, since a shorter
-window does not lower the memory of the other steps. The Dagster jobs of compose keep the table alone for now.
+window does not lower the memory of the other steps. Every run also stores the peak of
+each step (`phase_peak_rss_mib`, sampled every second).
+
+In compose the Dagster job `catalog_daily` runs the same steps in a child process with
+the same run history (`worker.job_run`, ADR 125): the child is stopped once it passes
+the limit of the `dagster-daemon` container less `XOMTRA_JOB_MEMORY_RESERVE` (512 MiB),
+not the budget, so running out of memory ends that run and not the daemon. Without a
+container limit it is only measured. The Dagster run fails when the analysis fails;
+the run history holds the reason, the step and the peaks.
 
 When the retry fails too, the night stays failed and the findings of the last good
 night stay. The next night starts two measured windows (30, 60, 90, 120, 180, 270, 365

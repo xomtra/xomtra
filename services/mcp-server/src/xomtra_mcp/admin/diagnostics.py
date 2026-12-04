@@ -205,7 +205,7 @@ def _memory_total() -> int | None:
 
 def _memory_limit() -> int | None:
     """The cgroup limit of this container (v2, then v1); None without one."""
-    return memory.cgroup_limit_bytes()
+    return memory.cgroup_limit_shown()
 
 
 def _environment(app: AdminApp) -> dict[str, Any]:
