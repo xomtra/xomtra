@@ -44,6 +44,10 @@ def test_unexpected_content_fails_closed(tmp_path: Path) -> None:
     assert memory.capped_duckdb_limit("2GB", 0, 1024) == "128MiB"
 
 
+def test_unreadable_file_fails_closed(tmp_path: Path) -> None:
+    assert memory.cgroup_limit_bytes((str(tmp_path),)) == 0  # a directory: unreadable
+
+
 def test_no_cgroup_means_no_limit(tmp_path: Path) -> None:
     assert memory.cgroup_limit_bytes(files(tmp_path)) is None
 
@@ -84,7 +88,8 @@ def test_duckdb_limit_capped_by_the_container(
         assert memory.capped_duckdb_limit("2GB", 2048, 1024) == "1024MiB"
     assert "lowered" in caplog.text
     assert memory.capped_duckdb_limit("2GB", 512, 1024) == "128MiB"  # floor
-    assert memory.capped_duckdb_limit("not a size", 2048, 1024) == "not a size"
+    assert memory.capped_duckdb_limit("not a size", 2048, 1024) == "1024MiB"
+    assert memory.capped_duckdb_limit("not a size", None, 1024) == "not a size"
 
 
 def test_startup_warnings() -> None:

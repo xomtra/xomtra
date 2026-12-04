@@ -46,8 +46,10 @@ def _read_limit(paths: Iterable[str]) -> tuple[bool, int | None]:
     for path in paths:
         try:
             raw = Path(path).read_text(encoding="ascii").strip()
-        except OSError:
+        except (FileNotFoundError, NotADirectoryError):
             continue
+        except OSError:  # there but unreadable
+            raw = "?"
         except ValueError:  # not ASCII
             raw = "?"
         if raw == "max" or (raw.isdigit() and int(raw) >= UNLIMITED):
@@ -109,8 +111,8 @@ def capped_duckdb_limit(configured: str, cgroup_mib: int | None, reserve: int) -
         return configured
     try:
         mib = parse_size_mib(configured)
-    except ValueError:
-        return configured
+    except ValueError:  # unknown size: the bound, not more (fail closed)
+        mib = room + 1
     if mib <= room:
         return configured
     lowered = max(room, 128)

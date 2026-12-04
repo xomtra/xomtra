@@ -43,6 +43,7 @@ def test_budget_auto_is_the_edition_capped_by_a_quarter_of_the_ram() -> None:
 def test_container_limit_less_reserve_caps_the_budget_adr_125() -> None:
     # The table of ADR 125 point 3: the default windows do not change.
     assert aw.budget("lite", "auto", 4096).mib == 1024  # add-on, no limit
+    assert aw.budget("full", "auto", 4096, cgroup_mib=3072, reserve_mib=1024).mib == 1024
     assert aw.budget("full", "auto", 8192, cgroup_mib=3072, reserve_mib=1024).mib == 2048
     assert aw.budget("full", "auto", 16384, cgroup_mib=3072, reserve_mib=1024).mib == 2048
     assert aw.budget("full", "auto", 16384, cgroup_mib=2048, reserve_mib=1024).mib == 1024

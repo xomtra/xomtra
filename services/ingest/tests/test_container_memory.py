@@ -18,7 +18,10 @@ def limit(monkeypatch: pytest.MonkeyPatch, mib: int | None) -> None:
     monkeypatch.delenv(memory.RESERVE_ENV, raising=False)
 
 
-def test_correlation_windows_take_the_container_limit() -> None:
+def test_correlation_windows_take_the_container_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(memory.RESERVE_ENV, raising=False)
     full = IngestSettings(edition="full")
     _, choice = tasks.correlation_windows(full, 80, 16384)
     assert choice.budget_mib == 2048
