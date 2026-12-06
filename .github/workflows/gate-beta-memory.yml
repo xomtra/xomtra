@@ -1,0 +1,111 @@
+name: Gate β memory
+
+# Gate β point 3 (ADR 125 point 6): the whole nightly job `catalog_daily` without running
+# out of memory, the add-on on an emulated 4 GB host and compose with its default limits
+# on an emulated 8 GB host, over the synthetic household `power_user` (1,000 series,
+# 365 days), three consecutive nights per edition; also the memory outside the analysis
+# that the provisional reserves of ADR 125 point 7c must cover. Images of this commit,
+# synthetic data only (scripts/ci/gate-beta-memory.sh). The result goes with its commit
+# into docs/analysis-evaluation.md.
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/gate-beta-memory.yml
+      - scripts/ci/gate-beta-memory.sh
+      - scripts/ci/gate_beta_memory_*.py
+  workflow_dispatch:
+    inputs:
+      series:
+        description: Series of the household
+        default: "1000"
+      days:
+        description: Days of history
+        default: "365"
+      runs:
+        description: Consecutive nights per edition
+        default: "3"
+
+permissions: {}
+
+concurrency:
+  group: gate-beta-memory-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    name: gate β3 (${{ matrix.edition }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 340
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [addon, compose]
+    env:
+      SERIES: ${{ inputs.series || '1000' }}
+      DAYS: ${{ inputs.days || '365' }}
+      RUNS: ${{ inputs.runs || '3' }}
+      OUT: gate-beta-memory-${{ matrix.edition }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build add-on image
+        if: matrix.edition == 'addon'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: addon/xomtra/Dockerfile
+          load: true
+          push: false
+          tags: xomtra-addon:ci
+          cache-from: type=gha,scope=xomtra-addon-amd64
+      - name: Build MCP image
+        if: matrix.edition == 'compose'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: services/mcp-server/Dockerfile
+          load: true
+          push: false
+          tags: xomtra-mcp:ci
+          cache-from: type=gha,scope=xomtra-mcp
+      - name: Build ingest image
+        if: matrix.edition == 'compose'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: services/ingest/Dockerfile
+          load: true
+          push: false
+          tags: xomtra-ingest:ci
+          cache-from: type=gha,scope=xomtra-ingest
+      - name: Build Caddy image
+        if: matrix.edition == 'compose'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: deploy/caddy
+          load: true
+          push: false
+          tags: xomtra-caddy:ci
+          cache-from: type=gha,scope=xomtra-caddy
+      - name: Measure
+        env:
+          ADDON_IMAGE: xomtra-addon:ci
+          XOMTRA_MCP_IMAGE: xomtra-mcp:ci
+          XOMTRA_INGEST_IMAGE: xomtra-ingest:ci
+          XOMTRA_CADDY_IMAGE: xomtra-caddy:ci
+          EDITION: ${{ matrix.edition }}
+        run: scripts/ci/gate-beta-memory.sh "$EDITION"
+      - name: Summary
+        if: always()
+        run: cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ${{ env.OUT }}
+          path: ${{ env.OUT }}
+          retention-days: 90

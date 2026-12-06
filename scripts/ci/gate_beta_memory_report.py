@@ -1,0 +1,235 @@
+"""Verdict and summary of a Gate β point 3 measurement (scripts/ci/gate-beta-memory.sh).
+
+The point (ADR 125 point 6) passes for an edition when every nightly analysis of the
+measurement succeeded without running out of memory: no failed or retried run, no
+analysis process stopped for memory, no kill by the kernel's OOM killer anywhere on the
+emulated host, no restarted container. The memory outside the analysis (ADR 125 point
+7c) is reported with the reserve it implies (peak + 25 %) next to the provisional one.
+
+    python3 scripts/ci/gate_beta_memory_report.py <out dir>
+
+Writes result.json and summary.md into the directory; exits 1 when the point fails.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import math
+import sys
+from pathlib import Path
+from typing import Any
+
+RESERVE_MARGIN = 1.25  # ADR 125 point 7c: reserve = measured peak + 25 %
+# Provisional reserves of ADR 125 point 7c (hacore.memory.DEFAULT_RESERVE_MIB and the
+# child process reserve of the Dagster job).
+ANALYSIS_RESERVE_MIB = {"compose": 1024, "addon": 512}
+JOB_RESERVE_MIB = 512
+RETRY_TRIGGER = "retry-out-of-memory"
+
+
+def read_steps(path: Path) -> list[dict[str, Any]]:
+    out = []
+    for row in csv.reader(path.read_text().splitlines(), delimiter="\t"):
+        if len(row) == 5:
+            out.append(
+                {
+                    "step": row[0],
+                    "job": row[1],
+                    "seconds": int(row[2]),
+                    "rc": int(row[3]),
+                    "oom_kills": int(row[4]),
+                }
+            )
+    return out
+
+
+def phase_peaks(path: Path) -> dict[str, dict[str, int]]:
+    """Per phase of the script, the highest sampled: host and job container usage (with
+    page cache), the container's anonymous memory, and that memory less the largest
+    process (``rest_mib``: what is not the analysis while the analysis runs)."""
+    peaks: dict[str, dict[str, int]] = {}
+    keys = ("host_mib", "job_container_mib", "job_anon_mib", "rest_mib")
+    with path.open() as f:
+        for row in csv.DictReader(f, delimiter="\t"):
+            p = peaks.setdefault(row["phase"], dict.fromkeys(keys, 0))
+            anon, largest = int(row["job_anon_mib"] or 0), int(row["largest_rss_mib"] or 0)
+            sample = {
+                "host_mib": int(row["host_mib"]),
+                "job_container_mib": int(row["job_container_mib"]),
+                "job_anon_mib": anon,
+                "rest_mib": max(anon - largest, 0),
+            }
+            for k in keys:
+                p[k] = max(p[k], sample[k])
+    return peaks
+
+
+def nightly_runs(runs: list[dict[str, Any]], count: int) -> list[dict[str, Any]]:
+    """The runs of the measurement, oldest first: the newest ``count`` first attempts
+    and the retries after them."""
+    picked: list[dict[str, Any]] = []
+    firsts = 0
+    for r in runs:  # newest first
+        picked.append(r)
+        if r["trigger"] != RETRY_TRIGGER:
+            firsts += 1
+            if firsts == count:
+                break
+    return list(reversed(picked))
+
+
+def reserve(peak_mib: float) -> int:
+    return math.ceil(peak_mib * RESERVE_MARGIN)
+
+
+def find_problems(
+    host: dict[str, Any],
+    steps: list[dict[str, Any]],
+    nightly: list[dict[str, Any]],
+    runs: list[dict[str, Any]],
+) -> list[str]:
+    """Everything that makes the point fail: a failed step, an OOM kill anywhere, a
+    restart, a failed or retried night, an analysis process stopped for memory."""
+    problems = []
+    if len(nightly) != host["runs"]:
+        problems.append(f"{len(nightly)} nightly runs instead of {host['runs']}")
+    for s in steps:
+        if s["rc"] != 0:
+            problems.append(f"{s['step']} ({s['job']}) failed (exit {s['rc']})")
+        if s["oom_kills"]:
+            problems.append(f"{s['step']}: {s['oom_kills']} OOM kills on the host")
+    if host["host_oom_kills"]:
+        problems.append(f"{host['host_oom_kills']} OOM kills on the emulated host in total")
+    if host["job_container_oom_kills"]:
+        problems.append(f"{host['job_container_oom_kills']} OOM kills in the job container")
+    if host["restarts"]:
+        problems.append(f"the job container restarted {host['restarts']} times")
+    for r in runs:
+        result = r["result"] if isinstance(r["result"], dict) else {}
+        if r["status"] != "success" or r["trigger"] == RETRY_TRIGGER:
+            problems.append(f"nightly analysis {r['trigger']} {r['status']}: {result}")
+        elif result.get("out_of_memory"):
+            problems.append(f"nightly analysis out of memory: {result}")
+
+    return problems
+
+
+def evaluate(out: Path) -> dict[str, Any]:
+    host = json.loads((out / "host.json").read_text())
+    steps = read_steps(out / "steps.tsv")
+    peaks = phase_peaks(out / "samples.tsv")
+    runs = nightly_runs(json.loads((out / "runs.json").read_text()), host["runs"])
+    edition = host["edition"]
+
+    nightly = [s for s in steps if s["job"] == "catalog_daily"]
+    problems = find_problems(host, steps, nightly, runs)
+    rows = []
+    rest = []
+    for n, (s, r) in enumerate(zip(nightly, runs, strict=False), start=1):
+        result = r["result"] if isinstance(r["result"], dict) else {}
+        child = result.get("peak_rss_mib")
+        window = (result.get("correlations") or [{}])[0].get("window", {})
+        sampled = peaks.get(s["step"], {})
+        container = sampled.get("job_container_mib")
+        if "rest_mib" in sampled:
+            rest.append(sampled["rest_mib"])
+        rows.append(
+            {
+                "run": n,
+                "seconds": s["seconds"],
+                "status": r["status"],
+                "window_days": window.get("window_days"),
+                "window_mode": window.get("mode"),
+                "budget_mib": window.get("budget_mib"),
+                "analysis_peak_mib": child,
+                "phase_peak_rss_mib": result.get("phase_peak_rss_mib"),
+                "job_container_peak_mib": container,
+                "host_peak_mib": sampled.get("host_mib"),
+            }
+        )
+    # Anonymous memory: the page cache of the lake is reclaimed before an OOM kill.
+    idle = peaks.get("idle", {}).get("job_anon_mib")
+    hourly = max(
+        (v["job_anon_mib"] for k, v in peaks.items() if k.startswith("hourly-")), default=None
+    )
+    outside = {
+        "idle_mib": idle,
+        "ingest_hourly_peak_mib": hourly,
+        "rest_during_nightly_mib": max(rest) if rest else None,
+    }
+    measured = max((v for v in outside.values() if v is not None), default=None)
+    reserves = {
+        "outside_analysis_peak_mib": measured,
+        "implied_reserve_mib": reserve(measured) if measured is not None else None,
+        "provisional_analysis_reserve_mib": ANALYSIS_RESERVE_MIB[edition],
+    }
+    if edition == "compose":
+        reserves["provisional_job_reserve_mib"] = JOB_RESERVE_MIB
+        nightly_rest = outside["rest_during_nightly_mib"]
+        reserves["implied_job_reserve_mib"] = (
+            reserve(nightly_rest) if nightly_rest is not None else None
+        )
+    return {
+        **host,
+        "passed": not problems,
+        "problems": problems,
+        "nightly": rows,
+        "outside_analysis": outside,
+        "reserves": reserves,
+        "steps": steps,
+        "load": json.loads((out / "load.json").read_text()),
+    }
+
+
+def markdown(r: dict[str, Any]) -> str:
+    verdict = "passed" if r["passed"] else "FAILED"
+    lines = [
+        f"## Gate β point 3, {r['edition']}: {verdict}",
+        "",
+        f"Emulated host {r['host_mib']} MiB (cgroup {r['limit_mib']} MiB without swap, "
+        f"MemTotal {r['memtotal_mib']} MiB), `power_user` {r['series']} series x "
+        f"{r['days']} days, {r['runs']} nights; host peak {r['host_peak_mib']} MiB, "
+        f"OOM kills {r['host_oom_kills']}; loading took {r['load']['load_s']} s.",
+        "",
+        "| Night | Status | Window (days, mode) | Budget MiB | Analysis peak MiB | "
+        "Job container MiB | Host MiB | Duration s |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for n in r["nightly"]:
+        lines.append(
+            f"| {n['run']} | {n['status']} | {n['window_days']} {n['window_mode']} | "
+            f"{n['budget_mib']} | {n['analysis_peak_mib']} | {n['job_container_peak_mib']} | "
+            f"{n['host_peak_mib']} | {n['seconds']} |"
+        )
+    o, res = r["outside_analysis"], r["reserves"]
+    lines += [
+        "",
+        f"Outside the analysis (ADR 125 point 7c): idle {o['idle_mib']} MiB, "
+        f"`ingest_hourly` {o['ingest_hourly_peak_mib']} MiB, rest of the container during "
+        f"the nightly job {o['rest_during_nightly_mib']} MiB → reserve "
+        f"{res['implied_reserve_mib']} MiB (provisional "
+        f"{res['provisional_analysis_reserve_mib']} MiB).",
+    ]
+    if "provisional_job_reserve_mib" in res:
+        lines.append(
+            f"Child process reserve of the Dagster job: {res['implied_job_reserve_mib']} MiB "
+            f"(provisional {res['provisional_job_reserve_mib']} MiB)."
+        )
+    if r["problems"]:
+        lines += ["", "Problems:", *[f"- {p}" for p in r["problems"]]]
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: list[str]) -> int:
+    out = Path(argv[1])
+    result = evaluate(out)
+    (out / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+    text = markdown(result)
+    (out / "summary.md").write_text(text)
+    print(text)
+    return 0 if result["passed"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

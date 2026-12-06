@@ -349,6 +349,44 @@ for over the last 30 days of each series). Gate β point 2 is met.
   new ADR, e.g. the baseline adjusted for temperature planned before Gate 1.0) and
   measured with new seeds.
 
+## Gate β point 3: memory of the whole nightly job (ADR 125)
+
+Gate β point 3 (ADR 125 point 6, changing ADR 099): the analyses stay within the memory
+budget of ADR 078 without running out of memory, measured with the **whole nightly job**
+`catalog_daily` (profile, outside temperature, correlations, anomalies), not the
+correlations alone: the **add-on** on a 4 GB host and **compose with its default
+limits** on an 8 GB host, over the synthetic household `power_user` (1,000 series, 365
+days of history), three consecutive nights per edition. The workflow
+`.github/workflows/gate-beta-memory.yml` (`scripts/ci/gate-beta-memory.sh`) runs it on
+the images of a commit, on demand.
+
+- **Emulated host.** Every container of the edition runs under one cgroup without swap:
+  compose 8,192 MiB less 512 MiB for the operating system (7,680 MiB), the add-on
+  4,096 MiB less 1,024 MiB for Home Assistant OS, the Supervisor and Core (3,072 MiB).
+  The containers see a `/proc/meminfo` of the host (MemTotal 7,800 and 3,800 MiB, as
+  machines sold as 8 and 4 GB show), so the automatic budget of ADR 078 is the one a
+  real host gets. Compose keeps its own limits inside (`mem_limit` = `memswap_limit`,
+  Dagster 3 GB). The fake Home Assistant (`testing/xomtra_testing/replay_ha.py`) runs
+  outside the host.
+- **Nights.** After the history is loaded (sync, backfill of 365 days, transformation),
+  the Dagster daemon starts afresh; then `ingest_hourly`, and three times
+  `catalog_daily` followed by `ingest_hourly`. Compose launches the jobs through the
+  daemon's queue, as its schedules do; the add-on runs them with the worker's scheduler
+  (`xomtra-ingest job`), next to the running worker.
+- **Pass.** Every night succeeds at the first attempt: no failed or retried run, no
+  analysis process stopped for memory, no kill by the kernel's OOM killer anywhere on
+  the host (`memory.events`), no restarted container.
+- **Reserves (ADR 125 point 7c).** Sampled every 2 s: the anonymous memory of the
+  container that runs the analysis while idle and during `ingest_hourly`, and during the
+  nightly job less its largest process (the analysis). The reserve the measurement
+  implies is the peak + 25 %, next to the provisional ones (compose 1,024 MiB for the
+  budget and the DuckDB limit, 512 MiB for the child process of the Dagster job; add-on
+  512 MiB, which applies only where the add-on has a container limit). An MCP query is
+  not part of it: in compose the MCP server is a container of its own, outside the
+  Dagster limit. Sampling can miss a spike shorter than 2 s; the OOM counters cannot.
+
+Results: see [Results](#results).
+
 ## Public datasets: cross-household null (layer 2, `hacore.public`)
 
 Real data have no known truth, but series of *different* homes cannot be related.
