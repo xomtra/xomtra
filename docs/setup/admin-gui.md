@@ -165,7 +165,7 @@ Every page view, sign-in and refused sign-in lands in the audit table
    existing `https://<public-host>/auth/callback`). The first admin signs in through the
    one-time link of `xomtra-admin setup-link` (step 6 of
    [the Entra guide](entra-app-registration.md); an installation that already runs:
-   [switch to Entra ID](entra-app-registration.md#switch-an-existing-installation-to-entra-id)).
+   [switch to Entra ID](switch-sign-in.md)).
 2. **`.env`:**
 
    ```dotenv

@@ -24,8 +24,8 @@ Entra ID works in both access modes, but it signs in to different things:
 at https://…/admin/*). Register exactly that and open the admin GUI under it. The redirect
 works in the LAN: the browser follows it, Entra never connects to your server. The server
 itself needs outbound HTTPS to `login.microsoftonline.com`. An installation that already
-runs is switched with the block in
-[Switch an existing installation to Entra ID](#switch-an-existing-installation-to-entra-id).
+runs is switched, and back, with the blocks in
+[Switch the sign-in](switch-sign-in.md).
 
 ## 1. Register the application
 
@@ -127,107 +127,7 @@ notes are for the Docker installation; the Home Assistant add-on has no Entra ID
 
 ## Switch an existing installation to Entra ID
 
-For an installation that signs in with Home Assistant now. The data, the Home Assistant
-connection, the settings and the issued tokens stay (they are in the Docker volumes).
-
-**1.** Register the application (steps above, for your access mode) and keep the
-directory (tenant) id, the application (client) id and the secret value at hand.
-
-**2.** Sign out of the admin GUI, and ask the other admins to sign out too: a session
-that is still open keeps working until it expires (`XOMTRA_ADMIN_SESSION_HOURS`, 8 hours
-by default), and in Entra mode the page **Users** no longer lists Home Assistant users.
-
-**3.** Copy the whole block into a terminal on the server and press Enter. It finds the
-installation from its running containers, so it works from any directory (see
-[Find the stack directory](docker.md#find-the-stack-directory)). It asks for the two ids
-and the secret (the secret is not shown), keeps a copy of `.env`, sets the four values
-and recreates only the services `mcp` and `admin`, the only ones that read them; ingest,
-the databases and Caddy keep running. At the end it prints the one-time admin link.
-
-```bash
-(
-set -eu
-D=$(docker ps --filter label=com.docker.compose.project=xomtra \
-  --format '{{.Label "com.docker.compose.project.working_dir"}}' | sort -u)
-case "$D" in *"
-"*) echo "Running containers of xomtra come from more than one directory:" >&2; echo "$D" >&2; exit 1;; esac
-case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" >&2; exit 1;; esac
-cd "$D"
-echo "xomtra in $PWD"
-GUID='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
-printf 'Directory (tenant) id: ' > /dev/tty
-IFS= read -r TID < /dev/tty
-printf 'Application (client) id: ' > /dev/tty
-IFS= read -r CID < /dev/tty
-for v in "$TID" "$CID"; do
-  case "$v" in *[!0-9a-fA-F-]*) v= ;; esac
-  printf '%s\n' "$v" | grep -Eqx "$GUID" || { echo "ERROR: that is not an id from Entra" >&2; exit 1; }
-done
-trap 'stty echo < /dev/tty' EXIT
-trap 'exit 130' INT TERM HUP
-printf 'Client secret value (input hidden): ' > /dev/tty
-stty -echo < /dev/tty
-IFS= read -r S < /dev/tty
-stty echo < /dev/tty
-echo > /dev/tty
-case "$S" in ""|*[!A-Za-z0-9._~-]*) echo "ERROR: that is not a client secret value" >&2; exit 1;; esac
-if printf '%s\n' "$S" | grep -Eqx "$GUID"; then
-  echo "ERROR: that is the secret ID; paste the secret Value" >&2; exit 1
-fi
-touch .env && chmod 600 .env
-cp -p .env ".env.bak-$(date +%Y%m%d-%H%M%S)"
-sed -i -e '/^XOMTRA_AUTH_MODE=/d' -e '/^XOMTRA_ENTRA_TENANT_ID=/d' \
-  -e '/^XOMTRA_ENTRA_CLIENT_ID=/d' -e '/^XOMTRA_ENTRA_CLIENT_SECRET=/d' .env
-[ -z "$(tail -c 1 .env)" ] || echo >> .env
-printf '%s\n' XOMTRA_AUTH_MODE=entra "XOMTRA_ENTRA_TENANT_ID=$TID" \
-  "XOMTRA_ENTRA_CLIENT_ID=$CID" "XOMTRA_ENTRA_CLIENT_SECRET=$S" >> .env
-docker compose up -d --wait --no-deps mcp admin \
-  || { echo "ERROR: see docker compose logs admin in $PWD" >&2; exit 1; }
-docker compose ps --format 'table {{.Service}}\t{{.Image}}\t{{.Status}}'
-docker compose exec admin xomtra-admin setup-link
-)
-```
-
-**4.** Open the printed link and sign in with the Entra account that should manage
-xomtra; it becomes `xomtra.Admin`. The block prints *xomtra is set up* instead only when
-an Entra account already has `xomtra.Admin` in xomtra (for example from an earlier
-installation with Entra ID whose data you restored): sign in with it at
-`https://<host>/admin/`. If that is not your account, get a link anyway with
-`docker compose exec admin xomtra-admin setup-link --force` in the stack directory.
-
-**5.** Check: the admin GUI signs you in with Microsoft, the page **Users** lists your
-account as `xomtra.Admin`, and the **Audit log** shows the sign-in with the identity
-provider `entra`. If the admin GUI does not start, `docker compose logs admin` in the
-stack directory names the missing value.
-
-**6.** Revoke the old personal tokens. Tokens issued before the switch keep working
-with the role their Home Assistant user had until you revoke them, also for people who
-are not in your Entra tenant. Issue new ones on **MCP tokens** under your Entra account,
-put them into Claude Desktop and Claude Code, then revoke there every token
-of a Home Assistant user (column *user*).
-
-With access from the internet the same block applies; do steps 2 and 3 of the
-registration as well. Switch to the public mode first, with the Home Assistant sign-in
-([Access from the internet](claude-connector.md)), and check it from outside; then run the
-block. Until then keep `XOMTRA_HA_URL` in `.env`: with `XOMTRA_AUTH_MODE=ha` the MCP
-server does not start without it in the public mode. Leave it there after the switch
-too: going back to Home Assistant needs it again, and ingest reads it when
-`XOMTRA_HA_TOKEN` is in `.env` as well. The admin GUI, and with it the one-time link, stays reachable only from
-`ADMIN_CIDR`, so open the link from a computer in that network; the Claude connector signs
-in with Entra ID from anywhere. If it was connected before, disconnect it in claude.ai and
-connect it again. Step 6 applies only if you switch back to local clients later: in the
-public mode the page **MCP tokens** issues none.
-
-Once Entra ID works, delete the `.env.bak-*` copies the block made: a copy from a second
-run holds the secret.
-
-**Back to Home Assistant:** in the stack directory remove the four values and recreate
-the two services (restoring a whole `.env.bak-*` would also bring back old image pins
-after an upgrade in between):
-
-```sh
-sed -i -e '/^XOMTRA_AUTH_MODE=/d' -e '/^XOMTRA_ENTRA_/d' .env
-docker compose up -d --no-deps mcp admin
-```
-
-With access from the internet `XOMTRA_HA_URL` must still be in `.env` (see above).
+An installation that signs in with Home Assistant now, and the way back, is switched with
+the blocks in [Switch the sign-in between Home Assistant and Entra ID](switch-sign-in.md).
+It also says what happens to open sessions, personal tokens, admins and the Claude
+connector.
