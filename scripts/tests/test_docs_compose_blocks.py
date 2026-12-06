@@ -719,7 +719,8 @@ BACK = ("switch-sign-in.md", "XOMTRA_HA_URL in .env")
 ENTRA_ENV = (
     "XOMTRA_AUTH_MODE=entra\n"
     f"XOMTRA_ENTRA_TENANT_ID={TENANT}\nXOMTRA_ENTRA_CLIENT_ID={CLIENT}\n"
-    f"XOMTRA_ENTRA_CLIENT_SECRET={SECRET}\nXOMTRA_LOCAL_HOST=xomtra.home.arpa\n"
+    # A dummy value, not SECRET: the file is written as plain text like a real .env.
+    "XOMTRA_ENTRA_CLIENT_SECRET=dummy\nXOMTRA_LOCAL_HOST=xomtra.home.arpa\n"
 )
 
 
