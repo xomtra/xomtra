@@ -4,7 +4,7 @@ Advanced, Docker Compose only (the Home Assistant add-on always signs in through
 Assistant). For an installation that already runs and should change who signs in: from
 a Home Assistant account to Microsoft Entra ID, or back. The data, the Home Assistant
 connection, the settings, the roles and the issued tokens stay in the Docker volumes;
-only `XOMTRA_AUTH_MODE` and the three `XOMTRA_ENTRA_*` values in `.env` change, and only
+only `XOMTRA_AUTH_MODE` and the `XOMTRA_ENTRA_*` values in `.env` change, and only
 the services `mcp` and `admin` are recreated.
 
 Both directions work in both access modes. With [local access](local-access.md) the
