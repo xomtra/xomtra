@@ -20,10 +20,10 @@ end by itself:
 | | What happens | What you do |
 | --- | --- | --- |
 | Admin GUI sessions | Sessions of the previous provider keep working until they expire (`XOMTRA_ADMIN_SESSION_HOURS`, 8 hours by default). After the switch the page **Users** lists only users of the new provider, so you cannot end them there. | Before the switch, **Disconnect everywhere** on **Users** for the other users, then sign out yourself. |
-| Personal MCP tokens (local access) | Every token keeps working with the role of the user who issued it, also for users who can no longer sign in. With Entra ID xomtra no longer reads the users of Home Assistant, so a user you deactivate there keeps their tokens. | Issue new tokens under your new account on **MCP tokens**, put them into your clients, then revoke the tokens of the previous provider's users (column *user*). |
+| Personal MCP tokens (local access) | Every token keeps working with the role of the user who issued it (a token from before per-user tokens: its fixed role), also for users who can no longer sign in. With Entra ID xomtra no longer reads the users of Home Assistant, so a user you deactivate there keeps their tokens. | Issue new tokens under your new account on **MCP tokens**, put them into your clients, then revoke the tokens of the previous provider's users (column *user*). |
 | Administrators | Entra ID: the first admin signs in through a one-time link (`setup-link`, once, 24 hours). Home Assistant: its administrators are always `xomtra.Admin`, with two-factor authentication. | See the steps below. |
-| Roles of other users | Stay stored per provider (`ha:<user id>`, `entra:<tenant id>:<object id>`) and count again after switching back. Users of the new provider appear on **Users** after their first sign-in, without access until an admin gives them a role. | Give the roles on **Users**. |
-| Claude connector (access from the internet) | Its sign-ins were made with the previous provider and stop working. | Disconnect the connector in claude.ai and connect it again. |
+| Roles of other users | Stay stored per provider (`ha:<user id>`, `entra:<tenant id>:<object id>`) and count again after switching back. Users of the new provider appear on **Users** after their first sign-in, without access until an admin gives them a role (Entra ID: unless an app role is assigned to them in the app registration, which counts once at the first sign-in). | Give the roles on **Users**. |
+| Claude connector (access from the internet) | Its sign-ins were made with the previous provider and stop working while the other provider is set. They stay stored on the server, though, and work again if you switch back while they are still valid (Home Assistant: up to `XOMTRA_SESSION_DAYS`). | Disconnect the connector in claude.ai and connect it again. Before leaving Home Assistant, **Disconnect everywhere** also for yourself; before leaving Entra ID, set *no access* on **Users** for anyone who should not get the connector back after a return (its Entra sign-ins have no session that **Disconnect everywhere** could end). |
 | `.env` copies | Each block keeps a copy `.env.bak-<date>`; a copy made while Entra ID was set holds the client secret. | Delete them once the new sign-in works. |
 
 ## Home Assistant → Entra ID
@@ -33,7 +33,9 @@ end by itself:
 directory (tenant) id, the application (client) id and the secret *Value* at hand.
 
 **2.** While you still sign in with Home Assistant: on **Users** click **Disconnect
-everywhere** for the other users with access, then sign out of the admin GUI.
+everywhere** for the other users with access, then sign out of the admin GUI. With access
+from the internet click it for yourself too, as the last one (it signs you out): it also
+ends your connector sign-in, which would otherwise work again after a switch back.
 
 **3.** Copy the whole block into a terminal on the server and press Enter. It finds the
 installation from its running containers, so it works from any directory (see
@@ -103,7 +105,12 @@ put them into Claude Desktop and Claude Code, then revoke every token of a Home 
 user. Until you do, they keep working with the role their user had, also for people who
 are not in your Entra tenant.
 
-**With access from the internet:** do steps 2 and 3 of the registration as well, and keep
+**7.** Once Entra ID works, delete the `.env.bak-*` copies the block made: a copy from a
+second run holds the secret.
+
+**With access from the internet:** switch to the public mode first, with the Home
+Assistant sign-in ([Access from the internet](claude-connector.md)), and check it from
+outside; only then switch the sign-in. Do steps 2 and 3 of the registration as well, and keep
 `XOMTRA_HA_URL` in `.env` (going back needs it, and ingest reads it when
 `XOMTRA_HA_TOKEN` is there too). The admin GUI, and with it the one-time link, stays
 reachable only from `ADMIN_CIDR`; the connector signs in with Entra ID from anywhere.
@@ -120,7 +127,10 @@ of that connection (or at `XOMTRA_HA_AUTH_URL`, when set). With access from the 
 also the line `XOMTRA_HA_URL=<Home Assistant URL>` in `.env`; the block stops without it.
 
 **1.** While you still sign in with Entra ID: on **Users** click **Disconnect
-everywhere** for the other users, then sign out of the admin GUI.
+everywhere** for the other users, then sign out of the admin GUI. With access from the
+internet, Entra sign-ins of the connector stay stored and would work again if you ever
+switch back to Entra ID: set *no access* on **Users** first for anyone who should not get
+the connector back then.
 
 **2.** Copy the whole block into a terminal on the server and press Enter. It finds the
 installation, keeps a copy of `.env`, removes `XOMTRA_AUTH_MODE` and every
@@ -177,8 +187,9 @@ back old image pins.
 
 ## Problems
 
-- *The sign-in expired or was not started here*: open the admin GUI only at the address
-  that `setup-link` prints, the same as in the redirect URI.
+- *The sign-in expired or was not started here*: the sign-in took longer than 10 minutes,
+  or it started at another address than the one it returned to. Start again from the
+  address that `setup-link` prints, the same as in the redirect URI.
 - `AADSTS50011` (redirect mismatch): the redirect URI in the app registration must be
   exactly `https://<host>/admin/auth/callback` (with access from the internet also
   `https://<public-host>/auth/callback`).
