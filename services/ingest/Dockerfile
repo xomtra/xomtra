@@ -43,6 +43,7 @@ LABEL org.opencontainers.image.source="https://github.com/xomtra/xomtra" \
 ARG DEB_FLOORS="libssl3t64:3.5.10-1~deb13u1 openssl:3.5.10-1~deb13u1 openssl-provider-legacy:3.5.10-1~deb13u1"
 RUN apt-get update \
  && apt-get -y upgrade \
+ && { [ -n "${DEB_FLOORS}" ] || { echo "DEB_FLOORS is empty" >&2; exit 1; }; } \
  && for floor in ${DEB_FLOORS}; do \
       pkg="${floor%%:*}"; want="${floor#*:}"; \
       have="$(dpkg-query -W -f='${Version}' "$pkg" 2>/dev/null || true)"; \

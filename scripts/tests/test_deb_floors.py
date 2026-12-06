@@ -1,6 +1,7 @@
 """The security floors of the Debian images (DEB_FLOORS) fail closed: the check in the
 Dockerfiles, run with the real dpkg version comparison and a stubbed package database,
-refuses a version below the floor and a missing package, and passes the floor itself."""
+refuses a version below a floor, a missing package and an empty list of floors, and
+passes the floors themselves."""
 
 from __future__ import annotations
 
@@ -17,55 +18,80 @@ DOCKERFILES = [
     ROOT / "services/ingest/Dockerfile",
     ROOT / "addon/xomtra/Dockerfile",
 ]
-FLOOR = "3.5.10-1~deb13u1"
+# CI (ubuntu) has dpkg; the negative tests must not be skipped there.
+needs_dpkg = pytest.mark.skipif(
+    shutil.which("dpkg") is None and not Path("/etc/debian_version").exists(),
+    reason="needs dpkg --compare-versions",
+)
 
 
-def floors(path: Path) -> str:
+def floors(path: Path) -> dict[str, str]:
     m = re.search(r'^ARG DEB_FLOORS="([^"]*)"$', path.read_text(), re.MULTILINE)
     assert m, f"no DEB_FLOORS in {path}"
-    return m.group(1)
+    return dict(f.split(":", 1) for f in m.group(1).split())
 
 
 def check_script(path: Path) -> str:
-    """The floor loop of the Dockerfile's RUN, as the shell gets it."""
+    """The floor check of the Dockerfile's RUN, as the shell gets it."""
     text = path.read_text().replace("\\\n", " ")  # Docker joins continued lines
-    m = re.search(r"for floor in \$\{DEB_FLOORS\}; do (.*?) done ", text)
+    m = re.search(r"(\{ \[ -n \"\$\{DEB_FLOORS\}\" \].*?; do .*? done) ", text)
     assert m, f"no floor check in {path}"
-    return "for floor in ${DEB_FLOORS}; do " + m.group(1) + " done\n"
+    return m.group(1) + "\n"
 
 
-def test_same_floors_everywhere() -> None:
-    values = {floors(p) for p in DOCKERFILES}
-    assert len(values) == 1, values
-    pkgs = {f.split(":", 1)[0] for f in values.pop().split()}
-    assert pkgs >= {"libssl3t64", "openssl", "openssl-provider-legacy"}
-
-
-@pytest.mark.skipif(shutil.which("dpkg") is None, reason="needs dpkg --compare-versions")
-@pytest.mark.parametrize("dockerfile", DOCKERFILES, ids=lambda p: p.parent.name)
-@pytest.mark.parametrize(
-    ("installed", "ok"),
-    [
-        ({"a": FLOOR, "b": FLOOR}, True),
-        ({"a": "3.5.10-2", "b": "3.6.0-1"}, True),
-        ({"a": "3.5.9-1~deb13u1", "b": FLOOR}, False),  # below the floor
-        ({"a": FLOOR}, False),  # b missing: fail closed
-        ({}, False),
-    ],
-)
-def test_floor_check(tmp_path: Path, dockerfile: Path, installed: dict[str, str], ok: bool) -> None:
+def run_check(tmp_path: Path, dockerfile: Path, deb_floors: str, installed: dict[str, str]) -> int:
     db = tmp_path / "db"
-    db.mkdir()
+    db.mkdir(parents=True, exist_ok=True)
     for pkg, version in installed.items():
         (db / pkg).write_text(version)
     stub = tmp_path / "bin"
-    stub.mkdir()
+    stub.mkdir(parents=True, exist_ok=True)
     # dpkg-query -W -f='${Version}' PKG: the version from the stub database, else exit 1.
     (stub / "dpkg-query").write_text(
         f'#!/bin/sh\nfor a; do p=$a; done; cat "{db}/$p" 2>/dev/null || exit 1\n'
     )
     (stub / "dpkg-query").chmod(0o755)
-    script = f"set -e\nDEB_FLOORS='a:{FLOOR} b:{FLOOR}'\n" + check_script(dockerfile)
+    script = f"set -e\nDEB_FLOORS='{deb_floors}'\n" + check_script(dockerfile)
     env = {"PATH": f"{stub}:/usr/bin:/bin"}
-    rc = subprocess.run(["sh", "-c", script], env=env, check=False, capture_output=True).returncode  # noqa: S603, S607
+    args = ["sh", "-c", script]
+    return subprocess.run(args, env=env, check=False, capture_output=True).returncode  # noqa: S603
+
+
+def below(version: str) -> str:
+    """A Debian version just below ``version`` (``~`` sorts before everything)."""
+    return version + "~"
+
+
+def test_same_floors_everywhere() -> None:
+    values = [floors(p) for p in DOCKERFILES]
+    assert all(v == values[0] for v in values), values
+    assert set(values[0]) >= {"libssl3t64", "openssl", "openssl-provider-legacy"}
+
+
+@needs_dpkg
+@pytest.mark.parametrize("dockerfile", DOCKERFILES, ids=lambda p: p.parent.name)
+def test_floor_check_on_the_real_floors(tmp_path: Path, dockerfile: Path) -> None:
+    real = floors(dockerfile)
+    arg = " ".join(f"{k}:{v}" for k, v in real.items())
+    assert run_check(tmp_path, dockerfile, arg, real) == 0
+    for pkg, version in real.items():
+        assert run_check(tmp_path / pkg, dockerfile, arg, {**real, pkg: below(version)}) == 1, pkg
+        missing = {k: v for k, v in real.items() if k != pkg}
+        assert run_check(tmp_path / f"{pkg}-gone", dockerfile, arg, missing) == 1, pkg
+    assert run_check(tmp_path / "empty", dockerfile, "", real) == 1
+
+
+@needs_dpkg
+@pytest.mark.parametrize(
+    ("installed", "ok"),
+    [
+        ({"a": "1.2-1", "b": "1.2-1"}, True),
+        ({"a": "1.2-2", "b": "1.3-1"}, True),
+        ({"a": "1.1-9", "b": "1.2-1"}, False),
+        ({"a": "1.2-1"}, False),
+        ({}, False),
+    ],
+)
+def test_floor_check_cases(tmp_path: Path, installed: dict[str, str], ok: bool) -> None:
+    rc = run_check(tmp_path, DOCKERFILES[0], "a:1.2-1 b:1.2-1", installed)
     assert (rc == 0) is ok

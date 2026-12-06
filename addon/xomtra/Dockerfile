@@ -52,6 +52,7 @@ RUN --mount=from=s6,target=/s6 \
     apt-get update \
  && apt-get -y upgrade \
  && apt-get install -y --no-install-recommends postgresql-17 xz-utils \
+ && { [ -n "${DEB_FLOORS}" ] || { echo "DEB_FLOORS is empty" >&2; exit 1; }; } \
  && for floor in ${DEB_FLOORS}; do \
       pkg="${floor%%:*}"; want="${floor#*:}"; \
       have="$(dpkg-query -W -f='${Version}' "$pkg" 2>/dev/null || true)"; \
