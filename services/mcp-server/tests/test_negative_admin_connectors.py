@@ -120,6 +120,7 @@ class Env:
     put: Callable[..., None]
     get: Callable[[str], dict[str, Any]]
     listed: Callable[[timedelta], None]
+    bulk: Callable[[str, str, int], None]  # (prefix, HA user, count): newer connectors
     calls: list[tuple[str, tuple[Any, ...]]] = field(default_factory=list)
 
     def spy(self) -> None:
@@ -174,11 +175,16 @@ def _memory() -> Env:
     def listed(ago: timedelta) -> None:
         store.directory_listed_at = datetime.now(UTC) - ago
 
+    def bulk(prefix: str, user: str, count: int) -> None:
+        now = datetime.now(UTC)
+        for i in range(1, count + 1):
+            put(f"{prefix}{i}", user, created=now - timedelta(seconds=i), state="confirmed")
+
     for user, is_admin in USERS.items():
         store.ha_user_seen(user, user, is_admin)
     for user in ("u-reader", "u-other"):
         store.set_ha_user_role(user, READER, "test")
-    return Env("memory", store, put, get, listed)
+    return Env("memory", store, put, get, listed, bulk)
 
 
 @pytest.fixture
@@ -272,8 +278,18 @@ def pg() -> Iterator[Callable[[], Env]]:
             store.ha_user_seen(user, user, is_admin)
         for user in ("u-reader", "u-other"):
             store.set_ha_user_role(user, READER, "test")
+
+        def bulk(prefix: str, user: str, count: int) -> None:
+            sql(
+                "INSERT INTO access.session (id, idp, subject, created_at, expires_at, kind,"
+                " state, role) SELECT %s || i, 'ha', %s, now() - i * interval '1 second',"
+                " now() + interval '30 days', 'connector', 'confirmed', 'xomtra.Reader'"
+                " FROM generate_series(1, %s) i",
+                (prefix, user, count),
+            )
+
         store.ha_directory_sync([DirectoryEntry(u, True, a) for u, a in USERS.items()])
-        return Env("postgres", store, put, get, listed)
+        return Env("postgres", store, put, get, listed, bulk)
 
     try:
         yield make
@@ -912,35 +928,56 @@ async def test_a_connector_name_from_the_client_is_escaped(env: Env, user: str) 
     assert "&#x27;&quot;&gt;&lt;img src=x onerror=alert(2)&gt;" in page
 
 
-@pytest.mark.skipif(not DSN, reason="needs XOMTRA_TEST_PG_DSN")
-async def test_an_old_own_connector_behind_500_newer_ones(pg: Callable[[], Env]) -> None:
-    """O277-4, the limit pinned: ``sessions()`` lists the newest 500 connectors, so the
-    owner cannot disconnect an older own one (refused and audited, fail-closed) and does
-    not see it; an admin still can through /access/disconnect."""
-    psycopg2 = pytest.importorskip("psycopg2")
-    extensions = pytest.importorskip("psycopg2.extensions")
-
-    env = pg()
-    env.put("s-old", "u-reader", created=datetime.now(UTC) - timedelta(days=2))
-    store = env.store
-    assert isinstance(store, PostgresAccessStore)
-    assert DSN
-    name = extensions.parse_dsn(store._dsn)["dbname"]
-    with closing(psycopg2.connect(DSN, dbname=name)) as conn, conn, conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO access.session (id, idp, subject, created_at, expires_at, kind)"
-            " SELECT 'n-' || i, 'ha', 'u-other', now() - i * interval '1 second',"
-            " now() + interval '30 days', 'connector' FROM generate_series(1, 500) i"
-        )
-    env.spy()
+async def test_an_old_own_connector_behind_500_newer_ones(env: Env) -> None:
+    """N-047 (fixed in #277 918c458): the owner's connectors are looked up by owner, so
+    500 newer connectors of another user (who could create them) neither hide an older
+    own connector nor stop its owner from disconnecting it. The other user's connectors
+    stay invisible and untouchable for the owner, also when they are older."""
+    old = datetime.now(UTC) - timedelta(days=2)
+    env.put("s-old", "u-reader", created=old)
+    env.put("s-old-other", "u-other", created=old - timedelta(hours=1))
+    env.bulk("n-", "u-other", 500)
+    env.bulk("r-", "u-reader", 3)  # newer own ones as well
     gui = Gui(env)
     async with await gui.client("u-reader") as client:
         page = (await client.get(f"{PREFIX}/tokens")).text
-        resp = await client.post(DISCONNECT, data={"id": "s-old"}, headers=POST)
-    assert "s-old" not in page
-    assert resp.status_code == 303
-    assert env.get("s-old")["revoked_at"] is None
-    assert [r.outcome for r in gui.records("connector_disconnect")] == ["error"]
-    async with await gui.client("u-admin") as client:
-        await client.post(f"{PREFIX}/access/disconnect", data={"id": "s-old"}, headers=POST)
-    assert env.get("s-old")["revoked_at"] is not None
+        foreign = await client.post(DISCONNECT, data={"id": "s-old-other"}, headers=POST)
+        newest_foreign = await client.post(DISCONNECT, data={"id": "n-1"}, headers=POST)
+        own = await client.post(DISCONNECT, data={"id": "s-old"}, headers=POST)
+    assert "s-old'" in page
+    assert "r-3'" in page
+    assert "s-old-other" not in page
+    assert "n-1'" not in page
+    assert (foreign.status_code, newest_foreign.status_code, own.status_code) == (303,) * 3
+    assert env.get("s-old-other")["revoked_at"] is None
+    assert env.get("n-1")["revoked_at"] is None
+    assert env.get("s-old")["revoked_by"] == "ha:u-reader"
+    assert [a[0] for a in _revokes(env)] == ["s-old"]
+    outcomes = [r.outcome for r in gui.records("connector_disconnect")]
+    assert outcomes == ["error", "error", "ok"]
+
+
+async def test_the_owner_lookup_does_not_match_look_alike_subjects(env: Env) -> None:
+    """The owner lookup matches the exact principal: other identity providers, subjects
+    that only start with, contain or differ in case from the user's id are not theirs."""
+    now = datetime.now(UTC)
+    env.put("s-reader", "u-reader")
+    for sid, user in (
+        ("x-prefix", "u-reader2"),
+        ("x-case", "U-READER"),
+        ("x-like", "u-reade_"),
+        ("x-pct", "u-%"),
+        ("x-space", "u-reader "),
+        ("x-colon", "u-reader:x"),
+    ):
+        env.put(sid, user, created=now)
+    gui = Gui(env)
+    async with await gui.client("u-reader") as client:
+        page = (await client.get(f"{PREFIX}/tokens")).text
+        for sid in ("x-prefix", "x-case", "x-like", "x-pct", "x-space", "x-colon"):
+            await client.post(DISCONNECT, data={"id": sid}, headers=POST)
+            assert f"'{sid}'" not in page
+    assert "'s-reader'" in page
+    for sid in ("x-prefix", "x-case", "x-like", "x-pct", "x-space", "x-colon"):
+        assert env.get(sid)["revoked_at"] is None
+    assert not _revokes(env)
