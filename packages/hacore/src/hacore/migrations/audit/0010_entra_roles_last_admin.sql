@@ -30,10 +30,12 @@ DECLARE
   active boolean;
 BEGIN
   PERFORM pg_advisory_xact_lock(hashtext('access.entra_user.admins'));
-  IF new_role IS NOT NULL AND NOT EXISTS (SELECT 1 FROM access.role WHERE name = new_role AND deleted_at IS NULL)
-    THEN
-    RETURN 'unknown_role';
-  END IF;
+  -- Under REPEATABLE READ or SERIALIZABLE the snapshot predates the lock: locking the
+  -- active admins' rows fails with a serialization error if another change has
+  -- committed since, so the checks below never read a stale admin (N268-2).
+  PERFORM 1 FROM access.entra_user
+  WHERE role = 'xomtra.Admin' AND is_active OR principal IN (p, by_principal)
+  FOR UPDATE;
   IF by_principal IS NOT NULL
     AND access.principal_role(by_principal) IS DISTINCT FROM 'xomtra.Admin' THEN
     RETURN 'not_admin';
@@ -51,6 +53,11 @@ BEGIN
     ) THEN
     RETURN 'last_admin';
   END IF;
+  IF new_role IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM access.role WHERE name = new_role AND deleted_at IS NULL
+  ) THEN
+    RETURN 'unknown_role';
+  END IF;
   UPDATE access.entra_user
   SET role = new_role, changed_at = now(), changed_by = left(by_user, 200)
   WHERE principal = p;
@@ -64,7 +71,8 @@ GRANT EXECUTE ON FUNCTION access.set_entra_user_role(text, text, text, text)
 REVOKE UPDATE ON access.entra_user FROM ${audit_admin_user};
 
 -- A listing stamps the directory's age only if it is a non-empty array of entries with
--- a string id (review of #264); anything else changes nothing.
+-- a string id and both flags as booleans (review of #264, N268-3); anything else
+-- changes nothing.
 CREATE OR REPLACE FUNCTION access.ha_directory_sync(users jsonb)
 RETURNS integer
 LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
@@ -73,8 +81,8 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
       AND NOT EXISTS (
         SELECT 1 FROM jsonb_array_elements(users) AS x
         WHERE jsonb_typeof(x) <> 'object' OR jsonb_typeof(x -> 'id') IS DISTINCT FROM 'string'
-          OR coalesce(jsonb_typeof(x -> 'is_active'), 'boolean') <> 'boolean'
-          OR coalesce(jsonb_typeof(x -> 'is_admin'), 'boolean') <> 'boolean'
+          OR jsonb_typeof(x -> 'is_active') IS DISTINCT FROM 'boolean'
+          OR jsonb_typeof(x -> 'is_admin') IS DISTINCT FROM 'boolean'
       ) AS ok
     WHERE jsonb_typeof(users) = 'array'
   ), listed AS (

@@ -274,7 +274,8 @@ def test_two_admins_with_mixed_new_roles_at_once(pg: Any) -> None:
     for _ in range(15):
         for p in ("entra:t:a", "entra:t:b"):
             _as(pg, None, "UPDATE access.entra_user SET role = %s WHERE principal = %s", (ADMIN, p))
-        results = _race(pg, [("entra:t:a", None), ("entra:t:b", "x.Energy")], "READ COMMITTED")
+        # A known role (an unknown one is refused before any change, review of #268 L2).
+        results = _race(pg, [("entra:t:a", None), ("entra:t:b", READER)], "READ COMMITTED")
         assert sorted(results) == ["last_admin", "ok"], results
         assert _admins(pg) == 1
 
@@ -282,14 +283,8 @@ def test_two_admins_with_mixed_new_roles_at_once(pg: Any) -> None:
 @pytest.mark.parametrize(
     "isolation",
     [
-        pytest.param(
-            "REPEATABLE READ",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="N268-2 (low): under REPEATABLE READ the snapshot is taken before the "
-                "advisory lock, so both demotions see the other admin and both pass",
-            ),
-        ),
+        # N268-2 fixed in 0010: the admins' rows are locked FOR UPDATE.
+        "REPEATABLE READ",
         "SERIALIZABLE",
     ],
 )
@@ -342,7 +337,8 @@ def test_set_entra_user_role_is_the_gui_s_alone(pg: Any) -> None:
         "has_function_privilege(%s, p.oid, 'EXECUTE'), "
         "has_function_privilege(%s, p.oid, 'EXECUTE'), "
         "has_function_privilege('public', p.oid, 'EXECUTE') "
-        "FROM pg_proc p WHERE p.oid = 'access.set_entra_user_role(text, text, text)'::regprocedure",
+        "FROM pg_proc p "
+        "WHERE p.oid = 'access.set_entra_user_role(text, text, text, text)'::regprocedure",
         (GUI, MCP, ROLES["ops_user"]),
     )
     assert rows == [(True, ["search_path=pg_catalog, pg_temp"], True, False, False, False)]
@@ -457,14 +453,8 @@ def test_a_well_formed_listing_still_renews(pg: Any) -> None:
         '[{"id": "a", "is_active": true, "is_admin": null}]',
         '[{"id": "a", "is_active": 0, "is_admin": false}]',
         '[{"id": "a", "is_active": true, "is_admin": "false"}]',
-        pytest.param(
-            '[{"id": "a", "is_active": true}]',
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="N268-3 (low, rest): a missing is_admin keeps the old admin flag and "
-                "still renews the age (the admin GUI always sends it)",
-            ),
-        ),
+        # N268-3 (rest) fixed in 0010: both flags are required.
+        '[{"id": "a", "is_active": true}]',
     ],
 )
 def test_flags_that_are_no_json_booleans_are_the_wrong_shape(pg: Any, listing: str) -> None:

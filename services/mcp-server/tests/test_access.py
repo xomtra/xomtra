@@ -908,8 +908,9 @@ def _last_admin_through_the_store(admin: PostgresAccessStore) -> None:
     assert admin.principal_role("entra:t:a") == "xomtra.Admin"
     assert admin.set_entra_user_role("entra:t:nobody", "xomtra.Reader", "adm") is False
     # L1 and L2: refused in SQL, mapped to RoleChangeRefused.
+    admin.entra_user_seen("entra:t:b", "B", "b", None)
     with pytest.raises(RoleChangeRefused, match="unknown_role"):
-        admin.set_entra_user_role("entra:t:a", "x.Energy", "adm")
+        admin.set_entra_user_role("entra:t:b", "x.Energy", "adm")
     with pytest.raises(RoleChangeRefused, match="not_admin"):
         admin.set_entra_user_role("entra:t:a", "xomtra.Admin", "adm", "entra:t:nobody")
 

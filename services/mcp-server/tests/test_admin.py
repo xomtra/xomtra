@@ -573,4 +573,4 @@ async def test_a_caller_demoted_meanwhile_is_refused() -> None:
     assert resp.status_code == 403
     assert access.entra["entra:t:new"].role is None
     (denied,) = [r for r in audit.records if r.tool == "admin:access_role"]
-    assert (denied.decision, denied.error) == ("denied", "not an admin")
+    assert (denied.decision, denied.error) == ("denied", "not_admin")

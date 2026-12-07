@@ -314,7 +314,9 @@ def test_connector_role_gets_no_function_that_sets_admin_activity_or_role(
         connect, MCP, "SELECT access.entra_user_seen('entra:t:new', 'N', 'n', 'xomtra.Admin')"
     )
     assert not _try(
-        connect, MCP, """SELECT access.ha_directory_sync('[{"id":"n","is_admin":true}]')"""
+        connect,
+        MCP,
+        """SELECT access.ha_directory_sync('[{"id":"n","is_active":true,"is_admin":true}]')""",
     )
     assert not _try(connect, MCP, "SELECT access.principal_role('ha:n')")
 
@@ -469,7 +471,11 @@ def test_new_ha_row_from_the_connector_is_corrected_by_the_admin_gui(pg: tuple[A
     _as(connect, GUI, "SELECT access.ha_user_seen('new', 'N', false)")
     assert _as(connect, GUI, "SELECT access.principal_role('ha:new')") == [(None,)]
     _as(connect, MCP, "SELECT access.ha_user_seen_connector('ghost', 'G', true)")
-    _as(connect, GUI, """SELECT access.ha_directory_sync('[{"id":"new","is_admin":false}]')""")
+    _as(
+        connect,
+        GUI,
+        """SELECT access.ha_directory_sync('[{"id":"new","is_active":true,"is_admin":false}]')""",
+    )
     assert _as(connect, GUI, "SELECT access.principal_role('ha:ghost')") == [(None,)]
 
 

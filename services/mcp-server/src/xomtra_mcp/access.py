@@ -395,10 +395,8 @@ class MemoryAccessStore:
     ) -> bool:
         """Raises :class:`LastAdminError` instead of removing the last active admin."""
         with self._lock:
-            if role is not None and role not in ROLES:
-                raise RoleChangeRefused("unknown role")
             if by is not None and self._role_of(by) != ADMIN:
-                raise RoleChangeRefused("not an admin")
+                raise RoleChangeRefused("not_admin")
             row = self.entra.get(user)
             if row is None:
                 return False
@@ -407,6 +405,8 @@ class MemoryAccessStore:
             )
             if row.role == ADMIN and row.is_active and role != ADMIN and not others:
                 raise LastAdminError(user)
+            if role is not None and role not in ROLES:
+                raise RoleChangeRefused("unknown_role")
             row.role, row.changed_at, row.changed_by = role, datetime.now(UTC), changed_by
             return True
 

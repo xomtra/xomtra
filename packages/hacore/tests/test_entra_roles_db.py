@@ -216,6 +216,7 @@ def test_no_direct_update_of_entra_users(pg: Any) -> None:
         '["a"]',
         '[{"id":"a","is_active":"yes"}]',
         '[{"id":"a","is_admin":1}]',
+        '[{"id":"a","is_admin":true}]',  # N268-3: both flags are required
     ],
 )
 def test_malformed_listings_change_nothing(pg: Any, listing: str) -> None:
@@ -225,7 +226,12 @@ def test_malformed_listings_change_nothing(pg: Any, listing: str) -> None:
     age = _as(pg, None, "SELECT now() - listed_at > interval '19 days' FROM access.ha_directory")
     assert age == [(True,)]
     assert _as(pg, None, "SELECT is_active, is_admin FROM access.ha_user") == [(True, True)]
-    _as(pg, GUI, "SELECT access.ha_directory_sync(%s::jsonb)", ('[{"id":"a","is_admin":true}]',))
+    _as(
+        pg,
+        GUI,
+        "SELECT access.ha_directory_sync(%s::jsonb)",
+        ('[{"id":"a","is_active":true,"is_admin":true}]',),
+    )
     assert _as(
         pg, None, "SELECT now() - listed_at < interval '1 minute' FROM access.ha_directory"
     ) == [(True,)]
