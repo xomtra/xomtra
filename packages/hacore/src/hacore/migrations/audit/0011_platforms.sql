@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS access.platform (
     host = 'loopback'
     OR (length(host) <= 253
       AND host ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
-      AND host !~ '\.[0-9]+$')
+      AND host !~ '\.[0-9][^.]*$')  -- no IPs or numeric hosts (0x7f.0x1)
   ),
   enabled    boolean NOT NULL DEFAULT true,
   changed_at timestamptz NOT NULL DEFAULT now(),

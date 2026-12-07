@@ -2370,12 +2370,14 @@ class AdminApp:
         for item in items:
             switch = "Switch off" if item.enabled else "Switch on"
             remove = (
-                "" if item.host == LOOPBACK else self._platform_form(item.host, "remove", "Remove")
+                ""
+                if item.host == LOOPBACK
+                else self._platform_form(item.host, "remove", "Remove platform")
             )
             rows.append(
                 [
                     platform_label(item.host),
-                    "on" if item.enabled else "off",
+                    "switched on" if item.enabled else "switched off",
                     item.changed_at,
                     item.changed_by,
                     self._platform_form(item.host, "off" if item.enabled else "on", switch)

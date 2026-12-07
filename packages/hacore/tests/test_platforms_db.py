@@ -122,6 +122,8 @@ def test_only_host_names_are_stored(pg: Any) -> None:
         "192.0.2.1",
         "10.0.0.1",
         "example.123",
+        "0x7f.1",
+        "0x7f.0x1",
         "",
         None,
     ):

@@ -40,7 +40,8 @@ def host_name(text: str) -> str | None:
     host = text.strip().lower().rstrip(".")
     if host == LOOPBACK:
         return host
-    if len(host) > 253 or not _HOST.match(host) or host.replace(".", "").isdigit():
+    # A last label that starts with a digit is an IP address or a numeric host (0x7f.0x1).
+    if len(host) > 253 or not _HOST.match(host) or host.rsplit(".", 1)[-1][0].isdigit():
         return None
     return host
 
