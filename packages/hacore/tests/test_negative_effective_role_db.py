@@ -501,26 +501,17 @@ def test_no_new_token_without_an_owner_after_the_upgrade(pg: Any) -> None:
     upgrade. A token without an owner issued later (an old admin GUI during a rolling
     upgrade, a bug, a stolen GUI role) must not escape that: refused at the insert, or
     ended no later than the old ones."""
-    import psycopg2
 
     migrate(pg)
-    code: str | None = None
-    try:
-        run(
-            pg,
-            GUI,
-            "INSERT INTO access.token (id, token_hash, owner, description, role) "
-            "VALUES ('late', %s, 'x', 'd', 'xomtra.Admin')",
-            (digest("late"),),
-        )
-    except psycopg2.Error as err:
-        code = err.pgcode
-    if code is not None:
-        # Refused for the right reason: a constraint, a trigger or a missing grant,
-        # not an unrelated error (wrong column, syntax).
-        if code not in {"23502", "23514", "P0001", "42501"}:
-            pytest.fail(f"refused for another reason: {code}")
-        return
+    # The fix of #264 (trigger access.token_without_owner) lets the insert through and
+    # caps its end; every check below always runs.
+    run(
+        pg,
+        GUI,
+        "INSERT INTO access.token (id, token_hash, owner, description, role) "
+        "VALUES ('late', %s, 'x', 'd', 'xomtra.Admin')",
+        (digest("late"),),
+    )
     rest = one(pg, None, "SELECT expires_at - now() FROM access.token WHERE id = 'late'")
     assert rest is not None
     assert rest.total_seconds() <= 30 * 86400 + 60
