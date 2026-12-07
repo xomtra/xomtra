@@ -223,13 +223,10 @@ OAuth client), which tool and arguments, the decision, the outcome, rows and dur
 where the MCP role may only `INSERT`. Writing is **fail-closed**: if the record cannot be
 stored, the caller gets an error instead of the data.
 
-The same table holds events that are no tool call, named by a prefix: actions in the admin
-GUI (`admin:<action>`) and events of the database itself (`access:<event>`). For these,
-`allowed` means the event happened and was recorded. `access:token_without_owner` is the
-end of a token without an owner (30 days after the upgrade of 0010, or after its
-creation), written once per token by the database. The readers of `audit.tool_call` are
-the page *Audit Log* (lists every record), retention and the upgrade check of 0003;
-none counts decisions (pinned by a test).
+The table also holds events that are no tool call: admin GUI actions (`admin:<action>`)
+and database events (`access:<event>`, such as `access:token_without_owner`, the end of
+an ownerless token, once per token); `allowed` means the event was recorded. Its readers
+(the page *Audit Log*, retention, the upgrade check of 0003) count no decisions (a test).
 
 ## 6. Admin GUI
 
