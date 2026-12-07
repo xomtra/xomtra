@@ -205,9 +205,12 @@ CONFIRM_REFUSED: dict[str, str] = {
     "platform": "The connector's platform is not allowed (page Allowed platforms).",
     "code": "The pairing code has six digits.",
     "unknown_role": "Choose the role xomtra.Reader or xomtra.Admin.",
-    "not_allowed": "Only the owner of a connector or an admin confirms it, and an owner who "
-    "is no admin only with their own role. Check your role on the page Users.",
 }
+# A foreign connector answers like an unknown one (negative tests #278).
+CONFIRM_REFUSED["not_allowed"] = CONFIRM_REFUSED["unknown"] = (
+    "Only the owner of a connector or an admin confirms it, and an owner who "
+    "is no admin only with their own role. Check your role on the page Users."
+)
 # Ingress users whose HA user was recorded lately (no database write per request).
 INGRESS_SEEN_SECONDS = 300
 # HA's user directory behind Ingress: an administrator demoted in HA loses Admin within this.
