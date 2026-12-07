@@ -8,10 +8,12 @@ Like test_migrations.py these need ``XOMTRA_TEST_PG_DSN`` (a Postgres superuser)
 from __future__ import annotations
 
 import os
+import re
 import threading
 import uuid
 from collections.abc import Iterator
 from contextlib import closing
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -346,3 +348,23 @@ def test_ownerless_tokens_are_audited_once_at_the_upgrade() -> None:
         with root.cursor() as cur:
             cur.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
         root.close()
+
+
+def test_readers_of_the_audit_table_are_pinned() -> None:
+    """Review of #268: audit.tool_call also holds events that are no tool call
+    (``admin:*``, ``access:*``, docs/security.md section 5). Its readers list records or
+    delete old ones; none counts decisions. A new reader is checked against that."""
+    root = Path(__file__).resolve().parents[3]
+    readers = sorted(
+        str(path.relative_to(root))
+        for base in ("packages/hacore/src", "services/mcp-server/src", "services/ingest")
+        for path in (root / base).rglob("*")
+        if path.suffix in {".py", ".sql"}
+        and re.search(r"FROM\s+audit\.tool_call", path.read_text(), re.IGNORECASE)
+    )
+    assert readers == [
+        "packages/hacore/src/hacore/migrations/audit/0003_time_zone_upgrade.sql",
+        "packages/hacore/src/hacore/migrations/audit/0010_entra_roles_last_admin.sql",
+        "packages/hacore/src/hacore/migrations/audit/R_audit_retention.sql",
+        "services/mcp-server/src/xomtra_mcp/admin/app.py",
+    ]
