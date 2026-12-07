@@ -108,7 +108,10 @@ class Admin:
         self.auth_mode = auth_mode
         if auth_mode == "entra":
             self.sub = f"{TENANT}:o-admin"
-            self.access.entra_user_seen(f"entra:{self.sub}", "Adam", "adam@example.org", ADMIN)
+            self.access.entra_user_seen(f"entra:{self.sub}", "Adam", "adam@example.org", None)
+            self.access.set_entra_user_role(
+                f"entra:{self.sub}", ADMIN, "test"
+            )  # ADR 126 A2: no seeding
         else:
             self.sub = "u-admin"
             self.access.ha_user_seen("u-admin", "Adam", True)
@@ -277,6 +280,8 @@ async def test_setup_page_refuses_other_roles_and_cross_site_posts(
     async with running_fake_ha() as (_, ha_url), running_thief() as (thief, evil):
         gui = Admin(auth_mode, ha_url, monkeypatch)
         if auth_mode == "entra":
+            gui.access.entra_user_seen("entra:t:other-admin", "Other", "o", None)
+            gui.access.set_entra_user_role("entra:t:other-admin", ADMIN, "test")  # not the last
             gui.access.set_entra_user_role(f"entra:{gui.sub}", READER, "test")
         else:
             gui.access.ha_user_seen("u-admin", "Adam", False)

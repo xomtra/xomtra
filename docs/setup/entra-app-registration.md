@@ -95,10 +95,10 @@ and have no access until then (only `whoami`). After the last admin left, issue 
 link with `xomtra-admin setup-link --force`. A user is recognised by tenant id and object
 id (`entra:<tid>:<oid>`), never by e-mail.
 
-Installations from before 0.11 keep working: when a user signs in for the first time
-after the upgrade, their app role (`xomtra.Admin` or `xomtra.Reader`) becomes their first
-role in xomtra; afterwards only the page Users changes it. The `whoami` tool shows the
-role xomtra gives. What each role may do is described in
+Entra ID only says who a user is: app roles and groups give no role in xomtra (ADR 126).
+Roles already given in xomtra stay after an upgrade; a user without one gets it on the
+page Users. The last active `xomtra.Admin` cannot lose the role there; give another
+user the role first. The `whoami` tool shows the role xomtra gives. What each role may do is described in
 [Catalog and MCP data tools](mcp-tools.md).
 
 ## 7. Recommended hardening

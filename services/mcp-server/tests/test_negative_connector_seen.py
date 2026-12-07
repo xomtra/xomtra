@@ -128,7 +128,8 @@ def test_memory_store_matches_the_database_rules() -> None:
     assert store.principal_role("ha:r") == "xomtra.Reader"
     assert store.principal_role("ha:off") is None
     assert not store.users["off"].is_active
-    store.entra_user_seen("entra:t:off", "O", "o", "xomtra.Admin")
+    store.entra_user_seen("entra:t:off", "O", "o", None)
+    store.set_entra_user_role("entra:t:off", "xomtra.Admin", "test")  # ADR 126 A2: no seeding
     store.entra["entra:t:off"].is_active = False
     assert store.entra_user_seen_connector("entra:t:off", "O", "o") is None
     assert not store.entra["entra:t:off"].is_active

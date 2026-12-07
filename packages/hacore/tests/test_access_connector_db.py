@@ -165,31 +165,22 @@ def test_entra_first_role_only_from_the_admin_gui(pg: tuple[Any, str]) -> None:
     seen = "SELECT access.entra_user_seen_connector(%s, %s, %s)"
     assert _as(connect, MCP, seen, ("entra:t:a", "A", "a")) == [(None,)]
     assert _role(connect, "entra:t:a") is None
-    # The first sign-in to the admin GUI takes the app role over, once.
+    # ADR 126 A2 (migration 0010): the admin GUI's sign-in takes no app role over either.
     gui = "SELECT access.entra_user_seen(%s, %s, %s, %s)"
-    assert _as(connect, GUI, gui, ("entra:t:a", "A", "a", "xomtra.Admin")) == [("xomtra.Admin",)]
+    assert _as(connect, GUI, gui, ("entra:t:a", "A", "a", "xomtra.Admin")) == [(None,)]
+    assert _as(connect, MCP, seen, ("entra:t:a", "A", "a")) == [(None,)]
+    set_role = "SELECT access.set_entra_user_role(%s, %s, 'adm')"
+    assert _as(connect, GUI, set_role, ("entra:t:a", "xomtra.Admin")) == [("ok",)]
     assert _as(connect, GUI, gui, ("entra:t:a", "A", "a", "xomtra.Reader")) == [("xomtra.Admin",)]
     assert _as(connect, MCP, seen, ("entra:t:a", "A", "a")) == [("xomtra.Admin",)]
     # A role an admin removed stays removed.
     _as(connect, GUI, gui, ("entra:t:b", "B", "b", None))
-    _as(
-        connect,
-        GUI,
-        "UPDATE access.entra_user SET role = NULL, changed_at = now(), changed_by = 'adm' "
-        "WHERE principal = 'entra:t:b'",
-    )
+    _as(connect, GUI, set_role, ("entra:t:b", "xomtra.Reader"))
+    _as(connect, GUI, set_role, ("entra:t:b", None))
     assert _as(connect, GUI, gui, ("entra:t:b", "B", "b", "xomtra.Admin")) == [(None,)]
-    # A row the admin GUI recorded without an app role keeps no role when one comes later.
-    _as(connect, GUI, gui, ("entra:t:c", "C", "c", None))
-    assert _as(connect, GUI, gui, ("entra:t:c", "C", "c", "xomtra.Admin")) == [(None,)]
     # A connector row whose role an admin set before the first admin GUI sign-in keeps it.
     _as(connect, MCP, seen, ("entra:t:d", "D", "d"))
-    _as(
-        connect,
-        GUI,
-        "UPDATE access.entra_user SET role = 'xomtra.Reader', changed_at = now(), "
-        "changed_by = 'adm' WHERE principal = 'entra:t:d'",
-    )
+    _as(connect, GUI, set_role, ("entra:t:d", "xomtra.Reader"))
     assert _as(connect, GUI, gui, ("entra:t:d", "D", "d", "xomtra.Admin")) == [("xomtra.Reader",)]
 
 

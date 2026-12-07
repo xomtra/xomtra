@@ -63,10 +63,12 @@ from xomtra_mcp import __version__
 from xomtra_mcp.access import (
     ADMIN,
     DIRECTORY_FRESH,
+    DIRECTORY_WARN,
     READER,
     AccessStore,
     AccessStoreError,
     DirectoryEntry,
+    LastAdminError,
     MemoryAccessStore,
     PostgresAccessStore,
     principal,
@@ -204,7 +206,9 @@ MCP_PORT = 8000  # the add-on's MCP port (config.yaml), when no mcp_url is set
 def _token_role(cap: str, user: str | None) -> str:
     """How the table names a token's role (ADR 097 B)."""
     if user is None:
-        return f"{e(cap)} <span class=muted>(fixed, from before)</span>"
+        return (
+            f"{e(cap)} <span class=muted>(fixed, no owner: ends 30 days after the upgrade)</span>"
+        )
     if cap == ADMIN:
         return "<span class=muted>role of the user</span>"
     return f"{e(cap)} <span class=muted>(at most)</span>"
@@ -832,19 +836,12 @@ class AdminApp:
         return await self._entra_signed_in(claims, str(tx_data.get("bootstrap") or ""))
 
     async def _entra_signed_in(self, claims: dict[str, Any], code: str) -> Response:
-        """The role is xomtra's own (ADR 097 B1); Entra's app roles only give a new user
-        a first role. A valid one-time code makes the user an admin (ADR 097 B3)."""
+        """The role is xomtra's own (ADR 097 B1); Entra only says who the user is, its app
+        roles give no role (ADR 126 A2). A valid one-time code makes the user an admin
+        (ADR 097 B3)."""
         tid, oid = claims.get("tid"), claims.get("oid")
         if not isinstance(tid, str) or not isinstance(oid, str) or not tid or not oid:
             return self._login_failed("Entra ID sent no tenant or object id.")
-        app_roles = {str(r) for r in claims.get("roles") or []}
-        app_role = (
-            ADMIN
-            if self.settings.admin_role in app_roles
-            else READER
-            if READER in app_roles
-            else None
-        )
         subject = f"{tid}:{oid}"
         who = f"entra:{subject}"
         user: dict[str, Any] = {
@@ -857,7 +854,7 @@ class AdminApp:
         }
         try:
             role = await asyncio.to_thread(
-                self.access.entra_user_seen, who, user["name"], user["username"], app_role
+                self.access.entra_user_seen, who, user["name"], user["username"], None
             )
             used = bool(code) and await asyncio.to_thread(
                 self.codes.use, code, bootstrap.ADMIN, user["username"] or who
@@ -1068,6 +1065,7 @@ class AdminApp:
         if ha.get("error"):
             body += connection_error(ha)
         body += data_account_warning(ha)
+        body += await self._directory_age_warning()
         body = self._instance_banner(await self.reset.state()) + body
         if disk and disk[1]:
             body += disk[1]
@@ -2019,8 +2017,17 @@ class AdminApp:
                 "only its hash is stored.</p>" + form + listing
             )
             return HTMLResponse(page("MCP tokens", body, user.get("username")))
+        ownerless = sum(1 for t in items if t.user_principal is None and t.active())
         body = (
-            "<p class=muted>Each device or app gets its own token. A token has your role in "
+            (
+                f"<p class=warn>{ownerless} active token(s) have no owner (issued before "
+                "users had roles). They keep their fixed role until they end, 30 days "
+                "after the upgrade at the latest (ADR 126): issue a new token for its user "
+                "and revoke the old one.</p>"
+                if ownerless
+                else ""
+            )
+            + "<p class=muted>Each device or app gets its own token. A token has your role in "
             "xomtra, like a long-lived token in Home Assistant; you can limit it to the role "
             "xomtra.Reader. A token is shown once; only its hash is stored. Revoked tokens "
             "and changed roles take effect within 30 seconds.</p>"
@@ -2215,7 +2222,9 @@ class AdminApp:
                 "everywhere for them here.</p>"
             )
         else:
-            directory = self._directory_note(read, listed=listed)
+            directory = await self._directory_age_warning() + self._directory_note(
+                read, listed=listed
+            )
         return (
             "<h2>Home Assistant users</h2>"
             "<p class=muted>Home Assistant says who someone is, xomtra gives the role. "
@@ -2225,6 +2234,27 @@ class AdminApp:
             "list after their first sign-in.</p>"
             + directory
             + table(["user", "last seen", "role", ""], rows, trusted_html={2, 3})
+        )
+
+    async def _directory_age_warning(self) -> str:
+        """ADR 126 O13: from day 5 of the directory's age, before the deadlines bite
+        (Admin as Reader after 7 days, no access after 30); only with the HA sign-in."""
+        if self.settings.auth_mode != "ha":
+            return ""
+        try:
+            listed = await asyncio.to_thread(self.access.ha_directory_listed_at)
+        except AccessStoreError:
+            return ""
+        age = datetime.now(UTC) - listed if listed is not None else None
+        if age is not None and age < DIRECTORY_WARN:
+            return ""
+        days = f"{age.days} days" if age is not None else "never"
+        return (
+            f"<p class=warn>The list of Home Assistant users was last read: {e(days)} "
+            "ago. After 7 days administrators of xomtra act as xomtra.Reader, after 30 "
+            "days nobody has access (only whoami). An administrator of Home Assistant "
+            f"signs in here to read it: <a href='{prefix()}/login?start=1'>Refresh the list "
+            "of users</a>.</p>"
         )
 
     def _directory_note(self, read: datetime | None, *, listed: bool) -> str:
@@ -2392,7 +2422,26 @@ class AdminApp:
             return HTMLResponse(page("Users", "<p class=bad>Not allowed.</p>", None), 400)
         setter = self.access.set_entra_user_role if entra else self.access.set_ha_user_role
         try:
-            done = await asyncio.to_thread(setter, key, role or None, user.get("username"))
+            try:
+                done = await asyncio.to_thread(setter, key, role or None, user.get("username"))
+            except LastAdminError:
+                await self._audit(
+                    "access_role",
+                    user,
+                    decision="denied",
+                    outcome="denied",
+                    arguments={"user": key, "role": role or None},
+                    error="the last active admin",
+                )
+                return HTMLResponse(
+                    page(
+                        "Users",
+                        "<p class=bad>This is the last active admin of xomtra: give another "
+                        "user the role xomtra.Admin first.</p>",
+                        None,
+                    ),
+                    409,
+                )
             await self._audit(
                 "access_role",
                 user,

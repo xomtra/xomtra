@@ -86,8 +86,10 @@ def _users(connect: Any) -> None:
         ('[{"id":"a","is_admin":true},{"id":"r"},{"id":"n"},{"id":"off","is_active":false}]',),
     )
     seen = "SELECT access.entra_user_seen(%s, %s, %s, %s)"
-    gui(seen, ("entra:t:e", "Eva", "e", ADMIN))
-    gui(seen, ("entra:t:m", "Ema", "m", READER))
+    set_role = "SELECT access.set_entra_user_role(%s, %s, 'adm')"
+    for p, name, role in (("entra:t:e", "Eva", ADMIN), ("entra:t:m", "Ema", READER)):
+        gui(seen, (p, name, name[0].lower(), None))  # ADR 126 A2: no seeding
+        gui(set_role, (p, role))
 
 
 def _directory_age(connect: Any, days: float) -> None:

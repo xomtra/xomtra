@@ -5,6 +5,7 @@ import io
 import json
 import zipfile
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -796,6 +797,8 @@ def test_writers_and_readers_of_the_directory_are_pinned() -> None:
         "packages/hacore/src/hacore/migrations/audit/0007_session_without_directory.sql": 3,
         # ADR 126 C (RM-043 PR 2): ha_directory_sync stamps the age of the directory.
         "packages/hacore/src/hacore/migrations/audit/0009_effective_role.sql": 4,
+        # RM-043 PR 2b: ha_directory_sync accepts only entries with a string id.
+        "packages/hacore/src/hacore/migrations/audit/0010_entra_roles_last_admin.sql": 2,
         "services/mcp-server/src/xomtra_mcp/access.py": 13,
         "services/mcp-server/src/xomtra_mcp/admin/app.py": 3,
     }
@@ -857,3 +860,22 @@ async def test_only_ingress_turns_the_directory_deadlines_off(mode: str, enabled
     assert access.directory_deadlines is enabled
     changes = [r for r in audit.records if r.tool == "admin:ha_directory_deadlines"]
     assert [r.arguments for r in changes] == [{"enabled": enabled}]
+
+
+@pytest.mark.parametrize(("days", "warned"), [(4.9, False), (5.1, True), (40, True)])
+async def test_directory_age_is_warned_from_day_5(days: float, warned: bool) -> None:
+    """ADR 126 O13: the warning comes before the deadlines (7 and 30 days), only with the
+    sign-in through HA."""
+    from xomtra_mcp.access import MemoryAccessStore
+
+    access = MemoryAccessStore()
+    access.directory_listed_at = datetime.now(UTC) - timedelta(days=days)
+    web = {"base_url": BASE, "admin_session_key": SecretStr("s" * 40)}
+    ha = AdminSettings(auth_mode="ha", access_mode="local", ha_url="http://ha.invalid", **web)  # type: ignore[arg-type]
+    note = await AdminApp(
+        ha, data=None, audit=MemoryAuditSink(), access=access
+    )._directory_age_warning()
+    assert ("was last read" in note) is warned
+    ingress = AdminSettings(auth_mode="ingress", access_mode="local", ingress_proxy="172.30.32.2")
+    add_on = AdminApp(ingress, data=None, audit=MemoryAuditSink(), access=access)
+    assert await add_on._directory_age_warning() == ""

@@ -32,6 +32,7 @@ from xomtra_mcp.access import (
     NO_DIRECTORY_SESSION_DAYS,
     AccessStoreError,
     DirectoryEntry,
+    LastAdminError,
     MemoryAccessStore,
     PostgresAccessStore,
     expiry_warning,
@@ -306,7 +307,8 @@ async def test_directory_deadlines_of_tokens_and_sessions() -> None:
     access.ha_user_seen("a", "Adam", True)
     access.ha_user_seen("r", "Rita", False)
     access.set_ha_user_role("r", "xomtra.Reader", "Adam")
-    access.entra_user_seen("entra:t:e", "Eva", "e", "xomtra.Admin")
+    access.entra_user_seen("entra:t:e", "Eva", "e", None)
+    access.set_entra_user_role("entra:t:e", "xomtra.Admin", "test")  # ADR 126 A2: no seeding
     store = MemoryTokenStore(role_of=access.owner_role)
     adam = store.issue(
         owner="a",
@@ -367,14 +369,18 @@ async def test_entra_users_get_their_role_from_xomtra() -> None:
     other = identity_from_claims({"tid": "t", "oid": "b", "roles": []}, [])
     assert await roles(first) == ()  # first seen by the connector: waits for a role
     assert access.entra["entra:t:a"].role is None
-    # The first sign-in to the admin GUI takes the app role over.
+    # ADR 126 A2: the sign-in to the admin GUI takes no app role over either.
     access.entra_user_seen("entra:t:a", "A", "a", "xomtra.Admin")
+    assert await roles(first) == ()
+    access.set_entra_user_role("entra:t:a", "xomtra.Admin", "setup link")
     assert await roles(first) == ("xomtra.Admin",)
     assert await roles(other) == ()  # waits for a role
+    access.set_entra_user_role("entra:t:b", "xomtra.Admin", "admin")
     access.set_entra_user_role("entra:t:a", "xomtra.Reader", "admin")
-    assert await roles(first) == ("xomtra.Reader",)  # the app role no longer counts
-    access.set_entra_user_role("entra:t:b", "xomtra.Reader", "admin")
-    assert await roles(other) == ("xomtra.Reader",)
+    assert await roles(first) == ("xomtra.Reader",)  # the app role does not count
+    with pytest.raises(LastAdminError):  # the last active admin keeps the role
+        access.set_entra_user_role("entra:t:b", "xomtra.Reader", "admin")
+    assert await roles(other) == ("xomtra.Admin",)
 
     class Down(MemoryAccessStore):
         def entra_user_seen_connector(self, *args: Any) -> str | None:
@@ -390,7 +396,8 @@ async def test_policy_takes_entra_roles_from_xomtra() -> None:
 
     access = MemoryAccessStore()
     ident = identity_from_claims({"tid": "t", "oid": "a", "roles": ["xomtra.Admin"]}, [])
-    access.entra_user_seen("entra:t:a", "A", "a", "xomtra.Admin")  # admin GUI sign-in
+    access.entra_user_seen("entra:t:a", "A", "a", None)  # admin GUI sign-in
+    access.set_entra_user_role("entra:t:a", "xomtra.Admin", "test")  # ADR 126 A2: no seeding
     guard = PolicyMiddleware(
         Policy.load(None),
         MemoryAuditSink(),
@@ -401,6 +408,8 @@ async def test_policy_takes_entra_roles_from_xomtra() -> None:
     who, allowed = await guard._access()
     assert who.roles == ("xomtra.Admin",)
     assert allowed.can_call("ha_overview")
+    access.entra_user_seen("entra:t:b", "B", "b", None)
+    access.set_entra_user_role("entra:t:b", "xomtra.Admin", "test")  # not the last admin
     access.set_entra_user_role("entra:t:a", None, "admin")
     who, allowed = await guard._access()
     assert who.roles == ()

@@ -71,8 +71,14 @@ class Setup:
                 "reader": f"{TENANT}:o-reader",
                 "norole": f"{TENANT}:o-norole",
             }
-            self.access.entra_user_seen(f"entra:{self.ids['admin']}", SECRET_NAMES[0], "a", ADMIN)
-            self.access.entra_user_seen(f"entra:{self.ids['reader']}", SECRET_NAMES[2], "r", READER)
+            self.access.entra_user_seen(f"entra:{self.ids['admin']}", SECRET_NAMES[0], "a", None)
+            self.access.set_entra_user_role(
+                f"entra:{self.ids['admin']}", ADMIN, "test"
+            )  # ADR 126 A2: no seeding
+            self.access.entra_user_seen(f"entra:{self.ids['reader']}", SECRET_NAMES[2], "r", None)
+            self.access.set_entra_user_role(
+                f"entra:{self.ids['reader']}", READER, "test"
+            )  # ADR 126 A2: no seeding
             self.access.entra_user_seen(f"entra:{self.ids['norole']}", SECRET_NAMES[3], "n", None)
         else:
             self.ids = {"admin": "u-admin", "reader": "u-reader", "norole": "u-norole"}

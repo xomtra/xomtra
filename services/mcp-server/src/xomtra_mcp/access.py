@@ -39,6 +39,7 @@ DIRECTORY_FRESH = timedelta(hours=24)  # fixed hours, as in SQL (no calendar day
 # ADR 126 C, O13: how long HA's user directory carries a role (access.owner_role).
 DIRECTORY_ADMIN_DAYS = timedelta(days=7)
 DIRECTORY_USER_DAYS = timedelta(days=30)
+DIRECTORY_WARN = timedelta(days=5)  # the admin GUI warns from day 5
 # server_info warns this many days before a session ends.
 WARN_DAYS = 14
 ADMIN = "xomtra.Admin"
@@ -89,6 +90,10 @@ def capped(role: str | None, cap: str | None) -> str | None:
 
 class AccessStoreError(RuntimeError):
     """The access store is unavailable."""
+
+
+class LastAdminError(ValueError):
+    """The change would leave no active xomtra.Admin (ADR 126 A2)."""
 
 
 @dataclass(slots=True)
@@ -187,6 +192,8 @@ class AccessStore(Protocol):
     def ha_directory_sync(self, users: list[DirectoryEntry]) -> int: ...
 
     def ha_directory_deadlines(self, enabled: bool) -> bool: ...
+
+    def ha_directory_listed_at(self) -> datetime | None: ...
 
     # users of xomtra (ADR 097 B)
     def entra_user_seen(
@@ -301,6 +308,9 @@ class MemoryAccessStore:
             return None
         return READER if role == ADMIN and age >= DIRECTORY_ADMIN_DAYS else role
 
+    def ha_directory_listed_at(self) -> datetime | None:
+        return self.directory_listed_at
+
     def ha_directory_deadlines(self, enabled: bool) -> bool:
         changed = self.directory_deadlines != enabled
         self.directory_deadlines = enabled
@@ -351,12 +361,9 @@ class MemoryAccessStore:
         now = datetime.now(UTC)
         with self._lock:
             row = self.entra.get(user)
-            if row is None:
-                role = app_role if app_role in ROLES else None
-                row = EntraUser(user, name or "", username, role, True, now)
+            if row is None:  # ADR 126 A2: no first role from the app roles
+                row = EntraUser(user, name or "", username, None, True, now)
                 self.entra[user] = row
-            elif user in self.unseeded and row.changed_at is None:
-                row.role = app_role if app_role in ROLES else None
             self.unseeded.discard(user)
             row.name, row.username, row.last_seen_at = name or "", username, now
             return row.role if row.is_active else None
@@ -378,11 +385,18 @@ class MemoryAccessStore:
         return sorted((replace(u) for u in self.entra.values()), key=lambda u: u.name.casefold())
 
     def set_entra_user_role(self, user: str, role: str | None, changed_by: str | None) -> bool:
-        row = self.entra.get(user)
-        if row is None:
-            return False
-        row.role, row.changed_at, row.changed_by = role, datetime.now(UTC), changed_by
-        return True
+        """Raises :class:`LastAdminError` instead of removing the last active admin."""
+        with self._lock:
+            row = self.entra.get(user)
+            if row is None:
+                return False
+            others = any(
+                u.role == ADMIN and u.is_active and u.principal != user for u in self.entra.values()
+            )
+            if row.role == ADMIN and row.is_active and role != ADMIN and not others:
+                raise LastAdminError(user)
+            row.role, row.changed_at, row.changed_by = role, datetime.now(UTC), changed_by
+            return True
 
     def principal_role(self, user: str) -> str | None:
         return self._role_of(user)
@@ -552,6 +566,10 @@ class PostgresAccessStore:
         rows = self._run("SELECT access.ha_directory_sync(%s::jsonb)", (payload,))
         return int(rows[0][0]) if rows else 0
 
+    def ha_directory_listed_at(self) -> datetime | None:
+        rows = self._run("SELECT listed_at FROM access.ha_directory", ())
+        return rows[0][0] if rows else None
+
     def ha_directory_deadlines(self, enabled: bool) -> bool:
         rows = self._run("SELECT access.ha_directory_deadlines(%s)", (enabled,))
         return bool(rows and rows[0][0])
@@ -569,12 +587,11 @@ class PostgresAccessStore:
         return [EntraUser(*r) for r in rows]
 
     def set_entra_user_role(self, user: str, role: str | None, changed_by: str | None) -> bool:
-        rows = self._run(
-            "UPDATE access.entra_user SET role = %s, changed_at = now(), changed_by = %s "
-            "WHERE principal = %s RETURNING principal",
-            (role, changed_by, user),
-        )
-        return bool(rows)
+        rows = self._run("SELECT access.set_entra_user_role(%s, %s, %s)", (user, role, changed_by))
+        result = rows[0][0] if rows else None
+        if result == "last_admin":
+            raise LastAdminError(user)
+        return result == "ok"
 
     def principal_role(self, user: str) -> str | None:
         rows = self._run("SELECT access.principal_role(%s)", (user,))

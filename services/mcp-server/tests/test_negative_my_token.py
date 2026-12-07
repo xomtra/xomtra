@@ -104,9 +104,18 @@ class Setup:
         if auth_mode == "entra":
             self.ids = {w: f"{TENANT}:o-{w}" for w in ("admin", "reader", "other", "norole")}
             self.principals = {w: f"entra:{i}" for w, i in self.ids.items()}
-            self.access.entra_user_seen(self.principals["admin"], "Adam Admin", "a", ADMIN)
-            self.access.entra_user_seen(self.principals["reader"], "Rita Reader", "r", READER)
-            self.access.entra_user_seen(self.principals["other"], "Olga Other", "o", READER)
+            self.access.entra_user_seen(self.principals["admin"], "Adam Admin", "a", None)
+            self.access.set_entra_user_role(
+                self.principals["admin"], ADMIN, "test"
+            )  # ADR 126 A2: no seeding
+            self.access.entra_user_seen(self.principals["reader"], "Rita Reader", "r", None)
+            self.access.set_entra_user_role(
+                self.principals["reader"], READER, "test"
+            )  # ADR 126 A2: no seeding
+            self.access.entra_user_seen(self.principals["other"], "Olga Other", "o", None)
+            self.access.set_entra_user_role(
+                self.principals["other"], READER, "test"
+            )  # ADR 126 A2: no seeding
             self.access.entra_user_seen(self.principals["norole"], "Nora Norole", "n", None)
         else:
             self.ids = {w: f"u-{w}" for w in ("admin", "reader", "other", "norole")}
@@ -615,7 +624,10 @@ async def test_add_on_admin_page_is_unchanged() -> None:
 async def test_reader_page_escapes_own_names_and_descriptions(auth_mode: str) -> None:
     s = Setup(auth_mode, "local")
     if auth_mode == "entra":
-        s.access.entra_user_seen(s.principals["reader"], EVIL, EVIL, READER)
+        s.access.entra_user_seen(s.principals["reader"], EVIL, EVIL, None)
+        s.access.set_entra_user_role(
+            s.principals["reader"], READER, "test"
+        )  # ADR 126 A2: no seeding
     else:
         s.access.ha_user_seen("u-reader", EVIL, False)
     async with await s.client("reader") as client:

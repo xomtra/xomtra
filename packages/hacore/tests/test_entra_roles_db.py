@@ -1,0 +1,168 @@
+"""Migration 0010 (ADR 126 A2, RM-043 PR 2b): Entra users get no role from the app roles,
+the last active xomtra.Admin keeps the role (one lock, also for two admins at once), and
+only well-formed listings of HA's users stamp the directory's age.
+
+Like test_migrations.py these need ``XOMTRA_TEST_PG_DSN`` (a Postgres superuser).
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+import uuid
+from collections.abc import Iterator
+from contextlib import closing
+from typing import Any
+
+import pytest
+
+from hacore import migrations as mig
+
+DSN = os.environ.get("XOMTRA_TEST_PG_DSN")
+needs_pg = pytest.mark.skipif(not DSN, reason="needs XOMTRA_TEST_PG_DSN (a Postgres superuser)")
+ROLES = {"audit_user": "ent_audit", "audit_admin_user": "ent_admin", "ops_user": "ent_ops"}
+MCP, GUI = ROLES["audit_user"], ROLES["audit_admin_user"]
+ADMIN, READER = "xomtra.Admin", "xomtra.Reader"
+
+pytestmark = [pytest.mark.postgres, needs_pg]
+
+
+@pytest.fixture
+def pg() -> Iterator[Any]:
+    psycopg2 = pytest.importorskip("psycopg2")
+    assert DSN
+    name = f"ent_{uuid.uuid4().hex[:12]}"
+    admin = psycopg2.connect(DSN)
+    admin.autocommit = True
+    with admin.cursor() as cur:
+        for role in ROLES.values():
+            cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,))
+            if not cur.fetchone():
+                cur.execute(f"CREATE ROLE {role}")
+        cur.execute(f"CREATE DATABASE {name}")
+
+    def connect() -> Any:
+        return psycopg2.connect(DSN, dbname=name)
+
+    params = mig.Params({**ROLES, "audit_db": name}, {"audit_retention_days": 90})
+    with closing(connect()) as conn:
+        mig.migrate(
+            conn, mig.load("audit"), params, lambda n: '"' + n.replace('"', '""') + '"', "t"
+        )
+    try:
+        yield connect
+    finally:
+        with admin.cursor() as cur:
+            cur.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
+        admin.close()
+
+
+def _as(connect: Any, role: str | None, sql: str, args: tuple[Any, ...] = ()) -> list[Any]:
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        if role:
+            cur.execute(f"SET ROLE {role}")
+        cur.execute(sql, args)
+        return list(cur.fetchall()) if cur.description else []
+
+
+def _set(connect: Any, p: str, role: str | None) -> str:
+    return _as(connect, GUI, "SELECT access.set_entra_user_role(%s, %s, 'adm')", (p, role))[0][0]
+
+
+def _seen(connect: Any, p: str, app_role: str | None) -> Any:
+    return _as(connect, GUI, "SELECT access.entra_user_seen(%s, 'N', 'n', %s)", (p, app_role))[0][0]
+
+
+def test_app_roles_give_no_role(pg: Any) -> None:
+    assert _seen(pg, "entra:t:a", ADMIN) is None
+    assert _seen(pg, "entra:t:a", ADMIN) is None  # nor at a later sign-in
+    assert _as(pg, GUI, "SELECT access.principal_role('entra:t:a')") == [(None,)]
+    assert _set(pg, "entra:t:a", ADMIN) == "ok"
+    assert _seen(pg, "entra:t:a", READER) == ADMIN  # the role stays xomtra's
+    # A connector-first user is not seeded at the GUI sign-in either.
+    _as(pg, MCP, "SELECT access.entra_user_seen_connector('entra:t:c', 'C', 'c')")
+    assert _seen(pg, "entra:t:c", ADMIN) is None
+
+
+def test_the_last_active_admin_keeps_the_role(pg: Any) -> None:
+    for p in ("entra:t:a", "entra:t:b"):
+        _seen(pg, p, None)
+    assert _set(pg, "entra:t:a", ADMIN) == "ok"
+    for role in (READER, None, "x.Energy"):
+        assert _set(pg, "entra:t:a", role) == "last_admin"
+    assert _set(pg, "entra:t:nobody", READER) == "unknown"
+    assert _set(pg, "entra:t:b", ADMIN) == "ok"
+    assert _set(pg, "entra:t:a", READER) == "ok"
+    assert _set(pg, "entra:t:b", None) == "last_admin"
+    # An inactive admin does not count as the other admin.
+    _set(pg, "entra:t:a", ADMIN)
+    _as(pg, None, "UPDATE access.entra_user SET is_active = false WHERE principal = 'entra:t:a'")
+    assert _set(pg, "entra:t:b", READER) == "last_admin"
+    assert _as(pg, None, "SELECT principal, role FROM access.entra_user ORDER BY 1") == [
+        ("entra:t:a", ADMIN),
+        ("entra:t:b", ADMIN),
+    ]
+
+
+def test_two_admins_demoting_each_other_at_once(pg: Any) -> None:
+    """One lock for every change: of two concurrent demotions one is refused."""
+    for p in ("entra:t:a", "entra:t:b"):
+        _seen(pg, p, None)
+        _set(pg, p, ADMIN)
+    held = threading.Event()
+    results: dict[str, str] = {}
+    first = pg()
+    try:
+        cur = first.cursor()
+        cur.execute(f"SET ROLE {GUI}")
+        cur.execute("SELECT access.set_entra_user_role('entra:t:a', %s, 'b')", (READER,))
+        results["a"] = cur.fetchone()[0]
+        held.set()
+
+        def other() -> None:
+            results["b"] = _set(pg, "entra:t:b", READER)
+
+        thread = threading.Thread(target=other)
+        thread.start()
+        thread.join(timeout=1)
+        assert thread.is_alive()  # waits for the first transaction's lock
+        first.commit()
+        thread.join(timeout=10)
+    finally:
+        first.close()
+    assert results == {"a": "ok", "b": "last_admin"}
+    admins = _as(pg, None, "SELECT count(*) FROM access.entra_user WHERE role = %s", (ADMIN,))
+    assert admins == [(1,)]
+
+
+def test_no_direct_update_of_entra_users(pg: Any) -> None:
+    psycopg2 = pytest.importorskip("psycopg2")
+    _seen(pg, "entra:t:a", None)
+    _set(pg, "entra:t:a", ADMIN)
+    for role in (GUI, MCP):
+        for sql in (
+            "UPDATE access.entra_user SET role = NULL",
+            "UPDATE access.entra_user SET is_active = false",
+        ):
+            with pytest.raises(psycopg2.Error) as err:
+                _as(pg, role, sql)
+            assert err.value.pgcode == "42501", (role, sql)
+    with pytest.raises(psycopg2.Error) as err:
+        _as(pg, MCP, "SELECT access.set_entra_user_role('entra:t:a', NULL, 'x')")
+    assert err.value.pgcode == "42501"
+
+
+@pytest.mark.parametrize(
+    "listing", ["[1]", "[{}]", '[{"id": 1}]', '[{"id": null}]', '[{"id":"a"}, 2]', '["a"]']
+)
+def test_malformed_listings_change_nothing(pg: Any, listing: str) -> None:
+    _as(pg, GUI, "SELECT access.ha_user_seen('a', 'A', true)")
+    _as(pg, None, "UPDATE access.ha_directory SET listed_at = now() - interval '20 days'")
+    _as(pg, GUI, "SELECT access.ha_directory_sync(%s::jsonb)", (listing,))
+    age = _as(pg, None, "SELECT now() - listed_at > interval '19 days' FROM access.ha_directory")
+    assert age == [(True,)]
+    assert _as(pg, None, "SELECT is_active, is_admin FROM access.ha_user") == [(True, True)]
+    _as(pg, GUI, "SELECT access.ha_directory_sync(%s::jsonb)", ('[{"id":"a","is_admin":true}]',))
+    assert _as(
+        pg, None, "SELECT now() - listed_at < interval '1 minute' FROM access.ha_directory"
+    ) == [(True,)]

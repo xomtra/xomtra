@@ -155,18 +155,34 @@ def _seed(connect: Any) -> None:
         ),
     )
     seen = "SELECT access.entra_user_seen(%s, %s, %s, %s)"
-    gui(seen, ("entra:t:a", "A", "a", "xomtra.Admin"))
-    gui(seen, ("entra:t:r", "R", "r", "xomtra.Reader"))
-    gui(seen, ("entra:t:off", "O", "o", "xomtra.Admin"))
-    gui(seen, ("entra:t:x", "X", "x", "xomtra.Admin"))
-    gui(
+
+    # ADR 126 A2 (migration 0010): no first role from the app role, and the admin GUI's
+    # role changes roles only through access.set_entra_user_role (not in older schemas
+    # this fixture also seeds): set here as the owner of the schema.
+    def set_role(p: str, role: str | None) -> None:
+        _as(
+            connect,
+            None,
+            "UPDATE access.entra_user SET role = %s, changed_at = now(), changed_by = 'adm' "
+            "WHERE principal = %s",
+            (role, p),
+        )
+
+    for p, role in (
+        ("entra:t:a", "xomtra.Admin"),
+        ("entra:t:r", "xomtra.Reader"),
+        ("entra:t:off", "xomtra.Admin"),
+        ("entra:t:x", "xomtra.Admin"),
+    ):
+        gui(seen, (p, p[-1].upper(), p[-1], None))
+        set_role(p, role)
+    _as(
+        connect,
+        None,
         "UPDATE access.entra_user SET is_active = false, changed_at = now(), changed_by = 'adm' "
-        "WHERE principal = 'entra:t:off'"
+        "WHERE principal = 'entra:t:off'",
     )
-    gui(
-        "UPDATE access.entra_user SET role = NULL, changed_at = now(), changed_by = 'adm' "
-        "WHERE principal = 'entra:t:x'"
-    )
+    set_role("entra:t:x", None)
     for i, (tok, (who, cap)) in enumerate(TOKENS.items()):
         gui(
             "INSERT INTO access.token (id, token_hash, owner, description, role, user_principal) "

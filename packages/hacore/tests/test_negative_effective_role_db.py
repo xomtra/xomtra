@@ -137,7 +137,9 @@ def people(pg: Any) -> None:
         "SELECT access.ha_directory_sync(%s::jsonb)",
         ('[{"id":"a","is_admin":true},{"id":"r"},{"id":"p"}]',),
     )
-    run(pg, GUI, "SELECT access.entra_user_seen('entra:t:m', 'Ema', 'm', %s)", (READER,))
+    run(pg, GUI, "SELECT access.entra_user_seen('entra:t:m', 'Ema', 'm', NULL)")
+    # ADR 126 A2 (migration 0010): the role only through access.set_entra_user_role.
+    run(pg, GUI, "SELECT access.set_entra_user_role('entra:t:m', %s, 'adm')", (READER,))
 
 
 def digest(name: str) -> bytes:

@@ -109,9 +109,11 @@ repeat (ADR 098 N7; `XOMTRA_HA_ALLOWED_USERS` takes ids only). The **role** is x
 own, kept in the audit database (`access.role`, `access.ha_user`, `access.entra_user`)
 and given on the admin page **Users** (ADR 097 B); the table of roles is ready for
 more roles than the two below. Home Assistant administrators are always `xomtra.Admin`.
-With Entra ID, the app role of a user's first sign-in to the admin GUI seeds their role
-once (upgrade from older versions); after that only the page Users counts, and the MCP
-server reads it through `access.principal_role()` (cached 30 seconds, fails closed).
+With Entra ID the app roles give no role (ADR 126 A2): every role, `xomtra.Admin`
+included, comes from the page Users or the one-time setup link, and the MCP server reads
+it through `access.principal_role()` (cached 30 seconds, fails closed). Roles of Entra
+users change only through `access.set_entra_user_role()`, which keeps the last active
+`xomtra.Admin` under one lock (two admins demoting each other at once: one is refused).
 
 Changing `XOMTRA_AUTH_MODE` (for example from Home Assistant to Entra ID) changes only
 how new sign-ins are checked. Admin GUI sessions of the other provider end at their
