@@ -41,11 +41,24 @@ LABEL org.opencontainers.image.source="https://github.com/xomtra/xomtra" \
       org.opencontainers.image.description="xomtra Home Assistant add-on (lite edition)" \
       org.opencontainers.image.licenses="Apache-2.0" \
       io.hass.type="addon"
+# Security floors for Debian packages ahead of the next base image digest (Trivy image
+# scan). The CI build cache reuses the `apt-get upgrade` layer, so a fix released after it
+# was cached only lands when this line changes; the check fails the build if the mirror
+# does not ship the floor yet or the package is missing (fail closed). Drop an entry
+# once the base image ships it (scripts/tests/test_deb_floors.py runs the check).
+ARG DEB_FLOORS="libssl3t64:3.5.10-1~deb13u1 openssl:3.5.10-1~deb13u1 openssl-provider-legacy:3.5.10-1~deb13u1"
 ARG TARGETARCH
 RUN --mount=from=s6,target=/s6 \
     apt-get update \
  && apt-get -y upgrade \
  && apt-get install -y --no-install-recommends postgresql-17 xz-utils \
+ && { [ -n "${DEB_FLOORS}" ] || { echo "DEB_FLOORS is empty" >&2; exit 1; }; } \
+ && for floor in ${DEB_FLOORS}; do \
+      pkg="${floor%%:*}"; want="${floor#*:}"; \
+      have="$(dpkg-query -W -f='${Version}' "$pkg" 2>/dev/null || true)"; \
+      [ -n "$have" ] && dpkg --compare-versions "$have" ge "$want" \
+        || { echo "security floor not met: $pkg '$have' < $want" >&2; exit 1; }; \
+    done \
  && rm -f /etc/ssl/private/ssl-cert-snakeoil.key /etc/ssl/certs/ssl-cert-snakeoil.pem \
  && tar -C / -Jxpf /s6/s6-overlay-noarch.tar.xz \
  && tar -C / -Jxpf "/s6/s6-overlay-${TARGETARCH}.tar.xz" \

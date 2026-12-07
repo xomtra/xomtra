@@ -343,7 +343,8 @@ stored, the caller gets an error instead of the data.
   this gate; it is covered by the CI smoke and upgrade tests only.
 - The images upgrade their OS packages at build time. Because CI reuses cached layers, a
   fix that a scan reports before the base image ships it is pinned as an explicit floor
-  (`APK_FLOORS` in the Caddy image, `GO_MODULE_FLOORS` for Caddy's Go modules); changing
+  (`APK_FLOORS` in the Caddy image, `GO_MODULE_FLOORS` for Caddy's Go modules,
+  `DEB_FLOORS` in the Debian-based MCP, ingest and add-on images); changing
   the floor rebuilds the layer, and the build fails if the fixed version is not available.
 - `main` is protected: pull requests, required checks, the maintainer's approval as code
   owner, linear history; every commit on `main` is a squash commit signed by GitHub.
