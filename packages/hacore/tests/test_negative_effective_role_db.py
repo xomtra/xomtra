@@ -236,6 +236,8 @@ def test_the_mcp_role_reads_no_role_and_writes_no_directory(pg: Any) -> None:
         'SELECT access.ha_directory_sync(\'[{"id":"a","is_admin":true}]\'::jsonb)',
         "SELECT listed_at FROM access.ha_directory",
         "UPDATE access.ha_directory SET listed_at = now()",
+        "SELECT access.ha_directory_deadlines(false)",
+        "UPDATE access.ha_directory SET deadlines = false",
         "INSERT INTO access.ha_directory (singleton, listed_at) VALUES (true, now())",
         "DELETE FROM access.ha_directory",
         "TRUNCATE access.ha_directory",
@@ -250,6 +252,7 @@ def test_the_mcp_role_reads_no_role_and_writes_no_directory(pg: Any) -> None:
         "SELECT access.owner_role('ha:a')",
         "SELECT access.effective_role('ha:a', 'xomtra.Admin', 'confirmed')",
         "SELECT listed_at FROM access.ha_directory",
+        "SELECT access.ha_directory_deadlines(false)",
     ):
         refused(pg, OPS, sql)
 
@@ -270,6 +273,8 @@ def test_privileges_of_the_new_objects(pg: Any) -> None:
         "effective_role": [GUI],
         "principal_role": [GUI],
         "ha_directory_sync": [GUI],
+        "ha_directory_deadlines": [GUI],
+        "token_without_owner": [],
         "session_access": [MCP],
         "verify_token": [MCP],
     }
@@ -469,6 +474,26 @@ def test_only_the_admin_gui_writes_tokens(pg: Any) -> None:
         (GUI,),
     )
     assert cols == [("revoked_at",), ("revoked_by",)]
+    # Column grants (attacl) of every grantee, PUBLIC included (review round 2 of #265).
+    columns = run(
+        pg,
+        None,
+        "SELECT DISTINCT CASE WHEN a.grantee = 0 THEN 'PUBLIC' "
+        "ELSE pg_get_userbyid(a.grantee) END, a.privilege_type, t.attname "
+        "FROM pg_attribute t, aclexplode(t.attacl) a "
+        "WHERE t.attrelid = 'access.token'::regclass AND t.attacl IS NOT NULL "
+        "AND a.privilege_type IN ('INSERT', 'UPDATE', 'REFERENCES') ORDER BY 1, 2, 3",
+    )
+    assert columns == [(GUI, "UPDATE", "revoked_at"), (GUI, "UPDATE", "revoked_by")]
+    for role in (MCP, OPS):
+        refused(
+            pg,
+            role,
+            "INSERT INTO access.token (id, token_hash, owner, description, role) "
+            "VALUES ('x', %s, 'x', 'd', 'xomtra.Admin')",
+            (digest("x"),),
+        )
+        refused(pg, role, "UPDATE access.token SET revoked_at = NULL")
 
 
 def test_no_new_token_without_an_owner_after_the_upgrade(pg: Any) -> None:
@@ -493,8 +518,48 @@ def test_no_new_token_without_an_owner_after_the_upgrade(pg: Any) -> None:
     if code is not None:
         # Refused for the right reason: a constraint, a trigger or a missing grant,
         # not an unrelated error (wrong column, syntax).
-        assert code in {"23502", "23514", "P0001", "42501"}, code
+        if code not in {"23502", "23514", "P0001", "42501"}:
+            pytest.fail(f"refused for another reason: {code}")
         return
     rest = one(pg, None, "SELECT expires_at - now() FROM access.token WHERE id = 'late'")
     assert rest is not None
     assert rest.total_seconds() <= 30 * 86400 + 60
+    # Nor with an end of its own far in the future.
+    run(
+        pg,
+        GUI,
+        "INSERT INTO access.token (id, token_hash, owner, description, role, expires_at) "
+        "VALUES ('late2', %s, 'x', 'd', 'xomtra.Admin', now() + interval '10 years')",
+        (digest("late2"),),
+    )
+    rest = one(pg, None, "SELECT expires_at - now() FROM access.token WHERE id = 'late2'")
+    assert rest.total_seconds() <= 30 * 86400 + 60
+    # A token with an owner keeps the end it was issued with.
+    run(
+        pg,
+        GUI,
+        "INSERT INTO access.token (id, token_hash, owner, description, role, expires_at, "
+        "user_principal) VALUES ('owned', %s, 'x', 'd', 'xomtra.Admin', "
+        "now() + interval '365 days', 'ha:a')",
+        (digest("owned"),),
+    )
+    rest = one(pg, None, "SELECT expires_at - now() FROM access.token WHERE id = 'owned'")
+    assert rest.days >= 364
+
+
+def test_deadlines_off_only_through_the_admin_gui(pg: Any) -> None:
+    """The add-on switch (ADR 126, HLD 9) is the admin GUI's alone and returns on: with
+    deadlines on again an old directory takes the roles away at once."""
+    migrate(pg)
+    people(pg)
+    directory_age(pg, 40)
+    for role in (MCP, OPS):
+        refused(pg, role, "SELECT access.ha_directory_deadlines(false)")
+    assert (owner(pg, "ha:a"), owner(pg, "ha:r")) == (None, None)
+    run(pg, GUI, "SELECT access.ha_directory_deadlines(false)")
+    assert (owner(pg, "ha:a"), owner(pg, "ha:r")) == (ADMIN, READER)
+    run(pg, GUI, "SELECT access.ha_directory_deadlines(true)")
+    assert (owner(pg, "ha:a"), owner(pg, "ha:r")) == (None, None)
+    # The switch never touches Entra users, nor raises a role HA does not give.
+    assert owner(pg, "entra:t:m") == READER
+    assert owner(pg, "ha:p") is None

@@ -317,3 +317,34 @@ async def test_the_sign_in_reports_the_effective_role(fake_ha: tuple[FakeHA, str
     )
     claims = await verifier.checked_claims(token)
     assert claims["roles"] == [READER]
+
+
+async def test_a_user_without_an_effective_role_is_refused_at_the_sign_in(
+    fake_ha: tuple[FakeHA, str],
+) -> None:
+    """N264-2: a user with a role on the page Users but a directory older than 30 days
+    is refused at the sign-in, not only at the first request."""
+    fake, url = fake_ha
+    token = _ha_token("rt-3")
+    fake.token = token
+    fake.results["auth/current_user"] = {
+        "id": "u2",
+        "name": "Petr",
+        "is_owner": False,
+        "is_admin": False,
+        **MFA,
+    }
+    store = MemoryAccessStore()
+    store.ha_user_seen("u2", "Petr", False)
+    store.set_ha_user_role("u2", READER, "admin")
+    store.directory_listed_at = datetime.now(UTC) - timedelta(days=31)
+    verifier = HomeAssistantTokenVerifier(
+        ha_url=url, role_map=RoleMap(), store=store, require_mfa=True, cache_seconds=0
+    )
+    with pytest.raises(RefusedError):
+        await verifier.checked_claims(token)
+    assert await verifier.verify_token(token) is None
+    # With a fresh directory the same user signs in as Reader.
+    store.directory_listed_at = datetime.now(UTC)
+    claims = await verifier.checked_claims(token)
+    assert claims["roles"] == [READER]
