@@ -165,3 +165,21 @@ def test_night_without_peak_fails(tmp_path: Path) -> None:
     rc, r = run(tmp_path, runs=[bare, ok_run(), ok_run()])
     assert rc == 1
     assert any("without peak_rss_mib" in p for p in r["problems"])
+
+
+def test_report_defaults_are_the_product_defaults() -> None:
+    """The report compares the measured reserve with the defaults of hacore.memory."""
+    import importlib.util
+
+    from hacore import memory
+
+    spec = importlib.util.spec_from_file_location("gate_report", SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert {
+        "compose": memory.DEFAULT_RESERVE_MIB["full"],
+        "addon": memory.DEFAULT_RESERVE_MIB["lite"],
+    } == mod.ANALYSIS_RESERVE_MIB
+    assert memory.DEFAULT_JOB_RESERVE_MIB == mod.JOB_RESERVE_MIB
