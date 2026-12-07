@@ -320,6 +320,8 @@ NEVER = [
     "https://claude.ai\u00a0/cb",
     "https://claude.ai\x01.evil.example/cb",
     "https://gr\u00f6k.com/cb",
+    "https://gro\u212a.com/cb",  # Kelvin sign: no non-ASCII host at all (c5f4716)
+    "https://claude.a\u0130/cb",
     "https://deepseek.com\u2024evil.example/cb",  # one dot leader
 ]
 
