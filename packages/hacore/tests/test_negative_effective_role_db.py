@@ -453,13 +453,13 @@ def test_only_the_admin_gui_writes_tokens(pg: Any) -> None:
     rows = run(
         pg,
         None,
-        "SELECT DISTINCT r.rolname, p.privilege FROM pg_roles r, "
-        "unnest(ARRAY['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) p(privilege) "
-        "WHERE r.rolname IN (%s, %s, %s, 'public') "
-        "AND has_table_privilege(r.oid, 'access.token', p.privilege) ORDER BY 1, 2",
-        (MCP, GUI, OPS),
+        "SELECT DISTINCT CASE WHEN a.grantee = 0 THEN 'PUBLIC' "
+        "ELSE pg_get_userbyid(a.grantee) END, a.privilege_type "
+        "FROM pg_class c, aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a "
+        "WHERE c.oid = 'access.token'::regclass AND a.grantee <> c.relowner "
+        "AND a.privilege_type IN ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE') ORDER BY 1, 2",
     )
-    assert rows == [(GUI, "INSERT")]  # UPDATE only on the columns below
+    assert rows == [(GUI, "INSERT")]  # PUBLIC included; UPDATE only on the columns below
     cols = run(
         pg,
         None,
@@ -485,6 +485,7 @@ def test_no_new_token_without_an_owner_after_the_upgrade(pg: Any) -> None:
     import psycopg2
 
     migrate(pg)
+    code: str | None = None
     try:
         run(
             pg,
@@ -493,8 +494,13 @@ def test_no_new_token_without_an_owner_after_the_upgrade(pg: Any) -> None:
             "VALUES ('late', %s, 'x', 'd', 'xomtra.Admin')",
             (digest("late"),),
         )
-    except psycopg2.Error:
-        return  # refused at the insert
+    except psycopg2.Error as err:
+        code = err.pgcode
+    if code is not None:
+        # Refused for the right reason: a constraint, a trigger or a missing grant,
+        # not an unrelated error (wrong column, syntax).
+        assert code in {"23502", "23514", "P0001", "42501"}, code
+        return
     rest = one(pg, None, "SELECT expires_at - now() FROM access.token WHERE id = 'late'")
     assert rest is not None
     assert rest.total_seconds() <= 30 * 86400 + 60

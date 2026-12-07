@@ -91,7 +91,7 @@ def test_a_granting_role_map_stops_the_start(value: str) -> None:
         Settings(
             auth_mode="ha",
             base_url=BASE,  # type: ignore[arg-type]
-            ha_url="http://ha.lan:8123",
+            ha_url="http://ha.example.org:8123",
             jwt_signing_key=SecretStr("k" * 40),
             ha_role_map=value,
             **AUDIT,  # type: ignore[arg-type]
@@ -100,7 +100,7 @@ def test_a_granting_role_map_stops_the_start(value: str) -> None:
         AdminSettings(
             auth_mode="ha",
             base_url=BASE,  # type: ignore[arg-type]
-            ha_url="http://ha.lan:8123",
+            ha_url="http://ha.example.org:8123",
             admin_session_key=SecretStr("s" * 40),
             ha_role_map=value,
         )
@@ -115,9 +115,16 @@ def test_a_granting_role_map_from_the_environment_stops_the_start(
         Settings(
             auth_mode="ha",
             base_url=BASE,  # type: ignore[arg-type]
-            ha_url="http://ha.lan:8123",
+            ha_url="http://ha.example.org:8123",
             jwt_signing_key=SecretStr("k" * 40),
             **AUDIT,  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValidationError, match="XOMTRA_HA_ROLE_MAP"):
+        AdminSettings(
+            auth_mode="ha",
+            base_url=BASE,  # type: ignore[arg-type]
+            ha_url="http://ha.example.org:8123",
+            admin_session_key=SecretStr("s" * 40),
         )
 
 
