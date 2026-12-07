@@ -88,7 +88,7 @@ def test_the_last_active_admin_keeps_the_role(pg: Any) -> None:
     for p in ("entra:t:a", "entra:t:b"):
         _seen(pg, p, None)
     assert _set(pg, "entra:t:a", ADMIN) == "ok"
-    for role in (READER, None, "x.Energy"):
+    for role in (READER, None):
         assert _set(pg, "entra:t:a", role) == "last_admin"
     assert _set(pg, "entra:t:nobody", READER) == "unknown"
     assert _set(pg, "entra:t:b", ADMIN) == "ok"
@@ -131,6 +131,61 @@ def test_two_admins_demoting_each_other_at_once(pg: Any) -> None:
     assert results == {"a": "ok", "b": "last_admin"}
     admins = _as(pg, None, "SELECT count(*) FROM access.entra_user WHERE role = %s", (ADMIN,))
     assert admins == [(1,)]
+
+
+def _set_by(connect: Any, p: str, role: str | None, by: str) -> str:
+    sql = "SELECT access.set_entra_user_role(%s, %s, 'adm', %s)"
+    return _as(connect, GUI, sql, (p, role, by))[0][0]
+
+
+def test_only_known_roles_and_admin_callers(pg: Any) -> None:
+    """Review of #268: L2 an unknown or deleted role is refused; L1 the caller must be an
+    active xomtra.Admin, checked under the same lock (NULL: the one-time setup code)."""
+    for p in ("entra:t:a", "entra:t:b"):
+        _seen(pg, p, None)
+    assert _set(pg, "entra:t:a", ADMIN) == "ok"
+    assert _set(pg, "entra:t:b", "x.Energy") == "unknown_role"
+    _as(pg, None, "INSERT INTO access.role (name, deleted_at) VALUES ('x.Gone', now())")
+    assert _set(pg, "entra:t:b", "x.Gone") == "unknown_role"
+    assert _set_by(pg, "entra:t:b", READER, "entra:t:b") == "not_admin"
+    assert _set_by(pg, "entra:t:b", READER, "entra:t:nobody") == "not_admin"
+    assert _set_by(pg, "entra:t:b", READER, "entra:t:a") == "ok"
+    assert _as(pg, None, "SELECT role FROM access.entra_user WHERE principal = 'entra:t:b'") == [
+        (READER,)
+    ]
+
+
+def test_a_caller_demoted_meanwhile_changes_nothing(pg: Any) -> None:
+    """L1: admin b changes a role while admin a demotes b; b's change waits for the lock
+    and is refused once b is no admin."""
+    for p in ("entra:t:a", "entra:t:b", "entra:t:c"):
+        _seen(pg, p, None)
+    for p in ("entra:t:a", "entra:t:b"):
+        _set(pg, p, ADMIN)
+    results: dict[str, str] = {}
+    first = pg()
+    try:
+        cur = first.cursor()
+        cur.execute(f"SET ROLE {GUI}")
+        cur.execute(
+            "SELECT access.set_entra_user_role('entra:t:b', %s, 'a', 'entra:t:a')", (READER,)
+        )
+        results["a"] = cur.fetchone()[0]
+
+        def other() -> None:
+            results["b"] = _set_by(pg, "entra:t:c", ADMIN, "entra:t:b")
+
+        thread = threading.Thread(target=other)
+        thread.start()
+        thread.join(timeout=1)
+        assert thread.is_alive()  # waits for the first transaction's lock
+        first.commit()
+        thread.join(timeout=10)
+    finally:
+        first.close()
+    assert results == {"a": "ok", "b": "not_admin"}
+    rows = _as(pg, None, "SELECT principal, role FROM access.entra_user ORDER BY 1")
+    assert rows == [("entra:t:a", ADMIN), ("entra:t:b", READER), ("entra:t:c", None)]
 
 
 def test_no_direct_update_of_entra_users(pg: Any) -> None:

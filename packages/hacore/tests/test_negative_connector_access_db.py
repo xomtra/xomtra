@@ -592,7 +592,13 @@ def test_who_reads_the_admin_flag_of_ha_users(pg: tuple[Any, str]) -> None:
     )
     # ADR 126 C: through access.owner_role (directory deadlines) and effective_role.
     # effective_role reads principal_role for a degraded admin (review of #264, M2).
-    assert [r[0] for r in users] == ["access.effective_role", "access.owner_role"]
+    # set_entra_user_role (0010, review of #268 L1): the caller's role as the admin GUI
+    # reads it (principal_role), under the lock of every Entra role change.
+    assert [r[0] for r in users] == [
+        "access.effective_role",
+        "access.owner_role",
+        "access.set_entra_user_role",
+    ]
     assert _as(
         connect,
         None,
