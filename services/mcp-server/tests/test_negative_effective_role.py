@@ -84,7 +84,7 @@ def test_role_map_allowed_values_grant_nothing_to_other_users(value: str, parsed
     assert role_map.admin in (None, ADMIN)
 
 
-@pytest.mark.parametrize("value", GRANTING_MAPS[:4])
+@pytest.mark.parametrize("value", GRANTING_MAPS)
 def test_a_granting_role_map_stops_the_start(value: str) -> None:
     """Both services refuse their configuration, before any sign-in."""
     with pytest.raises(ValidationError, match="XOMTRA_HA_ROLE_MAP"):
@@ -106,10 +106,11 @@ def test_a_granting_role_map_stops_the_start(value: str) -> None:
         )
 
 
+@pytest.mark.parametrize("value", GRANTING_MAPS)
 def test_a_granting_role_map_from_the_environment_stops_the_start(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
-    monkeypatch.setenv("XOMTRA_HA_ROLE_MAP", "admin=xomtra.Admin,user=xomtra.Reader")
+    monkeypatch.setenv("XOMTRA_HA_ROLE_MAP", value)
     with pytest.raises(ValidationError, match="XOMTRA_HA_ROLE_MAP"):
         Settings(
             auth_mode="ha",

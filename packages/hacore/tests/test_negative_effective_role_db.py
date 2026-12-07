@@ -76,6 +76,17 @@ def migrate(pg: Any, *, before: bool = False) -> None:
         mig.migrate(conn, audit, params, lambda n: '"' + n.replace('"', '""') + '"', version="t")
 
 
+def rerun_effective_role_sql(pg: Any) -> None:
+    """Execute the SQL of migration ``effective_role`` once more, directly (the migration
+    runner skips an applied versioned migration, so ``migrate`` alone proves nothing)."""
+    connect, db = pg
+    (step,) = [m for m in mig.load("audit").migrations if LABEL in m.label]
+    params = mig.Params({**ROLES, "audit_db": db}, {"audit_retention_days": 90})
+    sql = params.render(step.sql, lambda n: '"' + n.replace('"', '""') + '"')
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        cur.execute(sql)
+
+
 def run(pg: Any, role: str | None, sql: str, args: tuple[Any, ...] = ()) -> list[Any]:
     connect, _ = pg
     with closing(connect()) as conn, conn, conn.cursor() as cur:
@@ -298,11 +309,22 @@ def test_privileges_of_the_new_objects(pg: Any) -> None:
 # ---- moving the directory's clock ------------------------------------------------------
 
 
+def test_effective_role_is_a_versioned_step() -> None:
+    """Applied once: not a repeatable step that would run at every start."""
+    audit = mig.load("audit")
+    (step,) = [m for m in audit.migrations if LABEL in m.label]
+    assert step.version > 0
+    assert not [m for m in audit.repeatable if LABEL in m.label]
+
+
 def test_a_rerun_of_the_migrations_does_not_renew_the_directory(pg: Any) -> None:
     migrate(pg)
     people(pg)
     directory_age(pg, 40)
     migrate(pg)
+    assert (owner(pg, "ha:a"), owner(pg, "ha:r")) == (READER, None)
+    # Even the step's own SQL run again (e.g. a repaired schema) keeps the old age.
+    rerun_effective_role_sql(pg)
     assert (owner(pg, "ha:a"), owner(pg, "ha:r")) == (READER, None)
     # A lost row stays lost: no deadline is met, also after another run.
     run(pg, None, "DELETE FROM access.ha_directory")
@@ -415,11 +437,38 @@ def test_nobody_extends_or_adopts_a_token_without_an_owner(pg: Any) -> None:
         "DELETE FROM access.token",
     ):
         refused(pg, GUI, sql)
-    # A second run of the migrations does not start the 30 days again.
+    # A second run (also of the step's own SQL) does not start the 30 days again.
     run(pg, None, "UPDATE access.token SET expires_at = now() + interval '2 days'")
     migrate(pg)
+    rerun_effective_role_sql(pg)
     rest = one(pg, None, "SELECT expires_at - now() FROM access.token WHERE id = 'old'")
     assert rest.days < 3
+
+
+def test_only_the_admin_gui_writes_tokens(pg: Any) -> None:
+    """Evidence for N264-1: the admin GUI's role is the only writer of access.token
+    besides the owner (INSERT; UPDATE only of the revocation), so the ownerless insert
+    below is reachable only through it."""
+    migrate(pg)
+    rows = run(
+        pg,
+        None,
+        "SELECT DISTINCT r.rolname, p.privilege FROM pg_roles r, "
+        "unnest(ARRAY['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) p(privilege) "
+        "WHERE r.rolname IN (%s, %s, %s, 'public') "
+        "AND has_table_privilege(r.oid, 'access.token', p.privilege) ORDER BY 1, 2",
+        (MCP, GUI, OPS),
+    )
+    assert rows == [(GUI, "INSERT")]  # UPDATE only on the columns below
+    cols = run(
+        pg,
+        None,
+        "SELECT column_name FROM information_schema.columns WHERE table_schema = 'access' "
+        "AND table_name = 'token' "
+        "AND has_column_privilege(%s, 'access.token', column_name, 'UPDATE') ORDER BY 1",
+        (GUI,),
+    )
+    assert cols == [("revoked_at",), ("revoked_by",)]
 
 
 @pytest.mark.xfail(
