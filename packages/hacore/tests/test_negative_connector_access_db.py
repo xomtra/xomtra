@@ -314,7 +314,9 @@ def test_connector_role_gets_no_function_that_sets_admin_activity_or_role(
         connect, MCP, "SELECT access.entra_user_seen('entra:t:new', 'N', 'n', 'xomtra.Admin')"
     )
     assert not _try(
-        connect, MCP, """SELECT access.ha_directory_sync('[{"id":"n","is_admin":true}]')"""
+        connect,
+        MCP,
+        """SELECT access.ha_directory_sync('[{"id":"n","is_active":true,"is_admin":true}]')""",
     )
     assert not _try(connect, MCP, "SELECT access.principal_role('ha:n')")
 
@@ -469,7 +471,11 @@ def test_new_ha_row_from_the_connector_is_corrected_by_the_admin_gui(pg: tuple[A
     _as(connect, GUI, "SELECT access.ha_user_seen('new', 'N', false)")
     assert _as(connect, GUI, "SELECT access.principal_role('ha:new')") == [(None,)]
     _as(connect, MCP, "SELECT access.ha_user_seen_connector('ghost', 'G', true)")
-    _as(connect, GUI, """SELECT access.ha_directory_sync('[{"id":"new","is_admin":false}]')""")
+    _as(
+        connect,
+        GUI,
+        """SELECT access.ha_directory_sync('[{"id":"new","is_active":true,"is_admin":false}]')""",
+    )
     assert _as(connect, GUI, "SELECT access.principal_role('ha:ghost')") == [(None,)]
 
 
@@ -592,7 +598,13 @@ def test_who_reads_the_admin_flag_of_ha_users(pg: tuple[Any, str]) -> None:
     )
     # ADR 126 C: through access.owner_role (directory deadlines) and effective_role.
     # effective_role reads principal_role for a degraded admin (review of #264, M2).
-    assert [r[0] for r in users] == ["access.effective_role", "access.owner_role"]
+    # set_entra_user_role (0010, review of #268 L1): the caller's role as the admin GUI
+    # reads it (principal_role), under the lock of every Entra role change.
+    assert [r[0] for r in users] == [
+        "access.effective_role",
+        "access.owner_role",
+        "access.set_entra_user_role",
+    ]
     assert _as(
         connect,
         None,

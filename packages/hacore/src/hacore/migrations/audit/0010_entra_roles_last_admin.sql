@@ -18,8 +18,11 @@ $f$;
 
 -- The role of an Entra user, only through here: the last active xomtra.Admin keeps the
 -- role (also against two admins demoting each other at the same time: one lock for
--- every change). Returns 'ok', 'unknown' or 'last_admin'.
-CREATE OR REPLACE FUNCTION access.set_entra_user_role(p text, new_role text, by_user text)
+-- every change). by_principal is the admin who changes it, checked under the same lock
+-- (review of #268, L1); NULL only for the one-time setup code. Returns 'ok', 'unknown',
+-- 'unknown_role' (not a role of access.role, L2), 'not_admin' or 'last_admin'.
+CREATE OR REPLACE FUNCTION access.set_entra_user_role(p text, new_role text, by_user text,
+  by_principal text DEFAULT NULL)
 RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
 DECLARE
@@ -27,6 +30,16 @@ DECLARE
   active boolean;
 BEGIN
   PERFORM pg_advisory_xact_lock(hashtext('access.entra_user.admins'));
+  -- Under REPEATABLE READ or SERIALIZABLE the snapshot predates the lock: locking the
+  -- active admins' rows fails with a serialization error if another change has
+  -- committed since, so the checks below never read a stale admin (N268-2).
+  PERFORM 1 FROM access.entra_user
+  WHERE role = 'xomtra.Admin' AND is_active OR principal IN (p, by_principal)
+  FOR UPDATE;
+  IF by_principal IS NOT NULL
+    AND access.principal_role(by_principal) IS DISTINCT FROM 'xomtra.Admin' THEN
+    RETURN 'not_admin';
+  END IF;
   SELECT role, is_active INTO current_role_, active
   FROM access.entra_user WHERE principal = p FOR UPDATE;
   IF NOT FOUND THEN
@@ -40,20 +53,26 @@ BEGIN
     ) THEN
     RETURN 'last_admin';
   END IF;
+  IF new_role IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM access.role WHERE name = new_role AND deleted_at IS NULL
+  ) THEN
+    RETURN 'unknown_role';
+  END IF;
   UPDATE access.entra_user
   SET role = new_role, changed_at = now(), changed_by = left(by_user, 200)
   WHERE principal = p;
   RETURN 'ok';
 END
 $f$;
-REVOKE ALL ON FUNCTION access.set_entra_user_role(text, text, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION access.set_entra_user_role(text, text, text)
+REVOKE ALL ON FUNCTION access.set_entra_user_role(text, text, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION access.set_entra_user_role(text, text, text, text)
   TO ${audit_admin_user};
 -- No other way to a role or the activity of an Entra user (no direct UPDATE).
 REVOKE UPDATE ON access.entra_user FROM ${audit_admin_user};
 
 -- A listing stamps the directory's age only if it is a non-empty array of entries with
--- a string id (review of #264); anything else changes nothing.
+-- a string id and both flags as booleans (review of #264, N268-3); anything else
+-- changes nothing.
 CREATE OR REPLACE FUNCTION access.ha_directory_sync(users jsonb)
 RETURNS integer
 LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
@@ -62,8 +81,8 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
       AND NOT EXISTS (
         SELECT 1 FROM jsonb_array_elements(users) AS x
         WHERE jsonb_typeof(x) <> 'object' OR jsonb_typeof(x -> 'id') IS DISTINCT FROM 'string'
-          OR coalesce(jsonb_typeof(x -> 'is_active'), 'boolean') <> 'boolean'
-          OR coalesce(jsonb_typeof(x -> 'is_admin'), 'boolean') <> 'boolean'
+          OR jsonb_typeof(x -> 'is_active') IS DISTINCT FROM 'boolean'
+          OR jsonb_typeof(x -> 'is_admin') IS DISTINCT FROM 'boolean'
       ) AS ok
     WHERE jsonb_typeof(users) = 'array'
   ), listed AS (

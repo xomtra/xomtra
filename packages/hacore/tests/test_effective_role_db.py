@@ -83,7 +83,9 @@ def _users(connect: Any) -> None:
     gui("UPDATE access.ha_user SET role = 'xomtra.Reader' WHERE ha_user_id IN ('r', 'off')")
     gui(
         "SELECT access.ha_directory_sync(%s::jsonb)",
-        ('[{"id":"a","is_admin":true},{"id":"r"},{"id":"n"},{"id":"off","is_active":false}]',),
+        (
+            '[{"id":"a","is_active":true,"is_admin":true},{"id":"r","is_active":true,"is_admin":false},{"id":"n","is_active":true,"is_admin":false},{"id":"off","is_active":false,"is_admin":false}]',
+        ),
     )
     seen = "SELECT access.entra_user_seen(%s, %s, %s, %s)"
     set_role = "SELECT access.set_entra_user_role(%s, %s, 'adm')"
@@ -163,7 +165,9 @@ def test_deadlines_of_the_directory(pg: tuple[Any, str]) -> None:
         connect,
         GUI,
         "SELECT access.ha_directory_sync(%s::jsonb)",
-        ('[{"id":"a","is_admin":true},{"id":"r"}]',),
+        (
+            '[{"id":"a","is_active":true,"is_admin":true},{"id":"r","is_active":true,"is_admin":false}]',
+        ),
     )
     assert owners() == [ADMIN, READER, ADMIN, READER]
 

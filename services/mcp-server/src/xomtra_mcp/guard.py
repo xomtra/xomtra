@@ -39,8 +39,9 @@ logger = logging.getLogger(__name__)
 ADMIN = "xomtra.Admin"
 
 
-# Identity providers whose claims carry a role xomtra itself gave (ADR 126 A2).
-TRUSTED_ROLE_IDPS = frozenset({"ha", "token"})
+# Identity providers whose claims carry a role xomtra itself gave (ADR 126 A2); "dev"
+# is XOMTRA_AUTH_MODE=none on loopback, with the roles of XOMTRA_DEV_ROLES.
+TRUSTED_ROLE_IDPS = frozenset({"ha", "token", "dev"})
 
 
 class PolicyMiddleware(Middleware):
@@ -78,9 +79,9 @@ class PolicyMiddleware(Middleware):
         if ident.idp == "entra":
             roles = await self.entra_roles(ident) if self.entra_roles is not None else ()
             ident = replace(ident, roles=roles)
-        elif ident.idp is not None and ident.idp not in TRUSTED_ROLE_IDPS:
+        elif ident.idp not in TRUSTED_ROLE_IDPS:
             # Roles only from xomtra's own claims (HA sign-in, personal tokens): any
-            # other named identity provider gets none (fail-closed, N268-1).
+            # other or missing identity provider gets none (fail-closed, N268-1).
             ident = replace(ident, roles=())
         grants: Grants = {}
         if self.reader_filter is not None and ident.roles:

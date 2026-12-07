@@ -520,10 +520,12 @@ async def test_last_admin_is_refused_with_a_reason() -> None:
     from xomtra_mcp.access import LastAdminError
 
     class Racing(MemoryAccessStore):
-        def set_entra_user_role(self, user: str, role: str | None, changed_by: str | None) -> bool:
+        def set_entra_user_role(
+            self, user: str, role: str | None, changed_by: str | None, by: str | None = None
+        ) -> bool:
             if user == "entra:t:other":
                 raise LastAdminError(user)
-            return super().set_entra_user_role(user, role, changed_by)
+            return super().set_entra_user_role(user, role, changed_by, by)
 
     entra, audit, access = FakeEntra(), MemoryAuditSink(), Racing()
     access.entra_user_seen(f"entra:{TENANT}:user-oid", "Adam", "adam", None)
@@ -541,3 +543,34 @@ async def test_last_admin_is_refused_with_a_reason() -> None:
     (denied,) = [r for r in audit.records if r.tool == "admin:access_role"]
     assert denied.decision == "denied"
     assert denied.error == "the last active admin"
+
+
+async def test_a_caller_demoted_meanwhile_is_refused() -> None:
+    """Review of #268 (L1): the store checks the caller's own role again, under the lock
+    of the change; an admin demoted after the page read the role changes nothing."""
+    me = f"entra:{TENANT}:user-oid"
+
+    class Demoted(MemoryAccessStore):
+        def set_entra_user_role(
+            self, user: str, role: str | None, changed_by: str | None, by: str | None = None
+        ) -> bool:
+            if by == me:  # another admin demotes the caller just before the change
+                super().set_entra_user_role(me, "xomtra.Reader", "other", None)
+            return super().set_entra_user_role(user, role, changed_by, by)
+
+    entra, audit, access = FakeEntra(), MemoryAuditSink(), Demoted()
+    for p, name in ((me, "Adam"), ("entra:t:other", "Eva"), ("entra:t:new", "Ivo")):
+        access.entra_user_seen(p, name, name.lower(), None)
+    access.set_entra_user_role(me, "xomtra.Admin", "setup link")
+    access.set_entra_user_role("entra:t:other", "xomtra.Admin", "setup link")
+    async with client_for(make_app(entra, None, audit, access=access)) as client:
+        await sign_in(client, entra)
+        resp = await client.post(
+            "/admin/access/role",
+            data={"id": "entra:t:new", "role": "xomtra.Admin"},
+            headers={"origin": BASE},
+        )
+    assert resp.status_code == 403
+    assert access.entra["entra:t:new"].role is None
+    (denied,) = [r for r in audit.records if r.tool == "admin:access_role"]
+    assert (denied.decision, denied.error) == ("denied", "not_admin")

@@ -71,6 +71,7 @@ from xomtra_mcp.access import (
     LastAdminError,
     MemoryAccessStore,
     PostgresAccessStore,
+    RoleChangeRefused,
     principal,
 )
 from xomtra_mcp.admin import bootstrap, diagnostics, i18n, setup, status, view
@@ -2420,10 +2421,31 @@ class AdminApp:
         choices = ("", READER, ADMIN) if entra else ("", READER)
         if role not in choices or (entra and key == user.get("principal")):
             return HTMLResponse(page("Users", "<p class=bad>Not allowed.</p>", None), 400)
-        setter = self.access.set_entra_user_role if entra else self.access.set_ha_user_role
         try:
             try:
-                done = await asyncio.to_thread(setter, key, role or None, user.get("username"))
+                if entra:
+                    # The caller's own role is checked again under the lock (L1).
+                    done = await asyncio.to_thread(
+                        self.access.set_entra_user_role,
+                        key,
+                        role or None,
+                        user.get("username"),
+                        user.get("principal"),
+                    )
+                else:
+                    done = await asyncio.to_thread(
+                        self.access.set_ha_user_role, key, role or None, user.get("username")
+                    )
+            except RoleChangeRefused as refused:
+                await self._audit(
+                    "access_role",
+                    user,
+                    decision="denied",
+                    outcome="denied",
+                    arguments={"user": key, "role": role or None},
+                    error=str(refused),
+                )
+                return HTMLResponse(page("Users", "<p class=bad>Not allowed.</p>", None), 403)
             except LastAdminError:
                 await self._audit(
                     "access_role",

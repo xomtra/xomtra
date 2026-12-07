@@ -96,6 +96,11 @@ class LastAdminError(ValueError):
     """The change would leave no active xomtra.Admin (ADR 126 A2)."""
 
 
+class RoleChangeRefused(ValueError):  # noqa: N818
+    """A role change refused: the caller is no xomtra.Admin any more, or the role is
+    unknown (review of #268, L1 and L2)."""
+
+
 @dataclass(slots=True)
 class HAUserAccess:
     ha_user_id: str
@@ -202,7 +207,12 @@ class AccessStore(Protocol):
 
     def entra_users(self) -> list[EntraUser]: ...
 
-    def set_entra_user_role(self, user: str, role: str | None, changed_by: str | None) -> bool: ...
+    def set_entra_user_role(
+        self, user: str, role: str | None, changed_by: str | None, by: str | None = None
+    ) -> bool:
+        """``by``: the principal of the admin who changes it, checked under the lock;
+        None only for the one-time setup code."""
+        ...
 
     def principal_role(self, user: str) -> str | None: ...
 
@@ -380,9 +390,13 @@ class MemoryAccessStore:
     def entra_users(self) -> list[EntraUser]:
         return sorted((replace(u) for u in self.entra.values()), key=lambda u: u.name.casefold())
 
-    def set_entra_user_role(self, user: str, role: str | None, changed_by: str | None) -> bool:
+    def set_entra_user_role(
+        self, user: str, role: str | None, changed_by: str | None, by: str | None = None
+    ) -> bool:
         """Raises :class:`LastAdminError` instead of removing the last active admin."""
         with self._lock:
+            if by is not None and self._role_of(by) != ADMIN:
+                raise RoleChangeRefused("not_admin")
             row = self.entra.get(user)
             if row is None:
                 return False
@@ -391,6 +405,8 @@ class MemoryAccessStore:
             )
             if row.role == ADMIN and row.is_active and role != ADMIN and not others:
                 raise LastAdminError(user)
+            if role is not None and role not in ROLES:
+                raise RoleChangeRefused("unknown_role")
             row.role, row.changed_at, row.changed_by = role, datetime.now(UTC), changed_by
             return True
 
@@ -582,11 +598,17 @@ class PostgresAccessStore:
         rows = self._run(f"SELECT {ENTRA_COLUMNS} FROM access.entra_user ORDER BY lower(name)", ())
         return [EntraUser(*r) for r in rows]
 
-    def set_entra_user_role(self, user: str, role: str | None, changed_by: str | None) -> bool:
-        rows = self._run("SELECT access.set_entra_user_role(%s, %s, %s)", (user, role, changed_by))
+    def set_entra_user_role(
+        self, user: str, role: str | None, changed_by: str | None, by: str | None = None
+    ) -> bool:
+        rows = self._run(
+            "SELECT access.set_entra_user_role(%s, %s, %s, %s)", (user, role, changed_by, by)
+        )
         result = rows[0][0] if rows else None
         if result == "last_admin":
             raise LastAdminError(user)
+        if result in {"not_admin", "unknown_role"}:
+            raise RoleChangeRefused(result)
         return result == "ok"
 
     def principal_role(self, user: str) -> str | None:
