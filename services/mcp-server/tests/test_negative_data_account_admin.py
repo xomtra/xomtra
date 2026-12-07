@@ -401,6 +401,7 @@ async def test_unrevoked_token_of_a_refused_user_is_audited(
 
 
 @pytest.mark.xfail(
+    raises=AssertionError,
     strict=True,
     reason="N261-1: identity not read and revocation failed -> no audit record (user is None)",
 )
@@ -414,6 +415,7 @@ async def test_unrevoked_token_without_identity_is_audited(fake_ha: tuple[FakeHA
 
 
 @pytest.mark.xfail(
+    raises=AssertionError,
     strict=True,
     reason="N261-2: no refresh token from HA -> nothing to revoke, counted as revoked, "
     "the access token stays valid and is not audited",

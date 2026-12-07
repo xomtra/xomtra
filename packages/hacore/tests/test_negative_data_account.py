@@ -135,6 +135,7 @@ def test_compose_addresses_are_checked(url: str) -> None:
 
 
 @pytest.mark.xfail(
+    raises=AssertionError,
     strict=True,
     reason="N261-3: through_supervisor() matches '://supervisor/core' anywhere in the URL",
 )
