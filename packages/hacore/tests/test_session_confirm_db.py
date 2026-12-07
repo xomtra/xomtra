@@ -277,3 +277,21 @@ def test_only_the_admin_gui_confirms(pg: Any) -> None:
             with pytest.raises(psycopg2.Error) as err:
                 _as(pg, role, sql)
             assert err.value.pgcode == "42501", (role, sql)
+
+
+def test_the_gui_role_creates_no_connector_and_undoes_no_revocation(pg: Any) -> None:
+    """N274-3: directly, the admin GUI's role inserts only its own sign-in sessions."""
+    psycopg2 = pytest.importorskip("psycopg2")
+    insert = (
+        "INSERT INTO access.session (id, idp, subject, expires_at, kind, state, role) "
+        "VALUES (%s, 'entra', 'owner', now() + interval '1 day', %s, 'confirmed', %s)"
+    )
+    with pytest.raises(psycopg2.Error) as err:
+        _as(pg, GUI, insert, ("c1", "connector", ADMIN))
+    assert err.value.pgcode == "42501"
+    _as(pg, GUI, insert, ("a1", "admin", None))
+    _pending(pg)
+    _as(pg, GUI, "UPDATE access.session SET revoked_at = now(), revoked_by = 'u'")
+    with pytest.raises(psycopg2.Error) as err:
+        _as(pg, GUI, "UPDATE access.session SET revoked_at = NULL WHERE id = 's1'")
+    assert err.value.pgcode == "42501"

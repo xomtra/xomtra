@@ -97,6 +97,34 @@ BEGIN
 END
 $f$;
 
+-- N274-3: the admin GUI's role keeps INSERT on access.session (its own sign-in sessions)
+-- and UPDATE of revoked_at (revoking), both from 0001. Directly, it may insert only
+-- admin sessions and never undo a revocation; connectors are created and confirmed only
+-- through the functions above (which run as the owner of the table).
+CREATE OR REPLACE FUNCTION access.session_guard()
+RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $f$
+BEGIN
+  IF current_user = (SELECT r.rolname FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner
+      WHERE c.oid = 'access.session'::regclass) THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'INSERT' AND NEW.kind IS DISTINCT FROM 'admin' THEN
+    RAISE EXCEPTION 'only admin sessions may be inserted directly'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  IF TG_OP = 'UPDATE' AND OLD.revoked_at IS NOT NULL
+    AND NEW.revoked_at IS DISTINCT FROM OLD.revoked_at THEN
+    RAISE EXCEPTION 'a revocation cannot be changed' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  RETURN NEW;
+END
+$f$;
+DROP TRIGGER IF EXISTS session_guard ON access.session;
+CREATE TRIGGER session_guard BEFORE INSERT OR UPDATE ON access.session
+  FOR EACH ROW EXECUTE FUNCTION access.session_guard();
+REVOKE ALL ON FUNCTION access.session_guard() FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION access.callback_platform(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION access.callback_allowed(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION access.session_confirm(text, text, text, text, text) FROM PUBLIC;
