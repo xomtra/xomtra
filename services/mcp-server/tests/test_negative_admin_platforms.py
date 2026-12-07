@@ -174,8 +174,17 @@ async def test_ingress_non_admins_are_refused_even_with_a_valid_form_token() -> 
             headers={**ADMIN_HEADERS, "sec-fetch-site": "cross-site"},
         )
         assert resp.status_code == 403
-    assert state(access) == before
-    assert not [r for r in platform_records(audit) if r.outcome == "ok"]
+        assert state(access) == before
+        assert not [r for r in platform_records(audit) if r.outcome == "ok"]
+        # positive control: the same token format lets the HA administrator through, so the
+        # refusals above are the role, not a wrong token
+        resp = await client.post(
+            "/platforms",
+            data={"action": "off", "host": "grok.com", "csrf": token("u-admin")},
+            headers=ADMIN_HEADERS,
+        )
+        assert resp.status_code == 303
+    assert state(access) == {**before, "grok.com": False}
 
 
 # ---- an admin's invalid forms ----------------------------------------------------------
@@ -309,8 +318,31 @@ async def test_loopback_cannot_be_removed_through_the_page(spelling: str) -> Non
         page = await client.get("/admin/platforms")
     assert state(access)[LOOPBACK] is False
     assert not [r for r in platform_records(audit) if r.outcome == "ok"]
-    # the page offers no removal of loopback
-    assert f"value='{LOOPBACK}'><input type=hidden name=action value=remove>" not in page.text
+    # the page offers no removal of loopback: its row has a switch but no remove form,
+    # while another row has one (positive control of the markup)
+    rows = page.text.split("</tr>")
+    loopback_row = next(r for r in rows if "local apps (127.0.0.1, [::1])" in r)
+    claude_row = next(r for r in rows if "claude.ai" in r and "name=action" in r)
+    assert "value=remove" in claude_row
+    assert "Remove" in claude_row
+    assert "value=remove" not in loopback_row
+    assert "Remove" not in loopback_row
+    assert "name=action" in loopback_row
+
+
+@pytest.mark.parametrize("typed", ["evil.example.", "evil.example..", "EVIL.example."])
+async def test_trailing_dots_are_stored_as_the_plain_host(typed: str) -> None:
+    """Pins the normalisation: a trailing dot never yields a second entry or a host that
+    platform_allowed would match differently."""
+    access = MemoryAccessStore()
+    app, audit = admin_app(access)
+    async with client_for(app) as client:
+        resp = await client.post(
+            "/admin/platforms", data={"action": "on", "host": typed}, headers=ORIGIN
+        )
+    assert resp.status_code == 303
+    assert state(access) == {**DEFAULTS, "evil.example": True}
+    assert [r.arguments["host"] for r in platform_records(audit)] == ["evil.example"]
 
 
 async def test_loopback_is_off_by_default_and_listed_as_off() -> None:
@@ -331,6 +363,8 @@ async def test_markup_in_who_changed_it_is_escaped() -> None:
     app, _ = admin_app(access)
     async with client_for(app) as client:
         page = await client.get("/admin/platforms")
+    row = next(r for r in page.text.split("</tr>") if "example.org" in r)
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in row
     assert "<script>alert(1)</script>" not in page.text
 
 

@@ -326,8 +326,10 @@ def test_a_switch_changes_only_its_host(pg: Pg) -> None:
 
 def test_loopback_cannot_be_removed(pg: Pg) -> None:
     psycopg2 = pytest.importorskip("psycopg2")
-    for value in ("loopback", "LOOPBACK", " loopback", "loopback ", "loopback.", "%", "*"):
-        assert pg.remove(value) in {"fixed", "unknown"}, value
+    assert pg.remove("loopback") == "fixed"
+    for value in ("LOOPBACK", " loopback", "loopback ", "loopback.", "%", "*", "_oopback"):
+        assert pg.remove(value) == "unknown", value
+        assert pg.table()["loopback"] is False, value
     assert pg.remove("loopback") == "fixed"
     assert pg.remove(None) == "unknown"
     for sql in (
