@@ -152,9 +152,11 @@ deepseek.com, local apps on 127.0.0.1 and [::1] off). No subdomains or wildcards
 removing a host stops new confirmations, existing access stays. The list takes effect
 once connectors are confirmed (a later release). Every change is audited as
 `admin:platform_attempt` before it is made (with the audit down nothing changes) and as
-`admin:platform` with its result; a refused form (not a host or action) as
+`admin:platform` with its result (if only that record fails, the attempt stays and the
+page answers 503); a refused form (not a host or action) as
 `admin:platform` with `denied`. Only the admin GUI's database role reads or changes the
-list; a callback host named `loopback` never counts as a local app.
+list. The entry for local apps matches only the callback hosts 127.0.0.1 and [::1],
+not a host literally named `loopback`.
 
 The policy (`xomtra_mcp/policy.yaml`, ADR 038) maps roles to tools, data views, hidden
 entities, hidden columns and a row limit. `tools/list` shows only allowed tools;

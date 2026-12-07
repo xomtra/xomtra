@@ -123,6 +123,32 @@ async def test_anything_but_a_host_changes_nothing(form: dict[str, str]) -> None
     ]
 
 
+async def test_a_lost_result_record_keeps_the_attempt() -> None:
+    class ResultDown(MemoryAuditSink):
+        async def write(self, record: Any) -> None:
+            if record.tool == "admin:platform":
+                raise AuditError("down")
+            await super().write(record)
+
+    access, audit = MemoryAccessStore(), ResultDown()
+    async with client_for(app_for(access, audit)) as client:
+        resp = await client.post(
+            "/admin/platforms",
+            data={"action": "on", "host": "example.org"},
+            headers={"origin": BASE},
+        )
+    assert resp.status_code == 503
+    attempts = [r.arguments for r in audit.records if r.tool == "admin:platform_attempt"]
+    assert attempts == [{"host": "example.org", "action": "on"}]
+
+
+async def test_the_page_warns_before_local_apps() -> None:
+    access, audit = MemoryAccessStore(), MemoryAuditSink()
+    async with client_for(app_for(access, audit)) as client:
+        page = await client.get("/admin/platforms")
+    assert "Switch local apps on only if you use one." in page.text
+
+
 async def test_with_the_audit_down_nothing_changes() -> None:
     class AuditDown(MemoryAuditSink):
         async def write(self, record: Any) -> None:

@@ -2400,6 +2400,9 @@ class AdminApp:
             "<p class=warn>Add only the host of a platform you use. Anyone signed in to "
             "xomtra can then confirm a connector of that platform with their own role, "
             "and the platform sees the data of that role.</p>"
+            "<p class=warn>Switch local apps on only if you use one. Any program on a "
+            "computer that signs in to xomtra could then have its connector confirmed with "
+            "the role of the person who confirms it.</p>"
         )
         return HTMLResponse(page("Allowed platforms", body, user.get("username")))
 

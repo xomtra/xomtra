@@ -55,7 +55,8 @@ END
 $f$;
 
 -- Whether a connector whose callback goes to this host may be confirmed (exact match;
--- 127.0.0.1 and [::1] are the entry 'loopback').
+-- 127.0.0.1 and [::1] are the entry 'loopback'). It takes the bare host only: the
+-- caller (PR 3b) checks the scheme, and allows loopback only for http:// callbacks.
 CREATE OR REPLACE FUNCTION access.platform_allowed(h text)
 RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$

@@ -106,6 +106,10 @@ def test_hosts_match_exactly(pg: Any) -> None:
     assert _allowed(pg, "[::1]")
     assert not _allowed(pg, "127.0.0.2")
     assert not _allowed(pg, "loopback")  # the entry's name is no host
+    # Only a bare host matches: a URL, a port or another local address never does (the
+    # scheme of a callback is checked by its caller, PR 3b).
+    for host in ("http://127.0.0.1", "https://[::1]", "127.0.0.1:8080", "localhost", "0.0.0.0"):
+        assert not _allowed(pg, host), host
 
 
 def test_only_host_names_are_stored(pg: Any) -> None:
