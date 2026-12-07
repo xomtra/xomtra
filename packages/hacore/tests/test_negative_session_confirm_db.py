@@ -643,9 +643,9 @@ def test_the_fifth_wrong_code_revokes_whoever_typed_them(pg: Pg) -> None:
     assert pg.confirm(code="000000") == "unknown"  # 'revoked' is said once
 
 
-def test_the_fifth_code_revokes_even_when_it_is_right(pg: Pg) -> None:
-    """After four wrong codes the right one still works, a fifth wrong one never lets a
-    sixth try through, and a right code after revocation says nothing."""
+def test_after_the_fifth_wrong_code_the_right_one_says_nothing(pg: Pg) -> None:
+    """The fifth wrong code (a different wrong one) answers revoked; the right code
+    afterwards neither confirms nor tells that it was right."""
     pg.people()
     pg.pending()
     for _ in range(4):
