@@ -992,10 +992,11 @@ def test_the_memory_store_refuses_like_access_session_confirm() -> None:
         "not_allowed"
     )
     assert store.confirm_session("p1", "123456", "xomtra.Reader", "u", None) == "not_allowed"
-    for code in ("654321", "12345", "1234567", "abcdef", ""):
+    for code in ("654321", "12345", "1234567", "abcdef"):
         assert store.confirm_session("p1", code, "xomtra.Reader", "u", "entra:t:o") == (
             "wrong_code"
         )
+    assert store.confirm_session("p1", "", "xomtra.Reader", "u", "entra:t:o") == "revoked"
     assert row.revoked_at is not None
     assert row.revoked_by == "pairing code"
     assert store.confirm_session("p1", "123456", "xomtra.Reader", "u", "entra:t:o") == "unknown"
@@ -1063,20 +1064,22 @@ def _confirm_in_both(admin: PostgresAccessStore, su: Any) -> None:
             store.confirm_session("p1", "654321", "xomtra.Reader", "u", "entra:t:o"),
             store.confirm_session("p1", "123456", "x.Energy", "u", "entra:t:boss"),
             store.confirm_session("p1", "123456", "xomtra.Admin", "u", "entra:t:boss"),
-            store.confirm_session("p1", "123456", "xomtra.Admin", "u", "entra:t:boss"),
+            store.confirm_session("p1", "123456", "xomtra.Reader", "u", "entra:t:boss"),
+            store.confirm_session("p1", "123456", "xomtra.Reader", "u", "entra:t:boss"),
         ]
         assert answers == [
             "not_allowed",
             "not_allowed",
             "wrong_code",
             "unknown_role",
+            "not_allowed",
             "ok",
             "not_pending",
         ], store
         (listed,) = [r for r in store.sessions() if r.id == "p1"]
         assert (listed.state, listed.role, listed.platform, listed.confirmed_by) == (
             "confirmed",
-            "xomtra.Admin",
+            "xomtra.Reader",
             "claude.ai",
             "u",
         )

@@ -34,11 +34,11 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f
 $f$;
 
 -- Confirms a pending connector session (ADR 126 C3, C6, C8, C1). The caller is the owner
--- of the session or an admin, both with a role now; a non-admin confirms only with their
--- own role. Returns 'ok', 'unknown' (no such connector or revoked), 'not_allowed',
--- 'not_pending', 'expired' (pending longer than 1 hour), 'wrong_code' (the fifth wrong
--- code revokes the session), 'platform' (callback not on the allowed platforms) or
--- 'unknown_role'.
+-- of the session or an admin, both with a role now; the connector of an owner who is no
+-- admin gets exactly the owner's role. Returns 'ok', 'unknown' (no such connector or
+-- revoked), 'not_allowed', 'not_pending', 'expired' (pending longer than 1 hour),
+-- 'wrong_code', 'revoked' (the fifth wrong code revoked it), 'platform' (callback not on
+-- the allowed platforms) or 'unknown_role'.
 CREATE OR REPLACE FUNCTION access.session_confirm(sid text, code text, new_role text,
   by_user text, by_principal text)
 RETURNS text
@@ -46,6 +46,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
 DECLARE
   s access.session%ROWTYPE;
   caller_role text := access.owner_role(by_principal);
+  owners_role text;
 BEGIN
   SELECT * INTO s FROM access.session
   WHERE id = sid AND kind = 'connector' AND revoked_at IS NULL FOR UPDATE;
@@ -71,7 +72,7 @@ BEGIN
       revoked_at = CASE WHEN pairing_failures + 1 >= 5 THEN now() END,
       revoked_by = CASE WHEN pairing_failures + 1 >= 5 THEN 'pairing code' END
     WHERE id = sid;
-    RETURN 'wrong_code';
+    RETURN CASE WHEN s.pairing_failures + 1 >= 5 THEN 'revoked' ELSE 'wrong_code' END;
   END IF;
   IF NOT access.callback_allowed(s.callback) THEN
     RETURN 'platform';
@@ -80,7 +81,11 @@ BEGIN
   THEN
     RETURN 'unknown_role';
   END IF;
-  IF caller_role IS DISTINCT FROM 'xomtra.Admin' AND new_role IS DISTINCT FROM caller_role
+  -- An owner who is not an admin gets their own role only, whoever confirms (HLD 9: a
+  -- later promotion of the owner adds nothing to the connector).
+  owners_role := access.owner_role(s.idp || ':' || s.subject);
+  IF owners_role IS NULL
+    OR (owners_role IS DISTINCT FROM 'xomtra.Admin' AND new_role IS DISTINCT FROM owners_role)
   THEN
     RETURN 'not_allowed';
   END IF;

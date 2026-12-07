@@ -231,7 +231,7 @@ class AccessStore(Protocol):
         self, session_id: str, code: str, role: str, changed_by: str | None, by: str | None
     ) -> str:
         """access.session_confirm: 'ok', 'unknown', 'not_allowed', 'not_pending',
-        'expired', 'wrong_code', 'platform' or 'unknown_role'."""
+        'expired', 'wrong_code', 'revoked', 'platform' or 'unknown_role'."""
         ...
 
     def ha_directory_sync(self, users: list[DirectoryEntry]) -> int: ...
@@ -450,13 +450,15 @@ class MemoryAccessStore:
                 row.pairing_failures += 1
                 if row.pairing_failures >= 5:
                     row.revoked_at, row.revoked_by = now, "pairing code"
+                    return "revoked"
                 return "wrong_code"
             allowed = self.platform.get(row.platform or "")
             if allowed is None or not allowed.enabled:
                 return "platform"
             if role not in (ADMIN, READER):
                 return "unknown_role"
-            if caller not in (ADMIN, role):
+            owners = self.owner_role(f"{row.idp}:{row.subject}")
+            if owners is None or owners not in (ADMIN, role):
                 return "not_allowed"
             row.state, row.role, row.pairing_hash = "confirmed", role, None
             row.confirmed_at, row.confirmed_by = now, changed_by
