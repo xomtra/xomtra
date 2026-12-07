@@ -24,6 +24,8 @@ HOST = {
     "kernel": "6.x",
     "host_peak_mib": 5200,
     "host_oom_kills": 0,
+    "host_oom_events": 0,
+    "job_container_oom_events": 0,
     "job_container_limit": "3221225472",
     "job_container_swap": "0",
     "job_container_oom_kills": 0,
@@ -148,3 +150,18 @@ def test_malformed_step_row_fails(tmp_path: Path) -> None:
     proc = subprocess.run(args, capture_output=True, text=True, check=False)  # noqa: S603
     assert proc.returncode != 0
     assert "line 8: expected 5 fields" in proc.stderr
+
+
+@pytest.mark.parametrize("key", ["host_oom_events", "job_container_oom_events"])
+def test_oom_event_without_kill_fails(tmp_path: Path, key: str) -> None:
+    rc, r = run(tmp_path, host={key: 1})
+    assert rc == 1
+    assert any("OOM events" in p for p in r["problems"])
+
+
+def test_night_without_peak_fails(tmp_path: Path) -> None:
+    bare = ok_run()
+    del bare["result"]["peak_rss_mib"]
+    rc, r = run(tmp_path, runs=[bare, ok_run(), ok_run()])
+    assert rc == 1
+    assert any("without peak_rss_mib" in p for p in r["problems"])

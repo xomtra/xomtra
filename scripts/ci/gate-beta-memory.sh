@@ -118,6 +118,9 @@ cg_of() { # CONTAINER: its cgroup directory under the emulated host
 oom_kills() { # CGROUP DIR: oom_kill count of the cgroup and everything below it
   awk '$1 == "oom_kill" { print $2 }' "$1/memory.events"
 }
+oom_events() { # CGROUP DIR: times the cgroup hit memory.max and reclaim failed (memory.events oom)
+  awk '$1 == "oom" { print $2 }' "$1/memory.events"
+}
 sampler() { # CGROUP DIR of the container that runs the analysis
   # Host and job container usage (with page cache), the container's anonymous memory and
   # the largest anonymous memory of one process in it (the analysis while it runs).
@@ -240,6 +243,7 @@ ingest sync > "$OUT/load-sync.log" 2>&1
 # through the recorder API needs ~180,000 round trips for a year), then silver restated
 # in 30-day pieces, oldest first.
 loader "$SERIES" "$DAYS" < "$REPO/scripts/ci/gate_beta_memory_load.py" > "$OUT/load-backfill.log" 2>&1
+tail -n 1 "$OUT/load-backfill.log"
 for (( from = DAYS; from > 0; from -= 30 )); do
   to=$(( from > 30 ? from - 30 : 0 ))
   t1=$(date +%s)
@@ -296,11 +300,15 @@ py < "$REPO/scripts/ci/gate_beta_memory_runs.py" > "$OUT/runs.json"
   echo " \"memtotal_mib\": $MEMTOTAL_MIB, \"series\": $SERIES, \"days\": $DAYS, \"runs\": $RUNS,"
   echo " \"cgroup_driver\": \"$driver\", \"kernel\": \"$(uname -r)\","
   echo " \"host_peak_mib\": $(( $(cat "$CG/memory.peak") / 1048576 )),"
-  echo " \"host_oom_kills\": $(oom_kills "$CG"),"
+  echo " \"host_oom_kills\": $(oom_kills "$CG"), \"host_oom_events\": $(oom_events "$CG"),"
   echo " \"job_container_limit\": \"$(cat "$JOB_CG/memory.max")\","
   echo " \"job_container_swap\": \"$(cat "$JOB_CG/memory.swap.max" 2>/dev/null || echo n/a)\","
   echo " \"job_container_oom_kills\": $(oom_kills "$JOB_CG"),"
-  echo " \"restarts\": $(docker inspect -f '{{.RestartCount}}' "$JOB_CONTAINER")}"
+  echo " \"job_container_oom_events\": $(oom_events "$JOB_CG"),"
+  # Restarts of every container of the edition, not only the job container.
+  if [ "$EDITION" = compose ]; then all=$(dc ps -aq); else all=$ADDON; fi
+  # shellcheck disable=SC2086 # one container id per word
+  echo " \"restarts\": $(docker inspect -f '{{.RestartCount}}' $all | awk '{ n += $1 } END { print n + 0 }')}"
 } > "$OUT/host.json"
 if [ "$EDITION" = compose ]; then
   for c in $(dc ps -q); do

@@ -93,6 +93,26 @@ def reserve(peak_mib: float) -> int:
     return math.ceil(peak_mib * RESERVE_MARGIN)
 
 
+def night_problems(runs: list[dict[str, Any]]) -> list[str]:
+    """A failed or retried night, an analysis stopped for memory, or a night without the
+    keys the worker records (worker.py), which would leave it unmeasured."""
+    problems = []
+    for r in runs:
+        result = r["result"] if isinstance(r["result"], dict) else {}
+        if r["status"] != "success" or r["trigger"] == RETRY_TRIGGER:
+            problems.append(f"nightly analysis {r['trigger']} {r['status']}: {result}")
+        elif result.get("out_of_memory"):
+            problems.append(f"nightly analysis out of memory: {result}")
+        else:  # the keys the worker records (worker.py); missing means unmeasured
+            window = (result.get("correlations") or [{}])[0].get("window") or {}
+            missing = [k for k in ("peak_rss_mib", "phase_peak_rss_mib") if k not in result]
+            missing += [f"window.{k}" for k in ("window_days", "budget_mib") if k not in window]
+            if missing:
+                problems.append(f"nightly analysis without {', '.join(missing)}: unmeasured")
+
+    return problems
+
+
 def find_problems(
     host: dict[str, Any],
     steps: list[dict[str, Any]],
@@ -124,19 +144,19 @@ def find_problems(
             problems.append(f"{s['step']} ({s['job']}) failed (exit {s['rc']})")
         if s["oom_kills"]:
             problems.append(f"{s['step']}: {s['oom_kills']} OOM kills on the host")
+    for key, where in (
+        ("host_oom_events", "on the emulated host"),
+        ("job_container_oom_events", "in the job container"),
+    ):
+        if host.get(key, 1):  # missing counts as failed: the counter must be read
+            problems.append(f"{host.get(key, 'unread')} OOM events (memory.max reached) {where}")
     if host["host_oom_kills"]:
         problems.append(f"{host['host_oom_kills']} OOM kills on the emulated host in total")
     if host["job_container_oom_kills"]:
         problems.append(f"{host['job_container_oom_kills']} OOM kills in the job container")
     if host["restarts"]:
-        problems.append(f"the job container restarted {host['restarts']} times")
-    for r in runs:
-        result = r["result"] if isinstance(r["result"], dict) else {}
-        if r["status"] != "success" or r["trigger"] == RETRY_TRIGGER:
-            problems.append(f"nightly analysis {r['trigger']} {r['status']}: {result}")
-        elif result.get("out_of_memory"):
-            problems.append(f"nightly analysis out of memory: {result}")
-
+        problems.append(f"containers of the edition restarted {host['restarts']} times")
+    problems += night_problems(runs)
     return problems
 
 
