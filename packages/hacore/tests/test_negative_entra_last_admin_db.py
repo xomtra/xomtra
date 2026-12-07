@@ -286,6 +286,7 @@ def test_two_admins_with_mixed_new_roles_at_once(pg: Any) -> None:
             "REPEATABLE READ",
             marks=pytest.mark.xfail(
                 strict=True,
+                raises=AssertionError,
                 reason="N268-2 (low): under REPEATABLE READ the snapshot is taken before the "
                 "advisory lock, so both demotions see the other admin and both pass",
             ),
@@ -461,6 +462,7 @@ def test_a_well_formed_listing_still_renews(pg: Any) -> None:
             '[{"id": "a", "is_active": true}]',
             marks=pytest.mark.xfail(
                 strict=True,
+                raises=AssertionError,
                 reason="N268-3 (low, rest): a missing is_admin keeps the old admin flag and "
                 "still renews the age (the admin GUI always sends it)",
             ),
