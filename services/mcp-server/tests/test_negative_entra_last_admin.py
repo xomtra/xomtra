@@ -231,7 +231,7 @@ async def test_a2a_mcp_takes_no_role_from_the_entra_token(claims: dict[str, Any]
     "idp",
     [
         f"https://sts.windows.net/{TENANT}/",
-        "https://sts.windows.net/9188040d-6c67-4c5b-b112-36a304b66dad/",
+        "https://sts.windows.net/00000000-0000-0000-0000-000000000003/",
         "live.com",
     ],
 )
@@ -520,7 +520,7 @@ async def test_flags_of_the_wrong_type_give_no_admin_and_no_activity(
     monkeypatch.setattr(ha_auth, "HAClient", FakeHAClient)
     FakeHAClient.reply = [entry]
     users = await ha_auth.list_ha_users("http://ha.invalid", "t")
-    assert users is None or not users or (not users["a"].is_admin and not users["a"].is_active)
+    assert users is None  # the whole reply is refused (review of #268, M1)
 
 
 # ---- warnings ------------------------------------------------------------------------------
