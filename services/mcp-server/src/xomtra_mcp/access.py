@@ -36,6 +36,9 @@ DEFAULT_SESSION_DAYS = 180
 # The audit database applies the same rule (access.session_ends, migration 0007).
 NO_DIRECTORY_SESSION_DAYS = 30
 DIRECTORY_FRESH = timedelta(hours=24)  # fixed hours, as in SQL (no calendar days)
+# ADR 126 C, O13: how long HA's user directory carries a role (access.owner_role).
+DIRECTORY_ADMIN_DAYS = timedelta(days=7)
+DIRECTORY_USER_DAYS = timedelta(days=30)
 # server_info warns this many days before a session ends.
 WARN_DAYS = 14
 ADMIN = "xomtra.Admin"
@@ -144,6 +147,8 @@ class SessionAccess:
     role: str | None
     # False once HA's user directory no longer lists the user as active (ADR 098).
     is_active: bool = True
+    # ADR 126 C: access.effective_role of the session (None: no access, only whoami).
+    effective_role: str | None = None
 
 
 class AccessStore(Protocol):
@@ -219,6 +224,8 @@ class MemoryAccessStore:
     entra: dict[str, EntraUser] = field(default_factory=dict)
     # Entra users the connector recorded before their first admin GUI sign-in.
     unseeded: set[str] = field(default_factory=set)
+    # access.ha_directory.listed_at: starts with the store, like at the upgrade.
+    directory_listed_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def ha_user_seen(self, ha_user_id: str, name: str, is_admin: bool) -> str | None:
@@ -275,7 +282,20 @@ class MemoryAccessStore:
                 bool(user and user.is_admin),
                 user.role if user else None,
                 user.is_active if user else True,
+                # Stored role xomtra.Admin, confirmed (until RM-043 PR 3): the owner's role.
+                self.owner_role(f"{row.idp}:{row.subject}"),
             )
+
+    def owner_role(self, user: str) -> str | None:
+        """access.owner_role in memory: principal_role with the deadlines of HA's user
+        directory (ADR 126 O13); e.g. MemoryTokenStore.role_of."""
+        role = self.principal_role(user)
+        if role is None or not user.startswith("ha:"):
+            return role
+        age = datetime.now(UTC) - self.directory_listed_at
+        if role == ADMIN:
+            return role if age < DIRECTORY_ADMIN_DAYS else READER
+        return role if age < DIRECTORY_USER_DAYS else None
 
     def ha_users(self) -> list[HAUserAccess]:
         return sorted((replace(u) for u in self.users.values()), key=lambda u: u.name.casefold())
@@ -307,6 +327,7 @@ class MemoryAccessStore:
         listed = {u.id: u for u in users}
         now = datetime.now(UTC)
         with self._lock:
+            self.directory_listed_at = now
             for user in self.users.values():
                 entry = listed.get(user.ha_user_id)
                 user.is_active = entry is not None and entry.is_active
@@ -466,13 +487,16 @@ class PostgresAccessStore:
 
     def session_check(self, session_id: str) -> SessionAccess | None:
         rows = self._run(
-            f"SELECT {SESSION_COLUMNS}, is_admin, role, is_active FROM access.session_check(%s)",
+            f"SELECT {SESSION_COLUMNS}, is_admin, role, is_active, effective_role"
+            " FROM access.session_access(%s)",
             (session_id,),
         )
         if not rows:
             return None
-        *session, is_admin, role, is_active = rows[0]
-        return SessionAccess(SessionInfo(*session), bool(is_admin), role, is_active is not False)
+        *session, is_admin, role, is_active, effective = rows[0]
+        return SessionAccess(
+            SessionInfo(*session), bool(is_admin), role, is_active is not False, effective
+        )
 
     def ha_users(self) -> list[HAUserAccess]:
         rows = self._run(f"SELECT {USER_COLUMNS} FROM access.ha_user ORDER BY lower(name)", ())

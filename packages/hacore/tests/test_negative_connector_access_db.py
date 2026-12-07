@@ -42,6 +42,8 @@ MCP_FUNCTIONS = {
     "access.entra_user_seen_connector",
     "access.session_touch",
     "access.session_check",
+    # ADR 126 C (RM-043 PR 2): session_check with the effective role.
+    "access.session_access",
     "access.verify_token",
     "access.role_grants",
     # Deletes only audit rows older than AUDIT_RETENTION_DAYS (R_audit_retention.sql,
@@ -559,6 +561,8 @@ def test_who_reads_the_admin_flag_of_ha_users(pg: tuple[Any, str]) -> None:
         "access.ha_user_seen",
         "access.ha_user_seen_connector",
         "access.principal_role",
+        # ADR 126 C (RM-043 PR 2): like session_check, plus the effective role.
+        "access.session_access",
         "access.session_check",
         # ADR 098 O1 (#204): reads directory_at only, for the end of the sign-in.
         "access.session_touch",
@@ -570,7 +574,8 @@ def test_who_reads_the_admin_flag_of_ha_users(pg: tuple[Any, str]) -> None:
         "JOIN pg_namespace n ON n.oid = p.pronamespace "
         "WHERE p.prosrc ~ 'principal_role' ORDER BY 1",
     )
-    assert [r[0] for r in users] == ["access.verify_token"]
+    # ADR 126 C: through access.owner_role (directory deadlines) and effective_role.
+    assert [r[0] for r in users] == ["access.owner_role"]
     assert _as(
         connect,
         None,

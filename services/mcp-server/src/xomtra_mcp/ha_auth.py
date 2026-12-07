@@ -64,8 +64,8 @@ from xomtra_mcp.audit import AuditError, AuditRecord, AuditSink
 logger = logging.getLogger(__name__)
 
 IDP = "ha"
-# Only Home Assistant administrators by default; other users are refused until an
-# administrator maps them (e.g. user=xomtra.Reader).
+# Only Home Assistant administrators by default; other users get their role on the admin
+# page Users (ADR 126: the map allows no other value, a start error otherwise).
 DEFAULT_ROLE_MAP = "admin=xomtra.Admin,user="
 USER_CACHE_SECONDS = 60
 # Lifetime of the access tokens xomtra issues to Claude (ADR 098); refreshed against the
@@ -100,6 +100,14 @@ class RoleMap:
                     f"XOMTRA_HA_ROLE_MAP: expected admin=<role>,user=<role>, got {item!r}"
                 )
             values[key] = role.strip() or None
+        # ADR 126 A: HA administrators are xomtra.Admin or refused; every other role is
+        # given on the page Users only (no default role for other HA users).
+        if values.get("admin") not in (None, "xomtra.Admin") or values.get("user"):
+            raise ValueError(
+                "XOMTRA_HA_ROLE_MAP: only admin=xomtra.Admin (or admin= to refuse HA "
+                "administrators) and user= (empty) are allowed; other roles are given on "
+                "the page Users"
+            )
         return cls(admin=values.get("admin"), user=values.get("user"))
 
 
@@ -351,7 +359,10 @@ class HomeAssistantTokenVerifier(TokenVerifier):
         if not state.is_active:
             raise RefusedError("The Home Assistant user was removed or deactivated")
         user = HAUser(row.subject, row.name or "", is_owner=False, is_admin=state.is_admin)
-        roles = roles_for(user, self.role_map, self.allowed_users, state.role)
+        # The map and the allowed users may refuse; the role itself is the session's
+        # effective role (ADR 126 C: owner, stored role, state, directory deadlines).
+        allowed = roles_for(user, self.role_map, self.allowed_users, state.role)
+        roles = [state.effective_role] if allowed and state.effective_role else []
         if not roles:
             raise RefusedError(f"Home Assistant user {user.name or user.id} has no access")
         claims = user.claims(roles)
