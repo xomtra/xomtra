@@ -2529,7 +2529,7 @@ class AdminApp:
                 [
                     sess.name or sess.subject,
                     sess.platform or "unknown host",
-                    "pending" if pending else "confirmed",
+                    ("pending" if pending else "confirmed") if sess.active(now) else "",
                     sess.role,
                     sess.created_at,
                     sess.expires_at,
@@ -2706,7 +2706,17 @@ class AdminApp:
             )
         except AuditError:
             if result == "ok":
-                await asyncio.to_thread(self.access.revoke_session, session_id, "audit unavailable")
+                try:
+                    await asyncio.to_thread(
+                        self.access.revoke_session, session_id, "audit unavailable"
+                    )
+                except AccessStoreError:
+                    # Neither the audit nor the database: the log is the only record left.
+                    logger.exception(
+                        "Connector %s confirmed without its audit record and not "
+                        "disconnected: disconnect it on MCP tokens",
+                        session_id,
+                    )
             raise
 
     async def connector_disconnect(self, request: Request, user: dict[str, Any]) -> Response:

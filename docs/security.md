@@ -167,8 +167,8 @@ the platform of its callback is switched on. The platform comes from one functio
 of an owner who is no admin gets exactly the owner's role, an admin's connector any role.
 The fifth wrong code revokes the connector. The page MCP tokens of the admin GUI is the
 only caller: it lists each user's own connectors (admins all), takes the caller only from
-the signed-in admin GUI session, refuses a code that is not six digits before the
-database counts it, and audits `admin:connector_confirm_attempt` before and
+the signed-in admin GUI session, removes any spaces from the code and refuses one that is
+not six digits before the database counts it, and audits `admin:connector_confirm_attempt` before and
 `admin:connector_confirm` with the answer after (wrong codes and the revocation too,
 never the code); a confirmation whose answer cannot be audited is disconnected again. A user who is no admin confirms with their own role and disconnects
 only their own connectors (`admin:connector_disconnect`). Until the MCP server records

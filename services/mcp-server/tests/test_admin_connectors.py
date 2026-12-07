@@ -10,7 +10,14 @@ import pytest
 from pydantic import SecretStr
 from starlette.requests import Request
 
-from xomtra_mcp.access import ADMIN, READER, MemoryAccessStore, SessionInfo, pairing_hash
+from xomtra_mcp.access import (
+    ADMIN,
+    READER,
+    AccessStoreError,
+    MemoryAccessStore,
+    SessionInfo,
+    pairing_hash,
+)
 from xomtra_mcp.admin.app import SESSION_COOKIE, AdminApp
 from xomtra_mcp.admin.config import PREFIX, AdminSettings
 from xomtra_mcp.audit import AuditError, MemoryAuditSink
@@ -293,3 +300,45 @@ async def test_nothing_happens_without_ha_sign_in(
     assert resp.status_code == 303
     assert (access.rows["s-reader"].state, access.rows["s-reader"].revoked_at) == ("pending", None)
     assert not audit.records
+
+
+async def test_a_failed_undo_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    s = Setup()
+    write = s.audit.write
+
+    async def answer_fails(record: Any) -> None:
+        if record.tool == "admin:connector_confirm":
+            raise AuditError("down")
+        await write(record)
+
+    def store_fails(*_: Any) -> bool:
+        raise AccessStoreError("down")
+
+    async with await s.client("u-reader") as client:
+        s.audit.write = answer_fails  # type: ignore[method-assign]
+        s.access.revoke_session = store_fails  # type: ignore[method-assign]
+        resp = await client.post(
+            f"{PREFIX}/connectors/confirm", data={"id": "s-reader", "code": CODE}, headers=POST
+        )
+    assert resp.status_code == 503
+    assert "s-reader confirmed without its audit record" in caplog.text
+
+
+async def test_a_user_without_a_principal_sees_and_changes_nothing() -> None:
+    s = Setup()
+    user = {"principal": None, "roles": [READER], "username": "ghost"}
+    assert await s.admin._connectors(user) == ""
+    body = b"id=s-reader&code=123456"
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    for action in ("connector_confirm", "connector_disconnect"):
+        request = Request({"type": "http", "method": "POST", "headers": [], "path": "/"}, receive)
+        await getattr(s.admin, action)(request, user)
+    row = s.access.rows["s-reader"]
+    assert (row.state, row.revoked_at, row.pairing_failures) == ("pending", None, 0)
+    (confirm,) = s.records("connector_confirm")
+    assert confirm.arguments["result"] == "not_allowed"
+    (gone,) = s.records("connector_disconnect")
+    assert gone.outcome == "error"
