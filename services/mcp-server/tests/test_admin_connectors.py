@@ -86,6 +86,7 @@ async def test_the_owner_sees_and_confirms_only_their_own_connector() -> None:
         assert "claude.ai" in page.text
         assert f"{PREFIX}/connectors/confirm" in page.text
         assert "s-other" not in page.text
+        assert "Never enter a code that someone else sent you" in page.text
         assert "/access/disconnect" not in page.text
         # The role in the form and a principal field are ignored (L2 of #274).
         done = await client.post(
@@ -100,6 +101,7 @@ async def test_the_owner_sees_and_confirms_only_their_own_connector() -> None:
             headers=POST,
         )
         assert theirs.status_code == 400
+        assert "Only the owner of a connector or an admin" in theirs.text
     mine, other = s.access.rows["s-reader"], s.access.rows["s-other"]
     assert (mine.state, mine.role, mine.confirmed_by) == ("confirmed", READER, "u-reader")
     assert (other.state, other.pairing_failures) == ("pending", 0)

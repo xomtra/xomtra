@@ -205,6 +205,8 @@ CONFIRM_REFUSED: dict[str, str] = {
     "platform": "The connector's platform is not allowed (page Allowed platforms).",
     "code": "The pairing code has six digits.",
     "unknown_role": "Choose the role xomtra.Reader or xomtra.Admin.",
+    "not_allowed": "Only the owner of a connector or an admin confirms it, and an owner who "
+    "is no admin only with their own role. Check your role on the page Users.",
 }
 # Ingress users whose HA user was recorded lately (no database write per request).
 INGRESS_SEEN_SECONDS = 300
@@ -2553,6 +2555,9 @@ class AdminApp:
             "with the six-digit pairing code that the connector showed you; only a "
             "connector of an allowed platform can be confirmed. After five wrong codes it "
             "is disconnected.</p>"
+            "<p class=warn>Copy a pairing code only from your own chat with the assistant. "
+            "Never enter a code that someone else sent you: it would give them your "
+            "access.</p>"
             f"<p class=muted>{e(mfa)}</p>"
             "<p class=muted>Sign-in lifetime in days: "
             f"<strong>{self.settings.session_days}</strong></p>"
