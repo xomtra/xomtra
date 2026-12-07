@@ -37,7 +37,15 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
     rights** ([docker.md](setup/docker.md)); the contract tests check that such a token
     cannot change the configuration of Home Assistant
     (`test_admin_only_commands_are_refused`), and xomtra's own allowlist prevents
-    service calls;
+    service calls. xomtra checks this account with `auth/current_user` when the token
+    is saved, whenever the ingest connects with it, on the admin GUI's Overview and
+    Home Assistant > Connection pages, and every hour on the live stream
+    (`hacore/data_account.py`, ADR 126 D). An administrator or owner is warned about
+    in the admin GUI, the diagnostics and the logs, and a later release refuses the
+    connection; a check that could not run is shown as unknown. HA's user list
+    (`config/auth/list`, an administrator's right) then comes from the sign-ins of HA
+    administrators to the admin GUI, with their own token right before it is revoked.
+    The refresh, a failed refresh and a token that could not be revoked are audited.
   - the add-on uses the token the Supervisor gives it (`homeassistant_api: true`); that
     token could do more; the allowlist in `HAClient` limits what xomtra sends with it.
 - The AI client never talks to Home Assistant. It gets MCP tools that read xomtra's own
@@ -343,7 +351,8 @@ stored, the caller gets an error instead of the data.
   this gate; it is covered by the CI smoke and upgrade tests only.
 - The images upgrade their OS packages at build time. Because CI reuses cached layers, a
   fix that a scan reports before the base image ships it is pinned as an explicit floor
-  (`APK_FLOORS` in the Caddy image, `GO_MODULE_FLOORS` for Caddy's Go modules); changing
+  (`APK_FLOORS` in the Caddy image, `GO_MODULE_FLOORS` for Caddy's Go modules,
+  `DEB_FLOORS` in the Debian-based MCP, ingest and add-on images); changing
   the floor rebuilds the layer, and the build fails if the fixed version is not available.
 - `main` is protected: pull requests, required checks, the maintainer's approval as code
   owner, linear history; every commit on `main` is a squash commit signed by GitHub.

@@ -78,6 +78,7 @@ FIELDS: dict[str, frozenset[str]] = {
             "configured",
             "address",
             "reachable",
+            "data_account_admin",
             "error",
             "error_type",
             "version",
@@ -205,7 +206,7 @@ def _memory_total() -> int | None:
 
 def _memory_limit() -> int | None:
     """The cgroup limit of this container (v2, then v1); None without one."""
-    return memory.cgroup_limit_bytes()
+    return memory.cgroup_limit_shown()
 
 
 def _environment(app: AdminApp) -> dict[str, Any]:
@@ -260,6 +261,9 @@ async def _home_assistant(app: AdminApp) -> dict[str, Any]:
                 out["error_type"] = ha["error_type"]
         if _full(_VERSION, ha.get("version")):
             out["version"] = ha["version"]
+        if ha.get("ok") and "data_admin" in ha:  # ADR 126 D; None: not checked
+            admin = ha["data_admin"]
+            out["data_account_admin"] = "unknown" if admin is None else bool(admin)
         for key in ("areas", "devices", "entities"):
             if isinstance(ha.get(key), int):
                 out[key] = ha[key]

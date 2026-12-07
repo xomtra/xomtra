@@ -43,9 +43,14 @@ Home Assistant only says **who** someone is; the **role** is xomtra's own (ADR 0
 * A changed role applies at once in the admin GUI and within 30 seconds to the user's
   tokens. **Disconnect everywhere** on the page Users ends all sessions of a user.
 * xomtra notices users removed or deactivated in Home Assistant, and changed admin
-  rights, only when its own Home Assistant token may list users (an administrator's
-  token; checked every 5 minutes). Otherwise the page Users says so: after you remove
-  someone in Home Assistant, also click **Disconnect everywhere** for them.
+  rights, when an administrator of Home Assistant signs in to the admin GUI: xomtra
+  lists HA's users once with that administrator's own token, right before revoking it
+  (**Refresh the list of users** on the page Users does the same). xomtra's own Home
+  Assistant account should not be an administrator (see
+  [Docker, step 3](docker.md#3-connect-home-assistant)); while it still is, xomtra also lists
+  the users with it every 5 minutes. Without a recent list the page Users says so:
+  after you remove someone in Home Assistant, also click **Disconnect everywhere** for
+  them.
 * For the Claude connector and the admin GUI the HA user needs **two-factor
   authentication** (Home Assistant → profile → Security → Multi-factor authentication
   modules). Without it the sign-in is refused with a hint naming both ways out (turn on
@@ -66,7 +71,7 @@ Home Assistant only says **who** someone is; the **role** is xomtra's own (ADR 0
    rights.
 4. Claude gets xomtra's own tokens. Every request is checked against the session and
    the access list and, when xomtra's own Home Assistant connection may list users,
-   against HA's user directory (refreshed every 5 minutes).
+   against HA's user directory (refreshed at an administrator's sign-in).
 
 ## Connect at home, use it anywhere
 

@@ -31,6 +31,7 @@ import duckdb
 
 from hacore import bronze
 from hacore.client import HAClient
+from hacore.data_account import CHECK_SECONDS, check_data_account
 from hacore.errors import HAAuthError, HAError
 from hacore.exclusions import DEFAULT_LABELS, ExclusionLabels, fetch_no_ingest
 from hacore.ha_instance import (
@@ -69,6 +70,8 @@ class StreamSettings:
     # and waits; after that it catches up from Home Assistant's history.
     can_write: Callable[[], bool] | None = None
     paused_poll: float = 60.0
+    # How often the data account is checked again (ADR 126 D; it must not be an admin).
+    account_check: float = CHECK_SECONDS
 
 
 class DiskLowError(RuntimeError):
@@ -169,6 +172,7 @@ class StateStream:
         async with HAClient(self._url, self._token) as ha:
             if self._gate is not None:
                 await verify_connection(self._gate, ha, self._url)
+            await check_data_account(ha, self._url)
             unsubscribe = await ha.subscribe_events(self._on_event, "state_changed")
             try:
                 await self._refresh_exclusions(ha)
@@ -244,7 +248,7 @@ class StateStream:
 
     async def _pump(self, ha: HAClient) -> None:
         s = self._settings
-        last_flush = last_ping = last_refresh = time.monotonic()
+        last_flush = last_ping = last_refresh = last_account = time.monotonic()
         while not self._stop.is_set():
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._stop.wait(), timeout=1.0)
@@ -257,6 +261,9 @@ class StateStream:
             if now - last_refresh >= s.exclusions_refresh:
                 await self._refresh_exclusions(ha)
                 last_refresh = now
+            if now - last_account >= s.account_check:
+                await check_data_account(ha, self._url)
+                last_account = now
             if len(self._buffer) >= s.max_buffer or now - last_flush >= s.flush_interval:
                 await self._flush()
                 last_flush = now

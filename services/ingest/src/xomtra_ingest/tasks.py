@@ -27,6 +27,7 @@ from hacore import (
     weather,
 )
 from hacore.client import HAClient
+from hacore.data_account import check_data_account
 from hacore.edition import edition_from_env
 from xomtra_ingest import analysis_store, transform
 from xomtra_ingest.settings import IngestSettings
@@ -60,6 +61,13 @@ def job_lake_settings() -> lake.LakeSettings:
     container less the reserve (ADR 125 point 3). Only here, not in the MCP server or the
     stream, whose limits keep their own ratio; SQLMesh (transform) does the same."""
     return memory.cap_lake_settings(lake.LakeSettings.from_env(), edition_from_env().value)
+
+
+def job_memory_limit_mib() -> int | None:
+    """The limit of the nightly analysis's child process in the Dagster job: the
+    container's limit less ``XOMTRA_JOB_MEMORY_RESERVE`` (ADR 125 point 4), not the
+    budget, which only chooses the window."""
+    return memory.job_rss_limit_mib(memory.cgroup_limit_mib(), memory.job_reserve_mib())
 
 
 def log_memory_warnings(edition: str | None = None) -> list[str]:
@@ -118,6 +126,7 @@ def _with_ha[T](
             async with HAClient(url, token) as ha:
                 # Nothing of another Home Assistant instance reaches the lake (ADR 096).
                 await ha_instance.verify_connection(gate, ha, url)
+                await check_data_account(ha, url)
                 return await fn(ha, con)
 
     return asyncio.run(run())

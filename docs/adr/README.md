@@ -117,4 +117,4 @@ A published text may cite an ADR that is only in the index below.
 | 121 | Adoption of the development methodology 1.4: review rounds, kept findings | Implemented | 2026-12-01 |
 | 123 | The development methodology is pinned to a released version | Accepted | 2026-12-02 |
 | 124 | Adoption of [MOST](https://github.com/xomtra/most) 1.5.0 | Accepted | 2026-12-02 |
-| 125 | Compose: a memory fault must not swamp the host (no swap above a container cap, budget and DuckDB limit bounded by the cap, at least 8 GB RAM; amends gate point 3 of 099) | Accepted | 2026-12-04 |
+| 125 | Compose: a memory fault must not swamp the host (no swap above a container cap, budget and DuckDB limit bounded by the cap, at least 8 GB RAM; amends gate point 3 of 099) | Implemented | 2026-12-04 |
