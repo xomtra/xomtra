@@ -204,6 +204,7 @@ CONFIRM_REFUSED: dict[str, str] = {
     "expired": "The connector waited more than an hour. Connect it again.",
     "platform": "The connector's platform is not allowed (page Allowed platforms).",
     "code": "The pairing code has six digits.",
+    "unknown_role": "Choose the role xomtra.Reader or xomtra.Admin.",
 }
 # Ingress users whose HA user was recorded lately (no database write per request).
 INGRESS_SEEN_SECONDS = 300
@@ -2666,6 +2667,8 @@ class AdminApp:
             if not PAIRING_CODE.fullmatch(code):
                 # Not a code: refused here, the database does not count it (L4 of #274).
                 result = "code"
+            elif role not in TOKEN_ROLES:
+                result = "unknown_role"
             else:
                 await self._audit("connector_confirm_attempt", user, arguments=args)
                 result = await asyncio.to_thread(
@@ -2676,14 +2679,7 @@ class AdminApp:
                     user.get("username"),
                     user.get("principal"),
                 )
-            await self._audit(
-                "connector_confirm",
-                user,
-                decision="allowed" if result == "ok" else "denied",
-                outcome="ok" if result == "ok" else "denied",
-                arguments={**args, "result": result},
-                error=None if result == "ok" else result,
-            )
+            await self._audit_confirmed(user, session_id, {**args, "result": result})
         except (AccessStoreError, AuditError):
             return self._unavailable("MCP tokens")
         if result == "ok":
@@ -2691,6 +2687,27 @@ class AdminApp:
         why = CONFIRM_REFUSED.get(result, "The connector cannot be confirmed.")
         body = f"<p class=bad>{e(why)}</p><p><a href='{prefix()}/tokens'>Back to tokens</a></p>"
         return HTMLResponse(page("MCP tokens", body, user.get("username")), 400)
+
+    async def _audit_confirmed(
+        self, user: dict[str, Any], session_id: str, args: dict[str, Any]
+    ) -> None:
+        """The answer of a confirmation. If it cannot be written after a confirmation,
+        the connector is disconnected again: no confirmed connector without its record
+        (the attempt is already recorded)."""
+        result = args["result"]
+        try:
+            await self._audit(
+                "connector_confirm",
+                user,
+                decision="allowed" if result == "ok" else "denied",
+                outcome="ok" if result == "ok" else "denied",
+                arguments=args,
+                error=None if result == "ok" else result,
+            )
+        except AuditError:
+            if result == "ok":
+                await asyncio.to_thread(self.access.revoke_session, session_id, "audit unavailable")
+            raise
 
     async def connector_disconnect(self, request: Request, user: dict[str, Any]) -> Response:
         """Disconnects one of the user's own connectors (ADR 126 E)."""

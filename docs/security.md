@@ -170,7 +170,7 @@ only caller: it lists each user's own connectors (admins all), takes the caller 
 the signed-in admin GUI session, refuses a code that is not six digits before the
 database counts it, and audits `admin:connector_confirm_attempt` before and
 `admin:connector_confirm` with the answer after (wrong codes and the revocation too,
-never the code). A user who is no admin confirms with their own role and disconnects
+never the code); a confirmation whose answer cannot be audited is disconnected again. A user who is no admin confirms with their own role and disconnects
 only their own connectors (`admin:connector_disconnect`). Until the MCP server records
 pending connectors (a later release) every connector is created confirmed.
 

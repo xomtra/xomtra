@@ -8,6 +8,7 @@ from typing import Any
 import httpx2
 import pytest
 from pydantic import SecretStr
+from starlette.requests import Request
 
 from xomtra_mcp.access import ADMIN, READER, MemoryAccessStore, SessionInfo, pairing_hash
 from xomtra_mcp.admin.app import SESSION_COOKIE, AdminApp
@@ -23,7 +24,7 @@ CALLBACK = "https://claude.ai/api/mcp/auth_callback"
 class Setup:
     """An admin, a Reader with a pending connector and another Reader with one too."""
 
-    def __init__(self, access_mode: str = "public") -> None:
+    def __init__(self, access_mode: str = "public", auth_mode: str = "ha") -> None:
         self.access = MemoryAccessStore()
         self.audit = MemoryAuditSink()
         self.access.ha_user_seen("u-admin", "Admina", True)
@@ -33,7 +34,7 @@ class Setup:
         self.pending("s-reader", "u-reader")
         self.pending("s-other", "u-other")
         settings = AdminSettings(
-            auth_mode="ha",
+            auth_mode=auth_mode,  # type: ignore[arg-type]
             access_mode=access_mode,  # type: ignore[arg-type]
             base_url=BASE,  # type: ignore[arg-type]
             ha_url="http://ha.invalid:8123",
@@ -210,3 +211,85 @@ async def test_nothing_happens_in_the_local_mode(path: str) -> None:
     assert resp.status_code == 303
     row = s.access.rows["s-reader"]
     assert (row.state, row.revoked_at) == ("pending", None)
+
+
+@pytest.mark.parametrize("role", ["", "xomtra.Owner", "xomtra.admin", None])
+async def test_an_admin_without_a_known_role_confirms_nothing(role: str | None) -> None:
+    s = Setup()
+    data = {"id": "s-other", "code": CODE} | ({} if role is None else {"role": role})
+    async with await s.client("u-admin") as client:
+        resp = await client.post(f"{PREFIX}/connectors/confirm", data=data, headers=POST)
+    assert resp.status_code == 400
+    row = s.access.rows["s-other"]
+    assert (row.state, row.pairing_failures) == ("pending", 0)
+    assert not s.records("connector_confirm_attempt")
+    (record,) = s.records("connector_confirm")
+    assert record.error == "unknown_role"
+
+
+async def test_a_confirmation_without_its_record_is_undone() -> None:
+    s = Setup()
+    write = s.audit.write
+
+    async def answer_fails(record: Any) -> None:
+        if record.tool == "admin:connector_confirm":
+            raise AuditError("down")
+        await write(record)
+
+    async with await s.client("u-reader") as client:
+        s.audit.write = answer_fails  # type: ignore[method-assign]
+        resp = await client.post(
+            f"{PREFIX}/connectors/confirm", data={"id": "s-reader", "code": CODE}, headers=POST
+        )
+    assert resp.status_code == 503
+    row = s.access.rows["s-reader"]
+    assert row.revoked_by == "audit unavailable"
+    assert not row.active()
+    assert len(s.records("connector_confirm_attempt")) == 1
+
+
+@pytest.mark.parametrize(
+    ("auth_mode", "access_mode"), [("entra", "public"), ("ingress", "public"), ("none", "public")]
+)
+@pytest.mark.parametrize("action", ["connector_confirm", "connector_disconnect"])
+async def test_nothing_happens_without_ha_sign_in(
+    auth_mode: str, access_mode: str, action: str
+) -> None:
+    """The gate itself, past the role check: only the public mode with HA sign-in."""
+    access = MemoryAccessStore()
+    access.ha_user_seen("u-reader", "u-reader", False)
+    access.set_ha_user_role("u-reader", READER, "test")
+    holder = Setup.__new__(Setup)
+    holder.access = access
+    holder.pending("s-reader", "u-reader")
+    entra: dict[str, Any] = (
+        {
+            "entra_tenant_id": "00000000-0000-0000-0000-0000000000aa",
+            "entra_client_id": "client",
+            "entra_client_secret": SecretStr("secret"),
+        }
+        if auth_mode == "entra"
+        else {}
+    )
+    settings = AdminSettings(
+        auth_mode=auth_mode,  # type: ignore[arg-type]
+        access_mode=access_mode,  # type: ignore[arg-type]
+        base_url=BASE,  # type: ignore[arg-type]
+        ha_url="http://ha.invalid:8123",
+        ha_auth_url="https://ha.example.org",
+        admin_session_key=SecretStr("c" * 40),
+        **entra,
+    )
+    audit = MemoryAuditSink()
+    admin = AdminApp(settings, data=None, audit=audit, access=access)
+    body = b"id=s-reader&code=123456"
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    request = Request({"type": "http", "method": "POST", "headers": [], "path": "/"}, receive)
+    user = {"principal": "ha:u-reader", "roles": [READER], "username": "u-reader"}
+    resp = await getattr(admin, action)(request, user)
+    assert resp.status_code == 303
+    assert (access.rows["s-reader"].state, access.rows["s-reader"].revoked_at) == ("pending", None)
+    assert not audit.records
