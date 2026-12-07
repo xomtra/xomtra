@@ -378,9 +378,8 @@ async def test_forged_fields_never_change_the_caller_or_the_role(env: Env) -> No
 
 
 async def test_confirmed_by_and_revoked_by_name_the_user(env: Env) -> None:
-    """N277-2 (fixed in #277 78a473f): two HA users may share a display name, and a
-    user may rename themselves in HA, so the attribution of the new routes names the
-    user (principal), never the display name."""
+    """N277-2 (fixed in #277 78a473f): the attribution of the new routes names the user
+    (principal), never the HA display name, which two users may share or change."""
     gui = Gui(env)
     async with await gui.client("u-reader") as client:
         await client.post(CONFIRM, data={"id": "s-reader", "code": CODE}, headers=POST)
@@ -401,6 +400,7 @@ async def test_forged_fields_do_not_open_a_foreign_connector(env: Env) -> None:
                     CONFIRM, data={**forged, "id": target, "code": code}, headers=POST
                 )
                 assert resp.status_code == 400
+    assert len(_confirms(env)) == 4
     assert all(args[4] == "ha:u-reader" for args in _confirms(env))
     for target in ("s-other", "s-admin"):
         row = env.get(target)
@@ -479,6 +479,7 @@ async def test_an_admin_confirms_any_connector_but_only_with_the_owners_role(env
     assert env.get("s-admin")["role"] == ADMIN
     assert env.get("s-other")["role"] == READER
     assert env.get("s-none")["state"] == "pending"  # an owner without a role: nobody
+    assert len(_confirms(env)) == 3
     assert all(args[4] == "ha:u-admin" for args in _confirms(env))
 
 
@@ -690,7 +691,7 @@ async def test_the_attempt_is_audited_when_the_answer_audit_fails(env: Env) -> N
         gui.audit.write = only_attempts  # type: ignore[method-assign]
         resp = await client.post(CONFIRM, data={"id": "s-reader", "code": CODE}, headers=POST)
     assert resp.status_code == 503
-    assert env.get("s-reader")["state"] == "confirmed"
+    assert env.get("s-reader")["revoked_by"] == "audit unavailable"  # undone (N277-1)
     (attempt,) = gui.records("connector_confirm_attempt")
     assert attempt.arguments == {"session": "s-reader", "role": READER}
 
