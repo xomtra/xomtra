@@ -969,16 +969,16 @@ def test_the_guard_does_not_block_the_functions(pg: Pg) -> None:
     assert answers[-1] == "revoked"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N274-4: the guard keeps revoked_at but not revoked_by, so the GUI role can "
-    "rewrite who revoked a session ('pairing code' becomes anything)",
-)
 def test_who_revoked_cannot_be_rewritten(pg: Pg) -> None:
+    """N274-4, fixed in #274 73a00c3: the guard keeps revoked_at and revoked_by."""
     pg.people()
     pg.pending()
     answers = [pg.confirm(code="000000") for _ in range(5)]
     _setup(answers[-1] == "revoked", f"five wrong codes gave {answers}")
-    _attempt(pg, "UPDATE access.session SET revoked_by = 'admin by hand'")
+    for sql in (
+        "UPDATE access.session SET revoked_by = 'admin by hand'",
+        "UPDATE access.session SET revoked_by = NULL",
+        "UPDATE access.session SET revoked_at = revoked_at, revoked_by = 'x'",
+    ):
+        _attempt(pg, sql)
     assert pg.one(None, "SELECT revoked_by FROM access.session") == "pairing code"
