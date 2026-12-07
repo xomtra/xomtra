@@ -271,15 +271,6 @@ async def test_an_invalid_form_changes_nothing_and_is_not_audited_as_ok(
     assert not [r for r in platform_records(audit) if r.outcome == "ok"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "N272-3: the form value is cut to 300 characters before the check, so "
-        "'example.org' + spaces + more text is stored as example.org (invalid form "
-        "changes the list)"
-    ),
-)
 async def test_a_long_form_value_is_checked_whole() -> None:
     access = MemoryAccessStore()
     app, _ = admin_app(access)
@@ -293,14 +284,6 @@ async def test_a_long_form_value_is_checked_whole() -> None:
     assert state(access) == DEFAULTS
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "N272-4: host_name takes hosts that browsers (WHATWG URL) read as IPv4 "
-        "addresses because the last label is a number (0x7f.0.0.1 is 127.0.0.1)"
-    ),
-)
 @pytest.mark.parametrize("typed", ["0x7f.0.0.1", "127.0.0.0x1", "0x7f.1", "192.168.0.0x1"])
 def test_hosts_that_browsers_read_as_ip_addresses_are_refused(typed: str) -> None:
     assert host_name(typed) is None
@@ -353,7 +336,7 @@ async def test_loopback_is_off_by_default_and_listed_as_off() -> None:
         page = await client.get("/admin/platforms")
     assert page.status_code == 200
     row = page.text.split("local apps (127.0.0.1, [::1])", 1)[1].split("</tr>", 1)[0]
-    assert ">off<" in row
+    assert ">switched off<" in row
     assert "Switch on" in row
 
 

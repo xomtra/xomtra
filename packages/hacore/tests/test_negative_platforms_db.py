@@ -218,14 +218,6 @@ def test_local_addresses_other_than_loopback_are_never_allowed(pg: Pg, enabled: 
         assert pg.allowed(host) is enabled, (enabled, host)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "N272-2: platform_allowed('loopback') is true once local apps are on: the name "
-        "of the entry passes as a callback host (http://loopback/ is a LAN name)"
-    ),
-)
 def test_the_name_loopback_is_not_a_callback_host(pg: Pg) -> None:
     assert not pg.allowed("loopback")
     assert pg.set("loopback", True) == "ok"
@@ -301,14 +293,6 @@ def test_only_host_names_are_stored(pg: Pg) -> None:
     assert pg.table() == before
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "N272-1: the CHECK of access.platform takes IPv4 addresses (all labels digits), "
-        "contrary to 'no IPs' in ADR 126 O14 and #272; platform_allowed then allows them"
-    ),
-)
 @pytest.mark.parametrize("ip", ["192.0.2.1", "10.0.0.1", "169.254.169.254", "127.0.0.2"])
 def test_ip_addresses_are_not_stored(pg: Pg, ip: str) -> None:
     assert pg.set(ip) == "invalid"
