@@ -186,7 +186,7 @@ class AccessStore(Protocol):
 
     def ha_directory_sync(self, users: list[DirectoryEntry]) -> int: ...
 
-    def ha_directory_deadlines(self, enabled: bool) -> None: ...
+    def ha_directory_deadlines(self, enabled: bool) -> bool: ...
 
     # users of xomtra (ADR 097 B)
     def entra_user_seen(
@@ -301,8 +301,10 @@ class MemoryAccessStore:
             return None
         return READER if role == ADMIN and age >= DIRECTORY_ADMIN_DAYS else role
 
-    def ha_directory_deadlines(self, enabled: bool) -> None:
+    def ha_directory_deadlines(self, enabled: bool) -> bool:
+        changed = self.directory_deadlines != enabled
         self.directory_deadlines = enabled
+        return changed
 
     def ha_users(self) -> list[HAUserAccess]:
         return sorted((replace(u) for u in self.users.values()), key=lambda u: u.name.casefold())
@@ -550,8 +552,9 @@ class PostgresAccessStore:
         rows = self._run("SELECT access.ha_directory_sync(%s::jsonb)", (payload,))
         return int(rows[0][0]) if rows else 0
 
-    def ha_directory_deadlines(self, enabled: bool) -> None:
-        self._run("SELECT access.ha_directory_deadlines(%s)", (enabled,))
+    def ha_directory_deadlines(self, enabled: bool) -> bool:
+        rows = self._run("SELECT access.ha_directory_deadlines(%s)", (enabled,))
+        return bool(rows and rows[0][0])
 
     def entra_user_seen(
         self, user: str, name: str | None, username: str | None, app_role: str | None

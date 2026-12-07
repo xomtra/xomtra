@@ -26,12 +26,17 @@ CREATE TABLE IF NOT EXISTS access.ha_directory (
 INSERT INTO access.ha_directory (singleton) VALUES (true) ON CONFLICT DO NOTHING;
 GRANT SELECT ON access.ha_directory TO ${audit_admin_user};
 
--- Set by the admin GUI from its sign-in mode (true for ha, false for Ingress).
+-- Set by the admin GUI from its sign-in mode (false only behind Ingress); true if the
+-- value changed (the admin GUI audits that).
 CREATE OR REPLACE FUNCTION access.ha_directory_deadlines(enabled boolean)
-RETURNS void
+RETURNS boolean
 LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
-  UPDATE access.ha_directory SET deadlines = enabled
-  WHERE deadlines IS DISTINCT FROM enabled
+  WITH changed AS (
+    UPDATE access.ha_directory SET deadlines = enabled
+    WHERE deadlines IS DISTINCT FROM enabled
+    RETURNING 1
+  )
+  SELECT count(*) > 0 FROM changed
 $f$;
 REVOKE ALL ON FUNCTION access.ha_directory_deadlines(boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION access.ha_directory_deadlines(boolean) TO ${audit_admin_user};
@@ -96,8 +101,8 @@ GRANT EXECUTE ON FUNCTION access.owner_role(text) TO ${audit_admin_user};
 GRANT EXECUTE ON FUNCTION access.effective_role(text, text, text) TO ${audit_admin_user};
 
 -- A personal token: its effective role (with the deadlines): the stored role only when
--- the owner is xomtra.Admin, otherwise the owner's role (ADR 126 C; with the built-in
--- roles the same as before, the owner's role at most the stored role). A token without an owner (issued before
+-- the owner is xomtra.Admin, otherwise the owner's role whatever is stored (ADR 126 C:
+-- a non-admin always has their own role). A token without an owner (issued before
 -- ADR 097 B) keeps its fixed role until it ends: 30 days after this upgrade at the
 -- latest; the admin GUI shows it to convert or revoke.
 UPDATE access.token

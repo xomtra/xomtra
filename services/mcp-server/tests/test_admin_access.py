@@ -824,3 +824,36 @@ async def test_admin_refused_for_two_factor_records_no_directory(
     assert petr.directory_at is None
     assert not [r for r in audit.records if r.tool == "admin:ha_directory"]
     assert http.revoked == ["refresh-1"]
+
+
+@pytest.mark.parametrize(
+    ("mode", "enabled"), [("ha", True), ("entra", True), ("none", True), ("ingress", False)]
+)
+async def test_only_ingress_turns_the_directory_deadlines_off(mode: str, enabled: bool) -> None:
+    """ADR 126 O13, HLD 9 (review of #264): fail-closed for every mode but Ingress; a
+    change of the value is audited once."""
+    from xomtra_mcp.access import MemoryAccessStore
+
+    access = MemoryAccessStore()
+    access.directory_deadlines = not enabled
+    audit = MemoryAuditSink()
+    web = {"base_url": BASE, "admin_session_key": SecretStr("s" * 40)}
+    extra: dict[str, Any] = {
+        "ingress": {"ingress_proxy": "172.30.32.2"},
+        "ha": {**web, "ha_url": "http://ha.invalid"},
+        "entra": {
+            **web,
+            "entra_tenant_id": "t",
+            "entra_client_id": "c",
+            "entra_client_secret": SecretStr("x"),
+        },
+        "none": web,
+    }[mode]
+    settings = AdminSettings(auth_mode=mode, access_mode="local", **extra)  # type: ignore[arg-type]
+    admin = AdminApp(settings, data=None, audit=audit, access=access)
+    assert admin.directory_deadlines() is enabled
+    await admin._directory_deadlines()
+    await admin._directory_deadlines()
+    assert access.directory_deadlines is enabled
+    changes = [r for r in audit.records if r.tool == "admin:ha_directory_deadlines"]
+    assert [r.arguments for r in changes] == [{"enabled": enabled}]
