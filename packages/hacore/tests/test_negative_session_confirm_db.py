@@ -874,8 +874,9 @@ def test_a_shadow_platform_table_changes_nothing(pg: Pg) -> None:
         assert cur.fetchone()[0] == "platform"
 
 
-# A refusal ends the attempt; any other database error (a typo, a missing column) is no
-# AssertionError and fails the strict xfail instead of hiding behind it.
+# N274-3, fixed in #274 dd911fc (trigger access.session_guard). A refusal ends the
+# attempt; any other database error (a typo, a missing column) propagates instead of
+# passing as a refusal.
 REFUSALS = (DENIED, "P0001")
 
 
@@ -895,12 +896,6 @@ def _setup(ok: bool, what: str) -> None:
         raise RuntimeError(f"setup failed: {what}")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N274-3: the GUI role keeps INSERT on access.session (0001), so a confirmed "
-    "connector can be written without the pairing code",
-)
 def test_the_admin_gui_cannot_insert_a_confirmed_connector(pg: Pg) -> None:
     pg.people()
     _attempt(
@@ -917,12 +912,6 @@ def test_the_admin_gui_cannot_insert_a_confirmed_connector(pg: Pg) -> None:
     assert confirmed == [], "a confirmed connector was written without session_confirm"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N274-3: the GUI role keeps UPDATE (revoked_at) (0001), so the revocation "
-    "after the fifth wrong code can be undone",
-)
 def test_the_admin_gui_cannot_undo_the_pairing_revocation(pg: Pg) -> None:
     pg.people()
     pg.pending()
@@ -931,3 +920,65 @@ def test_the_admin_gui_cannot_undo_the_pairing_revocation(pg: Pg) -> None:
     _attempt(pg, "UPDATE access.session SET revoked_at = NULL, revoked_by = NULL")
     revoked = pg.one(None, "SELECT revoked_at IS NOT NULL FROM access.session WHERE id = 's1'")
     assert revoked is True, "the revocation after the fifth wrong code was undone"
+
+
+@pytest.mark.parametrize("kind", ["connector", "Admin", "admin ", "token", None])
+def test_the_admin_gui_inserts_no_other_kind(pg: Pg, kind: str | None) -> None:
+    pg.people()
+    cols = "id, idp, subject, expires_at, state, role"
+    vals = "'z', 'entra', 't:owner', now() + interval '1 day', 'confirmed', 'xomtra.Admin'"
+    if kind is not None:
+        cols, vals = f"{cols}, kind", f"{vals}, '{kind}'"
+    _attempt(pg, f"INSERT INTO access.session ({cols}) VALUES ({vals})")
+    assert pg.run(None, "SELECT kind FROM access.session WHERE id = 'z'") == []
+
+
+def test_an_admin_session_inserted_by_the_gui_stays_an_admin_session(pg: Pg) -> None:
+    """Positive control of the guard, and no way to turn it into a connector."""
+    pg.people()
+    pg.run(
+        GUI,
+        "INSERT INTO access.session (id, idp, subject, expires_at, kind) "
+        "VALUES ('z', 'entra', 't:boss', now() + interval '1 day', 'admin')",
+    )
+    pg.refused(GUI, "UPDATE access.session SET kind = 'connector' WHERE id = 'z'")
+    assert pg.confirm(sid="z", by=BOSS, role=ADMIN) == "unknown"
+
+
+def test_a_revocation_is_one_way(pg: Pg) -> None:
+    pg.people()
+    pg.pending()
+    pg.run(GUI, "UPDATE access.session SET revoked_at = now(), revoked_by = 'neg'")
+    for sql in (
+        "UPDATE access.session SET revoked_at = NULL",
+        "UPDATE access.session SET revoked_at = now() + interval '1 year'",
+        "UPDATE access.session SET revoked_at = '-infinity'",
+    ):
+        _attempt(pg, sql)
+    assert pg.one(None, "SELECT revoked_at < now() + interval '1 minute' FROM access.session")
+    assert pg.confirm() == "unknown"
+
+
+def test_the_guard_does_not_block_the_functions(pg: Pg) -> None:
+    """session_confirm (SECURITY DEFINER) still writes, including the fifth code."""
+    pg.people()
+    pg.pending("a")
+    pg.pending("b")
+    assert pg.confirm(sid="a") == "ok"
+    answers = [pg.confirm(sid="b", code="000000") for _ in range(5)]
+    assert answers[-1] == "revoked"
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="N274-4: the guard keeps revoked_at but not revoked_by, so the GUI role can "
+    "rewrite who revoked a session ('pairing code' becomes anything)",
+)
+def test_who_revoked_cannot_be_rewritten(pg: Pg) -> None:
+    pg.people()
+    pg.pending()
+    answers = [pg.confirm(code="000000") for _ in range(5)]
+    _setup(answers[-1] == "revoked", f"five wrong codes gave {answers}")
+    _attempt(pg, "UPDATE access.session SET revoked_by = 'admin by hand'")
+    assert pg.one(None, "SELECT revoked_by FROM access.session") == "pairing code"
