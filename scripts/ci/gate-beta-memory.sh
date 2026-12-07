@@ -83,6 +83,11 @@ cleanup() {
       echo "::group::$(basename "$f") (last 40 lines)"; tail -n 40 "$f" | grep -vF -- "${token:-@@}"; echo "::endgroup::"
     done
     [ "$EDITION" = addon ] && docker logs --tail 80 "$ADDON" 2>&1 | grep -vF -- "${token:-@@}"
+    echo "OOM kills on the emulated host: $(awk '$1 == "oom_kill" { print $2 }' "$CG/memory.events" 2>/dev/null)"
+    for d in "$CG"/*/; do
+      [ -f "$d/memory.events" ] || continue
+      echo "  $(basename "$d"): oom_kill $(awk '$1 == "oom_kill" { print $2 }' "$d/memory.events"), peak $(( $(cat "$d/memory.peak" 2>/dev/null || echo 0) / 1048576 )) MiB"
+    done
   fi
   if [ "$EDITION" = compose ]; then
     dc logs --no-color > "$OUT/compose.log" 2>&1 || true
@@ -216,7 +221,20 @@ docker logs "$HA" 2>&1 | grep '^replay HA: '
 phase load
 t0=$(date +%s)
 ingest sync > "$OUT/load-sync.log" 2>&1
-ingest backfill --start "${DAYS}d" > "$OUT/load-backfill.log" 2>&1
+# The state history in 30-day pieces, oldest first, each in a fresh process with its own
+# restatement: a lake that a year of the stream filled, not a test of one huge backfill.
+: > "$OUT/load-backfill.log"
+for (( from = DAYS; from > 0; from -= 30 )); do
+  to=$(( from > 30 ? from - 30 : 0 ))
+  t1=$(date +%s)
+  if [ "$to" -gt 0 ]; then
+    ingest backfill --start "$(date -u -d "-$from days" +%FT%T)" \
+      --end "$(date -u -d "-$to days" +%FT%T)" >> "$OUT/load-backfill.log" 2>&1
+  else
+    ingest backfill --start "${from}d" >> "$OUT/load-backfill.log" 2>&1
+  fi
+  echo "backfill ${from}d..${to}d: $(( $(date +%s) - t1 )) s" | tee -a "$OUT/load-backfill.log"
+done
 ingest transform > "$OUT/load-transform.log" 2>&1
 echo "{\"load_s\": $(( $(date +%s) - t0 ))}" > "$OUT/load.json"
 
