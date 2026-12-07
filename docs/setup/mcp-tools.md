@@ -164,7 +164,7 @@ cheaply and picks the long window:
 - `XOMTRA_ANALYSIS_MEMORY_BUDGET` (default `auto`): `auto` is the smallest of 1 GiB
   (lite, add-on) or 2 GiB (full, compose), 25 % of the host's RAM and, in a container
   with a memory limit, that limit less a reserve (`XOMTRA_ANALYSIS_MEMORY_RESERVE`,
-  1,408 MiB full, 704 MiB lite, measured in `docs/analysis-evaluation.md`); a size such
+  1,536 MiB full, 832 MiB lite, measured in `docs/analysis-evaluation.md`); a size such
   as `3GiB` or `1536MiB` always wins. The DuckDB
   memory limit of the jobs is lowered the same way, with a warning in the log.
 - `XOMTRA_ANALYSIS_WINDOW` (default `auto`; the admin page of the analysis parameters

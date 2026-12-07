@@ -389,43 +389,47 @@ the images of a commit, on demand.
 
 ### Results (2026-12-07)
 
-Two complete runs of the workflow on the commit of xomtra#263 (product code of main
-d7395a3, with the isolated Dagster job of xomtra#256), runs 47904861226 and
-47909416348, GitHub-hosted `ubuntu-26.04`, cgroup v2 with systemd. The history was
-written straight into bronze (7.87 million states of 1,001 entities over 365 days,
-`scripts/ci/gate_beta_memory_load.py`), loading took 320-400 s. **Both editions pass in
-both runs**: all six nights per edition succeeded at the first attempt, no OOM event or
+Three complete runs of the workflow, GitHub-hosted `ubuntu-26.04`, cgroup v2 with
+systemd: 47904861226 and 47909416348 on the commit of xomtra#263 (product code of main
+d7395a3, with the isolated Dagster job of xomtra#256, Dagster limit 3 GB), and
+47915737969 on xomtra#276 (Dagster limit 3,584 MiB). The history was written straight
+into bronze (7.87 million states of 1,001 entities over 365 days,
+`scripts/ci/gate_beta_memory_load.py`); loading took 300-400 s. **Both editions pass in
+every run**: all nine nights per edition succeeded at the first attempt, no OOM event or
 kill on the host or in any container, no restart.
 
 | Edition (host) | Window (days, mode) | Budget MiB | Analysis peak MiB | Job container MiB | Host MiB | Night s |
 |---|---|---|---|---|---|---|
-| add-on (4 GB) | 30 auto | 950 | 650-681 | 1,648-1,698 | 1,648-1,698 | 22-23 |
-| compose (8 GB) | 270 auto | 1,950 | 1,395-1,441 | 1,777-2,068 | 3,518-3,852 | 61-67 |
+| add-on (4 GB) | 30 auto | 950 | 650-685 | 1,648-1,698 | 1,648-1,698 | 16-23 |
+| compose (8 GB) | 270 auto | 1,950 | 1,384-1,441 | 1,691-2,068 | 3,409-3,852 | 61-77 |
 
 Budget = 25 % of MemTotal in both editions (the edition default and the container limit
 less the reserve are higher). On the add-on host the 1,000 series fit only the 30-day
 window; compose analyses 270 days, the longest window its budget allows.
 
-Memory outside the analysis (anonymous memory, the higher of the two runs) and the
+Memory outside the analysis (anonymous memory, the highest of the three runs) and the
 reserve it implies (peak + 25 %, ADR 125 point 7c):
 
 | | add-on | compose |
 |---|---|---|
-| idle | 339 MiB | 419 MiB |
-| `ingest_hourly` | 480 MiB | 1,115 MiB |
-| rest of the container during the nightly job | 519 MiB | 1,028 MiB |
-| implied reserve of the budget and the DuckDB limit | 649 MiB (provisional 512) | 1,394 MiB (provisional 1,024) |
+| idle | 341 MiB | 419 MiB |
+| `ingest_hourly` | 492 MiB | 1,184 MiB |
+| rest of the container during the nightly job | 621 MiB | 1,028 MiB |
+| implied reserve of the budget and the DuckDB limit | 777 MiB (provisional 512) | 1,480 MiB (provisional 1,024) |
 | implied reserve of the child process of the Dagster job | n/a | 1,285 MiB (provisional 512) |
 
-Every provisional reserve is below what was measured. The defaults are therefore the
-implied reserves rounded up to 64 MiB: `XOMTRA_ANALYSIS_MEMORY_RESERVE` full 1,408 MiB,
-lite 704 MiB, `XOMTRA_JOB_MEMORY_RESERVE` 1,344 MiB. So that the budget's windows and
-the DuckDB limit of 2 GB stay as they were (ADR 125 point 3), the default limit of the
-Dagster daemon rises from 3 GB to 3,584 MiB (decision of the owner, 2026-12-07): 3,584
-less 1,408 leaves 2,176 MiB for the budget and DuckDB, and the child of the nightly job
-may grow to 2,240 MiB against the measured 1,441 MiB. Not measured: an MCP
-query inside the add-on (the add-on has no container limit of its own, so its reserve
-does not apply there today) and the growth of the lake over real nights.
+The peaks outside the analysis vary from run to run (`ingest_hourly` in compose 1,000,
+1,115 and 1,184 MiB), so the reserve takes the highest. Every provisional reserve is
+below what was measured. The defaults are therefore the implied reserves rounded up to
+64 MiB: `XOMTRA_ANALYSIS_MEMORY_RESERVE` full 1,536 MiB, lite 832 MiB,
+`XOMTRA_JOB_MEMORY_RESERVE` 1,344 MiB. So that the budget's windows and the DuckDB
+limit of 2 GB stay as they were (ADR 125 point 3), the default limit of the Dagster
+daemon rises from 3 GB to 3,584 MiB (decision of the owner, 2026-12-07): 3,584 less
+1,536 leaves 2,048 MiB for the budget and DuckDB, and the child of the nightly job may
+grow to 2,240 MiB against the measured 1,441 MiB. The third run, with 3,584 MiB, had
+the same windows and no OOM; the host peaked at 3.9 GB of the 7.5 GiB cgroup. Not
+measured: an MCP query inside the add-on (the add-on has no container limit of its own,
+so its reserve does not apply there today) and the growth of the lake over real nights.
 
 ## Public datasets: cross-household null (layer 2, `hacore.public`)
 

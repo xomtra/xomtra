@@ -65,16 +65,16 @@ def test_swap_limited_v2_v1_and_without_accounting(tmp_path: Path) -> None:
 
 
 def test_reserve_by_edition_and_env() -> None:
-    assert memory.reserve_mib("full", {}) == 1408
-    assert memory.reserve_mib("lite", {}) == 704
-    assert memory.reserve_mib("full", {memory.RESERVE_ENV: "1536MiB"}) == 1536
-    assert memory.reserve_mib("full", {memory.RESERVE_ENV: " "}) == 1408
+    assert memory.reserve_mib("full", {}) == 1536
+    assert memory.reserve_mib("lite", {}) == 832
+    assert memory.reserve_mib("full", {memory.RESERVE_ENV: "2048MiB"}) == 2048
+    assert memory.reserve_mib("full", {memory.RESERVE_ENV: " "}) == 1536
 
 
 def test_invalid_reserve_falls_back_to_the_default(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(logging.WARNING, logger="hacore.memory"):
-        assert memory.reserve_mib("full", {memory.RESERVE_ENV: "a lot"}) == 1408
-        assert memory.reserve_mib("lite", {memory.RESERVE_ENV: "10MiB"}) == 704
+        assert memory.reserve_mib("full", {memory.RESERVE_ENV: "a lot"}) == 1536
+        assert memory.reserve_mib("lite", {memory.RESERVE_ENV: "10MiB"}) == 832
     assert "not a memory size" in caplog.text
 
 

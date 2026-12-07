@@ -32,7 +32,7 @@ SWAP_FILES: tuple[str, ...] = (
 UNLIMITED = 2**60
 
 RESERVE_ENV = "XOMTRA_ANALYSIS_MEMORY_RESERVE"
-DEFAULT_RESERVE_MIB = {"full": 1408, "lite": 704}
+DEFAULT_RESERVE_MIB = {"full": 1536, "lite": 832}
 # What the parent of an isolated job keeps of the container's limit (ADR 125 point 4).
 JOB_RESERVE_ENV = "XOMTRA_JOB_MEMORY_RESERVE"
 DEFAULT_JOB_RESERVE_MIB = 1344

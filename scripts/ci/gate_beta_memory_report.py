@@ -4,7 +4,7 @@ The point (ADR 125 point 6) passes for an edition when every nightly analysis of
 measurement succeeded without running out of memory: no failed or retried run, no
 analysis process stopped for memory, no kill by the kernel's OOM killer anywhere on the
 emulated host, no restarted container. The memory outside the analysis (ADR 125 point
-7c) is reported with the reserve it implies (peak + 25 %) next to the provisional one.
+7c) is reported with the reserve it implies (peak + 25 %) next to the default one.
 
     python3 scripts/ci/gate_beta_memory_report.py <out dir>
 
@@ -21,10 +21,10 @@ from pathlib import Path
 from typing import Any
 
 RESERVE_MARGIN = 1.25  # ADR 125 point 7c: reserve = measured peak + 25 %
-# Provisional reserves of ADR 125 point 7c (hacore.memory.DEFAULT_RESERVE_MIB and the
+# Default reserves of ADR 125 point 7c, measured (hacore.memory.DEFAULT_RESERVE_MIB and the
 # child process reserve of the Dagster job).
-ANALYSIS_RESERVE_MIB = {"compose": 1024, "addon": 512}
-JOB_RESERVE_MIB = 512
+ANALYSIS_RESERVE_MIB = {"compose": 1536, "addon": 832}
+JOB_RESERVE_MIB = 1344
 RETRY_TRIGGER = "retry-out-of-memory"
 # The point as ADR 125 point 6 defines it; another size or fewer nights is no evidence.
 GATE_POINT = {"series": 1000, "days": 365, "runs": 3}
@@ -207,10 +207,10 @@ def evaluate(out: Path) -> dict[str, Any]:
     reserves = {
         "outside_analysis_peak_mib": measured,
         "implied_reserve_mib": reserve(measured) if measured is not None else None,
-        "provisional_analysis_reserve_mib": ANALYSIS_RESERVE_MIB[edition],
+        "default_analysis_reserve_mib": ANALYSIS_RESERVE_MIB[edition],
     }
     if edition == "compose":
-        reserves["provisional_job_reserve_mib"] = JOB_RESERVE_MIB
+        reserves["default_job_reserve_mib"] = JOB_RESERVE_MIB
         nightly_rest = outside["rest_during_nightly_mib"]
         reserves["implied_job_reserve_mib"] = (
             reserve(nightly_rest) if nightly_rest is not None else None
@@ -253,13 +253,13 @@ def markdown(r: dict[str, Any]) -> str:
         f"Outside the analysis (ADR 125 point 7c): idle {o['idle_mib']} MiB, "
         f"`ingest_hourly` {o['ingest_hourly_peak_mib']} MiB, rest of the container during "
         f"the nightly job {o['rest_during_nightly_mib']} MiB → reserve "
-        f"{res['implied_reserve_mib']} MiB (provisional "
-        f"{res['provisional_analysis_reserve_mib']} MiB).",
+        f"{res['implied_reserve_mib']} MiB (default "
+        f"{res['default_analysis_reserve_mib']} MiB).",
     ]
-    if "provisional_job_reserve_mib" in res:
+    if "default_job_reserve_mib" in res:
         lines.append(
             f"Child process reserve of the Dagster job: {res['implied_job_reserve_mib']} MiB "
-            f"(provisional {res['provisional_job_reserve_mib']} MiB)."
+            f"(default {res['default_job_reserve_mib']} MiB)."
         )
     if r["problems"]:
         lines += ["", "Problems:", *[f"- {p}" for p in r["problems"]]]

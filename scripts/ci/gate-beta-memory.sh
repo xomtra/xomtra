@@ -2,7 +2,7 @@
 # Gate β point 3 (ADR 125 point 6): the whole nightly job `catalog_daily` without running
 # out of memory, on an emulated host of the edition's minimum size, over the synthetic
 # household `power_user` (SERIES series, DAYS days of history), RUNS consecutive runs.
-# Also measures the memory outside the analysis that the provisional reserves of ADR 125
+# Also measures the memory outside the analysis that the reserves of ADR 125
 # point 7c must cover (idle, `ingest_hourly`).
 #
 #   compose: the images of this checkout with the default limits of compose.yaml, every
