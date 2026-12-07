@@ -650,7 +650,9 @@ class HomeAssistantLogin:
     # ADR 126 D: the data account is no administrator, so an HA administrator's sign-in
     # lists HA's users once with the administrator's own token, before it is revoked.
     # None: the listing failed (it is audited, the sign-in goes on).
-    on_directory: Callable[[dict[str, DirectoryUser] | None], Awaitable[object]] | None = None
+    on_directory: Callable[[HAUser, dict[str, DirectoryUser] | None], Awaitable[object]] | None = (
+        None
+    )
     # Called when the HA token of a sign-in could not be revoked (it is audited).
     # The user is None when it could not be read. The hook must not raise.
     on_unrevoked: Callable[[HAUser | None], Awaitable[object]] | None = None
@@ -702,8 +704,8 @@ class HomeAssistantLogin:
             revoked = await self.revoke(refresh) if isinstance(refresh, str) else False
             if not revoked and self.on_unrevoked is not None:
                 await self.on_unrevoked(user)
-        if listed and self.on_directory is not None:
-            await self.on_directory(users or None)
+        if listed and user is not None and self.on_directory is not None:
+            await self.on_directory(user, users or None)
         return user
 
     async def revoke(self, refresh_token: str) -> bool:

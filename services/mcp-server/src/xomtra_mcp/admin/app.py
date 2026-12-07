@@ -3233,9 +3233,14 @@ class AdminApp:
             logger.warning("Home Assistant users could not be recorded")
             return None
 
-    async def _directory_of_sign_in(self, users: dict[str, DirectoryUser] | None) -> None:
+    async def _directory_of_sign_in(
+        self, ha_user: HAUser, users: dict[str, DirectoryUser] | None
+    ) -> None:
         """HA's users listed at an HA administrator's sign-in: recorded and audited
-        (counts only); a failed listing (None) is audited as an error."""
+        (counts only); a failed listing (None) is audited as an error. A sign-in that
+        the two-factor rule refuses (ADR 115) records nothing."""
+        if self.settings.ha_require_mfa and not ha_user.mfa:
+            return
         if not users:
             try:
                 await self._audit(

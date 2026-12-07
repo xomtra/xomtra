@@ -797,3 +797,28 @@ def test_writers_and_readers_of_the_directory_are_pinned() -> None:
         "services/mcp-server/src/xomtra_mcp/access.py": 13,
         "services/mcp-server/src/xomtra_mcp/admin/app.py": 3,
     }
+
+
+async def test_admin_refused_for_two_factor_records_no_directory(
+    fake_ha: tuple[FakeHA, str],
+) -> None:
+    """Round 3 (N261-O1): a sign-in refused by XOMTRA_HA_REQUIRE_MFA writes nothing of
+    HA's users to xomtra; the HA token is still revoked."""
+    from xomtra_mcp.access import MemoryAccessStore
+
+    fake, url = fake_ha
+    fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True}
+    fake.results["config/auth/list"] = [
+        {"id": "u2", "name": "Petr", "is_active": False, "group_ids": ["system-users"]},
+    ]
+    access = MemoryAccessStore()
+    access.ha_user_seen("u2", "Petr", False)
+    http = FakeHAHttp()
+    app, audit, _ = make_app(url, http, access=access, ha_require_mfa=True)
+    async with client_for(app) as client:
+        assert (await sign_in(client)).status_code == 403
+    petr = next(u for u in access.ha_users() if u.ha_user_id == "u2")
+    assert petr.is_active
+    assert petr.directory_at is None
+    assert not [r for r in audit.records if r.tool == "admin:ha_directory"]
+    assert http.revoked == ["refresh-1"]
