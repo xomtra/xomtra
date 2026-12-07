@@ -872,6 +872,27 @@ def test_a_shadow_platform_table_changes_nothing(pg: Pg) -> None:
         assert cur.fetchone()[0] == "platform"
 
 
+# A refusal ends the attempt; any other database error (a typo, a missing column) is no
+# AssertionError and fails the strict xfail instead of hiding behind it.
+REFUSALS = (DENIED, "P0001")
+
+
+def _attempt(pg: Pg, sql: str) -> None:
+    import psycopg2
+
+    try:
+        pg.run(GUI, sql)
+    except psycopg2.Error as err:
+        if err.pgcode not in REFUSALS and not str(err.pgcode).startswith("23"):
+            raise
+
+
+def _setup(ok: bool, what: str) -> None:
+    """A failed setup is no finding: raise something other than AssertionError."""
+    if not ok:
+        raise RuntimeError(f"setup failed: {what}")
+
+
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
@@ -879,21 +900,19 @@ def test_a_shadow_platform_table_changes_nothing(pg: Pg) -> None:
     "connector can be written without the pairing code",
 )
 def test_the_admin_gui_cannot_insert_a_confirmed_connector(pg: Pg) -> None:
-    import psycopg2
-
     pg.people()
-    try:
-        pg.run(
-            GUI,
-            "INSERT INTO access.session (id, idp, subject, expires_at, kind, state, role, "
-            "callback) VALUES ('z', 'entra', 't:owner', now() + interval '30 days', "
-            "'connector', 'confirmed', 'xomtra.Admin', 'https://evil.example/cb')",
-        )
-    except psycopg2.Error as err:
-        refused = err.pgcode
-    else:
-        refused = None
-    assert refused in (DENIED, "23514"), "inserted a confirmed connector without the function"
+    _attempt(
+        pg,
+        "INSERT INTO access.session (id, idp, subject, expires_at, kind, state, role, "
+        "callback) VALUES ('z', 'entra', 't:owner', now() + interval '30 days', "
+        "'connector', 'confirmed', 'xomtra.Admin', 'https://evil.example/cb')",
+    )
+    confirmed = pg.run(
+        None,
+        "SELECT 1 FROM access.session WHERE kind = 'connector' AND state = 'confirmed' "
+        "AND revoked_at IS NULL",
+    )
+    assert confirmed == [], "a confirmed connector was written without session_confirm"
 
 
 @pytest.mark.xfail(
@@ -903,16 +922,10 @@ def test_the_admin_gui_cannot_insert_a_confirmed_connector(pg: Pg) -> None:
     "after the fifth wrong code can be undone",
 )
 def test_the_admin_gui_cannot_undo_the_pairing_revocation(pg: Pg) -> None:
-    import psycopg2
-
     pg.people()
     pg.pending()
-    for _ in range(5):
-        assert pg.confirm(code="000000") == "wrong_code"
-    try:
-        pg.run(GUI, "UPDATE access.session SET revoked_at = NULL, revoked_by = NULL")
-    except psycopg2.Error as err:
-        assert_refused = err.pgcode in (DENIED, "23514", "P0001")
-    else:
-        assert_refused = pg.confirm() == "unknown"
-    assert assert_refused, "a connector revoked after five wrong codes was confirmed after all"
+    answers = [pg.confirm(code="000000") for _ in range(5)]
+    _setup(answers == ["wrong_code"] * 4 + ["revoked"], f"five wrong codes gave {answers}")
+    _attempt(pg, "UPDATE access.session SET revoked_at = NULL, revoked_by = NULL")
+    revoked = pg.one(None, "SELECT revoked_at IS NOT NULL FROM access.session WHERE id = 's1'")
+    assert revoked is True, "the revocation after the fifth wrong code was undone"
