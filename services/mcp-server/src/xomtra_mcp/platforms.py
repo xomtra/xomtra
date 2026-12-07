@@ -48,5 +48,22 @@ def host_name(text: str) -> str | None:
     return host
 
 
+# access.callback_platform (migration 0012) in Python, for the memory store; a test pins
+# that both give the same platform for the same callbacks (one normalisation, M4).
+_CALLBACK = re.compile(r"(https?)://([A-Za-z0-9.-]+|\[[0-9a-fA-F:.]+\])(:[0-9]{1,5})?([/?#]|\Z)")
+
+
+def callback_platform(uri: str | None) -> str | None:
+    """The platform of an OAuth callback: the lowercase host of an https callback,
+    ``loopback`` only for http://127.0.0.1 and http://[::1]; None for anything else."""
+    m = _CALLBACK.match(uri or "")
+    if m is None or (m[3] and not 1 <= int(m[3][1:]) <= 65535):
+        return None
+    if m[1] == "http":
+        return LOOPBACK if m[2] in ("127.0.0.1", "[::1]") else None
+    host = m[2].lower()
+    return None if host == LOOPBACK or host.startswith("[") else host
+
+
 def label(host: str) -> str:
     return "local apps (127.0.0.1, [::1])" if host == LOOPBACK else host
