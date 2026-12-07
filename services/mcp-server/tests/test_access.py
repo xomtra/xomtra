@@ -1011,7 +1011,7 @@ def test_only_the_admin_gui_confirms_connectors() -> None:
         for top in ("services", "packages", "testing")
         for f in (root / top).rglob("*.py")
         if "/tests/" not in str(f)
-        and f.name != "access.py"
+        and f != root / "services/mcp-server/src/xomtra_mcp/access.py"
         and any(
             c in f.read_text(encoding="utf-8") for c in ("confirm_session(", "session_confirm(")
         )
