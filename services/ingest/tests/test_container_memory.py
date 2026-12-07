@@ -25,10 +25,10 @@ def test_correlation_windows_take_the_container_limit(
     full = IngestSettings(edition="full")
     _, choice = tasks.correlation_windows(full, 80, 16384)
     assert choice.budget_mib == 2048
+    _, choice = tasks.correlation_windows(full, 80, 16384, cgroup_mib=3584)
+    assert choice.budget_mib == 2048  # the compose default (3584m): unchanged
     _, choice = tasks.correlation_windows(full, 80, 16384, cgroup_mib=3072)
-    assert choice.budget_mib == 2048  # the compose default: unchanged
-    _, choice = tasks.correlation_windows(full, 80, 16384, cgroup_mib=2048)
-    assert choice.budget_mib == 1024
+    assert choice.budget_mib == 1664  # 3 GB less the measured reserve of 1408
 
 
 def test_worker_analysis_limit_takes_the_container_limit(
@@ -38,8 +38,8 @@ def test_worker_analysis_limit_takes_the_container_limit(
     limit(monkeypatch, None)
     lite = IngestSettings(edition="lite")
     assert tasks.analysis_memory_limit_mib(lite, stored=False) == 1024
-    limit(monkeypatch, 1024)
-    assert tasks.analysis_memory_limit_mib(lite, stored=False) == 512
+    limit(monkeypatch, 1216)
+    assert tasks.analysis_memory_limit_mib(lite, stored=False) == 512  # less 704
 
 
 def test_open_lake_connects_with_the_capped_duckdb_limit(
@@ -55,9 +55,9 @@ def test_open_lake_connects_with_the_capped_duckdb_limit(
     )
     monkeypatch.setattr(lake.LakeSettings, "from_env", staticmethod(lambda *_: base))
     monkeypatch.setenv("XOMTRA_EDITION", "full")
-    limit(monkeypatch, 3072)
+    limit(monkeypatch, 3584)
     assert tasks.job_lake_settings() is base  # nothing to lower
-    limit(monkeypatch, 2048)
+    limit(monkeypatch, 2432)
     assert tasks.job_lake_settings().memory_limit == "1024MiB"
 
     seen: list[Any] = []
@@ -94,7 +94,7 @@ def test_sqlmesh_connects_with_the_capped_duckdb_limit(
     seen: list[lake.LakeSettings] = []
     monkeypatch.setattr(transform, "lake_connection", seen.append)
     monkeypatch.setattr(transform, "build_config", lambda *_: None)
-    limit(monkeypatch, 2048)
+    limit(monkeypatch, 2432)
     transform.config_from_env()
     assert seen[0].memory_limit == "1024MiB"
 

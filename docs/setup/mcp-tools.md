@@ -164,7 +164,8 @@ cheaply and picks the long window:
 - `XOMTRA_ANALYSIS_MEMORY_BUDGET` (default `auto`): `auto` is the smallest of 1 GiB
   (lite, add-on) or 2 GiB (full, compose), 25 % of the host's RAM and, in a container
   with a memory limit, that limit less a reserve (`XOMTRA_ANALYSIS_MEMORY_RESERVE`,
-  1 GiB full, 512 MiB lite); a size such as `3GiB` or `1536MiB` always wins. The DuckDB
+  1,408 MiB full, 704 MiB lite, measured in `docs/analysis-evaluation.md`); a size such
+  as `3GiB` or `1536MiB` always wins. The DuckDB
   memory limit of the jobs is lowered the same way, with a warning in the log.
 - `XOMTRA_ANALYSIS_WINDOW` (default `auto`; the admin page of the analysis parameters
   sets it too, and wins): `auto` takes the longest of 30, 60, 90, 120, 180, 270 and
@@ -223,7 +224,7 @@ each step (`phase_peak_rss_mib`, sampled every second).
 
 In compose the Dagster job `catalog_daily` runs the same steps in a child process with
 the same run history (`worker.job_run`, ADR 125): the child is stopped once it passes
-the limit of the `dagster-daemon` container less `XOMTRA_JOB_MEMORY_RESERVE` (512 MiB),
+the limit of the `dagster-daemon` container less `XOMTRA_JOB_MEMORY_RESERVE` (1,344 MiB),
 not the budget, so running out of memory ends that run and not the daemon. Without a
 container limit it is only measured. The Dagster run fails when the analysis fails;
 the run history holds the reason, the step and the peaks.
