@@ -11,7 +11,8 @@ ALTER TABLE access.session ADD COLUMN IF NOT EXISTS confirmed_by text;
 -- The platform of a callback (M4 of the review of #272: one normalisation for the admin
 -- GUI, the confirmation and the MCP server): the lowercase host of an https callback;
 -- 'loopback' only for http://127.0.0.1 and http://[::1] with any port; NULL for anything
--- else (another scheme, user info, an https host named loopback, a malformed URI).
+-- else (another scheme, user info, an https host named loopback, a malformed URI). Hosts
+-- are ASCII letters, digits, dots and hyphens only, so SQL and Python agree on lower().
 CREATE OR REPLACE FUNCTION access.callback_platform(uri text)
 RETURNS text
 LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $f$
@@ -21,7 +22,7 @@ LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $f$
     WHEN m[1] = 'https' AND lower(m[2]) <> 'loopback' AND m[2] !~ '^\[' THEN lower(m[2])
   END
   FROM (SELECT regexp_match(uri,
-    '^(https?)://([^][/:?#@\s\\]+|\[[0-9a-fA-F:.]+\])(:[0-9]{1,5})?([/?#]|$)') AS m) x
+    '^(https?)://([A-Za-z0-9.-]+|\[[0-9a-fA-F:.]+\])(:[0-9]{1,5})?([/?#]|$)') AS m) x
 $f$;
 
 -- Whether a connector with this callback may be confirmed: its platform is switched on.

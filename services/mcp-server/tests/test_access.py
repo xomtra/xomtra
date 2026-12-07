@@ -941,8 +941,76 @@ CALLBACKS = (
     "https://claude.ai:0/cb",
     "https://claude.ai /cb",
     "https://xn--claude-xx.ai/cb",
+    "https://claude.ai\n",
+    "https://claude.ai/cb\n",
+    "https://\u212aaggle.com/cb",
+    "https://cl\u0430ude.ai/cb",
+    "https://claude.ai%2f@evil.example/cb",
     "",
 )
+
+
+def _pending_in_memory(store: MemoryAccessStore, **kw: Any) -> SessionInfo:
+    now = datetime.now(UTC)
+    store.entra.setdefault("entra:t:o", EntraUser("entra:t:o", "O", None, "xomtra.Reader"))
+    store.entra.setdefault("entra:t:b", EntraUser("entra:t:b", "B", None, "xomtra.Admin"))
+    row = SessionInfo(
+        "p1",
+        "entra",
+        "t:o",
+        None,
+        kw.pop("created_at", now),
+        now + timedelta(days=1),
+        state="pending",
+        callback=kw.pop("callback", "https://claude.ai/cb"),
+        pairing_hash=pairing_hash("p1", "123456"),
+    )
+    store.rows["p1"] = row
+    return row
+
+
+def test_a_session_without_role_or_state_grants_nothing() -> None:
+    row = SessionInfo("s", "entra", "t:o", None, datetime.now(UTC), datetime.now(UTC))
+    assert (row.role, row.state) == (None, "pending")
+
+
+def test_the_memory_store_refuses_like_access_session_confirm() -> None:
+    """ADR 126 C1, C3, C6, C8 without Postgres (review of #274)."""
+    store = MemoryAccessStore()
+    _pending_in_memory(store, created_at=datetime.now(UTC) - timedelta(minutes=61))
+    assert store.confirm_session("p1", "123456", "xomtra.Reader", "u", "entra:t:o") == "expired"
+    for callback in ("https://example.org/cb", "http://127.0.0.1:9/cb", "https://claude.ai\n"):
+        _pending_in_memory(store, callback=callback)
+        assert store.confirm_session("p1", "123456", "xomtra.Reader", "u", "entra:t:o") == (
+            "platform"
+        ), callback
+    store.set_platform("loopback", True, "adm")
+    _pending_in_memory(store, callback="http://127.0.0.1:9/cb")
+    assert store.confirm_session("p1", "123456", "xomtra.Reader", "u", "entra:t:o") == "ok"
+    row = _pending_in_memory(store)
+    assert store.confirm_session("p1", "123456", "xomtra.Admin", "u", "entra:t:o") == (
+        "not_allowed"
+    )
+    assert store.confirm_session("p1", "123456", "xomtra.Reader", "u", None) == "not_allowed"
+    for code in ("654321", "12345", "1234567", "abcdef", ""):
+        assert store.confirm_session("p1", code, "xomtra.Reader", "u", "entra:t:o") == (
+            "wrong_code"
+        )
+    assert row.revoked_at is not None
+    assert row.revoked_by == "pairing code"
+    assert store.confirm_session("p1", "123456", "xomtra.Reader", "u", "entra:t:o") == "unknown"
+
+
+def test_only_the_admin_gui_confirms_connectors() -> None:
+    """Who calls confirm_session (review of #274): nothing yet; the admin GUI page of
+    RM-043 PR 3b-2 adds the one caller, which audits the confirmation."""
+    src = Path(__file__).parents[1] / "src" / "xomtra_mcp"
+    callers = sorted(
+        str(f.relative_to(src))
+        for f in src.rglob("*.py")
+        if "confirm_session(" in f.read_text(encoding="utf-8") and f.name != "access.py"
+    )
+    assert callers == []
 
 
 def _confirmation_through_the_store(admin: PostgresAccessStore, su: Any) -> None:

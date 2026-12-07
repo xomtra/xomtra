@@ -66,12 +66,6 @@ def _as(connect: Any, role: str | None, sql: str, args: tuple[Any, ...] = ()) ->
         return list(cur.fetchall()) if cur.description else []
 
 
-def _platforms(connect: Any) -> list[tuple[Any, ...]]:
-    return [
-        tuple(r) for r in _as(connect, GUI, "SELECT host, enabled FROM access.platform ORDER BY 1")
-    ]
-
-
 def _allowed(connect: Any, host: str) -> bool:
     return bool(_as(connect, GUI, "SELECT access.platform_allowed(%s)", (host,))[0][0])
 
@@ -153,6 +147,10 @@ def _state(pg: Any, sid: str = "s1") -> tuple[Any, ...]:
         ("claude.ai", None),
         ("https://claude.ai:99999/cb", None),
         ("https://claude.ai:0/cb", None),
+        ("https://claude.ai\n", None),
+        ("https://\u212aaggle.com/cb", None),
+        ("https://cl\u0430ude.ai/cb", None),
+        ("https://claude.ai%2f@evil.example/cb", None),
         ("https://claude.ai /cb", None),
         ("", None),
         (None, None),

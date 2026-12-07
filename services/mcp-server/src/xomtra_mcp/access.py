@@ -149,8 +149,9 @@ class SessionInfo:
     revoked_by: str | None = None
     kind: str = CONNECTOR
     # ADR 126 E: the stored role and state, the OAuth callback and the confirmation.
-    role: str | None = ADMIN
-    state: str = "confirmed"
+    # Fail-closed defaults, as the columns of access.session: no role, pending.
+    role: str | None = None
+    state: str = "pending"
     callback: str | None = None
     confirmed_at: datetime | None = None
     confirmed_by: str | None = None
@@ -330,7 +331,17 @@ class MemoryAccessStore:
         with self._lock:
             row = self.rows.get(session_id)
             if row is None:
-                row = SessionInfo(session_id, idp, subject, name, now, now + timedelta(days=days))
+                # As access.session_touch: confirmed with the owner's role until PR 4a.
+                row = SessionInfo(
+                    session_id,
+                    idp,
+                    subject,
+                    name,
+                    now,
+                    now + timedelta(days=days),
+                    role=ADMIN,
+                    state="confirmed",
+                )
                 self.rows[session_id] = row
             row.last_used_at = now
             return self._effective(row)
