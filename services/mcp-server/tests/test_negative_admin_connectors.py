@@ -43,6 +43,7 @@ from starlette.requests import Request
 from xomtra_mcp.access import (
     ADMIN,
     READER,
+    AccessStoreError,
     DirectoryEntry,
     MemoryAccessStore,
     PostgresAccessStore,
@@ -364,34 +365,29 @@ async def test_forged_fields_never_change_the_caller_or_the_role(env: Env) -> No
         "s-reader",
         CODE,
         READER,
-        name_of("u-reader"),
+        "ha:u-reader",
         "ha:u-reader",
     )
     row = env.get("s-reader")
     assert (row["state"], row["role"]) == ("confirmed", READER)
     # The session's user, never a form field (FORGED names u-admin in every spelling).
-    assert row["confirmed_by"] == name_of("u-reader")
+    assert row["confirmed_by"] == "ha:u-reader"
     (record,) = gui.records("connector_confirm")
     assert (record.subject, record.username, record.idp) == ("u-reader", name_of("u-reader"), "ha")
     assert record.arguments == {"session": "s-reader", "role": READER, "result": "ok"}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N277-2: confirmed_by and revoked_by hold the HA display name, not the user",
-)
 async def test_confirmed_by_and_revoked_by_name_the_user(env: Env) -> None:
-    """N277-2 (low): two HA users may share a display name, and a user may rename
-    themselves in HA, so the stored attribution must name the user (principal or
-    subject). The audit record keeps the subject; the session row does not."""
+    """N277-2 (fixed in #277 78a473f): two HA users may share a display name, and a
+    user may rename themselves in HA, so the attribution of the new routes names the
+    user (principal), never the display name."""
     gui = Gui(env)
     async with await gui.client("u-reader") as client:
         await client.post(CONFIRM, data={"id": "s-reader", "code": CODE}, headers=POST)
     async with await gui.client("u-other") as client:
         await client.post(DISCONNECT, data={"id": "s-other"}, headers=POST)
-    assert env.get("s-reader")["confirmed_by"] in ("u-reader", "ha:u-reader")
-    assert env.get("s-other")["revoked_by"] in ("u-other", "ha:u-other")
+    assert env.get("s-reader")["confirmed_by"] == "ha:u-reader"
+    assert env.get("s-other")["revoked_by"] == "ha:u-other"
 
 
 async def test_forged_fields_do_not_open_a_foreign_connector(env: Env) -> None:
@@ -699,15 +695,10 @@ async def test_the_attempt_is_audited_when_the_answer_audit_fails(env: Env) -> N
     assert attempt.arguments == {"session": "s-reader", "role": READER}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N277-1: a confirmed connector is answered with 503 and has no answer audit",
-)
-async def test_a_failed_answer_audit_does_not_hide_a_confirmation(env: Env) -> None:
-    """N277-1 (low): when only the answer's audit fails, the connector is confirmed but
-    the user reads "unavailable" and may retry or give up while it has access. Either
-    the answer is audited (e.g. retried) or the user is told the connector is confirmed."""
+async def test_a_confirmation_without_its_answer_audit_is_undone(env: Env) -> None:
+    """N277-1 (fixed in #277 cdab41b): when only the answer's audit fails after the store
+    confirmed, the connector is disconnected again, so no confirmed connector has access
+    without its record; the user reads 503."""
     gui = Gui(env)
     real_write = gui.audit.write
 
@@ -719,10 +710,61 @@ async def test_a_failed_answer_audit_does_not_hide_a_confirmation(env: Env) -> N
     async with await gui.client("u-reader") as client:
         gui.audit.write = only_attempts  # type: ignore[method-assign]
         resp = await client.post(CONFIRM, data={"id": "s-reader", "code": CODE}, headers=POST)
-    if env.get("s-reader")["state"] == "confirmed":
-        assert resp.status_code != 503  # told it is confirmed
-    else:
-        assert resp.status_code == 503  # or not confirmed at all (rolled back)
+    assert resp.status_code == 503
+    row = env.get("s-reader")
+    assert row["revoked_at"] is not None
+    assert row["revoked_by"] == "audit unavailable"
+    assert [a[0] for a in _revokes(env)] == ["s-reader"]
+    # A revoked connector is gone for good: the right code confirms nothing later.
+    async with await gui.client("u-reader") as client:
+        gui.audit.write = real_write  # type: ignore[method-assign]
+        again = await client.post(CONFIRM, data={"id": "s-reader", "code": CODE}, headers=POST)
+    assert again.status_code == 400
+    assert gui.results() == ["unknown"]
+
+
+async def test_neither_audit_nor_store_leaves_a_log_line_without_the_code(
+    env: Env, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Audit of the answer and the revocation both fail: the log names the connector
+    (the only record left), never the code, and the user reads 503."""
+    caplog.set_level(logging.DEBUG)
+    gui = Gui(env)
+    real_write = gui.audit.write
+
+    async def only_attempts(record: Any) -> None:
+        if record.tool == "admin:connector_confirm":
+            raise AuditError("down")
+        await real_write(record)
+
+    def broken_revoke(*args: Any) -> bool:
+        raise AccessStoreError("down")
+
+    env.store.revoke_session = broken_revoke
+    async with await gui.client("u-reader") as client:
+        gui.audit.write = only_attempts  # type: ignore[method-assign]
+        resp = await client.post(CONFIRM, data={"id": "s-reader", "code": CODE}, headers=POST)
+    assert resp.status_code == 503
+    assert "s-reader" in caplog.text
+    assert CODE not in caplog.text
+
+
+async def test_a_failing_store_still_answers_the_attempt(env: Env) -> None:
+    """The store fails during the confirmation: 503, and the attempt gets its answer
+    ``store`` in the audit (no attempt without an answer)."""
+    gui = Gui(env)
+
+    def broken(*args: Any) -> str:
+        raise AccessStoreError("down")
+
+    env.store.confirm_session = broken
+    async with await gui.client("u-reader") as client:
+        resp = await client.post(CONFIRM, data={"id": "s-reader", "code": CODE}, headers=POST)
+    assert resp.status_code == 503
+    assert len(gui.records("connector_confirm_attempt")) == 1
+    assert gui.results() == ["store"]
+    (answer,) = gui.records("connector_confirm")
+    assert answer.decision == "denied"
 
 
 # ---- disconnect ------------------------------------------------------------------------
@@ -740,7 +782,7 @@ async def test_a_reader_disconnects_only_their_own_connector(env: Env) -> None:
     assert admin_route.status_code == 403
     for sid in ("s-other", "s-admin"):
         assert env.get(sid)["revoked_at"] is None
-    assert env.get("s-reader")["revoked_by"] == name_of("u-reader")
+    assert env.get("s-reader")["revoked_by"] == "ha:u-reader"
     assert [args[0] for args in _revokes(env)] == ["s-reader", "s-reader"]
     outcomes = [r.outcome for r in gui.records("connector_disconnect")]
     assert outcomes == ["error", "error", "error", "ok", "error"]
