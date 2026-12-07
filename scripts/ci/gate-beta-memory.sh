@@ -50,7 +50,7 @@ dc() { docker compose -f "$COMPOSE_DIR/compose.yaml" -f "$WORK/host.yaml" --env-
 # ---- the emulated host: a cgroup without swap, and its /proc/meminfo ----------------
 driver=$(docker info -f '{{.CgroupDriver}}')
 if [ "$driver" = systemd ]; then
-  PARENT=xomtra-gb3.slice
+  PARENT=xomtragb3.slice  # no dash: systemd would nest it under xomtra.slice
   CG=/sys/fs/cgroup/$PARENT
   printf '[Slice]\nMemoryAccounting=yes\nMemoryMax=%sM\nMemorySwapMax=0\n' "$LIMIT_MIB" |
     sudo tee "/run/systemd/system/$PARENT" > /dev/null
