@@ -27,6 +27,7 @@ from hacore import (
     weather,
 )
 from hacore.client import HAClient
+from hacore.data_account import check_data_account
 from hacore.edition import edition_from_env
 from xomtra_ingest import analysis_store, transform
 from xomtra_ingest.settings import IngestSettings
@@ -118,6 +119,7 @@ def _with_ha[T](
             async with HAClient(url, token) as ha:
                 # Nothing of another Home Assistant instance reaches the lake (ADR 096).
                 await ha_instance.verify_connection(gate, ha, url)
+                await check_data_account(ha, url)
                 return await fn(ha, con)
 
     return asyncio.run(run())

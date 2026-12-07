@@ -313,3 +313,42 @@ async def test_setup_without_port_tries_8123_then_hints(
     assert failed.status_code == 400
     assert "The address has no port." in failed.text
     assert saved == []
+
+
+async def test_setup_with_an_admin_token_warns(  # ADR 126 D1, release N: warned
+    fake_ha: tuple[FakeHA, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, ha_url = fake_ha
+    codes = MemoryBootstrapStore()
+    code = codes.issue(bootstrap.SETUP)
+    app, _, _, saved = make_app(monkeypatch, codes)
+    fake.results["auth/current_user"] = {"id": "x", "name": "xomtra", "is_admin": True}
+    async with client_for(app) as client:
+        done = await client.post(
+            "/admin/setup", data={"code": code, "url": ha_url, "token": VALID_TOKEN}
+        )
+    assert done.status_code == 200, done.text
+    assert "is connected" in done.text
+    assert "is an administrator of Home Assistant" in done.text
+    assert len(saved) == 1  # stored: refused only from a later release
+
+
+async def test_setup_with_a_plain_token_does_not_warn(
+    fake_ha: tuple[FakeHA, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, ha_url = fake_ha
+    codes = MemoryBootstrapStore()
+    code = codes.issue(bootstrap.SETUP)
+    app, _, _, _ = make_app(monkeypatch, codes)
+    fake.results["auth/current_user"] = {
+        "id": "x",
+        "name": "xomtra",
+        "is_admin": False,
+        "is_owner": False,
+    }
+    async with client_for(app) as client:
+        done = await client.post(
+            "/admin/setup", data={"code": code, "url": ha_url, "token": VALID_TOKEN}
+        )
+    assert done.status_code == 200, done.text
+    assert "is an administrator of Home Assistant" not in done.text

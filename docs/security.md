@@ -37,7 +37,15 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
     rights** ([docker.md](setup/docker.md)); the contract tests check that such a token
     cannot change the configuration of Home Assistant
     (`test_admin_only_commands_are_refused`), and xomtra's own allowlist prevents
-    service calls;
+    service calls. xomtra checks this account with `auth/current_user` when the token
+    is saved, whenever the ingest connects with it, on the admin GUI's Overview and
+    Home Assistant > Connection pages, and every hour on the live stream
+    (`hacore/data_account.py`, ADR 126 D). An administrator or owner is warned about
+    in the admin GUI, the diagnostics and the logs, and a later release refuses the
+    connection; a check that could not run is shown as unknown. HA's user list
+    (`config/auth/list`, an administrator's right) then comes from the sign-ins of HA
+    administrators to the admin GUI, with their own token right before it is revoked.
+    The refresh, a failed refresh and a token that could not be revoked are audited.
   - the add-on uses the token the Supervisor gives it (`homeassistant_api: true`); that
     token could do more; the allowlist in `HAClient` limits what xomtra sends with it.
 - The AI client never talks to Home Assistant. It gets MCP tools that read xomtra's own

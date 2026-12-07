@@ -61,6 +61,7 @@ async def fake_ha() -> AsyncIterator[tuple[FakeHA, str]]:
 def make_app(
     ha_url: str, http: FakeHAHttp, **kwargs: Any
 ) -> tuple[Any, MemoryAuditSink, MemoryTokenStore]:
+    access = kwargs.pop("access", None)
     settings = AdminSettings(
         auth_mode="ha",
         access_mode=kwargs.pop("access_mode", "local"),
@@ -78,7 +79,9 @@ def make_app(
         http=httpx2.AsyncClient(transport=httpx2.MockTransport(http.handler)),
     )
     audit, store = MemoryAuditSink(), MemoryTokenStore()
-    app = AdminApp(settings, data=None, audit=audit, ha_login=login, tokens=store).build()
+    app = AdminApp(
+        settings, data=None, audit=audit, ha_login=login, tokens=store, access=access
+    ).build()
     return app, audit, store
 
 
@@ -117,7 +120,7 @@ async def test_ha_admin_signs_in_and_ha_token_is_revoked(fake_ha: tuple[FakeHA, 
         assert form_action.split()[1:] == ["'self'", "https://ha.example.org"]
     assert http.revoked == ["refresh-1"]
     assert http.client_ids == [f"{BASE}/"]
-    login = audit.records[0]
+    login = next(r for r in audit.records if r.tool == "admin:login")
     assert (login.tool, login.subject, login.idp) == ("admin:login", "u1", "ha")
 
 
@@ -617,8 +620,205 @@ async def test_users_page_counts_the_directory_like_the_sessions(
     access.ha_user_seen("u1", "Jana", True)
     assert "does not see the users" in await admin._ha_users_section()
     access.ha_directory_sync([DirectoryEntry("u1", True, True)])
-    assert "every 5 minutes" in await admin._ha_users_section()
+    assert "whenever an administrator of Home Assistant signs in" in await admin._ha_users_section()
     # The admin token lost its rights a day ago: the sessions are short again, so is the page.
     stale = datetime.now(UTC) - DIRECTORY_FRESH - timedelta(seconds=1)
     access.users["u1"].directory_at = stale
     assert "does not see the users" in await admin._ha_users_section()
+
+
+async def test_admin_sign_in_lists_ha_users_with_own_token(fake_ha: tuple[FakeHA, str]) -> None:
+    """ADR 126 D: the data account is no administrator, so an HA administrator's sign-in
+    lists HA's users once with the administrator's token, before it is revoked."""
+    from xomtra_mcp.access import MemoryAccessStore
+
+    fake, url = fake_ha
+    fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True, **TWO_FACTOR}
+    events: list[str] = []
+    listing = [
+        {"id": "u1", "name": "Jana", "is_active": True, "group_ids": ["system-admin"]},
+        {"id": "u2", "name": "Petr", "is_active": False, "group_ids": ["system-users"]},
+    ]
+    fake.handlers["config/auth/list"] = lambda msg: events.append("list") or listing
+
+    class Recording(FakeHAHttp):
+        def handler(self, request: httpx2.Request) -> httpx2.Response:
+            if request.url.path == "/auth/revoke":
+                events.append("revoke")
+            return super().handler(request)
+
+    access = MemoryAccessStore()
+    access.ha_user_seen("u2", "Petr", False)
+    http = Recording()
+    app, audit, _ = make_app(url, http, access=access)
+    async with client_for(app) as client:
+        assert (await sign_in(client)).status_code == 303
+    refreshed = [r for r in audit.records if r.tool == "admin:ha_directory"]
+    assert [r.arguments for r in refreshed] == [
+        {"source": "sign_in", "listed": 2, "inactive": 1, "admins": 1, "recorded": 1}
+    ]
+    users = {u.ha_user_id: u for u in access.ha_users()}
+    assert users["u2"].directory_at is not None
+    assert not users["u2"].is_active
+    assert http.revoked == ["refresh-1"]
+    assert events == ["list", "revoke"]  # with the admin's token, before it is revoked
+    kinds = [m["type"] for m in fake.received]
+    assert kinds.index("config/auth/list") > kinds.index("auth/current_user")
+
+
+async def test_plain_user_sign_in_lists_no_ha_users(fake_ha: tuple[FakeHA, str]) -> None:
+    from xomtra_mcp.access import MemoryAccessStore
+
+    fake, url = fake_ha
+    fake.results["auth/current_user"] = {"id": "u2", "name": "Petr", **TWO_FACTOR}
+    access = MemoryAccessStore()
+    app, _, _ = make_app(url, FakeHAHttp(), access=access)
+    async with client_for(app) as client:
+        await sign_in(client)
+    assert "config/auth/list" not in [m["type"] for m in fake.received]
+
+
+async def test_unrevoked_ha_token_of_a_sign_in_is_audited(fake_ha: tuple[FakeHA, str]) -> None:
+    fake, url = fake_ha
+    fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True, **TWO_FACTOR}
+
+    class NoRevoke(FakeHAHttp):
+        def handler(self, request: httpx2.Request) -> httpx2.Response:
+            if request.url.path == "/auth/revoke":
+                return httpx2.Response(500)
+            return super().handler(request)
+
+    app, audit, _ = make_app(url, NoRevoke())
+    async with client_for(app) as client:
+        assert (await sign_in(client)).status_code == 303
+    unrevoked = [r for r in audit.records if r.error == "Home Assistant token not revoked"]
+    assert [(r.tool, r.subject, r.outcome) for r in unrevoked] == [("admin:login", "u1", "error")]
+
+
+async def test_overview_and_connection_warn_about_an_admin_data_account(
+    fake_ha: tuple[FakeHA, str],
+) -> None:
+    """ADR 126 D, release N: the admin GUI warns, nothing is refused."""
+    fake, url = fake_ha
+    for registry in ("floor", "area", "label", "device", "entity"):
+        fake.results[f"config/{registry}_registry/list"] = []
+    fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True, **TWO_FACTOR}
+    app, _, _ = make_app(url, FakeHAHttp(), ha_token=SecretStr(VALID_TOKEN))
+    async with client_for(app) as client:
+        await sign_in(client)
+        for path in ("/admin/", "/admin/ha"):
+            page = await client.get(path)
+            assert page.status_code == 200, path
+            assert "is an administrator of Home Assistant" in page.text, path
+        fake.results["auth/current_user"] = {
+            "id": "x",
+            "name": "xomtra",
+            "is_admin": False,
+            "is_owner": False,
+        }
+        page = await client.get("/admin/ha")
+        assert "is an administrator of Home Assistant" not in page.text
+
+
+async def test_failed_check_of_the_data_account_is_unknown_not_plain(
+    fake_ha: tuple[FakeHA, str],
+) -> None:
+    """Review R2: a check that could not run is reported as unknown, not as "no admin"."""
+    from xomtra_mcp.admin import status
+    from xomtra_mcp.admin.app import data_account_warning
+
+    fake, url = fake_ha
+    for registry in ("floor", "area", "label", "device", "entity"):
+        fake.results[f"config/{registry}_registry/list"] = []
+    fake.errors["auth/current_user"] = ("unknown_error", "boom")
+    ha = await status.ha_status(url, VALID_TOKEN)
+    assert ha["ok"]
+    assert ha["data_admin"] is None
+    assert "could not check" in data_account_warning(ha)
+    supervisor = {"configured": True, "ok": True}  # the add-on: not checked, no note
+    assert data_account_warning(supervisor) == ""
+
+
+async def test_unrevoked_token_of_an_unreadable_user_is_audited(
+    fake_ha: tuple[FakeHA, str],
+) -> None:
+    """Review R3: HA does not say who the user is and the revocation fails too."""
+    fake, url = fake_ha
+    fake.errors["auth/current_user"] = ("unknown_error", "boom")
+
+    class NoRevoke(FakeHAHttp):
+        def handler(self, request: httpx2.Request) -> httpx2.Response:
+            if request.url.path == "/auth/revoke":
+                return httpx2.Response(500)
+            return super().handler(request)
+
+    app, audit, _ = make_app(url, NoRevoke())
+    async with client_for(app) as client:
+        resp = await sign_in(client)
+    assert resp.status_code == 400
+    unrevoked = [r for r in audit.records if r.error == "Home Assistant token not revoked"]
+    assert [(r.tool, r.subject, r.outcome) for r in unrevoked] == [("admin:login", None, "error")]
+
+
+async def test_failed_listing_at_admin_sign_in_is_audited(fake_ha: tuple[FakeHA, str]) -> None:
+    """Round 2: HA refuses config/auth/list at an admin's sign-in: audited, sign-in goes on."""
+    from xomtra_mcp.access import MemoryAccessStore
+
+    fake, url = fake_ha
+    fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True, **TWO_FACTOR}
+    fake.errors["config/auth/list"] = ("unauthorized", "Unauthorized")
+    app, audit, _ = make_app(url, FakeHAHttp(), access=MemoryAccessStore())
+    async with client_for(app) as client:
+        assert (await sign_in(client)).status_code == 303
+    refreshed = [r for r in audit.records if r.tool == "admin:ha_directory"]
+    assert [(r.outcome, r.arguments) for r in refreshed] == [("error", {"source": "sign_in"})]
+
+
+def test_writers_and_readers_of_the_directory_are_pinned() -> None:
+    """The directory (access.ha_user.directory_at) bounds connector sessions (ADR 098 O1)
+    and drives the deadlines of ADR 126 C. A new writer or reader must be reviewed: this
+    list fails until it is updated. Writers: the 5-minute listing and the admin sign-in,
+    both through AdminApp._record_directory -> access.ha_directory_sync. Readers:
+    access.session_ends (MCP sessions) and the page Users."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    found = {}
+    for path in sorted([*root.glob("services/*/src/**/*.py"), *root.glob("packages/*/src/**/*")]):
+        if path.is_file() and path.suffix in {".py", ".sql"}:
+            text = path.read_text(encoding="utf-8")
+            count = text.count("ha_directory_sync") + text.count("directory_at")
+            if count:
+                found[str(path.relative_to(root))] = count
+    assert found == {
+        "packages/hacore/src/hacore/migrations/audit/0001_baseline.sql": 6,
+        "packages/hacore/src/hacore/migrations/audit/0006_connector_user_seen.sql": 1,
+        "packages/hacore/src/hacore/migrations/audit/0007_session_without_directory.sql": 3,
+        "services/mcp-server/src/xomtra_mcp/access.py": 13,
+        "services/mcp-server/src/xomtra_mcp/admin/app.py": 3,
+    }
+
+
+async def test_admin_refused_for_two_factor_records_no_directory(
+    fake_ha: tuple[FakeHA, str],
+) -> None:
+    """Round 3 (N261-O1): a sign-in refused by XOMTRA_HA_REQUIRE_MFA writes nothing of
+    HA's users to xomtra; the HA token is still revoked."""
+    from xomtra_mcp.access import MemoryAccessStore
+
+    fake, url = fake_ha
+    fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True}
+    fake.results["config/auth/list"] = [
+        {"id": "u2", "name": "Petr", "is_active": False, "group_ids": ["system-users"]},
+    ]
+    access = MemoryAccessStore()
+    access.ha_user_seen("u2", "Petr", False)
+    http = FakeHAHttp()
+    app, audit, _ = make_app(url, http, access=access, ha_require_mfa=True)
+    async with client_for(app) as client:
+        assert (await sign_in(client)).status_code == 403
+    petr = next(u for u in access.ha_users() if u.ha_user_id == "u2")
+    assert petr.is_active
+    assert petr.directory_at is None
+    assert not [r for r in audit.records if r.tool == "admin:ha_directory"]
+    assert http.revoked == ["refresh-1"]
