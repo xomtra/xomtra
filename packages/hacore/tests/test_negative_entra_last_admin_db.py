@@ -514,3 +514,133 @@ def test_flags_that_are_no_json_booleans_are_the_wrong_shape(pg: Any, listing: s
     with suppress(psycopg2.Error):
         _as(pg, GUI, "SELECT access.ha_directory_sync(%s::jsonb)", (listing,))
     assert _state(pg) == STALE
+
+
+# ---- the caller of a role change (review round 3 of #268) -------------------------------
+
+
+def _by(pg: Any, p: str, role: str | None, caller: str | None) -> str:
+    return str(
+        _as(
+            pg,
+            GUI,
+            "SELECT access.set_entra_user_role(%s, %s, 'x', %s)",
+            (p, role, caller),
+        )[0][0]
+    )
+
+
+def test_only_one_signature_of_set_entra_user_role(pg: Any) -> None:
+    """No overload without a caller is left that the fixtures could hide."""
+    rows = _as(
+        pg,
+        None,
+        "SELECT pg_get_function_identity_arguments(p.oid) FROM pg_proc p "
+        "JOIN pg_namespace n ON n.oid = p.pronamespace "
+        "WHERE n.nspname = 'access' AND p.proname = 'set_entra_user_role'",
+    )
+    assert rows == [("p text, new_role text, by_user text, by_principal text",)]
+
+
+@pytest.mark.parametrize(
+    "caller",
+    [
+        None,
+        "",
+        "entra:t:reader",
+        "entra:t:off",
+        "entra:t:fake",
+        "entra:t:nobody",
+        "ha:reader",
+        "ha:nobody",
+        "setup:one-time-code ",
+        "SETUP:ONE-TIME-CODE",
+        "setup:other",
+    ],
+)
+@pytest.mark.parametrize(
+    "change", [("entra:t:b", READER), ("entra:t:a", None), ("entra:t:b", ADMIN)]
+)
+def test_a_caller_who_is_no_admin_changes_nothing(
+    pg: Any, caller: str | None, change: tuple[str, str | None]
+) -> None:
+    for p in ("entra:t:a", "entra:t:b", "entra:t:reader", "entra:t:off", "entra:t:fake"):
+        _seen(pg, p, None)
+    _set(pg, "entra:t:a", ADMIN)
+    _set(pg, "entra:t:off", ADMIN)
+    _set(pg, "entra:t:b", ADMIN)
+    _set(pg, "entra:t:reader", READER)
+    _as(pg, None, "UPDATE access.entra_user SET is_active = false WHERE principal = 'entra:t:off'")
+    _as(
+        pg,
+        None,
+        "UPDATE access.entra_user SET role = 'xomtra.admin' WHERE principal = 'entra:t:fake'",
+    )
+    _as(pg, GUI, "SELECT access.ha_user_seen('reader', 'R', false)")
+    before = _as(pg, None, "SELECT principal, role, is_active FROM access.entra_user ORDER BY 1")
+    p, role = change
+    if role == ADMIN:
+        _set(pg, "entra:t:b", READER)
+        before = _as(
+            pg, None, "SELECT principal, role, is_active FROM access.entra_user ORDER BY 1"
+        )
+    assert _by(pg, p, role, caller) == "not_admin"
+    assert _as(pg, None, "SELECT principal, role, is_active FROM access.entra_user ORDER BY 1") == (
+        before
+    )
+
+
+@pytest.mark.parametrize("role", [READER, None, "x.Energy"])
+def test_the_setup_link_only_makes_an_admin(pg: Any, role: str | None) -> None:
+    _seen(pg, "entra:t:a", None)
+    _seen(pg, "entra:t:b", None)
+    assert _by(pg, "entra:t:a", ADMIN, "setup:one-time-code") == "ok"
+    _set(pg, "entra:t:b", ADMIN)
+    assert _by(pg, "entra:t:b", role, "setup:one-time-code") == "not_admin"
+    assert _role(pg, "entra:t:b") == ADMIN
+
+
+def test_an_ha_admin_and_an_entra_admin_may_change_roles(pg: Any) -> None:
+    """Control: the callers the fixtures use are really admins."""
+    _as(pg, GUI, "SELECT access.ha_user_seen('h', 'H', true)")
+    for p in ("entra:t:a", "entra:t:b"):
+        _seen(pg, p, None)
+    assert _by(pg, "entra:t:a", ADMIN, "ha:h") == "ok"
+    assert _by(pg, "entra:t:b", READER, "entra:t:a") == "ok"
+    assert _by(pg, "entra:t:b", None, "ha:h") == "ok"
+    assert _role(pg, "entra:t:b") is None
+
+
+def test_a_race_without_an_admin_caller_changes_nothing(pg: Any) -> None:
+    """The same race as above, but the callers are missing or no admins: nothing changes,
+    in any round, both admins stay."""
+    for p in ("entra:t:a", "entra:t:b", "entra:t:r"):
+        _seen(pg, p, None)
+    _set(pg, "entra:t:a", ADMIN)
+    _set(pg, "entra:t:b", ADMIN)
+    _set(pg, "entra:t:r", READER)
+    barrier = threading.Barrier(2)
+    for _ in range(5):
+        results: list[Any] = [None, None]
+
+        def run(i: int, p: str, caller: str | None, results: list[Any] = results) -> None:
+            with closing(pg()) as conn:
+                with conn.cursor() as cur:
+                    cur.execute(f"SET ROLE {GUI}")
+                    barrier.wait(timeout=10)
+                    cur.execute(
+                        "SELECT access.set_entra_user_role(%s, NULL, 'race', %s)", (p, caller)
+                    )
+                    results[i] = cur.fetchone()[0]
+                conn.commit()
+
+        threads = [
+            threading.Thread(target=run, args=(0, "entra:t:a", None)),
+            threading.Thread(target=run, args=(1, "entra:t:b", "entra:t:r")),
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=30)
+        assert results == ["not_admin", "not_admin"]
+        assert _admins(pg) == 2
