@@ -425,10 +425,9 @@ async def test_sign_in_without_refresh_token_is_audited(fake_ha: tuple[FakeHA, s
 async def test_admin_without_two_factor_lists_before_refusal_and_is_revoked(
     fake_ha: tuple[FakeHA, str],
 ) -> None:
-    """Observation N261-O1, open for the owner: an HA administrator without two-factor
-    (refused by xomtra, ADR 115) still lists HA's users with their own token before it is
-    revoked. Pinned here only what must hold either way: no session, nothing of the list
-    reaches the refused browser, the token is revoked and unused after that."""
+    """N261-O1, decided by the owner 2026-12-07 ("Podmínit 2FA"): an HA administrator
+    without two-factor (refused by xomtra, ADR 115) neither reads nor writes HA's user
+    directory; no session, the token is revoked and unused after that."""
     fake, url = fake_ha
     fake.results["auth/current_user"] = {"id": "u1", "name": "Admin One", "is_admin": True}
     fake.results["config/auth/list"] = [
@@ -437,7 +436,8 @@ async def test_admin_without_two_factor_lists_before_refusal_and_is_revoked(
     ]
     access = MemoryAccessStore()
     http = HAHttp(fake)
-    app, _ = sign_in_app(url, http, access)
+    access.ha_user_seen("u9", "Hidden Name", False)
+    app, audit = sign_in_app(url, http, access)
     async with client_for(app) as client:
         resp = await sign_in(client)
         assert resp.status_code == 403  # refused (ADR 115): no session
@@ -447,8 +447,9 @@ async def test_admin_without_two_factor_lists_before_refusal_and_is_revoked(
         assert page.status_code == 303
         assert page.headers["location"].endswith("/admin/login")
         assert "Hidden Name" not in page.text
-    # Whether the listing may happen at all is the owner's decision (N261-O1); these
-    # hold either way: the token is revoked and used for nothing after that.
     assert http.revoked == [REFRESH]
     assert kinds(fake)[http.received_at_revoke :] == []
-    assert set(kinds(fake)) <= {"auth/current_user", "config/auth/list"}
+    assert "config/auth/list" not in kinds(fake)  # no read of the directory
+    hidden = next(u for u in access.ha_users() if u.ha_user_id == "u9")
+    assert hidden.directory_at is None  # no write
+    assert not [r for r in audit.records if r.tool == "admin:ha_directory"]

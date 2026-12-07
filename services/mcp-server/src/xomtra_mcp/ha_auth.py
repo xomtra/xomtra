@@ -653,6 +653,9 @@ class HomeAssistantLogin:
     on_directory: Callable[[HAUser, dict[str, DirectoryUser] | None], Awaitable[object]] | None = (
         None
     )
+    # XOMTRA_HA_REQUIRE_MFA (ADR 115): an administrator without two-factor is refused,
+    # so no listing at all for them (owner's decision N261-O1, 2026-12-07).
+    directory_needs_mfa: bool = False
     # Called when the HA token of a sign-in could not be revoked (it is audited).
     # The user is None when it could not be read. The hook must not raise.
     on_unrevoked: Callable[[HAUser | None], Awaitable[object]] | None = None
@@ -695,7 +698,11 @@ class HomeAssistantLogin:
         listed = False
         try:
             user = await fetch_current_user(self.ha_url, access)
-            if self.on_directory is not None and user.admin:
+            if (
+                self.on_directory is not None
+                and user.admin
+                and (user.mfa or not self.directory_needs_mfa)
+            ):
                 users, listed = await list_ha_users(self.ha_url, access), True
         except HAError as err:
             raise LoginError("The Home Assistant user could not be read") from err

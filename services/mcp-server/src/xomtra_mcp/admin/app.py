@@ -504,6 +504,7 @@ class AdminApp:
         if isinstance(login, HomeAssistantLogin):  # not a stand-in of a test
             login.on_directory = self._directory_of_sign_in if self.syncs_directory() else None
             login.on_unrevoked = self._audit_unrevoked
+            login.directory_needs_mfa = self.settings.ha_require_mfa
         return login
 
     # ---- session -------------------------------------------------------------------
