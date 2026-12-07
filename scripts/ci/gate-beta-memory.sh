@@ -77,6 +77,13 @@ cleanup() {
   status=$?
   [ -n "$sampler_pid" ] && kill "$sampler_pid" 2>/dev/null || true
   docker logs "$HA" > "$OUT/replay-ha.log" 2>&1 || true
+  if [ "$status" -ne 0 ]; then # the job log is what a reader of a failed run sees first
+    for f in "$OUT"/*.log; do
+      [ -f "$f" ] || continue
+      echo "::group::$(basename "$f") (last 40 lines)"; tail -n 40 "$f" | grep -vF -- "${token:-@@}"; echo "::endgroup::"
+    done
+    [ "$EDITION" = addon ] && docker logs --tail 80 "$ADDON" 2>&1 | grep -vF -- "${token:-@@}"
+  fi
   if [ "$EDITION" = compose ]; then
     dc logs --no-color > "$OUT/compose.log" 2>&1 || true
     dc down -v --remove-orphans > /dev/null 2>&1 || true
@@ -195,6 +202,15 @@ if [ "$EDITION" = compose ]; then images="$XOMTRA_MCP_IMAGE $XOMTRA_INGEST_IMAGE
 else images=$ADDON_IMAGE; fi
 # shellcheck disable=SC2086
 docker image inspect -f '{{index .RepoTags 0}} {{.Id}}' $images > "$OUT/images.txt"
+
+# The replay HA builds the whole household before it listens (minutes for 1,000 x 365).
+i=0
+until docker logs "$HA" 2>&1 | grep -q '^replay HA: '; do
+  docker inspect -f '{{.State.Running}}' "$HA" | grep -q true || { echo "the replay HA stopped" >&2; exit 1; }
+  i=$((i + 1)); [ "$i" -le 360 ] || { echo "the replay HA did not start listening" >&2; exit 1; }
+  sleep 5
+done
+docker logs "$HA" 2>&1 | grep '^replay HA: '
 
 phase load
 t0=$(date +%s)
