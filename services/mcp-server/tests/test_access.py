@@ -33,11 +33,14 @@ from xomtra_mcp.access import (
     SETUP_CODE,
     AccessStoreError,
     DirectoryEntry,
+    EntraUser,
     LastAdminError,
     MemoryAccessStore,
     PostgresAccessStore,
     RoleChangeRefused,
+    SessionInfo,
     expiry_warning,
+    pairing_hash,
     session_ends,
 )
 from xomtra_mcp.audit import MemoryAuditSink
@@ -52,6 +55,7 @@ from xomtra_mcp.ha_auth import (
     session_id,
 )
 from xomtra_mcp.identity import identity_from_claims
+from xomtra_mcp.platforms import callback_platform
 from xomtra_mcp.reader_filter import CachedReaderFilter
 from xomtra_mcp.server import build_auth, create_server
 from xomtra_mcp.tokens import (
@@ -919,6 +923,90 @@ def _platforms_through_the_store(admin: PostgresAccessStore) -> None:
         assert store.remove_platform("example.org") == "unknown"
 
 
+CALLBACKS = (
+    "https://claude.ai/api/mcp/auth_callback",
+    "https://Claude.AI:443/x?y#z",
+    "http://127.0.0.1:33418/callback",
+    "http://[::1]/cb",
+    "https://127.0.0.1/cb",
+    "http://claude.ai/cb",
+    "https://loopback/cb",
+    "http://localhost:8080/cb",
+    "https://[::1]/cb",
+    "https://claude.ai@evil.example/cb",
+    "https://evil.example\\@claude.ai/cb",
+    "https:///claude.ai",
+    "HTTPS://claude.ai/cb",
+    "https://claude.ai:99999/cb",
+    "https://claude.ai:0/cb",
+    "https://claude.ai /cb",
+    "https://xn--claude-xx.ai/cb",
+    "",
+)
+
+
+def _confirmation_through_the_store(admin: PostgresAccessStore, su: Any) -> None:
+    """ADR 126 E (RM-043 PR 3b): one platform per callback in SQL and in Python (M4 of
+    the review of #272), and the confirmation gives the same answers in both stores."""
+    for uri in CALLBACKS:
+        (row,) = admin._run("SELECT access.callback_platform(%s)", (uri,))
+        assert row[0] == callback_platform(uri), uri
+    memory = MemoryAccessStore()
+    now = datetime.now(UTC)
+    for store in (admin, memory):
+        if store is admin:
+            with su.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO access.entra_user (principal, role) VALUES "
+                    "('entra:t:o', 'xomtra.Reader'), ('entra:t:boss', 'xomtra.Admin') "
+                    "ON CONFLICT (principal) DO UPDATE SET role = excluded.role"
+                )
+                cur.execute(
+                    "INSERT INTO access.session (id, idp, subject, expires_at, state, "
+                    "callback, pairing_hash) VALUES ('p1', 'entra', 't:o', now() + "
+                    "interval '1 day', 'pending', 'https://claude.ai/cb', %s)",
+                    (pairing_hash("p1", "123456"),),
+                )
+        else:
+            memory.entra["entra:t:o"] = EntraUser("entra:t:o", "O", None, "xomtra.Reader")
+            memory.entra["entra:t:boss"] = EntraUser("entra:t:boss", "B", None, "xomtra.Admin")
+            memory.rows["p1"] = SessionInfo(
+                "p1",
+                "entra",
+                "t:o",
+                None,
+                now,
+                now + timedelta(days=1),
+                role=None,
+                state="pending",
+                callback="https://claude.ai/cb",
+                pairing_hash=pairing_hash("p1", "123456"),
+            )
+        answers = [
+            store.confirm_session("p1", "123456", "xomtra.Reader", "u", "entra:t:nobody"),
+            store.confirm_session("p1", "123456", "xomtra.Admin", "u", "entra:t:o"),
+            store.confirm_session("p1", "654321", "xomtra.Reader", "u", "entra:t:o"),
+            store.confirm_session("p1", "123456", "x.Energy", "u", "entra:t:boss"),
+            store.confirm_session("p1", "123456", "xomtra.Admin", "u", "entra:t:boss"),
+            store.confirm_session("p1", "123456", "xomtra.Admin", "u", "entra:t:boss"),
+        ]
+        assert answers == [
+            "not_allowed",
+            "not_allowed",
+            "wrong_code",
+            "unknown_role",
+            "ok",
+            "not_pending",
+        ], store
+        (listed,) = [r for r in store.sessions() if r.id == "p1"]
+        assert (listed.state, listed.role, listed.platform, listed.confirmed_by) == (
+            "confirmed",
+            "xomtra.Admin",
+            "claude.ai",
+            "u",
+        )
+
+
 def _last_admin_through_the_store(admin: PostgresAccessStore) -> None:
     """ADR 126 A2 (review of #268): the SQL refusal of the last admin maps to
     LastAdminError through the store, and the role stays."""
@@ -1010,6 +1098,9 @@ def test_postgres_store_session_without_the_directory() -> None:
         by_id = {s.id: s for s in admin.sessions()}
         assert not by_id["rt-1"].active()
         assert by_id["e-1"].active()
+        with closing(psycopg2.connect(dsn, dbname=name)) as conn:
+            conn.autocommit = True
+            _confirmation_through_the_store(admin, conn)
     finally:
         with su.cursor() as cur:
             cur.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")

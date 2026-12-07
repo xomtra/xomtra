@@ -23,14 +23,16 @@ HA token, so the admin GUI, which is not exposed to the internet, lists HA's use
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import threading
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from xomtra_mcp.platforms import DEFAULTS as DEFAULT_PLATFORMS
-from xomtra_mcp.platforms import LOOPBACK, Platform, host_name
+from xomtra_mcp.platforms import LOOPBACK, Platform, callback_platform, host_name
 
 DEFAULT_SESSION_DAYS = 180
 # ADR 098 O1: without HA's user directory a removed or deactivated HA user would keep the
@@ -50,6 +52,16 @@ READER = "xomtra.Reader"
 ROLES = (READER, ADMIN)
 # Session kinds: the Claude connector (MCP server) and the admin GUI (ADR 098 N5).
 CONNECTOR = "connector"
+# ADR 126 E: a connector stays pending at most an hour; its six-digit pairing code is
+# stored as a hash bound to the session (migration 0012).
+PENDING_HOURS = timedelta(hours=1)
+PAIRING_CODE = re.compile(r"[0-9]{6}")
+
+
+def pairing_hash(session_id: str, code: str) -> str:
+    return hashlib.sha256(f"{session_id}:{code}".encode()).hexdigest()
+
+
 ADMIN_GUI = "admin"
 
 
@@ -136,6 +148,18 @@ class SessionInfo:
     revoked_at: datetime | None = None
     revoked_by: str | None = None
     kind: str = CONNECTOR
+    # ADR 126 E: the stored role and state, the OAuth callback and the confirmation.
+    role: str | None = ADMIN
+    state: str = "confirmed"
+    callback: str | None = None
+    confirmed_at: datetime | None = None
+    confirmed_by: str | None = None
+    pairing_hash: str | None = field(default=None, repr=False)
+    pairing_failures: int = 0
+
+    @property
+    def platform(self) -> str | None:
+        return callback_platform(self.callback)
 
     def active(self, now: datetime | None = None) -> bool:
         now = now or datetime.now(UTC)
@@ -201,6 +225,13 @@ class AccessStore(Protocol):
     def sessions(self) -> list[SessionInfo]: ...
 
     def revoke_session(self, session_id: str, revoked_by: str | None) -> bool: ...
+
+    def confirm_session(
+        self, session_id: str, code: str, role: str, changed_by: str | None, by: str | None
+    ) -> str:
+        """access.session_confirm: 'ok', 'unknown', 'not_allowed', 'not_pending',
+        'expired', 'wrong_code', 'platform' or 'unknown_role'."""
+        ...
 
     def ha_directory_sync(self, users: list[DirectoryEntry]) -> int: ...
 
@@ -386,6 +417,39 @@ class MemoryAccessStore:
             return False
         row.revoked_at, row.revoked_by = datetime.now(UTC), revoked_by
         return True
+
+    def confirm_session(  # noqa: PLR0911 - one return per check, as access.session_confirm
+        self, session_id: str, code: str, role: str, changed_by: str | None, by: str | None
+    ) -> str:
+        now = datetime.now(UTC)
+        with self._lock:
+            row = self.rows.get(session_id)
+            if row is None or row.kind != CONNECTOR or row.revoked_at is not None:
+                return "unknown"
+            caller = self.owner_role(by) if by else None
+            if caller is None or (by != f"{row.idp}:{row.subject}" and caller != ADMIN):
+                return "not_allowed"
+            if row.state != "pending":
+                return "not_pending"
+            if row.created_at < now - PENDING_HOURS:
+                return "expired"
+            if not PAIRING_CODE.fullmatch(code or "") or row.pairing_hash != pairing_hash(
+                session_id, code
+            ):
+                row.pairing_failures += 1
+                if row.pairing_failures >= 5:
+                    row.revoked_at, row.revoked_by = now, "pairing code"
+                return "wrong_code"
+            allowed = self.platform.get(row.platform or "")
+            if allowed is None or not allowed.enabled:
+                return "platform"
+            if role not in (ADMIN, READER):
+                return "unknown_role"
+            if caller not in (ADMIN, role):
+                return "not_allowed"
+            row.state, row.role, row.pairing_hash = "confirmed", role, None
+            row.confirmed_at, row.confirmed_by = now, changed_by
+            return "ok"
 
     def ha_directory_sync(self, users: list[DirectoryEntry]) -> int:
         if not users:  # HA always lists its owner: an empty listing is no listing
@@ -596,12 +660,22 @@ class PostgresAccessStore:
         rows = self._run(
             "SELECT s.id, s.idp, s.subject, s.name, s.created_at, "
             "access.session_ends(s.idp, s.created_at, s.expires_at, u.directory_at), "
-            "s.last_used_at, s.revoked_at, s.revoked_by FROM access.session s "
+            "s.last_used_at, s.revoked_at, s.revoked_by, s.kind, s.role, s.state, "
+            "s.callback, s.confirmed_at, s.confirmed_by FROM access.session s "
             "LEFT JOIN access.ha_user u ON u.ha_user_id = s.subject WHERE s.kind = %s "
             "ORDER BY s.created_at DESC LIMIT 500",
             (CONNECTOR,),
         )
         return [SessionInfo(*r) for r in rows]
+
+    def confirm_session(
+        self, session_id: str, code: str, role: str, changed_by: str | None, by: str | None
+    ) -> str:
+        rows = self._run(
+            "SELECT access.session_confirm(%s, %s, %s, %s, %s)",
+            (session_id, code, role, changed_by, by),
+        )
+        return str(rows[0][0]) if rows else "unknown"
 
     def revoke_session(self, session_id: str, revoked_by: str | None) -> bool:
         rows = self._run(
