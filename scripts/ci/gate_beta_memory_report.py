@@ -28,7 +28,8 @@ JOB_RESERVE_MIB = 512
 RETRY_TRIGGER = "retry-out-of-memory"
 # The point as ADR 125 point 6 defines it; another size or fewer nights is no evidence.
 GATE_POINT = {"series": 1000, "days": 365, "runs": 3}
-GATE_HOST_MIB = {"compose": 8192, "addon": 4096}
+# Emulated hosts (docs/analysis-evaluation.md): (host, cgroup limit, MemTotal) in MiB.
+GATE_HOST_MIB = {"compose": (8192, 7680, 7800), "addon": (4096, 3072, 3800)}
 
 
 def read_steps(path: Path) -> list[dict[str, Any]]:
@@ -98,8 +99,9 @@ def find_problems(
     restart, a failed or retried night, an analysis process stopped for memory."""
     problems = []
     point = {k: host[k] for k in GATE_POINT}
-    if point != GATE_POINT or host["host_mib"] != GATE_HOST_MIB.get(host["edition"]):
-        problems.append(f"not the point of the gate: {point}, host {host['host_mib']} MiB")
+    emulated = (host["host_mib"], host["limit_mib"], host["memtotal_mib"])
+    if point != GATE_POINT or emulated != GATE_HOST_MIB.get(host["edition"]):
+        problems.append(f"not the point of the gate: {point}, host/limit/MemTotal {emulated} MiB")
     firsts = [r for r in runs if r["trigger"] != RETRY_TRIGGER]
     if len(firsts) != host["runs"]:
         problems.append(
