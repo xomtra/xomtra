@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import re
 import uuid
 from collections.abc import Iterator
 from contextlib import closing
@@ -117,7 +118,7 @@ async def assert_non_admins_refused(access: Any) -> None:
     async with await client_as(gui, app, "u-admin") as client:
         page = await client.get("/admin/platforms")
         assert page.status_code == 200
-        assert "deepseek.com" in page.text
+        assert re.search(r"\bdeepseek\.com\b", page.text)
 
 
 async def test_reader_and_user_without_role_are_refused() -> None:
@@ -346,7 +347,7 @@ async def test_markup_in_who_changed_it_is_escaped() -> None:
     app, _ = admin_app(access)
     async with client_for(app) as client:
         page = await client.get("/admin/platforms")
-    row = next(r for r in page.text.split("</tr>") if "example.org" in r)
+    row = next(r for r in page.text.split("</tr>") if re.search(r"\bexample\.org\b", r))
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in row
     assert "<script>alert(1)</script>" not in page.text
 
