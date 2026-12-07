@@ -59,10 +59,10 @@ def test_peak_of_each_step() -> None:
 
 def test_job_limit_is_the_container_less_the_reserve(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(memory.JOB_RESERVE_ENV, raising=False)
-    monkeypatch.setattr(memory, "cgroup_limit_mib", lambda *_: 3072)
-    assert tasks.job_memory_limit_mib() == 2560
+    monkeypatch.setattr(memory, "cgroup_limit_mib", lambda *_: 3584)
+    assert tasks.job_memory_limit_mib() == 2240  # the default less the measured 1344
     monkeypatch.setenv(memory.JOB_RESERVE_ENV, "1GiB")
-    assert tasks.job_memory_limit_mib() == 2048
+    assert tasks.job_memory_limit_mib() == 2560
     monkeypatch.setattr(memory, "cgroup_limit_mib", lambda *_: None)
     assert tasks.job_memory_limit_mib() is None  # no container limit: only measured
 

@@ -2,8 +2,9 @@
 
 The limit of the cgroup is only an upper bound: the share of the host (ADR 078, 25 % of
 ``MemTotal``) stays as it is, and a process with a limit keeps a reserve for what is not
-the analysis (the daemon, SQLMesh, other jobs). The reserves are provisional until they
-are measured (ADR 125 point 7c) and can be set with ``XOMTRA_ANALYSIS_MEMORY_RESERVE``.
+the analysis (the daemon, SQLMesh, other jobs). The reserves are the measured memory
+outside the analysis + 25 % (ADR 125 point 7c, Gate β point 3 in
+docs/analysis-evaluation.md) and can be set with ``XOMTRA_ANALYSIS_MEMORY_RESERVE``.
 """
 
 from __future__ import annotations
@@ -31,10 +32,10 @@ SWAP_FILES: tuple[str, ...] = (
 UNLIMITED = 2**60
 
 RESERVE_ENV = "XOMTRA_ANALYSIS_MEMORY_RESERVE"
-DEFAULT_RESERVE_MIB = {"full": 1024, "lite": 512}
+DEFAULT_RESERVE_MIB = {"full": 1536, "lite": 832}
 # What the parent of an isolated job keeps of the container's limit (ADR 125 point 4).
 JOB_RESERVE_ENV = "XOMTRA_JOB_MEMORY_RESERVE"
-DEFAULT_JOB_RESERVE_MIB = 512
+DEFAULT_JOB_RESERVE_MIB = 1344
 # Below these the host is under the documented minimum of the edition (ADR 125 point 1).
 # A machine sold as 8 GB shows about 7.6-7.8 GiB in MemTotal.
 MIN_HOST_MIB = {"full": 7500, "lite": 3600}

@@ -65,16 +65,16 @@ def test_swap_limited_v2_v1_and_without_accounting(tmp_path: Path) -> None:
 
 
 def test_reserve_by_edition_and_env() -> None:
-    assert memory.reserve_mib("full", {}) == 1024
-    assert memory.reserve_mib("lite", {}) == 512
-    assert memory.reserve_mib("full", {memory.RESERVE_ENV: "1536MiB"}) == 1536
-    assert memory.reserve_mib("full", {memory.RESERVE_ENV: " "}) == 1024
+    assert memory.reserve_mib("full", {}) == 1536
+    assert memory.reserve_mib("lite", {}) == 832
+    assert memory.reserve_mib("full", {memory.RESERVE_ENV: "2048MiB"}) == 2048
+    assert memory.reserve_mib("full", {memory.RESERVE_ENV: " "}) == 1536
 
 
 def test_invalid_reserve_falls_back_to_the_default(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(logging.WARNING, logger="hacore.memory"):
-        assert memory.reserve_mib("full", {memory.RESERVE_ENV: "a lot"}) == 1024
-        assert memory.reserve_mib("lite", {memory.RESERVE_ENV: "10MiB"}) == 512
+        assert memory.reserve_mib("full", {memory.RESERVE_ENV: "a lot"}) == 1536
+        assert memory.reserve_mib("lite", {memory.RESERVE_ENV: "10MiB"}) == 832
     assert "not a memory size" in caplog.text
 
 
@@ -111,9 +111,9 @@ def test_startup_warnings() -> None:
 
 
 def test_job_reserve_and_child_limit() -> None:
-    assert memory.job_reserve_mib({}) == 512
+    assert memory.job_reserve_mib({}) == 1344
     assert memory.job_reserve_mib({memory.JOB_RESERVE_ENV: "1GiB"}) == 1024
-    assert memory.job_reserve_mib({memory.JOB_RESERVE_ENV: "lots"}) == 512
+    assert memory.job_reserve_mib({memory.JOB_RESERVE_ENV: "lots"}) == 1344
     assert memory.job_rss_limit_mib(3072, 512) == 2560
     assert memory.job_rss_limit_mib(512, 512) == 256  # half of the container
     for container in (64, 200, 512, 700, 1024):  # always below the container
