@@ -71,9 +71,8 @@ async def test_privileged_account_is_warned_and_the_connection_goes_on(
         ("result", None),
         ("result", ["is_admin", True]),
         ("result", "admin"),
-        ("result", {"is_admin": "true"}),
     ],
-    ids=["unauthorized", "unknown-command", "none", "list", "string", "string-true"],
+    ids=["unauthorized", "unknown-command", "none", "list", "string"],
 )
 async def test_failed_or_odd_check_never_raises(
     fake_ha: tuple[FakeHA, str], caplog: pytest.LogCaptureFixture, broken: tuple[str, Any]
@@ -90,6 +89,33 @@ async def test_failed_or_odd_check_never_raises(
         assert found is None or not found.privileged
         assert await ha.get_states() is None  # the connection stays usable
     assert WARNING not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {"id": "x", "is_admin": "true", "is_owner": False},
+        {"id": "x", "is_admin": False, "is_owner": 1},
+        {"id": "x", "is_admin": None, "is_owner": False},
+        {"id": "x", "is_owner": False},
+        {"id": "x"},
+    ],
+    ids=["admin-string", "owner-int", "admin-null", "admin-missing", "both-missing"],
+)
+async def test_unclear_flags_count_as_privileged_and_only_warn(
+    fake_ha: tuple[FakeHA, str], caplog: pytest.LogCaptureFixture, reply: dict[str, Any]
+) -> None:
+    """Fail-closed flags (review round 1 of #261): a flag that is missing or not a JSON
+    bool counts as set. Release N only warns: nothing is refused, the connection goes on."""
+    fake, url = fake_ha
+    fake.results["auth/current_user"] = reply
+    async with HAClient(url, VALID_TOKEN) as ha:
+        with caplog.at_level(logging.WARNING, logger="hacore"):
+            found = await check_data_account(ha, url)
+        assert found is not None
+        assert found.privileged
+        assert await ha.get_states() is None  # the connection stays usable
+    assert WARNING in caplog.text
 
 
 async def test_connection_lost_during_the_check_does_not_raise(
