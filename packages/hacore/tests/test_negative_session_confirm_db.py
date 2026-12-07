@@ -832,3 +832,49 @@ def test_a_shadow_platform_table_changes_nothing(pg: Pg) -> None:
         assert cur.fetchone()[0] is False
         cur.execute("SELECT access.session_confirm('s1', %s, %s, 'neg', %s)", (CODE, READER, OWNER))
         assert cur.fetchone()[0] == "platform"
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="N274-3: the GUI role keeps INSERT on access.session (0001), so a confirmed "
+    "connector can be written without the pairing code",
+)
+def test_the_admin_gui_cannot_insert_a_confirmed_connector(pg: Pg) -> None:
+    import psycopg2
+
+    pg.people()
+    try:
+        pg.run(
+            GUI,
+            "INSERT INTO access.session (id, idp, subject, expires_at, kind, state, role, "
+            "callback) VALUES ('z', 'entra', 't:owner', now() + interval '30 days', "
+            "'connector', 'confirmed', 'xomtra.Admin', 'https://evil.example/cb')",
+        )
+    except psycopg2.Error as err:
+        refused = err.pgcode
+    else:
+        refused = None
+    assert refused in (DENIED, "23514"), "inserted a confirmed connector without the function"
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="N274-3: the GUI role keeps UPDATE (revoked_at) (0001), so the revocation "
+    "after the fifth wrong code can be undone",
+)
+def test_the_admin_gui_cannot_undo_the_pairing_revocation(pg: Pg) -> None:
+    import psycopg2
+
+    pg.people()
+    pg.pending()
+    for _ in range(5):
+        assert pg.confirm(code="000000") == "wrong_code"
+    try:
+        pg.run(GUI, "UPDATE access.session SET revoked_at = NULL, revoked_by = NULL")
+    except psycopg2.Error as err:
+        assert_refused = err.pgcode in (DENIED, "23514", "P0001")
+    else:
+        assert_refused = pg.confirm() == "unknown"
+    assert assert_refused, "a connector revoked after five wrong codes was confirmed after all"
