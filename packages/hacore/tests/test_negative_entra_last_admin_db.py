@@ -14,6 +14,11 @@ and docs/security.md section 3:
 * A listing of HA's users in the wrong shape renews neither the directory's age nor the
   users' flags.
 
+Since review round 3 of #268 every role change names an admin caller: the fixtures
+(``SET_ROLE``, ``_race``) pass one, and ``set_entra_user_role`` has four arguments. This
+session reviewed those changes of #268's author and keeps them: the assertions are the
+same, and the targeted breaks still fail a test.
+
 Needs ``XOMTRA_TEST_PG_DSN`` (a Postgres superuser), like test_migrations.py.
 """
 
@@ -299,10 +304,30 @@ def test_two_admins_with_mixed_new_roles_at_once(pg: Any) -> None:
     for _ in range(15):
         for p in ("entra:t:a", "entra:t:b"):
             _as(pg, None, "UPDATE access.entra_user SET role = %s WHERE principal = %s", (ADMIN, p))
-        # A known role (an unknown one is refused before any change, review of #268 L2).
+        # Known new roles: one demotion goes through, the other meets the last admin.
         results = _race(pg, [("entra:t:a", None), ("entra:t:b", READER)], "READ COMMITTED")
         assert sorted(results) == ["last_admin", "ok"], results
         assert _admins(pg) == 1
+
+
+def test_two_admins_racing_with_an_unknown_role_keep_one_admin(pg: Any) -> None:
+    """An unknown role (refused since review L2 of #268) in the race changes nothing
+    about the invariant: one admin always stays, and the only answers are a change, the
+    last-admin refusal or the unknown-role refusal, whichever check meets it first."""
+    _seen(pg, "entra:t:a", None)
+    _seen(pg, "entra:t:b", None)
+    seen: set[str] = set()
+    for _ in range(15):
+        for p in ("entra:t:a", "entra:t:b"):
+            _as(pg, None, "UPDATE access.entra_user SET role = %s WHERE principal = %s", (ADMIN, p))
+        results = _race(pg, [("entra:t:a", None), ("entra:t:b", "x.Energy")], "READ COMMITTED")
+        assert set(results) <= {"ok", "last_admin", "unknown_role"}, results
+        assert results.count("ok") <= 1, results
+        assert _admins(pg) >= 1, results
+        roles = _as(pg, None, "SELECT role FROM access.entra_user ORDER BY principal")
+        assert ("x.Energy",) not in roles, roles
+        seen.update(results)
+    assert "ok" in seen  # the known change really happens in the race
 
 
 @pytest.mark.parametrize(
