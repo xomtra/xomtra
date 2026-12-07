@@ -795,7 +795,7 @@ def test_writers_and_readers_of_the_directory_are_pinned() -> None:
         "packages/hacore/src/hacore/migrations/audit/0006_connector_user_seen.sql": 1,
         "packages/hacore/src/hacore/migrations/audit/0007_session_without_directory.sql": 3,
         # ADR 126 C (RM-043 PR 2): ha_directory_sync stamps the age of the directory.
-        "packages/hacore/src/hacore/migrations/audit/0009_effective_role.sql": 3,
+        "packages/hacore/src/hacore/migrations/audit/0009_effective_role.sql": 4,
         "services/mcp-server/src/xomtra_mcp/access.py": 13,
         "services/mcp-server/src/xomtra_mcp/admin/app.py": 3,
     }

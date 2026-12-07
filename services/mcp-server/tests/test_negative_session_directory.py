@@ -435,10 +435,11 @@ def test_upgrade_ends_old_sessions_without_the_directory(db: Db) -> None:
     db.listed("u2", None)
     before = db.rows("SELECT id, created_at, expires_at FROM access.session ORDER BY id")
     # The server of that installation (access.session_access comes with a later schema).
-    (old_end,) = db.rows(
-        "SELECT expires_at FROM access.session_check(%s)", ("rt-old",), "audit_user"
+    (old_end, old_revoked) = db.rows(
+        "SELECT expires_at, revoked_at FROM access.session_check(%s)", ("rt-old",), "audit_user"
     )[0]
-    assert old_end > datetime.now(UTC)
+    assert old_revoked is None
+    assert old_end > datetime.now(UTC)  # active, as SessionInfo.active() reads it
     db.migrate(False)
     assert db.rows("SELECT id, created_at, expires_at FROM access.session ORDER BY id") == before
     old, young, listed = (db.mcp().session_check(s) for s in ("rt-old", "rt-young", "rt-listed"))

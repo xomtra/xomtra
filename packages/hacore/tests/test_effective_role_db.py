@@ -258,13 +258,14 @@ def test_session_access_gives_the_effective_role(pg: tuple[Any, str]) -> None:
     _migrate(connect, db)
     _users(connect)
     for sid, who in (("s-a", "a"), ("s-r", "r"), ("s-n", "n")):
-        _as(
-            connect,
-            None,
-            "INSERT INTO access.session (id, idp, subject, expires_at) "
-            "VALUES (%s, 'ha', %s, now() + interval '30 days')",
-            (sid, who),
-        )
+        _as(connect, MCP, "SELECT * FROM access.session_touch(%s, 'ha', %s, 'x', 30)", (sid, who))
+    # A row inserted without role and state (no such path today) is pending: no role.
+    _as(
+        connect,
+        None,
+        "INSERT INTO access.session (id, idp, subject, expires_at) "
+        "VALUES ('raw', 'ha', 'a', now() + interval '30 days')",
+    )
     _as(
         connect,
         None,
@@ -276,14 +277,22 @@ def test_session_access_gives_the_effective_role(pg: tuple[Any, str]) -> None:
         rows = _as(connect, MCP, "SELECT effective_role FROM access.session_access(%s)", (sid,))
         return rows[0][0] if rows else "-"
 
-    # Sessions from before: confirmed, stored xomtra.Admin = the owner's own role.
-    assert [role(s) for s in ("s-a", "s-r", "s-n", "adm", "nope")] == [
+    # New sessions: confirmed, stored xomtra.Admin = the owner's own role.
+    assert [role(s) for s in ("s-a", "s-r", "s-n", "raw", "adm", "nope")] == [
         ADMIN,
         READER,
+        None,
         None,
         "-",
         "-",
     ]
+    session = "SELECT id, role, state FROM access.session WHERE id IN ('raw', 's-r') ORDER BY id"
+    assert _as(connect, None, session) == [("raw", None, "pending"), ("s-r", ADMIN, "confirmed")]
+    # Touching an existing session keeps its stored role and state.
+    _as(connect, None, "UPDATE access.session SET role = %s WHERE id = 's-r'", (READER,))
+    _as(connect, MCP, "SELECT * FROM access.session_touch('raw', 'ha', 'a', 'x', 30)")
+    _as(connect, MCP, "SELECT * FROM access.session_touch('s-r', 'ha', 'r', 'x', 30)")
+    assert _as(connect, None, session) == [("raw", None, "pending"), ("s-r", READER, "confirmed")]
     _as(connect, None, "UPDATE access.session SET role = %s WHERE id = 's-a'", (READER,))
     assert role("s-a") == READER
     _as(connect, None, "UPDATE access.session SET role = NULL WHERE id = 's-a'")
@@ -302,6 +311,26 @@ def test_session_access_gives_the_effective_role(pg: tuple[Any, str]) -> None:
     old = _as(connect, MCP, "SELECT id, expires_at FROM access.session_check('s-r')")
     new = _as(connect, MCP, "SELECT id, expires_at FROM access.session_access('s-r')")
     assert old == new
+
+
+def test_upgrade_confirms_existing_sessions(pg: tuple[Any, str]) -> None:
+    """Sessions from before 0009 keep working: confirmed, with the owner's own role."""
+    connect, db = pg
+    _migrate(connect, db, EFFECTIVE)
+    _as(connect, MCP, "SELECT * FROM access.session_touch('old', 'ha', 'a', 'x', 30)")
+    _migrate(connect, db)
+    assert _as(connect, None, "SELECT role, state FROM access.session") == [(ADMIN, "confirmed")]
+    _migrate(connect, db)  # again: nothing changes, new rows stay fail-closed
+    _as(
+        connect,
+        None,
+        "INSERT INTO access.session (id, idp, subject, expires_at) "
+        "VALUES ('raw', 'ha', 'a', now())",
+    )
+    assert _as(connect, None, "SELECT id, role, state FROM access.session ORDER BY id") == [
+        ("old", ADMIN, "confirmed"),
+        ("raw", None, "pending"),
+    ]
 
 
 def test_new_functions_are_not_public(pg: tuple[Any, str]) -> None:

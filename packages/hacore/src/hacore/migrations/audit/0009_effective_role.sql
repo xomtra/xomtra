@@ -76,8 +76,9 @@ REVOKE ALL ON FUNCTION access.effective_role(text, text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION access.owner_role(text) TO ${audit_admin_user};
 GRANT EXECUTE ON FUNCTION access.effective_role(text, text, text) TO ${audit_admin_user};
 
--- A personal token: as before (its owner's role, at most its stored role), now through
--- access.effective_role, with the deadlines. A token without an owner (issued before
+-- A personal token: its effective role (with the deadlines): the stored role only when
+-- the owner is xomtra.Admin, otherwise the owner's role (ADR 126 C; with the built-in
+-- roles the same as before, the owner's role at most the stored role). A token without an owner (issued before
 -- ADR 097 B) keeps its fixed role until it ends: 30 days after this upgrade at the
 -- latest; the admin GUI shows it to convert or revoke.
 UPDATE access.token
@@ -105,11 +106,38 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
   FROM touched t
 $f$;
 
--- A connector session: its stored role and state (ADR 126 C). Until the confirmation
--- with a pairing code (RM-043 PR 3, 4a) every session is confirmed with the stored role
--- xomtra.Admin, which means the owner's own role (as before).
+-- A connector session: its stored role and state (ADR 126 C). Existing sessions become
+-- confirmed with the stored role xomtra.Admin, which means the owner's own role (as
+-- before). A row inserted without them is pending with no role (fail-closed); until the
+-- confirmation with a pairing code (RM-043 PR 3, 4a) only access.session_touch creates
+-- connector sessions, and it sets both explicitly.
 ALTER TABLE access.session ADD COLUMN IF NOT EXISTS role text DEFAULT 'xomtra.Admin';
 ALTER TABLE access.session ADD COLUMN IF NOT EXISTS state text NOT NULL DEFAULT 'confirmed';
+ALTER TABLE access.session ALTER COLUMN role DROP DEFAULT;
+ALTER TABLE access.session ALTER COLUMN state SET DEFAULT 'pending';
+
+-- As in 0007, with the stored role and state of a new session set explicitly.
+CREATE OR REPLACE FUNCTION access.session_touch(sid text, provider text, sub text,
+  user_name text, days integer)
+RETURNS TABLE (id text, idp text, subject text, name text, created_at timestamptz,
+  expires_at timestamptz, last_used_at timestamptz, revoked_at timestamptz, revoked_by text)
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
+  WITH touched AS (
+    INSERT INTO access.session AS s (id, idp, subject, name, expires_at, last_used_at,
+      role, state)
+    VALUES (sid, provider, sub, left(user_name, 200),
+      now() + make_interval(days => least(greatest(days, 1), 365)), now(),
+      'xomtra.Admin', 'confirmed')
+    ON CONFLICT (id) DO UPDATE SET last_used_at = CASE
+        WHEN s.last_used_at IS NULL OR s.last_used_at < now() - interval '5 minutes' THEN now()
+        ELSE s.last_used_at END
+    RETURNING s.*
+  )
+  SELECT t.id, t.idp, t.subject, t.name, t.created_at,
+    access.session_ends(t.idp, t.created_at, t.expires_at, u.directory_at),
+    t.last_used_at, t.revoked_at, t.revoked_by
+  FROM touched t LEFT JOIN access.ha_user u ON u.ha_user_id = t.subject
+$f$;
 
 -- access.session_check with the effective role; a new function, because the result
 -- type of the old one cannot change in place (its baseline also runs over 0.10/0.11).

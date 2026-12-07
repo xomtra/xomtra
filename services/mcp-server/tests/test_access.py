@@ -14,6 +14,7 @@ import uuid
 import zipfile
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, closing
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -835,6 +836,47 @@ async def test_verifier_session_without_the_directory(
     assert not state.session.active()
     with pytest.raises(ha_auth.RefusedError, match="has ended"):
         await verifier.session_claims(state)
+
+
+async def test_connector_claims_follow_the_effective_role() -> None:
+    """ADR 126 C: the connector's role is the session's effective role, not the user's
+    stored role; no effective role is a refusal."""
+    store = MemoryAccessStore()
+    store.ha_user_seen("a", "Adam", True)
+    store.ha_user_seen("r", "Rita", False)
+    store.set_ha_user_role("r", "xomtra.Reader", "Adam")
+    verifier = HomeAssistantTokenVerifier(
+        ha_url="http://ha.invalid",
+        role_map=RoleMap.parse(ha_auth.DEFAULT_ROLE_MAP),
+        store=store,
+        cache_seconds=0,
+    )
+    store.session_touch("s-a", "ha", "a", "Adam", 180)
+    store.session_touch("s-r", "ha", "r", "Rita", 180)
+
+    async def roles(sid: str) -> list[str]:
+        state = store.session_check(sid)
+        assert state is not None
+        return list((await verifier.session_claims(state))["roles"])
+
+    assert await roles("s-a") == ["xomtra.Admin"]
+    assert await roles("s-r") == ["xomtra.Reader"]
+    # The effective role wins over the stored role of the user.
+    state = store.session_check("s-a")
+    assert state is not None
+    assert (await verifier.session_claims(replace(state, effective_role="xomtra.Reader")))[
+        "roles"
+    ] == ["xomtra.Reader"]
+    with pytest.raises(ha_auth.RefusedError, match="no access"):
+        await verifier.session_claims(replace(state, effective_role=None))
+    # An old directory: the admin acts as Reader, after 30 days other users are refused.
+    store.directory_listed_at = datetime.now(UTC) - timedelta(days=8)
+    assert await roles("s-a") == ["xomtra.Reader"]
+    assert await roles("s-r") == ["xomtra.Reader"]
+    store.directory_listed_at = datetime.now(UTC) - timedelta(days=31)
+    assert await roles("s-a") == ["xomtra.Reader"]
+    with pytest.raises(ha_auth.RefusedError, match="no access"):
+        await roles("s-r")
 
 
 @pytest.mark.skipif(not os.environ.get("XOMTRA_TEST_PG_DSN"), reason="needs XOMTRA_TEST_PG_DSN")
