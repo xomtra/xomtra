@@ -139,3 +139,12 @@ def test_a_night_without_samples_fails(tmp_path: Path) -> None:
     rc, r = run(tmp_path, samples=samples)
     assert rc == 1
     assert any("no memory samples during nightly-2" in p for p in r["problems"])
+
+
+def test_malformed_step_row_fails(tmp_path: Path) -> None:
+    run(tmp_path)
+    (tmp_path / "steps.tsv").write_text("\n".join([*STEPS, "nightly-4\tcatalog_daily\t10"]) + "\n")
+    args = [sys.executable, str(SCRIPT), str(tmp_path)]
+    proc = subprocess.run(args, capture_output=True, text=True, check=False)  # noqa: S603
+    assert proc.returncode != 0
+    assert "line 8: expected 5 fields" in proc.stderr

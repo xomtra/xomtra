@@ -165,6 +165,10 @@ if [ "$EDITION" = compose ]; then
   dc up -d || true
   dc up -d --wait --wait-timeout 600 mcp admin dagster-daemon dagster-webserver
   ingest() { dc exec -T dagster-daemon xomtra-ingest "$@"; }
+  loader() { # the test helpers only in a throwaway container (ADR 107 point 4)
+    dc run --rm --no-deps -T -v "$REPO/testing:/opt/xomtra-testing:ro" \
+      -e PYTHONPATH=/opt/xomtra-testing dagster-daemon python - "$@"
+  }
   py() { dc exec -T dagster-daemon python - "$@"; }
 else
   : "${ADDON_IMAGE:?}"
@@ -203,6 +207,17 @@ JSON
       export HOME=/tmp XOMTRA_SECRETS_FILE=/run/xomtra-secrets/ingest.env &&
       exec s6-setuidgid xomtra python3 - "$@"' sh "$@"
   }
+  # The test helpers come from a copy outside the add-on's /data, removed after loading.
+  loader() {
+    docker cp "$REPO/testing/xomtra_testing" "$ADDON:/tmp/xomtra_testing" &&
+      docker exec "$ADDON" chmod -R a+rX /tmp/xomtra_testing &&
+      docker exec -i "$ADDON" sh -c '. /usr/local/bin/xomtra-env && cd /tmp &&
+        export HOME=/tmp XOMTRA_SECRETS_FILE=/run/xomtra-secrets/ingest.env PYTHONPATH=/tmp &&
+        exec s6-setuidgid xomtra python3 - "$@"' sh "$@"
+    local rc=$?
+    docker exec "$ADDON" rm -rf /tmp/xomtra_testing
+    return "$rc"
+  }
 fi
 if [ "$EDITION" = compose ]; then images="$XOMTRA_MCP_IMAGE $XOMTRA_INGEST_IMAGE $XOMTRA_CADDY_IMAGE"
 else images=$ADDON_IMAGE; fi
@@ -221,19 +236,16 @@ docker logs "$HA" 2>&1 | grep '^replay HA: '
 phase load
 t0=$(date +%s)
 ingest sync > "$OUT/load-sync.log" 2>&1
-# The state history in 30-day pieces, oldest first, each in a fresh process with its own
-# restatement: a lake that a year of the stream filled, not a test of one huge backfill.
-: > "$OUT/load-backfill.log"
+# The state history written straight into bronze (gate_beta_memory_load.py; a backfill
+# through the recorder API needs ~180,000 round trips for a year), then silver restated
+# in 30-day pieces, oldest first.
+loader "$SERIES" "$DAYS" < "$REPO/scripts/ci/gate_beta_memory_load.py" > "$OUT/load-backfill.log" 2>&1
 for (( from = DAYS; from > 0; from -= 30 )); do
   to=$(( from > 30 ? from - 30 : 0 ))
   t1=$(date +%s)
-  if [ "$to" -gt 0 ]; then
-    ingest backfill --start "$(date -u -d "-$from days" +%FT%T)" \
-      --end "$(date -u -d "-$to days" +%FT%T)" >> "$OUT/load-backfill.log" 2>&1
-  else
-    ingest backfill --start "${from}d" >> "$OUT/load-backfill.log" 2>&1
-  fi
-  echo "backfill ${from}d..${to}d: $(( $(date +%s) - t1 )) s" | tee -a "$OUT/load-backfill.log"
+  ingest restate --start "$(date -u -d "-$from days" +%FT%T)" --end "$(date -u -d "-$to days" +%FT%T)" \
+    >> "$OUT/load-backfill.log" 2>&1
+  echo "restate ${from}d..${to}d: $(( $(date +%s) - t1 )) s" | tee -a "$OUT/load-backfill.log"
 done
 ingest transform > "$OUT/load-transform.log" 2>&1
 echo "{\"load_s\": $(( $(date +%s) - t0 ))}" > "$OUT/load.json"

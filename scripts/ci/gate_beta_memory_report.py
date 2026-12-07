@@ -33,18 +33,23 @@ GATE_HOST_MIB = {"compose": (8192, 7680, 7800), "addon": (4096, 3072, 3800)}
 
 
 def read_steps(path: Path) -> list[dict[str, Any]]:
+    """The steps the script ran; a malformed row fails the report (a step lost from the
+    evidence must not pass the gate)."""
     out = []
-    for row in csv.reader(path.read_text().splitlines(), delimiter="\t"):
-        if len(row) == 5:
-            out.append(
-                {
-                    "step": row[0],
-                    "job": row[1],
-                    "seconds": int(row[2]),
-                    "rc": int(row[3]),
-                    "oom_kills": int(row[4]),
-                }
-            )
+    for n, row in enumerate(csv.reader(path.read_text().splitlines(), delimiter="\t"), 1):
+        if not row:
+            continue
+        if len(row) != 5:
+            raise ValueError(f"{path.name} line {n}: expected 5 fields, got {len(row)}")
+        out.append(
+            {
+                "step": row[0],
+                "job": row[1],
+                "seconds": int(row[2]),
+                "rc": int(row[3]),
+                "oom_kills": int(row[4]),
+            }
+        )
     return out
 
 
