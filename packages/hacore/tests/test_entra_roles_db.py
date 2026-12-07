@@ -289,3 +289,60 @@ def test_token_without_owner_is_audited(pg: Any) -> None:
         "FROM audit.tool_call WHERE tool = 'access:token_without_owner'",
     )
     assert rows == [("late", "insert", True)]
+
+
+def test_ownerless_tokens_are_audited_once_at_the_upgrade() -> None:
+    """Review of #268: migration 0010 writes one audit row for every active token without
+    an owner that exists before it; revoked and owned tokens, and tokens already in the
+    audit, get none."""
+    psycopg2 = pytest.importorskip("psycopg2")
+    assert DSN
+    name = f"ent_{uuid.uuid4().hex[:12]}"
+    root = psycopg2.connect(DSN)
+    root.autocommit = True
+    with root.cursor() as cur:
+        cur.execute(f"CREATE DATABASE {name}")
+
+    def connect() -> Any:
+        return psycopg2.connect(DSN, dbname=name)
+
+    def upgrade(*, before: bool) -> None:
+        audit = mig.load("audit")
+        if before:
+            upto = next(i for i, m in enumerate(audit.migrations) if "entra_roles" in m.label)
+            audit = mig.Component(audit.name, audit.migrations[:upto], audit.repeatable)
+        params = mig.Params({**ROLES, "audit_db": name}, {"audit_retention_days": 90})
+        with closing(connect()) as conn:
+            mig.migrate(conn, audit, params, lambda n: '"' + n.replace('"', '""') + '"', "t")
+
+    try:
+        upgrade(before=True)
+        _as(
+            connect,
+            None,
+            "INSERT INTO access.token (id, token_hash, owner, description, role, "
+            "user_principal, revoked_at) VALUES "
+            "('old', 'a'::bytea, 'x', 'd', 'xomtra.Admin', NULL, NULL), "
+            "('gone', 'b'::bytea, 'x', 'd', 'xomtra.Admin', NULL, now()), "
+            "('mine', 'c'::bytea, 'x', 'd', 'xomtra.Admin', 'ha:u', NULL), "
+            "('seen', 'd'::bytea, 'x', 'd', 'xomtra.Admin', NULL, NULL)",
+        )
+        _as(
+            connect,
+            None,
+            "INSERT INTO audit.tool_call (ts, tool, arguments, decision, outcome) VALUES "
+            "(now(), 'access:token_without_owner', '{\"token\": \"seen\"}', 'allowed', 'ok')",
+        )
+        upgrade(before=False)
+        upgrade(before=False)  # a second run changes nothing
+        rows = _as(
+            connect,
+            None,
+            "SELECT arguments ->> 'token', arguments ->> 'source' FROM audit.tool_call "
+            "WHERE tool = 'access:token_without_owner' ORDER BY 1",
+        )
+        assert rows == [("old", "upgrade"), ("seen", None)]
+    finally:
+        with root.cursor() as cur:
+            cur.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
+        root.close()

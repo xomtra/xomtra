@@ -559,7 +559,7 @@ async def test_a_caller_demoted_meanwhile_is_refused() -> None:
             self, user: str, role: str | None, changed_by: str | None, by: str | None = None
         ) -> bool:
             if by == me:  # another admin demotes the caller just before the change
-                super().set_entra_user_role(me, "xomtra.Reader", "other", None)
+                assert super().set_entra_user_role(me, "xomtra.Reader", "eva", "entra:t:other")
             return super().set_entra_user_role(user, role, changed_by, by)
 
     entra, audit, access = FakeEntra(), MemoryAuditSink(), Demoted()
@@ -575,6 +575,7 @@ async def test_a_caller_demoted_meanwhile_is_refused() -> None:
             headers={"origin": BASE},
         )
     assert resp.status_code == 403
+    assert access.entra[me].role == "xomtra.Reader"  # the demotion did happen
     assert access.entra["entra:t:new"].role is None
     (denied,) = [r for r in audit.records if r.tool == "admin:access_role"]
     assert (denied.decision, denied.error) == ("denied", "not_admin")

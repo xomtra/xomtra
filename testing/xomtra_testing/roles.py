@@ -24,7 +24,7 @@ def _caller(store: Any, user: str, role: str | None) -> str | None:
         key=lambda p: (p != user, p),
     )
     if admins:
-        return admins[0]
+        return str(admins[0])
     for ha_id, ha in sorted(getattr(store, "users", {}).items()):
         if ha.is_admin and ha.is_active:
             return f"ha:{ha_id}"
