@@ -105,6 +105,7 @@ def test_hosts_match_exactly(pg: Any) -> None:
     assert _allowed(pg, "127.0.0.1")
     assert _allowed(pg, "[::1]")
     assert not _allowed(pg, "127.0.0.2")
+    assert not _allowed(pg, "loopback")  # the entry's name is no host
 
 
 def test_only_host_names_are_stored(pg: Any) -> None:
@@ -118,6 +119,9 @@ def test_only_host_names_are_stored(pg: Any) -> None:
         "claude",
         "-x.example",
         "x" * 64 + ".example",
+        "192.0.2.1",
+        "10.0.0.1",
+        "example.123",
         "",
         None,
     ):

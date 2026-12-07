@@ -9,7 +9,7 @@ import pytest
 from xomtra_mcp.access import AccessStoreError, MemoryAccessStore
 from xomtra_mcp.admin.app import AdminApp
 from xomtra_mcp.admin.config import AdminSettings
-from xomtra_mcp.audit import MemoryAuditSink
+from xomtra_mcp.audit import AuditError, MemoryAuditSink
 from xomtra_mcp.platforms import LOOPBACK, host_name
 
 BASE = "https://xomtra.lan"
@@ -88,6 +88,12 @@ async def test_the_page_lists_adds_switches_and_removes() -> None:
         ({"host": "claude.com", "action": "remove"}, "ok", None),
         ({"host": LOOPBACK, "action": "remove"}, "error", "fixed"),
     ]
+    attempts = [r.arguments for r in audit.records if r.tool == "admin:platform_attempt"]
+    assert attempts == [args for args, _, _ in changes]
+    # Each attempt is recorded before its result.
+    mine = {"admin:platform_attempt", "admin:platform"}
+    tools = [r.tool for r in audit.records if r.tool in mine]
+    assert tools == ["admin:platform_attempt", "admin:platform"] * 5
 
 
 @pytest.mark.parametrize(
@@ -107,7 +113,28 @@ async def test_anything_but_a_host_changes_nothing(form: dict[str, str]) -> None
         resp = await client.post("/admin/platforms", data=form, headers={"origin": BASE})
     assert resp.status_code == 400
     assert access.platforms() == before
-    assert not [r for r in audit.records if r.tool == "admin:platform"]
+    refused = [r for r in audit.records if r.tool in {"admin:platform", "admin:platform_attempt"}]
+    assert [(r.tool, r.decision, r.outcome) for r in refused] == [
+        ("admin:platform", "denied", "error")
+    ]
+
+
+async def test_with_the_audit_down_nothing_changes() -> None:
+    class AuditDown(MemoryAuditSink):
+        async def write(self, record: Any) -> None:
+            if record.tool in {"admin:platform", "admin:platform_attempt"}:
+                raise AuditError("down")
+            await super().write(record)
+
+    access = MemoryAccessStore()
+    before = access.platforms()
+    async with client_for(app_for(access, AuditDown())) as client:
+        for action, host in (("on", "example.org"), ("off", "claude.ai"), ("remove", "grok.com")):
+            resp = await client.post(
+                "/admin/platforms", data={"action": action, "host": host}, headers={"origin": BASE}
+            )
+            assert resp.status_code == 503
+    assert access.platforms() == before
 
 
 async def test_cross_site_posts_are_refused() -> None:

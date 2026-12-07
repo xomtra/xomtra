@@ -2384,8 +2384,9 @@ class AdminApp:
             )
         body = (
             "<p class=muted>An AI platform connects to xomtra as an OAuth connector. Any "
-            "platform may register, but only a connector whose sign-in returns to a host "
-            "switched on here can be confirmed. Hosts match exactly, without subdomains. "
+            "platform may register; once xomtra asks to confirm connectors, only a "
+            "connector whose sign-in returns to a host switched on here can be confirmed. "
+            "Until then this list has no effect. Hosts match exactly, without subdomains. "
             "Switching a host off or removing it stops new confirmations; connectors "
             "already confirmed keep working until you disconnect them. Personal tokens do "
             "not depend on this list.</p>"
@@ -2412,10 +2413,22 @@ class AdminApp:
         form = await self._form(request)
         action, typed = form.get("action", ""), form.get("host", "")[:300]
         host = host_name(typed)
-        if action not in {"on", "off", "remove"} or host is None:
-            body = "<p class=bad>Not a host name: give only the host, e.g. claude.ai.</p>"
-            return HTMLResponse(page("Allowed platforms", body, None), 400)
         try:
+            if action not in {"on", "off", "remove"} or host is None:
+                # A refused attempt is recorded too, without a change.
+                await self._audit(
+                    "platform",
+                    user,
+                    decision="denied",
+                    outcome="error",
+                    error="not a host or action",
+                    arguments={"host": typed[:253], "action": action[:20]},
+                )
+                body = "<p class=bad>Not a host name: give only the host, e.g. claude.ai.</p>"
+                return HTMLResponse(page("Allowed platforms", body, None), 400)
+            args = {"host": host, "action": action}
+            # Recorded before the change: with the audit down nothing changes.
+            await self._audit("platform_attempt", user, arguments=args)
             if action == "remove":
                 result = await asyncio.to_thread(self.access.remove_platform, host)
             else:
@@ -2426,7 +2439,7 @@ class AdminApp:
             await self._audit(
                 "platform",
                 user,
-                arguments={"host": host, "action": action},
+                arguments=args,
                 outcome="ok" if result == "ok" else "error",
                 error=None if result == "ok" else result,
             )

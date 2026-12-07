@@ -8,7 +8,8 @@ CREATE TABLE IF NOT EXISTS access.platform (
   host       text PRIMARY KEY CHECK (
     host = 'loopback'
     OR (length(host) <= 253
-      AND host ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$')
+      AND host ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
+      AND host !~ '\.[0-9]+$')
   ),
   enabled    boolean NOT NULL DEFAULT true,
   changed_at timestamptz NOT NULL DEFAULT now(),
@@ -60,7 +61,8 @@ RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
   SELECT coalesce((
     SELECT p.enabled FROM access.platform p
-    WHERE p.host = CASE WHEN h IN ('127.0.0.1', '[::1]', '::1') THEN 'loopback' ELSE h END
+    WHERE p.host = CASE WHEN h IN ('127.0.0.1', '[::1]', '::1') THEN 'loopback'
+                       WHEN h = 'loopback' THEN NULL ELSE h END
   ), false)
 $f$;
 
