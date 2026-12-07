@@ -569,6 +569,17 @@ async def test_a_stale_directory_admin_still_has_the_admin_gui(env: Env) -> None
     assert "s-other" in page
     assert "name=role" in page
     assert users.status_code == 200  # the whole admin GUI, not only this page
+    async with await gui.client("u-admin") as client:
+        # Disconnect paths: the own route stays own-only, the admin route revokes any
+        # connector (an admin action of the GUI, which only ends access).
+        own_route = await client.post(DISCONNECT, data={"id": "s-other"}, headers=POST)
+        admin_route = await client.post(
+            f"{PREFIX}/access/disconnect", data={"id": "s-reader"}, headers=POST
+        )
+    assert (own_route.status_code, admin_route.status_code) == (303, 303)
+    assert env.get("s-other")["revoked_at"] is None
+    assert env.get("s-reader")["revoked_at"] is not None
+    assert [a[0] for a in _revokes(env)] == ["s-reader"]
 
 
 # ---- malformed codes never count (L4 of #274) -------------------------------------------
@@ -709,7 +720,9 @@ async def test_a_failed_answer_audit_does_not_hide_a_confirmation(env: Env) -> N
         gui.audit.write = only_attempts  # type: ignore[method-assign]
         resp = await client.post(CONFIRM, data={"id": "s-reader", "code": CODE}, headers=POST)
     if env.get("s-reader")["state"] == "confirmed":
-        assert resp.status_code != 503
+        assert resp.status_code != 503  # told it is confirmed
+    else:
+        assert resp.status_code == 503  # or not confirmed at all (rolled back)
 
 
 # ---- disconnect ------------------------------------------------------------------------
@@ -854,3 +867,37 @@ async def test_a_connector_name_from_the_client_is_escaped(env: Env, user: str) 
     assert "<img src=x" not in page
     assert "'\"><img" not in page  # no quote breakout
     assert "&#x27;&quot;&gt;&lt;img src=x onerror=alert(2)&gt;" in page
+
+
+@pytest.mark.skipif(not DSN, reason="needs XOMTRA_TEST_PG_DSN")
+async def test_an_old_own_connector_behind_500_newer_ones(pg: Callable[[], Env]) -> None:
+    """O277-4, the limit pinned: ``sessions()`` lists the newest 500 connectors, so the
+    owner cannot disconnect an older own one (refused and audited, fail-closed) and does
+    not see it; an admin still can through /access/disconnect."""
+    psycopg2 = pytest.importorskip("psycopg2")
+    extensions = pytest.importorskip("psycopg2.extensions")
+
+    env = pg()
+    env.put("s-old", "u-reader", created=datetime.now(UTC) - timedelta(days=2))
+    store = env.store
+    assert isinstance(store, PostgresAccessStore)
+    assert DSN
+    name = extensions.parse_dsn(store._dsn)["dbname"]
+    with closing(psycopg2.connect(DSN, dbname=name)) as conn, conn, conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO access.session (id, idp, subject, created_at, expires_at, kind)"
+            " SELECT 'n-' || i, 'ha', 'u-other', now() - i * interval '1 second',"
+            " now() + interval '30 days', 'connector' FROM generate_series(1, 500) i"
+        )
+    env.spy()
+    gui = Gui(env)
+    async with await gui.client("u-reader") as client:
+        page = (await client.get(f"{PREFIX}/tokens")).text
+        resp = await client.post(DISCONNECT, data={"id": "s-old"}, headers=POST)
+    assert "s-old" not in page
+    assert resp.status_code == 303
+    assert env.get("s-old")["revoked_at"] is None
+    assert [r.outcome for r in gui.records("connector_disconnect")] == ["error"]
+    async with await gui.client("u-admin") as client:
+        await client.post(f"{PREFIX}/access/disconnect", data={"id": "s-old"}, headers=POST)
+    assert env.get("s-old")["revoked_at"] is not None
