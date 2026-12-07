@@ -904,6 +904,21 @@ async def test_connector_claims_follow_the_effective_role() -> None:
             await roles(sid)
 
 
+def _platforms_through_the_store(admin: PostgresAccessStore) -> None:
+    """ADR 126 O14 (RM-043 PR 3a): the allowed platforms through PostgresAccessStore match
+    the memory store."""
+    memory = MemoryAccessStore()
+    assert [(p.host, p.enabled) for p in admin.platforms()] == [
+        (p.host, p.enabled) for p in memory.platforms()
+    ]
+    for store in (admin, memory):
+        assert store.set_platform("example.org", True, "adm") is True
+        assert store.set_platform("*.example.org", True, "adm") is False
+        assert store.remove_platform("loopback") == "fixed"
+        assert store.remove_platform("example.org") == "ok"
+        assert store.remove_platform("example.org") == "unknown"
+
+
 def _last_admin_through_the_store(admin: PostgresAccessStore) -> None:
     """ADR 126 A2 (review of #268): the SQL refusal of the last admin maps to
     LastAdminError through the store, and the role stays."""
@@ -962,6 +977,7 @@ def test_postgres_store_session_without_the_directory() -> None:
             )
         mcp, admin = as_role(roles["audit_user"]), as_role(roles["audit_admin_user"])
         _last_admin_through_the_store(admin)
+        _platforms_through_the_store(admin)
         mcp.ha_user_seen_connector("u1", "Jana", True)
         row = mcp.session_touch("rt-1", "ha", "u1", "Jana", 180)
         assert timedelta(days=29) < row.expires_at - datetime.now(UTC) <= timedelta(days=30)

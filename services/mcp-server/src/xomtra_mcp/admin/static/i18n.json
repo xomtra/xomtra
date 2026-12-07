@@ -9,7 +9,8 @@
    "description (optional)": "popis (nepovinné)",
    "name of a new set": "název nové sady",
    "search entities": "hledat entity",
-   "XXXX-XXXX-XXXX-XXXX-…": "XXXX-XXXX-XXXX-XXXX-…"
+   "XXXX-XXXX-XXXX-XXXX-…": "XXXX-XXXX-XXXX-XXXX-…",
+   "host, e.g. claude.ai": "hostitel, např. claude.ai"
   },
   "de": {
    "device or app, e.g. Jana laptop, Claude Desktop": "Gerät oder App, z. B. Janas Laptop, Claude Desktop",
@@ -20,7 +21,8 @@
    "description (optional)": "Beschreibung (optional)",
    "name of a new set": "Name eines neuen Sets",
    "search entities": "Entitäten suchen",
-   "XXXX-XXXX-XXXX-XXXX-…": "XXXX-XXXX-XXXX-XXXX-…"
+   "XXXX-XXXX-XXXX-XXXX-…": "XXXX-XXXX-XXXX-XXXX-…",
+   "host, e.g. claude.ai": "Host, z. B. claude.ai"
   },
   "nl": {
    "device or app, e.g. Jana laptop, Claude Desktop": "apparaat of app, bijv. laptop van Jana, Claude Desktop",
@@ -31,7 +33,8 @@
    "description (optional)": "beschrijving (optioneel)",
    "name of a new set": "naam van een nieuwe set",
    "search entities": "entiteiten zoeken",
-   "XXXX-XXXX-XXXX-XXXX-…": "XXXX-XXXX-XXXX-XXXX-…"
+   "XXXX-XXXX-XXXX-XXXX-…": "XXXX-XXXX-XXXX-XXXX-…",
+   "host, e.g. claude.ai": "host, bijv. claude.ai"
   },
   "pl": {
    "device or app, e.g. Jana laptop, Claude Desktop": "urządzenie lub aplikacja, np. laptop Jany, Claude Desktop",
@@ -42,7 +45,8 @@
    "description (optional)": "opis (opcjonalnie)",
    "name of a new set": "nazwa nowego zestawu",
    "search entities": "szukaj encji",
-   "XXXX-XXXX-XXXX-XXXX-…": "XXXX-XXXX-XXXX-XXXX-…"
+   "XXXX-XXXX-XXXX-XXXX-…": "XXXX-XXXX-XXXX-XXXX-…",
+   "host, e.g. claude.ai": "host, np. claude.ai"
   }
  },
  "text": {
@@ -567,7 +571,19 @@
    "days. Anomalies and change points are computed from the last": "dní. Anomálie a body změny se počítají z posledních",
    "In winter and when the heating season starts or ends, more of the reported anomalies are false: the usual week of a series is not yet adjusted for the outside temperature. This comes with version 1.0.": "V zimě a při začátku nebo konci topné sezóny je víc nahlášených anomálií falešných: obvyklý týden řady se zatím neočišťuje o venkovní teplotu. To přinese verze 1.0.",
    "While xomtra does not see the users of Home Assistant, a sign-in ends 30 days after it started at the latest.": "Dokud xomtra nevidí uživatele Home Assistantu, přihlášení skončí nejpozději 30 dní po svém začátku.",
-   "Some findings were computed in another time zone than the current one: their hours, days and weeks follow the zone in the time zone column. The next analysis run computes them in the current zone.": "Některé nálezy byly spočítány v jiném časovém pásmu než v aktuálním: jejich hodiny, dny a týdny se řídí pásmem ve sloupci časové pásmo. Příští běh analýzy je spočítá v aktuálním pásmu."
+   "Some findings were computed in another time zone than the current one: their hours, days and weeks follow the zone in the time zone column. The next analysis run computes them in the current zone.": "Některé nálezy byly spočítány v jiném časovém pásmu než v aktuálním: jejich hodiny, dny a týdny se řídí pásmem ve sloupci časové pásmo. Příští běh analýzy je spočítá v aktuálním pásmu.",
+   "Allowed platforms": "Povolené platformy",
+   "switched on": "zapnuto",
+   "switched off": "vypnuto",
+   "Switch on": "Zapnout",
+   "Switch off": "Vypnout",
+   "Remove platform": "Odebrat platformu",
+   "Add platform": "Přidat platformu",
+   "local apps (127.0.0.1, [::1])": "lokální aplikace (127.0.0.1, [::1])",
+   "Not a host name: give only the host, e.g. claude.ai.": "Není to název hostitele: zadej jen hostitele, např. claude.ai.",
+   "An AI platform connects to xomtra as an OAuth connector. Any platform may register; once xomtra asks to confirm connectors, only a connector whose sign-in returns to a host switched on here can be confirmed. Until then this list has no effect. Hosts match exactly, without subdomains. Switching a host off or removing it stops new confirmations; connectors already confirmed keep working until you disconnect them. Personal tokens do not depend on this list.": "AI platforma se k xomtře připojuje jako OAuth konektor. Zaregistrovat se může jakákoli platforma; jakmile bude xomtra konektory potvrzovat, půjde potvrdit jen konektor, jehož přihlášení se vrací na hostitele zde zapnutého. Do té doby tento seznam nemá žádný účinek. Hostitelé se porovnávají přesně, bez subdomén. Vypnutí nebo odebrání hostitele zastaví nová potvrzení; už potvrzené konektory fungují dál, dokud je neodpojíš. Osobní tokeny na tomto seznamu nezávisí.",
+   "Add only the host of a platform you use. Anyone signed in to xomtra can then confirm a connector of that platform with their own role, and the platform sees the data of that role.": "Přidej jen hostitele platformy, kterou používáš. Kdokoli přihlášený do xomtry pak může potvrdit konektor této platformy se svou rolí a platforma uvidí data této role.",
+   "Switch local apps on only if you use one. Any program on a computer that signs in to xomtra could then have its connector confirmed with the role of the person who confirms it.": "Lokální aplikace zapni, jen pokud nějakou používáš. Jakýkoli program na počítači, který se do xomtry přihlásí, by pak mohl mít svůj konektor potvrzený s rolí toho, kdo ho potvrdí."
   },
   "de": {
    "(max 300)": "(max. 300)",
@@ -1092,7 +1108,19 @@
    "days. Anomalies and change points are computed from the last": "Tagen berechnet. Anomalien und Wendepunkte werden aus den letzten",
    "In winter and when the heating season starts or ends, more of the reported anomalies are false: the usual week of a series is not yet adjusted for the outside temperature. This comes with version 1.0.": "Im Winter und wenn die Heizsaison beginnt oder endet, sind mehr der gemeldeten Anomalien falsch: Die übliche Woche einer Reihe wird noch nicht um die Außentemperatur bereinigt. Das kommt mit Version 1.0.",
    "While xomtra does not see the users of Home Assistant, a sign-in ends 30 days after it started at the latest.": "Solange xomtra die Benutzer von Home Assistant nicht sieht, endet eine Anmeldung spätestens 30 Tage nach ihrem Beginn.",
-   "Some findings were computed in another time zone than the current one: their hours, days and weeks follow the zone in the time zone column. The next analysis run computes them in the current zone.": "Einige Befunde wurden in einer anderen Zeitzone als der aktuellen berechnet: Ihre Stunden, Tage und Wochen richten sich nach der Zone in der Spalte Zeitzone. Der nächste Analyselauf berechnet sie in der aktuellen Zone."
+   "Some findings were computed in another time zone than the current one: their hours, days and weeks follow the zone in the time zone column. The next analysis run computes them in the current zone.": "Einige Befunde wurden in einer anderen Zeitzone als der aktuellen berechnet: Ihre Stunden, Tage und Wochen richten sich nach der Zone in der Spalte Zeitzone. Der nächste Analyselauf berechnet sie in der aktuellen Zone.",
+   "Allowed platforms": "Erlaubte Plattformen",
+   "switched on": "eingeschaltet",
+   "switched off": "ausgeschaltet",
+   "Switch on": "Einschalten",
+   "Switch off": "Ausschalten",
+   "Remove platform": "Plattform entfernen",
+   "Add platform": "Plattform hinzufügen",
+   "local apps (127.0.0.1, [::1])": "lokale Apps (127.0.0.1, [::1])",
+   "Not a host name: give only the host, e.g. claude.ai.": "Kein Hostname: gib nur den Host an, z. B. claude.ai.",
+   "An AI platform connects to xomtra as an OAuth connector. Any platform may register; once xomtra asks to confirm connectors, only a connector whose sign-in returns to a host switched on here can be confirmed. Until then this list has no effect. Hosts match exactly, without subdomains. Switching a host off or removing it stops new confirmations; connectors already confirmed keep working until you disconnect them. Personal tokens do not depend on this list.": "Eine KI-Plattform verbindet sich mit xomtra als OAuth-Connector. Jede Plattform kann sich registrieren; sobald xomtra Connectors bestätigen lässt, kann nur ein Connector bestätigt werden, dessen Anmeldung zu einem hier eingeschalteten Host zurückkehrt. Bis dahin hat diese Liste keine Wirkung. Hosts werden exakt verglichen, ohne Subdomains. Ausschalten oder Entfernen eines Hosts stoppt neue Bestätigungen; bereits bestätigte Connectors funktionieren weiter, bis du sie trennst. Persönliche Tokens hängen nicht von dieser Liste ab.",
+   "Add only the host of a platform you use. Anyone signed in to xomtra can then confirm a connector of that platform with their own role, and the platform sees the data of that role.": "Füge nur den Host einer Plattform hinzu, die du nutzt. Jeder, der bei xomtra angemeldet ist, kann dann einen Connector dieser Plattform mit seiner eigenen Rolle bestätigen, und die Plattform sieht die Daten dieser Rolle.",
+   "Switch local apps on only if you use one. Any program on a computer that signs in to xomtra could then have its connector confirmed with the role of the person who confirms it.": "Schalte lokale Apps nur ein, wenn du eine nutzt. Jedes Programm auf einem Computer, das sich bei xomtra anmeldet, könnte dann seinen Connector mit der Rolle der bestätigenden Person bestätigt bekommen."
   },
   "nl": {
    "(max 300)": "(max. 300)",
@@ -1615,7 +1643,19 @@
    "days. Anomalies and change points are computed from the last": "dagen. Anomalieën en omslagpunten worden berekend uit de laatste",
    "In winter and when the heating season starts or ends, more of the reported anomalies are false: the usual week of a series is not yet adjusted for the outside temperature. This comes with version 1.0.": "In de winter en wanneer het stookseizoen begint of eindigt, zijn meer van de gemelde anomalieën vals: de gebruikelijke week van een reeks wordt nog niet gecorrigeerd voor de buitentemperatuur. Dat komt met versie 1.0.",
    "While xomtra does not see the users of Home Assistant, a sign-in ends 30 days after it started at the latest.": "Zolang xomtra de gebruikers van Home Assistant niet ziet, eindigt een aanmelding uiterlijk 30 dagen na het begin.",
-   "Some findings were computed in another time zone than the current one: their hours, days and weeks follow the zone in the time zone column. The next analysis run computes them in the current zone.": "Sommige bevindingen zijn in een andere tijdzone dan de huidige berekend: hun uren, dagen en weken volgen de zone in de kolom tijdzone. De volgende analyserun berekent ze in de huidige zone."
+   "Some findings were computed in another time zone than the current one: their hours, days and weeks follow the zone in the time zone column. The next analysis run computes them in the current zone.": "Sommige bevindingen zijn in een andere tijdzone dan de huidige berekend: hun uren, dagen en weken volgen de zone in de kolom tijdzone. De volgende analyserun berekent ze in de huidige zone.",
+   "Allowed platforms": "Toegestane platforms",
+   "switched on": "aan",
+   "switched off": "uit",
+   "Switch on": "Aanzetten",
+   "Switch off": "Uitzetten",
+   "Remove platform": "Platform verwijderen",
+   "Add platform": "Platform toevoegen",
+   "local apps (127.0.0.1, [::1])": "lokale apps (127.0.0.1, [::1])",
+   "Not a host name: give only the host, e.g. claude.ai.": "Geen hostnaam: geef alleen de host op, bijv. claude.ai.",
+   "An AI platform connects to xomtra as an OAuth connector. Any platform may register; once xomtra asks to confirm connectors, only a connector whose sign-in returns to a host switched on here can be confirmed. Until then this list has no effect. Hosts match exactly, without subdomains. Switching a host off or removing it stops new confirmations; connectors already confirmed keep working until you disconnect them. Personal tokens do not depend on this list.": "Een AI-platform maakt verbinding met xomtra als OAuth-connector. Elk platform kan zich registreren; zodra xomtra connectors laat bevestigen, kan alleen een connector worden bevestigd waarvan de aanmelding terugkeert naar een host die hier aanstaat. Tot dan heeft deze lijst geen effect. Hosts worden exact vergeleken, zonder subdomeinen. Een host uitzetten of verwijderen stopt nieuwe bevestigingen; al bevestigde connectors blijven werken tot je ze loskoppelt. Persoonlijke tokens hangen niet van deze lijst af.",
+   "Add only the host of a platform you use. Anyone signed in to xomtra can then confirm a connector of that platform with their own role, and the platform sees the data of that role.": "Voeg alleen de host toe van een platform dat je gebruikt. Iedereen die bij xomtra is aangemeld, kan dan een connector van dat platform met zijn eigen rol bevestigen, en het platform ziet de gegevens van die rol.",
+   "Switch local apps on only if you use one. Any program on a computer that signs in to xomtra could then have its connector confirmed with the role of the person who confirms it.": "Zet lokale apps alleen aan als je er een gebruikt. Elk programma op een computer dat zich bij xomtra aanmeldt, kan dan zijn connector bevestigd krijgen met de rol van wie hem bevestigt."
   },
   "pl": {
    "(max 300)": "(maks. 300)",
@@ -2140,7 +2180,19 @@
    "days. Anomalies and change points are computed from the last": "dni. Anomalie i punkty zmiany są liczone z ostatnich",
    "In winter and when the heating season starts or ends, more of the reported anomalies are false: the usual week of a series is not yet adjusted for the outside temperature. This comes with version 1.0.": "Zimą oraz na początku lub końcu sezonu grzewczego więcej zgłoszonych anomalii jest fałszywych: zwykły tydzień serii nie jest jeszcze korygowany o temperaturę zewnętrzną. To przyniesie wersja 1.0.",
    "While xomtra does not see the users of Home Assistant, a sign-in ends 30 days after it started at the latest.": "Dopóki xomtra nie widzi użytkowników Home Assistanta, logowanie kończy się najpóźniej 30 dni po jego rozpoczęciu.",
-   "Some findings were computed in another time zone than the current one: their hours, days and weeks follow the zone in the time zone column. The next analysis run computes them in the current zone.": "Niektóre wyniki obliczono w innej strefie czasowej niż obecna: ich godziny, dni i tygodnie odpowiadają strefie w kolumnie strefa czasowa. Następne uruchomienie analizy obliczy je w obecnej strefie."
+   "Some findings were computed in another time zone than the current one: their hours, days and weeks follow the zone in the time zone column. The next analysis run computes them in the current zone.": "Niektóre wyniki obliczono w innej strefie czasowej niż obecna: ich godziny, dni i tygodnie odpowiadają strefie w kolumnie strefa czasowa. Następne uruchomienie analizy obliczy je w obecnej strefie.",
+   "Allowed platforms": "Dozwolone platformy",
+   "switched on": "włączona",
+   "switched off": "wyłączona",
+   "Switch on": "Włącz",
+   "Switch off": "Wyłącz",
+   "Remove platform": "Usuń platformę",
+   "Add platform": "Dodaj platformę",
+   "local apps (127.0.0.1, [::1])": "aplikacje lokalne (127.0.0.1, [::1])",
+   "Not a host name: give only the host, e.g. claude.ai.": "To nie jest nazwa hosta: podaj tylko host, np. claude.ai.",
+   "An AI platform connects to xomtra as an OAuth connector. Any platform may register; once xomtra asks to confirm connectors, only a connector whose sign-in returns to a host switched on here can be confirmed. Until then this list has no effect. Hosts match exactly, without subdomains. Switching a host off or removing it stops new confirmations; connectors already confirmed keep working until you disconnect them. Personal tokens do not depend on this list.": "Platforma AI łączy się z xomtrą jako konektor OAuth. Zarejestrować może się każda platforma; gdy xomtra zacznie potwierdzać konektory, potwierdzić będzie można tylko konektor, którego logowanie wraca do hosta włączonego tutaj. Do tego czasu ta lista nie ma żadnego skutku. Hosty są porównywane dokładnie, bez subdomen. Wyłączenie lub usunięcie hosta zatrzymuje nowe potwierdzenia; już potwierdzone konektory działają dalej, dopóki ich nie odłączysz. Tokeny osobiste nie zależą od tej listy.",
+   "Add only the host of a platform you use. Anyone signed in to xomtra can then confirm a connector of that platform with their own role, and the platform sees the data of that role.": "Dodaj tylko host platformy, której używasz. Każdy zalogowany do xomtry może wtedy potwierdzić konektor tej platformy ze swoją rolą, a platforma zobaczy dane tej roli.",
+   "Switch local apps on only if you use one. Any program on a computer that signs in to xomtra could then have its connector confirmed with the role of the person who confirms it.": "Włącz aplikacje lokalne tylko wtedy, gdy z jakiejś korzystasz. Każdy program na komputerze, który loguje się do xomtry, mógłby wtedy mieć potwierdzony konektor z rolą osoby, która go potwierdza."
   }
  },
  "th": {
@@ -2230,7 +2282,9 @@
    "may read": "smí číst",
    "account": "účet",
    "sees": "vidí",
-   "time zone": "časové pásmo"
+   "time zone": "časové pásmo",
+   "platform": "platforma",
+   "state": "stav"
   },
   "de": {
    "allowed": "erlaubt",
@@ -2318,7 +2372,9 @@
    "may read": "darf lesen",
    "account": "Konto",
    "sees": "sieht",
-   "time zone": "Zeitzone"
+   "time zone": "Zeitzone",
+   "platform": "Plattform",
+   "state": "Status"
   },
   "nl": {
    "allowed": "toegestaan",
@@ -2406,7 +2462,9 @@
    "may read": "mag lezen",
    "account": "account",
    "sees": "ziet",
-   "time zone": "tijdzone"
+   "time zone": "tijdzone",
+   "platform": "platform",
+   "state": "status"
   },
   "pl": {
    "allowed": "dozwolone",
@@ -2494,7 +2552,9 @@
    "may read": "może czytać",
    "account": "konto",
    "sees": "widzi",
-   "time zone": "strefa czasowa"
+   "time zone": "strefa czasowa",
+   "platform": "platforma",
+   "state": "stan"
   }
  }
 }

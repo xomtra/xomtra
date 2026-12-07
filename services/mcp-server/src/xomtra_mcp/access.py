@@ -29,6 +29,9 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
+from xomtra_mcp.platforms import DEFAULTS as DEFAULT_PLATFORMS
+from xomtra_mcp.platforms import LOOPBACK, Platform, host_name
+
 DEFAULT_SESSION_DAYS = 180
 # ADR 098 O1: without HA's user directory a removed or deactivated HA user would keep the
 # connector, so a sign-in then lasts at most this many days. The directory counts while
@@ -205,6 +208,17 @@ class AccessStore(Protocol):
 
     def ha_directory_listed_at(self) -> datetime | None: ...
 
+    # allowed platforms (ADR 126 O14)
+    def platforms(self) -> list[Platform]: ...
+
+    def set_platform(self, host: str, enabled: bool, changed_by: str | None) -> bool:
+        """False: not a host name."""
+        ...
+
+    def remove_platform(self, host: str) -> str:
+        """'ok', 'unknown' or 'fixed' (local apps can only be switched off)."""
+        ...
+
     # users of xomtra (ADR 097 B)
     def entra_user_seen(
         self, user: str, name: str | None, username: str | None, app_role: str | None
@@ -250,6 +264,9 @@ class MemoryAccessStore:
     # access.ha_directory.listed_at: starts with the store, like at the upgrade.
     directory_listed_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     directory_deadlines: bool = True
+    platform: dict[str, Platform] = field(
+        default_factory=lambda: {h: Platform(h, on) for h, on in DEFAULT_PLATFORMS}
+    )
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def ha_user_seen(self, ha_user_id: str, name: str, is_admin: bool) -> str | None:
@@ -323,6 +340,23 @@ class MemoryAccessStore:
 
     def ha_directory_listed_at(self) -> datetime | None:
         return self.directory_listed_at
+
+    def platforms(self) -> list[Platform]:
+        with self._lock:
+            return sorted((replace(p) for p in self.platform.values()), key=lambda p: p.host)
+
+    def set_platform(self, host: str, enabled: bool, changed_by: str | None) -> bool:
+        if host_name(host) != host:
+            return False
+        with self._lock:
+            self.platform[host] = Platform(host, enabled, datetime.now(UTC), changed_by)
+        return True
+
+    def remove_platform(self, host: str) -> str:
+        if host == LOOPBACK:
+            return "fixed"
+        with self._lock:
+            return "ok" if self.platform.pop(host, None) is not None else "unknown"
 
     def ha_directory_deadlines(self, enabled: bool) -> bool:
         changed = self.directory_deadlines != enabled
@@ -589,6 +623,20 @@ class PostgresAccessStore:
     def ha_directory_listed_at(self) -> datetime | None:
         rows = self._run("SELECT listed_at FROM access.ha_directory", ())
         return rows[0][0] if rows else None
+
+    def platforms(self) -> list[Platform]:
+        rows = self._run(
+            "SELECT host, enabled, changed_at, changed_by FROM access.platform ORDER BY host", ()
+        )
+        return [Platform(*r) for r in rows]
+
+    def set_platform(self, host: str, enabled: bool, changed_by: str | None) -> bool:
+        rows = self._run("SELECT access.set_platform(%s, %s, %s)", (host, enabled, changed_by))
+        return bool(rows) and rows[0][0] == "ok"
+
+    def remove_platform(self, host: str) -> str:
+        rows = self._run("SELECT access.remove_platform(%s)", (host,))
+        return str(rows[0][0]) if rows else "unknown"
 
     def ha_directory_deadlines(self, enabled: bool) -> bool:
         rows = self._run("SELECT access.ha_directory_deadlines(%s)", (enabled,))

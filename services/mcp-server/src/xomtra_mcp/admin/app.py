@@ -153,6 +153,8 @@ from xomtra_mcp.ha_auth import (
     roles_for,
 )
 from xomtra_mcp.ha_auth import LoginError as HALoginError
+from xomtra_mcp.platforms import LOOPBACK, host_name
+from xomtra_mcp.platforms import label as platform_label
 from xomtra_mcp.policy import Policy
 from xomtra_mcp.reader_filter import (
     PostgresReaderFilterStore,
@@ -2358,6 +2360,99 @@ class AdminApp:
         refused = self._access_refused(user)
         return refused or RedirectResponse(f"{prefix()}/users", status_code=301)
 
+    async def platforms_page(self, request: Request, user: dict[str, Any]) -> Response:
+        """ADR 126 O14: the callback hosts whose OAuth connectors may be confirmed."""
+        try:
+            items = await asyncio.to_thread(self.access.platforms)
+        except AccessStoreError:
+            return self._unavailable("Allowed platforms")
+        rows = []
+        for item in items:
+            switch = "Switch off" if item.enabled else "Switch on"
+            remove = (
+                ""
+                if item.host == LOOPBACK
+                else self._platform_form(item.host, "remove", "Remove platform")
+            )
+            rows.append(
+                [
+                    platform_label(item.host),
+                    "switched on" if item.enabled else "switched off",
+                    item.changed_at,
+                    item.changed_by,
+                    self._platform_form(item.host, "off" if item.enabled else "on", switch)
+                    + remove,
+                ]
+            )
+        body = (
+            "<p class=muted>An AI platform connects to xomtra as an OAuth connector. Any "
+            "platform may register; once xomtra asks to confirm connectors, only a "
+            "connector whose sign-in returns to a host switched on here can be confirmed. "
+            "Until then this list has no effect. Hosts match exactly, without subdomains. "
+            "Switching a host off or removing it stops new confirmations; connectors "
+            "already confirmed keep working until you disconnect them. Personal tokens do "
+            "not depend on this list.</p>"
+            + table(["platform", "state", "changed", "by", ""], rows, trusted_html={4})
+            + f"<form class=filters method=post action='{prefix()}/platforms'>"
+            "<input type=hidden name=action value=on>"
+            "<input name=host required maxlength=253 placeholder='host, e.g. claude.ai'>"
+            "<button>Add platform</button></form>"
+            "<p class=warn>Add only the host of a platform you use. Anyone signed in to "
+            "xomtra can then confirm a connector of that platform with their own role, "
+            "and the platform sees the data of that role.</p>"
+            "<p class=warn>Switch local apps on only if you use one. Any program on a "
+            "computer that signs in to xomtra could then have its connector confirmed with "
+            "the role of the person who confirms it.</p>"
+        )
+        return HTMLResponse(page("Allowed platforms", body, user.get("username")))
+
+    @staticmethod
+    def _platform_form(host: str, action: str, label: str) -> str:
+        return (
+            f"<form method=post action='{prefix()}/platforms'>"
+            f"<input type=hidden name=host value='{e(host)}'>"
+            f"<input type=hidden name=action value={action}><button>{label}</button></form>"
+        )
+
+    async def platforms_post(self, request: Request, user: dict[str, Any]) -> Response:
+        form = await self._form(request)
+        action, typed = form.get("action", ""), form.get("host", "")
+        # Checked whole: a long value is refused, never cut to a host (N272-3).
+        host = host_name(typed) if len(typed) <= 300 else None
+        try:
+            if action not in {"on", "off", "remove"} or host is None:
+                # A refused attempt is recorded too, without a change.
+                await self._audit(
+                    "platform",
+                    user,
+                    decision="denied",
+                    outcome="error",
+                    error="not a host or action",
+                    arguments={"host": typed[:253], "action": action[:20]},
+                )
+                body = "<p class=bad>Not a host name: give only the host, e.g. claude.ai.</p>"
+                return HTMLResponse(page("Allowed platforms", body, None), 400)
+            args = {"host": host, "action": action}
+            # Recorded before the change: with the audit down nothing changes.
+            await self._audit("platform_attempt", user, arguments=args)
+            if action == "remove":
+                result = await asyncio.to_thread(self.access.remove_platform, host)
+            else:
+                done = await asyncio.to_thread(
+                    self.access.set_platform, host, action == "on", user.get("username")
+                )
+                result = "ok" if done else "invalid"
+            await self._audit(
+                "platform",
+                user,
+                arguments=args,
+                outcome="ok" if result == "ok" else "error",
+                error=None if result == "ok" else result,
+            )
+        except (AccessStoreError, AuditError):
+            return self._unavailable("Allowed platforms")
+        return RedirectResponse(f"{prefix()}/platforms", status_code=303)
+
     async def _connectors(self, user: dict[str, Any]) -> str:
         """Signed-in Claude connectors (public mode with HA sign-in only), for admins on the
         page MCP tokens; empty otherwise."""
@@ -3181,6 +3276,12 @@ class AdminApp:
             ),
             Route(f"{PREFIX}/users", p("users", self.users_page)),
             Route(f"{PREFIX}/access", p("access", self.access_page)),
+            Route(f"{PREFIX}/platforms", p("platforms", self.platforms_page)),
+            Route(
+                f"{PREFIX}/platforms",
+                p("platform", self.platforms_post, audit=False),
+                methods=["POST"],
+            ),
             Route(
                 f"{PREFIX}/access/role",
                 p("access_role", self.access_role, audit=False),
