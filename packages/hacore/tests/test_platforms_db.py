@@ -172,3 +172,9 @@ def test_only_the_admin_gui_changes_platforms(pg: Any) -> None:
                 _as(pg, role, sql)
             assert err.value.pgcode == "42501", (role, sql)
     assert ("loopback", False) in _platforms(pg)
+
+
+def test_switching_an_unknown_host_off_only_records_it(pg: Any) -> None:
+    assert _as(pg, GUI, "SELECT access.set_platform('example.org', false, 'adm')") == [("ok",)]
+    assert ("example.org", False) in _platforms(pg)
+    assert not _allowed(pg, "example.org")

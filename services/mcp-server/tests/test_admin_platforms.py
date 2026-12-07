@@ -140,6 +140,26 @@ async def test_a_lost_result_record_keeps_the_attempt() -> None:
     assert resp.status_code == 503
     attempts = [r.arguments for r in audit.records if r.tool == "admin:platform_attempt"]
     assert attempts == [{"host": "example.org", "action": "on"}]
+    # The change itself was made: the attempt record is its trail (docs/security.md).
+    assert ("example.org", True) in {(p.host, p.enabled) for p in access.platforms()}
+
+
+async def test_a_store_error_on_a_change_answers_503_after_the_attempt() -> None:
+    class Down(MemoryAccessStore):
+        def set_platform(self, host: str, enabled: bool, changed_by: str | None) -> bool:
+            raise AccessStoreError("down")
+
+    access, audit = Down(), MemoryAuditSink()
+    async with client_for(app_for(access, audit)) as client:
+        resp = await client.post(
+            "/admin/platforms",
+            data={"action": "on", "host": "example.org"},
+            headers={"origin": BASE},
+        )
+    assert resp.status_code == 503
+    mine = {"admin:platform", "admin:platform_attempt"}
+    tools = [r.tool for r in audit.records if r.tool in mine]
+    assert tools == ["admin:platform_attempt"]
 
 
 async def test_the_page_warns_before_local_apps() -> None:
