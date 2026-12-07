@@ -117,6 +117,7 @@ sampler() { # CGROUP DIR of the container that runs the analysis
   # Host and job container usage (with page cache), the container's anonymous memory and
   # the largest anonymous memory of one process in it (the analysis while it runs).
   local job=$1 phase_now anon largest
+  set +e # a failed read must not end the sampler; the verdict checks every night has samples
   while :; do
     phase_now=$(cat "$WORK/phase")
     anon=$(awk '$1 == "anon" { print int($2 / 1048576) }' "$job/memory.stat")

@@ -356,7 +356,7 @@ budget of ADR 078 without running out of memory, measured with the **whole night
 `catalog_daily` (profile, outside temperature, correlations, anomalies), not the
 correlations alone: the **add-on** on a 4 GB host and **compose with its default
 limits** on an 8 GB host, over the synthetic household `power_user` (1,000 series, 365
-days of history), three consecutive nights per edition. The workflow
+days of history), three consecutive runs per edition. The workflow
 `.github/workflows/gate-beta-memory.yml` (`scripts/ci/gate-beta-memory.sh`) runs it on
 the images of a commit, on demand.
 
@@ -368,9 +368,11 @@ the images of a commit, on demand.
   real host gets. Compose keeps its own limits inside (`mem_limit` = `memswap_limit`,
   Dagster 3 GB). The fake Home Assistant (`testing/xomtra_testing/replay_ha.py`) runs
   outside the host.
-- **Nights.** After the history is loaded (sync, backfill of 365 days, transformation),
+- **Runs.** After the history is loaded (sync, backfill of 365 days, transformation),
   the Dagster daemon starts afresh; then `ingest_hourly`, and three times
-  `catalog_daily` followed by `ingest_hourly`. Compose launches the jobs through the
+  `catalog_daily` followed by `ingest_hourly`, back to back on the same data (no day
+  passes between the runs, so the growth of the lake over nights is not part of it).
+  Compose launches the jobs through the
   daemon's queue, as its schedules do; the add-on runs them with the worker's scheduler
   (`xomtra-ingest job`), next to the running worker.
 - **Pass.** Every night succeeds at the first attempt: no failed or retried run, no

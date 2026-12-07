@@ -92,6 +92,7 @@ def find_problems(
     steps: list[dict[str, Any]],
     nightly: list[dict[str, Any]],
     runs: list[dict[str, Any]],
+    peaks: dict[str, dict[str, int]],
 ) -> list[str]:
     """Everything that makes the point fail: a failed step, an OOM kill anywhere, a
     restart, a failed or retried night, an analysis process stopped for memory."""
@@ -104,6 +105,11 @@ def find_problems(
         problems.append(
             f"{len(firsts)} nightly analyses in the run history instead of {host['runs']}"
         )
+    problems += [
+        f"no memory samples during {s['step']}: the reserve is unmeasured"
+        for s in nightly
+        if s["step"] not in peaks
+    ]
     if len(nightly) != host["runs"]:
         problems.append(f"{len(nightly)} nightly runs instead of {host['runs']}")
     for s in steps:
@@ -135,7 +141,7 @@ def evaluate(out: Path) -> dict[str, Any]:
     edition = host["edition"]
 
     nightly = [s for s in steps if s["job"] == "catalog_daily"]
-    problems = find_problems(host, steps, nightly, runs)
+    problems = find_problems(host, steps, nightly, runs, peaks)
     rows = []
     rest = []
     for n, (s, r) in enumerate(zip(nightly, runs, strict=False), start=1):

@@ -59,7 +59,7 @@ def run(tmp_path: Path, **override: Any) -> tuple[int, dict[str, Any]]:
     files = {
         "host.json": json.dumps({**HOST, **override.get("host", {})}),
         "steps.tsv": "\n".join(override.get("steps", STEPS)) + "\n",
-        "samples.tsv": "\n".join(SAMPLES) + "\n",
+        "samples.tsv": "\n".join(override.get("samples", SAMPLES)) + "\n",
         "runs.json": json.dumps(override.get("runs", [ok_run(), ok_run(), ok_run()])),
         "load.json": json.dumps({"load_s": 1800}),
     }
@@ -132,3 +132,10 @@ def test_another_point_is_no_evidence(tmp_path: Path, host: dict[str, int]) -> N
     rc, r = run(tmp_path, host=host, runs=runs, steps=steps)
     assert rc == 1
     assert any("not the point of the gate" in p for p in r["problems"])
+
+
+def test_a_night_without_samples_fails(tmp_path: Path) -> None:
+    samples = [line for line in SAMPLES if "nightly-2" not in line]
+    rc, r = run(tmp_path, samples=samples)
+    assert rc == 1
+    assert any("no memory samples during nightly-2" in p for p in r["problems"])
