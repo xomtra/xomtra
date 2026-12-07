@@ -20,6 +20,7 @@ from xomtra_mcp.admin.session import Signer
 from xomtra_mcp.audit import MemoryAuditSink
 from xomtra_mcp.data import DataAccess
 from xomtra_testing.fake_ha import VALID_TOKEN, running_fake_ha
+from xomtra_testing.roles import give_role
 
 TENANT = "00000000-0000-0000-0000-000000000001"
 CLIENT = "00000000-0000-0000-0000-000000000002"
@@ -105,7 +106,10 @@ def make_app(
         if role is not None:
             who = f"entra:{TENANT}:user-oid"
             access.entra_user_seen(who, "User", "user", None)
-            access.set_entra_user_role(who, role, "test")
+            if role != "xomtra.Admin":  # a role is given by an admin (review of #268)
+                access.entra_user_seen("entra:t:fixture-admin", "Admin", "admin", None)
+                give_role(access, "entra:t:fixture-admin", "xomtra.Admin")
+            give_role(access, who, role, "test")
     return AdminApp(s, data=data, audit=audit, oidc=oidc, codes=codes, access=access).build()
 
 
@@ -232,7 +236,7 @@ async def test_admin_gives_entra_users_their_role() -> None:
     access = MemoryAccessStore()
     access.entra_user_seen("entra:t:other", "Eva", "eva@example.org", None)
     access.entra_user_seen(f"entra:{TENANT}:user-oid", "Adam", "adam", None)
-    access.set_entra_user_role(f"entra:{TENANT}:user-oid", "xomtra.Admin", "setup link")
+    give_role(access, f"entra:{TENANT}:user-oid", "xomtra.Admin", "setup link")
     async with client_for(make_app(entra, None, audit, access=access)) as client:
         await sign_in(client, entra)  # ADR 126 A2: the role from xomtra, not the app role
         origin = {"origin": BASE}
@@ -265,7 +269,7 @@ def test_setup_link_issues_the_entra_admin_code(
     code = capsys.readouterr().out.split("/admin/login?bootstrap=", 1)[1].split()[0]
     assert codes.valid(code, bootstrap.ADMIN)
     access.entra_user_seen("entra:t:a", "A", "a", None)
-    access.set_entra_user_role("entra:t:a", "xomtra.Admin", "test")  # ADR 126 A2: no seeding
+    give_role(access, "entra:t:a", "xomtra.Admin", "test")  # ADR 126 A2: no seeding
     assert cli.print_setup_link(s) == 0
     assert "bootstrap=" not in capsys.readouterr().out  # there is an admin
     assert cli.print_setup_link(s, force=True) == 0
@@ -362,7 +366,7 @@ async def test_logout_with_the_database_down_says_so_and_keeps_the_session() -> 
 
     entra, audit, access = FakeEntra(), MemoryAuditSink(), Down()
     access.entra_user_seen(f"entra:{TENANT}:user-oid", "Adam", "adam", None)
-    access.set_entra_user_role(f"entra:{TENANT}:user-oid", "xomtra.Admin", "setup link")
+    give_role(access, f"entra:{TENANT}:user-oid", "xomtra.Admin", "setup link")
     async with client_for(make_app(entra, None, audit, access=access)) as client:
         await sign_in(client, entra)
         access.down = True
@@ -529,7 +533,7 @@ async def test_last_admin_is_refused_with_a_reason() -> None:
 
     entra, audit, access = FakeEntra(), MemoryAuditSink(), Racing()
     access.entra_user_seen(f"entra:{TENANT}:user-oid", "Adam", "adam", None)
-    access.set_entra_user_role(f"entra:{TENANT}:user-oid", "xomtra.Admin", "setup link")
+    give_role(access, f"entra:{TENANT}:user-oid", "xomtra.Admin", "setup link")
     access.entra_user_seen("entra:t:other", "Eva", "eva", None)
     async with client_for(make_app(entra, None, audit, access=access)) as client:
         await sign_in(client, entra)
@@ -561,8 +565,8 @@ async def test_a_caller_demoted_meanwhile_is_refused() -> None:
     entra, audit, access = FakeEntra(), MemoryAuditSink(), Demoted()
     for p, name in ((me, "Adam"), ("entra:t:other", "Eva"), ("entra:t:new", "Ivo")):
         access.entra_user_seen(p, name, name.lower(), None)
-    access.set_entra_user_role(me, "xomtra.Admin", "setup link")
-    access.set_entra_user_role("entra:t:other", "xomtra.Admin", "setup link")
+    give_role(access, me, "xomtra.Admin", "setup link")
+    give_role(access, "entra:t:other", "xomtra.Admin", "setup link")
     async with client_for(make_app(entra, None, audit, access=access)) as client:
         await sign_in(client, entra)
         resp = await client.post(

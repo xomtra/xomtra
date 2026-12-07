@@ -65,6 +65,7 @@ from xomtra_mcp.access import (
     DIRECTORY_FRESH,
     DIRECTORY_WARN,
     READER,
+    SETUP_CODE,
     AccessStore,
     AccessStoreError,
     DirectoryEntry,
@@ -862,7 +863,7 @@ class AdminApp:
             )
             if used:
                 await asyncio.to_thread(
-                    self.access.set_entra_user_role, who, ADMIN, "one-time code"
+                    self.access.set_entra_user_role, who, ADMIN, "one-time code", SETUP_CODE
                 )
                 role = ADMIN
                 await self._audit("bootstrap", dict(user, roles=[ADMIN]))
@@ -2245,7 +2246,11 @@ class AdminApp:
         try:
             listed = await asyncio.to_thread(self.access.ha_directory_listed_at)
         except AccessStoreError:
-            return ""
+            logger.warning("The age of the Home Assistant user list could not be read")
+            return (
+                "<p class=warn>The age of the list of Home Assistant users could not be "
+                "read (the database is unavailable).</p>"
+            )
         age = datetime.now(UTC) - listed if listed is not None else None
         if age is not None and age < DIRECTORY_WARN:
             return ""

@@ -57,6 +57,22 @@ def pg() -> Iterator[Any]:
         admin.close()
 
 
+# Review of #268: every change names its caller. Fixtures make an admin through the
+# setup link and change other roles as an active admin: the user itself, another Entra
+# admin, else a Home Assistant admin.
+SET_ROLE = (
+    "SELECT access.set_entra_user_role(%s, %s, 'adm', CASE WHEN %s = 'xomtra.Admin' "
+    "THEN 'setup:one-time-code' ELSE coalesce((SELECT principal FROM access.entra_user "
+    "WHERE role = 'xomtra.Admin' AND is_active ORDER BY principal = %s DESC, principal "
+    "LIMIT 1), (SELECT 'ha:' || ha_user_id FROM access.ha_user "
+    "WHERE is_admin AND is_active ORDER BY 1 LIMIT 1)) END)"
+)
+
+
+def _role_args(p: str, role: str | None) -> tuple[str, str | None, str | None, str]:
+    return (p, role, role, p)
+
+
 def _as(connect: Any, role: str | None, sql: str, args: tuple[Any, ...] = ()) -> list[Any]:
     with closing(connect()) as conn, conn, conn.cursor() as cur:
         if role:
@@ -66,7 +82,7 @@ def _as(connect: Any, role: str | None, sql: str, args: tuple[Any, ...] = ()) ->
 
 
 def _set(connect: Any, p: str, role: str | None) -> str:
-    return _as(connect, GUI, "SELECT access.set_entra_user_role(%s, %s, 'adm')", (p, role))[0][0]
+    return _as(connect, GUI, SET_ROLE, _role_args(p, role))[0][0]
 
 
 def _seen(connect: Any, p: str, app_role: str | None) -> Any:
@@ -114,7 +130,9 @@ def test_two_admins_demoting_each_other_at_once(pg: Any) -> None:
     try:
         cur = first.cursor()
         cur.execute(f"SET ROLE {GUI}")
-        cur.execute("SELECT access.set_entra_user_role('entra:t:a', %s, 'b')", (READER,))
+        cur.execute(
+            "SELECT access.set_entra_user_role('entra:t:a', %s, 'b', 'entra:t:a')", (READER,)
+        )
         results["a"] = cur.fetchone()[0]
 
         def other() -> None:
@@ -133,7 +151,11 @@ def test_two_admins_demoting_each_other_at_once(pg: Any) -> None:
     assert admins == [(1,)]
 
 
-def _set_by(connect: Any, p: str, role: str | None, by: str) -> str:
+def psycopg2_errors() -> Any:
+    return pytest.importorskip("psycopg2.errors")
+
+
+def _set_by(connect: Any, p: str, role: str | None, by: str | None) -> str:
     sql = "SELECT access.set_entra_user_role(%s, %s, 'adm', %s)"
     return _as(connect, GUI, sql, (p, role, by))[0][0]
 
@@ -148,6 +170,14 @@ def test_only_known_roles_and_admin_callers(pg: Any) -> None:
     _as(pg, None, "INSERT INTO access.role (name, deleted_at) VALUES ('x.Gone', now())")
     assert _set(pg, "entra:t:b", "x.Gone") == "unknown_role"
     assert _set_by(pg, "entra:t:b", READER, "entra:t:b") == "not_admin"
+    # A missing caller is refused; the setup link may only make an admin.
+    for role in (READER, None, ADMIN):
+        assert _set_by(pg, "entra:t:b", role, None) == "not_admin"
+    for role in (READER, None):
+        assert _set_by(pg, "entra:t:a", role, "setup:one-time-code") == "not_admin"
+    sql = "SELECT access.set_entra_user_role('entra:t:b', 'xomtra.Reader', 'adm')"
+    with pytest.raises(psycopg2_errors().UndefinedFunction):  # no default caller
+        _as(pg, GUI, sql)
     assert _set_by(pg, "entra:t:b", READER, "entra:t:nobody") == "not_admin"
     assert _set_by(pg, "entra:t:b", READER, "entra:t:a") == "ok"
     assert _as(pg, None, "SELECT role FROM access.entra_user WHERE principal = 'entra:t:b'") == [
@@ -201,7 +231,7 @@ def test_no_direct_update_of_entra_users(pg: Any) -> None:
                 _as(pg, role, sql)
             assert err.value.pgcode == "42501", (role, sql)
     with pytest.raises(psycopg2.Error) as err:
-        _as(pg, MCP, "SELECT access.set_entra_user_role('entra:t:a', NULL, 'x')")
+        _as(pg, MCP, "SELECT access.set_entra_user_role('entra:t:a', NULL, 'x', 'entra:t:a')")
     assert err.value.pgcode == "42501"
 
 

@@ -866,7 +866,7 @@ async def test_only_ingress_turns_the_directory_deadlines_off(mode: str, enabled
 async def test_directory_age_is_warned_from_day_5(days: float, warned: bool) -> None:
     """ADR 126 O13: the warning comes before the deadlines (7 and 30 days), only with the
     sign-in through HA."""
-    from xomtra_mcp.access import MemoryAccessStore
+    from xomtra_mcp.access import AccessStoreError, MemoryAccessStore
 
     access = MemoryAccessStore()
     access.directory_listed_at = datetime.now(UTC) - timedelta(days=days)
@@ -879,6 +879,14 @@ async def test_directory_age_is_warned_from_day_5(days: float, warned: bool) -> 
     ingress = AdminSettings(auth_mode="ingress", access_mode="local", ingress_proxy="172.30.32.2")
     add_on = AdminApp(ingress, data=None, audit=MemoryAuditSink(), access=access)
     assert await add_on._directory_age_warning() == ""
+
+    class Down(MemoryAccessStore):
+        def ha_directory_listed_at(self) -> datetime | None:
+            raise AccessStoreError("down")
+
+    # Review of #268: with the database down the page says so instead of nothing.
+    down = AdminApp(ha, data=None, audit=MemoryAuditSink(), access=Down())
+    assert "could not be read" in await down._directory_age_warning()
 
 
 @pytest.mark.parametrize(

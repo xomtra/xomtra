@@ -69,6 +69,22 @@ def pg() -> Iterator[Any]:
         admin.close()
 
 
+# Review of #268: every change names its caller. Fixtures make an admin through the
+# setup link and change other roles as an active admin: the user itself, another Entra
+# admin, else a Home Assistant admin.
+SET_ROLE = (
+    "SELECT access.set_entra_user_role(%s, %s, 'adm', CASE WHEN %s = 'xomtra.Admin' "
+    "THEN 'setup:one-time-code' ELSE coalesce((SELECT principal FROM access.entra_user "
+    "WHERE role = 'xomtra.Admin' AND is_active ORDER BY principal = %s DESC, principal "
+    "LIMIT 1), (SELECT 'ha:' || ha_user_id FROM access.ha_user "
+    "WHERE is_admin AND is_active ORDER BY 1 LIMIT 1)) END)"
+)
+
+
+def _role_args(p: str, role: str | None) -> tuple[str, str | None, str | None, str]:
+    return (p, role, role, p)
+
+
 def _as(connect: Any, role: str | None, sql: str, args: tuple[Any, ...] = ()) -> list[Any]:
     with closing(connect()) as conn, conn, conn.cursor() as cur:
         if role:
@@ -82,9 +98,7 @@ def _seen(connect: Any, p: str, app_role: str | None) -> Any:
 
 
 def _set(connect: Any, p: str, role: str | None) -> str:
-    return str(
-        _as(connect, GUI, "SELECT access.set_entra_user_role(%s, %s, 'adm')", (p, role))[0][0]
-    )
+    return str(_as(connect, GUI, SET_ROLE, _role_args(p, role))[0][0])
 
 
 def _admins(connect: Any) -> int:
@@ -132,6 +146,8 @@ def test_a_connector_first_user_is_not_seeded_at_the_gui_sign_in(pg: Any) -> Non
 
 
 def test_an_app_role_changes_no_role_given_in_xomtra(pg: Any) -> None:
+    _seen(pg, "entra:t:boss", None)  # review of #268: a role is given by an admin
+    _set(pg, "entra:t:boss", ADMIN)
     _seen(pg, "entra:t:r", None)
     assert _set(pg, "entra:t:r", READER) == "ok"
     assert _seen(pg, "entra:t:r", ADMIN) == READER
@@ -237,7 +253,9 @@ def _race(pg: Any, changes: list[tuple[str, Any]], isolation: str) -> list[Any]:
                 with conn.cursor() as cur:
                     cur.execute(f"SET ROLE {GUI}")
                     barrier.wait(timeout=10)
-                    cur.execute("SELECT access.set_entra_user_role(%s, %s, 'race')", (p, role))
+                    cur.execute(
+                        "SELECT access.set_entra_user_role(%s, %s, 'race', %s)", (p, role, p)
+                    )
                     results[i] = cur.fetchone()[0]
                 conn.commit()
             except Exception as err:

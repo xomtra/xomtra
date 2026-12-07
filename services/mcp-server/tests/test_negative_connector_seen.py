@@ -23,6 +23,7 @@ from xomtra_mcp.access import DirectoryEntry, EntraRoles, MemoryAccessStore
 from xomtra_mcp.ha_auth import HomeAssistantTokenVerifier, RoleMap
 from xomtra_mcp.identity import identity_from_claims
 from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA, running_fake_ha
+from xomtra_testing.roles import give_role
 
 ADMIN_USER = {"id": "u1", "name": "Jana", "is_owner": False, "is_admin": True}
 MFA = {"mfa_modules": [{"id": "totp", "name": "Authenticator app", "enabled": True}]}
@@ -129,7 +130,7 @@ def test_memory_store_matches_the_database_rules() -> None:
     assert store.principal_role("ha:off") is None
     assert not store.users["off"].is_active
     store.entra_user_seen("entra:t:off", "O", "o", None)
-    store.set_entra_user_role("entra:t:off", "xomtra.Admin", "test")  # ADR 126 A2: no seeding
+    give_role(store, "entra:t:off", "xomtra.Admin", "test")  # ADR 126 A2: no seeding
     store.entra["entra:t:off"].is_active = False
     assert store.entra_user_seen_connector("entra:t:off", "O", "o") is None
     assert not store.entra["entra:t:off"].is_active

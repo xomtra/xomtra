@@ -19,10 +19,12 @@ $f$;
 -- The role of an Entra user, only through here: the last active xomtra.Admin keeps the
 -- role (also against two admins demoting each other at the same time: one lock for
 -- every change). by_principal is the admin who changes it, checked under the same lock
--- (review of #268, L1); NULL only for the one-time setup code. Returns 'ok', 'unknown',
--- 'unknown_role' (not a role of access.role, L2), 'not_admin' or 'last_admin'.
+-- (review of #268, L1); a missing one is refused (fail-closed). 'setup:one-time-code'
+-- (the setup link, whose code the admin GUI checks) may only make an admin, never take
+-- a role away. Returns 'ok', 'unknown', 'unknown_role' (not a role of access.role, L2),
+-- 'not_admin' or 'last_admin'.
 CREATE OR REPLACE FUNCTION access.set_entra_user_role(p text, new_role text, by_user text,
-  by_principal text DEFAULT NULL)
+  by_principal text)
 RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
 DECLARE
@@ -36,8 +38,12 @@ BEGIN
   PERFORM 1 FROM access.entra_user
   WHERE role = 'xomtra.Admin' AND is_active OR principal IN (p, by_principal)
   FOR UPDATE;
-  IF by_principal IS NOT NULL
-    AND access.principal_role(by_principal) IS DISTINCT FROM 'xomtra.Admin' THEN
+  IF by_principal = 'setup:one-time-code' THEN
+    IF new_role IS DISTINCT FROM 'xomtra.Admin' THEN
+      RETURN 'not_admin';
+    END IF;
+  ELSIF by_principal IS NULL
+    OR access.principal_role(by_principal) IS DISTINCT FROM 'xomtra.Admin' THEN
     RETURN 'not_admin';
   END IF;
   SELECT role, is_active INTO current_role_, active
