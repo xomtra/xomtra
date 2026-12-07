@@ -158,13 +158,15 @@ page answers 503); a refused form (not a host or action) as
 list. The entry for local apps matches only the callback hosts 127.0.0.1 and [::1],
 not a host literally named `loopback`.
 
-**Confirming a connector** (ADR 126 E, `access.session_confirm`, migration 0012). A
-pending OAuth connector is confirmed in the admin GUI with its six-digit pairing code
+**Confirming a connector** (ADR 126 E, `access.session_confirm`, migration 0012; the
+admin GUI page that calls it, with its audit, comes in a later release). A
+pending OAuth connector is confirmed with its six-digit pairing code
 (stored only as a hash bound to the session) within an hour of its sign-in, and only if
 the platform of its callback is switched on. The platform comes from one function,
 `access.callback_platform()`: the host of an `https` callback, local apps only for
-`http://127.0.0.1` and `http://[::1]`. The owner confirms with their own role, an admin
-with any role; the fifth wrong code revokes the connector. Until the MCP server records
+`http://127.0.0.1` and `http://[::1]`. The owner or an admin confirms it; the connector
+of an owner who is no admin gets exactly the owner's role, an admin's connector any role.
+The fifth wrong code revokes the connector. Until the MCP server records
 pending connectors (a later release) every connector is created confirmed.
 
 The policy (`xomtra_mcp/policy.yaml`, ADR 038) maps roles to tools, data views, hidden

@@ -941,13 +941,94 @@ CALLBACKS = (
     "https://claude.ai:0/cb",
     "https://claude.ai /cb",
     "https://xn--claude-xx.ai/cb",
+    "https://claude.ai\n",
+    "https://claude.ai/cb\n",
+    "https://\u212aaggle.com/cb",
+    "https://cl\u0430ude.ai/cb",
+    "https://claude.ai%2f@evil.example/cb",
     "",
 )
 
 
+def _pending_in_memory(store: MemoryAccessStore, **kw: Any) -> SessionInfo:
+    now = datetime.now(UTC)
+    store.entra.setdefault("entra:t:o", EntraUser("entra:t:o", "O", None, "xomtra.Reader"))
+    store.entra.setdefault("entra:t:b", EntraUser("entra:t:b", "B", None, "xomtra.Admin"))
+    row = SessionInfo(
+        "p1",
+        "entra",
+        "t:o",
+        None,
+        kw.pop("created_at", now),
+        now + timedelta(days=1),
+        state="pending",
+        callback=kw.pop("callback", "https://claude.ai/cb"),
+        pairing_hash=pairing_hash("p1", "123456"),
+    )
+    store.rows["p1"] = row
+    return row
+
+
+def test_a_session_without_role_or_state_grants_nothing() -> None:
+    row = SessionInfo("s", "entra", "t:o", None, datetime.now(UTC), datetime.now(UTC))
+    assert (row.role, row.state) == (None, "pending")
+
+
+def test_the_memory_store_refuses_like_access_session_confirm() -> None:
+    """ADR 126 C1, C3, C6, C8 without Postgres (review of #274)."""
+    store = MemoryAccessStore()
+    _pending_in_memory(store, created_at=datetime.now(UTC) - timedelta(minutes=61))
+    assert store.confirm_session("p1", "123456", "xomtra.Reader", "u", "entra:t:o") == "expired"
+    for callback in ("https://example.org/cb", "http://127.0.0.1:9/cb", "https://claude.ai\n"):
+        _pending_in_memory(store, callback=callback)
+        assert store.confirm_session("p1", "123456", "xomtra.Reader", "u", "entra:t:o") == (
+            "platform"
+        ), callback
+    store.set_platform("loopback", True, "adm")
+    _pending_in_memory(store, callback="http://127.0.0.1:9/cb")
+    assert store.confirm_session("p1", "123456", "xomtra.Reader", "u", "entra:t:o") == "ok"
+    row = _pending_in_memory(store)
+    assert store.confirm_session("p1", "123456", "xomtra.Admin", "u", "entra:t:o") == (
+        "not_allowed"
+    )
+    assert store.confirm_session("p1", "123456", "xomtra.Reader", "u", None) == "not_allowed"
+    for code in ("654321", "12345", "1234567", "123456\n"):
+        assert store.confirm_session("p1", code, "xomtra.Reader", "u", "entra:t:o") == (
+            "wrong_code"
+        )
+    assert store.confirm_session("p1", "", "xomtra.Reader", "u", "entra:t:o") == "revoked"
+    assert row.revoked_at is not None
+    assert row.revoked_by == "pairing code"
+    assert store.confirm_session("p1", "123456", "xomtra.Reader", "u", "entra:t:o") == "unknown"
+
+
+def test_only_the_admin_gui_confirms_connectors() -> None:
+    """Who calls confirm_session (review of #274): nothing yet; the admin GUI page of
+    RM-043 PR 3b-2 adds the one caller, which audits the confirmation."""
+    root = Path(__file__).parents[3]
+    callers = sorted(
+        str(f.relative_to(root))
+        for top in ("services", "packages", "testing")
+        for f in (root / top).rglob("*.py")
+        if "/tests/" not in str(f)
+        and f.name != "access.py"
+        and any(
+            c in f.read_text(encoding="utf-8") for c in ("confirm_session(", "session_confirm(")
+        )
+    )
+    assert callers == []
+
+
 def _confirmation_through_the_store(admin: PostgresAccessStore, su: Any) -> None:
     """ADR 126 E (RM-043 PR 3b): one platform per callback in SQL and in Python (M4 of
-    the review of #272), and the confirmation gives the same answers in both stores."""
+    the review of #272), and the confirmation gives the same answers in both stores.
+    ``su``: a superuser connection to the audit database, closed here."""
+    with closing(su):
+        su.autocommit = True
+        _confirm_in_both(admin, su)
+
+
+def _confirm_in_both(admin: PostgresAccessStore, su: Any) -> None:
     for uri in CALLBACKS:
         (row,) = admin._run("SELECT access.callback_platform(%s)", (uri,))
         assert row[0] == callback_platform(uri), uri
@@ -988,20 +1069,22 @@ def _confirmation_through_the_store(admin: PostgresAccessStore, su: Any) -> None
             store.confirm_session("p1", "654321", "xomtra.Reader", "u", "entra:t:o"),
             store.confirm_session("p1", "123456", "x.Energy", "u", "entra:t:boss"),
             store.confirm_session("p1", "123456", "xomtra.Admin", "u", "entra:t:boss"),
-            store.confirm_session("p1", "123456", "xomtra.Admin", "u", "entra:t:boss"),
+            store.confirm_session("p1", "123456", "xomtra.Reader", "u", "entra:t:boss"),
+            store.confirm_session("p1", "123456", "xomtra.Reader", "u", "entra:t:boss"),
         ]
         assert answers == [
             "not_allowed",
             "not_allowed",
             "wrong_code",
             "unknown_role",
+            "not_allowed",
             "ok",
             "not_pending",
         ], store
         (listed,) = [r for r in store.sessions() if r.id == "p1"]
         assert (listed.state, listed.role, listed.platform, listed.confirmed_by) == (
             "confirmed",
-            "xomtra.Admin",
+            "xomtra.Reader",
             "claude.ai",
             "u",
         )
@@ -1098,9 +1181,7 @@ def test_postgres_store_session_without_the_directory() -> None:
         by_id = {s.id: s for s in admin.sessions()}
         assert not by_id["rt-1"].active()
         assert by_id["e-1"].active()
-        with closing(psycopg2.connect(dsn, dbname=name)) as conn:
-            conn.autocommit = True
-            _confirmation_through_the_store(admin, conn)
+        _confirmation_through_the_store(admin, psycopg2.connect(dsn, dbname=name))
     finally:
         with su.cursor() as cur:
             cur.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")

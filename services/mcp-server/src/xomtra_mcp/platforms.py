@@ -50,7 +50,7 @@ def host_name(text: str) -> str | None:
 
 # access.callback_platform (migration 0012) in Python, for the memory store; a test pins
 # that both give the same platform for the same callbacks (one normalisation, M4).
-_CALLBACK = re.compile(r"^(https?)://([^][/:?#@\s\\]+|\[[0-9a-fA-F:.]+\])(:[0-9]{1,5})?([/?#]|$)")
+_CALLBACK = re.compile(r"(https?)://([A-Za-z0-9.-]+|\[[0-9a-fA-F:.]+\])(:[0-9]{1,5})?([/?#]|\Z)")
 
 
 def callback_platform(uri: str | None) -> str | None:

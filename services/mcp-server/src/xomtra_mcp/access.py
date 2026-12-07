@@ -149,8 +149,9 @@ class SessionInfo:
     revoked_by: str | None = None
     kind: str = CONNECTOR
     # ADR 126 E: the stored role and state, the OAuth callback and the confirmation.
-    role: str | None = ADMIN
-    state: str = "confirmed"
+    # Fail-closed defaults, as the columns of access.session: no role, pending.
+    role: str | None = None
+    state: str = "pending"
     callback: str | None = None
     confirmed_at: datetime | None = None
     confirmed_by: str | None = None
@@ -230,7 +231,7 @@ class AccessStore(Protocol):
         self, session_id: str, code: str, role: str, changed_by: str | None, by: str | None
     ) -> str:
         """access.session_confirm: 'ok', 'unknown', 'not_allowed', 'not_pending',
-        'expired', 'wrong_code', 'platform' or 'unknown_role'."""
+        'expired', 'wrong_code', 'revoked', 'platform' or 'unknown_role'."""
         ...
 
     def ha_directory_sync(self, users: list[DirectoryEntry]) -> int: ...
@@ -330,7 +331,17 @@ class MemoryAccessStore:
         with self._lock:
             row = self.rows.get(session_id)
             if row is None:
-                row = SessionInfo(session_id, idp, subject, name, now, now + timedelta(days=days))
+                # As access.session_touch: confirmed with the owner's role until PR 4a.
+                row = SessionInfo(
+                    session_id,
+                    idp,
+                    subject,
+                    name,
+                    now,
+                    now + timedelta(days=days),
+                    role=ADMIN,
+                    state="confirmed",
+                )
                 self.rows[session_id] = row
             row.last_used_at = now
             return self._effective(row)
@@ -439,13 +450,15 @@ class MemoryAccessStore:
                 row.pairing_failures += 1
                 if row.pairing_failures >= 5:
                     row.revoked_at, row.revoked_by = now, "pairing code"
+                    return "revoked"
                 return "wrong_code"
             allowed = self.platform.get(row.platform or "")
             if allowed is None or not allowed.enabled:
                 return "platform"
             if role not in (ADMIN, READER):
                 return "unknown_role"
-            if caller not in (ADMIN, role):
+            owners = self.owner_role(f"{row.idp}:{row.subject}")
+            if owners is None or owners not in (ADMIN, role):
                 return "not_allowed"
             row.state, row.role, row.pairing_hash = "confirmed", role, None
             row.confirmed_at, row.confirmed_by = now, changed_by

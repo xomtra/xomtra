@@ -66,15 +66,8 @@ def _as(connect: Any, role: str | None, sql: str, args: tuple[Any, ...] = ()) ->
         return list(cur.fetchall()) if cur.description else []
 
 
-def _platforms(connect: Any) -> list[tuple[Any, ...]]:
-    return [
-        tuple(r) for r in _as(connect, GUI, "SELECT host, enabled FROM access.platform ORDER BY 1")
-    ]
-
-
 def _allowed(connect: Any, host: str) -> bool:
     return bool(_as(connect, GUI, "SELECT access.platform_allowed(%s)", (host,))[0][0])
-
 
 
 OWNER, OTHER, BOSS = "entra:owner", "entra:other", "entra:boss"
@@ -154,6 +147,10 @@ def _state(pg: Any, sid: str = "s1") -> tuple[Any, ...]:
         ("claude.ai", None),
         ("https://claude.ai:99999/cb", None),
         ("https://claude.ai:0/cb", None),
+        ("https://claude.ai\n", None),
+        ("https://\u212aaggle.com/cb", None),
+        ("https://cl\u0430ude.ai/cb", None),
+        ("https://claude.ai%2f@evil.example/cb", None),
         ("https://claude.ai /cb", None),
         ("", None),
         (None, None),
@@ -175,8 +172,9 @@ def test_the_owner_confirms_with_the_pairing_code(pg: Any) -> None:
 def test_a_wrong_code_is_refused_and_the_fifth_revokes(pg: Any) -> None:
     _people(pg)
     _pending(pg)
-    for code in ("654321", "12345", "1234567", "abcdef", ""):
+    for code in ("654321", "12345", "1234567", "123456\n"):
         assert _confirm(pg, code=code) == "wrong_code", code
+    assert _confirm(pg, code="") == "revoked"  # the fifth, so it can be audited
     assert _state(pg)[2] is True  # revoked after five wrong codes
     assert _confirm(pg) == "unknown"
 
@@ -231,8 +229,24 @@ def test_who_confirms_with_which_role(pg: Any) -> None:
     assert _confirm(pg, role=ADMIN) == "not_allowed"  # C1: the owner only with own role
     assert _confirm(pg, role="xomtra.Nobody") == "unknown_role"
     assert _state(pg)[0] == "pending"
-    assert _confirm(pg, role=ADMIN, by=BOSS) == "ok"  # an admin chooses the role
-    assert _state(pg)[:2] == ("confirmed", ADMIN)
+    # HLD 9: the connector of an owner who is no admin gets the owner's role, also when
+    # an admin confirms it; a later promotion of the owner adds nothing.
+    assert _confirm(pg, role=ADMIN, by=BOSS) == "not_allowed"
+    assert _confirm(pg, role=READER, by=BOSS) == "ok"
+    _as(pg, None, "UPDATE access.entra_user SET role = %s WHERE principal = %s", (ADMIN, OWNER))
+    assert _as(
+        pg, None, "SELECT access.effective_role(%s, role, state) FROM access.session", (OWNER,)
+    ) == [(READER,)]
+
+
+def test_an_admin_chooses_the_role_of_an_admins_connector(pg: Any) -> None:
+    _people(pg)
+    _as(pg, None, "UPDATE access.entra_user SET role = %s WHERE principal = %s", (ADMIN, OWNER))
+    _pending(pg)
+    assert _confirm(pg, role=READER) == "ok"
+    _pending(pg, sid="s2")
+    assert _confirm(pg, sid="s2", role=ADMIN, by=BOSS) == "ok"
+    assert _state(pg, "s2")[:2] == ("confirmed", ADMIN)
 
 
 def test_a_deactivated_owner_confirms_nothing(pg: Any) -> None:
