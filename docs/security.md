@@ -223,6 +223,11 @@ OAuth client), which tool and arguments, the decision, the outcome, rows and dur
 where the MCP role may only `INSERT`. Writing is **fail-closed**: if the record cannot be
 stored, the caller gets an error instead of the data.
 
+The table also holds events that are no tool call: admin GUI actions (`admin:<action>`)
+and database events (`access:<event>`, such as `access:token_without_owner`, the end of
+an ownerless token, once per token); `allowed` means the event was recorded. Its readers
+(the page *Audit Log*, retention, the upgrade check of 0003) count no decisions (a test).
+
 ## 6. Admin GUI
 
 - Sign-in with Home Assistant, Entra ID, or (add-on) through Home Assistant Ingress,
