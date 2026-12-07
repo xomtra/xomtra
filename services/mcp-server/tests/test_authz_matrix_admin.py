@@ -69,6 +69,8 @@ PROTECTED: dict[str, frozenset[str]] = {
     "access_role": ADMIN_ONLY,
     "access_disconnect": ADMIN_ONLY,
     "access_disconnect_user": ADMIN_ONLY,
+    "platforms": ADMIN_ONLY,  # ADR 126 O14: allowed platforms of OAuth connectors
+    "platform": ADMIN_ONLY,
     "reader": ADMIN_ONLY,
     "roles": ADMIN_ONLY,
     "reader_redirect": ADMIN_ONLY,

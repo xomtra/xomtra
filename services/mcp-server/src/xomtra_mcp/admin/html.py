@@ -258,7 +258,11 @@ SECTIONS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
     ),
     (
         "MCP tokens",
-        (("/tokens", "MCP tokens", "Tokens"), ("/connect", "Connect clients", "Connect client")),
+        (
+            ("/tokens", "MCP tokens", "Tokens"),
+            ("/connect", "Connect clients", "Connect client"),
+            ("/platforms", "Allowed platforms", "Allowed platforms"),
+        ),
     ),
     ("MCP Guardrails", (("/answers", "MCP Guardrails", "MCP Guardrails"),)),
     (
