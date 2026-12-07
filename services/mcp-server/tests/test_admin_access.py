@@ -120,7 +120,7 @@ async def test_ha_admin_signs_in_and_ha_token_is_revoked(fake_ha: tuple[FakeHA, 
         assert form_action.split()[1:] == ["'self'", "https://ha.example.org"]
     assert http.revoked == ["refresh-1"]
     assert http.client_ids == [f"{BASE}/"]
-    login = audit.records[0]
+    login = next(r for r in audit.records if r.tool == "admin:login")
     assert (login.tool, login.subject, login.idp) == ("admin:login", "u1", "ha")
 
 
@@ -758,3 +758,42 @@ async def test_unrevoked_token_of_an_unreadable_user_is_audited(
     assert resp.status_code == 400
     unrevoked = [r for r in audit.records if r.error == "Home Assistant token not revoked"]
     assert [(r.tool, r.subject, r.outcome) for r in unrevoked] == [("admin:login", None, "error")]
+
+
+async def test_failed_listing_at_admin_sign_in_is_audited(fake_ha: tuple[FakeHA, str]) -> None:
+    """Round 2: HA refuses config/auth/list at an admin's sign-in: audited, sign-in goes on."""
+    from xomtra_mcp.access import MemoryAccessStore
+
+    fake, url = fake_ha
+    fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True, **TWO_FACTOR}
+    fake.errors["config/auth/list"] = ("unauthorized", "Unauthorized")
+    app, audit, _ = make_app(url, FakeHAHttp(), access=MemoryAccessStore())
+    async with client_for(app) as client:
+        assert (await sign_in(client)).status_code == 303
+    refreshed = [r for r in audit.records if r.tool == "admin:ha_directory"]
+    assert [(r.outcome, r.arguments) for r in refreshed] == [("error", {"source": "sign_in"})]
+
+
+def test_writers_and_readers_of_the_directory_are_pinned() -> None:
+    """The directory (access.ha_user.directory_at) bounds connector sessions (ADR 098 O1)
+    and drives the deadlines of ADR 126 C. A new writer or reader must be reviewed: this
+    list fails until it is updated. Writers: the 5-minute listing and the admin sign-in,
+    both through AdminApp._record_directory -> access.ha_directory_sync. Readers:
+    access.session_ends (MCP sessions) and the page Users."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    found = {}
+    for path in sorted([*root.glob("services/*/src/**/*.py"), *root.glob("packages/*/src/**/*")]):
+        if path.is_file() and path.suffix in {".py", ".sql"}:
+            text = path.read_text(encoding="utf-8")
+            count = text.count("ha_directory_sync") + text.count("directory_at")
+            if count:
+                found[str(path.relative_to(root))] = count
+    assert found == {
+        "packages/hacore/src/hacore/migrations/audit/0001_baseline.sql": 6,
+        "packages/hacore/src/hacore/migrations/audit/0006_connector_user_seen.sql": 1,
+        "packages/hacore/src/hacore/migrations/audit/0007_session_without_directory.sql": 3,
+        "services/mcp-server/src/xomtra_mcp/access.py": 13,
+        "services/mcp-server/src/xomtra_mcp/admin/app.py": 3,
+    }

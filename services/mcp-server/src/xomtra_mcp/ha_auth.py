@@ -258,7 +258,7 @@ async def list_ha_users(ha_url: str, access_token: str) -> dict[str, DirectoryUs
             for u in reply
             if isinstance(u, dict) and "id" in u
         }
-    except (HAError, TimeoutError, TypeError, KeyError):
+    except (HAError, TimeoutError, OSError, TypeError, KeyError):
         logger.info("Home Assistant users could not be listed; using the sign-in state")
         return None
 
@@ -649,7 +649,8 @@ class HomeAssistantLogin:
     http: httpx2.AsyncClient | None = None
     # ADR 126 D: the data account is no administrator, so an HA administrator's sign-in
     # lists HA's users once with the administrator's own token, before it is revoked.
-    on_directory: Callable[[dict[str, DirectoryUser]], Awaitable[object]] | None = None
+    # None: the listing failed (it is audited, the sign-in goes on).
+    on_directory: Callable[[dict[str, DirectoryUser] | None], Awaitable[object]] | None = None
     # Called when the HA token of a sign-in could not be revoked (it is audited).
     # The user is None when it could not be read. The hook must not raise.
     on_unrevoked: Callable[[HAUser | None], Awaitable[object]] | None = None
@@ -689,10 +690,11 @@ class HomeAssistantLogin:
             raise LoginError("Home Assistant returned no access token")
         user: HAUser | None = None
         users: dict[str, DirectoryUser] | None = None
+        listed = False
         try:
             user = await fetch_current_user(self.ha_url, access)
             if self.on_directory is not None and user.admin:
-                users = await list_ha_users(self.ha_url, access)
+                users, listed = await list_ha_users(self.ha_url, access), True
         except HAError as err:
             raise LoginError("The Home Assistant user could not be read") from err
         finally:
@@ -700,8 +702,8 @@ class HomeAssistantLogin:
             revoked = await self.revoke(refresh) if isinstance(refresh, str) else False
             if not revoked and self.on_unrevoked is not None:
                 await self.on_unrevoked(user)
-        if users and self.on_directory is not None:
-            await self.on_directory(users)
+        if listed and self.on_directory is not None:
+            await self.on_directory(users or None)
         return user
 
     async def revoke(self, refresh_token: str) -> bool:

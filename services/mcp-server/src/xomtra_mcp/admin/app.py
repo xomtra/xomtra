@@ -2230,7 +2230,8 @@ class AdminApp:
         return (
             "<p class=muted>xomtra reads the users of Home Assistant whenever an "
             "administrator of Home Assistant signs in here: removed or deactivated users "
-            "and changed administrator rights take effect then. Last read: "
+            "and changed administrator rights take effect then (while xomtra's own Home "
+            "Assistant account is still an administrator, also every 5 minutes). Last read: "
             f"<strong>{e(str(read))}</strong>.</p>"
             if listed
             else "<p class=warn>xomtra does not see the users of Home Assistant: no "
@@ -3232,9 +3233,21 @@ class AdminApp:
             logger.warning("Home Assistant users could not be recorded")
             return None
 
-    async def _directory_of_sign_in(self, users: dict[str, DirectoryUser]) -> None:
+    async def _directory_of_sign_in(self, users: dict[str, DirectoryUser] | None) -> None:
         """HA's users listed at an HA administrator's sign-in: recorded and audited
-        (counts only)."""
+        (counts only); a failed listing (None) is audited as an error."""
+        if not users:
+            try:
+                await self._audit(
+                    "ha_directory",
+                    None,
+                    outcome="error",
+                    error="Home Assistant users could not be listed",
+                    arguments={"source": "sign_in"},
+                )
+            except Exception:
+                logger.warning("A failed refresh of Home Assistant's users was not audited")
+            return
         recorded = await self._record_directory(users)
         arguments = {
             "source": "sign_in",
