@@ -204,7 +204,13 @@ CONFIRM_REFUSED: dict[str, str] = {
     "expired": "The connector waited more than an hour. Connect it again.",
     "platform": "The connector's platform is not allowed (page Allowed platforms).",
     "code": "The pairing code has six digits.",
+    "unknown_role": "Choose the role xomtra.Reader or xomtra.Admin.",
 }
+# A foreign connector answers like an unknown one (negative tests #278).
+CONFIRM_REFUSED["not_allowed"] = CONFIRM_REFUSED["unknown"] = (
+    "Only the owner of a connector or an admin confirms it, and an owner who "
+    "is no admin only with their own role. Check your role on the page Users."
+)
 # Ingress users whose HA user was recorded lately (no database write per request).
 INGRESS_SEEN_SECONDS = 300
 # HA's user directory behind Ingress: an administrator demoted in HA loses Admin within this.
@@ -2528,7 +2534,7 @@ class AdminApp:
                 [
                     sess.name or sess.subject,
                     sess.platform or "unknown host",
-                    "pending" if pending else "confirmed",
+                    ("pending" if pending else "confirmed") if sess.active(now) else "",
                     sess.role,
                     sess.created_at,
                     sess.expires_at,
@@ -2552,6 +2558,9 @@ class AdminApp:
             "with the six-digit pairing code that the connector showed you; only a "
             "connector of an allowed platform can be confirmed. After five wrong codes it "
             "is disconnected.</p>"
+            "<p class=warn>Copy a pairing code only from your own chat with the assistant. "
+            "Never enter a code that someone else sent you: it would give them your "
+            "access.</p>"
             f"<p class=muted>{e(mfa)}</p>"
             "<p class=muted>Sign-in lifetime in days: "
             f"<strong>{self.settings.session_days}</strong></p>"
@@ -2666,24 +2675,26 @@ class AdminApp:
             if not PAIRING_CODE.fullmatch(code):
                 # Not a code: refused here, the database does not count it (L4 of #274).
                 result = "code"
+            elif role not in TOKEN_ROLES:
+                result = "unknown_role"
             else:
                 await self._audit("connector_confirm_attempt", user, arguments=args)
-                result = await asyncio.to_thread(
-                    self.access.confirm_session,
-                    session_id,
-                    code,
-                    role,
-                    user.get("username"),
-                    user.get("principal"),
-                )
-            await self._audit(
-                "connector_confirm",
-                user,
-                decision="allowed" if result == "ok" else "denied",
-                outcome="ok" if result == "ok" else "denied",
-                arguments={**args, "result": result},
-                error=None if result == "ok" else result,
-            )
+                try:
+                    result = await asyncio.to_thread(
+                        self.access.confirm_session,
+                        session_id,
+                        code,
+                        role,
+                        # Attribution names the user, not the HA display name (N277-2).
+                        user.get("principal"),
+                        user.get("principal"),
+                    )
+                except AccessStoreError:
+                    # The attempt gets its answer also when the store fails.
+                    with suppress(AuditError):
+                        await self._audit_confirmed(user, session_id, {**args, "result": "store"})
+                    raise
+            await self._audit_confirmed(user, session_id, {**args, "result": result})
         except (AccessStoreError, AuditError):
             return self._unavailable("MCP tokens")
         if result == "ok":
@@ -2692,6 +2703,37 @@ class AdminApp:
         body = f"<p class=bad>{e(why)}</p><p><a href='{prefix()}/tokens'>Back to tokens</a></p>"
         return HTMLResponse(page("MCP tokens", body, user.get("username")), 400)
 
+    async def _audit_confirmed(
+        self, user: dict[str, Any], session_id: str, args: dict[str, Any]
+    ) -> None:
+        """The answer of a confirmation. If it cannot be written after a confirmation,
+        the connector is disconnected again: no confirmed connector without its record
+        (the attempt is already recorded)."""
+        result = args["result"]
+        try:
+            await self._audit(
+                "connector_confirm",
+                user,
+                decision="allowed" if result == "ok" else "denied",
+                outcome="ok" if result == "ok" else "denied",
+                arguments=args,
+                error=None if result == "ok" else result,
+            )
+        except AuditError:
+            if result == "ok":
+                try:
+                    await asyncio.to_thread(
+                        self.access.revoke_session, session_id, "audit unavailable"
+                    )
+                except AccessStoreError:
+                    # Neither the audit nor the database: the log is the only record left.
+                    logger.exception(
+                        "Connector %s confirmed without its audit record and not "
+                        "disconnected: disconnect it on MCP tokens",
+                        session_id,
+                    )
+            raise
+
     async def connector_disconnect(self, request: Request, user: dict[str, Any]) -> Response:
         """Disconnects one of the user's own connectors (ADR 126 E)."""
         if not self._connectors_shown():
@@ -2699,13 +2741,17 @@ class AdminApp:
         session_id = (await self._form(request)).get("id", "")[:128]
         mine = user.get("principal")
         try:
+            # Recorded before the change, as the confirmation: no audit, no disconnect.
+            await self._audit(
+                "connector_disconnect_attempt", user, arguments={"session": session_id}
+            )
             own = {
                 s.id
                 for s in await asyncio.to_thread(self.access.sessions)
                 if mine and principal(s.idp, s.subject) == mine
             }
             done = session_id in own and await asyncio.to_thread(
-                self.access.revoke_session, session_id, user.get("username")
+                self.access.revoke_session, session_id, mine
             )
             await self._audit(
                 "connector_disconnect",

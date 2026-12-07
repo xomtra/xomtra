@@ -598,7 +598,9 @@
    "The connector waited more than an hour. Connect it again.": "Konektor čekal déle než hodinu. Připoj ho znovu.",
    "The connector's platform is not allowed (page Allowed platforms).": "Platforma konektoru není povolená (stránka Povolené platformy).",
    "The pairing code has six digits.": "Párovací kód má šest číslic.",
-   "The connector cannot be confirmed.": "Konektor nejde potvrdit."
+   "The connector cannot be confirmed.": "Konektor nejde potvrdit.",
+   "Copy a pairing code only from your own chat with the assistant. Never enter a code that someone else sent you: it would give them your access.": "Párovací kód opisuj jen z vlastního chatu s asistentem. Nikdy nezadávej kód, který ti poslal někdo jiný: dal bys mu svůj přístup.",
+   "Only the owner of a connector or an admin confirms it, and an owner who is no admin only with their own role. Check your role on the page Users.": "Konektor potvrzuje jeho vlastník nebo admin; vlastník, který není admin, jen svou vlastní rolí. Svou roli ověř na stránce Uživatelé."
   },
   "de": {
    "(max 300)": "(max. 300)",
@@ -1146,7 +1148,9 @@
    "The connector waited more than an hour. Connect it again.": "Der Connector hat länger als eine Stunde gewartet. Verbinde ihn erneut.",
    "The connector's platform is not allowed (page Allowed platforms).": "Die Plattform des Connectors ist nicht erlaubt (Seite Erlaubte Plattformen).",
    "The pairing code has six digits.": "Der Kopplungscode hat sechs Ziffern.",
-   "The connector cannot be confirmed.": "Der Connector kann nicht bestätigt werden."
+   "The connector cannot be confirmed.": "Der Connector kann nicht bestätigt werden.",
+   "Copy a pairing code only from your own chat with the assistant. Never enter a code that someone else sent you: it would give them your access.": "Übernimm einen Kopplungscode nur aus deinem eigenen Chat mit dem Assistenten. Gib nie einen Code ein, den dir jemand anderes geschickt hat: Du würdest ihm deinen Zugriff geben.",
+   "Only the owner of a connector or an admin confirms it, and an owner who is no admin only with their own role. Check your role on the page Users.": "Einen Connector bestätigt sein Besitzer oder ein Admin; ein Besitzer, der kein Admin ist, nur mit seiner eigenen Rolle. Prüfe deine Rolle auf der Seite Benutzer."
   },
   "nl": {
    "(max 300)": "(max. 300)",
@@ -1692,7 +1696,9 @@
    "The connector waited more than an hour. Connect it again.": "De connector wachtte langer dan een uur. Verbind hem opnieuw.",
    "The connector's platform is not allowed (page Allowed platforms).": "Het platform van de connector is niet toegestaan (pagina Toegestane platforms).",
    "The pairing code has six digits.": "De koppelcode heeft zes cijfers.",
-   "The connector cannot be confirmed.": "De connector kan niet worden bevestigd."
+   "The connector cannot be confirmed.": "De connector kan niet worden bevestigd.",
+   "Copy a pairing code only from your own chat with the assistant. Never enter a code that someone else sent you: it would give them your access.": "Neem een koppelcode alleen over uit je eigen chat met de assistent. Voer nooit een code in die iemand anders je stuurde: je zou die persoon je toegang geven.",
+   "Only the owner of a connector or an admin confirms it, and an owner who is no admin only with their own role. Check your role on the page Users.": "Een connector wordt bevestigd door de eigenaar of een admin; een eigenaar die geen admin is alleen met de eigen rol. Controleer je rol op de pagina Gebruikers."
   },
   "pl": {
    "(max 300)": "(maks. 300)",
@@ -2240,7 +2246,9 @@
    "The connector waited more than an hour. Connect it again.": "Konektor czekał dłużej niż godzinę. Połącz go ponownie.",
    "The connector's platform is not allowed (page Allowed platforms).": "Platforma konektora nie jest dozwolona (strona Dozwolone platformy).",
    "The pairing code has six digits.": "Kod parowania ma sześć cyfr.",
-   "The connector cannot be confirmed.": "Konektora nie można potwierdzić."
+   "The connector cannot be confirmed.": "Konektora nie można potwierdzić.",
+   "Copy a pairing code only from your own chat with the assistant. Never enter a code that someone else sent you: it would give them your access.": "Przepisuj kod parowania tylko z własnego czatu z asystentem. Nigdy nie wpisuj kodu, który przysłał ci ktoś inny: dałbyś mu swój dostęp.",
+   "Only the owner of a connector or an admin confirms it, and an owner who is no admin only with their own role. Check your role on the page Users.": "Konektor potwierdza jego właściciel lub admin; właściciel, który nie jest adminem, tylko własną rolą. Sprawdź swoją rolę na stronie Użytkownicy."
   }
  },
  "th": {
