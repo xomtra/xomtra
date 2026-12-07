@@ -54,7 +54,7 @@ from hacore.analysis_settings import (
     Value,
 )
 from hacore.confidence import NO_PRESENCE
-from hacore.data_account import WARNING as DATA_ACCOUNT_WARNING
+from hacore.data_account import warn_privileged
 from hacore.ha_connection import HAConnection, StoreError, normalize_url, seal, unseal
 from hacore.ha_connection import save as save_connection
 from hacore.ha_instance import Identity, InstanceStoreError
@@ -3202,7 +3202,7 @@ class AdminApp:
             return None
         if self.settings.auth_mode == "ha":
             # Only an administrator's token lists the users (ADR 126 D, warned for now).
-            logger.warning(DATA_ACCOUNT_WARNING)
+            warn_privileged()
         return await self._record_directory(users)
 
     async def _record_directory(self, users: dict[str, DirectoryUser]) -> int | None:

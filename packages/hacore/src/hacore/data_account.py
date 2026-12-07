@@ -12,6 +12,7 @@ The add-on reads Home Assistant through the Supervisor and is not checked.
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -48,10 +49,11 @@ class DataAccount:
     def from_reply(cls, reply: Any) -> DataAccount | None:
         if not isinstance(reply, dict):
             return None
+        # Fail-closed: a flag HA does not send as a JSON boolean counts as set.
         return cls(
             name=str(reply.get("name") or ""),
-            is_admin=reply.get("is_admin") is True,
-            is_owner=reply.get("is_owner") is True,
+            is_admin=reply.get("is_admin") is not False,
+            is_owner=reply.get("is_owner") is not False,
         )
 
 
@@ -79,5 +81,18 @@ async def check_data_account(ha: HAClient, url: str) -> DataAccount | None:
         logger.info("The data account of Home Assistant could not be checked: %s", err)
         return None
     if account is not None and account.privileged:
-        logger.warning(WARNING)
+        warn_privileged()
     return account
+
+
+_last_warning: float | None = None
+
+
+def warn_privileged() -> None:
+    """The warning at most once per :data:`CHECK_SECONDS` and process (every connect,
+    page view and periodic check finds the same account)."""
+    global _last_warning  # noqa: PLW0603 - one rate limit per process
+    now = time.monotonic()
+    if _last_warning is None or now - _last_warning >= CHECK_SECONDS:
+        _last_warning = now
+        logger.warning(WARNING)

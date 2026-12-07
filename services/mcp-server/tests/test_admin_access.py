@@ -634,13 +634,22 @@ async def test_admin_sign_in_lists_ha_users_with_own_token(fake_ha: tuple[FakeHA
 
     fake, url = fake_ha
     fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True, **TWO_FACTOR}
-    fake.results["config/auth/list"] = [
+    events: list[str] = []
+    listing = [
         {"id": "u1", "name": "Jana", "is_active": True, "group_ids": ["system-admin"]},
         {"id": "u2", "name": "Petr", "is_active": False, "group_ids": ["system-users"]},
     ]
+    fake.handlers["config/auth/list"] = lambda msg: events.append("list") or listing
+
+    class Recording(FakeHAHttp):
+        def handler(self, request: httpx2.Request) -> httpx2.Response:
+            if request.url.path == "/auth/revoke":
+                events.append("revoke")
+            return super().handler(request)
+
     access = MemoryAccessStore()
     access.ha_user_seen("u2", "Petr", False)
-    http = FakeHAHttp()
+    http = Recording()
     app, _, _ = make_app(url, http, access=access)
     async with client_for(app) as client:
         assert (await sign_in(client)).status_code == 303
@@ -648,6 +657,7 @@ async def test_admin_sign_in_lists_ha_users_with_own_token(fake_ha: tuple[FakeHA
     assert users["u2"].directory_at is not None
     assert not users["u2"].is_active
     assert http.revoked == ["refresh-1"]
+    assert events == ["list", "revoke"]  # with the admin's token, before it is revoked
     kinds = [m["type"] for m in fake.received]
     assert kinds.index("config/auth/list") > kinds.index("auth/current_user")
 
@@ -696,6 +706,11 @@ async def test_overview_and_connection_warn_about_an_admin_data_account(
             page = await client.get(path)
             assert page.status_code == 200, path
             assert "is an administrator of Home Assistant" in page.text, path
-        fake.results["auth/current_user"] = {"id": "x", "name": "xomtra", "is_admin": False}
+        fake.results["auth/current_user"] = {
+            "id": "x",
+            "name": "xomtra",
+            "is_admin": False,
+            "is_owner": False,
+        }
         page = await client.get("/admin/ha")
         assert "is an administrator of Home Assistant" not in page.text

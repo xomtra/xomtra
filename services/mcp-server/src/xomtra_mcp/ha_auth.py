@@ -695,7 +695,8 @@ class HomeAssistantLogin:
         except HAError as err:
             raise LoginError("The Home Assistant user could not be read") from err
         finally:
-            revoked = await self.revoke(refresh) if isinstance(refresh, str) else True
+            # No refresh token: nothing to revoke the access token with; audited too.
+            revoked = await self.revoke(refresh) if isinstance(refresh, str) else False
             if not revoked and user is not None and self.on_unrevoked is not None:
                 await self.on_unrevoked(user)
         if users and self.on_directory is not None:
