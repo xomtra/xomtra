@@ -455,3 +455,19 @@ async def test_footer_links_leave_the_panel_without_a_referer() -> None:
     links = re.findall(r"<a [^>]*>", footer)
     assert len(links) == 4
     assert all('target="_blank" rel="noopener noreferrer"' in a for a in links)
+
+
+async def test_users_page_behind_ingress_has_no_sign_in_refresh() -> None:
+    """ADR 126 D (review R1): behind Ingress the Supervisor's token lists HA's users;
+    there is no sign-in here, so no Refresh button and no sign-in text."""
+    from xomtra_mcp.access import DirectoryEntry, MemoryAccessStore
+
+    access = MemoryAccessStore()
+    access.ha_user_seen("u1", "Jana", True)
+    access.ha_directory_sync([DirectoryEntry("u1", True, True)])
+    settings = AdminSettings(auth_mode="ingress", access_mode="local", ingress_proxy=PROXY)
+    app = AdminApp(settings, data=None, audit=MemoryAuditSink(), access=access)
+    html = await app._ha_users_section()
+    assert "every 5 minutes" in html
+    assert "Refresh the list of users" not in html
+    assert "signs in here" not in html

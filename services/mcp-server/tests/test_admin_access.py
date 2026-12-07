@@ -714,3 +714,43 @@ async def test_overview_and_connection_warn_about_an_admin_data_account(
         }
         page = await client.get("/admin/ha")
         assert "is an administrator of Home Assistant" not in page.text
+
+
+async def test_failed_check_of_the_data_account_is_unknown_not_plain(
+    fake_ha: tuple[FakeHA, str],
+) -> None:
+    """Review R2: a check that could not run is reported as unknown, not as "no admin"."""
+    from xomtra_mcp.admin import status
+    from xomtra_mcp.admin.app import data_account_warning
+
+    fake, url = fake_ha
+    for registry in ("floor", "area", "label", "device", "entity"):
+        fake.results[f"config/{registry}_registry/list"] = []
+    fake.errors["auth/current_user"] = ("unknown_error", "boom")
+    ha = await status.ha_status(url, VALID_TOKEN)
+    assert ha["ok"]
+    assert ha["data_admin"] is None
+    assert "could not check" in data_account_warning(ha)
+    supervisor = {"configured": True, "ok": True}  # the add-on: not checked, no note
+    assert data_account_warning(supervisor) == ""
+
+
+async def test_unrevoked_token_of_an_unreadable_user_is_audited(
+    fake_ha: tuple[FakeHA, str],
+) -> None:
+    """Review R3: HA does not say who the user is and the revocation fails too."""
+    fake, url = fake_ha
+    fake.errors["auth/current_user"] = ("unknown_error", "boom")
+
+    class NoRevoke(FakeHAHttp):
+        def handler(self, request: httpx2.Request) -> httpx2.Response:
+            if request.url.path == "/auth/revoke":
+                return httpx2.Response(500)
+            return super().handler(request)
+
+    app, audit, _ = make_app(url, NoRevoke())
+    async with client_for(app) as client:
+        resp = await sign_in(client)
+    assert resp.status_code == 400
+    unrevoked = [r for r in audit.records if r.error == "Home Assistant token not revoked"]
+    assert [(r.tool, r.subject, r.outcome) for r in unrevoked] == [("admin:login", None, "error")]

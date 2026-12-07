@@ -14,7 +14,7 @@ import duckdb
 from websockets.exceptions import InvalidMessage, InvalidStatus, InvalidURI
 
 from hacore import HAAuthError, HAClient, HAError, HAProtocolError, fetch_registries
-from hacore.data_account import check_data_account
+from hacore.data_account import check_data_account, through_supervisor
 from hacore.ha_instance import Identity, fetch_identity
 from xomtra_mcp.data import DataAccess, jsonable
 
@@ -47,7 +47,8 @@ async def ha_status(url: str | None, token: str | None) -> Row:
         "areas": len(snapshot.areas),
         "devices": len(snapshot.devices),
         "entities": sum(snapshot.domain_counts().values()),
-        "data_admin": account is not None and account.privileged,
+        # True / False; None when not checked (unknown). Absent for the Supervisor.
+        **({} if through_supervisor(url) else {"data_admin": account and account.privileged}),
     }
 
 

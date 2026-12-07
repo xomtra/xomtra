@@ -651,7 +651,8 @@ class HomeAssistantLogin:
     # lists HA's users once with the administrator's own token, before it is revoked.
     on_directory: Callable[[dict[str, DirectoryUser]], Awaitable[object]] | None = None
     # Called when the HA token of a sign-in could not be revoked (it is audited).
-    on_unrevoked: Callable[[HAUser], Awaitable[object]] | None = None
+    # The user is None when it could not be read. The hook must not raise.
+    on_unrevoked: Callable[[HAUser | None], Awaitable[object]] | None = None
 
     def authorize_url(self, state: str) -> str:
         query = {
@@ -697,7 +698,7 @@ class HomeAssistantLogin:
         finally:
             # No refresh token: nothing to revoke the access token with; audited too.
             revoked = await self.revoke(refresh) if isinstance(refresh, str) else False
-            if not revoked and user is not None and self.on_unrevoked is not None:
+            if not revoked and self.on_unrevoked is not None:
                 await self.on_unrevoked(user)
         if users and self.on_directory is not None:
             await self.on_directory(users)

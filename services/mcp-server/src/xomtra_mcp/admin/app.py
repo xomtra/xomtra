@@ -235,6 +235,11 @@ def connection_error(ha: dict[str, Any]) -> str:
 def data_account_warning(ha: dict[str, Any]) -> str:
     """ADR 126 D: xomtra's own HA account must not be an administrator (warned for now,
     refused by a later release); empty when it is not or was not checked."""
+    if "data_admin" in ha and ha["data_admin"] is None:
+        return (
+            "<p class=warn>xomtra could not check whether its Home Assistant account is "
+            "an administrator of Home Assistant (it must not be one).</p>"
+        )
     if not ha.get("data_admin"):
         return ""
     return (
@@ -2198,7 +2203,31 @@ class AdminApp:
         listed = read is not None and read >= fresh
         # ADR 126 D: xomtra's own HA account is no administrator, so the list comes
         # from the sign-ins of HA's administrators here (and the button).
-        directory = (
+        if self.ingress:  # the Supervisor's token lists them (no sign-in here)
+            directory = (
+                "<p class=muted>xomtra reads the users of Home Assistant every 5 minutes: "
+                "removed or deactivated users and changed administrator rights take effect "
+                "within minutes.</p>"
+                if listed
+                else "<p class=warn>xomtra does not see the users of Home Assistant. When "
+                "you remove or deactivate someone in Home Assistant, also click Disconnect "
+                "everywhere for them here.</p>"
+            )
+        else:
+            directory = self._directory_note(read, listed=listed)
+        return (
+            "<h2>Home Assistant users</h2>"
+            "<p class=muted>Home Assistant says who someone is, xomtra gives the role. "
+            "Home Assistant administrators always have the role xomtra.Admin. Other users "
+            "get no access until you give them the role xomtra.Reader here: then they sign "
+            "in to this admin GUI for their own MCP tokens only. A user appears in this "
+            "list after their first sign-in.</p>"
+            + directory
+            + table(["user", "last seen", "role", ""], rows, trusted_html={2, 3})
+        )
+
+    def _directory_note(self, read: datetime | None, *, listed: bool) -> str:
+        return (
             "<p class=muted>xomtra reads the users of Home Assistant whenever an "
             "administrator of Home Assistant signs in here: removed or deactivated users "
             "and changed administrator rights take effect then. Last read: "
@@ -2211,16 +2240,6 @@ class AdminApp:
         ) + (
             f"<p><a class=button href='{prefix()}/login?start=1'>Refresh the list of "
             "users</a> <span class=muted>(signs you in with Home Assistant again)</span></p>"
-        )
-        return (
-            "<h2>Home Assistant users</h2>"
-            "<p class=muted>Home Assistant says who someone is, xomtra gives the role. "
-            "Home Assistant administrators always have the role xomtra.Admin. Other users "
-            "get no access until you give them the role xomtra.Reader here: then they sign "
-            "in to this admin GUI for their own MCP tokens only. A user appears in this "
-            "list after their first sign-in.</p>"
-            + directory
-            + table(["user", "last seen", "role", ""], rows, trusted_html={2, 3})
         )
 
     async def _entra_users_section(self, user: dict[str, Any]) -> str:
@@ -3213,14 +3232,16 @@ class AdminApp:
             logger.warning("Home Assistant users could not be recorded")
             return None
 
-    async def _audit_unrevoked(self, ha_user: HAUser) -> None:
-        """ADR 126 D: a sign-in whose HA token could not be revoked is audited."""
-        who = {"sub": ha_user.id, "username": ha_user.name, "idp": "ha"}
+    async def _audit_unrevoked(self, ha_user: HAUser | None) -> None:
+        """ADR 126 D: a sign-in whose HA token could not be revoked is audited, also when
+        the user could not be read (subject unknown). Never raises: it runs while the
+        sign-in's own error, if any, is on its way."""
+        who = {"sub": ha_user.id, "username": ha_user.name, "idp": "ha"} if ha_user else None
         try:
             await self._audit(
                 "login", who, outcome="error", error="Home Assistant token not revoked"
             )
-        except AuditError:
+        except Exception:
             logger.warning("An unrevoked Home Assistant token was not audited")
 
     async def _directory_loop(self) -> None:
