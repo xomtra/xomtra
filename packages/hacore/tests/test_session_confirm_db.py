@@ -172,7 +172,7 @@ def test_the_owner_confirms_with_the_pairing_code(pg: Any) -> None:
 def test_a_wrong_code_is_refused_and_the_fifth_revokes(pg: Any) -> None:
     _people(pg)
     _pending(pg)
-    for code in ("654321", "12345", "1234567", "abcdef"):
+    for code in ("654321", "12345", "1234567", "123456\n"):
         assert _confirm(pg, code=code) == "wrong_code", code
     assert _confirm(pg, code="") == "revoked"  # the fifth, so it can be audited
     assert _state(pg)[2] is True  # revoked after five wrong codes

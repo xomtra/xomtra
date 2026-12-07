@@ -992,7 +992,7 @@ def test_the_memory_store_refuses_like_access_session_confirm() -> None:
         "not_allowed"
     )
     assert store.confirm_session("p1", "123456", "xomtra.Reader", "u", None) == "not_allowed"
-    for code in ("654321", "12345", "1234567", "abcdef"):
+    for code in ("654321", "12345", "1234567", "123456\n"):
         assert store.confirm_session("p1", code, "xomtra.Reader", "u", "entra:t:o") == (
             "wrong_code"
         )
@@ -1005,11 +1005,16 @@ def test_the_memory_store_refuses_like_access_session_confirm() -> None:
 def test_only_the_admin_gui_confirms_connectors() -> None:
     """Who calls confirm_session (review of #274): nothing yet; the admin GUI page of
     RM-043 PR 3b-2 adds the one caller, which audits the confirmation."""
-    src = Path(__file__).parents[1] / "src" / "xomtra_mcp"
+    root = Path(__file__).parents[3]
     callers = sorted(
-        str(f.relative_to(src))
-        for f in src.rglob("*.py")
-        if "confirm_session(" in f.read_text(encoding="utf-8") and f.name != "access.py"
+        str(f.relative_to(root))
+        for top in ("services", "packages", "testing")
+        for f in (root / top).rglob("*.py")
+        if "/tests/" not in str(f)
+        and f.name != "access.py"
+        and any(
+            c in f.read_text(encoding="utf-8") for c in ("confirm_session(", "session_confirm(")
+        )
     )
     assert callers == []
 
