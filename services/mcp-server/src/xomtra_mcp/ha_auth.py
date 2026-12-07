@@ -238,24 +238,29 @@ class HAUserDirectory:
         result: dict[str, DirectoryUser] | None = None
         conn = await self._connection()
         if conn is not None:
-            try:
-                async with HAClient(conn[0], conn[1], timeout=10) as ha:
-                    reply = await ha.send_command("config/auth/list")
-                result = {
-                    str(u["id"]): DirectoryUser(
-                        id=str(u["id"]),
-                        name=str(u.get("name") or ""),
-                        is_active=bool(u.get("is_active", True)),
-                        is_admin=bool(u.get("is_owner"))
-                        or "system-admin" in (u.get("group_ids") or []),
-                    )
-                    for u in reply
-                    if isinstance(u, dict) and "id" in u
-                }
-            except (HAError, TimeoutError, TypeError, KeyError):
-                logger.info("Home Assistant users could not be listed; using the sign-in state")
+            result = await list_ha_users(conn[0], conn[1])
         self._cached = (now + self.cache_seconds, result)
         return result
+
+
+async def list_ha_users(ha_url: str, access_token: str) -> dict[str, DirectoryUser] | None:
+    """HA's users (``config/auth/list``, administrators only); None if HA refuses."""
+    try:
+        async with HAClient(ha_url, access_token, timeout=10) as ha:
+            reply = await ha.send_command("config/auth/list")
+        return {
+            str(u["id"]): DirectoryUser(
+                id=str(u["id"]),
+                name=str(u.get("name") or ""),
+                is_active=bool(u.get("is_active", True)),
+                is_admin=bool(u.get("is_owner")) or "system-admin" in (u.get("group_ids") or []),
+            )
+            for u in reply
+            if isinstance(u, dict) and "id" in u
+        }
+    except (HAError, TimeoutError, TypeError, KeyError):
+        logger.info("Home Assistant users could not be listed; using the sign-in state")
+        return None
 
 
 async def fetch_current_user(ha_url: str, access_token: str) -> HAUser:
@@ -642,6 +647,11 @@ class HomeAssistantLogin:
     client_id: str
     redirect_uri: str
     http: httpx2.AsyncClient | None = None
+    # ADR 126 D: the data account is no administrator, so an HA administrator's sign-in
+    # lists HA's users once with the administrator's own token, before it is revoked.
+    on_directory: Callable[[dict[str, DirectoryUser]], Awaitable[object]] | None = None
+    # Called when the HA token of a sign-in could not be revoked (it is audited).
+    on_unrevoked: Callable[[HAUser], Awaitable[object]] | None = None
 
     def authorize_url(self, state: str) -> str:
         query = {
@@ -676,20 +686,35 @@ class HomeAssistantLogin:
         access, refresh = tokens.get("access_token"), tokens.get("refresh_token")
         if not isinstance(access, str):
             raise LoginError("Home Assistant returned no access token")
+        user: HAUser | None = None
+        users: dict[str, DirectoryUser] | None = None
         try:
-            return await fetch_current_user(self.ha_url, access)
+            user = await fetch_current_user(self.ha_url, access)
+            if self.on_directory is not None and user.admin:
+                users = await list_ha_users(self.ha_url, access)
         except HAError as err:
             raise LoginError("The Home Assistant user could not be read") from err
         finally:
-            if isinstance(refresh, str):
-                await self.revoke(refresh)
+            revoked = await self.revoke(refresh) if isinstance(refresh, str) else True
+            if not revoked and user is not None and self.on_unrevoked is not None:
+                await self.on_unrevoked(user)
+        if users and self.on_directory is not None:
+            await self.on_directory(users)
+        return user
 
-    async def revoke(self, refresh_token: str) -> None:
-        """Revoke the HA session (refresh token and its access tokens); best effort."""
+    async def revoke(self, refresh_token: str) -> bool:
+        """Revoke the HA session (refresh token and its access tokens); best effort.
+
+        HA answers 200 also for an unknown token, so True means only "HA was asked"."""
         client = await self._client()
         try:
-            await client.post(
+            resp = await client.post(
                 f"{self.ha_url.rstrip('/')}/auth/revoke", data={"token": refresh_token}
             )
         except httpx2.HTTPError:
             logger.warning("Could not revoke the Home Assistant token of an admin sign-in")
+            return False
+        if resp.status_code != 200:
+            logger.warning("Could not revoke the Home Assistant token of an admin sign-in")
+            return False
+        return True

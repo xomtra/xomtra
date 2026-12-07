@@ -61,6 +61,7 @@ async def fake_ha() -> AsyncIterator[tuple[FakeHA, str]]:
 def make_app(
     ha_url: str, http: FakeHAHttp, **kwargs: Any
 ) -> tuple[Any, MemoryAuditSink, MemoryTokenStore]:
+    access = kwargs.pop("access", None)
     settings = AdminSettings(
         auth_mode="ha",
         access_mode=kwargs.pop("access_mode", "local"),
@@ -78,7 +79,9 @@ def make_app(
         http=httpx2.AsyncClient(transport=httpx2.MockTransport(http.handler)),
     )
     audit, store = MemoryAuditSink(), MemoryTokenStore()
-    app = AdminApp(settings, data=None, audit=audit, ha_login=login, tokens=store).build()
+    app = AdminApp(
+        settings, data=None, audit=audit, ha_login=login, tokens=store, access=access
+    ).build()
     return app, audit, store
 
 
@@ -617,8 +620,82 @@ async def test_users_page_counts_the_directory_like_the_sessions(
     access.ha_user_seen("u1", "Jana", True)
     assert "does not see the users" in await admin._ha_users_section()
     access.ha_directory_sync([DirectoryEntry("u1", True, True)])
-    assert "every 5 minutes" in await admin._ha_users_section()
+    assert "whenever an administrator of Home Assistant signs in" in await admin._ha_users_section()
     # The admin token lost its rights a day ago: the sessions are short again, so is the page.
     stale = datetime.now(UTC) - DIRECTORY_FRESH - timedelta(seconds=1)
     access.users["u1"].directory_at = stale
     assert "does not see the users" in await admin._ha_users_section()
+
+
+async def test_admin_sign_in_lists_ha_users_with_own_token(fake_ha: tuple[FakeHA, str]) -> None:
+    """ADR 126 D: the data account is no administrator, so an HA administrator's sign-in
+    lists HA's users once with the administrator's token, before it is revoked."""
+    from xomtra_mcp.access import MemoryAccessStore
+
+    fake, url = fake_ha
+    fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True, **TWO_FACTOR}
+    fake.results["config/auth/list"] = [
+        {"id": "u1", "name": "Jana", "is_active": True, "group_ids": ["system-admin"]},
+        {"id": "u2", "name": "Petr", "is_active": False, "group_ids": ["system-users"]},
+    ]
+    access = MemoryAccessStore()
+    access.ha_user_seen("u2", "Petr", False)
+    http = FakeHAHttp()
+    app, _, _ = make_app(url, http, access=access)
+    async with client_for(app) as client:
+        assert (await sign_in(client)).status_code == 303
+    users = {u.ha_user_id: u for u in access.ha_users()}
+    assert users["u2"].directory_at is not None
+    assert not users["u2"].is_active
+    assert http.revoked == ["refresh-1"]
+    kinds = [m["type"] for m in fake.received]
+    assert kinds.index("config/auth/list") > kinds.index("auth/current_user")
+
+
+async def test_plain_user_sign_in_lists_no_ha_users(fake_ha: tuple[FakeHA, str]) -> None:
+    from xomtra_mcp.access import MemoryAccessStore
+
+    fake, url = fake_ha
+    fake.results["auth/current_user"] = {"id": "u2", "name": "Petr", **TWO_FACTOR}
+    access = MemoryAccessStore()
+    app, _, _ = make_app(url, FakeHAHttp(), access=access)
+    async with client_for(app) as client:
+        await sign_in(client)
+    assert "config/auth/list" not in [m["type"] for m in fake.received]
+
+
+async def test_unrevoked_ha_token_of_a_sign_in_is_audited(fake_ha: tuple[FakeHA, str]) -> None:
+    fake, url = fake_ha
+    fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True, **TWO_FACTOR}
+
+    class NoRevoke(FakeHAHttp):
+        def handler(self, request: httpx2.Request) -> httpx2.Response:
+            if request.url.path == "/auth/revoke":
+                return httpx2.Response(500)
+            return super().handler(request)
+
+    app, audit, _ = make_app(url, NoRevoke())
+    async with client_for(app) as client:
+        assert (await sign_in(client)).status_code == 303
+    unrevoked = [r for r in audit.records if r.error == "Home Assistant token not revoked"]
+    assert [(r.tool, r.subject, r.outcome) for r in unrevoked] == [("admin:login", "u1", "error")]
+
+
+async def test_overview_and_connection_warn_about_an_admin_data_account(
+    fake_ha: tuple[FakeHA, str],
+) -> None:
+    """ADR 126 D, release N: the admin GUI warns, nothing is refused."""
+    fake, url = fake_ha
+    for registry in ("floor", "area", "label", "device", "entity"):
+        fake.results[f"config/{registry}_registry/list"] = []
+    fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True, **TWO_FACTOR}
+    app, _, _ = make_app(url, FakeHAHttp(), ha_token=SecretStr(VALID_TOKEN))
+    async with client_for(app) as client:
+        await sign_in(client)
+        for path in ("/admin/", "/admin/ha"):
+            page = await client.get(path)
+            assert page.status_code == 200, path
+            assert "is an administrator of Home Assistant" in page.text, path
+        fake.results["auth/current_user"] = {"id": "x", "name": "xomtra", "is_admin": False}
+        page = await client.get("/admin/ha")
+        assert "is an administrator of Home Assistant" not in page.text

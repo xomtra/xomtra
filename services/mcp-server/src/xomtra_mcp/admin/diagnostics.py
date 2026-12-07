@@ -78,6 +78,7 @@ FIELDS: dict[str, frozenset[str]] = {
             "configured",
             "address",
             "reachable",
+            "data_account_admin",
             "error",
             "error_type",
             "version",
@@ -260,6 +261,8 @@ async def _home_assistant(app: AdminApp) -> dict[str, Any]:
                 out["error_type"] = ha["error_type"]
         if _full(_VERSION, ha.get("version")):
             out["version"] = ha["version"]
+        if ha.get("ok"):
+            out["data_account_admin"] = bool(ha.get("data_admin"))  # ADR 126 D
         for key in ("areas", "devices", "entities"):
             if isinstance(ha.get(key), int):
                 out[key] = ha[key]
