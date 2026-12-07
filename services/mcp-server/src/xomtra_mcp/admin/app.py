@@ -64,6 +64,8 @@ from xomtra_mcp.access import (
     ADMIN,
     DIRECTORY_FRESH,
     DIRECTORY_WARN,
+    PAIRING_CODE,
+    PENDING_HOURS,
     READER,
     SETUP_CODE,
     AccessStore,
@@ -194,6 +196,15 @@ TOKEN_ROLES = (READER, ADMIN)
 # Who may open what (ADR 097 B7): every route names its roles, the default is Admin only.
 ADMIN_ONLY = frozenset({ADMIN})
 EVERY_ROLE = frozenset({ADMIN, READER})
+
+#: What the owner reads after a refused confirmation (access.session_confirm).
+CONFIRM_REFUSED: dict[str, str] = {
+    "wrong_code": "Wrong pairing code. Check the code that the connector showed you.",
+    "revoked": "Five wrong pairing codes: the connector was disconnected.",
+    "expired": "The connector waited more than an hour. Connect it again.",
+    "platform": "The connector's platform is not allowed (page Allowed platforms).",
+    "code": "The pairing code has six digits.",
+}
 # Ingress users whose HA user was recorded lately (no database write per request).
 INGRESS_SEEN_SECONDS = 300
 # HA's user directory behind Ingress: an administrator demoted in HA loses Admin within this.
@@ -2453,36 +2464,72 @@ class AdminApp:
             return self._unavailable("Allowed platforms")
         return RedirectResponse(f"{prefix()}/platforms", status_code=303)
 
+    def _connectors_shown(self) -> bool:
+        """Connectors have sessions only in the public mode with HA sign-in (ADR 098)."""
+        return (
+            self.settings.access_mode == "public"
+            and self.settings.auth_mode == "ha"
+            and not self.ingress
+        )
+
     async def _connectors(self, user: dict[str, Any]) -> str:
-        """Signed-in Claude connectors (public mode with HA sign-in only), for admins on the
-        page MCP tokens; empty otherwise."""
-        if (
-            self.settings.access_mode != "public"
-            or self.settings.auth_mode != "ha"
-            or ADMIN not in (user.get("roles") or [])
-        ):
+        """Signed-in connectors on the page MCP tokens: every connector for admins, the
+        own ones for everyone else (ADR 126 E); empty where connectors have no sessions."""
+        if not self._connectors_shown():
             return ""
+        is_admin = ADMIN in (user.get("roles") or [])
         try:
             sessions = await asyncio.to_thread(self.access.sessions)
         except AccessStoreError:
             return "<p class=bad>The access store or audit is unavailable.</p>"
-        return self._connectors_section(sessions)
+        if not is_admin:
+            mine = user.get("principal")
+            sessions = [s for s in sessions if mine and principal(s.idp, s.subject) == mine]
+            if not sessions:
+                return ""
+        return self._connectors_section(sessions, is_admin)
 
-    def _connectors_section(self, sessions: list[Any]) -> str:
+    def _confirm_form(self, session_id: str, is_admin: bool) -> str:
+        """The pairing code of a pending connector and, for admins, its role (O9: Reader
+        by default). Everyone else confirms with their own role."""
+        roles = (
+            "<label>role <select name=role>"
+            f"<option value={READER} selected>{READER}</option>"
+            f"<option value={ADMIN}>{ADMIN}</option></select></label>"
+            if is_admin
+            else ""
+        )
+        return (
+            f"<form class=filters method=post action='{prefix()}/connectors/confirm'>"
+            f"<input type=hidden name=id value='{e(session_id)}'>"
+            "<input name=code required inputmode=numeric autocomplete=off maxlength=12 "
+            "pattern='[0-9 ]{6,12}' placeholder='pairing code'>"
+            f"{roles}<button>Confirm</button></form>"
+        )
+
+    def _connectors_section(self, sessions: list[Any], is_admin: bool = True) -> str:
         now = datetime.now(UTC)
+        # Admins disconnect any connector; everyone else only their own.
+        disconnect = "access/disconnect" if is_admin else "connectors/disconnect"
         session_rows = []
         for sess in sessions:
+            pending = sess.state == "pending"
             if sess.active(now):
                 action = (
-                    f"<form method=post action='{prefix()}/access/disconnect'>"
+                    f"<form method=post action='{prefix()}/{disconnect}'>"
                     f"<input type=hidden name=id value='{e(sess.id)}'>"
                     "<button>Disconnect</button></form>"
                 )
+                if pending and sess.created_at > now - PENDING_HOURS:
+                    action = self._confirm_form(sess.id, is_admin) + action
             else:
                 action = "disconnected" if sess.revoked_at else "ended"
             session_rows.append(
                 [
                     sess.name or sess.subject,
+                    sess.platform or "unknown host",
+                    "pending" if pending else "confirmed",
+                    sess.role,
                     sess.created_at,
                     sess.expires_at,
                     sess.last_used_at,
@@ -2501,6 +2548,10 @@ class AdminApp:
             "<p class=muted>Each sign-in of the Claude connector, newest first. xomtra "
             "keeps no Home Assistant token of the user: it is revoked right after the "
             "sign-in. Disconnect stops a sign-in within a minute.</p>"
+            "<p class=muted>A pending connector has no access. Confirm it within an hour "
+            "with the six-digit pairing code that the connector showed you; only a "
+            "connector of an allowed platform can be confirmed. After five wrong codes it "
+            "is disconnected.</p>"
             f"<p class=muted>{e(mfa)}</p>"
             "<p class=muted>Sign-in lifetime in days: "
             f"<strong>{self.settings.session_days}</strong></p>"
@@ -2508,7 +2559,11 @@ class AdminApp:
             "sign-in ends 30 days after it started at the latest.</p>"
             "<p class=muted>After it, the user connects again from a network where the "
             "browser reaches Home Assistant.</p>"
-            + table(["user", "signed in", "ends", "last used", ""], session_rows, trusted_html={4})
+            + table(
+                ["user", "platform", "state", "role", "signed in", "ends", "last used", ""],
+                session_rows,
+                trusted_html={7},
+            )
         )
 
     async def access_role(self, request: Request, user: dict[str, Any]) -> Response:
@@ -2593,6 +2648,74 @@ class AdminApp:
             )
         except (AccessStoreError, AuditError):
             return self._unavailable("Users")
+        return RedirectResponse(f"{prefix()}/tokens", status_code=303)
+
+    async def connector_confirm(self, request: Request, user: dict[str, Any]) -> Response:
+        """Confirms a pending connector with its pairing code (ADR 126 E). The caller is
+        the signed-in user of this session, never a form field (L2 of #274)."""
+        if not self._connectors_shown():
+            return RedirectResponse(f"{prefix()}/tokens", status_code=303)
+        form = await self._form(request)
+        session_id = form.get("id", "")[:128]
+        code = "".join(form.get("code", "").split())
+        roles = user.get("roles") or []
+        # Admins choose the role; everyone else confirms with their own (ADR 127).
+        role = form.get("role", "") if ADMIN in roles else next(iter(roles), "")
+        args = {"session": session_id, "role": role}
+        try:
+            if not PAIRING_CODE.fullmatch(code):
+                # Not a code: refused here, the database does not count it (L4 of #274).
+                result = "code"
+            else:
+                await self._audit("connector_confirm_attempt", user, arguments=args)
+                result = await asyncio.to_thread(
+                    self.access.confirm_session,
+                    session_id,
+                    code,
+                    role,
+                    user.get("username"),
+                    user.get("principal"),
+                )
+            await self._audit(
+                "connector_confirm",
+                user,
+                decision="allowed" if result == "ok" else "denied",
+                outcome="ok" if result == "ok" else "denied",
+                arguments={**args, "result": result},
+                error=None if result == "ok" else result,
+            )
+        except (AccessStoreError, AuditError):
+            return self._unavailable("MCP tokens")
+        if result == "ok":
+            return RedirectResponse(f"{prefix()}/tokens", status_code=303)
+        why = CONFIRM_REFUSED.get(result, "The connector cannot be confirmed.")
+        body = f"<p class=bad>{e(why)}</p><p><a href='{prefix()}/tokens'>Back to tokens</a></p>"
+        return HTMLResponse(page("MCP tokens", body, user.get("username")), 400)
+
+    async def connector_disconnect(self, request: Request, user: dict[str, Any]) -> Response:
+        """Disconnects one of the user's own connectors (ADR 126 E)."""
+        if not self._connectors_shown():
+            return RedirectResponse(f"{prefix()}/tokens", status_code=303)
+        session_id = (await self._form(request)).get("id", "")[:128]
+        mine = user.get("principal")
+        try:
+            own = {
+                s.id
+                for s in await asyncio.to_thread(self.access.sessions)
+                if mine and principal(s.idp, s.subject) == mine
+            }
+            done = session_id in own and await asyncio.to_thread(
+                self.access.revoke_session, session_id, user.get("username")
+            )
+            await self._audit(
+                "connector_disconnect",
+                user,
+                arguments={"session": session_id},
+                outcome="ok" if done else "error",
+                error=None if done else "not found, not yours or already disconnected",
+            )
+        except (AccessStoreError, AuditError):
+            return self._unavailable("MCP tokens")
         return RedirectResponse(f"{prefix()}/tokens", status_code=303)
 
     async def access_disconnect_user(self, request: Request, user: dict[str, Any]) -> Response:
@@ -3295,6 +3418,21 @@ class AdminApp:
             Route(
                 f"{PREFIX}/access/disconnect-user",
                 p("access_disconnect_user", self.access_disconnect_user, audit=False),
+                methods=["POST"],
+            ),
+            Route(
+                f"{PREFIX}/connectors/confirm",
+                p("connector_confirm", self.connector_confirm, audit=False, roles=EVERY_ROLE),
+                methods=["POST"],
+            ),
+            Route(
+                f"{PREFIX}/connectors/disconnect",
+                p(
+                    "connector_disconnect",
+                    self.connector_disconnect,
+                    audit=False,
+                    roles=EVERY_ROLE,
+                ),
                 methods=["POST"],
             ),
             Route(f"{PREFIX}/roles", p("roles", self.roles_page)),

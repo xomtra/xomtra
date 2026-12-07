@@ -79,6 +79,9 @@ PROTECTED: dict[str, frozenset[str]] = {
     "tokens": EVERY_ROLE,
     "token_issue": EVERY_ROLE,
     "token_revoke": EVERY_ROLE,
+    # ADR 126 E: the own pending connectors; admins any (checked in the database).
+    "connector_confirm": EVERY_ROLE,
+    "connector_disconnect": EVERY_ROLE,
     "connect": EVERY_ROLE,
     "download_mcpb": EVERY_ROLE,
 }

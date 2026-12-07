@@ -10,7 +10,8 @@
    "name of a new set": "název nové sady",
    "search entities": "hledat entity",
    "XXXX-XXXX-XXXX-XXXX-…": "XXXX-XXXX-XXXX-XXXX-…",
-   "host, e.g. claude.ai": "hostitel, např. claude.ai"
+   "host, e.g. claude.ai": "hostitel, např. claude.ai",
+   "pairing code": "párovací kód"
   },
   "de": {
    "device or app, e.g. Jana laptop, Claude Desktop": "Gerät oder App, z. B. Janas Laptop, Claude Desktop",
@@ -22,7 +23,8 @@
    "name of a new set": "Name eines neuen Sets",
    "search entities": "Entitäten suchen",
    "XXXX-XXXX-XXXX-XXXX-…": "XXXX-XXXX-XXXX-XXXX-…",
-   "host, e.g. claude.ai": "Host, z. B. claude.ai"
+   "host, e.g. claude.ai": "Host, z. B. claude.ai",
+   "pairing code": "Kopplungscode"
   },
   "nl": {
    "device or app, e.g. Jana laptop, Claude Desktop": "apparaat of app, bijv. laptop van Jana, Claude Desktop",
@@ -34,7 +36,8 @@
    "name of a new set": "naam van een nieuwe set",
    "search entities": "entiteiten zoeken",
    "XXXX-XXXX-XXXX-XXXX-…": "XXXX-XXXX-XXXX-XXXX-…",
-   "host, e.g. claude.ai": "host, bijv. claude.ai"
+   "host, e.g. claude.ai": "host, bijv. claude.ai",
+   "pairing code": "koppelcode"
   },
   "pl": {
    "device or app, e.g. Jana laptop, Claude Desktop": "urządzenie lub aplikacja, np. laptop Jany, Claude Desktop",
@@ -46,7 +49,8 @@
    "name of a new set": "nazwa nowego zestawu",
    "search entities": "szukaj encji",
    "XXXX-XXXX-XXXX-XXXX-…": "XXXX-XXXX-XXXX-XXXX-…",
-   "host, e.g. claude.ai": "host, np. claude.ai"
+   "host, e.g. claude.ai": "host, np. claude.ai",
+   "pairing code": "kod parowania"
   }
  },
  "text": {
@@ -583,7 +587,18 @@
    "Not a host name: give only the host, e.g. claude.ai.": "Není to název hostitele: zadej jen hostitele, např. claude.ai.",
    "An AI platform connects to xomtra as an OAuth connector. Any platform may register; once xomtra asks to confirm connectors, only a connector whose sign-in returns to a host switched on here can be confirmed. Until then this list has no effect. Hosts match exactly, without subdomains. Switching a host off or removing it stops new confirmations; connectors already confirmed keep working until you disconnect them. Personal tokens do not depend on this list.": "AI platforma se k xomtře připojuje jako OAuth konektor. Zaregistrovat se může jakákoli platforma; jakmile bude xomtra konektory potvrzovat, půjde potvrdit jen konektor, jehož přihlášení se vrací na hostitele zde zapnutého. Do té doby tento seznam nemá žádný účinek. Hostitelé se porovnávají přesně, bez subdomén. Vypnutí nebo odebrání hostitele zastaví nová potvrzení; už potvrzené konektory fungují dál, dokud je neodpojíš. Osobní tokeny na tomto seznamu nezávisí.",
    "Add only the host of a platform you use. Anyone signed in to xomtra can then confirm a connector of that platform with their own role, and the platform sees the data of that role.": "Přidej jen hostitele platformy, kterou používáš. Kdokoli přihlášený do xomtry pak může potvrdit konektor této platformy se svou rolí a platforma uvidí data této role.",
-   "Switch local apps on only if you use one. Any program on a computer that signs in to xomtra could then have its connector confirmed with the role of the person who confirms it.": "Lokální aplikace zapni, jen pokud nějakou používáš. Jakýkoli program na počítači, který se do xomtry přihlásí, by pak mohl mít svůj konektor potvrzený s rolí toho, kdo ho potvrdí."
+   "Switch local apps on only if you use one. Any program on a computer that signs in to xomtra could then have its connector confirmed with the role of the person who confirms it.": "Lokální aplikace zapni, jen pokud nějakou používáš. Jakýkoli program na počítači, který se do xomtry přihlásí, by pak mohl mít svůj konektor potvrzený s rolí toho, kdo ho potvrdí.",
+   "A pending connector has no access. Confirm it within an hour with the six-digit pairing code that the connector showed you; only a connector of an allowed platform can be confirmed. After five wrong codes it is disconnected.": "Čekající konektor nemá žádný přístup. Potvrď ho do hodiny šestimístným párovacím kódem, který ti konektor ukázal; potvrdit jde jen konektor povolené platformy. Po pěti chybných kódech se odpojí.",
+   "Confirm": "Potvrdit",
+   "pending": "čeká",
+   "confirmed": "potvrzen",
+   "unknown host": "neznámý hostitel",
+   "Wrong pairing code. Check the code that the connector showed you.": "Chybný párovací kód. Zkontroluj kód, který ti konektor ukázal.",
+   "Five wrong pairing codes: the connector was disconnected.": "Pět chybných párovacích kódů: konektor byl odpojen.",
+   "The connector waited more than an hour. Connect it again.": "Konektor čekal déle než hodinu. Připoj ho znovu.",
+   "The connector's platform is not allowed (page Allowed platforms).": "Platforma konektoru není povolená (stránka Povolené platformy).",
+   "The pairing code has six digits.": "Párovací kód má šest číslic.",
+   "The connector cannot be confirmed.": "Konektor nejde potvrdit."
   },
   "de": {
    "(max 300)": "(max. 300)",
@@ -1120,7 +1135,18 @@
    "Not a host name: give only the host, e.g. claude.ai.": "Kein Hostname: gib nur den Host an, z. B. claude.ai.",
    "An AI platform connects to xomtra as an OAuth connector. Any platform may register; once xomtra asks to confirm connectors, only a connector whose sign-in returns to a host switched on here can be confirmed. Until then this list has no effect. Hosts match exactly, without subdomains. Switching a host off or removing it stops new confirmations; connectors already confirmed keep working until you disconnect them. Personal tokens do not depend on this list.": "Eine KI-Plattform verbindet sich mit xomtra als OAuth-Connector. Jede Plattform kann sich registrieren; sobald xomtra Connectors bestätigen lässt, kann nur ein Connector bestätigt werden, dessen Anmeldung zu einem hier eingeschalteten Host zurückkehrt. Bis dahin hat diese Liste keine Wirkung. Hosts werden exakt verglichen, ohne Subdomains. Ausschalten oder Entfernen eines Hosts stoppt neue Bestätigungen; bereits bestätigte Connectors funktionieren weiter, bis du sie trennst. Persönliche Tokens hängen nicht von dieser Liste ab.",
    "Add only the host of a platform you use. Anyone signed in to xomtra can then confirm a connector of that platform with their own role, and the platform sees the data of that role.": "Füge nur den Host einer Plattform hinzu, die du nutzt. Jeder, der bei xomtra angemeldet ist, kann dann einen Connector dieser Plattform mit seiner eigenen Rolle bestätigen, und die Plattform sieht die Daten dieser Rolle.",
-   "Switch local apps on only if you use one. Any program on a computer that signs in to xomtra could then have its connector confirmed with the role of the person who confirms it.": "Schalte lokale Apps nur ein, wenn du eine nutzt. Jedes Programm auf einem Computer, das sich bei xomtra anmeldet, könnte dann seinen Connector mit der Rolle der bestätigenden Person bestätigt bekommen."
+   "Switch local apps on only if you use one. Any program on a computer that signs in to xomtra could then have its connector confirmed with the role of the person who confirms it.": "Schalte lokale Apps nur ein, wenn du eine nutzt. Jedes Programm auf einem Computer, das sich bei xomtra anmeldet, könnte dann seinen Connector mit der Rolle der bestätigenden Person bestätigt bekommen.",
+   "A pending connector has no access. Confirm it within an hour with the six-digit pairing code that the connector showed you; only a connector of an allowed platform can be confirmed. After five wrong codes it is disconnected.": "Ein wartender Connector hat keinen Zugriff. Bestätige ihn innerhalb einer Stunde mit dem sechsstelligen Kopplungscode, den dir der Connector gezeigt hat; bestätigt werden kann nur ein Connector einer erlaubten Plattform. Nach fünf falschen Codes wird er getrennt.",
+   "Confirm": "Bestätigen",
+   "pending": "wartet",
+   "confirmed": "bestätigt",
+   "unknown host": "unbekannter Host",
+   "Wrong pairing code. Check the code that the connector showed you.": "Falscher Kopplungscode. Prüfe den Code, den dir der Connector gezeigt hat.",
+   "Five wrong pairing codes: the connector was disconnected.": "Fünf falsche Kopplungscodes: Der Connector wurde getrennt.",
+   "The connector waited more than an hour. Connect it again.": "Der Connector hat länger als eine Stunde gewartet. Verbinde ihn erneut.",
+   "The connector's platform is not allowed (page Allowed platforms).": "Die Plattform des Connectors ist nicht erlaubt (Seite Erlaubte Plattformen).",
+   "The pairing code has six digits.": "Der Kopplungscode hat sechs Ziffern.",
+   "The connector cannot be confirmed.": "Der Connector kann nicht bestätigt werden."
   },
   "nl": {
    "(max 300)": "(max. 300)",
@@ -1655,7 +1681,18 @@
    "Not a host name: give only the host, e.g. claude.ai.": "Geen hostnaam: geef alleen de host op, bijv. claude.ai.",
    "An AI platform connects to xomtra as an OAuth connector. Any platform may register; once xomtra asks to confirm connectors, only a connector whose sign-in returns to a host switched on here can be confirmed. Until then this list has no effect. Hosts match exactly, without subdomains. Switching a host off or removing it stops new confirmations; connectors already confirmed keep working until you disconnect them. Personal tokens do not depend on this list.": "Een AI-platform maakt verbinding met xomtra als OAuth-connector. Elk platform kan zich registreren; zodra xomtra connectors laat bevestigen, kan alleen een connector worden bevestigd waarvan de aanmelding terugkeert naar een host die hier aanstaat. Tot dan heeft deze lijst geen effect. Hosts worden exact vergeleken, zonder subdomeinen. Een host uitzetten of verwijderen stopt nieuwe bevestigingen; al bevestigde connectors blijven werken tot je ze loskoppelt. Persoonlijke tokens hangen niet van deze lijst af.",
    "Add only the host of a platform you use. Anyone signed in to xomtra can then confirm a connector of that platform with their own role, and the platform sees the data of that role.": "Voeg alleen de host toe van een platform dat je gebruikt. Iedereen die bij xomtra is aangemeld, kan dan een connector van dat platform met zijn eigen rol bevestigen, en het platform ziet de gegevens van die rol.",
-   "Switch local apps on only if you use one. Any program on a computer that signs in to xomtra could then have its connector confirmed with the role of the person who confirms it.": "Zet lokale apps alleen aan als je er een gebruikt. Elk programma op een computer dat zich bij xomtra aanmeldt, kan dan zijn connector bevestigd krijgen met de rol van wie hem bevestigt."
+   "Switch local apps on only if you use one. Any program on a computer that signs in to xomtra could then have its connector confirmed with the role of the person who confirms it.": "Zet lokale apps alleen aan als je er een gebruikt. Elk programma op een computer dat zich bij xomtra aanmeldt, kan dan zijn connector bevestigd krijgen met de rol van wie hem bevestigt.",
+   "A pending connector has no access. Confirm it within an hour with the six-digit pairing code that the connector showed you; only a connector of an allowed platform can be confirmed. After five wrong codes it is disconnected.": "Een wachtende connector heeft geen toegang. Bevestig hem binnen een uur met de zescijferige koppelcode die de connector je toonde; alleen een connector van een toegestaan platform kan worden bevestigd. Na vijf foute codes wordt hij losgekoppeld.",
+   "Confirm": "Bevestigen",
+   "pending": "wachtend",
+   "confirmed": "bevestigd",
+   "unknown host": "onbekende host",
+   "Wrong pairing code. Check the code that the connector showed you.": "Foute koppelcode. Controleer de code die de connector je toonde.",
+   "Five wrong pairing codes: the connector was disconnected.": "Vijf foute koppelcodes: de connector is losgekoppeld.",
+   "The connector waited more than an hour. Connect it again.": "De connector wachtte langer dan een uur. Verbind hem opnieuw.",
+   "The connector's platform is not allowed (page Allowed platforms).": "Het platform van de connector is niet toegestaan (pagina Toegestane platforms).",
+   "The pairing code has six digits.": "De koppelcode heeft zes cijfers.",
+   "The connector cannot be confirmed.": "De connector kan niet worden bevestigd."
   },
   "pl": {
    "(max 300)": "(maks. 300)",
@@ -2192,7 +2229,18 @@
    "Not a host name: give only the host, e.g. claude.ai.": "To nie jest nazwa hosta: podaj tylko host, np. claude.ai.",
    "An AI platform connects to xomtra as an OAuth connector. Any platform may register; once xomtra asks to confirm connectors, only a connector whose sign-in returns to a host switched on here can be confirmed. Until then this list has no effect. Hosts match exactly, without subdomains. Switching a host off or removing it stops new confirmations; connectors already confirmed keep working until you disconnect them. Personal tokens do not depend on this list.": "Platforma AI łączy się z xomtrą jako konektor OAuth. Zarejestrować może się każda platforma; gdy xomtra zacznie potwierdzać konektory, potwierdzić będzie można tylko konektor, którego logowanie wraca do hosta włączonego tutaj. Do tego czasu ta lista nie ma żadnego skutku. Hosty są porównywane dokładnie, bez subdomen. Wyłączenie lub usunięcie hosta zatrzymuje nowe potwierdzenia; już potwierdzone konektory działają dalej, dopóki ich nie odłączysz. Tokeny osobiste nie zależą od tej listy.",
    "Add only the host of a platform you use. Anyone signed in to xomtra can then confirm a connector of that platform with their own role, and the platform sees the data of that role.": "Dodaj tylko host platformy, której używasz. Każdy zalogowany do xomtry może wtedy potwierdzić konektor tej platformy ze swoją rolą, a platforma zobaczy dane tej roli.",
-   "Switch local apps on only if you use one. Any program on a computer that signs in to xomtra could then have its connector confirmed with the role of the person who confirms it.": "Włącz aplikacje lokalne tylko wtedy, gdy z jakiejś korzystasz. Każdy program na komputerze, który loguje się do xomtry, mógłby wtedy mieć potwierdzony konektor z rolą osoby, która go potwierdza."
+   "Switch local apps on only if you use one. Any program on a computer that signs in to xomtra could then have its connector confirmed with the role of the person who confirms it.": "Włącz aplikacje lokalne tylko wtedy, gdy z jakiejś korzystasz. Każdy program na komputerze, który loguje się do xomtry, mógłby wtedy mieć potwierdzony konektor z rolą osoby, która go potwierdza.",
+   "A pending connector has no access. Confirm it within an hour with the six-digit pairing code that the connector showed you; only a connector of an allowed platform can be confirmed. After five wrong codes it is disconnected.": "Oczekujący konektor nie ma żadnego dostępu. Potwierdź go w ciągu godziny sześciocyfrowym kodem parowania, który pokazał ci konektor; potwierdzić można tylko konektor dozwolonej platformy. Po pięciu błędnych kodach zostaje rozłączony.",
+   "Confirm": "Potwierdź",
+   "pending": "oczekuje",
+   "confirmed": "potwierdzony",
+   "unknown host": "nieznany host",
+   "Wrong pairing code. Check the code that the connector showed you.": "Błędny kod parowania. Sprawdź kod, który pokazał ci konektor.",
+   "Five wrong pairing codes: the connector was disconnected.": "Pięć błędnych kodów parowania: konektor został rozłączony.",
+   "The connector waited more than an hour. Connect it again.": "Konektor czekał dłużej niż godzinę. Połącz go ponownie.",
+   "The connector's platform is not allowed (page Allowed platforms).": "Platforma konektora nie jest dozwolona (strona Dozwolone platformy).",
+   "The pairing code has six digits.": "Kod parowania ma sześć cyfr.",
+   "The connector cannot be confirmed.": "Konektora nie można potwierdzić."
   }
  },
  "th": {

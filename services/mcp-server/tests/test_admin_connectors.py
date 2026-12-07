@@ -1,0 +1,212 @@
+"""Confirming and disconnecting connectors on the page MCP tokens (ADR 126 E, RM-043
+PR 3b-2). Who may use the actions is in test_authz_matrix_admin.py; the answers of the
+confirmation itself are in test_access.py and test_session_confirm_db.py."""
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx2
+import pytest
+from pydantic import SecretStr
+
+from xomtra_mcp.access import ADMIN, READER, MemoryAccessStore, SessionInfo, pairing_hash
+from xomtra_mcp.admin.app import SESSION_COOKIE, AdminApp
+from xomtra_mcp.admin.config import PREFIX, AdminSettings
+from xomtra_mcp.audit import AuditError, MemoryAuditSink
+
+BASE = "https://xomtra.lan"
+POST = {"sec-fetch-site": "same-origin", "origin": BASE}
+CODE = "123456"
+CALLBACK = "https://claude.ai/api/mcp/auth_callback"
+
+
+class Setup:
+    """An admin, a Reader with a pending connector and another Reader with one too."""
+
+    def __init__(self, access_mode: str = "public") -> None:
+        self.access = MemoryAccessStore()
+        self.audit = MemoryAuditSink()
+        self.access.ha_user_seen("u-admin", "Admina", True)
+        for user in ("u-reader", "u-other"):
+            self.access.ha_user_seen(user, user, False)
+            self.access.set_ha_user_role(user, READER, "test")
+        self.pending("s-reader", "u-reader")
+        self.pending("s-other", "u-other")
+        settings = AdminSettings(
+            auth_mode="ha",
+            access_mode=access_mode,  # type: ignore[arg-type]
+            base_url=BASE,  # type: ignore[arg-type]
+            ha_url="http://ha.invalid:8123",
+            ha_auth_url="https://ha.example.org",
+            admin_session_key=SecretStr("c" * 40),
+        )
+        self.admin = AdminApp(settings, data=None, audit=self.audit, access=self.access)
+        self.app = self.admin.build()
+
+    def pending(self, sid: str, user: str, created: datetime | None = None) -> SessionInfo:
+        now = datetime.now(UTC)
+        row = SessionInfo(
+            id=sid,
+            idp="ha",
+            subject=user,
+            name=f"{user} connector",
+            created_at=created or now,
+            expires_at=now + timedelta(days=30),
+            callback=CALLBACK,
+            pairing_hash=pairing_hash(sid, CODE),
+        )
+        self.access.rows[sid] = row
+        return row
+
+    async def client(self, sub: str) -> httpx2.AsyncClient:
+        cookie = await self.admin.start_session({"idp": "ha", "sub": sub, "username": sub})
+        return httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=self.app),
+            base_url=BASE,
+            cookies={SESSION_COOKIE: cookie},
+        )
+
+    def records(self, tool: str) -> list[Any]:
+        return [r for r in self.audit.records if r.tool == f"admin:{tool}"]
+
+
+async def test_the_owner_sees_and_confirms_only_their_own_connector() -> None:
+    s = Setup()
+    async with await s.client("u-reader") as client:
+        page = await client.get(f"{PREFIX}/tokens")
+        assert "s-reader" in page.text
+        assert "claude.ai" in page.text
+        assert f"{PREFIX}/connectors/confirm" in page.text
+        assert "s-other" not in page.text
+        assert "/access/disconnect" not in page.text
+        # The role in the form and a principal field are ignored (L2 of #274).
+        done = await client.post(
+            f"{PREFIX}/connectors/confirm",
+            data={"id": "s-reader", "code": " 123 456 ", "role": ADMIN, "by": "ha:u-admin"},
+            headers=POST,
+        )
+        assert done.status_code == 303
+        theirs = await client.post(
+            f"{PREFIX}/connectors/confirm",
+            data={"id": "s-other", "code": CODE, "by": "ha:u-other"},
+            headers=POST,
+        )
+        assert theirs.status_code == 400
+    mine, other = s.access.rows["s-reader"], s.access.rows["s-other"]
+    assert (mine.state, mine.role, mine.confirmed_by) == ("confirmed", READER, "u-reader")
+    assert (other.state, other.pairing_failures) == ("pending", 0)
+    results = [r.arguments["result"] for r in s.records("connector_confirm")]
+    assert results == ["ok", "not_allowed"]
+    assert len(s.records("connector_confirm_attempt")) == 2
+    assert all(CODE not in str(r.arguments) for r in s.audit.records)
+
+
+async def test_the_admin_confirms_any_connector_with_the_reader_role() -> None:
+    s = Setup()
+    async with await s.client("u-admin") as client:
+        page = await client.get(f"{PREFIX}/tokens")
+        assert "s-reader" in page.text
+        assert "s-other" in page.text
+        assert f"<option value={READER} selected>" in page.text
+        refused = await client.post(
+            f"{PREFIX}/connectors/confirm",
+            data={"id": "s-other", "code": CODE, "role": ADMIN},
+            headers=POST,
+        )
+        assert refused.status_code == 400  # a Reader's connector never gets Admin
+        done = await client.post(
+            f"{PREFIX}/connectors/confirm",
+            data={"id": "s-other", "code": CODE, "role": READER},
+            headers=POST,
+        )
+        assert done.status_code == 303
+    row = s.access.rows["s-other"]
+    assert (row.state, row.role, row.confirmed_by) == ("confirmed", READER, "u-admin")
+
+
+@pytest.mark.parametrize("code", ["", "12345", "1234567", "abcdef", "12345x"])
+async def test_a_malformed_code_is_refused_before_the_database(code: str) -> None:
+    s = Setup()
+    async with await s.client("u-reader") as client:
+        resp = await client.post(
+            f"{PREFIX}/connectors/confirm", data={"id": "s-reader", "code": code}, headers=POST
+        )
+    assert resp.status_code == 400
+    assert "six digits" in resp.text
+    assert s.access.rows["s-reader"].pairing_failures == 0
+    assert not s.records("connector_confirm_attempt")
+    (record,) = s.records("connector_confirm")
+    assert (record.decision, record.error) == ("denied", "code")
+
+
+async def test_wrong_codes_are_audited_and_the_fifth_disconnects() -> None:
+    s = Setup()
+    async with await s.client("u-reader") as client:
+        for _ in range(5):
+            resp = await client.post(
+                f"{PREFIX}/connectors/confirm",
+                data={"id": "s-reader", "code": "654321"},
+                headers=POST,
+            )
+            assert resp.status_code == 400
+        assert "disconnected" in resp.text
+    assert s.access.rows["s-reader"].revoked_at is not None
+    results = [r.arguments["result"] for r in s.records("connector_confirm")]
+    assert results == ["wrong_code"] * 4 + ["revoked"]
+
+
+async def test_an_expired_connector_has_no_confirm_form() -> None:
+    s = Setup()
+    s.pending("s-reader", "u-reader", datetime.now(UTC) - timedelta(hours=2))
+    async with await s.client("u-reader") as client:
+        page = await client.get(f"{PREFIX}/tokens")
+        assert "s-reader" in page.text
+        assert "/connectors/confirm" not in page.text
+        resp = await client.post(
+            f"{PREFIX}/connectors/confirm", data={"id": "s-reader", "code": CODE}, headers=POST
+        )
+    assert resp.status_code == 400
+    assert "more than an hour" in resp.text
+
+
+async def test_without_audit_nothing_is_confirmed() -> None:
+    s = Setup()
+
+    async def broken(record: Any) -> None:
+        raise AuditError("down")
+
+    async with await s.client("u-reader") as client:
+        s.audit.write = broken  # type: ignore[method-assign]
+        resp = await client.post(
+            f"{PREFIX}/connectors/confirm", data={"id": "s-reader", "code": CODE}, headers=POST
+        )
+    assert resp.status_code == 503
+    assert s.access.rows["s-reader"].state == "pending"
+
+
+async def test_the_owner_disconnects_only_their_own_connector() -> None:
+    s = Setup()
+    async with await s.client("u-reader") as client:
+        for sid in ("s-other", "s-reader"):
+            resp = await client.post(
+                f"{PREFIX}/connectors/disconnect", data={"id": sid}, headers=POST
+            )
+            assert resp.status_code == 303
+    assert s.access.rows["s-other"].revoked_at is None
+    assert s.access.rows["s-reader"].revoked_by == "u-reader"
+    outcomes = [r.outcome for r in s.records("connector_disconnect")]
+    assert outcomes == ["error", "ok"]
+
+
+@pytest.mark.parametrize("path", ["/connectors/confirm", "/connectors/disconnect"])
+async def test_nothing_happens_in_the_local_mode(path: str) -> None:
+    s = Setup("local")
+    async with await s.client("u-reader") as client:
+        page = await client.get(f"{PREFIX}/tokens")
+        assert "s-reader" not in page.text
+        resp = await client.post(
+            f"{PREFIX}{path}", data={"id": "s-reader", "code": CODE}, headers=POST
+        )
+    assert resp.status_code == 303
+    row = s.access.rows["s-reader"]
+    assert (row.state, row.revoked_at) == ("pending", None)
