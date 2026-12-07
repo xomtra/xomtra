@@ -947,7 +947,14 @@ CALLBACKS = (
 
 def _confirmation_through_the_store(admin: PostgresAccessStore, su: Any) -> None:
     """ADR 126 E (RM-043 PR 3b): one platform per callback in SQL and in Python (M4 of
-    the review of #272), and the confirmation gives the same answers in both stores."""
+    the review of #272), and the confirmation gives the same answers in both stores.
+    ``su``: a superuser connection to the audit database, closed here."""
+    with closing(su):
+        su.autocommit = True
+        _confirm_in_both(admin, su)
+
+
+def _confirm_in_both(admin: PostgresAccessStore, su: Any) -> None:
     for uri in CALLBACKS:
         (row,) = admin._run("SELECT access.callback_platform(%s)", (uri,))
         assert row[0] == callback_platform(uri), uri
@@ -1098,9 +1105,7 @@ def test_postgres_store_session_without_the_directory() -> None:
         by_id = {s.id: s for s in admin.sessions()}
         assert not by_id["rt-1"].active()
         assert by_id["e-1"].active()
-        with closing(psycopg2.connect(dsn, dbname=name)) as conn:
-            conn.autocommit = True
-            _confirmation_through_the_store(admin, conn)
+        _confirmation_through_the_store(admin, psycopg2.connect(dsn, dbname=name))
     finally:
         with su.cursor() as cur:
             cur.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")

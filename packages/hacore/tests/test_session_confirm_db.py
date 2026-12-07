@@ -76,7 +76,6 @@ def _allowed(connect: Any, host: str) -> bool:
     return bool(_as(connect, GUI, "SELECT access.platform_allowed(%s)", (host,))[0][0])
 
 
-
 OWNER, OTHER, BOSS = "entra:owner", "entra:other", "entra:boss"
 
 
