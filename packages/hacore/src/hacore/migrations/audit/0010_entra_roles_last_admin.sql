@@ -94,7 +94,8 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
   ), listed AS (
     SELECT x ->> 'id' AS id, coalesce((x ->> 'is_active')::boolean, true) AS is_active,
       coalesce((x ->> 'is_admin')::boolean, false) AS is_admin
-    FROM valid, jsonb_array_elements(users) AS x
+    FROM valid, jsonb_array_elements(
+      CASE WHEN jsonb_typeof(users) = 'array' THEN users ELSE '[]'::jsonb END) AS x
     WHERE valid.ok
   ), stamp AS (
     UPDATE access.ha_directory SET listed_at = now()

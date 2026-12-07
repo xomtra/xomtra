@@ -247,6 +247,11 @@ def test_no_direct_update_of_entra_users(pg: Any) -> None:
         '[{"id":"a","is_active":"yes"}]',
         '[{"id":"a","is_admin":1}]',
         '[{"id":"a","is_admin":true}]',  # N268-3: both flags are required
+        # Not an array: changes nothing and raises no error (review of #268).
+        '{"id":"a","is_active":true,"is_admin":true}',
+        '"a"',
+        "7",
+        "null",
     ],
 )
 def test_malformed_listings_change_nothing(pg: Any, listing: str) -> None:
