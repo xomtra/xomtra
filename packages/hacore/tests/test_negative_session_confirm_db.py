@@ -328,6 +328,7 @@ def test_never_an_allowed_platform(pg: Pg, uri: str) -> None:
 
 
 @pytest.mark.xfail(
+    strict=True,
     raises=AssertionError,
     reason="N274-1: lower() in SQL maps U+0130 to i (C.UTF-8, en_US.UTF-8), the browser "
     "(UTS 46) to i + U+0307; Python lower() differs too",
@@ -339,6 +340,7 @@ def test_dotted_capital_i_is_not_an_i(pg: Pg) -> None:
 
 
 @pytest.mark.xfail(
+    strict=True,
     raises=AssertionError,
     reason="N274-1: an admin-added host with an i in a registrable label is reachable "
     "through a look-alike callback that the browser sends elsewhere",

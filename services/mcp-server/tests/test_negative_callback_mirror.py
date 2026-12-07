@@ -76,25 +76,33 @@ AGREE = [
 DIFFER = [
     pytest.param(
         "https://claude.a\u0130/cb",
-        marks=pytest.mark.xfail(raises=AssertionError, reason="N274-1: lower() of U+0130"),
+        marks=pytest.mark.xfail(
+            strict=True, raises=AssertionError, reason="N274-1: lower() of U+0130"
+        ),
         id="dotted-capital-i",
     ),
     pytest.param(
         "https://m\u0130stral.ai/cb",
-        marks=pytest.mark.xfail(raises=AssertionError, reason="N274-1: lower() of U+0130"),
+        marks=pytest.mark.xfail(
+            strict=True, raises=AssertionError, reason="N274-1: lower() of U+0130"
+        ),
         id="dotted-capital-i-2",
     ),
     pytest.param(
         "https://claude.ai\n",
         marks=pytest.mark.xfail(
-            raises=AssertionError, reason="N274-2: Python $ matches before a final newline"
+            strict=True,
+            raises=AssertionError,
+            reason="N274-2: Python $ matches before a final newline",
         ),
         id="final-newline",
     ),
     pytest.param(
         "http://127.0.0.1:8080\n",
         marks=pytest.mark.xfail(
-            raises=AssertionError, reason="N274-2: Python $ matches before a final newline"
+            strict=True,
+            raises=AssertionError,
+            reason="N274-2: Python $ matches before a final newline",
         ),
         id="final-newline-loopback",
     ),
@@ -102,6 +110,7 @@ DIFFER = [
         pytest.param(
             f"https://claude.ai{ch}x.example/cb",
             marks=pytest.mark.xfail(
+                strict=True,
                 raises=AssertionError,
                 reason="N274-2: Python \\s and Postgres [[:space:]] differ",
             ),
