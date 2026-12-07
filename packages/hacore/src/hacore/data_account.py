@@ -15,6 +15,7 @@ import logging
 import time
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 from hacore.client import HAClient
 from hacore.errors import HAError
@@ -58,8 +59,12 @@ class DataAccount:
 
 
 def through_supervisor(url: str) -> bool:
-    """The add-on's connection: the Supervisor's token, not a data account of xomtra."""
-    return "://supervisor/core" in url
+    """The add-on's connection: the Supervisor's token, not a data account of xomtra.
+
+    The host must be exactly ``supervisor`` and the path start with ``/core`` (a
+    substring of another URL is not enough)."""
+    parts = urlsplit(url)
+    return parts.hostname == "supervisor" and (parts.path + "/").startswith("/core/")
 
 
 async def fetch_data_account(ha: HAClient) -> DataAccount | None:

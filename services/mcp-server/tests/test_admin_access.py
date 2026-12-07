@@ -650,9 +650,13 @@ async def test_admin_sign_in_lists_ha_users_with_own_token(fake_ha: tuple[FakeHA
     access = MemoryAccessStore()
     access.ha_user_seen("u2", "Petr", False)
     http = Recording()
-    app, _, _ = make_app(url, http, access=access)
+    app, audit, _ = make_app(url, http, access=access)
     async with client_for(app) as client:
         assert (await sign_in(client)).status_code == 303
+    refreshed = [r for r in audit.records if r.tool == "admin:ha_directory"]
+    assert [r.arguments for r in refreshed] == [
+        {"source": "sign_in", "listed": 2, "inactive": 1, "admins": 1, "recorded": 1}
+    ]
     users = {u.ha_user_id: u for u in access.ha_users()}
     assert users["u2"].directory_at is not None
     assert not users["u2"].is_active

@@ -502,7 +502,7 @@ class AdminApp:
         """ADR 126 D: an HA administrator's sign-in records HA's users; a sign-in whose
         HA token stayed unrevoked is audited."""
         if isinstance(login, HomeAssistantLogin):  # not a stand-in of a test
-            login.on_directory = self._record_directory if self.syncs_directory() else None
+            login.on_directory = self._directory_of_sign_in if self.syncs_directory() else None
             login.on_unrevoked = self._audit_unrevoked
         return login
 
@@ -3231,6 +3231,27 @@ class AdminApp:
         except AccessStoreError:
             logger.warning("Home Assistant users could not be recorded")
             return None
+
+    async def _directory_of_sign_in(self, users: dict[str, DirectoryUser]) -> None:
+        """HA's users listed at an HA administrator's sign-in: recorded and audited
+        (counts only)."""
+        recorded = await self._record_directory(users)
+        arguments = {
+            "source": "sign_in",
+            "listed": len(users),
+            "inactive": sum(not u.is_active for u in users.values()),
+            "admins": sum(u.is_admin for u in users.values()),
+            "recorded": recorded,
+        }
+        try:
+            await self._audit(
+                "ha_directory",
+                None,
+                outcome="ok" if recorded is not None else "error",
+                arguments=arguments,
+            )
+        except Exception:
+            logger.warning("A refresh of Home Assistant's users was not audited")
 
     async def _audit_unrevoked(self, ha_user: HAUser | None) -> None:
         """ADR 126 D: a sign-in whose HA token could not be revoked is audited, also when

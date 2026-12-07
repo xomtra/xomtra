@@ -59,6 +59,17 @@ def test_supervisor_connection_is_not_a_data_account() -> None:
     assert through_supervisor("http://supervisor/core")
     assert through_supervisor("ws://supervisor/core/websocket")
     assert not through_supervisor("http://ha.local:8123")
+    # Only the host supervisor counts, not the text somewhere in another URL.
+    assert not through_supervisor("http://ha.example/x?next=http://supervisor/core")
+    assert not through_supervisor("http://supervisor-core.example.org/core")
+    assert not through_supervisor("http://supervisor/corex")
+
+
+async def test_supervisor_connection_is_not_checked(fake_ha: tuple[FakeHA, str]) -> None:
+    fake, url = fake_ha
+    async with HAClient(url, VALID_TOKEN) as ha:
+        assert await check_data_account(ha, "http://supervisor/core") is None
+    assert "auth/current_user" not in [m["type"] for m in fake.received]
 
 
 async def test_admin_account_is_warned_not_refused(
