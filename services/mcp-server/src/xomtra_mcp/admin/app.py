@@ -2685,7 +2685,8 @@ class AdminApp:
                         session_id,
                         code,
                         role,
-                        user.get("username"),
+                        # Attribution names the user, not the HA display name (N277-2).
+                        user.get("principal"),
                         user.get("principal"),
                     )
                 except AccessStoreError:
@@ -2750,7 +2751,7 @@ class AdminApp:
                 if mine and principal(s.idp, s.subject) == mine
             }
             done = session_id in own and await asyncio.to_thread(
-                self.access.revoke_session, session_id, user.get("username")
+                self.access.revoke_session, session_id, mine
             )
             await self._audit(
                 "connector_disconnect",

@@ -103,7 +103,7 @@ async def test_the_owner_sees_and_confirms_only_their_own_connector() -> None:
         assert theirs.status_code == 400
         assert "Only the owner of a connector or an admin" in theirs.text
     mine, other = s.access.rows["s-reader"], s.access.rows["s-other"]
-    assert (mine.state, mine.role, mine.confirmed_by) == ("confirmed", READER, "u-reader")
+    assert (mine.state, mine.role, mine.confirmed_by) == ("confirmed", READER, "ha:u-reader")
     assert (other.state, other.pairing_failures) == ("pending", 0)
     results = [r.arguments["result"] for r in s.records("connector_confirm")]
     assert results == ["ok", "not_allowed"]
@@ -131,7 +131,7 @@ async def test_the_admin_confirms_any_connector_with_the_reader_role() -> None:
         )
         assert done.status_code == 303
     row = s.access.rows["s-other"]
-    assert (row.state, row.role, row.confirmed_by) == ("confirmed", READER, "u-admin")
+    assert (row.state, row.role, row.confirmed_by) == ("confirmed", READER, "ha:u-admin")
 
 
 @pytest.mark.parametrize("code", ["", "12345", "1234567", "abcdef", "12345x"])
@@ -203,7 +203,7 @@ async def test_the_owner_disconnects_only_their_own_connector() -> None:
             )
             assert resp.status_code == 303
     assert s.access.rows["s-other"].revoked_at is None
-    assert s.access.rows["s-reader"].revoked_by == "u-reader"
+    assert s.access.rows["s-reader"].revoked_by == "ha:u-reader"
     outcomes = [r.outcome for r in s.records("connector_disconnect")]
     assert outcomes == ["error", "ok"]
 
