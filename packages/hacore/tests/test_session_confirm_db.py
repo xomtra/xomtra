@@ -295,3 +295,6 @@ def test_the_gui_role_creates_no_connector_and_undoes_no_revocation(pg: Any) -> 
     with pytest.raises(psycopg2.Error) as err:
         _as(pg, GUI, "UPDATE access.session SET revoked_at = NULL WHERE id = 's1'")
     assert err.value.pgcode == "42501"
+    with pytest.raises(psycopg2.Error) as err:
+        _as(pg, GUI, "UPDATE access.session SET revoked_by = 'x' WHERE id = 's1'")
+    assert err.value.pgcode == "42501"

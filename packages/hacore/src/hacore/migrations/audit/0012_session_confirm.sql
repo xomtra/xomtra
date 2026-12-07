@@ -114,7 +114,8 @@ BEGIN
       USING ERRCODE = 'insufficient_privilege';
   END IF;
   IF TG_OP = 'UPDATE' AND OLD.revoked_at IS NOT NULL
-    AND NEW.revoked_at IS DISTINCT FROM OLD.revoked_at THEN
+    AND (NEW.revoked_at, NEW.revoked_by) IS DISTINCT FROM (OLD.revoked_at, OLD.revoked_by)
+  THEN
     RAISE EXCEPTION 'a revocation cannot be changed' USING ERRCODE = 'insufficient_privilege';
   END IF;
   RETURN NEW;
