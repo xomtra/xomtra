@@ -427,3 +427,30 @@ async def test_sign_in_without_refresh_token_is_audited(fake_ha: tuple[FakeHA, s
     async with client_for(app) as client:
         await sign_in(client)
     assert len(unrevoked(audit)) == 1
+
+
+async def test_admin_without_two_factor_lists_before_refusal_and_is_revoked(
+    fake_ha: tuple[FakeHA, str],
+) -> None:
+    """Observation N261-O1, pinned so a change is seen in review: an HA administrator
+    without two-factor (refused by xomtra, ADR 115) still lists HA's users with their own
+    token, before the token is revoked. The list is what that administrator reads in
+    HA anyway; nothing of it reaches the refused browser, and the token is revoked."""
+    fake, url = fake_ha
+    fake.results["auth/current_user"] = {"id": "u1", "name": "Admin One", "is_admin": True}
+    fake.results["config/auth/list"] = [
+        {"id": "u1", "name": "Admin One", "is_active": True, "group_ids": ["system-admin"]},
+        {"id": "u9", "name": "Hidden Name", "is_active": True, "group_ids": ["system-users"]},
+    ]
+    access = MemoryAccessStore()
+    http = HAHttp(fake)
+    app, _ = sign_in_app(url, http, access)
+    async with client_for(app) as client:
+        resp = await sign_in(client)
+        assert resp.status_code != 303  # refused: no session
+        assert "Hidden Name" not in resp.text
+        page = await client.get("/admin/users")
+        assert page.status_code in (302, 303, 401, 403)
+    assert http.revoked == [REFRESH]
+    assert kinds(fake)[: http.received_at_revoke] == ["auth/current_user", "config/auth/list"]
+    assert kinds(fake)[http.received_at_revoke :] == []
