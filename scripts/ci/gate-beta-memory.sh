@@ -108,13 +108,13 @@ oom_kills() { # CGROUP DIR: oom_kill count of the cgroup and everything below it
 }
 sampler() { # CGROUP DIR of the container that runs the analysis
   # Host and job container usage (with page cache), the container's anonymous memory and
-  # the largest resident process in it (the analysis process while it runs).
+  # the largest anonymous memory of one process in it (the analysis while it runs).
   local job=$1 phase_now anon largest
   while :; do
     phase_now=$(cat "$WORK/phase")
     anon=$(awk '$1 == "anon" { print int($2 / 1048576) }' "$job/memory.stat")
     largest=$(cat "$job/cgroup.procs" 2>/dev/null |
-      while read -r pid; do awk '/^VmRSS:/ { print $2 }' "/proc/$pid/status" 2>/dev/null; done |
+      while read -r pid; do awk '/^RssAnon:/ { print $2 }' "/proc/$pid/status" 2>/dev/null; done |
       sort -n | tail -n 1)
     printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$phase_now" \
       $(( $(cat "$CG/memory.current") / 1048576 )) $(( $(cat "$job/memory.current") / 1048576 )) \
@@ -215,7 +215,7 @@ else
 fi
 JOB_CG=$(cg_of "$JOB_CONTAINER")
 [ -n "$JOB_CG" ] || { echo "no cgroup of the job container under $CG" >&2; exit 1; }
-printf 'ts\tphase\thost_mib\tjob_container_mib\tjob_anon_mib\tlargest_rss_mib\n' > "$OUT/samples.tsv"
+printf 'ts\tphase\thost_mib\tjob_container_mib\tjob_anon_mib\tlargest_anon_mib\n' > "$OUT/samples.tsv"
 sampler "$JOB_CG" &
 sampler_pid=$!
 

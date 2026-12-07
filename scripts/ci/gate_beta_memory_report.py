@@ -26,6 +26,9 @@ RESERVE_MARGIN = 1.25  # ADR 125 point 7c: reserve = measured peak + 25 %
 ANALYSIS_RESERVE_MIB = {"compose": 1024, "addon": 512}
 JOB_RESERVE_MIB = 512
 RETRY_TRIGGER = "retry-out-of-memory"
+# The point as ADR 125 point 6 defines it; another size or fewer nights is no evidence.
+GATE_POINT = {"series": 1000, "days": 365, "runs": 3}
+GATE_HOST_MIB = {"compose": 8192, "addon": 4096}
 
 
 def read_steps(path: Path) -> list[dict[str, Any]]:
@@ -47,13 +50,14 @@ def read_steps(path: Path) -> list[dict[str, Any]]:
 def phase_peaks(path: Path) -> dict[str, dict[str, int]]:
     """Per phase of the script, the highest sampled: host and job container usage (with
     page cache), the container's anonymous memory, and that memory less the largest
-    process (``rest_mib``: what is not the analysis while the analysis runs)."""
+    anonymous memory of one process (``rest_mib``: what is not the analysis while it
+    runs)."""
     peaks: dict[str, dict[str, int]] = {}
     keys = ("host_mib", "job_container_mib", "job_anon_mib", "rest_mib")
     with path.open() as f:
         for row in csv.DictReader(f, delimiter="\t"):
             p = peaks.setdefault(row["phase"], dict.fromkeys(keys, 0))
-            anon, largest = int(row["job_anon_mib"] or 0), int(row["largest_rss_mib"] or 0)
+            anon, largest = int(row["job_anon_mib"] or 0), int(row["largest_anon_mib"] or 0)
             sample = {
                 "host_mib": int(row["host_mib"]),
                 "job_container_mib": int(row["job_container_mib"]),
@@ -92,6 +96,14 @@ def find_problems(
     """Everything that makes the point fail: a failed step, an OOM kill anywhere, a
     restart, a failed or retried night, an analysis process stopped for memory."""
     problems = []
+    point = {k: host[k] for k in GATE_POINT}
+    if point != GATE_POINT or host["host_mib"] != GATE_HOST_MIB.get(host["edition"]):
+        problems.append(f"not the point of the gate: {point}, host {host['host_mib']} MiB")
+    firsts = [r for r in runs if r["trigger"] != RETRY_TRIGGER]
+    if len(firsts) != host["runs"]:
+        problems.append(
+            f"{len(firsts)} nightly analyses in the run history instead of {host['runs']}"
+        )
     if len(nightly) != host["runs"]:
         problems.append(f"{len(nightly)} nightly runs instead of {host['runs']}")
     for s in steps:

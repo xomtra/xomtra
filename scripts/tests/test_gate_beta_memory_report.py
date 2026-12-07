@@ -35,7 +35,7 @@ STEPS = ["hourly-0\tingest_hourly\t40\t0\t0"] + [
     for line in (f"nightly-{n}\tcatalog_daily\t900\t0\t0", f"hourly-{n}\tingest_hourly\t40\t0\t0")
 ]
 SAMPLES = [
-    "ts\tphase\thost_mib\tjob_container_mib\tjob_anon_mib\tlargest_rss_mib",
+    "ts\tphase\thost_mib\tjob_container_mib\tjob_anon_mib\tlargest_anon_mib",
     "1\tidle\t2000\t300\t250\t200",
     "2\thourly-0\t2500\t900\t700\t600",
     *(f"{10 + n}\tnightly-{n}\t5000\t2600\t2300\t1900" for n in (1, 2, 3)),
@@ -116,3 +116,19 @@ def test_a_child_stopped_for_memory_fails_even_if_marked_success(tmp_path: Path)
     rc, r = run(tmp_path, runs=[bad, ok_run(), ok_run()])
     assert rc == 1
     assert any("out of memory" in p for p in r["problems"])
+
+
+@pytest.mark.parametrize("count", [0, 2])
+def test_missing_nights_in_the_run_history_fail(tmp_path: Path, count: int) -> None:
+    rc, r = run(tmp_path, runs=[ok_run() for _ in range(count)])
+    assert rc == 1
+    assert any("in the run history instead of 3" in p for p in r["problems"])
+
+
+@pytest.mark.parametrize("host", [{"series": 500}, {"days": 90}, {"runs": 1}, {"host_mib": 16384}])
+def test_another_point_is_no_evidence(tmp_path: Path, host: dict[str, int]) -> None:
+    runs = [ok_run()] * host.get("runs", 3)
+    steps = STEPS[:3] if host.get("runs") == 1 else STEPS
+    rc, r = run(tmp_path, host=host, runs=runs, steps=steps)
+    assert rc == 1
+    assert any("not the point of the gate" in p for p in r["problems"])
