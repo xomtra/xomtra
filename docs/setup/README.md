@@ -15,6 +15,10 @@ LAN or VPN only, personal tokens for Claude Desktop, Claude Code and other MCP c
 2. [Local access](local-access.md) – trust the certificate, issue a token, connect the
    clients. The admin GUI uses a [Home Assistant account](ha-login.md).
 
+Advanced: switch the sign-in of a running installation from Home Assistant to
+[Entra ID](entra-app-registration.md) or back, with what happens to sessions, tokens and
+admins: [switch-sign-in.md](switch-sign-in.md).
+
 Backups and restore: [backup.md](backup.md). To remove it again completely:
 [uninstall](uninstall.md).
 Something does not work, or you need help: [troubleshooting.md](troubleshooting.md)

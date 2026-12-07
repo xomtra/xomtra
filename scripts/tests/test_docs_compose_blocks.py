@@ -20,6 +20,7 @@ DOCS = [
         "troubleshooting.md",
         "entra-app-registration.md",
         "claude-connector.md",
+        "switch-sign-in.md",
     )
 ]
 FIND = "--format '{{.Label \"com.docker.compose.project.working_dir\"}}'"
@@ -39,9 +40,10 @@ BLOCKS = _blocks()
 
 
 def test_guides_have_the_blocks() -> None:
-    # install, address, upgrade, backup (x3), stop, delete, diagnostics, log, Entra switch,
+    # install, address, upgrade, backup (x3), stop, delete, diagnostics, log, switch to Entra
+    # and back to Home Assistant,
     # Cloudflare token, Claude's IP ranges
-    assert len(BLOCKS) == 13
+    assert len(BLOCKS) == 14
 
 
 @pytest.mark.parametrize(("name", "block"), BLOCKS)
@@ -579,9 +581,9 @@ def test_failed_diagnostics_leave_no_file(env: dict[str, str]) -> None:
     assert not list(Path(env["HOME"]).glob("xomtra-diagnostics-*"))
 
 
-# --- Switch to Entra ID (entra-app-registration.md) -------------------------------------
+# --- Switch to Entra ID (switch-sign-in.md) ---------------------------------------------
 
-ENTRA = ("entra-app-registration.md", "XOMTRA_ENTRA_CLIENT_SECRET")
+ENTRA = ("switch-sign-in.md", "XOMTRA_ENTRA_CLIENT_SECRET")
 TENANT = "11111111-2222-3333-4444-555555555555"
 CLIENT = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 SECRET = "Ab8Q~x.y_z-1234567890"
@@ -709,6 +711,65 @@ def test_entra_switch_keeps_a_last_line_without_newline(env: dict[str, str]) -> 
     lines = (stack / ".env").read_text().splitlines()
     assert "XOMTRA_LOCAL_HOST=xomtra.home.arpa" in lines
     assert "XOMTRA_AUTH_MODE=entra" in lines
+
+
+# --- Back to Home Assistant (switch-sign-in.md) ----------------------------------------
+
+BACK = ("switch-sign-in.md", "XOMTRA_HA_URL in .env")
+ENTRA_ENV = (
+    "XOMTRA_AUTH_MODE=entra\n"
+    f"XOMTRA_ENTRA_TENANT_ID={TENANT}\nXOMTRA_ENTRA_CLIENT_ID={CLIENT}\n"
+    # A dummy value, not SECRET: the file is written as plain text like a real .env.
+    "XOMTRA_ENTRA_CLIENT_SECRET=dummy\nXOMTRA_LOCAL_HOST=xomtra.home.arpa\n"
+)
+
+
+def test_back_to_ha_removes_entra_and_recreates_two_services(env: dict[str, str]) -> None:
+    stack = _install(env)
+    with (stack / ".env").open("a") as f:
+        f.write(ENTRA_ENV)
+    before = (stack / ".env").read_text()
+    log = Path(env["STATE"]) / "log"
+    log.write_text("")
+    result = _run(_block(*BACK), env, "1.0.0")
+    assert result.returncode == 0, result.stderr
+    text = (stack / ".env").read_text()
+    assert "XOMTRA_AUTH_MODE" not in text
+    assert "XOMTRA_ENTRA_" not in text
+    assert "XOMTRA_LOCAL_HOST=xomtra.home.arpa" in text.splitlines()
+    assert (stack / ".env").stat().st_mode & 0o777 == 0o600
+    (backup,) = stack.glob(".env.bak-*")
+    assert backup.read_text() == before
+    assert backup.stat().st_mode & 0o777 == 0o600
+    calls = log.read_text().splitlines()
+    assert "docker compose up -d --wait --no-deps mcp admin" in calls
+    assert not [c for c in calls if "force-recreate" in c or c == "docker compose up -d"]
+    assert calls[-1] == "docker compose exec admin xomtra-admin setup-link"
+
+
+def test_back_to_ha_in_public_mode_needs_the_ha_url(env: dict[str, str]) -> None:
+    stack = _install(env)
+    with (stack / ".env").open("a") as f:
+        f.write("XOMTRA_ACCESS_MODE=public\nXOMTRA_HA_URL=\n" + ENTRA_ENV)
+    before = (stack / ".env").read_text()
+    log = Path(env["STATE"]) / "log"
+    log.write_text("")
+    result = _run(_block(*BACK), env, "1.0.0")
+    assert result.returncode != 0
+    assert "XOMTRA_HA_URL" in result.stderr
+    assert (stack / ".env").read_text() == before
+    assert not list(stack.glob(".env.bak-*"))
+    assert "compose up" not in log.read_text()
+    with (stack / ".env").open("a") as f:
+        f.write("XOMTRA_HA_URL=http://homeassistant.local:8123\n")
+    assert _run(_block(*BACK), env, "1.0.0").returncode == 0
+    assert "XOMTRA_HA_URL=http://homeassistant.local:8123" in (stack / ".env").read_text()
+
+
+def test_back_to_ha_without_installation(env: dict[str, str]) -> None:
+    result = _run(_block(*BACK), env, "1.0.0")
+    assert result.returncode != 0
+    assert "No xomtra installation found" in result.stderr
 
 
 # --- The Cloudflare token block (claude-connector.md) --------------------------------------

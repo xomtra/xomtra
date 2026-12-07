@@ -117,7 +117,7 @@ Changing `XOMTRA_AUTH_MODE` (for example from Home Assistant to Entra ID) change
 how new sign-ins are checked. Admin GUI sessions of the other provider end at their
 normal expiry (at most 8 hours), and personal MCP tokens issued by its users keep their
 role until an admin revokes them on **MCP tokens**; the
-[switch guide](setup/entra-app-registration.md#switch-an-existing-installation-to-entra-id)
+[switch guide](setup/switch-sign-in.md)
 asks for that.
 
 The MCP server's database role records who signs in to the Claude connector only through
