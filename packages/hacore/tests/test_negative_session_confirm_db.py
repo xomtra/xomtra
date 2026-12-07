@@ -8,8 +8,11 @@ of xomtra#274, against a real Postgres:
   or to ``http://127.0.0.1`` / ``http://[::1]``: user info, backslashes, the case of the
   scheme, odd ports, other IPv6 forms, ``https://loopback``, percent encoding, control
   characters and other Unicode letters never yield an allowed platform.
-* ``access.session_confirm`` refuses a foreign connector to a Reader (without counting a
-  wrong code), a role other than the owner's own to a non-admin, any code that is not
+* ``access.session_confirm`` (with the review changes b0a85da: the connector of a
+  non-admin owner gets exactly the owner's role, also from an admin; no confirmation
+  for an owner without a role; the fifth wrong code answers ``revoked``) refuses a
+  foreign connector to a Reader (without counting a wrong code), a role other than
+  the owner's own to a non-admin, any code that is not
   exactly the six digits bound to this session, a connector older than an hour, a
   callback whose platform is off, removed, look-alike or not loopback, an owner without
   a role, and an admin whose HA directory is 7-30 days old acting as admin; the fifth
@@ -327,24 +330,12 @@ def test_never_an_allowed_platform(pg: Pg, uri: str) -> None:
     assert not pg.allowed(uri), (uri, pg.platform(uri))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N274-1: lower() in SQL maps U+0130 to i (C.UTF-8, en_US.UTF-8), the browser "
-    "(UTS 46) to i + U+0307; Python lower() differs too",
-)
 def test_dotted_capital_i_is_not_an_i(pg: Pg) -> None:
     uri = "https://claude.a\u0130/cb"
     assert pg.platform(uri) != "claude.ai"
     assert not pg.allowed(uri)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N274-1: an admin-added host with an i in a registrable label is reachable "
-    "through a look-alike callback that the browser sends elsewhere",
-)
 def test_dotted_capital_i_in_an_added_host(pg: Pg) -> None:
     pg.set_platform("mistral.ai", True)
     pg.people()
@@ -464,14 +455,42 @@ def test_an_admin_with_a_fresh_directory_confirms_a_foreign_connector(pg: Pg) ->
 
 
 def test_a_role_given_by_an_admin_does_not_exceed_the_owner(pg: Pg) -> None:
-    """ADR 126 C1/C7: an admin may store Admin on a Reader's connector; the effective
-    role stays the owner's."""
+    """ADR 126 C1 (review of #274, b0a85da): the connector of an owner who is no admin
+    gets exactly the owner's role, also when an admin confirms it."""
     pg.people()
+    pg.run(None, "INSERT INTO access.role (name, description) VALUES ('x.Energy', 'neg')")
     pg.pending()
-    assert pg.confirm(by=BOSS, role=ADMIN) == "ok"
-    assert (
-        pg.one(None, "SELECT access.effective_role(%s, %s, 'confirmed')", (OWNER, ADMIN)) == READER
-    )
+    for role in (ADMIN, "x.Energy"):
+        assert pg.confirm(by=BOSS, role=role) == "not_allowed", role
+    pg.untouched()
+    assert pg.confirm(by=BOSS, role=READER) == "ok"
+    assert pg.state()[:2] == ("confirmed", READER)
+
+
+def test_the_cap_is_the_owners_role_now(pg: Pg) -> None:
+    """An HA admin whose directory is 7-30 days old is Reader now: an Entra admin cannot
+    give their connector Admin; a later promotion of a Reader adds nothing."""
+    pg.people()
+    pg.ha_people(directory_days=10)
+    pg.pending("ha", idp="ha", subject="a")
+    assert pg.confirm(sid="ha", by=BOSS, role=ADMIN) == "not_allowed"
+    pg.untouched("ha")
+    assert pg.confirm(sid="ha", by=BOSS, role=READER) == "ok"
+    pg.pending("e")
+    assert pg.confirm(sid="e", by=BOSS, role=READER) == "ok"
+    pg.run(None, "UPDATE access.entra_user SET role = %s WHERE principal = %s", (ADMIN, OWNER))
+    effective = "SELECT access.effective_role(%s, role, state) FROM access.session WHERE id = 'e'"
+    assert pg.one(None, effective, (OWNER,)) == READER
+
+
+def test_an_admin_owner_chooses_any_live_role(pg: Pg) -> None:
+    """Positive control: the connector of an admin owner takes the role the admin picks."""
+    pg.people()
+    pg.pending("r", subject="t:boss")
+    pg.pending("a", subject="t:boss")
+    assert pg.confirm(sid="r", by=BOSS, role=READER) == "ok"
+    assert pg.confirm(sid="a", by=BOSS, role=ADMIN) == "ok"
+    assert [pg.state(s)[1] for s in ("r", "a")] == [READER, ADMIN]
 
 
 def test_unknown_or_deleted_roles(pg: Pg) -> None:
@@ -501,11 +520,16 @@ def test_a_deactivated_owner_confirms_nothing(pg: Pg) -> None:
 
 
 def test_a_connector_of_a_deactivated_owner_has_no_role_even_if_confirmed(pg: Pg) -> None:
-    """An admin may confirm it (observation O1 of the note); it still acts as whoami."""
+    """O1 of the note, fixed in b0a85da: not even an admin confirms the connector of an
+    owner without a role (Entra deactivated, HA deactivated, HA without a role)."""
     pg.people()
-    pg.pending(subject="t:gone")
-    assert pg.confirm(by=BOSS, role=ADMIN) == "ok"
-    assert pg.one(None, "SELECT access.effective_role(%s, %s, 'confirmed')", (GONE, ADMIN)) is None
+    pg.ha_people()
+    pg.run(GUI, "SELECT access.ha_user_seen('n', 'n', false)")
+    for sid, idp, subject in (("e", "entra", "t:gone"), ("h", "ha", "x"), ("n", "ha", "n")):
+        pg.pending(sid, idp=idp, subject=subject)
+        for role in (READER, ADMIN):
+            assert pg.confirm(sid=sid, by=BOSS, role=role) == "not_allowed", (sid, role)
+        pg.untouched(sid)
 
 
 def test_a_ha_user_without_a_role(pg: Pg) -> None:
@@ -609,13 +633,26 @@ def test_the_fifth_wrong_code_revokes_whoever_typed_them(pg: Pg) -> None:
     pg.pending()
     for by in (OWNER, BOSS, OWNER, BOSS):
         assert pg.confirm(code="000000", by=by) == "wrong_code"
-    assert pg.confirm(code="000000", by=BOSS, role=ADMIN) == "wrong_code"
+    assert pg.confirm(code="000000", by=BOSS, role=ADMIN) == "revoked"
     st = pg.state()
     assert (st[0], st[2], st[3]) == ("pending", True, 5)
     assert pg.one(None, "SELECT revoked_by FROM access.session") == "pairing code"
     for by, role in ((OWNER, READER), (BOSS, ADMIN)):
         assert pg.confirm(by=by, role=role) == "unknown"
     assert pg.state()[3] == 5  # a revoked session counts no more
+    assert pg.confirm(code="000000") == "unknown"  # 'revoked' is said once
+
+
+def test_the_fifth_code_revokes_even_when_it_is_right(pg: Pg) -> None:
+    """After four wrong codes the right one still works, a fifth wrong one never lets a
+    sixth try through, and a right code after revocation says nothing."""
+    pg.people()
+    pg.pending()
+    for _ in range(4):
+        assert pg.confirm(code="000000") == "wrong_code"
+    assert pg.confirm(code="111111") == "revoked"
+    assert pg.confirm() == "unknown"
+    assert pg.state()[0] == "pending"
 
 
 def test_refusals_before_the_code_do_not_reset_the_count(pg: Pg) -> None:
@@ -625,8 +662,9 @@ def test_refusals_before_the_code_do_not_reset_the_count(pg: Pg) -> None:
         assert pg.confirm(code="000000") == "wrong_code"
     assert pg.confirm(by=OTHER) == "not_allowed"
     assert pg.confirm(role=ADMIN) == "not_allowed"  # right code, wrong role
+    assert pg.confirm(by=BOSS, role=ADMIN) == "not_allowed"  # above the owner's role
     assert pg.state()[3] == 4
-    assert pg.confirm(code="000000") == "wrong_code"
+    assert pg.confirm(code="000000") == "revoked"
     assert pg.state()[2] is True
 
 
@@ -713,9 +751,9 @@ def test_a_platform_switched_off_or_removed(pg: Pg) -> None:
     pg.pending("other", callback="https://claude.com/cb")
     pg.set_platform("claude.ai", False)
     assert pg.one(GUI, "SELECT access.remove_platform('grok.com')") == "ok"
-    assert pg.confirm(sid="off", by=BOSS, role=ADMIN) == "platform"
-    assert pg.confirm(sid="gone", by=BOSS, role=ADMIN) == "platform"
-    assert pg.confirm(sid="other", by=BOSS, role=ADMIN) == "ok"  # positive control
+    assert pg.confirm(sid="off", by=BOSS, role=READER) == "platform"
+    assert pg.confirm(sid="gone", by=BOSS, role=READER) == "platform"
+    assert pg.confirm(sid="other", by=BOSS, role=READER) == "ok"  # positive control
 
 
 def test_a_platform_switched_off_between_two_tries(pg: Pg) -> None:

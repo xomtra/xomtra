@@ -72,52 +72,18 @@ AGREE = [
     "",
 ]
 
-# Callbacks where the two normalisations differ today (findings, strict xfail).
-DIFFER = [
-    pytest.param(
-        "https://claude.a\u0130/cb",
-        marks=pytest.mark.xfail(
-            strict=True, raises=AssertionError, reason="N274-1: lower() of U+0130"
-        ),
-        id="dotted-capital-i",
-    ),
-    pytest.param(
-        "https://m\u0130stral.ai/cb",
-        marks=pytest.mark.xfail(
-            strict=True, raises=AssertionError, reason="N274-1: lower() of U+0130"
-        ),
-        id="dotted-capital-i-2",
-    ),
-    pytest.param(
-        "https://claude.ai\n",
-        marks=pytest.mark.xfail(
-            strict=True,
-            raises=AssertionError,
-            reason="N274-2: Python $ matches before a final newline",
-        ),
-        id="final-newline",
-    ),
-    pytest.param(
-        "http://127.0.0.1:8080\n",
-        marks=pytest.mark.xfail(
-            strict=True,
-            raises=AssertionError,
-            reason="N274-2: Python $ matches before a final newline",
-        ),
-        id="final-newline-loopback",
-    ),
-    *[
-        pytest.param(
-            f"https://claude.ai{ch}x.example/cb",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="N274-2: Python \\s and Postgres [[:space:]] differ",
-            ),
-            id=f"space-{ord(ch):04x}",
-        )
-        for ch in ("\u00a0", "\x1c", "\x1f", "\x85")
-    ],
+# Callbacks where the two normalisations differed before c5f4716 (N274-1, N274-2).
+FIXED = [
+    "https://claude.a\u0130/cb",
+    "https://m\u0130stral.ai/cb",
+    "https://claude.ai\n",
+    "http://127.0.0.1:8080\n",
+    "https://claude.ai\u00a0x.example/cb",
+    "https://claude.ai\x1cx.example/cb",
+    "https://claude.ai\x1fx.example/cb",
+    "https://claude.ai\x85x.example/cb",
+    "xhttps://claude.ai/cb",  # the Python pattern has no ^: match() must anchor it
+    "https://claude.ai/cb\n",
 ]
 
 pytestmark = [pytest.mark.postgres, needs_pg]
@@ -156,7 +122,7 @@ def sql_platform() -> Iterator[Any]:
         admin.close()
 
 
-@pytest.mark.parametrize("uri", [*AGREE, *DIFFER])
+@pytest.mark.parametrize("uri", [*AGREE, *FIXED])
 def test_python_and_sql_give_the_same_platform(sql_platform: Any, uri: str) -> None:
     assert callback_platform(uri) == sql_platform(uri)
 
@@ -195,6 +161,14 @@ def _memory(callback: str) -> MemoryAccessStore:
 def test_the_memory_store_refuses_the_same_callbacks(callback: str) -> None:
     store = _memory(callback)
     assert store.confirm_session("p1", "123456", "xomtra.Reader", "u", "entra:t:o") == "platform"
+
+
+def test_the_memory_store_answers_revoked_once() -> None:
+    store = _memory("https://claude.ai/cb")
+    answers = [
+        store.confirm_session("p1", "000000", "xomtra.Reader", "u", "entra:t:o") for _ in range(6)
+    ]
+    assert answers == ["wrong_code"] * 4 + ["revoked", "unknown"]
 
 
 @pytest.mark.parametrize(
