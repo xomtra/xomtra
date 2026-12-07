@@ -27,7 +27,7 @@ from hacore.ha_connection import HAConnection
 from xomtra_mcp.access import MemoryAccessStore
 from xomtra_mcp.admin import app as app_module
 from xomtra_mcp.admin import bootstrap
-from xomtra_mcp.admin.app import AdminApp
+from xomtra_mcp.admin.app import SESSION_COOKIE, AdminApp
 from xomtra_mcp.admin.bootstrap import MemoryBootstrapStore
 from xomtra_mcp.admin.config import AdminSettings
 from xomtra_mcp.admin.instance import MemoryAdminInstanceStore
@@ -129,8 +129,11 @@ def kinds(fake: FakeHA) -> list[str]:
 
 
 def xomtra_logs(caplog: pytest.LogCaptureFixture) -> str:
-    """xomtra's own log lines (the fake HA's websockets debug log shows the token)."""
-    return "\n".join(r.getMessage() for r in caplog.records if not r.name.startswith("websockets"))
+    """Every log line of the process at DEBUG, xomtra's and the websockets client's,
+    except the fake HA's own server log (it shows the token it receives)."""
+    return "\n".join(
+        r.getMessage() for r in caplog.records if not r.name.startswith("websockets.server")
+    )
 
 
 def unrevoked(audit: MemoryAuditSink) -> list[Any]:
@@ -348,7 +351,8 @@ async def test_failed_identity_lists_nothing_and_still_revokes(
     app, _ = sign_in_app(url, http, MemoryAccessStore())
     async with client_for(app) as client:
         resp = await sign_in(client)
-    assert resp.status_code != 303
+        assert resp.status_code == 400  # the sign-in failed page, no session
+        assert SESSION_COOKIE not in client.cookies
     assert "config/auth/list" not in kinds(fake)
     assert http.revoked == [REFRESH]
 
@@ -421,10 +425,10 @@ async def test_sign_in_without_refresh_token_is_audited(fake_ha: tuple[FakeHA, s
 async def test_admin_without_two_factor_lists_before_refusal_and_is_revoked(
     fake_ha: tuple[FakeHA, str],
 ) -> None:
-    """Observation N261-O1, pinned so a change is seen in review: an HA administrator
-    without two-factor (refused by xomtra, ADR 115) still lists HA's users with their own
-    token, before the token is revoked. The list is what that administrator reads in
-    HA anyway; nothing of it reaches the refused browser, and the token is revoked."""
+    """Observation N261-O1, open for the owner: an HA administrator without two-factor
+    (refused by xomtra, ADR 115) still lists HA's users with their own token before it is
+    revoked. Pinned here only what must hold either way: no session, nothing of the list
+    reaches the refused browser, the token is revoked and unused after that."""
     fake, url = fake_ha
     fake.results["auth/current_user"] = {"id": "u1", "name": "Admin One", "is_admin": True}
     fake.results["config/auth/list"] = [
@@ -436,10 +440,15 @@ async def test_admin_without_two_factor_lists_before_refusal_and_is_revoked(
     app, _ = sign_in_app(url, http, access)
     async with client_for(app) as client:
         resp = await sign_in(client)
-        assert resp.status_code != 303  # refused: no session
+        assert resp.status_code == 403  # refused (ADR 115): no session
+        assert SESSION_COOKIE not in client.cookies
         assert "Hidden Name" not in resp.text
         page = await client.get("/admin/users")
-        assert page.status_code in (302, 303, 401, 403)
+        assert page.status_code == 303
+        assert page.headers["location"].endswith("/admin/login")
+        assert "Hidden Name" not in page.text
+    # Whether the listing may happen at all is the owner's decision (N261-O1); these
+    # hold either way: the token is revoked and used for nothing after that.
     assert http.revoked == [REFRESH]
-    assert kinds(fake)[: http.received_at_revoke] == ["auth/current_user", "config/auth/list"]
     assert kinds(fake)[http.received_at_revoke :] == []
+    assert set(kinds(fake)) <= {"auth/current_user", "config/auth/list"}
