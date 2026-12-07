@@ -322,7 +322,8 @@ class Gui:
         self.app = self.admin.build()
 
     async def client(self, sub: str) -> httpx2.AsyncClient:
-        cookie = await self.admin.start_session({"idp": "ha", "sub": sub, "username": sub})
+        # The HA display name differs from the subject, so attribution can be told apart.
+        cookie = await self.admin.start_session({"idp": "ha", "sub": sub, "username": name_of(sub)})
         return httpx2.AsyncClient(
             transport=httpx2.ASGITransport(app=self.app),
             base_url=BASE,
@@ -334,6 +335,10 @@ class Gui:
 
     def results(self) -> list[str]:
         return [r.arguments["result"] for r in self.records("connector_confirm")]
+
+
+def name_of(sub: str) -> str:
+    return f"Name of {sub}"
 
 
 def _confirms(env: Env) -> list[tuple[Any, ...]]:
@@ -359,14 +364,34 @@ async def test_forged_fields_never_change_the_caller_or_the_role(env: Env) -> No
         "s-reader",
         CODE,
         READER,
-        "u-reader",
+        name_of("u-reader"),
         "ha:u-reader",
     )
     row = env.get("s-reader")
-    assert (row["state"], row["role"], row["confirmed_by"]) == ("confirmed", READER, "u-reader")
+    assert (row["state"], row["role"]) == ("confirmed", READER)
+    # The session's user, never a form field (FORGED names u-admin in every spelling).
+    assert row["confirmed_by"] == name_of("u-reader")
     (record,) = gui.records("connector_confirm")
-    assert (record.subject, record.username, record.idp) == ("u-reader", "u-reader", "ha")
+    assert (record.subject, record.username, record.idp) == ("u-reader", name_of("u-reader"), "ha")
     assert record.arguments == {"session": "s-reader", "role": READER, "result": "ok"}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="N277-2: confirmed_by and revoked_by hold the HA display name, not the user",
+)
+async def test_confirmed_by_and_revoked_by_name_the_user(env: Env) -> None:
+    """N277-2 (low): two HA users may share a display name, and a user may rename
+    themselves in HA, so the stored attribution must name the user (principal or
+    subject). The audit record keeps the subject; the session row does not."""
+    gui = Gui(env)
+    async with await gui.client("u-reader") as client:
+        await client.post(CONFIRM, data={"id": "s-reader", "code": CODE}, headers=POST)
+    async with await gui.client("u-other") as client:
+        await client.post(DISCONNECT, data={"id": "s-other"}, headers=POST)
+    assert env.get("s-reader")["confirmed_by"] in ("u-reader", "ha:u-reader")
+    assert env.get("s-other")["revoked_by"] in ("u-other", "ha:u-other")
 
 
 async def test_forged_fields_do_not_open_a_foreign_connector(env: Env) -> None:
@@ -466,7 +491,10 @@ async def test_a_confirmed_connector_keeps_its_role(env: Env) -> None:
     gui = Gui(env)
     async with await gui.client("u-admin") as client:
         page = (await client.get(f"{PREFIX}/tokens")).text
-        assert "id value='s-other'><input name=code" not in page
+        form = "<input type=hidden name=id value='{}'><input name=code"
+        assert form.format("s-reader") in page  # the markup of a pending row
+        assert form.format("s-other") not in page
+        assert "s-other" in page
         resp = await client.post(
             CONFIRM, data={"id": "s-other", "code": CODE, "role": ADMIN}, headers=POST
         )
@@ -475,10 +503,15 @@ async def test_a_confirmed_connector_keeps_its_role(env: Env) -> None:
     assert gui.results() == ["not_pending"]
 
 
-async def test_an_admin_with_a_stale_directory_acts_as_a_reader(env: Env) -> None:
+@pytest.mark.parametrize(
+    "ago",
+    [timedelta(days=7, minutes=5), timedelta(days=10), timedelta(days=29, hours=23)],
+    ids=["7d5m", "10d", "29d23h"],
+)
+async def test_an_admin_with_a_stale_directory_acts_as_a_reader(env: Env, ago: timedelta) -> None:
     """ADR 126 O13: HA's directory listed 7-30 days ago makes an HA admin a Reader for
     connectors; the admin GUI's role choice does not get around it."""
-    env.listed(timedelta(days=10))
+    env.listed(ago)
     gui = Gui(env)
     async with await gui.client("u-admin") as client:
         theirs = await client.post(
@@ -493,6 +526,49 @@ async def test_an_admin_with_a_stale_directory_acts_as_a_reader(env: Env) -> Non
     assert (theirs.status_code, as_admin.status_code, as_reader.status_code) == (400, 400, 303)
     assert env.get("s-other")["state"] == "pending"
     assert (env.get("s-admin")["state"], env.get("s-admin")["role"]) == ("confirmed", READER)
+
+
+@pytest.mark.parametrize(
+    ("ago", "own", "theirs"),
+    [
+        (timedelta(days=6, hours=23), 303, 303),  # positive control: still an admin
+        (timedelta(days=30, minutes=5), 400, 400),  # past 30 days: no role at all
+        (timedelta(days=90), 400, 400),
+    ],
+    ids=["6d23h", "30d5m", "90d"],
+)
+async def test_the_directory_limits_of_an_admin(
+    env: Env, ago: timedelta, own: int, theirs: int
+) -> None:
+    env.listed(ago)
+    gui = Gui(env)
+    async with await gui.client("u-admin") as client:
+        mine = await client.post(
+            CONFIRM, data={"id": "s-admin", "code": CODE, "role": ADMIN}, headers=POST
+        )
+        other = await client.post(
+            CONFIRM, data={"id": "s-other", "code": CODE, "role": READER}, headers=POST
+        )
+    assert (mine.status_code, other.status_code) == (own, theirs)
+    expected = "confirmed" if own == 303 else "pending"
+    assert env.get("s-admin")["state"] == env.get("s-other")["state"] == expected
+    assert env.get("s-other")["failures"] == 0
+
+
+async def test_a_stale_directory_admin_still_has_the_admin_gui(env: Env) -> None:
+    """O277-3, by design and pinned: the admin GUI's role comes from the HA sign-in of
+    this session (HA confirms is_admin at every sign-in, ADR 098 N5), not from the
+    directory deadlines, which limit connectors and tokens (ADR 126 O13). Such an admin
+    keeps the admin GUI, so the page lists every connector with the role choice, but the
+    database refuses what the deadline forbids (tests above)."""
+    env.listed(timedelta(days=10))
+    gui = Gui(env)
+    async with await gui.client("u-admin") as client:
+        page = (await client.get(f"{PREFIX}/tokens")).text
+        users = await client.get(f"{PREFIX}/users")
+    assert "s-other" in page
+    assert "name=role" in page
+    assert users.status_code == 200  # the whole admin GUI, not only this page
 
 
 # ---- malformed codes never count (L4 of #274) -------------------------------------------
@@ -592,9 +668,9 @@ async def test_without_the_attempt_audit_the_store_is_never_called(env: Env) -> 
     assert (row["state"], row["failures"]) == ("pending", 0)
 
 
-async def test_a_confirmation_always_has_its_attempt_in_the_audit(env: Env) -> None:
+async def test_the_attempt_is_audited_when_the_answer_audit_fails(env: Env) -> None:
     """The answer's audit fails after the store confirmed: the attempt is in the audit
-    (fail-closed holds for the call; see O277-1 for the answer)."""
+    (fail-closed holds for the call). What the user is told is N277-1 below."""
     gui = Gui(env)
     real_write = gui.audit.write
 
@@ -612,6 +688,30 @@ async def test_a_confirmation_always_has_its_attempt_in_the_audit(env: Env) -> N
     assert attempt.arguments == {"session": "s-reader", "role": READER}
 
 
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="N277-1: a confirmed connector is answered with 503 and has no answer audit",
+)
+async def test_a_failed_answer_audit_does_not_hide_a_confirmation(env: Env) -> None:
+    """N277-1 (low): when only the answer's audit fails, the connector is confirmed but
+    the user reads "unavailable" and may retry or give up while it has access. Either
+    the answer is audited (e.g. retried) or the user is told the connector is confirmed."""
+    gui = Gui(env)
+    real_write = gui.audit.write
+
+    async def only_attempts(record: Any) -> None:
+        if record.tool == "admin:connector_confirm":
+            raise AuditError("down")
+        await real_write(record)
+
+    async with await gui.client("u-reader") as client:
+        gui.audit.write = only_attempts  # type: ignore[method-assign]
+        resp = await client.post(CONFIRM, data={"id": "s-reader", "code": CODE}, headers=POST)
+    if env.get("s-reader")["state"] == "confirmed":
+        assert resp.status_code != 503
+
+
 # ---- disconnect ------------------------------------------------------------------------
 
 
@@ -627,7 +727,7 @@ async def test_a_reader_disconnects_only_their_own_connector(env: Env) -> None:
     assert admin_route.status_code == 403
     for sid in ("s-other", "s-admin"):
         assert env.get(sid)["revoked_at"] is None
-    assert env.get("s-reader")["revoked_by"] == "u-reader"
+    assert env.get("s-reader")["revoked_by"] == name_of("u-reader")
     assert [args[0] for args in _revokes(env)] == ["s-reader", "s-reader"]
     outcomes = [r.outcome for r in gui.records("connector_disconnect")]
     assert outcomes == ["error", "error", "error", "ok", "error"]
@@ -642,7 +742,7 @@ async def test_the_own_route_disconnects_only_own_connectors_even_for_an_admin(e
             f"{PREFIX}/access/disconnect", data={"id": "s-other"}, headers=POST
         )
         assert anyone.status_code == 303
-    assert env.get("s-other")["revoked_by"] == "u-admin"
+    assert env.get("s-other")["revoked_by"] == name_of("u-admin")
     (record,) = gui.records("connector_disconnect")
     assert record.outcome == "error"
 
@@ -734,7 +834,7 @@ async def test_cross_site_posts_and_gets_do_nothing(env: Env) -> None:
                 assert resp.status_code == 403
         for path in (CONFIRM, DISCONNECT):
             resp = await client.get(f"{path}?id=s-reader&code={CODE}")
-            assert resp.status_code in (404, 405)
+            assert resp.status_code == 405
     assert not env.calls
     row = env.get("s-reader")
     assert (row["state"], row["failures"], row["revoked_at"]) == ("pending", 0, None)
@@ -752,4 +852,5 @@ async def test_a_connector_name_from_the_client_is_escaped(env: Env, user: str) 
         page = (await client.get(f"{PREFIX}/tokens")).text
     assert "<script>alert(1)" not in page
     assert "<img src=x" not in page
-    assert "&lt;script&gt;" in page
+    assert "'\"><img" not in page  # no quote breakout
+    assert "&#x27;&quot;&gt;&lt;img src=x onerror=alert(2)&gt;" in page
