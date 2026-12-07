@@ -171,7 +171,8 @@ the signed-in admin GUI session, removes any spaces from the code and refuses on
 not six digits before the database counts it, and audits `admin:connector_confirm_attempt` before and
 `admin:connector_confirm` with the answer after (wrong codes and the revocation too,
 never the code); a confirmation whose answer cannot be audited is disconnected again. A user who is no admin confirms with their own role and disconnects
-only their own connectors (`admin:connector_disconnect`). Until the MCP server records
+only their own connectors (`admin:connector_disconnect_attempt` before,
+`admin:connector_disconnect` after; no audit, no disconnect). Until the MCP server records
 pending connectors (a later release) every connector is created confirmed.
 
 The policy (`xomtra_mcp/policy.yaml`, ADR 038) maps roles to tools, data views, hidden
