@@ -634,20 +634,34 @@ async def test_admin_sign_in_lists_ha_users_with_own_token(fake_ha: tuple[FakeHA
 
     fake, url = fake_ha
     fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True, **TWO_FACTOR}
-    fake.results["config/auth/list"] = [
+    events: list[str] = []
+    listing = [
         {"id": "u1", "name": "Jana", "is_active": True, "group_ids": ["system-admin"]},
         {"id": "u2", "name": "Petr", "is_active": False, "group_ids": ["system-users"]},
     ]
+    fake.handlers["config/auth/list"] = lambda msg: events.append("list") or listing
+
+    class Recording(FakeHAHttp):
+        def handler(self, request: httpx2.Request) -> httpx2.Response:
+            if request.url.path == "/auth/revoke":
+                events.append("revoke")
+            return super().handler(request)
+
     access = MemoryAccessStore()
     access.ha_user_seen("u2", "Petr", False)
-    http = FakeHAHttp()
-    app, _, _ = make_app(url, http, access=access)
+    http = Recording()
+    app, audit, _ = make_app(url, http, access=access)
     async with client_for(app) as client:
         assert (await sign_in(client)).status_code == 303
+    refreshed = [r for r in audit.records if r.tool == "admin:ha_directory"]
+    assert [r.arguments for r in refreshed] == [
+        {"source": "sign_in", "listed": 2, "inactive": 1, "admins": 1, "recorded": 1}
+    ]
     users = {u.ha_user_id: u for u in access.ha_users()}
     assert users["u2"].directory_at is not None
     assert not users["u2"].is_active
     assert http.revoked == ["refresh-1"]
+    assert events == ["list", "revoke"]  # with the admin's token, before it is revoked
     kinds = [m["type"] for m in fake.received]
     assert kinds.index("config/auth/list") > kinds.index("auth/current_user")
 
@@ -696,6 +710,51 @@ async def test_overview_and_connection_warn_about_an_admin_data_account(
             page = await client.get(path)
             assert page.status_code == 200, path
             assert "is an administrator of Home Assistant" in page.text, path
-        fake.results["auth/current_user"] = {"id": "x", "name": "xomtra", "is_admin": False}
+        fake.results["auth/current_user"] = {
+            "id": "x",
+            "name": "xomtra",
+            "is_admin": False,
+            "is_owner": False,
+        }
         page = await client.get("/admin/ha")
         assert "is an administrator of Home Assistant" not in page.text
+
+
+async def test_failed_check_of_the_data_account_is_unknown_not_plain(
+    fake_ha: tuple[FakeHA, str],
+) -> None:
+    """Review R2: a check that could not run is reported as unknown, not as "no admin"."""
+    from xomtra_mcp.admin import status
+    from xomtra_mcp.admin.app import data_account_warning
+
+    fake, url = fake_ha
+    for registry in ("floor", "area", "label", "device", "entity"):
+        fake.results[f"config/{registry}_registry/list"] = []
+    fake.errors["auth/current_user"] = ("unknown_error", "boom")
+    ha = await status.ha_status(url, VALID_TOKEN)
+    assert ha["ok"]
+    assert ha["data_admin"] is None
+    assert "could not check" in data_account_warning(ha)
+    supervisor = {"configured": True, "ok": True}  # the add-on: not checked, no note
+    assert data_account_warning(supervisor) == ""
+
+
+async def test_unrevoked_token_of_an_unreadable_user_is_audited(
+    fake_ha: tuple[FakeHA, str],
+) -> None:
+    """Review R3: HA does not say who the user is and the revocation fails too."""
+    fake, url = fake_ha
+    fake.errors["auth/current_user"] = ("unknown_error", "boom")
+
+    class NoRevoke(FakeHAHttp):
+        def handler(self, request: httpx2.Request) -> httpx2.Response:
+            if request.url.path == "/auth/revoke":
+                return httpx2.Response(500)
+            return super().handler(request)
+
+    app, audit, _ = make_app(url, NoRevoke())
+    async with client_for(app) as client:
+        resp = await sign_in(client)
+    assert resp.status_code == 400
+    unrevoked = [r for r in audit.records if r.error == "Home Assistant token not revoked"]
+    assert [(r.tool, r.subject, r.outcome) for r in unrevoked] == [("admin:login", None, "error")]

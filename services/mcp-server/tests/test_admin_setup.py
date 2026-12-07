@@ -340,7 +340,12 @@ async def test_setup_with_a_plain_token_does_not_warn(
     codes = MemoryBootstrapStore()
     code = codes.issue(bootstrap.SETUP)
     app, _, _, _ = make_app(monkeypatch, codes)
-    fake.results["auth/current_user"] = {"id": "x", "name": "xomtra", "is_owner": False}
+    fake.results["auth/current_user"] = {
+        "id": "x",
+        "name": "xomtra",
+        "is_admin": False,
+        "is_owner": False,
+    }
     async with client_for(app) as client:
         done = await client.post(
             "/admin/setup", data={"code": code, "url": ha_url, "token": VALID_TOKEN}

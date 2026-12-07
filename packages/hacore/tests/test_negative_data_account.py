@@ -4,8 +4,8 @@ Written by another session than the change (ADR 104): an administrator's or owne
 data token is only warned about whenever a service connects; nothing is refused and a
 failed check never stops the ingest. The add-on's Supervisor connection is not checked.
 
-Finding N261-3 (the Supervisor connection is told from the URL by a substring) is a
-strict xfail: it passes once fixed.
+Finding N261-3 (the Supervisor connection is told from the URL by a substring) was
+fixed in the PR; its test now passes.
 """
 
 from __future__ import annotations
@@ -71,9 +71,8 @@ async def test_privileged_account_is_warned_and_the_connection_goes_on(
         ("result", None),
         ("result", ["is_admin", True]),
         ("result", "admin"),
-        ("result", {"is_admin": "true"}),
     ],
-    ids=["unauthorized", "unknown-command", "none", "list", "string", "string-true"],
+    ids=["unauthorized", "unknown-command", "none", "list", "string"],
 )
 async def test_failed_or_odd_check_never_raises(
     fake_ha: tuple[FakeHA, str], caplog: pytest.LogCaptureFixture, broken: tuple[str, Any]
@@ -90,6 +89,33 @@ async def test_failed_or_odd_check_never_raises(
         assert found is None or not found.privileged
         assert await ha.get_states() is None  # the connection stays usable
     assert WARNING not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {"id": "x", "is_admin": "true", "is_owner": False},
+        {"id": "x", "is_admin": False, "is_owner": 1},
+        {"id": "x", "is_admin": None, "is_owner": False},
+        {"id": "x", "is_owner": False},
+        {"id": "x"},
+    ],
+    ids=["admin-string", "owner-int", "admin-null", "admin-missing", "both-missing"],
+)
+async def test_unclear_flags_count_as_privileged_and_only_warn(
+    fake_ha: tuple[FakeHA, str], caplog: pytest.LogCaptureFixture, reply: dict[str, Any]
+) -> None:
+    """Fail-closed flags (review round 1 of #261): a flag that is missing or not a JSON
+    bool counts as set. Release N only warns: nothing is refused, the connection goes on."""
+    fake, url = fake_ha
+    fake.results["auth/current_user"] = reply
+    async with HAClient(url, VALID_TOKEN) as ha:
+        with caplog.at_level(logging.WARNING, logger="hacore"):
+            found = await check_data_account(ha, url)
+        assert found is not None
+        assert found.privileged
+        assert await ha.get_states() is None  # the connection stays usable
+    assert WARNING in caplog.text
 
 
 async def test_connection_lost_during_the_check_does_not_raise(
@@ -134,11 +160,6 @@ def test_compose_addresses_are_checked(url: str) -> None:
     assert not through_supervisor(url)
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    strict=True,
-    reason="N261-3: through_supervisor() matches '://supervisor/core' anywhere in the URL",
-)
 @pytest.mark.parametrize(
     "url",
     [
