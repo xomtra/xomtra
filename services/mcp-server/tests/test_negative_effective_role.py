@@ -215,7 +215,10 @@ def test_memory_store_spoofed_principals_have_no_role() -> None:
     store.directory_listed_at = datetime.now(UTC) - timedelta(days=40)
     for p in ("HA:a", " ha:a", "ha:a ", "ha-ingress:a", "a", "entra:a", ""):
         assert store.owner_role(p) is None, p
-    assert (store.owner_role("ha:a"), store.owner_role("ha:r")) == (READER, None)
+    # ADR 126 C2 (review of #264, H1): after 30 days nobody has a role.
+    assert (store.owner_role("ha:a"), store.owner_role("ha:r")) == (None, None)
+    store.directory_listed_at = datetime.now(UTC) - timedelta(days=20)
+    assert (store.owner_role("ha:a"), store.owner_role("ha:r")) == (READER, READER)
 
 
 def test_memory_store_deadlines_and_deactivation() -> None:
@@ -232,7 +235,7 @@ def test_memory_store_deadlines_and_deactivation() -> None:
     store.directory_listed_at = datetime.now(UTC) - timedelta(days=7, seconds=5)
     assert roles() == (READER, READER)
     store.directory_listed_at = datetime.now(UTC) - timedelta(days=30, seconds=5)
-    assert roles() == (READER, None)
+    assert roles() == (None, None)  # C2: whoami after 30 days
     # A fresh listing that shows Alena deactivated: nothing, not even Reader.
     store.ha_directory_sync([DirectoryEntry("a", False, True), DirectoryEntry("r", True, False)])
     assert roles() == (None, READER)
@@ -284,17 +287,10 @@ async def test_requests_after_a_sign_in_carry_the_effective_role(
     assert checked is not None
     assert checked.claims["roles"] == [READER]
     store.directory_listed_at = datetime.now(UTC) - timedelta(days=40)
-    checked = await verifier.verify_token(token)
-    assert checked is not None
-    assert checked.claims["roles"] == [READER]
+    # C2 (review of #264, H1): after 30 days no role, the request is refused.
+    assert await verifier.verify_token(token) is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N264-2: the sign-in takes roles_for (map + listed role), not the effective "
-    "role: it is accepted and audited with a role the requests then do not get",
-)
 async def test_the_sign_in_reports_the_effective_role(fake_ha: tuple[FakeHA, str]) -> None:
     """A user without an effective role (directory older than 30 days) is refused at the
     sign-in, and an administrator with an old directory signs in as Reader: the sign-in's

@@ -407,8 +407,12 @@ class HomeAssistantTokenVerifier(TokenVerifier):
                 raise RefusedError(
                     "This sign-in has ended (disconnected or expired): connect again"
                 )
-            claims["sid"] = sid
-            claims["session_expires_at"] = row.expires_at.astimezone(UTC).isoformat()
+            # ADR 126 C: the role of the sign-in is the session's effective role, as on
+            # every request after it (review of #264, N264-2).
+            state = await self._store_call(self.store.session_check, sid)  # type: ignore[union-attr]
+            if state is None:
+                raise RefusedError("This sign-in was not recorded: connect again")
+            return await self.session_claims(state)
         return claims
 
     def _seen(self, user: HAUser) -> str | None:

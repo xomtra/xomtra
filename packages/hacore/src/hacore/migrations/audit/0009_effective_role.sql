@@ -8,20 +8,33 @@
 --   owner xomtra.Admin               -> the stored role
 --   any other owner role R           -> R
 --
--- With Home Assistant accounts the owner's role also depends on how fresh HA's user
--- directory is (O13): xomtra.Admin holds only while the directory is younger than
--- 7 days (then xomtra.Reader), any other role only while it is younger than 30 days
--- (then none). xomtra's own HA account is no administrator (ADR 126 D), so the
--- directory comes from the sign-ins of HA administrators to the admin GUI.
+-- With Home Assistant accounts (mode ha) the owner's role also depends on how fresh
+-- HA's user directory is (O13, C2): xomtra.Admin holds only while the directory is
+-- younger than 7 days (then xomtra.Reader), every role only while it is younger than
+-- 30 days (then none). xomtra's own HA account is no administrator (ADR 126 D), so the
+-- directory comes from the sign-ins of HA administrators to the admin GUI. The add-on
+-- (Ingress) lists it through the Supervisor and has no deadlines (HLD 9).
 
 -- When the admin GUI last recorded HA's user directory. It starts at this upgrade, so
 -- an installation gets the full deadlines from now on.
+-- deadlines: false only where the admin GUI runs behind Ingress (the add-on).
 CREATE TABLE IF NOT EXISTS access.ha_directory (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-  listed_at timestamptz NOT NULL DEFAULT now()
+  listed_at timestamptz NOT NULL DEFAULT now(),
+  deadlines boolean NOT NULL DEFAULT true
 );
 INSERT INTO access.ha_directory (singleton) VALUES (true) ON CONFLICT DO NOTHING;
 GRANT SELECT ON access.ha_directory TO ${audit_admin_user};
+
+-- Set by the admin GUI from its sign-in mode (true for ha, false for Ingress).
+CREATE OR REPLACE FUNCTION access.ha_directory_deadlines(enabled boolean)
+RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
+  UPDATE access.ha_directory SET deadlines = enabled
+  WHERE deadlines IS DISTINCT FROM enabled
+$f$;
+REVOKE ALL ON FUNCTION access.ha_directory_deadlines(boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION access.ha_directory_deadlines(boolean) TO ${audit_admin_user};
 
 CREATE OR REPLACE FUNCTION access.ha_directory_sync(users jsonb)
 RETURNS integer
@@ -51,14 +64,16 @@ CREATE OR REPLACE FUNCTION access.owner_role(p text)
 RETURNS text
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
   SELECT CASE
-    WHEN s.r IS NULL OR p NOT LIKE 'ha:%' THEN s.r
-    WHEN s.r = 'xomtra.Admin' THEN
-      CASE WHEN s.listed > now() - interval '7 days' THEN s.r ELSE 'xomtra.Reader' END
-    WHEN s.listed > now() - interval '30 days' THEN s.r
+    WHEN s.r IS NULL OR p NOT LIKE 'ha:%' OR NOT s.deadlines THEN s.r
+    WHEN NOT coalesce(s.listed > now() - interval '30 days', false) THEN NULL
+    WHEN s.r = 'xomtra.Admin' AND NOT coalesce(s.listed > now() - interval '7 days', false)
+      THEN 'xomtra.Reader'
+    ELSE s.r
   END
   -- No row (never listed): no deadline is met.
-  FROM (SELECT access.principal_role(p) AS r,
-    (SELECT d.listed_at FROM access.ha_directory d) AS listed) s
+  FROM (SELECT access.principal_role(p) AS r, d.listed_at AS listed,
+      coalesce(d.deadlines, true) AS deadlines
+    FROM (SELECT 1) one LEFT JOIN access.ha_directory d ON true) s
 $f$;
 
 CREATE OR REPLACE FUNCTION access.effective_role(p text, stored text, state text)
@@ -67,6 +82,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f
   SELECT CASE
     WHEN s.o IS NULL OR stored IS NULL OR state IS DISTINCT FROM 'confirmed' THEN NULL
     WHEN s.o = 'xomtra.Admin' THEN stored
+    -- An Admin with an old directory (7-30 days): Admin accesses act as Reader, an
+    -- access with another stored role keeps it (no more than it had).
+    WHEN s.o = 'xomtra.Reader' AND access.principal_role(p) = 'xomtra.Admin' THEN
+      CASE WHEN stored = 'xomtra.Admin' THEN 'xomtra.Reader' ELSE stored END
     ELSE s.o
   END
   FROM (SELECT access.owner_role(p) AS o) s
@@ -84,6 +103,21 @@ GRANT EXECUTE ON FUNCTION access.effective_role(text, text, text) TO ${audit_adm
 UPDATE access.token
 SET expires_at = least(coalesce(expires_at, 'infinity'), now() + interval '30 days')
 WHERE user_principal IS NULL AND revoked_at IS NULL;
+
+-- A token inserted without an owner after this upgrade (only the development mode
+-- without sign-in issues one) ends within 30 days too (review of #264, N264-1).
+CREATE OR REPLACE FUNCTION access.token_without_owner()
+RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $f$
+BEGIN
+  NEW.expires_at := least(coalesce(NEW.expires_at, 'infinity'), now() + interval '30 days');
+  RETURN NEW;
+END
+$f$;
+REVOKE ALL ON FUNCTION access.token_without_owner() FROM PUBLIC;
+DROP TRIGGER IF EXISTS token_without_owner ON access.token;
+CREATE TRIGGER token_without_owner BEFORE INSERT ON access.token
+  FOR EACH ROW WHEN (NEW.user_principal IS NULL) EXECUTE FUNCTION access.token_without_owner();
 
 CREATE OR REPLACE FUNCTION access.verify_token(digest bytea)
 RETURNS TABLE (id text, owner text, description text, role text, created_at timestamptz,

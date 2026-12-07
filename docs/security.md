@@ -133,12 +133,15 @@ listing of HA's user directory.
 session, gets one role, worked out only in the audit database
 (`access.effective_role()`): no role while its owner has none or is deactivated, while
 the access is not confirmed or has no stored role; the stored role if the owner is
-`xomtra.Admin`; otherwise the owner's role. With Home Assistant accounts the owner's role
-also needs a fresh user directory (`access.owner_role()`): `xomtra.Admin` only while the
-directory was listed less than 7 days ago (then `xomtra.Reader`), any other role less
-than 30 days ago (then none). An HA administrator's sign-in to the admin GUI lists it.
-Tokens issued before ADR 097 B (without an owner) keep their fixed role and end 30 days
-after the upgrade to this version at the latest.
+`xomtra.Admin`; otherwise the owner's role. With the Home Assistant sign-in
+(`XOMTRA_AUTH_MODE=ha`) the owner's role also needs a fresh user directory
+(`access.owner_role()`): `xomtra.Admin` only while the directory was listed less than
+7 days ago (then the admin's accesses with the stored role `xomtra.Admin` act as
+`xomtra.Reader`, others keep their stored role), and every role only less than 30 days
+ago (then none). An HA administrator's sign-in to the admin GUI lists it. The add-on
+(Ingress) lists it through the Supervisor and has no deadlines. Tokens without an owner
+(issued before ADR 097 B, or later without a sign-in in development) keep their fixed
+role and end 30 days after the upgrade or their issue at the latest.
 
 The policy (`xomtra_mcp/policy.yaml`, ADR 038) maps roles to tools, data views, hidden
 entities, hidden columns and a row limit. `tools/list` shows only allowed tools;

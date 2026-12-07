@@ -78,10 +78,11 @@ def session_ends(
 
 
 def capped(role: str | None, cap: str | None) -> str | None:
-    """The role of a token: its user's role, at most its cap (ADR 097 B)."""
-    if role is None:
+    """The role of a token: its user's role, at most its cap (ADR 097 B); none without
+    either (as access.effective_role)."""
+    if role is None or cap is None:
         return None
-    if cap is None or cap == ADMIN:
+    if cap == ADMIN:
         return role
     return cap if role == ADMIN else role
 
@@ -185,6 +186,8 @@ class AccessStore(Protocol):
 
     def ha_directory_sync(self, users: list[DirectoryEntry]) -> int: ...
 
+    def ha_directory_deadlines(self, enabled: bool) -> None: ...
+
     # users of xomtra (ADR 097 B)
     def entra_user_seen(
         self, user: str, name: str | None, username: str | None, app_role: str | None
@@ -226,6 +229,7 @@ class MemoryAccessStore:
     unseeded: set[str] = field(default_factory=set)
     # access.ha_directory.listed_at: starts with the store, like at the upgrade.
     directory_listed_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    directory_deadlines: bool = True
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def ha_user_seen(self, ha_user_id: str, name: str, is_admin: bool) -> str | None:
@@ -289,13 +293,16 @@ class MemoryAccessStore:
     def owner_role(self, user: str) -> str | None:
         """access.owner_role in memory: principal_role with the deadlines of HA's user
         directory (ADR 126 O13); e.g. MemoryTokenStore.role_of."""
-        role = self.principal_role(user)
-        if role is None or not user.startswith("ha:"):
+        role = self._role_of(user)
+        if role is None or not user.startswith("ha:") or not self.directory_deadlines:
             return role
         age = datetime.now(UTC) - self.directory_listed_at
-        if role == ADMIN:
-            return role if age < DIRECTORY_ADMIN_DAYS else READER
-        return role if age < DIRECTORY_USER_DAYS else None
+        if age >= DIRECTORY_USER_DAYS:
+            return None
+        return READER if role == ADMIN and age >= DIRECTORY_ADMIN_DAYS else role
+
+    def ha_directory_deadlines(self, enabled: bool) -> None:
+        self.directory_deadlines = enabled
 
     def ha_users(self) -> list[HAUserAccess]:
         return sorted((replace(u) for u in self.users.values()), key=lambda u: u.name.casefold())
@@ -376,6 +383,9 @@ class MemoryAccessStore:
         return True
 
     def principal_role(self, user: str) -> str | None:
+        return self._role_of(user)
+
+    def _role_of(self, user: str) -> str | None:
         if user.startswith("ha:"):
             ha = self.users.get(user[3:])
             if ha is None or not ha.is_active:
@@ -539,6 +549,9 @@ class PostgresAccessStore:
         )
         rows = self._run("SELECT access.ha_directory_sync(%s::jsonb)", (payload,))
         return int(rows[0][0]) if rows else 0
+
+    def ha_directory_deadlines(self, enabled: bool) -> None:
+        self._run("SELECT access.ha_directory_deadlines(%s)", (enabled,))
 
     def entra_user_seen(
         self, user: str, name: str | None, username: str | None, app_role: str | None

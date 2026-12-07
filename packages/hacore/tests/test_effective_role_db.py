@@ -123,8 +123,9 @@ def test_effective_role_table(pg: tuple[Any, str]) -> None:
 
 
 def test_deadlines_of_the_directory(pg: tuple[Any, str]) -> None:
-    """O13: Admin only with a directory younger than 7 days (then Reader), other roles
-    younger than 30 days (then none); Entra users have no directory and no deadline."""
+    """O13, C2: Admin only with a directory younger than 7 days (then Reader), every
+    role only younger than 30 days (then none, also a degraded admin); Entra users have
+    no directory and no deadline."""
     connect, db = pg
     _migrate(connect, db)
     _users(connect)
@@ -144,17 +145,18 @@ def test_deadlines_of_the_directory(pg: tuple[Any, str]) -> None:
     _directory_age(connect, 29.9)
     assert owners() == [READER, READER, ADMIN, READER]
     _directory_age(connect, 30)
-    assert owners() == [READER, None, ADMIN, READER]
+    assert owners() == [None, None, ADMIN, READER]
+    assert _effective(connect, "ha:a", ADMIN) is None
     # A new listing restores the roles; an empty one records nothing.
     _as(connect, None, "DELETE FROM access.ha_directory")  # also a lost row: no deadline met
-    assert owners() == [READER, None, ADMIN, READER]
+    assert owners() == [None, None, ADMIN, READER]
     _as(
         connect,
         None,
         "INSERT INTO access.ha_directory (listed_at) VALUES (now() - '40 days'::interval)",
     )
     _as(connect, GUI, "SELECT access.ha_directory_sync('[]'::jsonb)")
-    assert owners() == [READER, None, ADMIN, READER]
+    assert owners() == [None, None, ADMIN, READER]
     _as(
         connect,
         GUI,
@@ -194,7 +196,46 @@ def test_tokens_follow_the_effective_role(pg: tuple[Any, str]) -> None:
     _directory_age(connect, 8)
     assert roles() == [READER, READER, READER, ADMIN]
     _directory_age(connect, 31)
-    assert roles() == [READER, READER, None, ADMIN]
+    assert roles() == [None, None, None, ADMIN]
+
+
+def test_old_directory_never_widens_a_stored_role(pg: tuple[Any, str]) -> None:
+    """Review of #264 (M2): an Admin with a directory 7-30 days old acts as Reader on
+    Admin accesses; an access with another stored role keeps that role."""
+    connect, db = pg
+    _migrate(connect, db)
+    _users(connect)
+    _directory_age(connect, 8)
+    assert _effective(connect, "ha:a", ADMIN) == READER
+    assert _effective(connect, "ha:a", READER) == READER
+    assert _effective(connect, "ha:a", "x.Energy") == "x.Energy"
+    # A non-admin keeps their own role, whatever is stored.
+    assert _effective(connect, "ha:r", "x.Energy") == READER
+    _directory_age(connect, 30)
+    assert _effective(connect, "ha:a", "x.Energy") is None
+
+
+def test_add_on_has_no_deadlines(pg: tuple[Any, str]) -> None:
+    """HLD 9, review of #264 (M3): behind Ingress the admin GUI turns the deadlines off;
+    only it may (not the MCP server)."""
+    psycopg2 = pytest.importorskip("psycopg2")
+    connect, db = pg
+    _migrate(connect, db)
+    _users(connect)
+    _directory_age(connect, 40)
+    assert _effective(connect, "ha:a", ADMIN) is None
+    with pytest.raises(psycopg2.Error) as err:
+        _as(connect, MCP, "SELECT access.ha_directory_deadlines(false)")
+    assert err.value.pgcode == "42501"
+    _as(connect, GUI, "SELECT access.ha_directory_deadlines(false)")
+    assert _effective(connect, "ha:a", ADMIN) == ADMIN
+    assert _effective(connect, "ha:r", ADMIN) == READER
+    _as(connect, GUI, "SELECT access.ha_directory_deadlines(true)")
+    assert _effective(connect, "ha:a", ADMIN) is None
+    # Migrating again keeps the setting of the admin GUI.
+    _as(connect, GUI, "SELECT access.ha_directory_deadlines(false)")
+    _migrate(connect, db)
+    assert _one(connect, GUI, "SELECT deadlines FROM access.ha_directory") is False
 
 
 def test_upgrade_ends_tokens_without_an_owner(pg: tuple[Any, str]) -> None:

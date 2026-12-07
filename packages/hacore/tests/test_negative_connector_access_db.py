@@ -575,7 +575,8 @@ def test_who_reads_the_admin_flag_of_ha_users(pg: tuple[Any, str]) -> None:
         "WHERE p.prosrc ~ 'principal_role' ORDER BY 1",
     )
     # ADR 126 C: through access.owner_role (directory deadlines) and effective_role.
-    assert [r[0] for r in users] == ["access.owner_role"]
+    # effective_role reads principal_role for a degraded admin (review of #264, M2).
+    assert [r[0] for r in users] == ["access.effective_role", "access.owner_role"]
     assert _as(
         connect,
         None,

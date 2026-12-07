@@ -175,7 +175,7 @@ def test_a_spoofed_principal_has_no_role(pg: Any) -> None:
     admin's role without them (nor with them)."""
     migrate(pg)
     people(pg)
-    directory_age(pg, 40)  # Admin only as Reader now
+    directory_age(pg, 20)  # Admin only as Reader now
     for p in ("HA:a", "Ha:a", " ha:a", "ha:a ", "ha:%", "ha:_", "ha-ingress:a", "entra:a", "a"):
         assert owner(pg, p) is None, p
         assert effective(pg, p, ADMIN) is None, p
@@ -322,14 +322,14 @@ def test_a_rerun_of_the_migrations_does_not_renew_the_directory(pg: Any) -> None
     people(pg)
     directory_age(pg, 40)
     migrate(pg)
-    assert (owner(pg, "ha:a"), owner(pg, "ha:r")) == (READER, None)
+    assert (owner(pg, "ha:a"), owner(pg, "ha:r")) == (None, None)  # C2: whoami
     # Even the step's own SQL run again (e.g. a repaired schema) keeps the old age.
     rerun_effective_role_sql(pg)
-    assert (owner(pg, "ha:a"), owner(pg, "ha:r")) == (READER, None)
+    assert (owner(pg, "ha:a"), owner(pg, "ha:r")) == (None, None)  # C2: whoami
     # A lost row stays lost: no deadline is met, also after another run.
     run(pg, None, "DELETE FROM access.ha_directory")
     migrate(pg)
-    assert (owner(pg, "ha:a"), owner(pg, "ha:r")) == (READER, None)
+    assert (owner(pg, "ha:a"), owner(pg, "ha:r")) == (None, None)  # C2: whoami
 
 
 def test_odd_listings_do_not_renew_the_directory(pg: Any) -> None:
@@ -342,7 +342,7 @@ def test_odd_listings_do_not_renew_the_directory(pg: Any) -> None:
         # Refusing the listing is fine, stamping it is not.
         with contextlib.suppress(psycopg2.Error):
             run(pg, GUI, "SELECT access.ha_directory_sync(%s::jsonb)", (listing,))
-        assert owner(pg, "ha:a") == READER, listing
+        assert owner(pg, "ha:a") is None, listing  # C2: whoami after 30 days
         assert owner(pg, "ha:r") is None, listing
 
 
@@ -358,7 +358,7 @@ def test_the_admin_gui_cannot_set_the_directory_clock(pg: Any) -> None:
         "UPDATE access.ha_user SET directory_at = now(), is_admin = true",
     ):
         refused(pg, GUI, sql)
-    assert (owner(pg, "ha:a"), owner(pg, "ha:r")) == (READER, None)
+    assert (owner(pg, "ha:a"), owner(pg, "ha:r")) == (None, None)  # C2: whoami
 
 
 def test_tokens_and_sessions_of_one_owner_expire_together(pg: Any) -> None:
@@ -387,7 +387,7 @@ def test_tokens_and_sessions_of_one_owner_expire_together(pg: Any) -> None:
     directory_age(pg, 7.01)
     assert both() == [READER, READER, READER, READER]
     directory_age(pg, 30.01)
-    assert both() == [READER, None, READER, None]
+    assert both() == [None, None, None, None]  # C2: whoami after 30 days
 
 
 # ---- tokens without an owner -----------------------------------------------------------
@@ -471,12 +471,6 @@ def test_only_the_admin_gui_writes_tokens(pg: Any) -> None:
     assert cols == [("revoked_at",), ("revoked_by",)]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N264-1: the admin GUI's role may still insert a token without an owner and "
-    "without an end after the upgrade; verify_token then gives its fixed role forever",
-)
 def test_no_new_token_without_an_owner_after_the_upgrade(pg: Any) -> None:
     """ADR 126 C: tokens without an owner (from before ADR 097 B) end 30 days after the
     upgrade. A token without an owner issued later (an old admin GUI during a rolling

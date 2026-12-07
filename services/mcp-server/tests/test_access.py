@@ -335,7 +335,10 @@ async def test_directory_deadlines_of_tokens_and_sessions() -> None:
     access.directory_listed_at = datetime.now(UTC) - timedelta(days=7, seconds=1)
     assert roles() == ("xomtra.Reader", "xomtra.Reader", "xomtra.Reader", "xomtra.Admin")
     access.directory_listed_at = datetime.now(UTC) - timedelta(days=30, seconds=1)
-    assert roles() == ("xomtra.Reader", None, "xomtra.Reader", "xomtra.Admin")
+    assert roles() == (None, None, None, "xomtra.Admin")
+    access.ha_directory_deadlines(False)  # the add-on (Ingress): no deadlines
+    assert roles() == ("xomtra.Admin", "xomtra.Reader", "xomtra.Admin", "xomtra.Admin")
+    access.ha_directory_deadlines(True)
     access.ha_directory_sync([DirectoryEntry("a", True, True), DirectoryEntry("r", True, False)])
     assert roles() == ("xomtra.Admin", "xomtra.Reader", "xomtra.Admin", "xomtra.Admin")
     old = access.directory_listed_at = datetime.now(UTC) - timedelta(days=8)
@@ -874,9 +877,9 @@ async def test_connector_claims_follow_the_effective_role() -> None:
     assert await roles("s-a") == ["xomtra.Reader"]
     assert await roles("s-r") == ["xomtra.Reader"]
     store.directory_listed_at = datetime.now(UTC) - timedelta(days=31)
-    assert await roles("s-a") == ["xomtra.Reader"]
-    with pytest.raises(ha_auth.RefusedError, match="no access"):
-        await roles("s-r")
+    for sid in ("s-a", "s-r"):
+        with pytest.raises(ha_auth.RefusedError, match="no access"):
+            await roles(sid)
 
 
 @pytest.mark.skipif(not os.environ.get("XOMTRA_TEST_PG_DSN"), reason="needs XOMTRA_TEST_PG_DSN")
