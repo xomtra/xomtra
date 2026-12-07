@@ -38,11 +38,6 @@ def test_privileged_is_admin_or_owner(reply: dict[str, object], privileged: bool
     assert account.privileged is privileged
 
 
-@pytest.fixture(autouse=True)
-def _fresh_rate_limit(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(data_account, "_last_warning", None)
-
-
 def test_warning_is_rate_limited(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(logging.WARNING, logger="hacore.data_account"):
         data_account.warn_privileged()

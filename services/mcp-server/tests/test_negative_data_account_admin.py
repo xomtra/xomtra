@@ -9,7 +9,7 @@ and docs/setup/ha-login.md:
   and only before that token is revoked; the token is used for nothing after revocation;
 - a sign-in whose HA token stayed unrevoked is written to the audit, without the token.
 
-Findings of this review are strict xfails (N261-1, N261-2): they pass once fixed.
+Findings of this review (N261-1, N261-2) were fixed in the PR; their tests now pass.
 """
 
 from __future__ import annotations
@@ -400,10 +400,6 @@ async def test_unrevoked_token_of_a_refused_user_is_audited(
     assert [r.subject for r in unrevoked(audit)] == ["u2"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="N261-1: identity not read and revocation failed -> no audit record (user is None)",
-)
 async def test_unrevoked_token_without_identity_is_audited(fake_ha: tuple[FakeHA, str]) -> None:
     fake, url = fake_ha
     fake.errors["auth/current_user"] = ("unknown_error", "boom")
@@ -413,11 +409,6 @@ async def test_unrevoked_token_without_identity_is_audited(fake_ha: tuple[FakeHA
     assert len(unrevoked(audit)) == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="N261-2: no refresh token from HA -> nothing to revoke, counted as revoked, "
-    "the access token stays valid and is not audited",
-)
 async def test_sign_in_without_refresh_token_is_audited(fake_ha: tuple[FakeHA, str]) -> None:
     fake, url = fake_ha
     fake.results["auth/current_user"] = ADMIN

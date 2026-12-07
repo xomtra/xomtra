@@ -237,8 +237,8 @@ def data_account_warning(ha: dict[str, Any]) -> str:
     refused by a later release); empty when it is not or was not checked."""
     if "data_admin" in ha and ha["data_admin"] is None:
         return (
-            "<p class=warn>xomtra could not check whether its Home Assistant account is "
-            "an administrator of Home Assistant (it must not be one).</p>"
+            "<p class=warn>xomtra could not check the rights of its Home Assistant "
+            "account (it must have no administrator rights).</p>"
         )
     if not ha.get("data_admin"):
         return ""

@@ -4,8 +4,8 @@ Written by another session than the change (ADR 104): an administrator's or owne
 data token is only warned about whenever a service connects; nothing is refused and a
 failed check never stops the ingest. The add-on's Supervisor connection is not checked.
 
-Finding N261-3 (the Supervisor connection is told from the URL by a substring) is a
-strict xfail: it passes once fixed.
+Finding N261-3 (the Supervisor connection is told from the URL by a substring) was
+fixed in the PR; its test now passes.
 """
 
 from __future__ import annotations
@@ -134,10 +134,6 @@ def test_compose_addresses_are_checked(url: str) -> None:
     assert not through_supervisor(url)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="N261-3: through_supervisor() matches '://supervisor/core' anywhere in the URL",
-)
 @pytest.mark.parametrize(
     "url",
     [
