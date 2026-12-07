@@ -145,6 +145,13 @@ ago (then none). An HA administrator's sign-in to the admin GUI lists it. The ad
 (issued before ADR 097 B, or later without a sign-in in development) keep their fixed
 role and end 30 days after the upgrade or their issue at the latest.
 
+**Allowed platforms** (ADR 126 O14). The page **MCP tokens → Allowed platforms**
+(admin only) keeps the exact callback hosts whose OAuth connectors may be confirmed
+(`access.platform`; prefilled claude.ai, claude.com, grok.com, chatgpt.com and
+deepseek.com, local apps on 127.0.0.1 and [::1] off). No subdomains or wildcards;
+removing a host stops new confirmations, existing access stays. Every change is audited
+as `admin:platform`. Only the admin GUI's database role reads or changes the list.
+
 The policy (`xomtra_mcp/policy.yaml`, ADR 038) maps roles to tools, data views, hidden
 entities, hidden columns and a row limit. `tools/list` shows only allowed tools;
 `tools/call` checks the tool again (`guard.py`).
