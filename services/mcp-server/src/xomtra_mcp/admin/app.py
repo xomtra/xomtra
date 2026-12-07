@@ -2484,15 +2484,16 @@ class AdminApp:
         if not self._connectors_shown():
             return ""
         is_admin = ADMIN in (user.get("roles") or [])
+        mine = user.get("principal")
+        if not is_admin and not mine:
+            return ""
         try:
-            sessions = await asyncio.to_thread(self.access.sessions)
+            # Everyone else's own connectors by owner, not from the newest of all (N-047).
+            sessions = await asyncio.to_thread(self.access.sessions, None if is_admin else mine)
         except AccessStoreError:
             return "<p class=bad>The access store or audit is unavailable.</p>"
-        if not is_admin:
-            mine = user.get("principal")
-            sessions = [s for s in sessions if mine and principal(s.idp, s.subject) == mine]
-            if not sessions:
-                return ""
+        if not is_admin and not sessions:
+            return ""
         return self._connectors_section(sessions, is_admin)
 
     def _confirm_form(self, session_id: str, is_admin: bool) -> str:
@@ -2745,11 +2746,11 @@ class AdminApp:
             await self._audit(
                 "connector_disconnect_attempt", user, arguments={"session": session_id}
             )
-            own = {
-                s.id
-                for s in await asyncio.to_thread(self.access.sessions)
-                if mine and principal(s.idp, s.subject) == mine
-            }
+            own = (
+                {s.id for s in await asyncio.to_thread(self.access.sessions, mine)}
+                if mine
+                else set()
+            )
             done = session_id in own and await asyncio.to_thread(
                 self.access.revoke_session, session_id, mine
             )

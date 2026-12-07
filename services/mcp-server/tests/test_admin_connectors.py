@@ -375,3 +375,23 @@ async def test_a_store_error_still_answers_the_attempt() -> None:
     assert resp.status_code == 503
     (answer,) = s.records("connector_confirm")
     assert answer.arguments["result"] == "store"
+
+
+async def test_an_old_own_connector_is_found_behind_500_newer_ones() -> None:
+    """N-047: the own connectors are looked up by owner, not filtered from the 500
+    newest connectors of everyone."""
+    s = Setup()
+    old = datetime.now(UTC) - timedelta(days=3)
+    s.pending("s-reader", "u-reader", old)
+    for i in range(501):
+        s.pending(f"s-other-{i}", "u-other")
+    assert "s-reader" not in {x.id for x in s.access.sessions()[:500]}
+    async with await s.client("u-reader") as client:
+        page = await client.get(f"{PREFIX}/tokens")
+        assert "s-reader" in page.text
+        assert "s-other-0" not in page.text
+        resp = await client.post(
+            f"{PREFIX}/connectors/disconnect", data={"id": "s-reader"}, headers=POST
+        )
+    assert resp.status_code == 303
+    assert s.access.rows["s-reader"].revoked_by == "ha:u-reader"

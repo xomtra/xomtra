@@ -223,7 +223,10 @@ class AccessStore(Protocol):
         self, ha_user_id: str, role: str | None, changed_by: str | None
     ) -> bool: ...
 
-    def sessions(self) -> list[SessionInfo]: ...
+    def sessions(self, owner: str | None = None) -> list[SessionInfo]:
+        """Connector sessions, newest first: all (at most 500), or every one of ``owner``
+        (a principal), looked up by the owner, not filtered from the newest."""
+        ...
 
     def revoke_session(self, session_id: str, revoked_by: str | None) -> bool: ...
 
@@ -415,9 +418,13 @@ class MemoryAccessStore:
         user.role, user.changed_at, user.changed_by = role, datetime.now(UTC), changed_by
         return True
 
-    def sessions(self) -> list[SessionInfo]:
+    def sessions(self, owner: str | None = None) -> list[SessionInfo]:
         return sorted(
-            (self._effective(r) for r in self.rows.values() if r.kind == CONNECTOR),
+            (
+                self._effective(r)
+                for r in self.rows.values()
+                if r.kind == CONNECTOR and (owner is None or principal(r.idp, r.subject) == owner)
+            ),
             key=lambda r: r.created_at,
             reverse=True,
         )
@@ -667,18 +674,29 @@ class PostgresAccessStore:
         )
         return bool(rows)
 
-    def sessions(self) -> list[SessionInfo]:
+    def sessions(self, owner: str | None = None) -> list[SessionInfo]:
         # expires_at as the MCP server applies it (ADR 098 O1); columns in the order of
         # SESSION_COLUMNS, which SessionInfo(*r) relies on.
-        rows = self._run(
+        select = (
             "SELECT s.id, s.idp, s.subject, s.name, s.created_at, "
             "access.session_ends(s.idp, s.created_at, s.expires_at, u.directory_at), "
             "s.last_used_at, s.revoked_at, s.revoked_by, s.kind, s.role, s.state, "
             "s.callback, s.confirmed_at, s.confirmed_by FROM access.session s "
             "LEFT JOIN access.ha_user u ON u.ha_user_id = s.subject WHERE s.kind = %s "
-            "ORDER BY s.created_at DESC LIMIT 500",
-            (CONNECTOR,),
         )
+        if owner is None:
+            rows = self._run(select + "ORDER BY s.created_at DESC LIMIT 500", (CONNECTOR,))
+        else:
+            # Every connector of the owner, not only those among the newest (N-047);
+            # the reverse of principal().
+            idp, _, subject = owner.partition(":")
+            idps = {"ha": ("ha", "ha-ingress"), "entra": ("entra",)}.get(idp)
+            if idps is None or not subject:
+                return []
+            rows = self._run(
+                select + "AND s.idp = ANY(%s) AND s.subject = %s ORDER BY s.created_at DESC",
+                (CONNECTOR, list(idps), subject),
+            )
         return [SessionInfo(*r) for r in rows]
 
     def confirm_session(

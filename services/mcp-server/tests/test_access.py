@@ -1108,6 +1108,14 @@ def _last_admin_through_the_store(admin: PostgresAccessStore) -> None:
             admin.set_entra_user_role("entra:t:b", role, "adm", by)
 
 
+def _sessions_by_owner(admin: PostgresAccessStore) -> None:
+    """The own connectors by owner, not from the newest of all (N-047)."""
+    assert [x.id for x in admin.sessions("ha:u1")] == ["rt-1"]
+    assert [x.id for x in admin.sessions("entra:t:o")] == ["e-1"]
+    for nobody in ("ha:", "ha:u2", "entra:t:x", "u1", "x:u1", ""):
+        assert admin.sessions(nobody) == [], nobody
+
+
 @pytest.mark.skipif(not os.environ.get("XOMTRA_TEST_PG_DSN"), reason="needs XOMTRA_TEST_PG_DSN")
 def test_postgres_store_session_without_the_directory() -> None:
     """ADR 098 O1 against the migrated audit database, through PostgresAccessStore: the
@@ -1179,6 +1187,7 @@ def test_postgres_store_session_without_the_directory() -> None:
         by_id = {s.id: s for s in admin.sessions()}
         assert not by_id["rt-1"].active()
         assert by_id["e-1"].active()
+        _sessions_by_owner(admin)
         _confirmation_through_the_store(admin, psycopg2.connect(dsn, dbname=name))
     finally:
         with su.cursor() as cur:
