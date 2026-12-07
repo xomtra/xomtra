@@ -2416,8 +2416,9 @@ class AdminApp:
 
     async def platforms_post(self, request: Request, user: dict[str, Any]) -> Response:
         form = await self._form(request)
-        action, typed = form.get("action", ""), form.get("host", "")[:300]
-        host = host_name(typed)
+        action, typed = form.get("action", ""), form.get("host", "")
+        # Checked whole: a long value is refused, never cut to a host (N272-3).
+        host = host_name(typed) if len(typed) <= 300 else None
         try:
             if action not in {"on", "off", "remove"} or host is None:
                 # A refused attempt is recorded too, without a change.

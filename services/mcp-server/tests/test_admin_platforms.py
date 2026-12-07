@@ -106,6 +106,7 @@ async def test_the_page_lists_adds_switches_and_removes() -> None:
         {"action": "on", "host": "*.example.org"},
         {"action": "on", "host": "https://example.org"},
         {"action": "on", "host": "192.0.2.1"},
+        {"action": "on", "host": "evil.example" + " " * 300 + "x"},
         {"action": "on"},
         {"action": "drop", "host": "example.org"},
     ],
