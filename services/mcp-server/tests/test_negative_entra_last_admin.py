@@ -23,7 +23,7 @@ import os
 import time
 import uuid
 from collections.abc import AsyncIterator, Iterator
-from contextlib import closing, suppress
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -36,8 +36,6 @@ from pydantic import SecretStr
 
 from xomtra_mcp import ha_auth
 from xomtra_mcp.access import (
-    AccessStoreError,
-    DirectoryEntry,
     EntraRoles,
     LastAdminError,
     MemoryAccessStore,
@@ -183,15 +181,17 @@ async def test_a2a_a_reader_stays_a_reader_with_the_admin_app_role() -> None:
     async with client_for(entra_app(entra, access, audit)) as client:
         assert (await entra_sign_in(client, entra)).status_code == 303
         users = await client.get("/admin/access")
-        assert users.status_code in {302, 303, 403}  # not the admin page Users
+        assert users.status_code == 403  # not the admin page Users
         change = await client.post(
             "/admin/access/role", data={"id": who("boss"), "role": ""}, headers=ORIGIN
         )
-        assert change.status_code in {302, 303, 403}
+        assert change.status_code == 403
     assert access.principal_role(who()) == READER
     assert access.principal_role(who("boss")) == ADMIN
     (login,) = [r for r in audit.records if r.tool == "admin:login"]
     assert login.roles == [READER]
+    refused = [(r.tool, r.decision) for r in audit.records if r.tool != "admin:login"]
+    assert refused == [("admin:access", "denied"), ("admin:access_role", "denied")]
 
 
 # ---- Entra at the MCP server -----------------------------------------------------------
@@ -231,7 +231,7 @@ async def test_a2a_mcp_takes_no_role_from_the_entra_token(claims: dict[str, Any]
     "idp",
     [
         f"https://sts.windows.net/{TENANT}/",
-        "https://sts.windows.net/9188040d-6c67-4c5b-b112-36a304b66dad/",
+        "https://sts.windows.net/00000000-0000-0000-0000-000000000003/",
         "live.com",
     ],
 )
@@ -389,9 +389,11 @@ def _outcome(resp: httpx2.Response) -> str:
 
 
 @needs_pg
-async def test_a2b_a_deactivated_admin_cannot_demote_the_last_active_admin(pg: Pg) -> None:
-    """The signed-in admin was deactivated by the owner of the schema meanwhile; the
-    remaining active admin is the last one and keeps the role."""
+async def test_a2b_a_deactivated_admin_s_session_changes_no_role(pg: Pg) -> None:
+    """The signed-in admin was deactivated by the owner of the schema meanwhile: the
+    session no longer counts (or the last-admin rule refuses), and the remaining active
+    admin keeps the role. The last-admin refusal itself (409, audit) is pinned by the
+    concurrent test above and by the store tests."""
     store = pg.gui()
     for oid in ("a", "b"):
         store.entra_user_seen(who(oid), oid, oid, None)
@@ -430,12 +432,6 @@ class FakeHAClient:
         return type(self).reply
 
 
-async def _listed(monkeypatch: pytest.MonkeyPatch, reply: Any) -> Any:
-    monkeypatch.setattr(ha_auth, "HAClient", FakeHAClient)
-    FakeHAClient.reply = reply
-    return await ha_auth.list_ha_users("http://ha.invalid", "t")
-
-
 def _stale(pg: Pg) -> PostgresAccessStore:
     store = pg.gui()
     store.ha_user_seen("a", "A", True)
@@ -449,11 +445,18 @@ def _renewed(pg: Pg) -> bool:
     return bool(rows[0][0])
 
 
-async def _sync(store: PostgresAccessStore, users: Any) -> None:
-    if users:  # AdminApp.sync_directory: no users, no listing
-        entries = [DirectoryEntry(u.id, u.is_active, u.is_admin) for u in users.values()]
-        with suppress(AccessStoreError):  # a refusal of the database counts
-            await asyncio.to_thread(store.ha_directory_sync, entries)
+async def _sync(pg: Pg, monkeypatch: pytest.MonkeyPatch, reply: Any) -> Any:
+    """The admin GUI's own path: AdminApp.sync_directory with its HAUserDirectory and
+    list_ha_users against a fake HA reply, into the real PostgresAccessStore."""
+    monkeypatch.setattr(ha_auth, "HAClient", FakeHAClient)
+    FakeHAClient.reply = reply
+
+    async def connection() -> tuple[str, str]:
+        return "http://ha.invalid", "t"
+
+    app = AdminApp(_ha_settings(), data=None, audit=MemoryAuditSink(), access=_stale(pg))
+    app._directory = ha_auth.HAUserDirectory(connection, cache_seconds=0)
+    return await app.sync_directory()
 
 
 @needs_pg
@@ -464,8 +467,7 @@ async def _sync(store: PostgresAccessStore, users: Any) -> None:
 async def test_a_wrong_reply_of_ha_renews_nothing(
     pg: Pg, monkeypatch: pytest.MonkeyPatch, reply: Any
 ) -> None:
-    store = _stale(pg)
-    await _sync(store, await _listed(monkeypatch, reply))
+    assert await _sync(pg, monkeypatch, reply) is None
     assert not _renewed(pg)
     assert pg.rows("SELECT ha_user_id, is_active, is_admin FROM access.ha_user ORDER BY 1") == [
         ("a", True, True),
@@ -476,13 +478,16 @@ async def test_a_wrong_reply_of_ha_renews_nothing(
 @needs_pg
 async def test_a_real_listing_still_renews(pg: Pg, monkeypatch: pytest.MonkeyPatch) -> None:
     """Control for the tests above: HA's own shape."""
-    store = _stale(pg)
     reply = [
         {"id": "a", "name": "A", "is_owner": True, "is_active": True, "group_ids": []},
-        {"id": "b", "name": "B", "is_owner": False, "is_active": True, "group_ids": []},
+        {"id": "b", "name": "B", "is_owner": False, "is_active": False, "group_ids": []},
     ]
-    await _sync(store, await _listed(monkeypatch, reply))
+    assert await _sync(pg, monkeypatch, reply) == 2
     assert _renewed(pg)
+    assert pg.rows("SELECT ha_user_id, is_active, is_admin FROM access.ha_user ORDER BY 1") == [
+        ("a", True, True),
+        ("b", False, False),
+    ]
 
 
 @needs_pg
@@ -490,10 +495,14 @@ async def test_a_real_listing_still_renews(pg: Pg, monkeypatch: pytest.MonkeyPat
 async def test_an_entry_with_a_wrong_id_renews_nothing(
     pg: Pg, monkeypatch: pytest.MonkeyPatch, bad_id: Any
 ) -> None:
-    store = _stale(pg)
     reply = [{"id": "a", "is_owner": True, "is_active": True}, {"id": bad_id}]
-    await _sync(store, await _listed(monkeypatch, reply))
+    assert await _sync(pg, monkeypatch, reply) is None
     assert not _renewed(pg)
+    # The users the partial listing left out keep their state (no deactivation).
+    assert pg.rows("SELECT ha_user_id, is_active FROM access.ha_user ORDER BY 1") == [
+        ("a", True),
+        ("b", True),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -508,8 +517,10 @@ async def test_an_entry_with_a_wrong_id_renews_nothing(
 async def test_flags_of_the_wrong_type_give_no_admin_and_no_activity(
     monkeypatch: pytest.MonkeyPatch, entry: dict[str, Any]
 ) -> None:
-    users = await _listed(monkeypatch, [entry])
-    assert users is None or not users or (not users["a"].is_admin and not users["a"].is_active)
+    monkeypatch.setattr(ha_auth, "HAClient", FakeHAClient)
+    FakeHAClient.reply = [entry]
+    users = await ha_auth.list_ha_users("http://ha.invalid", "t")
+    assert users is None  # the whole reply is refused (review of #268, M1)
 
 
 # ---- warnings ------------------------------------------------------------------------------
@@ -562,7 +573,7 @@ async def test_no_directory_age_warning_without_the_ha_sign_in(mode: str) -> Non
             "entra_client_secret": SecretStr("secret"),
         }
         if mode == "entra"
-        else {"ingress_proxy": "172.30.32.2"}
+        else {"ingress_proxy": "192.0.2.10"}
     )
     app = AdminApp(
         _ha_settings(auth_mode=mode, **extra), data=None, audit=MemoryAuditSink(), access=access

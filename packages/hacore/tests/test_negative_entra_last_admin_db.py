@@ -161,6 +161,13 @@ def test_seen_takes_the_app_role_argument_from_nobody(pg: Any) -> None:
         with pytest.raises(psycopg2.Error) as err:
             _as(pg, role, "SELECT access.entra_user_seen('entra:t:x', 'X', 'x', %s)", (ADMIN,))
         assert err.value.pgcode == "42501", role
+    public = _as(
+        pg,
+        None,
+        "SELECT has_function_privilege('public', "
+        "'access.entra_user_seen(text, text, text, text)'::regprocedure, 'EXECUTE')",
+    )
+    assert public == [(False,)]
 
 
 # ---- A2b: the last active admin ------------------------------------------------------
@@ -455,6 +462,7 @@ def test_a_well_formed_listing_still_renews(pg: Any) -> None:
         '[{"id": "a", "is_active": true, "is_admin": "false"}]',
         # N268-3 (rest) fixed in 0010: both flags are required.
         '[{"id": "a", "is_active": true}]',
+        '[{"id": "a", "is_admin": true}]',
     ],
 )
 def test_flags_that_are_no_json_booleans_are_the_wrong_shape(pg: Any, listing: str) -> None:
