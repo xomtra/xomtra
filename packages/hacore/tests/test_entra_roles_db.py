@@ -57,6 +57,22 @@ def pg() -> Iterator[Any]:
         admin.close()
 
 
+# Review of #268: every change names its caller. Fixtures make an admin through the
+# setup link and change other roles as an active admin: the user itself, another Entra
+# admin, else a Home Assistant admin.
+SET_ROLE = (
+    "SELECT access.set_entra_user_role(%s, %s, 'adm', CASE WHEN %s = 'xomtra.Admin' "
+    "THEN 'setup:one-time-code' ELSE coalesce((SELECT principal FROM access.entra_user "
+    "WHERE role = 'xomtra.Admin' AND is_active ORDER BY principal = %s DESC, principal "
+    "LIMIT 1), (SELECT 'ha:' || ha_user_id FROM access.ha_user "
+    "WHERE is_admin AND is_active ORDER BY 1 LIMIT 1)) END)"
+)
+
+
+def _role_args(p: str, role: str | None) -> tuple[str, str | None, str | None, str]:
+    return (p, role, role, p)
+
+
 def _as(connect: Any, role: str | None, sql: str, args: tuple[Any, ...] = ()) -> list[Any]:
     with closing(connect()) as conn, conn, conn.cursor() as cur:
         if role:
@@ -66,7 +82,7 @@ def _as(connect: Any, role: str | None, sql: str, args: tuple[Any, ...] = ()) ->
 
 
 def _set(connect: Any, p: str, role: str | None) -> str:
-    return _as(connect, GUI, "SELECT access.set_entra_user_role(%s, %s, 'adm')", (p, role))[0][0]
+    return _as(connect, GUI, SET_ROLE, _role_args(p, role))[0][0]
 
 
 def _seen(connect: Any, p: str, app_role: str | None) -> Any:
@@ -114,7 +130,9 @@ def test_two_admins_demoting_each_other_at_once(pg: Any) -> None:
     try:
         cur = first.cursor()
         cur.execute(f"SET ROLE {GUI}")
-        cur.execute("SELECT access.set_entra_user_role('entra:t:a', %s, 'b')", (READER,))
+        cur.execute(
+            "SELECT access.set_entra_user_role('entra:t:a', %s, 'b', 'entra:t:a')", (READER,)
+        )
         results["a"] = cur.fetchone()[0]
 
         def other() -> None:
@@ -133,7 +151,11 @@ def test_two_admins_demoting_each_other_at_once(pg: Any) -> None:
     assert admins == [(1,)]
 
 
-def _set_by(connect: Any, p: str, role: str | None, by: str) -> str:
+def psycopg2_errors() -> Any:
+    return pytest.importorskip("psycopg2.errors")
+
+
+def _set_by(connect: Any, p: str, role: str | None, by: str | None) -> str:
     sql = "SELECT access.set_entra_user_role(%s, %s, 'adm', %s)"
     return _as(connect, GUI, sql, (p, role, by))[0][0]
 
@@ -148,6 +170,14 @@ def test_only_known_roles_and_admin_callers(pg: Any) -> None:
     _as(pg, None, "INSERT INTO access.role (name, deleted_at) VALUES ('x.Gone', now())")
     assert _set(pg, "entra:t:b", "x.Gone") == "unknown_role"
     assert _set_by(pg, "entra:t:b", READER, "entra:t:b") == "not_admin"
+    # A missing caller is refused; the setup link may only make an admin.
+    for role in (READER, None, ADMIN):
+        assert _set_by(pg, "entra:t:b", role, None) == "not_admin"
+    for role in (READER, None):
+        assert _set_by(pg, "entra:t:a", role, "setup:one-time-code") == "not_admin"
+    sql = "SELECT access.set_entra_user_role('entra:t:b', 'xomtra.Reader', 'adm')"
+    with pytest.raises(psycopg2_errors().UndefinedFunction):  # no default caller
+        _as(pg, GUI, sql)
     assert _set_by(pg, "entra:t:b", READER, "entra:t:nobody") == "not_admin"
     assert _set_by(pg, "entra:t:b", READER, "entra:t:a") == "ok"
     assert _as(pg, None, "SELECT role FROM access.entra_user WHERE principal = 'entra:t:b'") == [
@@ -201,7 +231,7 @@ def test_no_direct_update_of_entra_users(pg: Any) -> None:
                 _as(pg, role, sql)
             assert err.value.pgcode == "42501", (role, sql)
     with pytest.raises(psycopg2.Error) as err:
-        _as(pg, MCP, "SELECT access.set_entra_user_role('entra:t:a', NULL, 'x')")
+        _as(pg, MCP, "SELECT access.set_entra_user_role('entra:t:a', NULL, 'x', 'entra:t:a')")
     assert err.value.pgcode == "42501"
 
 
@@ -217,6 +247,11 @@ def test_no_direct_update_of_entra_users(pg: Any) -> None:
         '[{"id":"a","is_active":"yes"}]',
         '[{"id":"a","is_admin":1}]',
         '[{"id":"a","is_admin":true}]',  # N268-3: both flags are required
+        # Not an array: changes nothing and raises no error (review of #268).
+        '{"id":"a","is_active":true,"is_admin":true}',
+        '"a"',
+        "7",
+        "null",
     ],
 )
 def test_malformed_listings_change_nothing(pg: Any, listing: str) -> None:
@@ -254,3 +289,60 @@ def test_token_without_owner_is_audited(pg: Any) -> None:
         "FROM audit.tool_call WHERE tool = 'access:token_without_owner'",
     )
     assert rows == [("late", "insert", True)]
+
+
+def test_ownerless_tokens_are_audited_once_at_the_upgrade() -> None:
+    """Review of #268: migration 0010 writes one audit row for every active token without
+    an owner that exists before it; revoked and owned tokens, and tokens already in the
+    audit, get none."""
+    psycopg2 = pytest.importorskip("psycopg2")
+    assert DSN
+    name = f"ent_{uuid.uuid4().hex[:12]}"
+    root = psycopg2.connect(DSN)
+    root.autocommit = True
+    with root.cursor() as cur:
+        cur.execute(f"CREATE DATABASE {name}")
+
+    def connect() -> Any:
+        return psycopg2.connect(DSN, dbname=name)
+
+    def upgrade(*, before: bool) -> None:
+        audit = mig.load("audit")
+        if before:
+            upto = next(i for i, m in enumerate(audit.migrations) if "entra_roles" in m.label)
+            audit = mig.Component(audit.name, audit.migrations[:upto], audit.repeatable)
+        params = mig.Params({**ROLES, "audit_db": name}, {"audit_retention_days": 90})
+        with closing(connect()) as conn:
+            mig.migrate(conn, audit, params, lambda n: '"' + n.replace('"', '""') + '"', "t")
+
+    try:
+        upgrade(before=True)
+        _as(
+            connect,
+            None,
+            "INSERT INTO access.token (id, token_hash, owner, description, role, "
+            "user_principal, revoked_at) VALUES "
+            "('old', 'a'::bytea, 'x', 'd', 'xomtra.Admin', NULL, NULL), "
+            "('gone', 'b'::bytea, 'x', 'd', 'xomtra.Admin', NULL, now()), "
+            "('mine', 'c'::bytea, 'x', 'd', 'xomtra.Admin', 'ha:u', NULL), "
+            "('seen', 'd'::bytea, 'x', 'd', 'xomtra.Admin', NULL, NULL)",
+        )
+        _as(
+            connect,
+            None,
+            "INSERT INTO audit.tool_call (ts, tool, arguments, decision, outcome) VALUES "
+            "(now(), 'access:token_without_owner', '{\"token\": \"seen\"}', 'allowed', 'ok')",
+        )
+        upgrade(before=False)
+        upgrade(before=False)  # a second run changes nothing
+        rows = _as(
+            connect,
+            None,
+            "SELECT arguments ->> 'token', arguments ->> 'source' FROM audit.tool_call "
+            "WHERE tool = 'access:token_without_owner' ORDER BY 1",
+        )
+        assert rows == [("old", "upgrade"), ("seen", None)]
+    finally:
+        with root.cursor() as cur:
+            cur.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
+        root.close()

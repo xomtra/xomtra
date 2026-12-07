@@ -26,6 +26,7 @@ from xomtra_mcp.admin.app import SESSION_COOKIE, AdminApp
 from xomtra_mcp.admin.config import PREFIX, AdminSettings
 from xomtra_mcp.audit import MemoryAuditSink
 from xomtra_mcp.tokens import MemoryTokenStore, TokenInfo, token_hash
+from xomtra_testing.roles import give_role
 
 BASE = "https://xomtra.lan"
 SAME_ORIGIN = {"sec-fetch-site": "same-origin", "origin": BASE}
@@ -105,16 +106,16 @@ class Setup:
             self.ids = {w: f"{TENANT}:o-{w}" for w in ("admin", "reader", "other", "norole")}
             self.principals = {w: f"entra:{i}" for w, i in self.ids.items()}
             self.access.entra_user_seen(self.principals["admin"], "Adam Admin", "a", None)
-            self.access.set_entra_user_role(
-                self.principals["admin"], ADMIN, "test"
+            give_role(
+                self.access, self.principals["admin"], ADMIN, "test"
             )  # ADR 126 A2: no seeding
             self.access.entra_user_seen(self.principals["reader"], "Rita Reader", "r", None)
-            self.access.set_entra_user_role(
-                self.principals["reader"], READER, "test"
+            give_role(
+                self.access, self.principals["reader"], READER, "test"
             )  # ADR 126 A2: no seeding
             self.access.entra_user_seen(self.principals["other"], "Olga Other", "o", None)
-            self.access.set_entra_user_role(
-                self.principals["other"], READER, "test"
+            give_role(
+                self.access, self.principals["other"], READER, "test"
             )  # ADR 126 A2: no seeding
             self.access.entra_user_seen(self.principals["norole"], "Nora Norole", "n", None)
         else:
@@ -625,9 +626,7 @@ async def test_reader_page_escapes_own_names_and_descriptions(auth_mode: str) ->
     s = Setup(auth_mode, "local")
     if auth_mode == "entra":
         s.access.entra_user_seen(s.principals["reader"], EVIL, EVIL, None)
-        s.access.set_entra_user_role(
-            s.principals["reader"], READER, "test"
-        )  # ADR 126 A2: no seeding
+        give_role(s.access, s.principals["reader"], READER, "test")  # ADR 126 A2: no seeding
     else:
         s.access.ha_user_seen("u-reader", EVIL, False)
     async with await s.client("reader") as client:

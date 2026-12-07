@@ -96,6 +96,11 @@ class LastAdminError(ValueError):
     """The change would leave no active xomtra.Admin (ADR 126 A2)."""
 
 
+#: The caller of a role change made by the one-time setup link (it may only make an
+#: admin); every other change names the admin who makes it (review of #268).
+SETUP_CODE = "setup:one-time-code"
+
+
 class RoleChangeRefused(ValueError):  # noqa: N818
     """A role change refused: the caller is no xomtra.Admin any more, or the role is
     unknown (review of #268, L1 and L2)."""
@@ -210,8 +215,8 @@ class AccessStore(Protocol):
     def set_entra_user_role(
         self, user: str, role: str | None, changed_by: str | None, by: str | None = None
     ) -> bool:
-        """``by``: the principal of the admin who changes it, checked under the lock;
-        None only for the one-time setup code."""
+        """``by``: the principal of the admin who changes it, checked under the lock, or
+        :data:`SETUP_CODE` (only to make an admin); None is refused."""
         ...
 
     def principal_role(self, user: str) -> str | None: ...
@@ -395,7 +400,10 @@ class MemoryAccessStore:
     ) -> bool:
         """Raises :class:`LastAdminError` instead of removing the last active admin."""
         with self._lock:
-            if by is not None and self._role_of(by) != ADMIN:
+            if by == SETUP_CODE:
+                if role != ADMIN:
+                    raise RoleChangeRefused("not_admin")
+            elif by is None or self._role_of(by) != ADMIN:
                 raise RoleChangeRefused("not_admin")
             row = self.entra.get(user)
             if row is None:

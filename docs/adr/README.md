@@ -106,7 +106,7 @@ A published text may cite an ADR that is only in the index below.
 | 106 | No required commit signatures on pull requests to `main` | Implemented | 2026-11-29 |
 | [107](107-read-only-enforced-by-permissions.md) | Read only enforced by permissions | Implemented | 2026-11-30 |
 | 108 | Effective time zone: admin setting, `XOMTRA_TIMEZONE`, Home Assistant, OS, UTC | Implemented | 2026-12-02 |
-| 109 | Named custom MCP roles | Rejected | 2026-11-29 |
+| 109 | Named custom MCP roles | Superseded by 127 | 2026-12-07 |
 | 111 | Documentation chatbot on the website (implementation deferred) | Accepted | 2026-11-30 |
 | 113 | The admin GUI holds only operational parameters of the analyses | Implemented | 2026-11-30 |
 | 114 | Diagnostic bundle and log collection for support | Accepted | 2026-11-30 |
@@ -118,3 +118,5 @@ A published text may cite an ADR that is only in the index below.
 | 123 | The development methodology is pinned to a released version | Accepted | 2026-12-02 |
 | 124 | Adoption of [MOST](https://github.com/xomtra/most) 1.5.0 | Accepted | 2026-12-02 |
 | 125 | Compose: a memory fault must not swamp the host (no swap above a container cap, budget and DuckDB limit bounded by the cap, at least 8 GB RAM; amends gate point 3 of 099) | Implemented | 2026-12-04 |
+| 126 | One access model: one effective role for every way in, the Home Assistant data account never an admin, Entra ID only authenticates, a public MCP endpoint for OAuth clients of allowed platforms, personal tokens also from the internet, `XOMTRA_PUBLIC_REACH` | Accepted | 2026-12-07 |
+| 127 | Custom roles: xomtra.Admin creates, assigns and deletes them (only when unused) | Accepted | 2026-12-07 |

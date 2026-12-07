@@ -32,6 +32,7 @@ from xomtra_mcp.admin.instance import MemoryAdminInstanceStore
 from xomtra_mcp.audit import AuditError, MemoryAuditSink
 from xomtra_mcp.ha_auth import HAUser
 from xomtra_testing.fake_ha import VALID_TOKEN, running_fake_ha
+from xomtra_testing.roles import give_role
 
 BASE = "https://xomtra.lan"
 SAME_ORIGIN = {"sec-fetch-site": "same-origin", "origin": BASE}
@@ -109,9 +110,7 @@ class Admin:
         if auth_mode == "entra":
             self.sub = f"{TENANT}:o-admin"
             self.access.entra_user_seen(f"entra:{self.sub}", "Adam", "adam@example.org", None)
-            self.access.set_entra_user_role(
-                f"entra:{self.sub}", ADMIN, "test"
-            )  # ADR 126 A2: no seeding
+            give_role(self.access, f"entra:{self.sub}", ADMIN, "test")  # ADR 126 A2: no seeding
         else:
             self.sub = "u-admin"
             self.access.ha_user_seen("u-admin", "Adam", True)
@@ -281,8 +280,8 @@ async def test_setup_page_refuses_other_roles_and_cross_site_posts(
         gui = Admin(auth_mode, ha_url, monkeypatch)
         if auth_mode == "entra":
             gui.access.entra_user_seen("entra:t:other-admin", "Other", "o", None)
-            gui.access.set_entra_user_role("entra:t:other-admin", ADMIN, "test")  # not the last
-            gui.access.set_entra_user_role(f"entra:{gui.sub}", READER, "test")
+            give_role(gui.access, "entra:t:other-admin", ADMIN, "test")  # not the last
+            give_role(gui.access, f"entra:{gui.sub}", READER, "test")
         else:
             gui.access.ha_user_seen("u-admin", "Adam", False)
             gui.access.set_ha_user_role("u-admin", READER, "test")

@@ -51,6 +51,7 @@ from xomtra_mcp.policy import Policy
 from xomtra_mcp.reader_filter import CachedReaderFilter
 from xomtra_mcp.tokens import MemoryTokenStore
 from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA, running_fake_ha
+from xomtra_testing.roles import give_role
 
 DSN = os.environ.get("XOMTRA_TEST_PG_DSN")
 needs_pg = pytest.mark.skipif(not DSN, reason="needs XOMTRA_TEST_PG_DSN (a Postgres superuser)")
@@ -175,9 +176,9 @@ async def test_a2a_a_custom_admin_role_setting_gives_nothing_either() -> None:
 async def test_a2a_a_reader_stays_a_reader_with_the_admin_app_role() -> None:
     entra, audit, access = FakeEntra(roles=[ADMIN]), MemoryAuditSink(), MemoryAccessStore()
     access.entra_user_seen(who("boss"), "Boss", "boss", None)
-    access.set_entra_user_role(who("boss"), ADMIN, "test")
+    give_role(access, who("boss"), ADMIN, "test")
     access.entra_user_seen(who(), "U", "u", None)
-    access.set_entra_user_role(who(), READER, "boss")
+    give_role(access, who(), READER, "boss")
     async with client_for(entra_app(entra, access, audit)) as client:
         assert (await entra_sign_in(client, entra)).status_code == 303
         users = await client.get("/admin/access")
@@ -323,25 +324,25 @@ async def test_a2a_through_postgres_the_app_role_gives_nothing(pg: Pg) -> None:
 def test_a2b_the_postgres_store_raises_for_the_last_admin(pg: Pg) -> None:
     store = pg.gui()
     store.entra_user_seen(who("a"), "A", "a", None)
-    assert store.set_entra_user_role(who("a"), ADMIN, "setup")
+    assert give_role(store, who("a"), ADMIN, "setup")
     for role in (READER, None, "x.Energy"):
         with pytest.raises(LastAdminError):
-            store.set_entra_user_role(who("a"), role, "a")
+            give_role(store, who("a"), role, "a")
     assert store.principal_role(who("a")) == ADMIN
-    assert store.set_entra_user_role(who("nobody"), READER, "a") is False
+    assert give_role(store, who("nobody"), READER, "a") is False
 
 
 def test_a2b_the_memory_store_refuses_like_postgres() -> None:
     """Tests of the GUI run on MemoryAccessStore: it must refuse the same changes."""
     store = MemoryAccessStore()
     store.entra_user_seen(who("a"), "A", "a", None)
-    store.set_entra_user_role(who("a"), ADMIN, "setup")
+    give_role(store, who("a"), ADMIN, "setup")
     store.entra_user_seen(who("off"), "O", "o", None)
-    store.set_entra_user_role(who("off"), ADMIN, "setup")
+    give_role(store, who("off"), ADMIN, "setup")
     store.entra[who("off")].is_active = False
     for role in (READER, None, "x.Energy", "xomtra.admin"):
         with pytest.raises(LastAdminError):
-            store.set_entra_user_role(who("a"), role, "a")
+            give_role(store, who("a"), role, "a")
     assert store.principal_role(who("a")) == ADMIN
 
 
@@ -397,7 +398,7 @@ async def test_a2b_a_deactivated_admin_s_session_changes_no_role(pg: Pg) -> None
     store = pg.gui()
     for oid in ("a", "b"):
         store.entra_user_seen(who(oid), oid, oid, None)
-        store.set_entra_user_role(who(oid), ADMIN, "setup")
+        give_role(store, who(oid), ADMIN, "setup")
     audit = MemoryAuditSink()
     entra = FakeEntra(oid="a", roles=[])
     async with client_for(entra_app(entra, store, audit)) as client:

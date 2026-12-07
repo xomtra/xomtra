@@ -30,6 +30,7 @@ from xomtra_mcp import desktop, ha_auth
 from xomtra_mcp.access import (
     DIRECTORY_FRESH,
     NO_DIRECTORY_SESSION_DAYS,
+    SETUP_CODE,
     AccessStoreError,
     DirectoryEntry,
     LastAdminError,
@@ -61,6 +62,7 @@ from xomtra_mcp.tokens import (
     token_hash,
 )
 from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA, running_fake_ha
+from xomtra_testing.roles import give_role
 
 BASE = "https://xomtra.example.org"
 AUDIT = {"audit_pg_host": "postgres", "audit_pg_password": SecretStr("pw")}
@@ -309,7 +311,7 @@ async def test_directory_deadlines_of_tokens_and_sessions() -> None:
     access.ha_user_seen("r", "Rita", False)
     access.set_ha_user_role("r", "xomtra.Reader", "Adam")
     access.entra_user_seen("entra:t:e", "Eva", "e", None)
-    access.set_entra_user_role("entra:t:e", "xomtra.Admin", "test")  # ADR 126 A2: no seeding
+    give_role(access, "entra:t:e", "xomtra.Admin", "test")  # ADR 126 A2: no seeding
     store = MemoryTokenStore(role_of=access.owner_role)
     adam = store.issue(
         owner="a",
@@ -373,20 +375,24 @@ async def test_entra_users_get_their_role_from_xomtra() -> None:
     # ADR 126 A2: the sign-in to the admin GUI takes no app role over either.
     access.entra_user_seen("entra:t:a", "A", "a", "xomtra.Admin")
     assert await roles(first) == ()
-    access.set_entra_user_role("entra:t:a", "xomtra.Admin", "setup link")
+    give_role(access, "entra:t:a", "xomtra.Admin", "setup link")
     assert await roles(first) == ("xomtra.Admin",)
     assert await roles(other) == ()  # waits for a role
-    access.set_entra_user_role("entra:t:b", "xomtra.Admin", "admin")
-    access.set_entra_user_role("entra:t:a", "xomtra.Reader", "admin")
+    give_role(access, "entra:t:b", "xomtra.Admin", "admin")
+    give_role(access, "entra:t:a", "xomtra.Reader", "admin")
     assert await roles(first) == ("xomtra.Reader",)  # the app role does not count
     with pytest.raises(LastAdminError):  # the last active admin keeps the role
-        access.set_entra_user_role("entra:t:b", "xomtra.Reader", "admin")
+        give_role(access, "entra:t:b", "xomtra.Reader", "admin")
     assert await roles(other) == ("xomtra.Admin",)
     # Review of #268: an unknown role, and a caller who is no admin, change nothing.
     with pytest.raises(RoleChangeRefused):
         access.set_entra_user_role("entra:t:a", "x.Energy", "admin", "entra:t:b")
     with pytest.raises(RoleChangeRefused):
         access.set_entra_user_role("entra:t:a", None, "a", "entra:t:a")
+    # A missing caller is refused; the setup link may only make an admin.
+    for by, role in ((None, None), (None, "xomtra.Admin"), (SETUP_CODE, "xomtra.Reader")):
+        with pytest.raises(RoleChangeRefused):
+            access.set_entra_user_role("entra:t:a", role, "x", by)
     assert access.set_entra_user_role("entra:t:a", None, "b", "entra:t:b") is True
 
     class Down(MemoryAccessStore):
@@ -404,7 +410,7 @@ async def test_policy_takes_entra_roles_from_xomtra() -> None:
     access = MemoryAccessStore()
     ident = identity_from_claims({"tid": "t", "oid": "a", "roles": ["xomtra.Admin"]}, [])
     access.entra_user_seen("entra:t:a", "A", "a", None)  # admin GUI sign-in
-    access.set_entra_user_role("entra:t:a", "xomtra.Admin", "test")  # ADR 126 A2: no seeding
+    give_role(access, "entra:t:a", "xomtra.Admin", "test")  # ADR 126 A2: no seeding
     guard = PolicyMiddleware(
         Policy.load(None),
         MemoryAuditSink(),
@@ -416,8 +422,8 @@ async def test_policy_takes_entra_roles_from_xomtra() -> None:
     assert who.roles == ("xomtra.Admin",)
     assert allowed.can_call("ha_overview")
     access.entra_user_seen("entra:t:b", "B", "b", None)
-    access.set_entra_user_role("entra:t:b", "xomtra.Admin", "test")  # not the last admin
-    access.set_entra_user_role("entra:t:a", None, "admin")
+    give_role(access, "entra:t:b", "xomtra.Admin", "test")  # not the last admin
+    give_role(access, "entra:t:a", None, "admin")
     who, allowed = await guard._access()
     assert who.roles == ()
     assert not allowed.can_call("ha_overview")
@@ -902,17 +908,20 @@ def _last_admin_through_the_store(admin: PostgresAccessStore) -> None:
     """ADR 126 A2 (review of #268): the SQL refusal of the last admin maps to
     LastAdminError through the store, and the role stays."""
     assert admin.entra_user_seen("entra:t:a", "A", "a", "xomtra.Admin") is None
-    assert admin.set_entra_user_role("entra:t:a", "xomtra.Admin", "link") is True
+    assert give_role(admin, "entra:t:a", "xomtra.Admin", "link") is True
     with pytest.raises(LastAdminError):
-        admin.set_entra_user_role("entra:t:a", "xomtra.Reader", "adm")
+        give_role(admin, "entra:t:a", "xomtra.Reader", "adm")
     assert admin.principal_role("entra:t:a") == "xomtra.Admin"
-    assert admin.set_entra_user_role("entra:t:nobody", "xomtra.Reader", "adm") is False
+    assert give_role(admin, "entra:t:nobody", "xomtra.Reader", "adm") is False
     # L1 and L2: refused in SQL, mapped to RoleChangeRefused.
     admin.entra_user_seen("entra:t:b", "B", "b", None)
     with pytest.raises(RoleChangeRefused, match="unknown_role"):
-        admin.set_entra_user_role("entra:t:b", "x.Energy", "adm")
+        give_role(admin, "entra:t:b", "x.Energy", "adm")
     with pytest.raises(RoleChangeRefused, match="not_admin"):
         admin.set_entra_user_role("entra:t:a", "xomtra.Admin", "adm", "entra:t:nobody")
+    for by, role in ((None, "xomtra.Admin"), (SETUP_CODE, None)):
+        with pytest.raises(RoleChangeRefused, match="not_admin"):
+            admin.set_entra_user_role("entra:t:b", role, "adm", by)
 
 
 @pytest.mark.skipif(not os.environ.get("XOMTRA_TEST_PG_DSN"), reason="needs XOMTRA_TEST_PG_DSN")

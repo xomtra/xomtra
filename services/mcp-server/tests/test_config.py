@@ -94,3 +94,15 @@ def test_audit_dsn_and_empty_policy_file(monkeypatch: pytest.MonkeyPatch) -> Non
     assert s.audit_dsn is not None
     assert "password='p\\'w'" in s.audit_dsn
     assert "dbname='audit'" in s.audit_dsn
+
+
+def test_a_left_over_admin_role_does_not_stop_the_admin_gui(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review of #268: XOMTRA_ADMIN_ROLE is gone (ADR 126 A2); a value left in the
+    environment is ignored and gives nobody a role."""
+    from xomtra_mcp.admin.config import AdminSettings
+
+    monkeypatch.setenv("XOMTRA_ADMIN_ROLE", "xomtra.Reader")
+    settings = AdminSettings(auth_mode="none", base_url="https://xomtra.example")
+    assert not hasattr(settings, "admin_role")
