@@ -2676,14 +2676,20 @@ class AdminApp:
                 result = "unknown_role"
             else:
                 await self._audit("connector_confirm_attempt", user, arguments=args)
-                result = await asyncio.to_thread(
-                    self.access.confirm_session,
-                    session_id,
-                    code,
-                    role,
-                    user.get("username"),
-                    user.get("principal"),
-                )
+                try:
+                    result = await asyncio.to_thread(
+                        self.access.confirm_session,
+                        session_id,
+                        code,
+                        role,
+                        user.get("username"),
+                        user.get("principal"),
+                    )
+                except AccessStoreError:
+                    # The attempt gets its answer also when the store fails.
+                    with suppress(AuditError):
+                        await self._audit_confirmed(user, session_id, {**args, "result": "store"})
+                    raise
             await self._audit_confirmed(user, session_id, {**args, "result": result})
         except (AccessStoreError, AuditError):
             return self._unavailable("MCP tokens")
@@ -2731,6 +2737,10 @@ class AdminApp:
         session_id = (await self._form(request)).get("id", "")[:128]
         mine = user.get("principal")
         try:
+            # Recorded before the change, as the confirmation: no audit, no disconnect.
+            await self._audit(
+                "connector_disconnect_attempt", user, arguments={"session": session_id}
+            )
             own = {
                 s.id
                 for s in await asyncio.to_thread(self.access.sessions)

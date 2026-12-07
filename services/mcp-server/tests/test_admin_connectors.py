@@ -344,3 +344,34 @@ async def test_a_user_without_a_principal_sees_and_changes_nothing() -> None:
     assert confirm.arguments["result"] == "not_allowed"
     (gone,) = s.records("connector_disconnect")
     assert gone.outcome == "error"
+
+
+async def test_without_audit_nothing_is_disconnected() -> None:
+    s = Setup()
+
+    async def broken(record: Any) -> None:
+        raise AuditError("down")
+
+    async with await s.client("u-reader") as client:
+        s.audit.write = broken  # type: ignore[method-assign]
+        resp = await client.post(
+            f"{PREFIX}/connectors/disconnect", data={"id": "s-reader"}, headers=POST
+        )
+    assert resp.status_code == 503
+    assert s.access.rows["s-reader"].revoked_at is None
+
+
+async def test_a_store_error_still_answers_the_attempt() -> None:
+    s = Setup()
+
+    def store_fails(*_: Any) -> str:
+        raise AccessStoreError("down")
+
+    async with await s.client("u-reader") as client:
+        s.access.confirm_session = store_fails  # type: ignore[method-assign]
+        resp = await client.post(
+            f"{PREFIX}/connectors/confirm", data={"id": "s-reader", "code": CODE}, headers=POST
+        )
+    assert resp.status_code == 503
+    (answer,) = s.records("connector_confirm")
+    assert answer.arguments["result"] == "store"
