@@ -879,3 +879,29 @@ async def test_directory_age_is_warned_from_day_5(days: float, warned: bool) -> 
     ingress = AdminSettings(auth_mode="ingress", access_mode="local", ingress_proxy="172.30.32.2")
     add_on = AdminApp(ingress, data=None, audit=MemoryAuditSink(), access=access)
     assert await add_on._directory_age_warning() == ""
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"name": "no id"},
+        {"id": 7, "name": "number"},
+        {"id": None},
+        {"id": ""},
+        {"id": "u9", "is_active": "yes"},
+        {"id": "u9", "is_owner": 1},
+        {"id": "u9", "group_ids": "system-admin"},
+        "u9",
+    ],
+)
+async def test_a_malformed_listing_is_ignored_whole(fake_ha: tuple[FakeHA, str], bad: Any) -> None:
+    """Review of #268 (M1): one malformed entry and HA's whole reply counts as no
+    listing, so it neither renews the directory's age nor deactivates anyone."""
+    from xomtra_mcp.ha_auth import list_ha_users
+
+    fake, url = fake_ha
+    good = {"id": "u1", "name": "Jana", "is_active": True, "group_ids": ["system-admin"]}
+    fake.results["config/auth/list"] = [good, bad]
+    assert await list_ha_users(url, VALID_TOKEN) is None
+    fake.results["config/auth/list"] = [good]
+    assert set(await list_ha_users(url, VALID_TOKEN) or {}) == {"u1"}

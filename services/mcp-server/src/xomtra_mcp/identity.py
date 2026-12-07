@@ -47,8 +47,10 @@ def identity_from_claims(claims: dict[str, Any], scopes: list[str]) -> Identity:
         username=source.get("preferred_username") or source.get("upn") or source.get("email"),
         roles=tuple(str(r) for r in roles) if isinstance(roles, list) else (),
         scopes=tuple(scopes),
-        # No silent default (ADR 098 N6): Entra's tokens are known by their tenant.
-        idp=_text(source.get("idp")) or _text(claims.get("idp")) or _entra(source),
+        # No silent default (ADR 098 N6): Entra's tokens are known by their tenant and
+        # object id, before any "idp" claim (Entra sets one of its own for guests and
+        # personal accounts; review of #268, N268-1).
+        idp=_entra(source) or _text(source.get("idp")) or _text(claims.get("idp")),
         session_expires_at=_text(source.get("session_expires_at")),
         tenant=_text(source.get("tid")),
     )

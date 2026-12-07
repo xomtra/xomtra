@@ -232,8 +232,6 @@ class MemoryAccessStore:
     users: dict[str, HAUserAccess] = field(default_factory=dict)
     rows: dict[str, SessionInfo] = field(default_factory=dict)
     entra: dict[str, EntraUser] = field(default_factory=dict)
-    # Entra users the connector recorded before their first admin GUI sign-in.
-    unseeded: set[str] = field(default_factory=set)
     # access.ha_directory.listed_at: starts with the store, like at the upgrade.
     directory_listed_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     directory_deadlines: bool = True
@@ -364,7 +362,6 @@ class MemoryAccessStore:
             if row is None:  # ADR 126 A2: no first role from the app roles
                 row = EntraUser(user, name or "", username, None, True, now)
                 self.entra[user] = row
-            self.unseeded.discard(user)
             row.name, row.username, row.last_seen_at = name or "", username, now
             return row.role if row.is_active else None
 
@@ -377,7 +374,6 @@ class MemoryAccessStore:
             if row is None:
                 row = EntraUser(user, name or "", username, None, True, now)
                 self.entra[user] = row
-                self.unseeded.add(user)
             row.name, row.username, row.last_seen_at = name or "", username, now
             return row.role if row.is_active else None
 

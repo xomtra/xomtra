@@ -891,6 +891,17 @@ async def test_connector_claims_follow_the_effective_role() -> None:
             await roles(sid)
 
 
+def _last_admin_through_the_store(admin: PostgresAccessStore) -> None:
+    """ADR 126 A2 (review of #268): the SQL refusal of the last admin maps to
+    LastAdminError through the store, and the role stays."""
+    assert admin.entra_user_seen("entra:t:a", "A", "a", "xomtra.Admin") is None
+    assert admin.set_entra_user_role("entra:t:a", "xomtra.Admin", "link") is True
+    with pytest.raises(LastAdminError):
+        admin.set_entra_user_role("entra:t:a", "xomtra.Reader", "adm")
+    assert admin.principal_role("entra:t:a") == "xomtra.Admin"
+    assert admin.set_entra_user_role("entra:t:nobody", "xomtra.Reader", "adm") is False
+
+
 @pytest.mark.skipif(not os.environ.get("XOMTRA_TEST_PG_DSN"), reason="needs XOMTRA_TEST_PG_DSN")
 def test_postgres_store_session_without_the_directory() -> None:
     """ADR 098 O1 against the migrated audit database, through PostgresAccessStore: the
@@ -928,6 +939,7 @@ def test_postgres_store_session_without_the_directory() -> None:
                 version="test",
             )
         mcp, admin = as_role(roles["audit_user"]), as_role(roles["audit_admin_user"])
+        _last_admin_through_the_store(admin)
         mcp.ha_user_seen_connector("u1", "Jana", True)
         row = mcp.session_touch("rt-1", "ha", "u1", "Jana", 180)
         assert timedelta(days=29) < row.expires_at - datetime.now(UTC) <= timedelta(days=30)
@@ -1311,3 +1323,35 @@ def test_connector_sign_in_never_raises_the_admin_flag_or_reactivates() -> None:
     assert not store.users["u1"].is_admin
     store.ha_user_seen_connector("a", "Adam", False)  # lowering is fine
     assert store.principal_role("ha:a") is None
+
+
+async def test_an_entra_idp_claim_gives_no_role() -> None:
+    """Review of #268 (N268-1): Entra sets its own "idp" claim for guests and personal
+    accounts; tid and oid still make the caller an Entra user (roles from xomtra), and
+    a named provider other than xomtra's own gets no role from its claims."""
+    from xomtra_mcp.access import EntraRoles
+    from xomtra_mcp.guard import PolicyMiddleware
+    from xomtra_mcp.policy import Policy
+
+    for idp in ("live.com", "https://sts.windows.net/t/"):
+        ident = identity_from_claims(
+            {"tid": "t", "oid": "a", "idp": idp, "roles": ["xomtra.Admin"]}, []
+        )
+        assert ident.idp == "entra"
+        guard = PolicyMiddleware(
+            Policy.load(None),
+            MemoryAuditSink(),
+            lambda ident=ident: ident,
+            CachedReaderFilter(dict),
+            EntraRoles(MemoryAccessStore(), ttl=0),
+        )
+        who, allowed = await guard._access()
+        assert who.roles == ()
+        assert not allowed.can_call("ha_overview")
+    stranger = identity_from_claims({"sub": "x", "idp": "github", "roles": ["xomtra.Admin"]}, [])
+    guard = PolicyMiddleware(
+        Policy.load(None), MemoryAuditSink(), lambda: stranger, CachedReaderFilter(dict)
+    )
+    who, allowed = await guard._access()
+    assert who.roles == ()
+    assert allowed.can_call("whoami")

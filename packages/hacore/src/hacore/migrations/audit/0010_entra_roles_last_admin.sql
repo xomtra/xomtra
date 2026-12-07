@@ -1,6 +1,7 @@
 -- ADR 126 A2 (RM-043 PR 2b): Entra only says who a user is. A new Entra user gets no
 -- role from the app roles any more (no seeding); every role, xomtra.Admin included, is
 -- given on the page Users. Existing roles stay as they are.
+-- app_role stays in the signature for older admin GUIs during an upgrade; it is ignored.
 CREATE OR REPLACE FUNCTION access.entra_user_seen(p text, user_name text, user_login text,
   app_role text)
 RETURNS text
@@ -61,6 +62,8 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
       AND NOT EXISTS (
         SELECT 1 FROM jsonb_array_elements(users) AS x
         WHERE jsonb_typeof(x) <> 'object' OR jsonb_typeof(x -> 'id') IS DISTINCT FROM 'string'
+          OR coalesce(jsonb_typeof(x -> 'is_active'), 'boolean') <> 'boolean'
+          OR coalesce(jsonb_typeof(x -> 'is_admin'), 'boolean') <> 'boolean'
       ) AS ok
     WHERE jsonb_typeof(users) = 'array'
   ), listed AS (
@@ -83,3 +86,33 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
   )
   SELECT count(*)::integer FROM changed
 $f$;
+
+-- The end of tokens without an owner (0009) goes to the audit log (review of #268):
+-- once for every such token at this upgrade, and at every later insert of one.
+INSERT INTO audit.tool_call (ts, tool, arguments, decision, outcome)
+SELECT now(), 'access:token_without_owner',
+  jsonb_build_object('token', t.id, 'expires_at', t.expires_at, 'source', 'upgrade'),
+  'allowed', 'ok'
+FROM access.token t
+WHERE t.user_principal IS NULL AND t.revoked_at IS NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM audit.tool_call a
+    WHERE a.tool = 'access:token_without_owner' AND a.arguments ->> 'token' = t.id
+  );
+
+CREATE OR REPLACE FUNCTION access.token_without_owner_audit()
+RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
+BEGIN
+  INSERT INTO audit.tool_call (ts, tool, arguments, decision, outcome)
+  VALUES (now(), 'access:token_without_owner',
+    jsonb_build_object('token', NEW.id, 'expires_at', NEW.expires_at, 'source', 'insert'),
+    'allowed', 'ok');
+  RETURN NULL;
+END
+$f$;
+REVOKE ALL ON FUNCTION access.token_without_owner_audit() FROM PUBLIC;
+DROP TRIGGER IF EXISTS token_without_owner_audit ON access.token;
+CREATE TRIGGER token_without_owner_audit AFTER INSERT ON access.token
+  FOR EACH ROW WHEN (NEW.user_principal IS NULL)
+  EXECUTE FUNCTION access.token_without_owner_audit();

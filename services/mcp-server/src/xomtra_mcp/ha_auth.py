@@ -252,10 +252,15 @@ class HAUserDirectory:
 
 
 async def list_ha_users(ha_url: str, access_token: str) -> dict[str, DirectoryUser] | None:
-    """HA's users (``config/auth/list``, administrators only); None if HA refuses."""
+    """HA's users (``config/auth/list``, administrators only); None if HA refuses, or
+    if any entry is malformed: a partial list would renew the directory's age and
+    deactivate the users it dropped (ADR 126 O13, review of #268)."""
     try:
         async with HAClient(ha_url, access_token, timeout=10) as ha:
             reply = await ha.send_command("config/auth/list")
+        if not _well_formed(reply):
+            logger.warning("Home Assistant listed its users in an unexpected form; ignored")
+            return None
         return {
             str(u["id"]): DirectoryUser(
                 id=str(u["id"]),
@@ -269,6 +274,22 @@ async def list_ha_users(ha_url: str, access_token: str) -> dict[str, DirectoryUs
     except (HAError, TimeoutError, OSError, TypeError, KeyError):
         logger.info("Home Assistant users could not be listed; using the sign-in state")
         return None
+
+
+def _well_formed(reply: Any) -> bool:
+    return (
+        isinstance(reply, list)
+        and bool(reply)
+        and all(
+            isinstance(u, dict)
+            and isinstance(u.get("id"), str)
+            and bool(u["id"])
+            and isinstance(u.get("is_active", True), bool)
+            and isinstance(u.get("is_owner", False), bool)
+            and isinstance(u.get("group_ids", []), list)
+            for u in reply
+        )
+    )
 
 
 async def fetch_current_user(ha_url: str, access_token: str) -> HAUser:

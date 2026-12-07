@@ -109,7 +109,6 @@ def test_two_admins_demoting_each_other_at_once(pg: Any) -> None:
     for p in ("entra:t:a", "entra:t:b"):
         _seen(pg, p, None)
         _set(pg, p, ADMIN)
-    held = threading.Event()
     results: dict[str, str] = {}
     first = pg()
     try:
@@ -117,7 +116,6 @@ def test_two_admins_demoting_each_other_at_once(pg: Any) -> None:
         cur.execute(f"SET ROLE {GUI}")
         cur.execute("SELECT access.set_entra_user_role('entra:t:a', %s, 'b')", (READER,))
         results["a"] = cur.fetchone()[0]
-        held.set()
 
         def other() -> None:
             results["b"] = _set(pg, "entra:t:b", READER)
@@ -153,7 +151,17 @@ def test_no_direct_update_of_entra_users(pg: Any) -> None:
 
 
 @pytest.mark.parametrize(
-    "listing", ["[1]", "[{}]", '[{"id": 1}]', '[{"id": null}]', '[{"id":"a"}, 2]', '["a"]']
+    "listing",
+    [
+        "[1]",
+        "[{}]",
+        '[{"id": 1}]',
+        '[{"id": null}]',
+        '[{"id":"a"}, 2]',
+        '["a"]',
+        '[{"id":"a","is_active":"yes"}]',
+        '[{"id":"a","is_admin":1}]',
+    ],
 )
 def test_malformed_listings_change_nothing(pg: Any, listing: str) -> None:
     _as(pg, GUI, "SELECT access.ha_user_seen('a', 'A', true)")
@@ -166,3 +174,22 @@ def test_malformed_listings_change_nothing(pg: Any, listing: str) -> None:
     assert _as(
         pg, None, "SELECT now() - listed_at < interval '1 minute' FROM access.ha_directory"
     ) == [(True,)]
+
+
+def test_token_without_owner_is_audited(pg: Any) -> None:
+    """Review of #268: the end of a token without an owner is in the audit log, at the
+    upgrade (once) and at a later insert."""
+    _as(
+        pg,
+        GUI,
+        "INSERT INTO access.token (id, token_hash, owner, description, role) "
+        "VALUES ('late', 'x'::bytea, 'x', 'd', 'xomtra.Admin')",
+    )
+    rows = _as(
+        pg,
+        None,
+        "SELECT arguments ->> 'token', arguments ->> 'source', "
+        "(arguments ->> 'expires_at')::timestamptz <= now() + interval '30 days 1 minute' "
+        "FROM audit.tool_call WHERE tool = 'access:token_without_owner'",
+    )
+    assert rows == [("late", "insert", True)]

@@ -178,8 +178,9 @@ docker run --rm "$COSIGN" verify ghcr.io/xomtra/xomtra-mcp@sha256:<digest> \
 stack, rewrites `.env` (`XOMTRA_*`, roles, bucket, compose project `xomtra`), copies
 the volumes, renames the Postgres roles, copies the lake bucket, points the DuckLake
 catalog to it and starts the new stack. The old volumes, the old bucket and
-`.env.bak-hammond` stay as the rollback until you remove them. Afterwards: add the Entra
-app roles `xomtra.Admin`/`xomtra.Reader` and assign them, rename the Home Assistant
+`.env.bak-hammond` stay as the rollback until you remove them. Afterwards: give the roles
+on the admin page **Users** (Entra app roles give none, ADR 126; the first admin with
+`xomtra-admin setup-link`), rename the Home Assistant
 labels to `xomtra_no_ingest`/`xomtra_no_analysis` and issue new personal tokens.
 
 ## Repository settings (one-time, maintainer)

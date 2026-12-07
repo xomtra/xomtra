@@ -2248,10 +2248,10 @@ class AdminApp:
         age = datetime.now(UTC) - listed if listed is not None else None
         if age is not None and age < DIRECTORY_WARN:
             return ""
-        days = f"{age.days} days" if age is not None else "never"
+        read = f"was last read {age.days} days ago" if age is not None else "was never read"
         return (
-            f"<p class=warn>The list of Home Assistant users was last read: {e(days)} "
-            "ago. After 7 days administrators of xomtra act as xomtra.Reader, after 30 "
+            f"<p class=warn>The list of Home Assistant users {e(read)}. "
+            "After 7 days administrators of xomtra act as xomtra.Reader, after 30 "
             "days nobody has access (only whoami). An administrator of Home Assistant "
             f"signs in here to read it: <a href='{prefix()}/login?start=1'>Refresh the list "
             "of users</a>.</p>"
