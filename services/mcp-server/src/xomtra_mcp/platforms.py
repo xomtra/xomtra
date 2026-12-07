@@ -37,6 +37,8 @@ class Platform:
 def host_name(text: str) -> str | None:
     """The host an admin typed, as stored; None for anything that is no plain host name
     (a scheme, path, port, wildcard, user info or an IP address)."""
+    if not text.isascii():  # lower() would turn e.g. the Kelvin sign into k
+        return None
     host = text.strip().lower().rstrip(".")
     if host == LOOPBACK:
         return host

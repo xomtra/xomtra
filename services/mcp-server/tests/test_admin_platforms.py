@@ -42,6 +42,7 @@ def client_for(app: Any) -> httpx2.AsyncClient:
         ("0x7f.0x1", None),
         ("example.1x", None),
         ("1password.com", "1password.com"),
+        ("\u212aaggle.com", None),
         ("[::1]", None),
         ("-x.example", None),
         ("x" * 64 + ".example", None),

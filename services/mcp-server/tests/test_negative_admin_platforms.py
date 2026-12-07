@@ -407,7 +407,10 @@ async def test_postgres_invalid_forms_change_nothing(pg_store: PostgresAccessSto
     assert state(pg_store) == DEFAULTS
     records = platform_records(audit)
     assert not [r for r in records if r.outcome == "ok"]
-    assert [r.error for r in records] == ["fixed"] * 3
+    # every invalid form is recorded as refused; removing loopback answers "fixed"
+    refused = [r for r in records if r.decision == "denied"]
+    assert len(refused) == len(INVALID_FORMS)
+    assert [r.error for r in records if r.decision != "denied"] == ["fixed"] * 3
 
 
 @needs_pg
