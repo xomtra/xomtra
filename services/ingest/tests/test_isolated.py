@@ -203,7 +203,7 @@ def test_settings_do_not_cross_the_pipe(monkeypatch: pytest.MonkeyPatch) -> None
 
 
 def test_watch_failure_stops_the_child(monkeypatch: pytest.MonkeyPatch) -> None:
-    def broken(*_a: object) -> None:
+    def broken(*_a: object, **_kw: object) -> None:
         raise OSError("poll failed")
 
     monkeypatch.setattr(isolated, "_watch", broken)

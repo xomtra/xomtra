@@ -432,8 +432,12 @@ class Scheduler:
         free: Callable[[str], float] = free_ratio,
         isolated_jobs: Iterable[str] | None = None,
         time_zone: Callable[[], ZoneInfo] | None = None,
+        memory_limit: Callable[[], int | None] | None = None,
     ) -> None:
         self.settings = settings
+        # The limit of the analysis process; None: the budget of ADR 078 (the worker).
+        # The Dagster job passes the container's limit less a reserve (ADR 125 point 4).
+        self._memory_limit = memory_limit
         self.store = store
         self.jobs = JOBS if jobs is None else jobs
         # Own jobs (tests) run in the thread unless named: a child process needs jobs it
@@ -533,7 +537,7 @@ class Scheduler:
     ) -> bool | None:
         """True on success, False on failure, None when the child ran out of memory in a
         step a shorter window helps."""
-        limit = self._memory_limit_mib()
+        limit = self._memory_limit() if self._memory_limit else self._memory_limit_mib()
         try:
             out = isolated.run_isolated(_with_env_settings, fn, *args, rss_limit_mib=limit)
         except isolated.IsolatedJobError as err:
@@ -545,6 +549,7 @@ class Scheduler:
                 f"{type(err).__name__}: {err}",
                 {
                     "peak_rss_mib": _mib(err.peak_rss_mib),
+                    "phase_peak_rss_mib": err.phase_peaks_mib,
                     "out_of_memory": err.out_of_memory,
                     "phase": err.phase,
                 },
@@ -563,7 +568,11 @@ class Scheduler:
             return False
         result = out.result
         if isinstance(result, dict):
-            result = {**result, "peak_rss_mib": _mib(out.peak_rss_mib)}
+            result = {
+                **result,
+                "peak_rss_mib": _mib(out.peak_rss_mib),
+                "phase_peak_rss_mib": out.phase_peaks_mib,
+            }
         self.store.finish(run_id, "success", None, result)
         logger.info(
             "Job %s done in %.0f s, peak memory %s MiB",

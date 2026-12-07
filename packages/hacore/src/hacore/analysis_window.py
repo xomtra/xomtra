@@ -61,14 +61,14 @@ MIN_BUDGET_MIB = 128
 _UNIT_MIB = {"K": 1 / 1024, "M": 1, "G": 1024, "T": 1024 * 1024}
 
 
-def parse_size_mib(text: str) -> int:
+def parse_size_mib(text: str, *, minimum: int = MIN_BUDGET_MIB) -> int:
     """``3GiB``, ``1536MiB``, ``2G``, ``2048M`` -> MiB; ValueError otherwise."""
     m = _SIZE.match(text)
     if not m:
         raise ValueError(f"not a memory size: {text!r} (e.g. 1GiB, 1536MiB)")
     number = float(m.group(1).replace(",", "."))
     mib = round(number * _UNIT_MIB[m.group(2).upper()])
-    if mib < MIN_BUDGET_MIB:
+    if mib < minimum:
         raise ValueError(f"memory budget {text!r} is below 128 MiB")
     return mib
 

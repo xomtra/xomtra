@@ -40,3 +40,22 @@ def test_catalog_and_object_store_stay_uncapped() -> None:
 def test_no_service_mounts_the_docker_socket() -> None:
     text = COMPOSE.read_text(encoding="utf-8")
     assert "docker.sock" not in text
+
+
+def test_dagster_writes_the_run_history_with_the_ops_role() -> None:
+    # ADR 125 point 4: the Dagster job keeps its runs in worker.job_run of the ops
+    # database, with the ops role that owns it (ensure-databases, migrations ops/0001)
+    # and that the job already uses for Dagster and SQLMesh: no new role or grant.
+    env = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["x-ops-env"]
+    assert env["XOMTRA_WORKER_PG_DB"] == "${WORKER_PG_DB:-ops}"
+    assert env["XOMTRA_OPS_PG_USER"] == "${OPS_PG_USER:-xomtra_ops}"
+    daemon = services()["dagster-daemon"]
+    assert "/var/run/docker.sock" not in str(daemon.get("volumes", []))
+    baseline = ROOT / "packages/hacore/src/hacore/migrations/ops/0001_baseline.sql"
+    sql = baseline.read_text(encoding="utf-8")
+    assert "SET LOCAL ROLE ${ops_user};" in sql
+    assert "CREATE TABLE IF NOT EXISTS worker.job_run" in sql
+    ensure = (ROOT / "deploy/compose/postgres/ensure-databases.sh").read_text(encoding="utf-8")
+    assert (
+        'ensure "$OPS_USER" "$OPS_PASSWORD" "$DAGSTER_DB" "$SQLMESH_DB" "${OPS_DB:-ops}"' in ensure
+    )

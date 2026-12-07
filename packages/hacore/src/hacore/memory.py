@@ -32,6 +32,9 @@ UNLIMITED = 2**60
 
 RESERVE_ENV = "XOMTRA_ANALYSIS_MEMORY_RESERVE"
 DEFAULT_RESERVE_MIB = {"full": 1024, "lite": 512}
+# What the parent of an isolated job keeps of the container's limit (ADR 125 point 4).
+JOB_RESERVE_ENV = "XOMTRA_JOB_MEMORY_RESERVE"
+DEFAULT_JOB_RESERVE_MIB = 512
 # Below these the host is under the documented minimum of the edition (ADR 125 point 1).
 # A machine sold as 8 GB shows about 7.6-7.8 GiB in MemTotal.
 MIN_HOST_MIB = {"full": 7500, "lite": 3600}
@@ -39,10 +42,11 @@ MIN_HOST_MIB = {"full": 7500, "lite": 3600}
 _reported: set[tuple[str, int]] = set()  # lowered DuckDB limits already logged
 
 
-def _read_limit(paths: Iterable[str]) -> tuple[bool, int | None]:
-    """(found, bytes): the first readable file; bytes None when it sets no bound ("max"
-    or a v1 number of 2^60 and more). Content that is neither fails closed: a limit of 0,
-    so the budget and the DuckDB limit fall to their floors, with a warning."""
+def _read_limit(paths: Iterable[str]) -> tuple[bool, int | None, bool]:
+    """(found, bytes, known): the first file there; bytes None when it sets no bound
+    ("max" or a v1 number of 2^60 and more). Content that is neither is not known and
+    fails closed: a limit of 0, so the budget and the DuckDB limit fall to their
+    floors, with a warning."""
     for path in paths:
         try:
             raw = Path(path).read_text(encoding="ascii").strip()
@@ -53,17 +57,24 @@ def _read_limit(paths: Iterable[str]) -> tuple[bool, int | None]:
         except ValueError:  # not ASCII
             raw = "?"
         if raw == "max" or (raw.isdigit() and int(raw) >= UNLIMITED):
-            return True, None
+            return True, None, True
         if raw.isdigit():
-            return True, int(raw)
+            return True, int(raw), True
         logger.warning("Unexpected content of %s: %r; treated as no memory", path, raw[:40])
-        return True, 0
-    return False, None
+        return True, 0, False
+    return False, None, True
 
 
 def cgroup_limit_bytes(paths: Iterable[str] = LIMIT_FILES) -> int | None:
     """The memory limit of this cgroup in bytes; None without a limit or a cgroup."""
     return _read_limit(paths)[1]
+
+
+def cgroup_limit_shown(paths: Iterable[str] = LIMIT_FILES) -> int | None:
+    """The limit in bytes as the admin Overview shows it: None without a limit and for
+    content that is not known (the analysis treats that as 0, the Overview not)."""
+    _found, limit, known = _read_limit(paths)
+    return limit if known else None
 
 
 def cgroup_limit_mib(paths: Iterable[str] = LIMIT_FILES) -> int | None:
@@ -74,10 +85,11 @@ def cgroup_limit_mib(paths: Iterable[str] = LIMIT_FILES) -> int | None:
 def swap_limited(paths: Iterable[str] = SWAP_FILES) -> bool | None:
     """Whether the swap of this cgroup is bounded (ADR 125 point 2); None when the host
     shows no swap accounting (the limit then does not apply)."""
-    found, limit = _read_limit(paths)
+    found, limit, known = _read_limit(paths)
     if not found:
         return None
-    return limit is not None
+    # Unknown content is not a bound: the warning of point 5 stays on.
+    return known and limit is not None
 
 
 def reserve_mib(edition: str, env: Mapping[str, str] | None = None) -> int:
@@ -109,13 +121,14 @@ def capped_duckdb_limit(configured: str, cgroup_mib: int | None, reserve: int) -
     room = headroom_mib(cgroup_mib, reserve)
     if room is None:
         return configured
+    bound = max(room, 128)
     try:
-        mib = parse_size_mib(configured)
+        mib: float = parse_size_mib(configured, minimum=0)
     except ValueError:  # unknown size: the bound, not more (fail closed)
-        mib = room + 1
-    if mib <= room:
+        mib = float("inf")
+    if mib <= bound:  # within the bound, or a small setting: never raised
         return configured
-    lowered = max(room, 128)
+    lowered = bound
     if (configured, lowered) in _reported:
         return f"{lowered}MiB"
     _reported.add((configured, lowered))
@@ -164,3 +177,29 @@ def startup_warnings(
             "limit it swaps instead of stopping the run"
         )
     return out
+
+
+def job_reserve_mib(env: Mapping[str, str] | None = None) -> int:
+    """The reserve the parent of an isolated job keeps (ADR 125 point 4)."""
+    value = ((os.environ if env is None else env).get(JOB_RESERVE_ENV) or "").strip()
+    if not value:
+        return DEFAULT_JOB_RESERVE_MIB
+    try:
+        return parse_size_mib(value)
+    except ValueError:
+        logger.warning(
+            "%s=%r is not a memory size; using %s MiB",
+            JOB_RESERVE_ENV,
+            value,
+            DEFAULT_JOB_RESERVE_MIB,
+        )
+        return DEFAULT_JOB_RESERVE_MIB
+
+
+def job_rss_limit_mib(cgroup_mib: int | None, reserve: int) -> int | None:
+    """The limit of an isolated job's child: the container's limit less the reserve,
+    but at least half of the limit, so a small container never lets the child reach the
+    container's own limit; None without a limit (nothing to protect, only measured)."""
+    if cgroup_mib is None:
+        return None
+    return max(cgroup_mib - reserve, cgroup_mib // 2)

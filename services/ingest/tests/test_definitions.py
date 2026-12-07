@@ -69,18 +69,11 @@ def test_cli_requires_command() -> None:
         main([])
 
 
-def test_catalog_daily_runs_correlations_after_profile() -> None:
+def test_catalog_daily_runs_the_isolated_analysis() -> None:
+    # One op: the steps run in order in the worker's child process (ADR 125 point 4).
     defs = build_definitions()
     job = defs.resolve_job_def("catalog_daily")
-    deps = job.graph.dependencies
-    assert {n.name for n in job.graph.node_defs} == {
-        "profile_catalog",
-        "sync_outside_temperature",
-        "find_correlations",
-        "find_anomalies",
-    }
-    assert any("find_correlations" in str(k) for k in deps)
-    assert any("find_anomalies" in str(k) for k in deps)
+    assert {n.name for n in job.graph.node_defs} == {"analyse_isolated"}
 
 
 def test_correlation_settings(monkeypatch: pytest.MonkeyPatch) -> None:

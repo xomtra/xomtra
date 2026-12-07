@@ -57,6 +57,9 @@ x-ingest-env: &ingest-env
   XOMTRA_ANALYSIS_WINDOW: ${XOMTRA_ANALYSIS_WINDOW:-auto}
   # Kept off the container's limit for the rest of the job (ADR 125); empty = 1GiB.
   XOMTRA_ANALYSIS_MEMORY_RESERVE: ${XOMTRA_ANALYSIS_MEMORY_RESERVE:-}
+  # The nightly analysis runs in a child process stopped above the container's limit
+  # less this (ADR 125); empty = 512MiB.
+  XOMTRA_JOB_MEMORY_RESERVE: ${XOMTRA_JOB_MEMORY_RESERVE:-}
   # Outside temperature history from the Open-Meteo archive (ADR 043); sends the HA
   # home coordinates rounded to ~1 km to archive-api.open-meteo.com.
   XOMTRA_OPEN_METEO_ENABLED: ${XOMTRA_OPEN_METEO_ENABLED:-false}
