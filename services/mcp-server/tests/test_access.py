@@ -1,6 +1,7 @@
 """Sign-in with Home Assistant (ADR 053) and the local access mode with personal tokens
 (ADR 056/059): configuration, verifiers, MCP endpoint and the Claude Desktop bridge."""
 
+import hashlib
 import io
 import json
 import os
@@ -13,6 +14,7 @@ import uuid
 import zipfile
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, closing
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -76,9 +78,17 @@ async def fake_ha() -> AsyncIterator[tuple[FakeHA, str]]:
 def test_role_map_parse() -> None:
     assert RoleMap.parse("admin=xomtra.Admin,user=") == RoleMap()
     assert RoleMap.parse(DEFAULT_ROLE_MAP) == RoleMap(user=None)
-    assert RoleMap.parse("admin=xomtra.Admin,user=xomtra.Reader") == RoleMap(user="xomtra.Reader")
+    assert RoleMap.parse("admin=,user=") == RoleMap(admin=None)
     with pytest.raises(ValueError, match="XOMTRA_HA_ROLE_MAP"):
         RoleMap.parse("system-admin=xomtra.Admin")
+    # ADR 126 (RM-043 PR 2): other roles only from the page Users, the map is a start error.
+    for wrong in (
+        "admin=xomtra.Admin,user=xomtra.Reader",
+        "admin=xomtra.Reader,user=",
+        "admin=xomtra.Admin,user=xomtra.Admin",
+    ):
+        with pytest.raises(ValueError, match="XOMTRA_HA_ROLE_MAP"):
+            RoleMap.parse(wrong)
 
 
 def test_roles_for() -> None:
@@ -287,6 +297,53 @@ async def test_token_has_the_role_of_its_user() -> None:
     access.ha_directory_sync([DirectoryEntry("u1", True, False)])  # Jana no HA admin
     assert await roles(jana_full) == ()
     assert await roles(petr) == ()  # u2 not listed any more: inactive
+
+
+async def test_directory_deadlines_of_tokens_and_sessions() -> None:
+    """ADR 126 O13: HA's user directory older than 7 days makes an Admin a Reader, older
+    than 30 days leaves other HA users without a role; Entra users have no deadline."""
+    access = MemoryAccessStore()
+    access.ha_user_seen("a", "Adam", True)
+    access.ha_user_seen("r", "Rita", False)
+    access.set_ha_user_role("r", "xomtra.Reader", "Adam")
+    access.entra_user_seen("entra:t:e", "Eva", "e", "xomtra.Admin")
+    store = MemoryTokenStore(role_of=access.owner_role)
+    adam = store.issue(
+        owner="a",
+        description="d",
+        role="xomtra.Admin",
+        created_by=None,
+        expires_at=None,
+        user_principal="ha:a",
+    )[1]
+
+    def role_of_token() -> str | None:
+        info = store.verify(hashlib.sha256(adam.encode()).digest())
+        assert info is not None
+        return info.effective_role
+
+    access.session_touch("s-a", "ha", "a", "Adam", 180)
+    access.session_touch("s-r", "ha", "r", "Rita", 180)
+
+    def roles() -> tuple[str | None, ...]:
+        a, r = access.session_check("s-a"), access.session_check("s-r")
+        assert a is not None
+        assert r is not None
+        return a.effective_role, r.effective_role, role_of_token(), access.owner_role("entra:t:e")
+
+    assert roles() == ("xomtra.Admin", "xomtra.Reader", "xomtra.Admin", "xomtra.Admin")
+    access.directory_listed_at = datetime.now(UTC) - timedelta(days=7, seconds=1)
+    assert roles() == ("xomtra.Reader", "xomtra.Reader", "xomtra.Reader", "xomtra.Admin")
+    access.directory_listed_at = datetime.now(UTC) - timedelta(days=30, seconds=1)
+    assert roles() == (None, None, None, "xomtra.Admin")
+    access.ha_directory_deadlines(False)  # the add-on (Ingress): no deadlines
+    assert roles() == ("xomtra.Admin", "xomtra.Reader", "xomtra.Admin", "xomtra.Admin")
+    access.ha_directory_deadlines(True)
+    access.ha_directory_sync([DirectoryEntry("a", True, True), DirectoryEntry("r", True, False)])
+    assert roles() == ("xomtra.Admin", "xomtra.Reader", "xomtra.Admin", "xomtra.Admin")
+    old = access.directory_listed_at = datetime.now(UTC) - timedelta(days=8)
+    access.ha_directory_sync([])  # an empty listing records nothing
+    assert access.directory_listed_at == old
 
 
 def test_identity_of_entra_and_others() -> None:
@@ -782,6 +839,47 @@ async def test_verifier_session_without_the_directory(
     assert not state.session.active()
     with pytest.raises(ha_auth.RefusedError, match="has ended"):
         await verifier.session_claims(state)
+
+
+async def test_connector_claims_follow_the_effective_role() -> None:
+    """ADR 126 C: the connector's role is the session's effective role, not the user's
+    stored role; no effective role is a refusal."""
+    store = MemoryAccessStore()
+    store.ha_user_seen("a", "Adam", True)
+    store.ha_user_seen("r", "Rita", False)
+    store.set_ha_user_role("r", "xomtra.Reader", "Adam")
+    verifier = HomeAssistantTokenVerifier(
+        ha_url="http://ha.invalid",
+        role_map=RoleMap.parse(ha_auth.DEFAULT_ROLE_MAP),
+        store=store,
+        cache_seconds=0,
+    )
+    store.session_touch("s-a", "ha", "a", "Adam", 180)
+    store.session_touch("s-r", "ha", "r", "Rita", 180)
+
+    async def roles(sid: str) -> list[str]:
+        state = store.session_check(sid)
+        assert state is not None
+        return list((await verifier.session_claims(state))["roles"])
+
+    assert await roles("s-a") == ["xomtra.Admin"]
+    assert await roles("s-r") == ["xomtra.Reader"]
+    # The effective role wins over the stored role of the user.
+    state = store.session_check("s-a")
+    assert state is not None
+    assert (await verifier.session_claims(replace(state, effective_role="xomtra.Reader")))[
+        "roles"
+    ] == ["xomtra.Reader"]
+    with pytest.raises(ha_auth.RefusedError, match="no access"):
+        await verifier.session_claims(replace(state, effective_role=None))
+    # An old directory: the admin acts as Reader, after 30 days other users are refused.
+    store.directory_listed_at = datetime.now(UTC) - timedelta(days=8)
+    assert await roles("s-a") == ["xomtra.Reader"]
+    assert await roles("s-r") == ["xomtra.Reader"]
+    store.directory_listed_at = datetime.now(UTC) - timedelta(days=31)
+    for sid in ("s-a", "s-r"):
+        with pytest.raises(ha_auth.RefusedError, match="no access"):
+            await roles(sid)
 
 
 @pytest.mark.skipif(not os.environ.get("XOMTRA_TEST_PG_DSN"), reason="needs XOMTRA_TEST_PG_DSN")

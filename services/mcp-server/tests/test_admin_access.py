@@ -794,6 +794,8 @@ def test_writers_and_readers_of_the_directory_are_pinned() -> None:
         "packages/hacore/src/hacore/migrations/audit/0001_baseline.sql": 6,
         "packages/hacore/src/hacore/migrations/audit/0006_connector_user_seen.sql": 1,
         "packages/hacore/src/hacore/migrations/audit/0007_session_without_directory.sql": 3,
+        # ADR 126 C (RM-043 PR 2): ha_directory_sync stamps the age of the directory.
+        "packages/hacore/src/hacore/migrations/audit/0009_effective_role.sql": 4,
         "services/mcp-server/src/xomtra_mcp/access.py": 13,
         "services/mcp-server/src/xomtra_mcp/admin/app.py": 3,
     }
@@ -822,3 +824,36 @@ async def test_admin_refused_for_two_factor_records_no_directory(
     assert petr.directory_at is None
     assert not [r for r in audit.records if r.tool == "admin:ha_directory"]
     assert http.revoked == ["refresh-1"]
+
+
+@pytest.mark.parametrize(
+    ("mode", "enabled"), [("ha", True), ("entra", True), ("none", True), ("ingress", False)]
+)
+async def test_only_ingress_turns_the_directory_deadlines_off(mode: str, enabled: bool) -> None:
+    """ADR 126 O13, HLD 9 (review of #264): fail-closed for every mode but Ingress; a
+    change of the value is audited once."""
+    from xomtra_mcp.access import MemoryAccessStore
+
+    access = MemoryAccessStore()
+    access.directory_deadlines = not enabled
+    audit = MemoryAuditSink()
+    web = {"base_url": BASE, "admin_session_key": SecretStr("s" * 40)}
+    extra: dict[str, Any] = {
+        "ingress": {"ingress_proxy": "172.30.32.2"},
+        "ha": {**web, "ha_url": "http://ha.invalid"},
+        "entra": {
+            **web,
+            "entra_tenant_id": "t",
+            "entra_client_id": "c",
+            "entra_client_secret": SecretStr("x"),
+        },
+        "none": web,
+    }[mode]
+    settings = AdminSettings(auth_mode=mode, access_mode="local", **extra)  # type: ignore[arg-type]
+    admin = AdminApp(settings, data=None, audit=audit, access=access)
+    assert admin.directory_deadlines() is enabled
+    await admin._directory_deadlines()
+    await admin._directory_deadlines()
+    assert access.directory_deadlines is enabled
+    changes = [r for r in audit.records if r.tool == "admin:ha_directory_deadlines"]
+    assert [r.arguments for r in changes] == [{"enabled": enabled}]

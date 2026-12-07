@@ -98,7 +98,7 @@ class MemoryTokenStore:
     """In-memory store (tests, local development)."""
 
     tokens: dict[bytes, TokenInfo] = field(default_factory=dict)
-    # The role of a user now (e.g. MemoryAccessStore.principal_role); None: every
+    # The role of a user now (e.g. MemoryAccessStore.owner_role); None: every
     # user has the token's own role.
     role_of: Any = None
 

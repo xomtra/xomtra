@@ -22,7 +22,7 @@ HA sign-in is then used for the admin GUI only.
 | `XOMTRA_HA_REQUIRE_MFA` | `true` | Claude connector and admin GUI: only HA users with two-factor authentication (`false` turns it off for both) |
 | `XOMTRA_SESSION_DAYS` | `180` | Claude connector: a sign-in ends this many days after it started (7–365); at most 30 while xomtra does not see HA's user list (token without admin rights) |
 | `XOMTRA_ACCESS_TOKEN_MINUTES` | `60` | Claude connector: lifetime of one access token (15–60); Claude renews it against the sign-in, without Home Assistant |
-| `XOMTRA_HA_ROLE_MAP` | `admin=xomtra.Admin,user=` | role of HA administrators (and the owner) and the default role of other HA users; empty = no access until given on the page Users |
+| `XOMTRA_HA_ROLE_MAP` | `admin=xomtra.Admin,user=` | role of HA administrators (and the owner): `xomtra.Admin` or empty; `user=` must stay empty, other HA users get their role on the page Users (any other value is a start error) |
 | `XOMTRA_HA_ALLOWED_USERS` | empty | optional hard limit: comma separated HA user ids (not names, which are not unique); nobody else may sign in at all |
 | `XOMTRA_BASE_URL` | – | xomtra's own URL; it is the `client_id` xomtra presents to HA |
 

@@ -3286,8 +3286,29 @@ class AdminApp:
 
     async def _directory_loop(self) -> None:
         while True:
+            await self._directory_deadlines()
             await self.sync_directory()
             await asyncio.sleep(DIRECTORY_SECONDS)
+
+    def directory_deadlines(self) -> bool:
+        """ADR 126 O13: the deadlines of the directory hold in every mode but Ingress (the
+        add-on, where the Supervisor lists it, HLD 9): fail-closed for any other mode."""
+        return self.settings.auth_mode != "ingress"
+
+    async def _directory_deadlines(self) -> None:
+        """Sets the deadlines with every listing, so a failure is retried (the database's
+        default is on); a change of the value is audited."""
+        enabled = self.directory_deadlines()
+        try:
+            changed = await asyncio.to_thread(self.access.ha_directory_deadlines, enabled)
+        except AccessStoreError:
+            logger.warning("The deadlines of Home Assistant's user directory were not set")
+            return
+        if changed:
+            try:
+                await self._audit("ha_directory_deadlines", None, arguments={"enabled": enabled})
+            except Exception:
+                logger.warning("A change of the directory's deadlines was not audited")
 
     async def _ha_connection(self) -> tuple[str, str] | None:
         conn = await asyncio.to_thread(self.ha.get)

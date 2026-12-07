@@ -129,6 +129,20 @@ roles from the page Users. An HA user who became an administrator in HA, or was
 reactivated, gets that in xomtra at their next sign-in to the admin GUI or with the next
 listing of HA's user directory.
 
+**Effective role** (ADR 126 C). Every access, a personal MCP token or a Claude connector
+session, gets one role, worked out only in the audit database
+(`access.effective_role()`): no role while its owner has none or is deactivated, while
+the access is not confirmed or has no stored role; the stored role if the owner is
+`xomtra.Admin`; otherwise the owner's role. With the Home Assistant sign-in
+(`XOMTRA_AUTH_MODE=ha`) the owner's role also needs a fresh user directory
+(`access.owner_role()`): `xomtra.Admin` only while the directory was listed less than
+7 days ago (then the admin's accesses with the stored role `xomtra.Admin` act as
+`xomtra.Reader`, others keep their stored role), and every role only less than 30 days
+ago (then none). An HA administrator's sign-in to the admin GUI lists it. The add-on
+(Ingress) lists it through the Supervisor and has no deadlines. Tokens without an owner
+(issued before ADR 097 B, or later without a sign-in in development) keep their fixed
+role and end 30 days after the upgrade or their issue at the latest.
+
 The policy (`xomtra_mcp/policy.yaml`, ADR 038) maps roles to tools, data views, hidden
 entities, hidden columns and a row limit. `tools/list` shows only allowed tools;
 `tools/call` checks the tool again (`guard.py`).
@@ -444,7 +458,8 @@ Since 0.8.0 (`XOMTRA_AUTH_MODE=ha` is the default; Entra ID stays an option with
 
 - By default only Home Assistant administrators may connect
   (`XOMTRA_HA_ROLE_MAP=admin=xomtra.Admin,user=`); other HA users need a role on the admin
-  page **Users**.
+  page **Users**. Since ADR 126 the map allows only `admin=xomtra.Admin` or `admin=` and an
+  empty `user=`; any other value stops the server at start.
 - The Claude connector and the admin GUI require two-factor authentication in Home
   Assistant (`XOMTRA_HA_REQUIRE_MFA`, default `true`, ADR 115). xomtra reads it from
   `auth/current_user` at sign-in: it checks that the user has a multi-factor module
