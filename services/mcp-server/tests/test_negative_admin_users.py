@@ -23,6 +23,7 @@ from xomtra_mcp.admin.app import SESSION_COOKIE, AdminApp
 from xomtra_mcp.admin.config import PREFIX, AdminSettings
 from xomtra_mcp.audit import MemoryAuditSink
 from xomtra_mcp.tokens import MemoryTokenStore, token_hash
+from xomtra_testing.roles import give_role
 
 BASE = "https://xomtra.lan"
 SAME_ORIGIN = {"sec-fetch-site": "same-origin", "origin": BASE}
@@ -71,8 +72,14 @@ class Setup:
                 "reader": f"{TENANT}:o-reader",
                 "norole": f"{TENANT}:o-norole",
             }
-            self.access.entra_user_seen(f"entra:{self.ids['admin']}", SECRET_NAMES[0], "a", ADMIN)
-            self.access.entra_user_seen(f"entra:{self.ids['reader']}", SECRET_NAMES[2], "r", READER)
+            self.access.entra_user_seen(f"entra:{self.ids['admin']}", SECRET_NAMES[0], "a", None)
+            give_role(
+                self.access, f"entra:{self.ids['admin']}", ADMIN, "test"
+            )  # ADR 126 A2: no seeding
+            self.access.entra_user_seen(f"entra:{self.ids['reader']}", SECRET_NAMES[2], "r", None)
+            give_role(
+                self.access, f"entra:{self.ids['reader']}", READER, "test"
+            )  # ADR 126 A2: no seeding
             self.access.entra_user_seen(f"entra:{self.ids['norole']}", SECRET_NAMES[3], "n", None)
         else:
             self.ids = {"admin": "u-admin", "reader": "u-reader", "norole": "u-norole"}

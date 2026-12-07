@@ -20,6 +20,7 @@ from xomtra_mcp.admin.session import Signer
 from xomtra_mcp.audit import MemoryAuditSink
 from xomtra_mcp.data import DataAccess
 from xomtra_testing.fake_ha import VALID_TOKEN, running_fake_ha
+from xomtra_testing.roles import give_role
 
 TENANT = "00000000-0000-0000-0000-000000000001"
 CLIENT = "00000000-0000-0000-0000-000000000002"
@@ -97,6 +98,18 @@ def make_app(
         redirect_uri=s.redirect_uri,
         http=httpx2.AsyncClient(transport=httpx2.MockTransport(entra.handler)),
     )
+    if access is None:
+        # ADR 126 A2: the app roles give no role; an admin gave this user's role on the
+        # page Users before (FakeEntra.roles stands for that role here).
+        access = MemoryAccessStore()
+        role = next((r for r in ("xomtra.Admin", "xomtra.Reader") if r in entra.roles), None)
+        if role is not None:
+            who = f"entra:{TENANT}:user-oid"
+            access.entra_user_seen(who, "User", "user", None)
+            if role != "xomtra.Admin":  # a role is given by an admin (review of #268)
+                access.entra_user_seen("entra:t:fixture-admin", "Admin", "admin", None)
+                give_role(access, "entra:t:fixture-admin", "xomtra.Admin")
+            give_role(access, who, role, "test")
     return AdminApp(s, data=data, audit=audit, oidc=oidc, codes=codes, access=access).build()
 
 
@@ -173,7 +186,7 @@ async def test_sign_in_without_a_role_is_denied() -> None:
 async def test_reader_sees_only_own_tokens_and_no_settings() -> None:
     """ADR 097 B7: every other role signs in for its own tokens only, checked per route."""
     entra, audit = FakeEntra(), MemoryAuditSink()
-    entra.roles = ["xomtra.Reader"]  # an app role is taken over once, as the first role
+    entra.roles = ["xomtra.Reader"]  # make_app gives this role in xomtra (ADR 126 A2)
     async with client_for(make_app(entra, None, audit)) as client:
         done = await sign_in(client, entra)
         assert done.status_code == 303
@@ -222,8 +235,10 @@ async def test_admin_gives_entra_users_their_role() -> None:
     entra, audit = FakeEntra(), MemoryAuditSink()
     access = MemoryAccessStore()
     access.entra_user_seen("entra:t:other", "Eva", "eva@example.org", None)
+    access.entra_user_seen(f"entra:{TENANT}:user-oid", "Adam", "adam", None)
+    give_role(access, f"entra:{TENANT}:user-oid", "xomtra.Admin", "setup link")
     async with client_for(make_app(entra, None, audit, access=access)) as client:
-        await sign_in(client, entra)  # the app role Admin is taken over at the first sign-in
+        await sign_in(client, entra)  # ADR 126 A2: the role from xomtra, not the app role
         origin = {"origin": BASE}
         own = await client.post(
             "/admin/access/role",
@@ -253,7 +268,8 @@ def test_setup_link_issues_the_entra_admin_code(
     assert cli.print_setup_link(s) == 0
     code = capsys.readouterr().out.split("/admin/login?bootstrap=", 1)[1].split()[0]
     assert codes.valid(code, bootstrap.ADMIN)
-    access.entra_user_seen("entra:t:a", "A", "a", "xomtra.Admin")
+    access.entra_user_seen("entra:t:a", "A", "a", None)
+    give_role(access, "entra:t:a", "xomtra.Admin", "test")  # ADR 126 A2: no seeding
     assert cli.print_setup_link(s) == 0
     assert "bootstrap=" not in capsys.readouterr().out  # there is an admin
     assert cli.print_setup_link(s, force=True) == 0
@@ -349,6 +365,8 @@ async def test_logout_with_the_database_down_says_so_and_keeps_the_session() -> 
             return super().revoke_session(session_id, revoked_by)
 
     entra, audit, access = FakeEntra(), MemoryAuditSink(), Down()
+    access.entra_user_seen(f"entra:{TENANT}:user-oid", "Adam", "adam", None)
+    give_role(access, f"entra:{TENANT}:user-oid", "xomtra.Admin", "setup link")
     async with client_for(make_app(entra, None, audit, access=access)) as client:
         await sign_in(client, entra)
         access.down = True
@@ -498,3 +516,66 @@ async def test_catalog_explains_missing_profile(
     assert "No profile yet" in resp.text
     assert "<bdi>UTC</bdi>" in resp.text
     assert "all kinds" in resp.text
+
+
+async def test_last_admin_is_refused_with_a_reason() -> None:
+    """ADR 126 A2: the store refuses (a concurrent change by another admin); the page
+    says why, nothing changes and the refusal is audited."""
+    from xomtra_mcp.access import LastAdminError
+
+    class Racing(MemoryAccessStore):
+        def set_entra_user_role(
+            self, user: str, role: str | None, changed_by: str | None, by: str | None = None
+        ) -> bool:
+            if user == "entra:t:other":
+                raise LastAdminError(user)
+            return super().set_entra_user_role(user, role, changed_by, by)
+
+    entra, audit, access = FakeEntra(), MemoryAuditSink(), Racing()
+    access.entra_user_seen(f"entra:{TENANT}:user-oid", "Adam", "adam", None)
+    give_role(access, f"entra:{TENANT}:user-oid", "xomtra.Admin", "setup link")
+    access.entra_user_seen("entra:t:other", "Eva", "eva", None)
+    async with client_for(make_app(entra, None, audit, access=access)) as client:
+        await sign_in(client, entra)
+        resp = await client.post(
+            "/admin/access/role",
+            data={"id": "entra:t:other", "role": "xomtra.Reader"},
+            headers={"origin": BASE},
+        )
+    assert resp.status_code == 409
+    assert "last active admin" in resp.text
+    (denied,) = [r for r in audit.records if r.tool == "admin:access_role"]
+    assert denied.decision == "denied"
+    assert denied.error == "the last active admin"
+
+
+async def test_a_caller_demoted_meanwhile_is_refused() -> None:
+    """Review of #268 (L1): the store checks the caller's own role again, under the lock
+    of the change; an admin demoted after the page read the role changes nothing."""
+    me = f"entra:{TENANT}:user-oid"
+
+    class Demoted(MemoryAccessStore):
+        def set_entra_user_role(
+            self, user: str, role: str | None, changed_by: str | None, by: str | None = None
+        ) -> bool:
+            if by == me:  # another admin demotes the caller just before the change
+                assert super().set_entra_user_role(me, "xomtra.Reader", "eva", "entra:t:other")
+            return super().set_entra_user_role(user, role, changed_by, by)
+
+    entra, audit, access = FakeEntra(), MemoryAuditSink(), Demoted()
+    for p, name in ((me, "Adam"), ("entra:t:other", "Eva"), ("entra:t:new", "Ivo")):
+        access.entra_user_seen(p, name, name.lower(), None)
+    give_role(access, me, "xomtra.Admin", "setup link")
+    give_role(access, "entra:t:other", "xomtra.Admin", "setup link")
+    async with client_for(make_app(entra, None, audit, access=access)) as client:
+        await sign_in(client, entra)
+        resp = await client.post(
+            "/admin/access/role",
+            data={"id": "entra:t:new", "role": "xomtra.Admin"},
+            headers={"origin": BASE},
+        )
+    assert resp.status_code == 403
+    assert access.entra[me].role == "xomtra.Reader"  # the demotion did happen
+    assert access.entra["entra:t:new"].role is None
+    (denied,) = [r for r in audit.records if r.tool == "admin:access_role"]
+    assert (denied.decision, denied.error) == ("denied", "not_admin")

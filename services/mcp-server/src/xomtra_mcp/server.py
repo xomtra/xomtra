@@ -170,7 +170,10 @@ def build_auth(
 
 def build_identity(settings: Settings) -> Any:
     if settings.auth_mode == "none":
-        dev = Identity(authenticated=True, subject="dev", roles=tuple(settings.dev_roles))
+        # Local development only (loopback): the roles come from xomtra's own settings.
+        dev = Identity(
+            authenticated=True, subject="dev", roles=tuple(settings.dev_roles), idp="dev"
+        )
         return lambda: dev
     return current_identity
 

@@ -87,6 +87,22 @@ def rerun_effective_role_sql(pg: Any) -> None:
         cur.execute(sql)
 
 
+# Review of #268: every change names its caller. Fixtures make an admin through the
+# setup link and change other roles as an active admin: the user itself, another Entra
+# admin, else a Home Assistant admin.
+SET_ROLE = (
+    "SELECT access.set_entra_user_role(%s, %s, 'adm', CASE WHEN %s = 'xomtra.Admin' "
+    "THEN 'setup:one-time-code' ELSE coalesce((SELECT principal FROM access.entra_user "
+    "WHERE role = 'xomtra.Admin' AND is_active ORDER BY principal = %s DESC, principal "
+    "LIMIT 1), (SELECT 'ha:' || ha_user_id FROM access.ha_user "
+    "WHERE is_admin AND is_active ORDER BY 1 LIMIT 1)) END)"
+)
+
+
+def _role_args(p: str, role: str | None) -> tuple[str, str | None, str | None, str]:
+    return (p, role, role, p)
+
+
 def run(pg: Any, role: str | None, sql: str, args: tuple[Any, ...] = ()) -> list[Any]:
     connect, _ = pg
     with closing(connect()) as conn, conn, conn.cursor() as cur:
@@ -135,9 +151,13 @@ def people(pg: Any) -> None:
         pg,
         GUI,
         "SELECT access.ha_directory_sync(%s::jsonb)",
-        ('[{"id":"a","is_admin":true},{"id":"r"},{"id":"p"}]',),
+        (
+            '[{"id":"a","is_active":true,"is_admin":true},{"id":"r","is_active":true,"is_admin":false},{"id":"p","is_active":true,"is_admin":false}]',
+        ),
     )
-    run(pg, GUI, "SELECT access.entra_user_seen('entra:t:m', 'Ema', 'm', %s)", (READER,))
+    run(pg, GUI, "SELECT access.entra_user_seen('entra:t:m', 'Ema', 'm', NULL)")
+    # ADR 126 A2 (migration 0010): the role only through access.set_entra_user_role.
+    run(pg, GUI, SET_ROLE, _role_args("entra:t:m", READER))
 
 
 def digest(name: str) -> bytes:
@@ -190,7 +210,9 @@ def test_a_deactivated_or_demoted_admin_gets_nothing_more(pg: Any) -> None:
         pg,
         GUI,
         "SELECT access.ha_directory_sync(%s::jsonb)",
-        ('[{"id":"a","is_admin":true,"is_active":false},{"id":"r"}]',),
+        (
+            '[{"id":"a","is_active":false,"is_admin":true},{"id":"r","is_active":true,"is_admin":false}]',
+        ),
     )
     assert owner(pg, "ha:a") is None
     assert effective(pg, "ha:a", ADMIN) is None

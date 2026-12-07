@@ -61,6 +61,22 @@ def _migrate(connect: Any, db: str, upto: int | None = None) -> None:
         mig.migrate(conn, audit, params, lambda n: '"' + n.replace('"', '""') + '"', version="t")
 
 
+# Review of #268: every change names its caller. Fixtures make an admin through the
+# setup link and change other roles as an active admin: the user itself, another Entra
+# admin, else a Home Assistant admin.
+SET_ROLE = (
+    "SELECT access.set_entra_user_role(%s, %s, 'adm', CASE WHEN %s = 'xomtra.Admin' "
+    "THEN 'setup:one-time-code' ELSE coalesce((SELECT principal FROM access.entra_user "
+    "WHERE role = 'xomtra.Admin' AND is_active ORDER BY principal = %s DESC, principal "
+    "LIMIT 1), (SELECT 'ha:' || ha_user_id FROM access.ha_user "
+    "WHERE is_admin AND is_active ORDER BY 1 LIMIT 1)) END)"
+)
+
+
+def _role_args(p: str, role: str | None) -> tuple[str, str | None, str | None, str]:
+    return (p, role, role, p)
+
+
 def _as(connect: Any, role: str | None, sql: str, args: tuple[Any, ...] = ()) -> list[Any]:
     with closing(connect()) as conn, conn, conn.cursor() as cur:
         if role:
@@ -83,11 +99,14 @@ def _users(connect: Any) -> None:
     gui("UPDATE access.ha_user SET role = 'xomtra.Reader' WHERE ha_user_id IN ('r', 'off')")
     gui(
         "SELECT access.ha_directory_sync(%s::jsonb)",
-        ('[{"id":"a","is_admin":true},{"id":"r"},{"id":"n"},{"id":"off","is_active":false}]',),
+        (
+            '[{"id":"a","is_active":true,"is_admin":true},{"id":"r","is_active":true,"is_admin":false},{"id":"n","is_active":true,"is_admin":false},{"id":"off","is_active":false,"is_admin":false}]',
+        ),
     )
     seen = "SELECT access.entra_user_seen(%s, %s, %s, %s)"
-    gui(seen, ("entra:t:e", "Eva", "e", ADMIN))
-    gui(seen, ("entra:t:m", "Ema", "m", READER))
+    for p, name, role in (("entra:t:e", "Eva", ADMIN), ("entra:t:m", "Ema", READER)):
+        gui(seen, (p, name, name[0].lower(), None))  # ADR 126 A2: no seeding
+        gui(SET_ROLE, _role_args(p, role))
 
 
 def _directory_age(connect: Any, days: float) -> None:
@@ -161,7 +180,9 @@ def test_deadlines_of_the_directory(pg: tuple[Any, str]) -> None:
         connect,
         GUI,
         "SELECT access.ha_directory_sync(%s::jsonb)",
-        ('[{"id":"a","is_admin":true},{"id":"r"}]',),
+        (
+            '[{"id":"a","is_active":true,"is_admin":true},{"id":"r","is_active":true,"is_admin":false}]',
+        ),
     )
     assert owners() == [ADMIN, READER, ADMIN, READER]
 

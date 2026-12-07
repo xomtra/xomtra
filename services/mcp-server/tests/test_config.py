@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -94,3 +96,22 @@ def test_audit_dsn_and_empty_policy_file(monkeypatch: pytest.MonkeyPatch) -> Non
     assert s.audit_dsn is not None
     assert "password='p\\'w'" in s.audit_dsn
     assert "dbname='audit'" in s.audit_dsn
+
+
+def test_a_left_over_admin_role_does_not_stop_the_admin_gui(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Review of #268: XOMTRA_ADMIN_ROLE is gone (ADR 126 A2); a value left in the
+    environment is ignored and gives nobody a role."""
+    from xomtra_mcp.admin.config import AdminSettings
+
+    monkeypatch.setenv("XOMTRA_ADMIN_ROLE", "xomtra.Reader")
+    settings = AdminSettings(auth_mode="none", base_url="https://xomtra.example")
+    assert not hasattr(settings, "admin_role")
+    # Also from an .env file (the compose edition reads one).
+    monkeypatch.delenv("XOMTRA_ADMIN_ROLE")
+    env = tmp_path / ".env"
+    env.write_text("XOMTRA_ADMIN_ROLE=xomtra.Admin\nXOMTRA_AUTH_MODE=none\n")
+    settings = AdminSettings(_env_file=env, base_url="https://xomtra.example")  # type: ignore[call-arg]
+    assert settings.auth_mode == "none"
+    assert not hasattr(settings, "admin_role")
