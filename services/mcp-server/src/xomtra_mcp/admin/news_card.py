@@ -3,7 +3,9 @@
 Shows what the channel sends, the last attempt, the items of the last verified file that
 apply to this installation, and the two switches of the admin GUI. A news item is shown
 as escaped plain text (no Markdown, no HTML); only links that fully match the allowlist
-below become ``<a>``, every other text stays text. Reads and writes the schema ``news``
+below become ``<a>``, every other text stays text. An item is shown in the GUI language
+when the file has it, else in English (§2); the GUI translation (``i18n.py``) leaves its
+text alone (``<bdi>``). Reads and writes the schema ``news``
 through ``hacore.news.store``; it never downloads (only the job does, ``admin/news.py``).
 ``false`` in the configuration wins: with ``XOMTRA_NEWS=false`` the card offers no switch,
 with ``XOMTRA_NEWS_COUNT=false`` the count box is disabled and keeps the stored choice.
@@ -25,13 +27,14 @@ from starlette.responses import RedirectResponse, Response
 from hacore.news.feed import Item
 from hacore.news.store import Shown, Switches
 from xomtra_mcp.admin.html import e, fmt
-from xomtra_mcp.admin.view import prefix
+from xomtra_mcp.admin.view import current, prefix
 from xomtra_mcp.audit import AuditError
 
 PATH = "/news"
 CHECK_PATH = "/news/check"
 HOST = "news.xomtra.com"
-LANGUAGE = "en"  # the admin GUI is English; the other languages of the file stay unused
+LANGUAGE = "en"  # the language of an item when the file lacks the GUI language (§2)
+SEVERITY = {"info": "Information", "update": "Update", "security": "Security notice"}
 
 Audit = Callable[..., Awaitable[None]]
 Form = Callable[..., Awaitable[dict[str, str]]]
@@ -118,9 +121,10 @@ def applies(item: Item, *, edition: str, version: str, now: datetime) -> bool:
     )
 
 
-def _text(texts: Any) -> str:
+def _text(texts: Any, lang: str = LANGUAGE) -> str:
+    """The GUI language, else English, else the first language of the item (§2)."""
     texts = dict(texts or {})
-    return texts.get(LANGUAGE) or (texts[sorted(texts)[0]] if texts else "")
+    return texts.get(lang) or texts.get(LANGUAGE) or (texts[sorted(texts)[0]] if texts else "")
 
 
 class NewsCard:
@@ -184,8 +188,8 @@ class NewsCard:
             body += (
                 f"<pre><code>{escape(self.request_lines(count))}</code></pre>"
                 f"<p class=muted>Last attempt: {fmt(shown.last_attempt_at)}, result "
-                f"{e(shown.last_result)}; last verified file: {fmt(shown.last_success_at)}, "
-                f"valid until {fmt(shown.expires)}.</p>"
+                f"<code>{e(shown.last_result)}</code>; last verified file: "
+                f"{fmt(shown.last_success_at)}, valid until {fmt(shown.expires)}.</p>"
             )
             body += self._items(shown)
         return body + self._form(admin) + (self._check_form() if on else "")
@@ -203,15 +207,18 @@ class NewsCard:
         stable = shown.latest.get("stable", "")
         mine, latest = _version(self.version), _version(stable)
         if mine is not None and latest is not None and latest > mine:
-            html += f"<p class=warn>xomtra {escape(stable)} is available.</p>"
+            html += f"<p class=warn>xomtra <bdi>{escape(stable)}</bdi> is available.</p>"
         if not items:
             return html + "<p class=muted>No news for this version.</p>"
+        lang = current.get().lang
         for item in items:
             cls = " class=bad" if item.severity == "security" else ""
+            severity = SEVERITY.get(item.severity, item.severity)
+            # The text of the file is in <bdi>: the GUI translation leaves it as it is.
             html += (
-                f"<h3{cls}>{escape(_text(item.title))}</h3>"
-                f"<p class=muted>{escape(item.severity)} · {fmt(item.published)}</p>"
-                f"<div class=newsbody>{render_text(_text(item.body_md))}</div>"
+                f"<h3{cls}><bdi>{escape(_text(item.title, lang))}</bdi></h3>"
+                f"<p class=muted><span>{escape(severity)}</span> · {fmt(item.published)}</p>"
+                f"<div class=newsbody><bdi>{render_text(_text(item.body_md, lang))}</bdi></div>"
             )
         return html
 
@@ -275,7 +282,9 @@ class NewsCard:
                 note="<p class=bad>Check failed: the database or audit is unavailable.</p>",
                 status_code=503,
             )
-        return await render(request, user, note=f"<p class=ok>Check: {escape(result[:80])}</p>")
+        return await render(
+            request, user, note=f"<p class=ok>Check: <code>{escape(result[:80])}</code></p>"
+        )
 
     async def post(self, request: Request, user: dict[str, Any], render: Render) -> Response:
         form = await self.form(request)
