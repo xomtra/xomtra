@@ -1003,8 +1003,8 @@ def test_the_memory_store_refuses_like_access_session_confirm() -> None:
 
 
 def test_only_the_admin_gui_confirms_connectors() -> None:
-    """Who calls confirm_session (review of #274): nothing yet; the admin GUI page of
-    RM-043 PR 3b-2 adds the one caller, which audits the confirmation."""
+    """Who calls confirm_session (review of #274): only the admin GUI action of RM-043
+    PR 3b-2, which audits the confirmation."""
     root = Path(__file__).parents[3]
     callers = sorted(
         str(f.relative_to(root))
@@ -1012,11 +1012,9 @@ def test_only_the_admin_gui_confirms_connectors() -> None:
         for f in (root / top).rglob("*.py")
         if "/tests/" not in str(f)
         and f != root / "services/mcp-server/src/xomtra_mcp/access.py"
-        and any(
-            c in f.read_text(encoding="utf-8") for c in ("confirm_session(", "session_confirm(")
-        )
+        and any(c in f.read_text(encoding="utf-8") for c in ("confirm_session", "session_confirm("))
     )
-    assert callers == []
+    assert callers == ["services/mcp-server/src/xomtra_mcp/admin/app.py"]
 
 
 def _confirmation_through_the_store(admin: PostgresAccessStore, su: Any) -> None:
@@ -1110,6 +1108,14 @@ def _last_admin_through_the_store(admin: PostgresAccessStore) -> None:
             admin.set_entra_user_role("entra:t:b", role, "adm", by)
 
 
+def _sessions_by_owner(admin: PostgresAccessStore) -> None:
+    """The own connectors by owner, not from the newest of all (N-047)."""
+    assert [x.id for x in admin.sessions("ha:u1")] == ["rt-1"]
+    assert [x.id for x in admin.sessions("entra:t:o")] == ["e-1"]
+    for nobody in ("ha:", "ha:u2", "entra:t:x", "u1", "x:u1", ""):
+        assert admin.sessions(nobody) == [], nobody
+
+
 @pytest.mark.skipif(not os.environ.get("XOMTRA_TEST_PG_DSN"), reason="needs XOMTRA_TEST_PG_DSN")
 def test_postgres_store_session_without_the_directory() -> None:
     """ADR 098 O1 against the migrated audit database, through PostgresAccessStore: the
@@ -1181,6 +1187,7 @@ def test_postgres_store_session_without_the_directory() -> None:
         by_id = {s.id: s for s in admin.sessions()}
         assert not by_id["rt-1"].active()
         assert by_id["e-1"].active()
+        _sessions_by_owner(admin)
         _confirmation_through_the_store(admin, psycopg2.connect(dsn, dbname=name))
     finally:
         with su.cursor() as cur:
