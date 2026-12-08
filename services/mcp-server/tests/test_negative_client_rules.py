@@ -29,7 +29,7 @@ import hashlib
 import logging
 import re
 import socket
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -88,16 +88,29 @@ class Env:
         return await self.http.get("/authorize", params=params)
 
     async def consent(self, client_id: str, redirect_uri: str) -> str:
+        """The consent page; a failure to reach it is a RuntimeError, so a strict xfail
+        (raises=AssertionError) never passes on a broken setup."""
         resp = await self.authorize(client_id, redirect_uri)
-        assert resp.status_code == 302, resp.text
+        if resp.status_code != 302:
+            raise RuntimeError(f"authorize: {resp.status_code} {resp.text}")
         page = await self.http.get(resp.headers["location"].removeprefix(BASE))
-        assert page.status_code == 200
+        if page.status_code != 200:
+            raise RuntimeError(f"consent: {page.status_code}")
         return page.text
+
+    async def consent_name(self, client_id: str, redirect_uri: str) -> str:
+        """The application name in the first sentence of the consent page."""
+        page = await self.consent(client_id, redirect_uri)
+        name = re.search(r"The application <strong>(.*?)</strong>", page)
+        if name is None:
+            raise RuntimeError("consent page layout changed")
+        return name[1]
 
 
 @pytest.fixture
-def no_egress(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Every outbound name lookup or connection fails the test (E6: never fetched)."""
+def no_egress(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
+    """Every outbound name lookup or connection fails the test (E6: never fetched),
+    also when the code under test swallows the OSError: the teardown checks the list."""
     seen: list[str] = []
 
     def refuse(*args: Any, **kwargs: Any) -> Any:
@@ -106,7 +119,9 @@ def no_egress(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     monkeypatch.setattr(socket, "getaddrinfo", refuse)
     monkeypatch.setattr(socket, "create_connection", refuse)
-    return seen
+    yield seen
+    if seen:
+        pytest.fail(f"outbound connection attempted: {seen}")
 
 
 @asynccontextmanager
@@ -152,6 +167,14 @@ async def env(no_egress: list[str]) -> AsyncIterator[Env]:
 
 async def _stored(env: Env) -> list[str]:
     return sorted([k for k in env.live if await env.provider._client_store.get(key=k)])
+
+
+async def _register(env: Env, uris: list[str], **extra: Any) -> str:
+    """A client id; a refused registration is a RuntimeError (setup of an xfail)."""
+    resp = await env.register(uris, **extra)
+    if resp.status_code != 201:
+        raise RuntimeError(f"register: {resp.status_code} {resp.text}")
+    return str(resp.json()["client_id"])
 
 
 async def _client_id(env: Env, uris: list[str], **extra: Any) -> str:
@@ -329,6 +352,8 @@ async def test_the_metadata_offers_no_cimd(env: Env) -> None:
     meta = (await env.http.get("/.well-known/oauth-authorization-server")).json()
     assert not meta.get("client_id_metadata_document_supported")
     assert meta["token_endpoint_auth_methods_supported"] == ["none"]
+    # The public field above is the rule; the private attribute also pins that nothing
+    # is ever fetched (the fixture no_egress covers the routes).
     assert env.provider._cimd_manager is None
 
 
@@ -424,9 +449,10 @@ async def test_the_chosen_name_is_only_in_one_audit_record(
     assert record.subject is None
     # The log line of the audit is one line: the chosen name cannot forge another.
     await _client_id(env, [CLAUDE], client_name='x\n{"tool": "forged"}')
-    lines = [r.getMessage() for r in caplog.records if "connector:register" in r.getMessage()]
+    # Every record of the audit logger, not only those naming the tool.
+    lines = [r.getMessage() for r in caplog.records if r.name == "xomtra.audit"]
     assert len(lines) == 2
-    assert all("\n" not in line for line in lines)
+    assert all("\n" not in line and "connector:register" in line for line in lines)
     page = await env.consent(cid, CLAUDE)
     assert "xomtra official" not in page
 
@@ -457,9 +483,10 @@ async def test_n282_1_consent_of_an_old_client_names_its_callback_host(env: Env)
         client_name=CHOSEN,
     )
     await env.provider._client_store.put(key="old-named", value=old)
-    page = await env.consent("old-named", CLAUDE)
-    assert "xomtra official" not in page
-    assert "<strong>claude.ai</strong>" in page
+    # Control: the name it chose is on the page today, so the xfail shows N282-1.
+    if await env.consent_name("old-named", CLAUDE) != "&lt;b&gt;xomtra official&lt;/b&gt;":
+        raise RuntimeError("the consent page no longer shows the stored name")
+    assert await env.consent_name("old-named", CLAUDE) == "claude.ai"
 
 
 @pytest.mark.xfail(
@@ -470,8 +497,7 @@ async def test_n282_1_consent_of_an_old_client_names_its_callback_host(env: Env)
     "host (latent while the global allowlist allows only Claude)",
 )
 async def test_n282_2_consent_names_the_host_of_this_authorization(env: Env) -> None:
-    cid = await _client_id(env, [CLAUDE, EVIL])
-    page = await env.consent(cid, EVIL)
-    name = re.search(r"The application <strong>(.*?)</strong>", page)
-    assert name is not None, "consent page layout changed"
-    assert "claude.ai" not in name[1]
+    cid = await _register(env, [CLAUDE, EVIL])
+    if await env.consent_name(cid, CLAUDE) != "claude.ai, evil.example":
+        raise RuntimeError("the consent name is no longer the list of all hosts")
+    assert await env.consent_name(cid, EVIL) == "evil.example"
