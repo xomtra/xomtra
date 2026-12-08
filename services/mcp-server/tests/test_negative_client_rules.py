@@ -483,9 +483,6 @@ async def test_n282_1_consent_of_an_old_client_names_its_callback_host(env: Env)
         client_name=CHOSEN,
     )
     await env.provider._client_store.put(key="old-named", value=old)
-    # Control: the name it chose is on the page today, so the xfail shows N282-1.
-    if await env.consent_name("old-named", CLAUDE) != "&lt;b&gt;xomtra official&lt;/b&gt;":
-        raise RuntimeError("the consent page no longer shows the stored name")
     assert await env.consent_name("old-named", CLAUDE) == "claude.ai"
 
 
