@@ -21,10 +21,11 @@ mode (``build_auth`` wires the token verifier), and every attack goes through HT
   or a client id, and the server offers no revocation route that would take one;
 * a stored client without the mark of the client rules is no client at ``/authorize``
   and ``/token`` and is deleted; a client registered over ``/register`` carries the mark
-  and works (control); a mark that cannot be stored refuses the registration; a mark
-  that cannot be read, or is corrupt, refuses without deleting the client.
+  and works (control); a mark that cannot be stored refuses the registration and removes
+  the client; a corrupt mark counts as none; a removal is audited once, an unknown client
+  id writes nothing; a mark that cannot be read refuses without deleting the client.
 
-Findings would be strict xfails with ``raises=AssertionError`` (N285-n); none so far.
+Findings are strict xfails with ``raises=AssertionError`` (N285-n).
 """
 
 from __future__ import annotations
@@ -571,37 +572,85 @@ async def test_a_mark_that_cannot_be_stored_refuses_the_registration(
         )
         assert resp.status_code == 400, resp.text
         assert "client_id" not in resp.json()
-        # The client FastMCP stored before the mark failed is no client and goes at first use.
+        # The client FastMCP stored before the mark failed is removed at once (ad70382).
         assert stored
         monkeypatch.undo()
         for cid in stored:
-            assert (await _authorize(env, cid)).status_code == 400
             assert await env.provider._client_store.get(key=cid) is None
+            assert (await _authorize(env, cid)).status_code == 400
+        removed = [r for r in env.audit.records if r.tool == "connector:register_removed"]
+        assert [r.arguments for r in removed] == [{"reason": "no_mark"}]
 
 
-@pytest.mark.parametrize("fault", ["unreadable", "corrupt"])
-async def test_a_mark_that_cannot_be_read_refuses_without_deleting(
-    no_egress: list[str], monkeypatch: pytest.MonkeyPatch, fault: str
-) -> None:
-    """A store fault is no missing mark: the client is refused now, not deleted (else one
-    outage would make every connector register again)."""
+async def test_a_corrupt_mark_is_no_mark(no_egress: list[str]) -> None:
+    """A mark that does not validate counts as none (ad70382): refused, removed, audited."""
     async with _env() as env:
         cid = (await _client(env))["client_id"]
-        marks = env.provider._marks()
-        if fault == "unreadable":
+        await env.provider._client_storage.put(
+            key=cid, value={"registered_at": "not a time"}, collection="xomtra-client-rules"
+        )
+        assert (await _authorize(env, cid)).status_code == 400
+        assert await env.provider._client_store.get(key=cid) is None
+        removed = [r for r in env.audit.records if r.tool == "connector:register_removed"]
+        assert [r.client_id for r in removed] == [cid]
 
-            async def broken(**_: Any) -> None:
-                raise OSError("mark store down")
 
-            monkeypatch.setattr(marks, "get", broken)
-        else:
-            await env.provider._client_storage.put(
-                key=cid, value={"registered_at": "not a time"}, collection="xomtra-client-rules"
+async def test_the_removal_of_an_old_client_is_audited_once(no_egress: list[str]) -> None:
+    async with _env() as env:
+        cid = f"old-{uuid.uuid4().hex}"
+        await env.provider._client_store.put(key=cid, value=_old(cid))
+        for _ in range(3):
+            assert (await _authorize(env, cid)).status_code == 400
+        removed = [r for r in env.audit.records if r.tool == "connector:register_removed"]
+        assert len(removed) == 1
+        assert removed[0].client_id == cid
+        assert removed[0].arguments == {"reason": "registered_before_the_rules"}
+        assert removed[0].subject is None
+
+
+async def test_an_unknown_client_id_writes_no_audit(no_egress: list[str]) -> None:
+    """Random client ids (no stored client) cannot flood the audit with removals."""
+    async with _env() as env:
+        for _ in range(20):
+            cid = uuid.uuid4().hex
+            assert (await _authorize(env, cid)).status_code == 400
+            token = await env.http.post(
+                "/token",
+                data={"grant_type": "refresh_token", "refresh_token": "r", "client_id": cid},
             )
+            assert token.status_code == 401
+        assert env.audit.records == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "N285-1: any error reading the mark counts as no mark, so a store fault deletes a "
+        "client registered under the rules (its connector registers and is confirmed again)"
+    ),
+)
+async def test_n285_1_an_unreadable_mark_refuses_without_deleting(
+    no_egress: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A store fault is no missing mark: the client is refused now, not deleted (else one
+    outage of the store removes every connector that is used during it)."""
+    async with _env() as env:
+        cid = (await _client(env))["client_id"]
+        if (await _authorize(env, cid)).status_code != 302:
+            raise RuntimeError("control: the registered client does not authorize")
+
+        async def broken(**_: Any) -> None:
+            raise OSError("mark store down")
+
+        monkeypatch.setattr(env.provider._marks(), "get", broken)
         status: int | None = None
         try:
             status = (await _authorize(env, cid)).status_code
         except Exception:  # an error is a refusal (HTTP 500)
             status = None
-        assert status != 302
-        assert await env.provider._client_store.get(key=cid) is not None
+        if status == 302:
+            raise RuntimeError("an unreadable mark let the client through")
+        kept = await env.provider._client_store.get(key=cid) is not None
+    # Outside the server's task group, so the finding stays an AssertionError.
+    assert kept
