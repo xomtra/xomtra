@@ -42,7 +42,7 @@ def _client(client_id: str, uris: list[str], name: str | None = "Some App") -> A
         client_id=client_id,
         redirect_uris=[AnyUrl(u) for u in uris],
         client_name=name,
-        token_endpoint_auth_method="none",  # noqa: S106 - a method name, no secret
+        token_endpoint_auth_method="none",
     )
 
 
@@ -134,7 +134,7 @@ async def test_a_registration_from_before_the_upgrade_is_bound_too() -> None:
         client_id="c-old",
         client_secret=None,
         redirect_uris=[AnyUrl(CLAUDE[0])],
-        token_endpoint_auth_method="none",  # noqa: S106 - a method name, no secret
+        token_endpoint_auth_method="none",
         allowed_redirect_uri_patterns=CLAUDE,
         allow_unregistered_redirect_uris=True,
     )
