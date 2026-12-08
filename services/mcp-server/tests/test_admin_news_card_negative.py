@@ -160,10 +160,11 @@ def _labels_only(text: str) -> str:
 
 
 def _marks_off(text: str) -> str:
-    """Without list and heading marks at a line start, emphasis and code marks and
-    white space: what must stay of a text whatever the formatting did."""
+    """Without list and heading marks at a line start, emphasis and code marks and line
+    breaks (lists and headings end their line with a tag): what must stay of a text
+    whatever the formatting did. Spaces and every other character are compared."""
     text = re.sub(r"(?m)^(?:[-*]|\d{1,3}\.|#{3,4}) +", "", text)
-    return re.sub(r"[*_`\s]", "", text)
+    return re.sub(r"[*_`\n]", "", text)
 
 
 # --- 1. Rendering: XSS and getting round the link allowlist (§5) ---------------------

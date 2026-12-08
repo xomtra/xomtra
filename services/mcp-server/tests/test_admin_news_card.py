@@ -820,6 +820,13 @@ A = 'target="_blank" rel="noopener noreferrer nofollow"'
             f'**<a href="https://xomtra.com/" {A}>https://xomtra.com/</a>**',
         ),
         ("<strong>x</strong>", "&lt;strong&gt;x&lt;/strong&gt;"),
+        # list items and headings go through the same inline path
+        (
+            "- see https://xomtra.com/a and `<b>`\n### [x](https://evil.example/)",
+            f'<ul><li>see <a href="https://xomtra.com/a" {A}>https://xomtra.com/a</a> and '
+            "<code>&lt;b&gt;</code></li></ul><h4>[x](https://evil.example/)</h4>",
+        ),
+        ("3. three", "<ol><li>three</li></ol>"),  # numbers are not kept (no attributes)
     ],
 )
 def test_render_formats_a_fixed_subset_after_escaping(text: str, html: str) -> None:
