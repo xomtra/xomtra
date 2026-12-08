@@ -14,8 +14,8 @@ the public function ``xomtra_mcp.admin.news_card.render_text`` and the card
 - the formatted body stays inside its ``<bdi>`` and the GUI translation leaves it alone;
 - long or pathological bodies render fast.
 
-A test marked ``xfail(strict=True, raises=...)`` is a finding: it fails today and must
-start passing once the code is fixed (then the marker goes).
+Finding N292-1 (crossed bold and italic gave crossed tags) was fixed in the PR; its test
+now passes without a marker.
 """
 
 from __future__ import annotations
@@ -398,16 +398,9 @@ def test_properly_nested_markers_give_well_nested_tags(text: str) -> None:
     assert_only_markup_removed(text, d)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N292-1: bold and italic are replaced in two passes over the whole line, so "
-    "crossing markers give crossed tags (<strong>a <em>b</strong> c</em>); the browser "
-    "repairs them inside <bdi>, no breakout, but the output is not the fixed nested tags "
-    "ADR 128 promises",
-)
 @pytest.mark.parametrize("text", NESTED[10:])
 def test_crossing_markers_never_give_crossed_tags(text: str) -> None:
+    """N292-1, fixed in 6b31d33: crossing bold and italic stay well nested (or text)."""
     out, _ = check(text)
     assert tag_stack_ok(out), (text, out)
 
