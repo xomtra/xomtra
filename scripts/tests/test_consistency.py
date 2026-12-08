@@ -11,6 +11,7 @@ from __future__ import annotations
 import ast
 import importlib.util
 import sys
+from datetime import date
 from pathlib import Path
 from types import ModuleType
 
@@ -89,13 +90,32 @@ PLAN = """# Plán
 ### Gate 1.0 (vydání)
 1. zálohy.
 """
+RESERVATIONS = """# Registr rezervací
+## Migrace
+| Komponenta | Číslo | Vlákno / PR | Stav | Pozn. |
+|---|---|---|---|---|
+| audit | 0001 | #10 | použito | – |
+| audit | 0002 | – | rezervováno 2026-01-09 | – |
+
+## ADR
+| Číslo | Téma | Stav |
+|---|---|---|
+| 002 | škálování | použito |
+| 003 | rezerva | rezervováno |
+| 004 | – | další volné |
+"""
+NOTE = """# Předávací poznámka
+Hotovo: RM-001 (ADR 001), další volné ADR 004; navazuje N-002.
+"""
 FILES = {
     "pamet/roadmapa.md": ROADMAP,
     "pamet/roadmapa-zurnal.md": JOURNAL,
     "pamet/xomtra/rozhodnuti.md": REGISTER,
     "pamet/namety.md": IDEAS,
     "hld/plan.md": PLAN,
+    "pamet/xomtra/rezervace.md": RESERVATIONS,
     "hld/HLD.md": "# HLD\n## 1. Účel\n",
+    "t/predavaci-poznamka-2026-01-09.md": NOTE,
     "t/ADR-001.md": "# ADR 001 – Instalace\n**Zapracováno:** Plán – kap. 3 · 2026-01-01\n",
     "t/ADR-002.md": "# ADR 002 – Škálování\n",
 }
@@ -114,6 +134,7 @@ def project(tmp_path: Path, **changes: tuple[str, str]) -> Path:
 
 
 def run(root: Path, **kw: object) -> list[tuple[str, str, str, str]]:
+    kw.setdefault("today", date(2026, 1, 10))
     found = c.run(c.Project(root, **kw))
     return [(f.rule, f.severity, f.ids, f.text) for f in found]
 
@@ -126,6 +147,9 @@ ROAD = "pamet__roadmapa_md"
 JOUR = "pamet__roadmapa_zurnal_md"
 REG = "pamet__xomtra__rozhodnuti_md"
 IDEA = "pamet__namety_md"
+RES = "pamet__xomtra__rezervace_md"
+NOTE_KEY = "t__predavaci_poznamka_2026_01_09_md"
+HLD = "hld__HLD_md"
 
 
 def test_consistent_project_has_no_finding(tmp_path: Path) -> None:
@@ -291,7 +315,7 @@ def test_invalid_id_cell_is_not_printed(
 
 def test_now_cap(tmp_path: Path) -> None:
     root = project(tmp_path, **{ROAD: ("| Další | Plán | RM-001 |", "| Teď | Plán | RM-001 |")})
-    assert run(root) == []
+    assert not [f for f in run(root) if f[0] == "K8"]
     assert ("K8", "chyba", "-") in {(r, s, i) for r, s, i, _ in run(root, now_cap=0)}
 
 
@@ -309,7 +333,16 @@ def test_missing_file_is_reported(tmp_path: Path) -> None:
 def test_idea_prefix_of_most(tmp_path: Path) -> None:
     root = project(
         tmp_path,
-        **{ROAD: ("| N-001 |", "| NM-001 |"), IDEA: ("| N-001 |", "| NM-001 |")},
+        **{
+            ROAD: ("| N-001 |", "| NM-001 |"),
+            IDEA: (
+                "| N-001 | Jedna cesta | dluh | Vybráno → RM-003 | – / – | – | 2026-02-01 |\n"
+                "| N-002 |",
+                "| NM-001 | Jedna cesta | dluh | Vybráno → RM-003 | – / – | – "
+                "| 2026-02-01 |\n| NM-002 |",
+            ),
+            NOTE_KEY: ("N-002", "NM-002"),
+        },
     )
     assert run(root, idea_prefix="NM") == []
 
@@ -335,7 +368,17 @@ SAFE_CALLS = {
     *("ArgumentParser", "add_argument", "parse_args", "field", "timedelta", "fromisoformat"),
     *("today", "compile", "escape", "findall", "fullmatch", "match", "search", "group"),
     # reading paths and str, list, dict and set methods
-    *("glob", "is_file", "read_text", "relative_to", "encode", "isdigit", "join", "lstrip"),
+    *(
+        "glob",
+        "rglob",
+        "is_file",
+        "read_text",
+        "relative_to",
+        "encode",
+        "isdigit",
+        "join",
+        "lstrip",
+    ),
     *("rpartition", "split", "splitlines", "startswith", "strip", "append", "get", "items"),
     *("setdefault", "values"),
 }
@@ -386,3 +429,182 @@ def test_no_network_no_processes_no_writes() -> None:
 def test_accepted_free_text_sources(tmp_path: Path, source: str, valid: bool) -> None:
     root = project(tmp_path, **{ROAD: ("| bod 1.0/1 |", f"| {source} |")})
     assert (("K1", "chyba", "RM-004") in rules(root)) is not valid
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        # K3: a selected idea without a link, or with a link that does not exist.
+        ({IDEA: ("| Vybráno → RM-003 |", "| Vybráno |")}, ("K3", "chyba", "N-001")),
+        ({IDEA: ("| Vybráno → RM-003 |", "| Vybráno → RM-009 |")}, ("K3", "chyba", "N-001")),
+        ({IDEA: ("| Vybráno → RM-003 |", "| Vybráno → ADR 009 |")}, ("K3", "chyba", "N-001")),
+        # K3: an item from an idea removed without the idea returning to the register.
+        (
+            {ROAD: ("| Další | Běží | – | #11 |", "| Další | Vyřazeno | – | #11 |")},
+            ("K3", "chyba", "RM-003 N-001"),
+        ),
+        # K4: an accepted ADR without an item, old (error) and young (warning).
+        (
+            {
+                ROAD: ("| ADR 002 | Plán 4 |", "| ADR 001 | Plán 4 |"),
+                REG: ("RM-005 | 2026-01-01 |", "RM-005 | 2025-12-01 |"),
+            },
+            ("K4", "chyba", "ADR 002"),
+        ),
+        ({ROAD: ("| ADR 002 | Plán 4 |", "| ADR 001 | Plán 4 |")}, ("K4", "varování", "ADR 002")),
+        # K4: an implemented ADR with an open item.
+        (
+            {
+                REG: (
+                    "| PŘIJATO, implementace RM-005 | 2026-01-01 |",
+                    "| IMPLEMENTOVÁNO | 2025-12-01 |",
+                )
+            },
+            ("K4", "chyba", "ADR 002"),
+        ),
+        # K5: an accepted ADR that changes the plan without the line Zapracováno.
+        ({REG: ("`t/ADR-002.md` | – |", "`t/ADR-002.md` | Plán 4 |")}, ("K5", "chyba", "ADR 002")),
+        # K5: the link of an item, or the chapter of its milestone, does not exist.
+        (
+            {ROAD: ("| bod β1; ADR 001 | Plán 3 |", "| bod β1; ADR 001 | HLD 7 |")},
+            ("K5", "chyba", "RM-001"),
+        ),
+        ({ROAD: ("(kritéria: Plán kap. 4)", "(kritéria: Plán kap. 8)")}, ("K5", "chyba", "RM-004")),
+        # K7: a dependency, a register link or a reference in a note that does not exist.
+        ({ROAD: ("| Plán | RM-001 |", "| Plán | RM-009 |")}, ("K7", "chyba", "RM-002")),
+        (
+            {
+                REG: (
+                    "| 2026-01-01 | `t/ADR-002.md` | – | RM-005 |",
+                    "| 2026-01-01 | `t/ADR-002.md` | – | RM-005, RM-008 |",
+                )
+            },
+            ("K7", "chyba", "ADR 002"),
+        ),
+        ({NOTE_KEY: ("RM-001 (ADR 001)", "RM-009 (ADR 001)")}, ("K7", "chyba", "RM-009")),
+        ({NOTE_KEY: ("RM-001 (ADR 001)", "RM-001 (ADR 007)")}, ("K7", "chyba", "ADR 007")),
+        ({NOTE_KEY: ("navazuje N-002", "navazuje N-007")}, ("K7", "chyba", "N-007")),
+        ({NOTE_KEY: ("Hotovo:", "Hotovo bod 2 roadmapy:")}, ("K7", "varování", "-")),
+        (
+            {HLD: ("## 1. Účel\n", "## 1. Účel\n| Úkol | Stav |\n|---|---|\n| sklad | Běží |\n")},
+            ("K9", "varování", "-"),
+        ),
+        # K10: a running item without a dated trace for 14 days.
+        (
+            {JOUR: ("2026-01-01 · RM-001–RM-005", "2025-12-01 · RM-001–RM-005")},
+            ("K10", "varování", "RM-003"),
+        ),
+        # K10: Teď without items that verify value.
+        (
+            {ROAD: ("| Další | Plán | RM-001 |", "| Teď | Plán | RM-001 |")},
+            ("K10", "varování", "-"),
+        ),
+        # K12: the reservation register against the ADR register.
+        (
+            {RES: ("| 004 | – | další volné |", "| 005 | – | další volné |")},
+            ("K12", "chyba", "ADR 005"),
+        ),
+        (
+            {RES: ("| 003 | rezerva | rezervováno |", "| 003 | rezerva | použito |")},
+            ("K12", "varování", "ADR 003"),
+        ),
+        (
+            {RES: ("| 002 | škálování | použito |", "| 002 | škálování | rezervováno |")},
+            ("K12", "varování", "ADR 002"),
+        ),
+        (
+            {
+                RES: (
+                    "| 004 | – | další volné |",
+                    "| 004 | x | rezervováno |\n| 005 | – | další volné |",
+                )
+            },
+            ("K12", "chyba", "ADR 004"),
+        ),
+        ({RES: ("| audit | 0002 |", "| audit | 0001 |")}, ("K12", "chyba", "audit 0001")),
+        # K12: the stated counts of the idea register.
+        ({IDEA: ("**Aktivních:** 1", "**Aktivních:** 2")}, ("K12", "varování", "-")),
+        ({IDEA: ("(z toho 0 dluhů)", "(z toho 1 dluhů)")}, ("K12", "varování", "-")),
+    ],
+)
+def test_link_rules(
+    tmp_path: Path, change: dict[str, tuple[str, str]], expected: tuple[str, str, str]
+) -> None:
+    assert expected in rules(project(tmp_path, **change))
+
+
+def test_removed_item_whose_idea_returned_is_fine(tmp_path: Path) -> None:
+    root = project(
+        tmp_path,
+        **{
+            ROAD: ("| Další | Běží | – | #11 |", "| Další | Vyřazeno | – | #11 |"),
+            IDEA: ("| Vybráno → RM-003 |", "| Odloženo (vráceno z RM-003) |"),
+        },
+    )
+    assert not [f for f in run(root) if f[0] == "K3"]
+
+
+def test_removed_row_uses_the_source_of_its_journal_entry(tmp_path: Path) -> None:
+    road = ROADMAP.splitlines(keepends=True)
+    row = next(ln for ln in road if ln.startswith("| RM-003 "))
+    entries = (
+        "2026-01-02 · RM-003 · zařazení · N-001 · koordinátor\n"
+        "2026-01-10 · RM-003 · vyřazení · zpráva vlastníka · koordinátor\n"
+    )
+    root = project(
+        tmp_path,
+        **{ROAD: (row, ""), JOUR: ("· merge #10 · vlákno\n", "· merge #10 · vlákno\n" + entries)},
+    )
+    assert ("K3", "chyba", "RM-003 N-001") in rules(root)
+
+
+def test_k11_fires_in_the_conditional_table(tmp_path: Path) -> None:
+    """Round-3 finding of #240: Podmíněně has no column Odkazy."""
+    root = project(
+        tmp_path,
+        **{
+            ROAD: ("| benchmark | Plán |", "| benchmark #12 | Běží |"),
+            REG: ("| PŘIJATO, implementace RM-005 |", "| ZAMÍTNUTO |"),
+        },
+    )
+    assert ("K11", "chyba", "RM-005") in rules(root)
+
+
+def test_index_is_read_for_k7_and_k9(tmp_path: Path) -> None:
+    root = project(tmp_path)
+    index = tmp_path / "MEMORY.md"
+    index.write_text("- RM-009 hotovo\n| úkol | Blokováno |\n", encoding="utf-8")
+    found = {(r, s, i) for r, s, i, _ in run(root, index=[index])}
+    assert {("K7", "chyba", "RM-009"), ("K9", "varování", "-")} <= found
+    assert not [f for f in run(root) if f[0] in ("K7", "K9")]
+
+
+def test_row_out_of_grammar_is_no_dangling_reference(tmp_path: Path) -> None:
+    """A pipe in a code span splits the row; only K8 reports it, not every reference."""
+    root = project(tmp_path, **{ROAD: ("| jedna cesta |", "| jedna `a|b` cesta |")})
+    found = rules(root)
+    assert ("K8", "chyba", "RM-003") in found
+    assert not [f for f in found if f[0] == "K7"]
+
+
+def test_archived_notes_are_not_read(tmp_path: Path) -> None:
+    root = project(tmp_path)
+    note = root / "archiv/x/predavaci-poznamka-stara.md"
+    note.parent.mkdir(parents=True)
+    note.write_text("RM-099\n", encoding="utf-8")
+    assert run(root) == []
+
+
+def test_zapracovano_in_the_section_of_a_shared_file() -> None:
+    shared = "# Návrhy\n## ADR 001 – A\n**Zapracováno:** HLD 1\n## ADR 002 – B\ntext\n"
+    assert c.zapracovano(shared, 1)
+    assert not c.zapracovano(shared, 2)
+    assert c.zapracovano("# ADR 003\n> **Zapracováno:** Plán 4\n## Kontext\n", 3)
+
+
+def test_today_from_the_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = project(tmp_path)
+    assert c.main(["--root", str(root), "--today", "2026-01-10"]) == 0
+    assert "0 chyb, 0 varování" in capsys.readouterr().out
+    c.main(["--root", str(root), "--today", "2026-03-01"])
+    assert "K10 varování" in capsys.readouterr().out

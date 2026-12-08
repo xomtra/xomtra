@@ -1,11 +1,12 @@
 """consistency: cross-checks of the roadmap, ADR register, idea register and plan (ADR 124).
 
 MOST 1.5.0, 4.6: a deterministic script without AI and without network calls. It reads
-only the project files named in PATHS and reports; it never changes a file. This part
-covers the rules K1, K2, K8 and K11 and the project extension K12 (numbering of the
-ADR and idea registers). A finding names only the rule, the severity, file:line and IDs,
-never a quote of the files, which are not public. The vocabulary is the Czech one of
-the MOST templates 17.13 and 17.14.
+only the project files named in PATHS, the handoff notes and the memory index given with
+--index, and reports; it never changes a file. It covers the rules K1 to K5 and K7 to K11
+(there is no K6) and the project extension K12 (numbering of the ADR and idea registers,
+the reservation register and the counts of the idea register). A finding names only the
+rule, the severity, file:line and IDs, never a quote of the files, which are not public.
+The vocabulary is the Czech one of the MOST templates 17.13 and 17.14.
 
 Exit code: 0 without errors, 1 with errors, 2 with an error of K11 (blocks the release).
 """
@@ -16,6 +17,7 @@ import argparse
 import re
 import sys
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from pathlib import Path
 
 DASH = chr(0x2013)  # en dash of the templates
@@ -44,7 +46,10 @@ NOTE = re.compile(r"(?<!Nahrazeno) \((?!RM-\d{3}\)$).*\)$")  # a remark in brack
 CLOSED = ("Hotovo", "Vyřazeno", "Nahrazeno")
 IDEA_STATES = ("Nový", "Posouzeno", "Vybráno", "Odloženo", "Zamítnuto", "Sloučeno", "Přijatý dluh")
 IDEA_INVALID = ("Zamítnuto", "Odloženo", "Přijatý dluh")
+IDEA_ACTIVE = ("Nový", "Posouzeno", "Odloženo")
 NEEDS_ADR = ("hodnota", "analyza", "analyzy", "security")  # never from an owner's order
+VALUE = ("hodnota", "analyza", "analyzy")  # PRs that verify value (MOST 5.3, ADR 099)
+STALE_DAYS, VALUE_SHARE = 14, 3  # K4 and K10; at least 3 of the open Teď items
 LATER = ["ID", "Výsledek", "Zdroj", "Vazba", "Štítek", "Náklad", "Stav", "Závisí na", "Odkazy"]
 NEAREST = [*LATER[:6], "Horizont", *LATER[6:]]
 COND = ["ID", "Výsledek", "Zdroj", "Vazba", "Spouštěč", "Stav"]
@@ -60,6 +65,9 @@ HEADER = re.compile(
 GATE_REF = re.compile(r"\bbod (?:([^\W\d_])|(\d+\.\d+)/)(\d+)\b")  # bod β1, bod 1.0/2
 QUOTE = re.compile(r"„[^“]+“|\"[^\"]+\"")
 OWNER_NOTE = "nemění HLD, Plán ani výchozí chování"
+ZAPRACOVANO = re.compile(r"^[>\-\s]*\**Zapracováno:?\**")
+POSITIONAL = re.compile(r"\bbod \d+ roadmapy\b|\broadmap\w* bod \d+\b", re.IGNORECASE)
+CHAPTER = re.compile(r"\b(HLD|Plán)(?: kap\.)? (\d+(?:\.\d+)*)")
 
 
 @dataclass
@@ -101,11 +109,14 @@ class Project:
     root: Path
     idea_prefix: str = "N"
     now_cap: int = 5
+    today: date = field(default_factory=date.today)
+    index: list[Path] = field(default_factory=list)
     found: list[Finding] = field(default_factory=list)
     items: dict[str, Row] = field(default_factory=dict)
     adrs: dict[int, Row] = field(default_factory=dict)
     ideas: dict[str, Row] = field(default_factory=dict)
     journal: list[Entry] = field(default_factory=list)
+    broken: set[str] = field(default_factory=set)  # valid ID, row out of grammar
     free: int = 0
 
     def add(self, rule: str, severity: str, where: str, ids: str, text: str) -> None:
@@ -124,6 +135,13 @@ class Project:
 
     def entries(self, rid: str, *ops: str) -> list[Entry]:
         return [e for e in self.journal if rid in e.ids and e.op.startswith(ops)]
+
+    def known(self) -> set[str]:
+        """Item IDs of the roadmap and of the journal (compressed rows stay valid)."""
+        return set(self.items) | self.broken | {i for e in self.journal for i in e.ids}
+
+    def limit(self) -> str:
+        return str(self.today - timedelta(days=STALE_DAYS))
 
 
 def split_row(line: str) -> list[str]:
@@ -214,6 +232,7 @@ def load_roadmap(p: Project) -> None:
             if not re.fullmatch(r"RM-\d{3}", rid) or "#shape" in row.cells:
                 tag = rid if re.fullmatch(r"RM-\d{3}", rid) else "-"  # never a raw cell
                 p.add("K8", ERR, row.where, tag, "řádek neodpovídá gramatice 17.13")
+                p.broken |= {tag} - {"-"}  # its references are no K7 findings
                 continue
             if rid in p.items:
                 p.add("K8", ERR, row.where, rid, "ID není jedinečné")
@@ -275,6 +294,15 @@ def load_ideas(p: Project) -> None:
                 if not state(row, IDEA_STATES):
                     p.add("K12", WARN, row.where, iid, "stav námětu není z výčtu 4.5")
                 p.ideas[iid] = row
+    stated = [m for ln in lines if (m := re.search(r"Aktivních:\** (\d+)(?: \(z toho (\d+))?", ln))]
+    active = [
+        r for r in p.ideas.values() if r.where.startswith(f"{name}:") and state(r, IDEA_ACTIVE)
+    ]
+    debts = sum(r.get("Typ") == "dluh" for r in active)
+    if stated and int(stated[0].group(1)) != len(active):
+        p.add("K12", WARN, name, "-", f"uvedený počet aktivních se liší od {len(active)}")
+    if stated and stated[0].group(2) and int(stated[0].group(2)) != debts:
+        p.add("K12", WARN, name, "-", f"uvedený počet dluhů se liší od {debts}")
 
 
 def source_records(p: Project, src: str, is_open: bool) -> list[tuple[str, str]]:
@@ -340,7 +368,8 @@ def check_sources(p: Project, plan: list[str]) -> None:
                 bad.append(("K1", "položka nemá rozpoznatelný zdroj"))
         for rule, why in bad:
             p.add(rule, ERR, row.where, rid, why)
-        if bad and st in ("Běží", "Hotovo") and re.search(r"#\d+", row.get("Odkazy")):
+        refs = row.get("Odkazy") if "Odkazy" in row.cells else row.text  # Podmíněně: whole row
+        if bad and st in ("Běží", "Hotovo") and re.search(r"#\d+", refs):
             p.add("K11", ERR, row.where, rid, "implementace bez platného zdroje")
 
 
@@ -363,6 +392,146 @@ def check_items(p: Project) -> None:
                 p.add("K8", ERR, e.where, rid, "položka zmizela bez vyřazení nebo komprese")
 
 
+def check_reservations(p: Project) -> None:
+    """K12: the reservation register agrees with the ADR register; no number twice."""
+    name, lines = p.read("reservations")
+    seen: set[tuple[str, str]] = set()
+    for section, head, rows in tables(name, lines):
+        for row in rows:
+            num, st = row.get("Číslo"), row.get("Stav")
+            key = (row.get("Komponenta") if "Komponenta" in head else section, num)
+            if st.startswith(("rezervováno", "použito")):
+                if key in seen:
+                    p.add("K12", ERR, row.where, f"{key[0]} {num}", "číslo rezervováno dvakrát")
+                seen.add(key)
+            if section != "ADR":
+                continue
+            tag = f"ADR {num}" if re.fullmatch(r"\d{3}", num) else "-"
+            adr = p.adrs.get(int(num)) if tag != "-" else None
+            if "další volné" in st and num != f"{p.free:03d}":
+                p.add("K12", ERR, row.where, tag, "další volné číslo se liší od rejstříku")
+            elif st.startswith(("rezervováno", "použito")) and not adr:
+                p.add("K12", ERR, row.where, tag, "rezervace chybí v rejstříku")
+            elif adr and st.startswith("použito") and adr_state(adr) == "REZERVOVÁNO":
+                p.add("K12", WARN, row.where, tag, "použito, v rejstříku REZERVOVÁNO")
+            elif adr and st.startswith("rezervováno") and adr_state(adr) != "REZERVOVÁNO":
+                p.add("K12", WARN, row.where, tag, "rezervováno, v rejstříku jiný stav")
+
+
+def zapracovano(text: str, n: int) -> bool:
+    """A line Zapracováno in the header of the file or in the section of ADR n."""
+    lines = text.splitlines()
+    top = next((i for i, ln in enumerate(lines) if ln.startswith("## ")), len(lines))
+    heads = [i for i, ln in enumerate(lines) if re.match(rf"^#+ .*\bADR[ -]0*{n}\b", ln)]
+    if any(ZAPRACOVANO.match(ln) for ln in lines[:top]) or not heads:
+        return any(ZAPRACOVANO.match(ln) for ln in lines[: top if heads else len(lines)])
+    level = len(lines[heads[0]]) - len(lines[heads[0]].lstrip("#"))
+    rest = range(heads[0] + 1, len(lines))
+    end = next((j for j in rest if re.match(rf"^#{{1,{level}}} ", lines[j])), len(lines))
+    return any(ZAPRACOVANO.match(ln) for ln in lines[heads[0] : end])
+
+
+def chapters(lines: list[str]) -> set[str]:
+    return {m.group(1) for ln in lines if (m := re.match(r"^#+ (\d+(?:\.\d+)*)\.? ", ln))}
+
+
+def check_links(p: Project, hld: list[str], plan: list[str]) -> None:
+    """K4, K5 and K7 of the items and of the ADR register."""
+    known, docs = p.known(), {"HLD": chapters(hld), "Plán": chapters(plan)}
+    by_adr: dict[int, set[str]] = {}
+    for rid, row in p.items.items():
+        for n in adr_ids(row.get("Zdroj")):
+            by_adr.setdefault(n, set()).add(rid)
+        for doc, ch in CHAPTER.findall(row.get("Vazba") + " " + row.section):
+            if ch not in docs[doc]:
+                p.add("K5", ERR, row.where, rid, f"vazba {doc} {ch} neexistuje")
+        for dep in sorted(rm_ids(row.get("Závisí na")) - known):
+            p.add("K7", ERR, row.where, rid, f"závislost {dep} neexistuje")
+    for n, row in p.adrs.items():
+        st, tag, links = adr_state(row), f"ADR {n:03d}", row.get("Stav") + row.get("Roadmapa")
+        for rid in sorted(rm_ids(links) - known):
+            p.add("K7", ERR, row.where, tag, f"odkaz {rid} neexistuje")
+        day = DATE.search(row.get("Datum stavu"))
+        sev = ERR if not day or day.group(1) < p.limit() else WARN
+        items = by_adr.get(n, set())  # items whose source is this ADR
+        if st == "PŘIJATO" and "bez implementace" not in row.get("Stav") and not items:
+            p.add("K4", sev, row.where, tag, "PŘIJATO bez položky roadmapy")
+        opened = sorted(i for i in by_adr.get(n, ()) if not state(p.items[i], CLOSED))
+        if st == "IMPLEMENTOVÁNO" and opened:
+            p.add("K4", sev, row.where, tag, "IMPLEMENTOVÁNO s otevřenou " + ", ".join(opened))
+        file = p.root / row.get("Soubor").strip("`")
+        changes = st in ADR_VALID and row.get("Mění") not in (DASH, "-", "")
+        if changes and file.is_file() and not zapracovano(file.read_text(encoding="utf-8"), n):
+            p.add("K5", ERR, row.where, tag, "soubor ADR nemá řádek Zapracováno")
+
+
+def check_ideas(p: Project) -> None:
+    """K3: a selected idea links to an existing ADR or item; a removed item returns."""
+    known = p.known()
+    for iid, row in p.ideas.items():
+        if state(row, IDEA_STATES) != "Vybráno":
+            continue
+        rms, adrs = rm_ids(row.text), adr_ids(row.text)
+        if not rms and not adrs:
+            p.add("K3", ERR, row.where, iid, "Vybráno bez odkazu na ADR nebo RM")
+        for x in [*(f"ADR {n:03d}" for n in sorted(adrs - set(p.adrs))), *sorted(rms - known)]:
+            p.add("K3", ERR, row.where, iid, f"odkaz {x} neexistuje")
+    gone = {i for e in p.journal if e.op.startswith("vyřazení") for i in e.ids}
+    gone |= {rid for rid, row in p.items.items() if state(row, ("Vyřazeno",))}
+    for rid in sorted(gone):
+        item = p.items.get(rid)
+        src = item.get("Zdroj") if item else " ".join(e.text for e in p.entries(rid, "zařazení"))
+        for iid in p.idea_ids(src):
+            idea = p.ideas.get(iid)
+            if not idea or state(idea, IDEA_STATES) == "Vybráno":
+                p.add(
+                    "K3",
+                    ERR,
+                    row.where if row else PATHS["journal"],
+                    f"{rid} {iid}",
+                    "vyřazená položka se nevrátila do registru",
+                )
+
+
+def notes(p: Project) -> list[str | Path]:
+    """Handoff notes of the shared folder outside the archive."""
+    found = (f.relative_to(p.root) for f in p.root.rglob("predavaci-poznamka*.md"))
+    return sorted(f for f in found if f.parts[0] != "archiv")
+
+
+def check_refs(p: Project) -> None:
+    """K7 in HLD, plan, idea register, memory index and handoff notes; K9 queue outside."""
+    known, files = p.known(), ["hld", "plan", "ideas", *p.index, *notes(p)]
+    for f in files:
+        name, lines = p.read(f)
+        queue = f in ("hld", "plan") or f in p.index
+        for i, ln in enumerate(lines, 1):
+            where = f"{name}:{i}"
+            for rid in sorted(rm_ids(ln) - known):
+                p.add("K7", ERR, where, rid, "odkaz na neexistující položku")
+            for iid in sorted(set(p.idea_ids(ln)) - set(p.ideas)):
+                p.add("K7", ERR, where, iid, "odkaz na neexistující námět")
+            for n in sorted(adr_ids(ln) - set(p.adrs) - {p.free}):
+                p.add("K7", ERR, where, f"ADR {n:03d}", "odkaz na ADR mimo rejstřík")
+            if POSITIONAL.search(ln):
+                p.add("K7", WARN, where, "-", "odkaz na roadmapu pozicí")
+            cells = split_row(ln) if queue and ln.startswith("|") else []
+            if not RM.search(ln) and any(c.startswith(("Běží", "Blokováno")) for c in cells):
+                p.add("K9", WARN, where, "-", "fronta práce bez RM-NNN")
+
+
+def check_activity(p: Project) -> None:
+    """K10: running or blocked items without a dated trace for 14 days; value in Teď."""
+    for rid, row in p.items.items():
+        if state(row, ("Běží", "Blokováno")):
+            dates = DATE.findall(row.text) + [e.day for e in p.entries(rid, "")]
+            if not dates or max(dates) < p.limit():
+                p.add("K10", WARN, row.where, rid, f"bez aktivity déle než {STALE_DAYS} dní")
+    now = [r for r in p.items.values() if r.get("Horizont") == "Teď" and not state(r, CLOSED)]
+    if now and sum(r.get("Štítek") in VALUE for r in now) < min(VALUE_SHARE, len(now)):
+        p.add("K10", WARN, PATHS["roadmap"], "-", "v Teď málo položek ověření hodnoty")
+
+
 def run(p: Project) -> list[Finding]:
     _, plan = p.read("plan")
     load_roadmap(p)
@@ -371,6 +540,12 @@ def run(p: Project) -> list[Finding]:
     load_ideas(p)
     check_sources(p, plan)
     check_items(p)
+    check_reservations(p)
+    _, hld = p.read("hld")
+    check_links(p, hld, plan)
+    check_ideas(p)
+    check_refs(p)
+    check_activity(p)
     return p.found
 
 
@@ -384,8 +559,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--root", type=Path, required=True, help="the project's shared folder")
     ap.add_argument("--idea-prefix", default="N", help="N for N-NNN (ADR 124), NM in MOST")
     ap.add_argument("--now-cap", type=int, default=5, help="cap of the horizon Teď")
+    ap.add_argument("--today", type=date.fromisoformat, default=None, help="RRRR-MM-DD")
+    ap.add_argument("--index", type=Path, action="append", default=[], help="memory index")
     a = ap.parse_args(argv)
-    p = Project(a.root, a.idea_prefix, a.now_cap)
+    p = Project(a.root, a.idea_prefix, a.now_cap, index=a.index)
+    p.today = a.today or p.today
     found = sorted(run(p), key=order)
     for f in found:
         print(f)
