@@ -53,7 +53,7 @@ IDEA_INVALID = ("Zamítnuto", "Odloženo", "Přijatý dluh")
 IDEA_ACTIVE = ("Nový", "Posouzeno", "Odloženo")
 NEEDS_ADR = ("hodnota", "analyza", "analyzy", "security")  # never from an owner's order
 VALUE = ("hodnota", "analyza", "analyzy")  # PRs that verify value (MOST 5.3, ADR 099)
-STALE_DAYS, VALUE_SHARE = 14, 3  # K4 and K10; at least 3 of the open Teď items
+STALE_DAYS, VALUE_SHARE = 14, (3, 5)  # K4 and K10; share 3 of 5 as in ADR 099
 LATER = ["ID", "Výsledek", "Zdroj", "Vazba", "Štítek", "Náklad", "Stav", "Závisí na", "Odkazy"]
 NEAREST = [*LATER[:6], "Horizont", *LATER[6:]]
 COND = ["ID", "Výsledek", "Zdroj", "Vazba", "Spouštěč", "Stav"]
@@ -543,7 +543,8 @@ def check_activity(p: Project) -> None:
             if not dates or max(dates) < p.limit():
                 p.add("K10", WARN, row.where, rid, f"bez aktivity déle než {STALE_DAYS} dní")
     now = [r for r in p.items.values() if r.get("Horizont") == "Teď" and not state(r, CLOSED)]
-    if now and sum(r.get("Štítek") in VALUE for r in now) < min(VALUE_SHARE, len(now)):
+    value, (part, whole) = sum(r.get("Štítek") in VALUE for r in now), VALUE_SHARE
+    if value * whole < part * len(now):  # an empty Teď has no share to check
         p.add("K10", WARN, PATHS["roadmap"], "-", "v Teď málo položek ověření hodnoty")
 
 

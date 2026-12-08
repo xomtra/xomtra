@@ -534,6 +534,51 @@ def test_link_rules(
     assert expected in rules(project(tmp_path, **change))
 
 
+@pytest.mark.parametrize(
+    ("labels", "warns"),
+    [
+        # ADR 099: at least 3 of 5 open Teď items verify value, as a share.
+        (["analyzy", "hodnota"], False),
+        (["analyzy", "hodnota", "docs"], False),  # 2 of 3 is above 3 of 5
+        (["analyzy", "hodnota", "analyzy", "docs", "infra"], False),
+        (["analyzy", "hodnota", "docs", "docs", "infra"], True),
+        (["docs"], True),
+        ([], False),  # an empty Teď has no share
+    ],
+)
+def test_value_share_of_now(tmp_path: Path, labels: list[str], warns: bool) -> None:
+    rows = "".join(
+        f"| RM-{n:03d} | x | ADR 001 | Plán 3 | {label} | S | Teď | Plán | – | – |\n"
+        for n, label in enumerate(labels, 10)
+    )
+    entry = "".join(
+        f"2026-01-09 · RM-{n:03d} · zařazení · ADR 001 · koordinátor\n"
+        for n in range(10, 10 + len(labels))
+    )
+    root = project(
+        tmp_path,
+        **{
+            ROAD: ("| #11 |\n", "| #11 |\n" + rows),
+            JOUR: ("· merge #10 · vlákno\n", "· merge #10 · vlákno\n" + entry),
+        },
+    )
+    assert (("K10", "varování", "-") in rules(root)) is warns
+
+
+def test_duplicate_adr_reservation(tmp_path: Path) -> None:
+    root = project(
+        tmp_path,
+        **{
+            RES: (
+                "| 002 | škálování | použito |",
+                "| 002 | škálování | použito |\n| 002 | jiné | rezervováno |",
+            )
+        },
+    )
+    found = run(root)
+    assert ("K12", "chyba", "ADR 002", "číslo dvakrát") in found
+
+
 def test_removed_item_whose_idea_returned_is_fine(tmp_path: Path) -> None:
     root = project(
         tmp_path,
