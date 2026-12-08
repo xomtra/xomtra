@@ -13,9 +13,8 @@ is ADR 075.
   verified file is valid, and the news that apply to your version and edition.
 - When a newer stable version exists, the card says so (the add-on is updated by Home
   Assistant as usual; Docker as in [releasing.md](../releasing.md)).
-- News are shown as plain text: Markdown marks such as `**` stay visible, HTML and
-  images are never rendered. Only links to `xomtra.com`, `github.com/xomtra` and
-  `www.home-assistant.io` become links.
+- HTML and images of a news file are never rendered. Only links to `xomtra.com`,
+  `github.com/xomtra` and `www.home-assistant.io` become links.
 - Nothing is written to Home Assistant (no notification) and nothing goes to the AI
   assistant: news are only in the admin GUI.
 
