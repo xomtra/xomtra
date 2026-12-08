@@ -432,12 +432,13 @@ def zapracovano(text: str, n: int) -> bool:
 
     A file whose headings name several ADRs is shared: there only the section of ADR n
     counts, so the line of one ADR never covers another. The header is everything before
-    the first level-2 heading; the rest of a file without the section never counts.
+    the first level-2 heading; the rest of a file without the section never counts. A
+    quoted ADR ("> ## ADR 062 ...", a text to insert) is read without its quote marks.
     """
-    lines = text.splitlines()
+    lines = [re.sub(r"^(?:> ?)+", "", ln) for ln in text.splitlines()]
     top = next((i for i, ln in enumerate(lines) if ln.startswith("## ")), len(lines))
     named = {int(m.group(1)) for ln in lines if (m := ADR_HEAD.match(ln))}  # not a mention
-    heads = [i for i, ln in enumerate(lines) if re.match(rf"^#+ .*\bADR[ -]0*{n}\b", ln)]
+    heads = [i for i, ln in enumerate(lines) if (m := ADR_HEAD.match(ln)) and int(m[1]) == n]
     if len(named - {n}) == 0 and any(ZAPRACOVANO.match(ln) for ln in lines[:top]):
         return True
     if not heads:
@@ -494,6 +495,7 @@ def check_ideas(p: Project) -> None:
             p.add("K3", ERR, row.where, iid, "Vybráno bez odkazu na ADR nebo RM")
         for x in [*(f"ADR {n:03d}" for n in sorted(adrs - set(p.adrs))), *sorted(rms - known)]:
             p.add("K3", ERR, row.where, iid, f"odkaz {x} neexistuje")
+    removed = ("Vyřazeno", "Nahrazeno")
     gone = {i for e in p.journal if e.op.startswith("vyřazení") for i in e.ids}
     gone -= {rid for rid, row in p.items.items() if not state(row, ("Vyřazeno",))}  # returned
     gone |= {rid for rid, row in p.items.items() if state(row, ("Vyřazeno",))}
@@ -502,7 +504,8 @@ def check_ideas(p: Project) -> None:
         src = item.get("Zdroj") if item else " ".join(e.text for e in p.entries(rid, "zařazení"))
         for iid in p.idea_ids(src):
             idea = p.ideas.get(iid)
-            live = {i for i in rm_ids(idea.text) - {rid} if i in p.items} if idea else set()
+            links = rm_ids(idea.text) - {rid} if idea else set()
+            live = {i for i in links if i in p.items and not state(p.items[i], removed)}
             if not idea or (state(idea, IDEA_STATES) == "Vybráno" and not live):
                 p.add(
                     "K3",

@@ -367,7 +367,7 @@ SAFE_CALLS = {
     *("print", "range", "set", "sorted", "str", "sum", "zip", "exit"),
     # argparse, dataclasses, datetime, re
     *("ArgumentParser", "add_argument", "parse_args", "field", "timedelta", "fromisoformat"),
-    *("today", "compile", "escape", "findall", "fullmatch", "match", "search", "group"),
+    *("today", "compile", "escape", "sub", "findall", "fullmatch", "match", "search", "group"),
     # reading paths and str, list, dict and set methods
     *(
         "glob",
@@ -621,7 +621,7 @@ def test_removed_item_finding_points_at_the_item(tmp_path: Path) -> None:
 def test_duplicate_reservation_prints_no_raw_cell(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    secret = "homelabhost"  # lowercase ASCII, like a host name
+    secret = "examplehost"  # lowercase ASCII, like a host name
     root = project(
         tmp_path,
         **{
@@ -669,6 +669,36 @@ def test_removed_item_whose_idea_was_selected_again_is_fine(tmp_path: Path) -> N
         },
     )
     assert not [f for f in run(root) if f[0] == "K3"]
+
+
+def test_idea_linked_only_to_removed_items_is_k3(tmp_path: Path) -> None:
+    root = project(
+        tmp_path,
+        **{
+            ROAD: (
+                "| Další | Běží | – | #11 |\n",
+                "| Další | Vyřazeno | – | #11 |\n"
+                "| RM-006 | jedna cesta | N-001 | – | infra | S | Další | Vyřazeno | – | – |\n",
+            ),
+            IDEA: ("| Vybráno → RM-003 |", "| Vybráno → RM-006 (dříve RM-003) |"),
+            JOUR: (
+                "· merge #10 · vlákno\n",
+                "· merge #10 · vlákno\n2026-01-05 · RM-006 · zařazení · N-001 · koordinátor\n",
+            ),
+        },
+    )
+    assert ("K3", "chyba", "RM-003 N-001") in rules(root)
+
+
+def test_accepted_adr_without_implementation_needs_no_item(tmp_path: Path) -> None:
+    change = {
+        ROAD: ("| ADR 002 | Plán 4 |", "| ADR 001 | Plán 4 |"),
+        REG: (
+            "| PŘIJATO, implementace RM-005 | 2026-01-01 |",
+            "| PŘIJATO, bez implementace | 2025-12-01 |",
+        ),
+    }
+    assert not [f for f in run(project(tmp_path, **change)) if f[0] == "K4"]
 
 
 def test_k11_fires_in_the_conditional_table(tmp_path: Path) -> None:
@@ -724,6 +754,16 @@ def test_zapracovano_in_the_section_of_a_shared_file() -> None:
     # A heading that only mentions another ADR does not make the file shared.
     cited = "# ADR 001 – A\n**Zapracováno:** HLD 1\n## Souvislosti s ADR 002\n"
     assert c.zapracovano(cited, 1)
+    # A heading that cites the ADR before its own section does not hide the section.
+    before = (
+        "# N\n## Souvislosti s ADR 001\n## ADR 001 – A\n**Zapracováno:** HLD 1\n## ADR 002 – B\n"
+    )
+    assert c.zapracovano(before, 1)
+    # A quoted ADR inside a longer study keeps its own section.
+    quoted = (
+        "# Rešerše\n## 1. Literatura\n## 5. Návrh\n> ## ADR 062 – M\n> **Zapracováno:** HLD 7\n"
+    )
+    assert c.zapracovano(quoted, 62)
 
 
 def test_today_from_the_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
