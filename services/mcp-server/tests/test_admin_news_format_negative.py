@@ -25,6 +25,7 @@ import html as html_mod
 import importlib.util
 import json
 import random
+import re
 import sys
 import time
 from collections import Counter
@@ -82,10 +83,15 @@ class Doc(HTMLParser):
         self.events: list[tuple[str, str]] = []
         self.text: list[str] = []
         self.other: list[str] = []
+        self.links: list[tuple[str, str]] = []  # (href, visible text of the <a>)
+        self._href: str | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self.starts.append((tag, dict(attrs)))
         self.events.append(("open", tag))
+        if tag == "a":
+            self._href = dict(attrs).get("href") or ""
+            self.links.append((self._href, ""))
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self.starts.append((tag, dict(attrs)))
@@ -93,9 +99,14 @@ class Doc(HTMLParser):
 
     def handle_endtag(self, tag: str) -> None:
         self.events.append(("close", tag))
+        if tag == "a":
+            self._href = None
 
     def handle_data(self, data: str) -> None:
         self.text.append(data)
+        if self._href is not None:
+            href, label = self.links[-1]
+            self.links[-1] = (href, label + data)
 
     def handle_comment(self, data: str) -> None:
         self.other.append(f"<!--{data}-->")
@@ -117,6 +128,12 @@ def doc(html: str) -> Doc:
     return d
 
 
+_GENERATED = re.compile(
+    r'<a href="[^"<>]*" target="_blank" rel="noopener noreferrer nofollow">'
+    r"|</?(?:strong|em|code|ul|ol|li|h4|h5|a)>"
+)
+
+
 def check(text: str) -> tuple[str, Doc]:
     """The oracle of ADR 128 / ADR 075 §5 for one body; returns the HTML and its parse."""
     out = render_text(text)
@@ -131,42 +148,57 @@ def check(text: str) -> tuple[str, Doc]:
         assert attrs["target"] == "_blank", (text, out)
         assert attrs["rel"] == REL, (text, out)
         assert allowed_href(attrs["href"] or ""), (text, out)
-    # every "<" of the output starts one of the allowed tags; no raw markup of the file
-    for i, ch in enumerate(out):
-        if ch == "<":
-            head = out[i + 1 : i + 8].lstrip("/")
-            assert any(head.startswith(t) for t in (*FORMAT, "a ", "a>")), (text, out)
-    # a quote or ">" of the file never reaches the HTML unescaped outside an href
+    # every closing tag is one of the allowed ones and closes an open tag
+    opened = Counter[str]()
+    for kind, tag in d.events:
+        assert tag in FORMAT or tag == "a", (text, out)
+        opened[tag] += 1 if kind == "open" else -1
+        assert opened[tag] >= 0, (text, out)
+    assert not +opened, (text, out)
+    # without the exact tags the renderer may write, no "<", ">" or quote is left: the
+    # markup and quotes of the file reach the HTML only escaped
+    rest_html = _GENERATED.sub("", out)
+    assert not set(rest_html) & set("<>\"'"), (text, out)
     shown = "".join(d.text)
     rest = iter(text)
     assert all(c in rest for c in shown), (text, out)  # nothing added, order kept
     return out, d
 
 
-def hidden(text: str) -> str:
-    """The input without the addresses ``[label](url)`` may hide (allowlisted only)."""
-    out, i = [], 0
-    while i < len(text):
-        j = text.find("](https://", i)
-        if j < 0:
-            break
-        k = text.find(")", j + 2)
-        if k < 0:
-            break
-        target = text[j + 2 : k]
-        out.append(text[i : j + 2] if not allowed_href(target) else text[i:j] + "](")
-        i = j + 2 if not allowed_href(target) else k
-    out.append(text[i:])
-    return "".join(out)
+_BRACKET = re.compile(r"(?<!!)\[([^\[\]\n]+)\]\((https://[^\s()<>]+)\)")
+_LINE_MARK = re.compile(r"(?m)^(?:[-*]|\d{1,3}\.|#{3,4}) +(?=\S)")
+_SPAN = re.compile(r"`[^`\n]+`|(?<!!)\[([^\[\]\n]+)\]\((https://[^\s()<>]+)\)")
 
 
-MARKUP = set("*_`#-.[]() \n0123456789")
+def labels_only(text: str, links: set[tuple[str, str]]) -> str:
+    """``[label](url)`` outside a code span (leftmost span wins) shows only its label
+    when the address is allowlisted (our oracle) and the renderer linked exactly this
+    label to it (it may refuse more, e.g. very long labels)."""
+
+    def label(m: re.Match[str]) -> str:
+        if m.group(2) is None:
+            return m.group(0)  # a code span
+        ok = allowed_href(m.group(2)) and (m.group(2), m.group(1)) in links
+        return m.group(1) if ok else m.group(0)
+
+    return _SPAN.sub(label, text)
+
+
+def marks_off(text: str, *, lines: bool = False) -> str:
+    """Without emphasis and code marks and line breaks (and, for the input, list and
+    heading marks at a line start, which a list or heading consumes): what must stay of a
+    text whatever the subset did. Every other character, spaces, digits and dots
+    included, is compared in its position."""
+    return re.sub(r"[*_`\n]", "", _LINE_MARK.sub("", text) if lines else text)
 
 
 def assert_only_markup_removed(text: str, d: Doc) -> None:
-    """Only the markup characters of the subset (and hidden link targets) disappear."""
-    missing = Counter(hidden(text)) - Counter("".join(d.text))
-    assert set(missing) <= MARKUP, (text, missing)
+    """Only the marks of the subset (and hidden link targets) disappear, in place."""
+    links = set(d.links)
+    assert marks_off("".join(d.text)) == marks_off(labels_only(text, links), lines=True), (
+        text,
+        d.text,
+    )
 
 
 # --- 1. escaping comes first, in every construct --------------------------------------
@@ -363,6 +395,7 @@ def test_an_unclosed_or_empty_marker_stays_text(text: str) -> None:
     assert not [t for t, _ in d.starts if t in FORMAT], (text, out)
 
 
+# the first seven are properly nested; the rest cross bold and italic (N292-1)
 NESTED = [
     "*a **b** c*",
     "***a***",
@@ -391,18 +424,51 @@ def tag_stack_ok(out: str) -> bool:
     return not stack
 
 
-@pytest.mark.parametrize("text", NESTED[:10])
+@pytest.mark.parametrize("text", NESTED[:7])
 def test_properly_nested_markers_give_well_nested_tags(text: str) -> None:
     out, d = check(text)
     assert tag_stack_ok(out), (text, out)
     assert_only_markup_removed(text, d)
 
 
-@pytest.mark.parametrize("text", NESTED[10:])
+@pytest.mark.parametrize("text", NESTED[7:])
 def test_crossing_markers_never_give_crossed_tags(text: str) -> None:
     """N292-1, fixed in 6b31d33: crossing bold and italic stay well nested (or text)."""
-    out, _ = check(text)
+    out, d = check(text)
+    assert_only_markup_removed(text, d)
     assert tag_stack_ok(out), (text, out)
+
+
+POSITIVE = [
+    ("**b**", ["strong"], "b"),
+    ("*i* and _j_", ["em", "em"], "i and j"),
+    ("***x***", ["strong"], "*x*"),  # since 6b31d33 em never spans the inner tag
+    ("`c`", ["code"], "c"),
+    ("### H", ["h4"], "H"),
+    ("#### H", ["h5"], "H"),
+    ("- a\n- b", ["ul", "li", "li"], "ab"),
+    ("1. a\n2. b", ["ol", "li", "li"], "ab"),
+    ("- **a** _b_ `c`", ["ul", "li", "strong", "em", "code"], "a b c"),
+    ("### [x](https://xomtra.com/)", ["h4", "a"], "x"),
+    ("text 1.5 - a.b 3", [], "text 1.5 - a.b 3"),
+]
+
+
+@pytest.mark.parametrize(("text", "tags", "shown"), POSITIVE)
+def test_the_subset_is_actually_produced(text: str, tags: list[str], shown: str) -> None:
+    """Positive control of the oracle: well-formed marks give exactly the tags of ADR 128
+    and the visible text keeps every non-mark character (digits, dots, hyphens)."""
+    out, d = check(text)
+    assert [t for t, _ in d.starts] == tags, (text, out)
+    assert "".join(d.text) == shown, (text, out)
+    assert_only_markup_removed(text, d)
+
+
+def test_the_oracle_catches_a_dropped_prose_character() -> None:
+    """The position-based check fails when a digit, dot or space of the prose vanishes."""
+    d = doc("text 15 - ab 3")
+    with pytest.raises(AssertionError):
+        assert_only_markup_removed("text 1.5 - a.b 3", d)
 
 
 # --- 4. the card: the body stays in its box, the title is never formatted -------------
@@ -474,8 +540,17 @@ def test_the_translation_leaves_every_construct_alone(lang: str) -> None:
     finally:
         view.current.reset(token)
     box = page[page.index("<div class=newsbody>") : page.index("</bdi></div>") + 12]
-    assert box in i18n.translate(page, lang)
+    out = i18n.translate(page, lang)
+    assert box in out
     assert i18n.translate(box, lang) == box
+    # positive control: the translation is active on the same page outside the box
+    save = json.loads(i18n.CATALOG.read_text(encoding="utf-8"))["text"][lang]["Save"]
+    assert "<button>Save</button>" in page
+    assert f"<button>{save}</button>" in out
+    assert f"<button>{save}</button>" not in page
+    # and the catalog words of the body would be translated if the box were not skipped
+    bare = box.replace("<bdi>", "").replace("</bdi>", "")
+    assert i18n.translate(bare, lang) != bare
 
 
 # --- 6. random mixtures and long bodies -------------------------------------------------
@@ -500,6 +575,8 @@ def test_random_mixtures_keep_the_oracle() -> None:
 
 @pytest.mark.parametrize("lang", LANGS)
 def test_random_mixtures_survive_the_translation(lang: str) -> None:
+    control = "<div class=newsbody>Save</div>"
+    assert i18n.translate(control, lang) != control  # the translator is active
     rnd = random.Random(1292)  # noqa: S311 - reproducible test data
     words = _catalog_words(lang)
     for _ in range(500):
@@ -528,11 +605,13 @@ LONG = [
 
 @pytest.mark.parametrize("text", LONG, ids=range(len(LONG)))
 def test_long_hostile_bodies_render_fast_and_stay_safe(text: str) -> None:
-    """The longest body a verified file carries, and 50 times that: no backtracking blow-up."""
-    started = time.perf_counter()
+    """The longest body a verified file carries, and 50 times that: no backtracking
+    blow-up. Linear rendering takes well under 0.2 s here; a quadratic one takes
+    minutes, so the generous bound does not depend on the speed of the runner."""
     check(text[:MAX_BODY])
+    started = time.perf_counter()
     render_text(text * 50)
-    assert time.perf_counter() - started < 2.0
+    assert time.perf_counter() - started < 10.0
 
 
 def test_the_visible_text_of_plain_prose_is_the_input() -> None:
