@@ -50,7 +50,8 @@ What changes when you switch to public:
   instead (it also appears in Claude Desktop when you are signed in with the same
   account).
 - The page **MCP tokens** explains that tokens belong to the local mode and lists the
-  sign-ins of the Claude connector with **Disconnect**; issued tokens stay stored and work
+  sign-ins of the Claude connector with **Disconnect** (with the Home Assistant sign-in;
+  with Entra ID see [the connector with Entra ID](entra-app-registration.md#the-claude-connector-with-entra-id)); issued tokens stay stored and work
   again if you switch back (unless they expired or you revoked them).
 - The page **Users** shows who may use the connector.
 
@@ -276,12 +277,27 @@ Assistant your browser must reach HA's sign-in page while you connect, so connec
 home or over VPN; afterwards the connector works from anywhere
 ([details](ha-login.md#connect-at-home-use-it-anywhere)).
 
+**Confirm the connector (Home Assistant sign-in).** A new connector starts **pending**,
+without a role (ADR 126): in a new chat ask Claude to call `whoami`; it answers only with
+a six-digit **pairing code**. Within an hour open the admin GUI from `ADMIN_CIDR`,
+**MCP tokens**, find the pending connector and enter the code; as an admin you also choose
+the connector's role there (`xomtra.Reader` by default). Only connectors whose callback
+host is on **MCP tokens → Allowed platforms** can be confirmed (`claude.ai` and
+`claude.com` are there by default). The fifth wrong code disconnects the connector; an
+unconfirmed one ends after an hour and you connect again. Never give the code to anyone:
+whoever confirms it gives that connector access.
+
+With Entra ID there is no pairing code yet: the connector gets the role of your user on
+**Users** right away ([details](entra-app-registration.md#the-claude-connector-with-entra-id)).
+
 ## 4. Verify
 
 In a new chat with the connector enabled, ask Claude to call `whoami` and
 `server_info`. Expected:
 
-- `whoami` shows your name and `xomtra.Admin` in `roles` (HA administrator),
+- before the confirmation `whoami` shows only the pairing code; afterwards your name and
+  the role you chose for the connector (Home Assistant sign-in), with Entra ID the role
+  your user has on **Users**,
 - a Home Assistant user without two-factor authentication, or without a role on the
   page **Users**, cannot finish the sign-in,
 - disconnecting the connector and reconnecting works; restarting the `mcp` container
