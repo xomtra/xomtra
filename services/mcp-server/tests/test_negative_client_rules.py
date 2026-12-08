@@ -447,12 +447,7 @@ async def test_without_its_audit_no_client_remains(no_egress: list[str]) -> None
 # ---- findings ------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N282-1: a client stored before the upgrade keeps the name it chose on the "
-    "consent page (E12 only rewrites at registration; removal follows in 4a-3)",
-)
+# N282-1 (low), fixed in #282: get_client names the callback hosts for old clients too.
 async def test_n282_1_consent_of_an_old_client_names_its_callback_host(env: Env) -> None:
     old = ProxyDCRClient(
         client_id="old-named",

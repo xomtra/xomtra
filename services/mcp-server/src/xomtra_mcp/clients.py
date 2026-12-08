@@ -108,6 +108,9 @@ class ClientRules:
         # Only the callbacks of this registration (E4), never the global allowlist.
         client.allowed_redirect_uri_patterns = None
         client.allow_unregistered_redirect_uris = False
+        # The consent page names the callback hosts, also for a client stored before the
+        # upgrade with the name it chose (E12, N282-1).
+        client.client_name = callback_hosts(uris)
         return client
 
     @staticmethod
