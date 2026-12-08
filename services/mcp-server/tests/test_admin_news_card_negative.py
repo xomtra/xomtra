@@ -542,6 +542,9 @@ def test_a_hostile_signed_file_reaches_the_overview_only_as_text(
         "time",
         "bdi",  # the text of the file, kept out of the GUI translation (#286)
     }
+    # <bdi> only as the card's own bare wrapper: title, body, the available version
+    assert all(not a for t, a in p.tags if t == "bdi")
+    assert [t for t, _ in p.tags].count("bdi") == 3
     links = [a["href"] for t, a in p.tags if t == "a"]
     # the address in <img src=...> is a plain link the user may click, never an image
     assert links == [
