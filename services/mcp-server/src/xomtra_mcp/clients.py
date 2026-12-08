@@ -26,6 +26,7 @@ from typing import Any, Literal
 from fastmcp.server.auth.oauth_proxy.models import ProxyDCRClient
 from fastmcp.server.auth.redirect_validation import validate_redirect_uri
 from key_value.aio.adapters.pydantic import PydanticAdapter
+from key_value.aio.errors import DeserializationError
 from mcp.server.auth.provider import RegistrationError
 from mcp.shared.auth import OAuthClientInformationFull
 from pydantic import BaseModel
@@ -134,8 +135,9 @@ class ClientRules:
             return None  # no synthetic client (E5)
         try:
             mark = await self._marks().get(key=client_id)
-        except Exception:
+        except DeserializationError:
             mark = None  # a corrupt mark is no mark: refused and removed, not a 500
+        # Any other error (the store is down) propagates: refused now, never deleted (N285-1).
         if mark is None:
             # Registered before these rules (or not by them): removed, it registers again
             # (ADR 126: registrations from before the upgrade are deleted).

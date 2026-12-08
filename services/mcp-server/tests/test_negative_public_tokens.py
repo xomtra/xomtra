@@ -622,14 +622,7 @@ async def test_an_unknown_client_id_writes_no_audit(no_egress: list[str]) -> Non
         assert env.audit.records == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "N285-1: any error reading the mark counts as no mark, so a store fault deletes a "
-        "client registered under the rules (its connector registers and is confirmed again)"
-    ),
-)
+# N285-1 (low), fixed in #285: only a corrupt mark counts as none.
 async def test_n285_1_an_unreadable_mark_refuses_without_deleting(
     no_egress: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
