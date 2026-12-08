@@ -44,7 +44,7 @@ from xomtra_mcp.access import READER, MemoryAccessStore
 from xomtra_mcp.admin import news as job_mod
 from xomtra_mcp.admin.app import SESSION_COOKIE, AdminApp
 from xomtra_mcp.admin.config import AdminSettings
-from xomtra_mcp.admin.news_card import render_text
+from xomtra_mcp.admin.news_card import _LINK, render_text
 from xomtra_mcp.audit import AuditError, AuditRecord
 from xomtra_mcp.tokens import MemoryTokenStore
 
@@ -145,10 +145,25 @@ def assert_safe(text: str) -> list[str]:
     shown = "".join(p.text)
     if not formatted and "](" not in text:
         assert shown == text, (text, out)
-    else:
-        rest = iter(text)
-        assert all(c in rest for c in shown), (text, out)  # a subsequence: nothing added
+    else:  # only the marks of ADR 128 may go, never other text, and nothing is added
+        assert _marks_off(shown) == _marks_off(_labels_only(text)), (text, out)
     return hrefs
+
+
+def _labels_only(text: str) -> str:
+    """``[label](allowed url)`` shows only its label (ADR 128); images never."""
+    return re.sub(
+        r"(?<!!)\[([^\[\]\n]{1,200})\]\((https://[^\s()<>]{1,600})\)",
+        lambda m: m.group(1) if _LINK.fullmatch(m.group(2)) else m.group(0),
+        text,
+    )
+
+
+def _marks_off(text: str) -> str:
+    """Without list and heading marks at a line start, emphasis and code marks and
+    white space: what must stay of a text whatever the formatting did."""
+    text = re.sub(r"(?m)^(?:[-*]|\d{1,3}\.|#{3,4}) +", "", text)
+    return re.sub(r"[*_`\s]", "", text)
 
 
 # --- 1. Rendering: XSS and getting round the link allowlist (§5) ---------------------

@@ -796,6 +796,26 @@ A = 'target="_blank" rel="noopener noreferrer nofollow"'
         ),
         ("**open and `code**`", "**open and <code>code**</code>"),
         ("<h4 onclick=x>", "&lt;h4 onclick=x&gt;"),
+        # refused: link targets outside the allowlist or other schemes stay text
+        ("[x](javascript:alert(1))", "[x](javascript:alert(1))"),
+        (  # the allowed address alone is a link, as before ADR 128
+            "[x](data:text/html,https://xomtra.com/)",
+            f'[x](data:text/html,<a href="https://xomtra.com/" {A}>https://xomtra.com/</a>)',
+        ),
+        ('[x](https://xomtra.com/"onclick=1)', "[x](https://xomtra.com/&quot;onclick=1)"),
+        ("[x](https://xomtra.com/a?b=c)", "[x](https://xomtra.com/a?b=c)"),
+        # a label cannot close the anchor or add markup
+        (
+            "[</a><script>x</script>](https://xomtra.com/)",
+            f'<a href="https://xomtra.com/" {A}>&lt;/a&gt;&lt;script&gt;x&lt;/script&gt;</a>',
+        ),
+        # no link inside a code span; emphasis around a link stays marks
+        ("`https://xomtra.com/`", "<code>https://xomtra.com/</code>"),
+        (
+            "**https://xomtra.com/**",
+            f'**<a href="https://xomtra.com/" {A}>https://xomtra.com/</a>**',
+        ),
+        ("<strong>x</strong>", "&lt;strong&gt;x&lt;/strong&gt;"),
     ],
 )
 def test_render_formats_a_fixed_subset_after_escaping(text: str, html: str) -> None:
