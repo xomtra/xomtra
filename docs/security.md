@@ -178,9 +178,12 @@ only their own connectors (`admin:connector_disconnect_attempt` before,
 only while its authorization code is exchanged, with the callback of that sign-in (no
 https or loopback callback, no connector) and the hash of its pairing code. It starts
 pending, without a role: `whoami` returns only its six-digit pairing code, no name and no
-role, and every other tool is refused. The code is derived from the session with the MCP
-server's JWT key (`XOMTRA_JWT_SIGNING_KEY`) and never stored; only the connector that
-holds the session sees it. Unconfirmed after an hour, the connector ends and has to
+role, and every other tool is refused; at connect time a caller without a role gets no
+server instructions (core rules, answer guidelines), only how to get access. The code is
+derived from the session with a key derived from the MCP server's JWT key
+(`XOMTRA_JWT_SIGNING_KEY`, the same in every worker) and never stored or audited; only the
+connector that holds the session sees it. The sign-in is audited as `connector:sign_in`
+with `pending` and the platform of its callback. Unconfirmed after an hour, the connector ends and has to
 connect again. Once confirmed, its role applies from the next request: the session is
 checked on every request, not only at the sign-in. Connectors signed in before this
 release keep working until their client registrations are removed (a later release).

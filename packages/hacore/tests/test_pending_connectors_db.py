@@ -29,8 +29,19 @@ TOUCH = "SELECT id, idp, subject FROM access.session_touch(%s, 'ha', %s, 'x', 30
 pytestmark = [pytest.mark.postgres, needs_pg]
 
 
+def _migrate(connect: Any, name: str, before: str | None = None) -> None:
+    """All audit migrations, or only those before the one labelled ``before``."""
+    audit = mig.load("audit")
+    if before:
+        upto = next(i for i, m in enumerate(audit.migrations) if before in m.label)
+        audit = mig.Component(audit.name, audit.migrations[:upto], audit.repeatable)
+    params = mig.Params({**ROLES, "audit_db": name}, {"audit_retention_days": 90})
+    with closing(connect()) as conn:
+        mig.migrate(conn, audit, params, lambda n: '"' + n.replace('"', '""') + '"', "t")
+
+
 @pytest.fixture
-def pg() -> Iterator[Any]:
+def empty() -> Iterator[tuple[Any, str]]:
     psycopg2 = pytest.importorskip("psycopg2")
     assert DSN
     name = f"pend_{uuid.uuid4().hex[:12]}"
@@ -46,17 +57,19 @@ def pg() -> Iterator[Any]:
     def connect() -> Any:
         return psycopg2.connect(DSN, dbname=name)
 
-    params = mig.Params({**ROLES, "audit_db": name}, {"audit_retention_days": 90})
-    with closing(connect()) as conn:
-        mig.migrate(
-            conn, mig.load("audit"), params, lambda n: '"' + n.replace('"', '""') + '"', "t"
-        )
     try:
-        yield connect
+        yield connect, name
     finally:
         with admin.cursor() as cur:
             cur.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
         admin.close()
+
+
+@pytest.fixture
+def pg(empty: tuple[Any, str]) -> Any:
+    connect, name = empty
+    _migrate(connect, name)
+    return connect
 
 
 def _as(connect: Any, role: str | None, sql: str, args: tuple[Any, ...] = ()) -> list[Any]:
@@ -155,3 +168,47 @@ def test_only_the_mcp_role_records_connectors(pg: Any, role: str) -> None:
     ):
         with pytest.raises(psycopg2.errors.InsufficientPrivilege):
             _as(pg, role, sql, args)
+
+
+def test_connectors_confirmed_before_the_upgrade_keep_their_role(empty: tuple[Any, str]) -> None:
+    """An install from before 0013: its connectors were recorded confirmed (0009-0012)
+    and stay so, with their effective role, after the upgrade."""
+    connect, name = empty
+    _migrate(connect, name, before="pending_connectors")
+    _users(connect)
+    for sid, sub in (("old-a", "u1"), ("old-r", "u2")):
+        _as(connect, MCP, "SELECT id FROM access.session_touch(%s, 'ha', %s, 'x', 30)", (sid, sub))
+    before = _as(connect, None, "SELECT id, state, role FROM access.session ORDER BY id")
+    assert [r[1] for r in before] == ["confirmed", "confirmed"]
+    _migrate(connect, name)
+    assert _as(connect, None, "SELECT id, state, role FROM access.session ORDER BY id") == before
+    roles = [
+        _as(connect, MCP, "SELECT effective_role, state FROM access.connector_access(%s)", (s,))
+        for s in ("old-a", "old-r")
+    ]
+    assert roles == [[(ADMIN, "confirmed")], [(READER, "confirmed")]]
+
+
+def test_a_callback_is_stored_as_validated(pg: Any) -> None:
+    """A callback longer than 2000 characters is refused, never stored cut short."""
+    _users(pg)
+    long = CALLBACK + "?" + "a" * 2000
+    with pytest.raises(Exception, match="https or loopback callback"):
+        _as(pg, MCP, TOUCH, ("s-long", "u1", long, code_hash("s-long", "123456")))
+    assert _as(pg, None, "SELECT count(*) FROM access.session") == [(0,)]
+
+
+def test_only_the_admin_gui_reads_the_pairing_hash(pg: Any) -> None:
+    """The stored hash can be reversed by whoever reads it (six digits): only the admin
+    GUI's role, which confirms connectors itself, may read it (review of #279)."""
+    readers = [
+        role
+        for role in ROLES.values()
+        if _as(
+            pg,
+            None,
+            "SELECT has_column_privilege(%s, 'access.session', 'pairing_hash', 'SELECT')",
+            (role,),
+        )[0][0]
+    ]
+    assert readers == [GUI]

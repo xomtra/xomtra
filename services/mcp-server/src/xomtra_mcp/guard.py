@@ -38,6 +38,13 @@ logger = logging.getLogger(__name__)
 # The role the database never changes (ADR 097).
 ADMIN = "xomtra.Admin"
 
+# ADR 126 C (B-N3): what a caller without a role (a pending connector, an expired
+# directory) learns at connect time instead of the server instructions.
+NO_ROLE_INSTRUCTIONS = (
+    "xomtra: this connection has no access yet. Call whoami: a new connector gets a "
+    "pairing code to confirm in the xomtra admin, page MCP tokens."
+)
+
 
 # Identity providers whose claims carry a role xomtra itself gave (ADR 126 A2); "dev"
 # is XOMTRA_AUTH_MODE=none on loopback, with the roles of XOMTRA_DEV_ROLES.
@@ -94,6 +101,21 @@ class PolicyMiddleware(Middleware):
                 r: g for r, g in (all_grants or {}).items() if r in ident.roles and r != ADMIN
             }
         return ident, self.effective_policy(grants).access_for(ident, KNOWN_VIEWS)
+
+    async def on_initialize(
+        self,
+        context: MiddlewareContext[mt.InitializeRequest],
+        call_next: CallNext[mt.InitializeRequest, mt.InitializeResult | None],
+    ) -> mt.InitializeResult | None:
+        """Server instructions (core rules, answer guidelines) only for a caller with a
+        role; a caller without one sees only how to get access (ADR 126 C, B-N3)."""
+        result = await call_next(context)
+        if result is None:
+            return None
+        ident, _ = await self._access()
+        if ident.roles:
+            return result
+        return result.model_copy(update={"instructions": NO_ROLE_INSTRUCTIONS})
 
     async def on_list_tools(
         self,

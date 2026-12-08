@@ -341,7 +341,7 @@ async def test_access_page_roles_and_disconnect(fake_ha: tuple[FakeHA, str]) -> 
         assert access.users["u2"].role == "xomtra.Reader"
         gone = await client.post("/admin/access/disconnect", data={"id": "rt-1"}, headers=origin)
         assert gone.status_code == 303
-        assert access.rows["rt-1"].revoked_by == "Jana"
+        assert access.rows["rt-1"].revoked_by == "ha:u1"  # the principal, not the name (N-047)
         tokens = await client.get("/admin/tokens")
         assert "disconnected" in tokens.text
     tools = [r.tool for r in audit.records]

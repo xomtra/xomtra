@@ -194,6 +194,7 @@ async def test_admin_gui_and_connector_decide_the_same_on_every_reply(
     assert (_session(done) is not None) is admitted
 
     verifier = HomeAssistantTokenVerifier(
+        pairing_key=b"k" * 32,
         ha_url=url,
         role_map=RoleMap.parse(ha_auth.DEFAULT_ROLE_MAP),
         store=MemoryAccessStore(),

@@ -4,11 +4,20 @@ it gets a role once confirmed with that code and ends unconfirmed after an hour.
 
 from __future__ import annotations
 
+import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
+import mcp.types as mt
 import pytest
+from fastmcp.exceptions import ToolError
+from fastmcp.server.auth.oauth_proxy.models import ClientCode
+from fastmcp.server.middleware import MiddlewareContext
+from fastmcp.tools import Tool, ToolResult
+from mcp.server.auth.provider import AuthorizationCode
+from mcp.shared.auth import OAuthClientInformationFull
 
 from xomtra_mcp import ha_auth
 from xomtra_mcp.access import (
@@ -18,8 +27,11 @@ from xomtra_mcp.access import (
     pairing_code,
     pairing_hash,
 )
+from xomtra_mcp.audit import MemoryAuditSink
+from xomtra_mcp.guard import NO_ROLE_INSTRUCTIONS, PolicyMiddleware
 from xomtra_mcp.ha_auth import HomeAssistantTokenVerifier, RoleMap
 from xomtra_mcp.identity import identity_from_claims
+from xomtra_mcp.policy import Policy
 from xomtra_testing.connectors import CALLBACK, signing_in
 from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA, running_fake_ha
 
@@ -69,7 +81,11 @@ def test_the_pairing_code_is_six_digits_of_the_key_and_session() -> None:
     assert code == pairing_code(KEY, "rt-1")
     others = {pairing_code(KEY, f"rt-{i}") for i in range(50)}
     assert len(others) > 40  # varies with the session
-    assert pairing_code(b"x" * 32, "rt-1") != code or pairing_code(b"y" * 32, "rt-1") != code
+    # Another key, other codes: without the key the code does not follow from the sid.
+    assert (
+        sum(pairing_code(b"x" * 32, f"rt-{i}") != pairing_code(KEY, f"rt-{i}") for i in range(20))
+        >= 19
+    )
 
 
 async def test_a_sign_in_is_pending_and_shows_only_its_code(
@@ -167,19 +183,159 @@ def test_fresh_session_claims_win_over_the_copy_from_the_sign_in() -> None:
     assert ident.idp == "entra"
 
 
-async def test_the_code_exchange_records_its_callback(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: list[str | None] = []
-
-    async def exchange(self: Any, client: Any, code: Any) -> str:
-        seen.append(ha_auth._CALLBACK.get())
-        return "token"
-
-    monkeypatch.setattr(ha_auth.OAuthProxy, "exchange_authorization_code", exchange)
-    provider = object.__new__(ha_auth.HomeAssistantProvider)
-
-    class Code:
-        redirect_uri = "https://claude.ai/api/mcp/auth_callback"
-
-    assert await provider.exchange_authorization_code(None, Code()) == "token"  # type: ignore[arg-type]
-    assert seen == [Code.redirect_uri]
+async def test_the_real_code_exchange_records_a_pending_connector(
+    fake_ha: tuple[FakeHA, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FastMCP's own exchange_authorization_code (not patched): checked_claims runs
+    inside it, sees the callback of the code, records the connector pending and
+    audits the sign-in with its platform, never the code."""
+    fake, url = fake_ha
+    _setup(fake, url, monkeypatch)
+    store, audit = MemoryAccessStore(), MemoryAuditSink()
+    store.ha_user_seen("u2", "Petr", False)
+    store.set_ha_user_role("u2", READER, "Jana")
+    store.ha_directory_sync([DirectoryEntry("u2", True, False)])
+    provider = ha_auth.HomeAssistantProvider(
+        base_url="https://xomtra.example.com",
+        ha_url=url,
+        ha_auth_url=url,
+        jwt_signing_key="k" * 40,
+        role_map=RoleMap(),
+        store=store,
+        require_mfa=True,
+        audit=audit,
+    )
+    provider.get_routes()  # sets up FastMCP's JWT issuer, as the server does
+    now = time.time()
+    await provider._code_store.put(
+        key="code-1",
+        value=ClientCode(
+            code="code-1",
+            client_id="client-1",
+            redirect_uri=CALLBACK,
+            code_challenge="c" * 43,
+            code_challenge_method="S256",
+            scopes=[],
+            idp_tokens={"access_token": VALID_TOKEN, "token_type": "Bearer", "expires_in": 600},
+            expires_at=now + 300,
+            created_at=now,
+        ),
+    )
+    client = OAuthClientInformationFull(client_id="client-1", redirect_uris=[CALLBACK])
+    code = AuthorizationCode(
+        code="code-1",
+        scopes=[],
+        expires_at=now + 300,
+        client_id="client-1",
+        code_challenge="c" * 43,
+        redirect_uri=CALLBACK,
+        redirect_uri_provided_explicitly=True,
+    )
+    assert (await provider.exchange_authorization_code(client, code)).access_token
+    row = store.rows["rt-1"]
+    assert (row.state, row.role, row.callback) == ("pending", None, CALLBACK)
     assert ha_auth._CALLBACK.get() is None
+    (record,) = [r for r in audit.records if r.tool == "connector:sign_in"]
+    assert record.decision == "allowed"
+    assert record.roles == []
+    assert record.arguments["pending"] is True
+    assert record.arguments["platform"] == "claude.ai"
+    assert pairing_code(provider._verifier.pairing_key, "rt-1") not in repr(record)
+
+
+def test_recorded_sessions_need_a_stable_pairing_key() -> None:
+    """No random key per process: every worker derives the same code (review of #279)."""
+    with pytest.raises(ValueError, match="pairing codes"):
+        HomeAssistantTokenVerifier(
+            ha_url="http://ha.invalid", role_map=RoleMap(), store=MemoryAccessStore()
+        )
+    with pytest.raises(ValueError, match="JWT signing key"):
+        ha_auth._pairing_key("")
+    one = ha_auth._pairing_key("k" * 40)
+    assert one == ha_auth._pairing_key("k" * 40)
+    assert one != ("k" * 40).encode()  # separate from the JWT key itself
+
+
+async def test_a_callback_longer_than_stored_is_refused(
+    fake_ha: tuple[FakeHA, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, verifier = _setup(*fake_ha, monkeypatch)
+    with signing_in(CALLBACK + "?" + "a" * 2000), pytest.raises(ha_auth.RefusedError):
+        await verifier.checked_claims(VALID_TOKEN)
+    assert store.rows == {}
+
+
+async def test_a_caller_without_a_role_gets_no_server_instructions() -> None:
+    """B-N3: the core rules and answer guidelines reach only a caller with a role; a
+    pending connector learns at connect time only how to get access."""
+    full = mt.InitializeResult(
+        protocolVersion="2025-06-18",
+        capabilities=mt.ServerCapabilities(),
+        serverInfo=mt.Implementation(name="xomtra", version="0"),
+        instructions="core rules and answer guidelines",
+    )
+
+    async def call_next(_: Any) -> mt.InitializeResult:
+        return full
+
+    claims = {"sub": "u2", "roles": [], "idp": "ha", "sid": "rt-1", "pairing_code": "123456"}
+    for ident, expected in (
+        (identity_from_claims(claims, []), NO_ROLE_INSTRUCTIONS),
+        (identity_from_claims({**claims, "roles": [READER], "pairing_code": None}, []), None),
+    ):
+        guard = PolicyMiddleware(Policy.load(None), MemoryAuditSink(), lambda i=ident: i)
+        result = await guard.on_initialize(None, call_next)  # type: ignore[arg-type]
+        assert result is not None
+        assert result.instructions == (expected or full.instructions)
+
+
+async def test_a_pending_connector_lists_and_calls_only_whoami() -> None:
+    """ADR 126 C: without a role a pending connector sees and calls whoami only; every
+    other tool is refused before it runs, and the refusal is audited without the code."""
+    claims = {"sub": "u2", "roles": [], "idp": "ha", "sid": "rt-1", "pairing_code": "123456"}
+    ident = identity_from_claims(claims, [])
+    audit = MemoryAuditSink()
+    guard = PolicyMiddleware(Policy.load(None), audit, lambda: ident)
+    names = ("whoami", "server_info", "ha_overview", "query_sql", "get_findings")
+
+    def tool(name: str) -> Tool:
+        def fn() -> str:
+            return name
+
+        return Tool.from_function(fn, name=name)
+
+    async def listed(_: Any) -> list[Tool]:
+        return [tool(n) for n in names]
+
+    assert [t.name for t in await guard.on_list_tools(None, listed)] == ["whoami"]  # type: ignore[arg-type]
+    ran: list[str] = []
+
+    async def run(context: Any) -> Any:
+        ran.append(context.message.name)
+        return ToolResult(content="ok")
+
+    for name in names[1:]:
+        ctx = MiddlewareContext(message=mt.CallToolRequestParams(name=name, arguments={}))
+        with pytest.raises(ToolError, match="Access denied"):
+            await guard.on_call_tool(ctx, run)
+    assert ran == []
+    assert [r.decision for r in audit.records] == ["denied"] * (len(names) - 1)
+    assert "123456" not in repr(audit.records)
+    ctx = MiddlewareContext(message=mt.CallToolRequestParams(name="whoami", arguments={}))
+    assert (await guard.on_call_tool(ctx, run)).content
+    assert ran == ["whoami"]
+
+
+def test_the_test_store_that_confirms_every_connector_is_pinned() -> None:
+    """ConfirmingAccessStore skips the pending state: only these suites, which test the
+    roles of confirmed connectors, may use it; the pending path has its own tests here
+    and in hacore's test_pending_connectors_db (review of #279)."""
+    here = Path(__file__).parent
+    users = sorted(
+        p.name for p in here.glob("test_*.py") if "ConfirmingAccessStore" in p.read_text()
+    )
+    assert users == [
+        "test_access.py",
+        "test_negative_effective_role.py",
+        "test_pending_connectors.py",
+    ]

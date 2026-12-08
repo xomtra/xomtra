@@ -745,6 +745,7 @@ async def test_verifier_access_list_and_mfa(fake_ha: tuple[FakeHA, str]) -> None
     fake, url = fake_ha
     store = MemoryAccessStore()
     verifier = HomeAssistantTokenVerifier(
+        pairing_key=b"k" * 32,
         ha_url=url,
         role_map=RoleMap.parse(ha_auth.DEFAULT_ROLE_MAP),
         store=store,
@@ -776,6 +777,7 @@ async def test_verifier_sessions_end_and_disconnect(
     monkeypatch.setattr(ha_auth, "session_id", lambda _token: "rt-1")
     store = ConfirmingAccessStore()
     verifier = HomeAssistantTokenVerifier(
+        pairing_key=b"k" * 32,
         ha_url=url,
         role_map=RoleMap(),
         store=store,
@@ -837,6 +839,7 @@ async def test_verifier_session_without_the_directory(
     store = ConfirmingAccessStore()
     audit = MemoryAuditSink()
     verifier = HomeAssistantTokenVerifier(
+        pairing_key=b"k" * 32,
         ha_url=url,
         role_map=RoleMap(),
         store=store,
@@ -883,6 +886,7 @@ async def test_connector_claims_follow_the_effective_role() -> None:
     store.ha_user_seen("r", "Rita", False)
     store.set_ha_user_role("r", "xomtra.Reader", "Adam")
     verifier = HomeAssistantTokenVerifier(
+        pairing_key=b"k" * 32,
         ha_url="http://ha.invalid",
         role_map=RoleMap.parse(ha_auth.DEFAULT_ROLE_MAP),
         store=store,
