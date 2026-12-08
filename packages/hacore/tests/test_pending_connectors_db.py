@@ -193,7 +193,8 @@ def test_a_callback_is_stored_as_validated(pg: Any) -> None:
     """A callback longer than 2000 characters is refused, never stored cut short."""
     _users(pg)
     long = CALLBACK + "?" + "a" * 2000
-    with pytest.raises(Exception, match="https or loopback callback"):
+    psycopg2 = pytest.importorskip("psycopg2")
+    with pytest.raises(psycopg2.errors.CheckViolation, match="https or loopback callback"):
         _as(pg, MCP, TOUCH, ("s-long", "u1", long, code_hash("s-long", "123456")))
     assert _as(pg, None, "SELECT count(*) FROM access.session") == [(0,)]
 
