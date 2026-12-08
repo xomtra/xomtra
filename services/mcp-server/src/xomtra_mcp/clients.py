@@ -70,17 +70,22 @@ class ClientRules:
         for uri in uris:
             if (why := callback_refused(uri)) is not None:
                 raise RegistrationError("invalid_redirect_uri", f"The callback {why}")
+        if self._audit is None:
+            # Every registration is audited (ADR 040): without an audit, no client.
+            raise RegistrationError("invalid_client_metadata", "The audit is unavailable")
         chosen = client_info.client_name
         client_info.client_name = callback_hosts(uris)
         await super().register_client(client_info)  # type: ignore[misc]
         try:
-            await self._audit_registration(client_info, chosen, uris)
+            await self._audit_registration(self._audit, client_info, chosen, uris)
         except AuditError:
-            # Every registration is audited (ADR 040): without the audit, no client.
-            await self._client_store.delete(key=str(client_info.client_id))
-            raise RegistrationError(
-                "invalid_client_metadata", "The audit is unavailable, try again later"
-            ) from None
+            try:
+                await self._client_store.delete(key=str(client_info.client_id))
+            finally:
+                # Refused also when the removal fails: the client never got its id.
+                raise RegistrationError(
+                    "invalid_client_metadata", "The audit is unavailable, try again later"
+                ) from None
 
     async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
         if client_id == self._upstream_client_id:
@@ -89,22 +94,26 @@ class ClientRules:
         # CIMD is off (E6): only clients this server registered itself.
         if not isinstance(client, ProxyDCRClient) or client.cimd_document is not None:
             return None
+        # A registration from before the upgrade with a callback these rules refuse
+        # (http://localhost, a custom scheme, more than five) registers again.
+        uris = [str(u) for u in client.redirect_uris or []]
+        if not uris or len(uris) > MAX_CALLBACKS or any(map(callback_refused, uris)):
+            return None
         # Only the callbacks of this registration (E4), never the global allowlist.
         client.allowed_redirect_uri_patterns = None
         client.allow_unregistered_redirect_uris = False
         return client
 
+    @staticmethod
     async def _audit_registration(
-        self, client: OAuthClientInformationFull, chosen: str | None, uris: list[str]
+        audit: AuditSink, client: OAuthClientInformationFull, chosen: str | None, uris: list[str]
     ) -> None:
-        if self._audit is None:
-            return
         arguments: dict[str, Any] = {
             "client_id": client.client_id,
             "client_name": chosen,
             "callbacks": uris,
         }
-        await self._audit.write(
+        await audit.write(
             AuditRecord(
                 tool="connector:register",
                 decision="allowed",

@@ -7,6 +7,8 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from fastmcp.server.auth.cimd import CIMDClientManager, CIMDDocument
+from fastmcp.server.auth.oauth_proxy import OAuthProxy
 from fastmcp.server.auth.oauth_proxy.models import ProxyDCRClient
 from mcp.server.auth.provider import RegistrationError
 from mcp.shared.auth import InvalidRedirectUriError, OAuthClientInformationFull
@@ -25,7 +27,7 @@ class FailingAudit(MemoryAuditSink):
         raise AuditError("down")
 
 
-def _provider(audit: Any = None, allowed: list[str] | None = None) -> HomeAssistantProvider:
+def _provider(audit: Any = "memory", allowed: list[str] | None = None) -> HomeAssistantProvider:
     return HomeAssistantProvider(
         base_url=BASE,
         ha_url="http://ha.invalid",
@@ -33,7 +35,7 @@ def _provider(audit: Any = None, allowed: list[str] | None = None) -> HomeAssist
         jwt_signing_key="k" * 40,
         role_map=RoleMap(),
         allowed_client_redirect_uris=allowed,
-        audit=audit,
+        audit=MemoryAuditSink() if audit == "memory" else audit,
     )
 
 
@@ -145,12 +147,69 @@ async def test_a_registration_from_before_the_upgrade_is_bound_too() -> None:
         old.validate_redirect_uri(AnyUrl(CLAUDE[1]))
 
 
+async def test_no_client_without_an_audit_sink() -> None:
+    provider = _provider(audit=None)
+    with pytest.raises(RegistrationError, match="audit"):
+        await provider.register_client(_client("c-3", CLAUDE))
+    assert await provider.get_client("c-3") is None
+
+
+async def test_a_stored_client_with_a_refused_callback_registers_again() -> None:
+    """A registration from before the upgrade with http://localhost is no client."""
+    provider = _provider()
+    for cid, uris in (
+        ("c-localhost", ["http://localhost:3000/cb"]),
+        ("c-scheme", ["myapp://cb"]),
+        ("c-many", [f"https://claude.ai/cb{i}" for i in range(MAX_CALLBACKS + 1)]),
+    ):
+        stored = ProxyDCRClient(
+            client_id=cid,
+            client_secret=None,
+            redirect_uris=[AnyUrl(u) for u in uris],
+            token_endpoint_auth_method="none",
+            allow_unregistered_redirect_uris=True,
+        )
+        await provider._client_store.put(key=cid, value=stored)
+        assert await provider.get_client(cid) is None, cid
+
+
+async def test_a_loopback_callback_may_change_its_port() -> None:
+    provider = _provider()
+    await provider.register_client(_client("c-app", ["http://127.0.0.1:4000/callback"]))
+    app = await provider.get_client("c-app")
+    assert app is not None
+    assert app.validate_redirect_uri(AnyUrl("http://127.0.0.1:5123/callback"))
+    with pytest.raises(InvalidRedirectUriError):
+        app.validate_redirect_uri(AnyUrl("http://127.0.0.1:5123/other"))
+
+
 async def test_no_synthetic_client_e5() -> None:
+    """FastMCP itself would make up a client for the upstream client id; xomtra not."""
     provider = _provider()
-    assert await provider.get_client(f"{BASE}/") is None
+    upstream = provider._upstream_client_id
+    assert upstream == f"{BASE}/"
+    assert await OAuthProxy.get_client(provider, upstream) is not None  # FastMCP would
+    assert await provider.get_client(upstream) is None
 
 
-async def test_a_url_client_id_is_never_fetched_e6() -> None:
+async def test_a_url_client_id_is_never_fetched_e6(monkeypatch: pytest.MonkeyPatch) -> None:
+    fetched: list[str] = []
+
+    async def fetch(self: Any, client_id: str) -> None:
+        fetched.append(client_id)
+
+    monkeypatch.setattr(CIMDClientManager, "get_client", fetch)
     provider = _provider()
-    assert provider._cimd_manager is None
-    assert await provider.get_client("https://evil.example/client.json") is None
+    url = "https://evil.example/client.json"
+    assert await provider.get_client(url) is None
+    # A client stored from a document by an older FastMCP is no client either.
+    stored = ProxyDCRClient(
+        client_id=url,
+        client_secret=None,
+        redirect_uris=[AnyUrl(CLAUDE[0])],
+        token_endpoint_auth_method="none",
+        cimd_document=CIMDDocument(client_id=url, redirect_uris=[CLAUDE[0]]),
+    )
+    await provider._client_store.put(key=url, value=stored)
+    assert await provider.get_client(url) is None
+    assert fetched == []
