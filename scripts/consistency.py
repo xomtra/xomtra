@@ -71,7 +71,7 @@ QUOTE = re.compile(r"„[^“]+“|\"[^\"]+\"")
 OWNER_NOTE = "nemění HLD, Plán ani výchozí chování"
 ZAPRACOVANO = re.compile(r"^[>\-\s]*\**Zapracováno:?\**")
 POSITIONAL = re.compile(r"\bbod \d+ roadmapy\b|\broadmap\w* bod \d+\b", re.IGNORECASE)
-ADR_NUM = re.compile(r"\bADR[ -]0*(\d{1,3})\b")
+ADR_HEAD = re.compile(r"^#+ (?:\w{1,3}[.)] )?ADR[ -]0*(\d{1,3})\b")  # "## B. ADR 081 ..."
 CHAPTER = re.compile(r"\b(HLD|Plán)(?: kap\.)? (\d+(?:\.\d+)*)")
 
 
@@ -434,7 +434,7 @@ def zapracovano(text: str, n: int) -> bool:
     """
     lines = text.splitlines()
     top = next((i for i, ln in enumerate(lines) if ln.startswith("## ")), len(lines))
-    named = {int(m) for ln in lines if ln.startswith("#") for m in ADR_NUM.findall(ln)}
+    named = {int(m.group(1)) for ln in lines if (m := ADR_HEAD.match(ln))}  # not a mention
     heads = [i for i, ln in enumerate(lines) if re.match(rf"^#+ .*\bADR[ -]0*{n}\b", ln)]
     if len(named - {n}) == 0 and any(ZAPRACOVANO.match(ln) for ln in lines[:top]):
         return True
@@ -492,6 +492,7 @@ def check_ideas(p: Project) -> None:
         for x in [*(f"ADR {n:03d}" for n in sorted(adrs - set(p.adrs))), *sorted(rms - known)]:
             p.add("K3", ERR, row.where, iid, f"odkaz {x} neexistuje")
     gone = {i for e in p.journal if e.op.startswith("vyřazení") for i in e.ids}
+    gone -= {rid for rid, row in p.items.items() if not state(row, ("Vyřazeno",))}  # returned
     gone |= {rid for rid, row in p.items.items() if state(row, ("Vyřazeno",))}
     for rid in sorted(gone):
         item = p.items.get(rid)

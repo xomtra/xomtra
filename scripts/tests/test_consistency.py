@@ -485,6 +485,11 @@ def test_accepted_free_text_sources(tmp_path: Path, source: str, valid: bool) ->
         ({NOTE_KEY: ("RM-001 (ADR 001)", "RM-009 (ADR 001)")}, ("K7", "chyba", "RM-009")),
         ({NOTE_KEY: ("RM-001 (ADR 001)", "RM-001 (ADR 007)")}, ("K7", "chyba", "ADR 007")),
         ({NOTE_KEY: ("navazuje N-002", "navazuje N-007")}, ("K7", "chyba", "N-007")),
+        # K7 in HLD and the plan.
+        ({HLD: ("## 1. Účel\n", "## 1. Účel\nViz RM-009.\n")}, ("K7", "chyba", "RM-009")),
+        ({HLD: ("## 1. Účel\n", "## 1. Účel\nViz ADR 008.\n")}, ("K7", "chyba", "ADR 008")),
+        ({"hld__plan_md": ("2. analýzy.", "2. analýzy (RM-009).")}, ("K7", "chyba", "RM-009")),
+        ({"hld__plan_md": ("2. analýzy.", "2. analýzy (N-009).")}, ("K7", "chyba", "N-009")),
         ({NOTE_KEY: ("Hotovo:", "Hotovo bod 2 roadmapy:")}, ("K7", "varování", "-")),
         (
             {HLD: ("## 1. Účel\n", "## 1. Účel\n| Úkol | Stav |\n|---|---|\n| sklad | Běží |\n")},
@@ -632,6 +637,12 @@ def test_duplicate_reservation_prints_no_raw_cell(
     assert secret not in out
 
 
+def test_item_removed_and_added_again_is_no_k3(tmp_path: Path) -> None:
+    entry = "2026-01-05 · RM-003 · vyřazení · zpráva vlastníka · koordinátor\n"
+    root = project(tmp_path, **{JOUR: ("· merge #10 · vlákno\n", "· merge #10 · vlákno\n" + entry)})
+    assert not [f for f in run(root) if f[0] == "K3"]
+
+
 def test_k11_fires_in_the_conditional_table(tmp_path: Path) -> None:
     """Round-3 finding of #240: Podmíněně has no column Odkazy."""
     root = project(
@@ -682,6 +693,9 @@ def test_zapracovano_in_the_section_of_a_shared_file() -> None:
     # ... but in a shared file the header covers none of its ADRs.
     shared_header = "# N\n**Zapracováno:** HLD 1\n## ADR 001 – A\n## ADR 002 – B\n"
     assert not c.zapracovano(shared_header, 1)
+    # A heading that only mentions another ADR does not make the file shared.
+    cited = "# ADR 001 – A\n**Zapracováno:** HLD 1\n## Souvislosti s ADR 002\n"
+    assert c.zapracovano(cited, 1)
 
 
 def test_today_from_the_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
