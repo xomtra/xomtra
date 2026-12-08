@@ -37,6 +37,17 @@ situations or threats to life and health; nothing sexist, racist, homophobic, xe
 political or religious; no conclusions about a person's presence, sleep, health or
 habits unless asked; only values fetched from xomtra; and xomtra only reads data.
 
+## News from xomtra
+
+Once a day xomtra downloads signed news (security notices, new versions) from
+news.xomtra.com and shows them on the **Overview** of its admin page (card **News**).
+The request carries only the version and the edition (`addon`) and, once a day, an
+anonymous mark for counting active installations per version; no ID and nothing from
+Home Assistant. Nothing is written to Home Assistant. Turn it off with the option
+**News from xomtra** (`news`), or only the count with **Count this installation
+anonymously** (`news_count`); the card shows the exact request. Details:
+https://github.com/xomtra/xomtra/blob/main/docs/setup/news.md
+
 ## Requirements
 
 Home Assistant OS or Supervised on an SSD, with at least 4 GB RAM and 20 GB of free

@@ -51,6 +51,13 @@ base="https://github.com/xomtra/xomtra/releases/download/$PREV_TAG"
   tar -xzf "xomtra-$PREV-compose.tar.gz")
 grep -E '^XOMTRA_(MCP|INGEST|CADDY)_IMAGE=' "$WORK/xomtra-$PREV-images.env" > "$COMPOSE_DIR/.env"
 cat "$COMPOSE_DIR/.env"
+# The check is required for every pull request (ADR 101): a dropped connection to a
+# registry while pulling N-1 (ghcr.io answered EOF once) is retried before anything
+# starts, so it does not fail the upgrade test.
+# shellcheck source=scripts/ci/retry.sh
+. "$REPO/scripts/ci/retry.sh"
+retry dc pull --quiet
+retry docker pull --quiet "$HA_IMAGE"
 
 dc up --no-start ingest-stream
 docker run -d --name "$HA" --network "${COMPOSE_PROJECT_NAME}_egress" --network-alias ha \
