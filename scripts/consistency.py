@@ -8,6 +8,10 @@ the reservation register and the counts of the idea register). A finding names o
 rule, the severity, file:line and IDs, never a quote of the files, which are not public.
 The vocabulary is the Czech one of the MOST templates 17.13 and 17.14.
 
+Usage: python scripts/consistency.py --root <shared folder> [--index <memory index>]...
+[--today YYYY-MM-DD] [--idea-prefix N] [--now-cap 5]. --index may repeat; --today fixes
+the date of K4 and K10.
+
 Exit code: 0 without errors, 1 with errors, 2 with an error of K11 (blocks the release).
 """
 
@@ -67,6 +71,7 @@ QUOTE = re.compile(r"„[^“]+“|\"[^\"]+\"")
 OWNER_NOTE = "nemění HLD, Plán ani výchozí chování"
 ZAPRACOVANO = re.compile(r"^[>\-\s]*\**Zapracováno:?\**")
 POSITIONAL = re.compile(r"\bbod \d+ roadmapy\b|\broadmap\w* bod \d+\b", re.IGNORECASE)
+ADR_NUM = re.compile(r"\bADR[ -]0*(\d{1,3})\b")
 CHAPTER = re.compile(r"\b(HLD|Plán)(?: kap\.)? (\d+(?:\.\d+)*)")
 
 
@@ -399,10 +404,12 @@ def check_reservations(p: Project) -> None:
     for section, head, rows in tables(name, lines):
         for row in rows:
             num, st = row.get("Číslo"), row.get("Stav")
-            key = (row.get("Komponenta") if "Komponenta" in head else section, num)
+            kind = row.get("Komponenta") if "Komponenta" in head else "ADR"
+            key = (kind, num)
             if st.startswith(("rezervováno", "použito")):
-                if key in seen:
-                    p.add("K12", ERR, row.where, f"{key[0]} {num}", "číslo rezervováno dvakrát")
+                if key in seen:  # only an ID-like pair is printed, never a raw cell
+                    ok = re.fullmatch(r"[a-z_]{1,20} \d{3,4}|ADR \d{3}", f"{kind} {num}")
+                    p.add("K12", ERR, row.where, ok.group(0) if ok else "-", "číslo dvakrát")
                 seen.add(key)
             if section != "ADR":
                 continue
@@ -419,12 +426,20 @@ def check_reservations(p: Project) -> None:
 
 
 def zapracovano(text: str, n: int) -> bool:
-    """A line Zapracováno in the header of the file or in the section of ADR n."""
+    """A line Zapracováno in the section of ADR n, or in the header of a file of one ADR.
+
+    A file whose headings name several ADRs is shared: there only the section of ADR n
+    counts, so the line of one ADR never covers another. The header is everything before
+    the first level-2 heading; the rest of a file without the section never counts.
+    """
     lines = text.splitlines()
     top = next((i for i, ln in enumerate(lines) if ln.startswith("## ")), len(lines))
+    named = {int(m) for ln in lines if ln.startswith("#") for m in ADR_NUM.findall(ln)}
     heads = [i for i, ln in enumerate(lines) if re.match(rf"^#+ .*\bADR[ -]0*{n}\b", ln)]
-    if any(ZAPRACOVANO.match(ln) for ln in lines[:top]) or not heads:
-        return any(ZAPRACOVANO.match(ln) for ln in lines[: top if heads else len(lines)])
+    if len(named - {n}) == 0 and any(ZAPRACOVANO.match(ln) for ln in lines[:top]):
+        return True
+    if not heads:
+        return False
     level = len(lines[heads[0]]) - len(lines[heads[0]].lstrip("#"))
     rest = range(heads[0] + 1, len(lines))
     end = next((j for j in rest if re.match(rf"^#{{1,{level}}} ", lines[j])), len(lines))
@@ -487,7 +502,7 @@ def check_ideas(p: Project) -> None:
                 p.add(
                     "K3",
                     ERR,
-                    row.where if row else PATHS["journal"],
+                    item.where if item else PATHS["journal"],
                     f"{rid} {iid}",
                     "vyřazená položka se nevrátila do registru",
                 )
@@ -496,7 +511,7 @@ def check_ideas(p: Project) -> None:
 def notes(p: Project) -> list[str | Path]:
     """Handoff notes of the shared folder outside the archive."""
     found = (f.relative_to(p.root) for f in p.root.rglob("predavaci-poznamka*.md"))
-    return sorted(f for f in found if f.parts[0] != "archiv")
+    return sorted(f for f in found if "archiv" not in f.parts)
 
 
 def check_refs(p: Project) -> None:

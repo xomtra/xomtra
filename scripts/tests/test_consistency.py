@@ -315,7 +315,8 @@ def test_invalid_id_cell_is_not_printed(
 
 def test_now_cap(tmp_path: Path) -> None:
     root = project(tmp_path, **{ROAD: ("| Další | Plán | RM-001 |", "| Teď | Plán | RM-001 |")})
-    assert not [f for f in run(root) if f[0] == "K8"]
+    # RM-002 (docs) in Teď is the only finding: K10, no item that verifies value.
+    assert run(root) == [("K10", "varování", "-", "v Teď málo položek ověření hodnoty")]
     assert ("K8", "chyba", "-") in {(r, s, i) for r, s, i, _ in run(root, now_cap=0)}
 
 
@@ -555,7 +556,35 @@ def test_removed_row_uses_the_source_of_its_journal_entry(tmp_path: Path) -> Non
         tmp_path,
         **{ROAD: (row, ""), JOUR: ("· merge #10 · vlákno\n", "· merge #10 · vlákno\n" + entries)},
     )
-    assert ("K3", "chyba", "RM-003 N-001") in rules(root)
+    found = [f for f in c.run(c.Project(root, today=date(2026, 1, 10))) if f.rule == "K3"]
+    assert [(f.ids, f.where) for f in found] == [("RM-003 N-001", "pamet/roadmapa-zurnal.md")]
+
+
+def test_removed_item_finding_points_at_the_item(tmp_path: Path) -> None:
+    root = project(
+        tmp_path, **{ROAD: ("| Další | Běží | – | #11 |", "| Další | Vyřazeno | – | #11 |")}
+    )
+    found = [f for f in c.run(c.Project(root, today=date(2026, 1, 10))) if f.rule == "K3"]
+    assert [(f.ids, f.where) for f in found] == [("RM-003 N-001", "pamet/roadmapa.md:10")]
+
+
+def test_duplicate_reservation_prints_no_raw_cell(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    secret = "vnitřní-údaj-44"
+    root = project(
+        tmp_path,
+        **{
+            RES: (
+                "| audit | 0001 | #10 | použito | – |\n| audit | 0002 |",
+                f"| {secret} | 0001 | #10 | použito | – |\n| {secret} | 0001 |",
+            )
+        },
+    )
+    c.main(["--root", str(root), "--today", "2026-01-10"])
+    out = capsys.readouterr().out
+    assert "K12 chyba pamet/xomtra/rezervace.md:6 -: číslo dvakrát" in out
+    assert secret not in out
 
 
 def test_k11_fires_in_the_conditional_table(tmp_path: Path) -> None:
@@ -589,9 +618,10 @@ def test_row_out_of_grammar_is_no_dangling_reference(tmp_path: Path) -> None:
 
 def test_archived_notes_are_not_read(tmp_path: Path) -> None:
     root = project(tmp_path)
-    note = root / "archiv/x/predavaci-poznamka-stara.md"
-    note.parent.mkdir(parents=True)
-    note.write_text("RM-099\n", encoding="utf-8")
+    for rel in ("archiv/x/predavaci-poznamka-stara.md", "t/archiv/predavaci-poznamka-b.md"):
+        note = root / rel
+        note.parent.mkdir(parents=True)
+        note.write_text("RM-099\n", encoding="utf-8")
     assert run(root) == []
 
 
@@ -600,6 +630,13 @@ def test_zapracovano_in_the_section_of_a_shared_file() -> None:
     assert c.zapracovano(shared, 1)
     assert not c.zapracovano(shared, 2)
     assert c.zapracovano("# ADR 003\n> **Zapracováno:** Plán 4\n## Kontext\n", 3)
+    # Without a heading of its own, only the header counts, not the rest of the file.
+    assert not c.zapracovano("# Návrh\n## Kontext\n**Zapracováno:** HLD 1\n", 4)
+    # The header of a file of one ADR counts even when the file has a section for it.
+    assert c.zapracovano("# Volba\n**Zapracováno:** HLD 9\n## A. Jiné\n## B. ADR 081 – X\n", 81)
+    # ... but in a shared file the header covers none of its ADRs.
+    shared_header = "# N\n**Zapracováno:** HLD 1\n## ADR 001 – A\n## ADR 002 – B\n"
+    assert not c.zapracovano(shared_header, 1)
 
 
 def test_today_from_the_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
