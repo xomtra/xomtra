@@ -177,6 +177,10 @@ def test_fresh_session_claims_win_over_the_copy_from_the_sign_in() -> None:
     now = {"sub": "u2", "roles": [READER], "idp": "ha", "sid": "rt-1", "name": "Petr"}
     ident = identity_from_claims({**now, "upstream_claims": signed_in}, [])
     assert (ident.roles, ident.pairing_code) == ((READER,), None)
+    # The other way round: a stale Admin copy never outlives a session without a role.
+    stale = {**now, "roles": [ADMIN]}
+    ident = identity_from_claims({**now, "roles": [], "upstream_claims": stale}, [])
+    assert ident.roles == ()
     # Without a session id (Entra, personal tokens) the copy stays the source.
     entra: dict[str, Any] = {"tid": "t", "oid": "o", "roles": [ADMIN]}
     ident = identity_from_claims({"idp": "ha", "upstream_claims": entra}, [])
