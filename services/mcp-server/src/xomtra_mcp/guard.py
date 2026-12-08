@@ -117,6 +117,20 @@ class PolicyMiddleware(Middleware):
             return result
         return result.model_copy(update={"instructions": NO_ROLE_INSTRUCTIONS})
 
+    async def on_discover(
+        self,
+        context: MiddlewareContext[mt.DiscoverRequest],
+        call_next: CallNext[mt.DiscoverRequest, mt.DiscoverResult | dict[str, Any]],
+    ) -> mt.DiscoverResult | dict[str, Any]:
+        """The same for the modern handshake (server/discover, N279-2)."""
+        result = await call_next(context)
+        ident, _ = await self._access()
+        if ident.roles:
+            return result
+        if isinstance(result, dict):
+            return {**result, "instructions": NO_ROLE_INSTRUCTIONS}
+        return result.model_copy(update={"instructions": NO_ROLE_INSTRUCTIONS})
+
     async def on_list_tools(
         self,
         context: MiddlewareContext[mt.ListToolsRequest],

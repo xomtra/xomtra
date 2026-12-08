@@ -179,10 +179,14 @@ only while its authorization code is exchanged, with the callback of that sign-i
 https or loopback callback, no connector) and the hash of its pairing code. It starts
 pending, without a role: `whoami` returns only its six-digit pairing code, no name and no
 role, and every other tool is refused; at connect time a caller without a role gets no
-server instructions (core rules, answer guidelines), only how to get access. The code is
+server instructions (core rules, answer guidelines) on `initialize` or `server/discover`,
+only how to get access. The code is
 derived from the session with a key derived from the MCP server's JWT key
-(`XOMTRA_JWT_SIGNING_KEY`, the same in every worker) and never stored or audited; only the
-connector that holds the session sees it. The sign-in is audited as `connector:sign_in`
+(`XOMTRA_JWT_SIGNING_KEY`, the same in every worker), so it does not follow from the
+session id alone. It is never audited or logged. xomtra stores it only as
+`sha256("<session>:<code>")` in `access.session.pairing_hash`, which the admin GUI's role
+alone can read (it confirms connectors anyway) and which reveals the code to anyone who
+reads the row, for the hour the code is valid; the connector's own tokens also carry it. The sign-in is audited as `connector:sign_in`
 with `pending` and the platform of its callback. Unconfirmed after an hour, the connector ends and has to
 connect again. Once confirmed, its role applies from the next request: the session is
 checked on every request, not only at the sign-in. Connectors signed in before this

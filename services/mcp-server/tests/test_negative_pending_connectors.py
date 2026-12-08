@@ -517,16 +517,7 @@ async def test_a_pending_connector_gets_no_server_instructions_at_initialize(
     assert confirmed not in (None, NO_ROLE_INSTRUCTIONS)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "N279-2 (medium, B-N3 broken on the default handshake): PolicyMiddleware "
-        "replaces the instructions only in on_initialize; "
-        "a client of the modern protocol era (server/discover, FastMCP's default 'auto') "
-        "gets the full server instructions while pending (B-N3); on_discover is missing"
-    ),
-)
+# N279-2 (medium), fixed in #279: on_discover replaces the instructions too.
 async def test_a_pending_connector_gets_no_server_instructions_at_discover(
     env: Env, fake_ha: tuple[FakeHA, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
