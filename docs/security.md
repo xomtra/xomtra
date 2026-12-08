@@ -181,7 +181,7 @@ only a callback of that client's own registration, also for registrations stored
 the upgrade; the upstream client id is never a client (no synthetic client), and a
 client id that is a URL is never fetched (CIMD off). The consent page names the hosts of
 the callbacks; the `client_name` the client chose is only audited
-(`connector:register`), and a registration that cannot be audited is removed again.
+(`connector:register`), and a registration that cannot be audited is refused.
 
 **Pending connectors** (ADR 126 C, migration 0013). A connector that signs in is recorded
 only while its authorization code is exchanged, with the callback of that sign-in (no
