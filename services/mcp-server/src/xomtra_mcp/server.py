@@ -165,6 +165,8 @@ def build_auth(
         fallback_refresh_token_expiry_seconds=settings.session_days * 86400,
         # The consent screen stays on (ADR 098).
         require_authorization_consent=True,
+        # ADR 126 E (E6): a client id that is a URL is never fetched, also with Entra.
+        enable_cimd=False,
     )
 
 
