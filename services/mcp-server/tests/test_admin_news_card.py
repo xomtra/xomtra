@@ -254,11 +254,15 @@ def test_card_shows_the_request_the_items_and_the_switches() -> None:
     assert "name=news value=1 checked" in html
 
 
-@pytest.mark.parametrize("lang", ["cs", "de", "pl", "nl"])
+@pytest.mark.parametrize("lang", [g for g in i18n.LANGS if g != "en"])
 def test_card_is_translated_and_the_items_are_not(lang: str) -> None:
     """The whole card follows the GUI language (no "Uložit" in an English card, nor
     English left in a translated one); an item comes in the GUI language when the file
     has it, else English, and the GUI translation never touches its text."""
+    own = item(  # an item in every GUI language: shown in the GUI language
+        title={"en": "Title", **{g: f"Title-{g}" for g in ("cs", "de", "pl", "nl")}},
+        body_md={"en": "Body", **{g: f"Body-{g}" for g in ("cs", "de", "pl", "nl")}},
+    )
     english = item(
         id="b",
         title={"en": "News"},
@@ -266,19 +270,19 @@ def test_card_is_translated_and_the_items_are_not(lang: str) -> None:
     )
     token = view.current.set(view.View(lang=lang))
     try:
-        page = asyncio.run(card(Store(shown=shown(item(), english))).html())
+        page = asyncio.run(card(Store(shown=shown(own, english))).html())
         page += asyncio.run(card(Store(), configured=Switches(news=True, news_count=False)).html())
         page += asyncio.run(card(Store(), configured=Switches(news=False)).html())
     finally:
         view.current.reset(token)
     out = i18n.translate(page, lang)
-    catalog = json.loads(i18n.CATALOG.read_text(encoding="utf-8"))["text"][lang]
-    same = {k for k, v in catalog.items() if k == v}  # e.g. "Information" in German
+    same = {"Information", "Update"}  # the same word in German or Dutch
     english_left = (nodes(page) & nodes(out)) - same
+    catalog = json.loads(i18n.CATALOG.read_text(encoding="utf-8"))["text"][lang]
+    assert all(catalog[k] == k for k in same & nodes(page) if k in catalog and k in out)
     assert not english_left, english_left
-    if lang == "cs":
-        assert "<bdi>Nadpis</bdi>" in out
-        assert "<bdi>Tělo</bdi>" in out
+    assert f"<bdi>Title-{lang}</bdi>" in out
+    assert f"<bdi>Body-{lang}</bdi>" in out
     assert "<bdi>News</bdi>" in out  # an item without the language: English, untouched
     assert "<bdi>Update: News are off in the configuration. <strong>Save</strong></bdi>" in out
     assert i18n.translate(page, "en") == page
