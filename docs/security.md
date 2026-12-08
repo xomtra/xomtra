@@ -174,6 +174,16 @@ never the code); a confirmation whose answer cannot be audited is disconnected a
 only their own connectors (`admin:connector_disconnect_attempt` before,
 `admin:connector_disconnect` after; no audit, no disconnect).
 
+**Connector clients** (ADR 126 E; sign-in with Home Assistant, Entra follows with its
+own connector model, where today only CIMD is off). A client registers (DCR) only with `https` or loopback
+`http://127.0.0.1` / `http://[::1]` callbacks: exact URIs without wildcard, fragment or
+user info, at most 2000 characters and at most five per client. An authorization uses
+only a callback of that client's own registration, also for registrations stored before
+the upgrade; the upstream client id is never a client (no synthetic client), and a
+client id that is a URL is never fetched (CIMD off). The consent page names the hosts of
+the callbacks; the `client_name` the client chose is only audited
+(`connector:register`), and a registration that cannot be audited is refused.
+
 **Pending connectors** (ADR 126 C, migration 0013). A connector that signs in is recorded
 only while its authorization code is exchanged, with the callback of that sign-in (no
 https or loopback callback, no connector) and the hash of its pairing code. It starts

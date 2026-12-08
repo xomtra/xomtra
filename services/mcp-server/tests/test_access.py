@@ -1534,6 +1534,7 @@ def test_entra_consent_stays_on() -> None:
     )
     auth = build_auth(s)
     assert auth._require_authorization_consent is True  # type: ignore[union-attr]
+    assert auth._cimd_manager is None  # type: ignore[union-attr]  # ADR 126 E6 (review of #282)
     with pytest.raises(ValidationError):
         Settings(auth_mode="ha", access_token_minutes=5, **AUDIT)  # type: ignore[arg-type]
 

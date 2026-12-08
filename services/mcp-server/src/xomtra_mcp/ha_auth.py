@@ -67,6 +67,7 @@ from xomtra_mcp.access import (
     pairing_hash,
 )
 from xomtra_mcp.audit import AuditError, AuditRecord, AuditSink
+from xomtra_mcp.clients import ClientRules
 from xomtra_mcp.platforms import callback_platform
 
 logger = logging.getLogger(__name__)
@@ -516,7 +517,7 @@ class HomeAssistantTokenVerifier(TokenVerifier):
         return result
 
 
-class HomeAssistantProvider(OAuthProxy):
+class HomeAssistantProvider(ClientRules, OAuthProxy):
     """OAuth proxy for Claude with Home Assistant as the upstream identity provider.
 
     HA is a public client without secret, PKCE or resource indicators. Claude registers
@@ -578,6 +579,8 @@ class HomeAssistantProvider(OAuthProxy):
             # redirect to HA's sign-in page, against links that connect someone else's
             # Claude account.
             require_authorization_consent=True,
+            # ADR 126 E (E6): a client id that is a URL is never fetched.
+            enable_cimd=False,
         )
 
     async def exchange_authorization_code(
