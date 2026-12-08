@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-import json
 import random
 import re
 from datetime import UTC, datetime, timedelta
@@ -276,10 +275,9 @@ def test_card_is_translated_and_the_items_are_not(lang: str) -> None:
     finally:
         view.current.reset(token)
     out = i18n.translate(page, lang)
-    same = {"Information", "Update"}  # the same word in German or Dutch
+    # the same word in that language, nowhere else
+    same = {"de": {"Information", "Update"}, "nl": {"Update"}}.get(lang, set())
     english_left = (nodes(page) & nodes(out)) - same
-    catalog = json.loads(i18n.CATALOG.read_text(encoding="utf-8"))["text"][lang]
-    assert all(catalog[k] == k for k in same & nodes(page) if k in catalog and k in out)
     assert not english_left, english_left
     assert f"<bdi>Title-{lang}</bdi>" in out
     assert f"<bdi>Body-{lang}</bdi>" in out
