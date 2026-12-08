@@ -2647,7 +2647,10 @@ class AdminApp:
         session_id = (await self._form(request)).get("id", "")[:128]
         try:
             done = await asyncio.to_thread(
-                self.access.revoke_session, session_id, user.get("username")
+                # Attribution names the user, not the HA display name (N-047).
+                self.access.revoke_session,
+                session_id,
+                user.get("principal"),
             )
             await self._audit(
                 "access_disconnect",
@@ -2774,7 +2777,7 @@ class AdminApp:
         try:
             count = (
                 await asyncio.to_thread(
-                    self.access.revoke_user_sessions, subject, user.get("username")
+                    self.access.revoke_user_sessions, subject, user.get("principal")
                 )
                 if subject
                 else 0

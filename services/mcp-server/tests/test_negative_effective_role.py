@@ -155,6 +155,7 @@ def _state(
 
 def _verifier(**kwargs: object) -> HomeAssistantTokenVerifier:
     return HomeAssistantTokenVerifier(
+        pairing_key=b"k" * 32,
         ha_url="http://127.0.0.1:9",
         role_map=kwargs.pop("role_map", RoleMap()),  # type: ignore[arg-type]
         store=MemoryAccessStore(),
@@ -290,7 +291,12 @@ async def test_requests_after_a_sign_in_carry_the_effective_role(
     store = ConfirmingAccessStore()
     store.directory_listed_at = datetime.now(UTC) - timedelta(days=8)
     verifier = HomeAssistantTokenVerifier(
-        ha_url=url, role_map=RoleMap(), store=store, require_mfa=True, cache_seconds=0
+        pairing_key=b"k" * 32,
+        ha_url=url,
+        role_map=RoleMap(),
+        store=store,
+        require_mfa=True,
+        cache_seconds=0,
     )
     await verifier.checked_claims(token)  # the sign-in records the session
     checked = await verifier.verify_token(token)
@@ -318,6 +324,7 @@ async def test_the_sign_in_reports_the_effective_role(fake_ha: tuple[FakeHA, str
     store = ConfirmingAccessStore()
     store.directory_listed_at = datetime.now(UTC) - timedelta(days=8)
     verifier = HomeAssistantTokenVerifier(
+        pairing_key=b"k" * 32,
         ha_url=url,
         role_map=RoleMap(),
         store=store,
@@ -349,7 +356,12 @@ async def test_a_user_without_an_effective_role_is_refused_at_the_sign_in(
     store.set_ha_user_role("u2", READER, "admin")
     store.directory_listed_at = datetime.now(UTC) - timedelta(days=31)
     verifier = HomeAssistantTokenVerifier(
-        ha_url=url, role_map=RoleMap(), store=store, require_mfa=True, cache_seconds=0
+        pairing_key=b"k" * 32,
+        ha_url=url,
+        role_map=RoleMap(),
+        store=store,
+        require_mfa=True,
+        cache_seconds=0,
     )
     with pytest.raises(RefusedError):
         await verifier.checked_claims(token)

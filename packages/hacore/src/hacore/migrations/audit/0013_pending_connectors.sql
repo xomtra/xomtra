@@ -12,7 +12,8 @@ RETURNS TABLE (id text, idp text, subject text, name text, created_at timestampt
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f$
 #variable_conflict use_column
 BEGIN
-  IF access.callback_platform(cb) IS NULL THEN
+  -- Stored as validated: a longer callback is refused, never cut (review of #279).
+  IF access.callback_platform(cb) IS NULL OR length(cb) > 2000 THEN
     RAISE EXCEPTION 'a connector needs an https or loopback callback'
       USING ERRCODE = 'check_violation';
   END IF;
@@ -26,7 +27,7 @@ BEGIN
       role, state, callback, pairing_hash)
     VALUES (sid, provider, sub, left(user_name, 200),
       now() + make_interval(days => least(greatest(days, 1), 365)), now(),
-      NULL, 'pending', left(cb, 2000), pairing)
+      NULL, 'pending', cb, pairing)
     -- A known session keeps its callback, code and state; only its use is recorded.
     ON CONFLICT ON CONSTRAINT session_pkey DO UPDATE SET last_used_at = CASE
         WHEN s.last_used_at IS NULL OR s.last_used_at < now() - interval '5 minutes'

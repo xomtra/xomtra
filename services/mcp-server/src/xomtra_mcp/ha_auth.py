@@ -34,9 +34,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import functools
+import hmac
 import json
 import logging
-import secrets
 import time
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
@@ -56,6 +56,7 @@ from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from hacore import HAClient
 from hacore.errors import HAAuthError, HAError
 from xomtra_mcp.access import (
+    CALLBACK_MAX,
     DEFAULT_SESSION_DAYS,
     PENDING_HOURS,
     AccessStore,
@@ -324,9 +325,13 @@ class HomeAssistantTokenVerifier(TokenVerifier):
     ) -> None:
         super().__init__()
         self.audit = audit
-        # ADR 126 C: the key the pairing codes of connectors are derived with (the
-        # provider's JWT key, stable across restarts; a random one otherwise).
-        self.pairing_key = pairing_key or secrets.token_bytes(32)
+        # ADR 126 C: the key the pairing codes of connectors are derived with (from the
+        # provider's JWT key, the same in every worker and after a restart).
+        if store is not None and not pairing_key:
+            # One key for every worker and restart, or a code shown by one process would
+            # not match the hash another recorded (review of #279).
+            raise ValueError("Recorded sessions need the key of the pairing codes")
+        self.pairing_key = pairing_key or b""
         self._ended: set[str] = set()
         self.ha_url = ha_url
         self.role_map = role_map
@@ -447,7 +452,7 @@ class HomeAssistantTokenVerifier(TokenVerifier):
             callback = _CALLBACK.get()
             if callback is None:
                 raise RefusedError("This sign-in was not recorded: connect again")
-            if callback_platform(callback) is None:
+            if callback_platform(callback) is None or len(callback) > CALLBACK_MAX:
                 raise RefusedError("A connector needs an https or loopback callback")
             code = pairing_code(self.pairing_key, sid)
             row = await self._store_call(
@@ -547,7 +552,7 @@ class HomeAssistantProvider(OAuthProxy):
             require_mfa=require_mfa,
             session_days=session_days,
             audit=audit,
-            pairing_key=jwt_signing_key.encode(),
+            pairing_key=_pairing_key(jwt_signing_key),
         )
         super().__init__(
             upstream_authorization_endpoint=f"{ha_auth_url.rstrip('/')}/auth/authorize",
@@ -682,6 +687,11 @@ class HomeAssistantProvider(OAuthProxy):
         if claims and claims.get("sid"):
             arguments["session"] = claims["sid"]
             arguments["ends"] = claims.get("session_expires_at")
+        if claims and claims.get("pairing_code"):
+            # ADR 126 C: a new connector is recorded pending, from the platform of its
+            # callback; the pairing code itself is never audited.
+            arguments["pending"] = True
+            arguments["platform"] = callback_platform(_CALLBACK.get())
         await self._audit.write(
             AuditRecord(
                 tool="connector:sign_in",
@@ -695,6 +705,12 @@ class HomeAssistantProvider(OAuthProxy):
                 error=reason,
             )
         )
+
+
+def _pairing_key(jwt_signing_key: str) -> bytes:
+    """The key of the pairing codes, derived from the JWT signing key (one per
+    installation, the same in every worker) but separate from it (review of #279)."""
+    return hmac.digest(jwt_signing_key.encode(), b"xomtra-pairing-key", "sha256")
 
 
 # The callback of the authorization code being exchanged (ADR 126 C).

@@ -173,6 +173,7 @@ def _length(db: Db, sid: str = "rt-1") -> timedelta:
 
 def _verifier(db: Db) -> HomeAssistantTokenVerifier:
     return HomeAssistantTokenVerifier(
+        pairing_key=b"k" * 32,
         ha_url="http://ha.invalid",
         role_map=RoleMap(),
         store=db.mcp(),

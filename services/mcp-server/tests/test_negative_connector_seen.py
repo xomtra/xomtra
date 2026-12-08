@@ -63,7 +63,12 @@ async def test_ha_sign_in_uses_only_the_connector_function(
     monkeypatch.setattr(ha_auth, "session_id", lambda _token: "rt-1")
     store = ConnectorOnly()
     verifier = HomeAssistantTokenVerifier(
-        ha_url=url, role_map=RoleMap(), store=store, require_mfa=True, cache_seconds=0
+        pairing_key=b"k" * 32,
+        ha_url=url,
+        role_map=RoleMap(),
+        store=store,
+        require_mfa=True,
+        cache_seconds=0,
     )
     await verifier.checked_claims(VALID_TOKEN)
     assert store.users["u1"].is_admin

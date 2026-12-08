@@ -74,9 +74,13 @@ def pairing_code(key: bytes, session_id: str) -> str:
 _HASH = re.compile(r"[0-9a-f]{64}")
 
 
+# The longest callback a connector is recorded with (access.session_touch, 0013).
+CALLBACK_MAX = 2000
+
+
 def _new_connector_refused(callback: str | None, pairing: str | None) -> str | None:
     """Why access.session_touch refuses a new connector with a callback (0013)."""
-    if callback_platform(callback) is None:
+    if callback_platform(callback) is None or len(callback or "") > CALLBACK_MAX:
         return "a connector needs an https or loopback callback"
     if pairing is None or not _HASH.fullmatch(pairing):
         return "a connector needs the hash of its pairing code"
