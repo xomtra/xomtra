@@ -79,7 +79,8 @@ described in [docs/releasing.md](docs/releasing.md), then follow the
 
 Once a day the admin GUI downloads signed news (security notices, new versions) from
 `news.xomtra.com`. The request carries only the version and the edition and, once a
-day, an anonymous count mark; no ID and nothing from Home Assistant. Both are on by
+day, an anonymous count mark; no ID and nothing from Home Assistant. The server sees
+the IP address, as with any request, and does not store it. Both are on by
 default and can be turned off (`XOMTRA_NEWS=false`, `XOMTRA_NEWS_COUNT=false`, or the
 add-on options `news`, `news_count`); see [docs/setup/news.md](docs/setup/news.md).
 xomtra sends nothing else, except the optional Open-Meteo weather archive (off by default).
