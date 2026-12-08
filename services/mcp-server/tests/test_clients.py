@@ -145,6 +145,10 @@ async def test_a_registration_from_before_the_upgrade_is_removed() -> None:
     await provider._client_store.put(key="c-old", value=stored)
     assert await provider.get_client("c-old") is None
     assert await provider._client_store.get(key="c-old") is None
+    # The removal is audited once; an unknown id writes nothing.
+    assert await provider.get_client("c-unknown") is None
+    removed = [r for r in provider._audit.records if r.tool == "connector:register_removed"]
+    assert [(r.client_id, r.decision, r.outcome) for r in removed] == [("c-old", "denied", "ok")]
     # A client registered under the rules carries its mark and stays.
     await provider.register_client(_client("c-new", [CLAUDE[0]]))
     assert await provider.get_client("c-new") is not None
@@ -160,6 +164,8 @@ async def test_a_client_without_its_mark_is_refused(monkeypatch: pytest.MonkeyPa
     cid = f"c-mark-{uuid.uuid4().hex}"
     with pytest.raises(RegistrationError, match="stored"):
         await provider.register_client(_client(cid, CLAUDE))
+    # Not left in the store until its next use.
+    assert await provider._client_store.get(key=cid) is None
     assert await provider.get_client(cid) is None
 
 
