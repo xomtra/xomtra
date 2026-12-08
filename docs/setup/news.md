@@ -36,8 +36,8 @@ GET /v1/feed.json.minisig HTTP/1.1
   cookie, no data from Home Assistant (entities, names, location, language, time zone).
 - After an error it tries again (15 min, 1 h, 4 h), so at most 4 attempts a day, each
   fetching the file and its signature. **Check now** on the card brings the next
-  attempt forward within the same limit. Only the first attempt of the day carries the
-  count mark (and its retries until the server answers).
+  attempt forward within the same limit. The count mark is sent until the server has
+  answered once that day, never again the same day.
 - The file is used only when its signature by a key pinned in xomtra verifies; an
   older or expired file is refused. Without internet nothing breaks: the card shows
   that news are not available, everything else works as before.
