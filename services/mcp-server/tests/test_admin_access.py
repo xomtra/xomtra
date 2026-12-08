@@ -801,6 +801,8 @@ def test_writers_and_readers_of_the_directory_are_pinned() -> None:
         "packages/hacore/src/hacore/migrations/audit/0010_entra_roles_last_admin.sql": 2,
         "services/mcp-server/src/xomtra_mcp/access.py": 13,
         "services/mcp-server/src/xomtra_mcp/admin/app.py": 3,
+        # RM-043 PR 4a-1: access.session_touch reads it for the end of a new session.
+        "packages/hacore/src/hacore/migrations/audit/0013_pending_connectors.sql": 2,
     }
 
 

@@ -321,6 +321,15 @@ def test_session_access_gives_the_effective_role(pg: tuple[Any, str]) -> None:
     _users(connect)
     for sid, who in (("s-a", "a"), ("s-r", "r"), ("s-n", "n")):
         _as(connect, MCP, "SELECT * FROM access.session_touch(%s, 'ha', %s, 'x', 30)", (sid, who))
+    # Since 0013 (RM-043 PR 4a-1) new connectors are pending; confirmed here as the
+    # admin GUI would, with the stored role xomtra.Admin = the owner's own role.
+    _as(
+        connect,
+        None,
+        "UPDATE access.session SET state = 'confirmed', role = %s "
+        "WHERE id IN ('s-a', 's-r', 's-n')",
+        (ADMIN,),
+    )
     # A row inserted without role and state (no such path today) is pending: no role.
     _as(
         connect,
@@ -339,7 +348,7 @@ def test_session_access_gives_the_effective_role(pg: tuple[Any, str]) -> None:
         rows = _as(connect, MCP, "SELECT effective_role FROM access.session_access(%s)", (sid,))
         return rows[0][0] if rows else "-"
 
-    # New sessions: confirmed, stored xomtra.Admin = the owner's own role.
+    # Confirmed sessions with the stored xomtra.Admin = the owner's own role.
     assert [role(s) for s in ("s-a", "s-r", "s-n", "raw", "adm", "nope")] == [
         ADMIN,
         READER,

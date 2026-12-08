@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import ast
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +22,7 @@ from xomtra_mcp import ha_auth
 from xomtra_mcp.access import DirectoryEntry, EntraRoles, MemoryAccessStore
 from xomtra_mcp.ha_auth import HomeAssistantTokenVerifier, RoleMap
 from xomtra_mcp.identity import identity_from_claims
+from xomtra_testing.connectors import signing_in
 from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA, running_fake_ha
 from xomtra_testing.roles import give_role
 
@@ -29,6 +30,13 @@ ADMIN_USER = {"id": "u1", "name": "Jana", "is_owner": False, "is_admin": True}
 MFA = {"mfa_modules": [{"id": "totp", "name": "Authenticator app", "enabled": True}]}
 SRC = Path(__file__).resolve().parents[1] / "src" / "xomtra_mcp"
 ADMIN_ONLY = {"ha_user_seen", "entra_user_seen", "ha_directory_sync", "principal_role"}
+
+
+@pytest.fixture(autouse=True)
+def _connector_sign_in() -> Iterator[None]:
+    """Sign-ins as through the code exchange, with its callback (PR 4a-1)."""
+    with signing_in():
+        yield
 
 
 class ConnectorOnly(MemoryAccessStore):

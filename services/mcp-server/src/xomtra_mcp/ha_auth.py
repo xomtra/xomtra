@@ -33,13 +33,15 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import functools
 import json
 import logging
+import secrets
 import time
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import UTC
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
@@ -48,18 +50,23 @@ from fastmcp.server.auth import TokenVerificationError, TokenVerifier
 from fastmcp.server.auth.auth import AccessToken
 from fastmcp.server.auth.oauth_proxy import OAuthProxy
 from fastmcp.server.auth.oauth_proxy.upstream import OAuthError
-from mcp.server.auth.provider import RefreshToken, TokenError
+from mcp.server.auth.provider import AuthorizationCode, RefreshToken, TokenError
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 
 from hacore import HAClient
 from hacore.errors import HAAuthError, HAError
 from xomtra_mcp.access import (
     DEFAULT_SESSION_DAYS,
+    PENDING_HOURS,
     AccessStore,
     AccessStoreError,
     SessionAccess,
+    SessionInfo,
+    pairing_code,
+    pairing_hash,
 )
 from xomtra_mcp.audit import AuditError, AuditRecord, AuditSink
+from xomtra_mcp.platforms import callback_platform
 
 logger = logging.getLogger(__name__)
 
@@ -313,9 +320,13 @@ class HomeAssistantTokenVerifier(TokenVerifier):
         require_mfa: bool = False,
         session_days: int = DEFAULT_SESSION_DAYS,
         audit: AuditSink | None = None,
+        pairing_key: bytes | None = None,
     ) -> None:
         super().__init__()
         self.audit = audit
+        # ADR 126 C: the key the pairing codes of connectors are derived with (the
+        # provider's JWT key, stable across restarts; a random one otherwise).
+        self.pairing_key = pairing_key or secrets.token_bytes(32)
         self._ended: set[str] = set()
         self.ha_url = ha_url
         self.role_map = role_map
@@ -379,6 +390,8 @@ class HomeAssistantTokenVerifier(TokenVerifier):
             raise RefusedError("This sign-in has ended (disconnected or expired): connect again")
         if not state.is_active:
             raise RefusedError("The Home Assistant user was removed or deactivated")
+        if row.state == "pending":
+            return self._pending_claims(row)
         user = HAUser(row.subject, row.name or "", is_owner=False, is_admin=state.is_admin)
         # The map and the allowed users may refuse; the role itself is the session's
         # effective role (ADR 126 C: owner, stored role, state, directory deadlines).
@@ -390,6 +403,20 @@ class HomeAssistantTokenVerifier(TokenVerifier):
         claims["sid"] = row.id
         claims["session_expires_at"] = row.expires_at.astimezone(UTC).isoformat()
         return claims
+
+    def _pending_claims(self, row: SessionInfo) -> dict[str, Any]:
+        """A pending connector (ADR 126 C, B-N3): no role, no name, only its pairing
+        code; it ends unconfirmed after an hour."""
+        if row.created_at < datetime.now(UTC) - PENDING_HOURS:
+            raise RefusedError("This connector was not confirmed within an hour: connect again")
+        return {
+            "sub": row.subject,
+            "roles": [],
+            "idp": IDP,
+            "sid": row.id,
+            "session_expires_at": row.expires_at.astimezone(UTC).isoformat(),
+            "pairing_code": pairing_code(self.pairing_key, row.id),
+        }
 
     async def checked_claims(self, token: str) -> dict[str, Any]:
         """Claims of the token's user; raises :class:`RefusedError` with the reason."""
@@ -415,8 +442,20 @@ class HomeAssistantTokenVerifier(TokenVerifier):
         claims = user.claims(roles)
         sid = session_id(token) if self.store is not None else None
         if sid is not None:
+            # A connector is recorded only at its sign-in, with the callback it used
+            # (ADR 126 C, B-S11) and the hash of its pairing code.
+            callback = _CALLBACK.get()
+            if callback is None:
+                raise RefusedError("This sign-in was not recorded: connect again")
+            if callback_platform(callback) is None:
+                raise RefusedError("A connector needs an https or loopback callback")
+            code = pairing_code(self.pairing_key, sid)
             row = await self._store_call(
-                self.store.session_touch,  # type: ignore[union-attr]
+                functools.partial(
+                    self.store.session_touch,  # type: ignore[union-attr]
+                    callback=callback,
+                    pairing=pairing_hash(sid, code),
+                ),
                 sid,
                 IDP,
                 user.id,
@@ -508,6 +547,7 @@ class HomeAssistantProvider(OAuthProxy):
             require_mfa=require_mfa,
             session_days=session_days,
             audit=audit,
+            pairing_key=jwt_signing_key.encode(),
         )
         super().__init__(
             upstream_authorization_endpoint=f"{ha_auth_url.rstrip('/')}/auth/authorize",
@@ -534,6 +574,17 @@ class HomeAssistantProvider(OAuthProxy):
             # Claude account.
             require_authorization_consent=True,
         )
+
+    async def exchange_authorization_code(
+        self, client: OAuthClientInformationFull, authorization_code: AuthorizationCode
+    ) -> OAuthToken:
+        # ADR 126 C: the platform of a connector is the host of the callback used at
+        # this sign-in; the session is recorded with it (checked_claims).
+        reset = _CALLBACK.set(str(authorization_code.redirect_uri or "") or None)
+        try:
+            return await super().exchange_authorization_code(client, authorization_code)
+        finally:
+            _CALLBACK.reset(reset)
 
     def _create_upstream_oauth_client(self) -> Any:
         client = super()._create_upstream_oauth_client()
@@ -645,6 +696,9 @@ class HomeAssistantProvider(OAuthProxy):
             )
         )
 
+
+# The callback of the authorization code being exchanged (ADR 126 C).
+_CALLBACK: ContextVar[str | None] = ContextVar("xomtra_callback", default=None)
 
 # The stored HA access token during one refresh of a Claude token (ADR 098).
 _REFRESHING: ContextVar[str | None] = ContextVar("xomtra_ha_refreshing", default=None)

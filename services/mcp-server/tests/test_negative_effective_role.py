@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import base64
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -34,6 +34,7 @@ from xomtra_mcp.ha_auth import (
     RefusedError,
     RoleMap,
 )
+from xomtra_testing.connectors import ConfirmingAccessStore, signing_in
 from xomtra_testing.fake_ha import FakeHA, running_fake_ha
 
 ADMIN, READER = "xomtra.Admin", "xomtra.Reader"
@@ -68,6 +69,13 @@ ALLOWED_MAPS = {
     # A later empty user= takes back an earlier role: nothing is granted.
     "admin=xomtra.Admin,user=xomtra.Reader,user=": RoleMap(),
 }
+
+
+@pytest.fixture(autouse=True)
+def _connector_sign_in() -> Iterator[None]:
+    """Sign-ins as through the code exchange, with its callback (PR 4a-1)."""
+    with signing_in():
+        yield
 
 
 @pytest.mark.parametrize("value", GRANTING_MAPS)
@@ -139,7 +147,9 @@ def _state(
     subject: str = "u1",
 ) -> SessionAccess:
     now = datetime.now(UTC)
-    row = SessionInfo("sid-1", "ha", subject, "Jana", now, now + timedelta(days=30))
+    row = SessionInfo(
+        "sid-1", "ha", subject, "Jana", now, now + timedelta(days=30), state="confirmed"
+    )
     return SessionAccess(row, is_admin, role, True, effective)
 
 
@@ -203,7 +213,7 @@ async def test_an_ended_or_deactivated_session_gets_no_role() -> None:
 
 
 def _store() -> MemoryAccessStore:
-    store = MemoryAccessStore()
+    store = ConfirmingAccessStore()
     store.ha_user_seen("a", "Alena", True)
     store.ha_user_seen("r", "Radek", False)
     store.set_ha_user_role("r", READER, "Alena")
@@ -277,7 +287,7 @@ async def test_requests_after_a_sign_in_carry_the_effective_role(
         "is_admin": True,
         **MFA,
     }
-    store = MemoryAccessStore()
+    store = ConfirmingAccessStore()
     store.directory_listed_at = datetime.now(UTC) - timedelta(days=8)
     verifier = HomeAssistantTokenVerifier(
         ha_url=url, role_map=RoleMap(), store=store, require_mfa=True, cache_seconds=0
@@ -305,7 +315,7 @@ async def test_the_sign_in_reports_the_effective_role(fake_ha: tuple[FakeHA, str
         "is_admin": True,
         **MFA,
     }
-    store = MemoryAccessStore()
+    store = ConfirmingAccessStore()
     store.directory_listed_at = datetime.now(UTC) - timedelta(days=8)
     verifier = HomeAssistantTokenVerifier(
         ha_url=url,
@@ -334,7 +344,7 @@ async def test_a_user_without_an_effective_role_is_refused_at_the_sign_in(
         "is_admin": False,
         **MFA,
     }
-    store = MemoryAccessStore()
+    store = ConfirmingAccessStore()
     store.ha_user_seen("u2", "Petr", False)
     store.set_ha_user_role("u2", READER, "admin")
     store.directory_listed_at = datetime.now(UTC) - timedelta(days=31)

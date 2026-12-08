@@ -44,6 +44,8 @@ MCP_FUNCTIONS = {
     "access.session_check",
     # ADR 126 C (RM-043 PR 2): session_check with the effective role.
     "access.session_access",
+    # ADR 126 C (RM-043 PR 4a): session_access plus the state of the connector.
+    "access.connector_access",
     "access.verify_token",
     "access.role_grants",
     # Deletes only audit rows older than AUDIT_RETENTION_DAYS (R_audit_retention.sql,
@@ -587,6 +589,9 @@ def test_who_reads_the_admin_flag_of_ha_users(pg: tuple[Any, str]) -> None:
         "access.session_access",
         "access.session_check",
         # ADR 098 O1 (#204): reads directory_at only, for the end of the sign-in.
+        # Two overloads since RM-043 PR 4a (0013): the legacy form and the one that
+        # records the callback and the pairing hash of a pending connector.
+        "access.session_touch",
         "access.session_touch",
     ]
     users = _as(

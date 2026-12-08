@@ -65,6 +65,7 @@ from xomtra_mcp.tokens import (
     expiry,
     token_hash,
 )
+from xomtra_testing.connectors import ConfirmingAccessStore, signing_in
 from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA, running_fake_ha
 from xomtra_testing.roles import give_role
 
@@ -72,6 +73,13 @@ BASE = "https://xomtra.example.org"
 AUDIT = {"audit_pg_host": "postgres", "audit_pg_password": SecretStr("pw")}
 ADMIN_USER = {"id": "u1", "name": "Jana", "is_owner": False, "is_admin": True}
 PLAIN_USER = {"id": "u2", "name": "Petr", "is_owner": False, "is_admin": False}
+
+
+@pytest.fixture(autouse=True)
+def _connector_sign_in() -> Iterator[None]:
+    """Sign-ins as through the code exchange, with its callback (PR 4a-1)."""
+    with signing_in():
+        yield
 
 
 @pytest.fixture
@@ -310,7 +318,7 @@ async def test_token_has_the_role_of_its_user() -> None:
 async def test_directory_deadlines_of_tokens_and_sessions() -> None:
     """ADR 126 O13: HA's user directory older than 7 days makes an Admin a Reader, older
     than 30 days leaves other HA users without a role; Entra users have no deadline."""
-    access = MemoryAccessStore()
+    access = ConfirmingAccessStore()
     access.ha_user_seen("a", "Adam", True)
     access.ha_user_seen("r", "Rita", False)
     access.set_ha_user_role("r", "xomtra.Reader", "Adam")
@@ -766,7 +774,7 @@ async def test_verifier_sessions_end_and_disconnect(
     fake.results["auth/current_user"] = {**ADMIN_USER, **MFA}
     fake.results["auth/delete_refresh_token"] = None
     monkeypatch.setattr(ha_auth, "session_id", lambda _token: "rt-1")
-    store = MemoryAccessStore()
+    store = ConfirmingAccessStore()
     verifier = HomeAssistantTokenVerifier(
         ha_url=url,
         role_map=RoleMap(),
@@ -826,7 +834,7 @@ async def test_verifier_session_without_the_directory(
     fake.results["auth/current_user"] = {**ADMIN_USER, **MFA}
     fake.results["auth/delete_refresh_token"] = None
     monkeypatch.setattr(ha_auth, "session_id", lambda _token: "rt-1")
-    store = MemoryAccessStore()
+    store = ConfirmingAccessStore()
     audit = MemoryAuditSink()
     verifier = HomeAssistantTokenVerifier(
         ha_url=url,
@@ -870,7 +878,7 @@ async def test_verifier_session_without_the_directory(
 async def test_connector_claims_follow_the_effective_role() -> None:
     """ADR 126 C: the connector's role is the session's effective role, not the user's
     stored role; no effective role is a refusal."""
-    store = MemoryAccessStore()
+    store = ConfirmingAccessStore()
     store.ha_user_seen("a", "Adam", True)
     store.ha_user_seen("r", "Rita", False)
     store.set_ha_user_role("r", "xomtra.Reader", "Adam")
@@ -1239,7 +1247,7 @@ async def test_session_needs_no_ha_token_after_sign_in(
         return True
 
     monkeypatch.setattr(ha_auth, "revoke_ha_refresh_token", revoke)
-    store = MemoryAccessStore()
+    store = ConfirmingAccessStore()
     store.ha_user_seen("u2", "Petr", False)
     store.set_ha_user_role("u2", "xomtra.Reader", "admin")
     provider = HomeAssistantProvider(
@@ -1469,7 +1477,7 @@ async def test_refresh_is_checked_against_the_session(
         return True
 
     monkeypatch.setattr(ha_auth, "revoke_ha_refresh_token", revoke)
-    store = MemoryAccessStore()
+    store = ConfirmingAccessStore()
     provider = HomeAssistantProvider(
         base_url=BASE,
         ha_url=url,
