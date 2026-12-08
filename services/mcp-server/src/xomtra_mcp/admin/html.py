@@ -164,6 +164,8 @@ form.set { display:grid; gap:10px; margin-bottom:14px; }
 form.set input[name=description] { width:100%; }
 pre.set { white-space:pre-wrap; }
 .newsbody { white-space:pre-wrap; overflow-wrap:anywhere; margin:4px 0 12px; }
+.newsbody ul, .newsbody ol { margin:4px 0; padding-left:22px; white-space:normal; }
+.newsbody h4, .newsbody h5 { margin:8px 0 2px; }
 .badge { font:500 11px/1 var(--mono); letter-spacing:.07em; text-transform:uppercase;
   padding:4px 7px; border-radius:6px; background:var(--accent); color:var(--bg); }
 input.token { max-width:100%; width:100%; color:var(--signal); }

@@ -119,13 +119,22 @@ def parse(html: str) -> Tags:
     return p
 
 
+FORMAT = {"strong", "em", "code", "ul", "ol", "li", "h4", "h5"}  # ADR 128, no attributes
+
+
 def assert_safe(text: str) -> list[str]:
-    """Only <a> with exactly the three attributes and an allowed href; the visible text
-    is the input unchanged (nothing dropped, nothing added). Returns the hrefs."""
+    """Only <a> with exactly the three attributes and an allowed href, and the formatting
+    tags of ADR 128 without any attribute; the visible text is the input unchanged when
+    nothing is formatted, else a subsequence of it (nothing added). Returns the hrefs."""
     out = render_text(text)
     p = parse(out)
     hrefs = []
+    formatted = False
     for tag, attrs in p.tags:
+        if tag in FORMAT:
+            assert not attrs, (text, out)
+            formatted = True
+            continue
         assert tag == "a", (text, out)
         assert attrs.keys() == {"href", "target", "rel"}, (text, out)
         assert attrs["target"] == "_blank"
@@ -133,7 +142,12 @@ def assert_safe(text: str) -> list[str]:
         href = attrs["href"] or ""
         assert allowed_href(href), (text, href)
         hrefs.append(href)
-    assert "".join(p.text) == text, (text, out)
+    shown = "".join(p.text)
+    if not formatted and "](" not in text:
+        assert shown == text, (text, out)
+    else:
+        rest = iter(text)
+        assert all(c in rest for c in shown), (text, out)  # a subsequence: nothing added
     return hrefs
 
 

@@ -280,7 +280,7 @@ def test_card_is_translated_and_the_items_are_not(lang: str) -> None:
         assert "<bdi>Nadpis</bdi>" in out
         assert "<bdi>Tělo</bdi>" in out
     assert "<bdi>News</bdi>" in out  # an item without the language: English, untouched
-    assert "<bdi>Update: News are off in the configuration. **Save**</bdi>" in out
+    assert "<bdi>Update: News are off in the configuration. <strong>Save</strong></bdi>" in out
     assert i18n.translate(page, "en") == page
 
 
@@ -763,3 +763,40 @@ def test_check_now_with_the_state_unreadable_sends_nothing(
     with pytest.raises(RuntimeError):  # check_now: the state is not readable at all
         asyncio.run(job.check_now())
     assert sent == []
+
+
+# --- formatting: a fixed subset after escaping (ADR 128) -------------------------------
+
+A = 'target="_blank" rel="noopener noreferrer nofollow"'
+
+
+@pytest.mark.parametrize(
+    ("text", "html"),
+    [
+        ("We have **new releases**.", "We have <strong>new releases</strong>."),
+        ("*one* and _two_", "<em>one</em> and <em>two</em>"),
+        ("snake_case_name and 2*3*4", "snake_case_name and 2*3*4"),
+        ("`**not bold**`", "<code>**not bold**</code>"),
+        ("**<b>x</b>**", "<strong>&lt;b&gt;x&lt;/b&gt;</strong>"),
+        ("### Fixed\ntext", "<h4>Fixed</h4>text"),
+        ("#### Small", "<h5>Small</h5>"),
+        ("## Too big", "## Too big"),
+        ("- a\n- **b**\n\nend", "<ul><li>a</li><li><strong>b</strong></li></ul>\nend"),
+        ("1. one\n2. two", "<ol><li>one</li><li>two</li></ol>"),
+        ("- a\n1. b", "<ul><li>a</li></ul><ol><li>b</li></ol>"),
+        (
+            "[the release](https://github.com/xomtra/xomtra/releases)",
+            f'<a href="https://github.com/xomtra/xomtra/releases" {A}>the release</a>',
+        ),
+        ("[x](https://evil.example/)", "[x](https://evil.example/)"),
+        ("[**x**](https://xomtra.com/)", f'<a href="https://xomtra.com/" {A}>**x**</a>'),
+        (
+            "![x](https://xomtra.com/p.png)",
+            f'![x](<a href="https://xomtra.com/p.png" {A}>https://xomtra.com/p.png</a>)',
+        ),
+        ("**open and `code**`", "**open and <code>code**</code>"),
+        ("<h4 onclick=x>", "&lt;h4 onclick=x&gt;"),
+    ],
+)
+def test_render_formats_a_fixed_subset_after_escaping(text: str, html: str) -> None:
+    assert render_text(text) == html
