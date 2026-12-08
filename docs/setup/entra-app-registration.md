@@ -104,7 +104,8 @@ user the role first. The `whoami` tool shows the role xomtra gives. What each ro
 ## The Claude connector with Entra ID
 
 With access from the internet the Claude connector signs in with Entra ID, and xomtra
-gives it the role your user has on **Users**, checked again at least every 30 seconds.
+gives it the role your user has on **Users**; a change there applies within 30 seconds
+(`EntraRoles` in `xomtra_mcp/access.py` caches it that long).
 The connector model of ADR 126 is so far implemented only for the Home Assistant
 sign-in; with Entra ID it **is not there yet** (RM-043, a later release):
 
@@ -116,7 +117,7 @@ sign-in; with Entra ID it **is not there yet** (RM-043, a later release):
 | Who reaches `/mcp` | Claude's IP ranges (`CLAUDE_IP_RANGES`) | the same |
 
 To take the connector away from someone with Entra ID, set *no access* on **Users**:
-from the next check the connector may only call `whoami`. Removing the user from the app
+within 30 seconds the connector may only call `whoami`. Removing the user from the app
 in Entra (**Users and groups**) stops their new sign-ins.
 
 ADR 126 also replaces `XOMTRA_ACCESS_MODE` and Claude's IP ranges with
