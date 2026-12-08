@@ -51,6 +51,7 @@ from xomtra_mcp import ha_auth
 from xomtra_mcp import identity as identity_module
 from xomtra_mcp import server as server_module
 from xomtra_mcp.access import (
+    ADMIN,
     READER,
     AccessStoreError,
     DirectoryEntry,
@@ -323,7 +324,7 @@ async def test_a_sign_in_is_pending_and_carries_only_its_code(
     signer = _signer(env, fake_ha, monkeypatch)
     claims = await signer.sign_in("rt-a")
     code = pairing_code(KEY, "rt-a")
-    assert set(claims) <= PENDING_KEYS
+    assert set(claims) == PENDING_KEYS
     assert (claims["roles"], claims["pairing_code"], claims["sid"]) == ([], code, "rt-a")
     row = env.row("rt-a")
     assert row is not None
@@ -334,7 +335,7 @@ async def test_a_sign_in_is_pending_and_carries_only_its_code(
     # Every later request: the same, nothing more.
     later = await signer.request("rt-a")
     assert later is not None
-    assert set(later.claims) <= PENDING_KEYS
+    assert set(later.claims) == PENDING_KEYS
     assert later.claims["roles"] == []
     # The sign-in is audited, HA's token revoked, and the code is nowhere in the audit or log.
     (record,) = signer.audit.records
@@ -710,6 +711,30 @@ async def test_an_owner_deactivated_while_pending_gets_nothing(
     )
     assert await signer.request("rt-j") is None
     assert _confirm(env, "rt-j", code, by="ha:u1") != "ok"
+
+
+async def test_an_owner_without_a_role_while_pending_gets_only_the_code(
+    env: Env, fake_ha: tuple[FakeHA, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """O279-2: the role of the owner is removed while the connector is pending. It keeps
+    showing its code (no role, only whoami), but nobody can confirm it any more."""
+    signer = _signer(env, fake_ha, monkeypatch)
+    code = (await signer.sign_in("rt-l"))["pairing_code"]
+    env.gui.set_ha_user_role("u2", None, "test")
+    claims = await signer.request("rt-l")
+    if claims is not None:
+        assert set(claims.claims) == PENDING_KEYS
+        assert claims.claims["roles"] == []
+    for by in ("ha:u2", "ha:u1"):
+        for role in (READER, ADMIN):
+            assert _confirm(env, "rt-l", code, role, by) != "ok"
+    row = env.row("rt-l")
+    assert row is not None
+    assert (row["state"], row["role"]) == ("pending", None)
+    # A role given again later: still only the owner's own role, by the code.
+    env.gui.set_ha_user_role("u2", READER, "test")
+    assert _confirm(env, "rt-l", code, ADMIN, "ha:u1") != "ok"
+    assert _confirm(env, "rt-l", code, READER, "ha:u2") == "ok"
 
 
 # ---- the memory store is access.session_touch ------------------------------------------------
