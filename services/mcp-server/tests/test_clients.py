@@ -254,3 +254,15 @@ async def test_a_url_client_id_is_never_fetched_e6(monkeypatch: pytest.MonkeyPat
     await provider._client_store.put(key=url, value=stored)
     assert await provider.get_client(url) is None
     assert fetched == []
+
+
+async def test_a_corrupt_mark_is_no_mark() -> None:
+    """A mark that does not parse refuses and removes the client, never a 500."""
+    provider = _provider()
+    cid = f"c-corrupt-{uuid.uuid4().hex}"
+    await provider.register_client(_client(cid, CLAUDE))
+    await provider._client_storage.put(
+        key=cid, value={"registered_at": "never"}, collection="xomtra-client-rules"
+    )
+    assert await provider.get_client(cid) is None
+    assert await provider._client_store.get(key=cid) is None

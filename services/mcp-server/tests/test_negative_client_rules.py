@@ -474,8 +474,9 @@ async def test_without_its_audit_no_client_remains(no_egress: list[str]) -> None
 # ---- findings ------------------------------------------------------------------------
 
 
-# N282-1 (low), fixed in #282: get_client names the callback hosts for old clients too.
-async def test_n282_1_consent_of_an_old_client_names_its_callback_host(env: Env) -> None:
+# N282-1 (low), fixed in #282 for old clients; since PR 4a-3 an old registration is
+# removed, and the consent of a client registered under the rules names its callback host.
+async def test_n282_1_an_old_client_never_reaches_consent(env: Env) -> None:
     old = ProxyDCRClient(
         client_id="old-named",
         client_secret=None,
@@ -486,6 +487,8 @@ async def test_n282_1_consent_of_an_old_client_names_its_callback_host(env: Env)
     await env.provider._client_store.put(key="old-named", value=old)
     # PR 4a-3: an old registration is removed, so its chosen name never reaches consent.
     assert (await env.authorize("old-named", CLAUDE)).status_code == 400
+    cid = await _client_id(env, [CLAUDE], client_name=CHOSEN)
+    assert await env.consent_name(cid, CLAUDE) == "claude.ai"
 
 
 @pytest.mark.xfail(

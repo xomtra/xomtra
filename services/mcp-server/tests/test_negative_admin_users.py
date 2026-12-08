@@ -338,18 +338,24 @@ async def test_no_connectors_list_outside_public_ha(auth_mode: str, access_mode:
     assert "rt-petr" not in page.text
 
 
-async def test_public_reader_cannot_issue_or_revoke_tokens() -> None:
-    """Public mode: no personal tokens at all, also not a forged POST of a Reader."""
-    s = Setup("ha", "public")
+@pytest.mark.parametrize("auth_mode", ["ha", "entra"])
+async def test_public_reader_cannot_issue_or_revoke_tokens(auth_mode: str) -> None:
+    """Public mode with Entra: no personal tokens at all, also not a forged POST of a
+    Reader. With HA sign-in /mcp takes them (ADR 126 O16): a forged Admin role still gives
+    the Reader no Admin token."""
+    s = Setup(auth_mode, "public")
     async with await s.client("reader") as reader:
         issue = await reader.post(
             f"{PREFIX}/tokens/issue",
             data={"description": "x", "role": ADMIN, "days": "30"},
             headers=SAME_ORIGIN,
         )
-    assert issue.status_code == 200  # the note of the public mode, no token form
-    assert "value='xmt_" not in issue.text
-    assert s.tokens.list() == []
+    if auth_mode == "entra":
+        assert issue.status_code == 200  # the note of the public mode, no token form
+        assert "value='xmt_" not in issue.text
+        assert s.tokens.list() == []
+    else:
+        assert all(t.role != ADMIN for t in s.tokens.list())
     assert "Claude connectors" not in issue.text
     assert SECRET_NAMES[1] not in issue.text
 

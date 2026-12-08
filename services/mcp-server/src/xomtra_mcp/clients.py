@@ -132,7 +132,11 @@ class ClientRules:
     async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
         if client_id == self._upstream_client_id:
             return None  # no synthetic client (E5)
-        if await self._marks().get(key=client_id) is None:
+        try:
+            mark = await self._marks().get(key=client_id)
+        except Exception:
+            mark = None  # a corrupt mark is no mark: refused and removed, not a 500
+        if mark is None:
             # Registered before these rules (or not by them): removed, it registers again
             # (ADR 126: registrations from before the upgrade are deleted).
             # Only a stored client is removed and audited: an unknown id writes nothing.
@@ -165,6 +169,10 @@ class ClientRules:
         except Exception as exc:
             outcome = "error"
             log.warning("could not remove client %s: %s", client_id, type(exc).__name__)
+        try:
+            await self._marks().delete(key=client_id)
+        except Exception as exc:
+            log.warning("could not remove the mark of %s: %s", client_id, type(exc).__name__)
         if self._audit is None:
             return
         try:

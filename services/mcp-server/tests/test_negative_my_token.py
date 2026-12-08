@@ -300,16 +300,23 @@ async def test_demoted_admin_gets_my_token_not_every_token() -> None:
 
 @pytest.mark.parametrize("auth_mode", ["ha", "entra"])
 async def test_public_reader_page_has_no_tokens_of_anyone(auth_mode: str) -> None:
-    """Public mode: no personal tokens; the Reader gets the note, nothing of others."""
+    """Public mode: with Entra no personal tokens (the note); with HA sign-in /mcp takes
+    them from the internet (ADR 126 O16), so the Reader sees only their own. Nothing of
+    others either way."""
     s = Setup(auth_mode, "public")
     async with await s.client("reader") as client:
         resp = await client.get(f"{PREFIX}/tokens")
     assert resp.status_code == 200
     assert _menu(resp.text) == ["My token"]
-    assert "only in the local access mode" in resp.text
+    if auth_mode == "entra":
+        assert "only in the local access mode" in resp.text
+        assert MINE_DESC not in resp.text
+    else:
+        assert "works from the internet too" in resp.text
+        assert MINE_DESC in resp.text
     for snippet in ADMIN_ONLY_TEXT:
         assert snippet not in resp.text, snippet
-    for desc in (ADMIN_DESC, OTHER_DESC, LEGACY_DESC, MINE_DESC):
+    for desc in (ADMIN_DESC, OTHER_DESC, LEGACY_DESC):
         assert desc not in resp.text, desc
     for path in ADMIN_PAGES:
         assert path not in _local_links(resp.text), path
