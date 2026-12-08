@@ -73,10 +73,12 @@ _TOKEN = re.compile(
     rf"|(?P<url>{_CANDIDATE.pattern})",
     re.ASCII,
 )
+# The inner class excludes "<": a mark never spans a tag inserted before it, so crossed
+# marks (**a _b** c_) stay text instead of crossing tags (N292-1). Escaped text has no "<".
 _EMPHASIS = (
-    (re.compile(r"\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*"), "strong"),
-    (re.compile(r"(?<![\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])"), "em"),
-    (re.compile(r"(?<![\w_])_(?=\S)([^_\n]+?)(?<=\S)_(?![\w_])"), "em"),
+    (re.compile(r"\*\*(?=\S)([^*\n<]+?)(?<=\S)\*\*"), "strong"),
+    (re.compile(r"(?<![\w*])\*(?=\S)([^*\n<]+?)(?<=\S)\*(?![\w*])"), "em"),
+    (re.compile(r"(?<![\w_])_(?=\S)([^_\n<]+?)(?<=\S)_(?![\w_])"), "em"),
 )
 _HEADING = re.compile(r"(#{3,4}) +(\S.*)")
 _ITEM = re.compile(r"(?:(?P<ul>[-*])|(?P<ol>\d{1,3})\.) +(?P<text>\S.*)")
