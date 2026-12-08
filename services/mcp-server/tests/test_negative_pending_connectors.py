@@ -258,7 +258,8 @@ class Signer:
             )
         finally:
             ha_auth._CALLBACK.reset(reset)
-        assert claims is not None
+        if claims is None:  # setup: never the expected failure of an xfail
+            raise RuntimeError("the sign-in returned no claims")
         return claims
 
     async def refresh(self, sid: str) -> dict[str, Any] | None:
@@ -500,7 +501,8 @@ async def _instructions(
     if confirm:
         assert _confirm(env, "rt-k", frozen["pairing_code"]) == "ok"
     fresh = await signer.request("rt-k")
-    assert fresh is not None
+    if fresh is None:  # setup: never the expected failure of an xfail
+        raise RuntimeError("the pending connector got no claims")
     mcp, _ = _server(monkeypatch, {**fresh.claims, "upstream_claims": frozen})
     async with Client(mcp, mode=mode) as client:  # type: ignore[arg-type]
         return client.instructions
@@ -519,7 +521,8 @@ async def test_a_pending_connector_gets_no_server_instructions_at_initialize(
     strict=True,
     raises=AssertionError,
     reason=(
-        "N279-2 (low): PolicyMiddleware replaces the instructions only in on_initialize; "
+        "N279-2 (medium, B-N3 broken on the default handshake): PolicyMiddleware "
+        "replaces the instructions only in on_initialize; "
         "a client of the modern protocol era (server/discover, FastMCP's default 'auto') "
         "gets the full server instructions while pending (B-N3); on_discover is missing"
     ),
@@ -584,13 +587,12 @@ def test_the_code_depends_on_the_key_and_the_session() -> None:
         assert sum(pairing_code(KEY, s) == pairing_code(public, s) for s in sids) <= 3
 
 
-@pytest.mark.parametrize("jwt_key", ["", None])
-def test_no_recorded_sessions_without_a_key(jwt_key: str | None) -> None:
+def test_no_recorded_sessions_without_a_key() -> None:
     """An empty key would make every code follow from its (public) session id."""
-    with pytest.raises((ValueError, TypeError, AttributeError)):
-        ha_auth._pairing_key(jwt_key)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="Pairing codes need the JWT signing key"):
+        ha_auth._pairing_key("")
     for key in (None, b""):
-        with pytest.raises(ValueError, match="key"):
+        with pytest.raises(ValueError, match="Recorded sessions need the key of the pairing codes"):
             ha_auth.HomeAssistantTokenVerifier(
                 ha_url="http://ha.invalid",
                 role_map=RoleMap(),
@@ -652,7 +654,8 @@ async def test_the_stored_hash_does_not_reveal_the_code_without_the_key(
     signer = _signer(env, fake_ha, monkeypatch)
     await signer.sign_in("rt-g")
     stored = env.hash_read_by_gui("rt-g")
-    assert stored is not None
+    if stored is None:  # setup, not the finding
+        raise RuntimeError("the sign-in recorded no pairing hash")
     prefix = b"rt-g:"
     found = next(
         (
