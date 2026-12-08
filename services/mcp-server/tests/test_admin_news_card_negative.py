@@ -569,6 +569,7 @@ def test_a_hostile_signed_file_reaches_the_overview_only_as_text(
         "button",
         "a",
         "time",
+        "bdi",  # the text of the file, kept out of the GUI translation (#286)
     }
     links = [a["href"] for t, a in p.tags if t == "a"]
     # the address in <img src=...> is a plain link the user may click, never an image
