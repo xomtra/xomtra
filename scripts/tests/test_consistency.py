@@ -527,7 +527,7 @@ def test_accepted_free_text_sources(tmp_path: Path, source: str, valid: bool) ->
             },
             ("K12", "chyba", "ADR 004"),
         ),
-        ({RES: ("| audit | 0002 |", "| audit | 0001 |")}, ("K12", "chyba", "audit 0001")),
+        ({RES: ("| audit | 0002 |", "| audit | 0001 |")}, ("K12", "chyba", "0001")),
         # K12: the stated counts of the idea register.
         ({IDEA: ("**Aktivních:** 1", "**Aktivních:** 2")}, ("K12", "varování", "-")),
         ({IDEA: ("(z toho 0 dluhů)", "(z toho 1 dluhů)")}, ("K12", "varování", "-")),
@@ -621,7 +621,7 @@ def test_removed_item_finding_points_at_the_item(tmp_path: Path) -> None:
 def test_duplicate_reservation_prints_no_raw_cell(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    secret = "vnitřní-údaj-44"
+    secret = "homelabhost"  # lowercase ASCII, like a host name
     root = project(
         tmp_path,
         **{
@@ -633,13 +633,41 @@ def test_duplicate_reservation_prints_no_raw_cell(
     )
     c.main(["--root", str(root), "--today", "2026-01-10"])
     out = capsys.readouterr().out
-    assert "K12 chyba pamet/xomtra/rezervace.md:6 -: číslo dvakrát" in out
+    assert "K12 chyba pamet/xomtra/rezervace.md:6 0001: číslo dvakrát" in out
     assert secret not in out
 
 
 def test_item_removed_and_added_again_is_no_k3(tmp_path: Path) -> None:
     entry = "2026-01-05 · RM-003 · vyřazení · zpráva vlastníka · koordinátor\n"
     root = project(tmp_path, **{JOUR: ("· merge #10 · vlákno\n", "· merge #10 · vlákno\n" + entry)})
+    assert not [f for f in run(root) if f[0] == "K3"]
+
+
+def test_removed_item_does_not_satisfy_k4(tmp_path: Path) -> None:
+    root = project(
+        tmp_path,
+        **{
+            ROAD: ("| benchmark | Plán |", "| benchmark | Vyřazeno |"),
+            REG: ("RM-005 | 2026-01-01 |", "RM-005 | 2025-12-01 |"),
+        },
+    )
+    assert ("K4", "chyba", "ADR 002") in rules(root)
+
+
+def test_removed_item_whose_idea_was_selected_again_is_fine(tmp_path: Path) -> None:
+    entry = "2026-01-05 · RM-006 · zařazení · N-001 · koordinátor\n"
+    root = project(
+        tmp_path,
+        **{
+            ROAD: (
+                "| Další | Běží | – | #11 |\n",
+                "| Další | Vyřazeno | – | #11 |\n"
+                "| RM-006 | jedna cesta | N-001 | – | infra | S | Další | Běží | – | #12 |\n",
+            ),
+            IDEA: ("| Vybráno → RM-003 |", "| Vybráno → RM-006 (dříve RM-003) |"),
+            JOUR: ("· merge #10 · vlákno\n", "· merge #10 · vlákno\n" + entry),
+        },
+    )
     assert not [f for f in run(root) if f[0] == "K3"]
 
 

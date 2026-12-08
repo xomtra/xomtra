@@ -407,9 +407,11 @@ def check_reservations(p: Project) -> None:
             kind = row.get("Komponenta") if "Komponenta" in head else "ADR"
             key = (kind, num)
             if st.startswith(("rezervováno", "použito")):
-                if key in seen:  # only an ID-like pair is printed, never a raw cell
-                    ok = re.fullmatch(r"[a-z_]{1,20} \d{3,4}|ADR \d{3}", f"{kind} {num}")
-                    p.add("K12", ERR, row.where, ok.group(0) if ok else "-", "číslo dvakrát")
+                if key in seen:  # only the number is printed, never the component cell
+                    pattern = r"\d{3}" if kind == "ADR" else r"\d{4}"
+                    tag = num if re.fullmatch(pattern, num) else "-"
+                    tag = f"ADR {tag}" if kind == "ADR" and tag != "-" else tag
+                    p.add("K12", ERR, row.where, tag, "číslo dvakrát")
                 seen.add(key)
             if section != "ADR":
                 continue
@@ -468,7 +470,8 @@ def check_links(p: Project, hld: list[str], plan: list[str]) -> None:
             p.add("K7", ERR, row.where, tag, f"odkaz {rid} neexistuje")
         day = DATE.search(row.get("Datum stavu"))
         sev = ERR if not day or day.group(1) < p.limit() else WARN
-        items = by_adr.get(n, set())  # items whose source is this ADR
+        removed = ("Vyřazeno", "Nahrazeno")  # a removed item implements nothing
+        items = {i for i in by_adr.get(n, set()) if not state(p.items[i], removed)}
         if st == "PŘIJATO" and "bez implementace" not in row.get("Stav") and not items:
             p.add("K4", sev, row.where, tag, "PŘIJATO bez položky roadmapy")
         opened = sorted(i for i in by_adr.get(n, ()) if not state(p.items[i], CLOSED))
@@ -499,7 +502,8 @@ def check_ideas(p: Project) -> None:
         src = item.get("Zdroj") if item else " ".join(e.text for e in p.entries(rid, "zařazení"))
         for iid in p.idea_ids(src):
             idea = p.ideas.get(iid)
-            if not idea or state(idea, IDEA_STATES) == "Vybráno":
+            live = {i for i in rm_ids(idea.text) - {rid} if i in p.items} if idea else set()
+            if not idea or (state(idea, IDEA_STATES) == "Vybráno" and not live):
                 p.add(
                     "K3",
                     ERR,
