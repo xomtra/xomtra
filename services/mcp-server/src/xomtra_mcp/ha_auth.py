@@ -710,6 +710,9 @@ class HomeAssistantProvider(OAuthProxy):
 def _pairing_key(jwt_signing_key: str) -> bytes:
     """The key of the pairing codes, derived from the JWT signing key (one per
     installation, the same in every worker) but separate from it (review of #279)."""
+    if not jwt_signing_key:
+        # A constant key would make every code follow from its public session id.
+        raise ValueError("Pairing codes need the JWT signing key")
     return hmac.digest(jwt_signing_key.encode(), b"xomtra-pairing-key", "sha256")
 
 

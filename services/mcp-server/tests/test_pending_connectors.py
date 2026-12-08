@@ -7,11 +7,15 @@ from __future__ import annotations
 import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import mcp.types as mt
 import pytest
+from fastmcp.exceptions import ToolError
 from fastmcp.server.auth.oauth_proxy.models import ClientCode
+from fastmcp.server.middleware import MiddlewareContext
+from fastmcp.tools import Tool, ToolResult
 from mcp.server.auth.provider import AuthorizationCode
 from mcp.shared.auth import OAuthClientInformationFull
 
@@ -77,7 +81,11 @@ def test_the_pairing_code_is_six_digits_of_the_key_and_session() -> None:
     assert code == pairing_code(KEY, "rt-1")
     others = {pairing_code(KEY, f"rt-{i}") for i in range(50)}
     assert len(others) > 40  # varies with the session
-    assert pairing_code(b"x" * 32, "rt-1") != code or pairing_code(b"y" * 32, "rt-1") != code
+    # Another key, other codes: without the key the code does not follow from the sid.
+    assert (
+        sum(pairing_code(b"x" * 32, f"rt-{i}") != pairing_code(KEY, f"rt-{i}") for i in range(20))
+        >= 19
+    )
 
 
 async def test_a_sign_in_is_pending_and_shows_only_its_code(
@@ -241,6 +249,8 @@ def test_recorded_sessions_need_a_stable_pairing_key() -> None:
         HomeAssistantTokenVerifier(
             ha_url="http://ha.invalid", role_map=RoleMap(), store=MemoryAccessStore()
         )
+    with pytest.raises(ValueError, match="JWT signing key"):
+        ha_auth._pairing_key("")
     one = ha_auth._pairing_key("k" * 40)
     assert one == ha_auth._pairing_key("k" * 40)
     assert one != ("k" * 40).encode()  # separate from the JWT key itself
@@ -277,3 +287,55 @@ async def test_a_caller_without_a_role_gets_no_server_instructions() -> None:
         result = await guard.on_initialize(None, call_next)  # type: ignore[arg-type]
         assert result is not None
         assert result.instructions == (expected or full.instructions)
+
+
+async def test_a_pending_connector_lists_and_calls_only_whoami() -> None:
+    """ADR 126 C: without a role a pending connector sees and calls whoami only; every
+    other tool is refused before it runs, and the refusal is audited without the code."""
+    claims = {"sub": "u2", "roles": [], "idp": "ha", "sid": "rt-1", "pairing_code": "123456"}
+    ident = identity_from_claims(claims, [])
+    audit = MemoryAuditSink()
+    guard = PolicyMiddleware(Policy.load(None), audit, lambda: ident)
+    names = ("whoami", "server_info", "ha_overview", "query_sql", "get_findings")
+
+    def tool(name: str) -> Tool:
+        def fn() -> str:
+            return name
+
+        return Tool.from_function(fn, name=name)
+
+    async def listed(_: Any) -> list[Tool]:
+        return [tool(n) for n in names]
+
+    assert [t.name for t in await guard.on_list_tools(None, listed)] == ["whoami"]  # type: ignore[arg-type]
+    ran: list[str] = []
+
+    async def run(context: Any) -> Any:
+        ran.append(context.message.name)
+        return ToolResult(content="ok")
+
+    for name in names[1:]:
+        ctx = MiddlewareContext(message=mt.CallToolRequestParams(name=name, arguments={}))
+        with pytest.raises(ToolError, match="Access denied"):
+            await guard.on_call_tool(ctx, run)
+    assert ran == []
+    assert [r.decision for r in audit.records] == ["denied"] * (len(names) - 1)
+    assert "123456" not in repr(audit.records)
+    ctx = MiddlewareContext(message=mt.CallToolRequestParams(name="whoami", arguments={}))
+    assert (await guard.on_call_tool(ctx, run)).content
+    assert ran == ["whoami"]
+
+
+def test_the_test_store_that_confirms_every_connector_is_pinned() -> None:
+    """ConfirmingAccessStore skips the pending state: only these suites, which test the
+    roles of confirmed connectors, may use it; the pending path has its own tests here
+    and in hacore's test_pending_connectors_db (review of #279)."""
+    here = Path(__file__).parent
+    users = sorted(
+        p.name for p in here.glob("test_*.py") if "ConfirmingAccessStore" in p.read_text()
+    )
+    assert users == [
+        "test_access.py",
+        "test_negative_effective_role.py",
+        "test_pending_connectors.py",
+    ]
