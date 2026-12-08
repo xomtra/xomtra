@@ -147,6 +147,27 @@ async def test_a_registration_from_before_the_upgrade_is_bound_too() -> None:
         old.validate_redirect_uri(AnyUrl(CLAUDE[1]))
 
 
+class BrokenAudit(MemoryAuditSink):
+    async def write(self, record: AuditRecord) -> None:
+        raise OSError("disk full")
+
+
+async def test_any_audit_failure_removes_the_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider = _provider(BrokenAudit())
+    with pytest.raises(RegistrationError, match="audit"):
+        await provider.register_client(_client("c-4", CLAUDE))
+    assert await provider.get_client("c-4") is None
+    # The removal fails as well: still refused, the client id never left the server.
+    provider = _provider(FailingAudit())
+
+    async def broken_delete(**_: Any) -> None:
+        raise OSError("store down")
+
+    monkeypatch.setattr(provider._client_store, "delete", broken_delete)
+    with pytest.raises(RegistrationError, match="audit"):
+        await provider.register_client(_client("c-5", CLAUDE))
+
+
 async def test_no_client_without_an_audit_sink() -> None:
     provider = _provider(audit=None)
     with pytest.raises(RegistrationError, match="audit"):

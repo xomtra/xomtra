@@ -18,6 +18,7 @@ xomtra registers clients under its own rules instead:
 from __future__ import annotations
 
 from collections.abc import Iterable
+from contextlib import suppress
 from typing import Any
 
 from fastmcp.server.auth.oauth_proxy.models import ProxyDCRClient
@@ -25,7 +26,7 @@ from mcp.server.auth.provider import RegistrationError
 from mcp.shared.auth import OAuthClientInformationFull
 
 from xomtra_mcp.access import CALLBACK_MAX
-from xomtra_mcp.audit import AuditError, AuditRecord, AuditSink, clip_arguments
+from xomtra_mcp.audit import AuditRecord, AuditSink, clip_arguments
 from xomtra_mcp.platforms import callback_platform
 
 MAX_CALLBACKS = 5
@@ -78,14 +79,14 @@ class ClientRules:
         await super().register_client(client_info)  # type: ignore[misc]
         try:
             await self._audit_registration(self._audit, client_info, chosen, uris)
-        except AuditError:
-            try:
+        except Exception:
+            # Any failure of the audit: remove the client, refused either way. If the
+            # removal fails too, the client id was never sent to the client.
+            with suppress(Exception):
                 await self._client_store.delete(key=str(client_info.client_id))
-            finally:
-                # Refused also when the removal fails: the client never got its id.
-                raise RegistrationError(
-                    "invalid_client_metadata", "The audit is unavailable, try again later"
-                ) from None
+            raise RegistrationError(
+                "invalid_client_metadata", "The audit is unavailable, try again later"
+            ) from None
 
     async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
         if client_id == self._upstream_client_id:
