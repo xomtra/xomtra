@@ -164,6 +164,8 @@ def test_build_auth_ha() -> None:
     assert auth._upstream_token_endpoint == "http://ha.lan:8123/auth/token"
     assert auth._upstream_client_id == f"{BASE}/"
     assert auth._upstream_client_secret is None
+    # ADR 126 O16 (PR 4a-3): personal tokens on /mcp from the same audit database.
+    assert isinstance(auth._tokens, PersonalTokenVerifier)
 
 
 # ---- Home Assistant token verifier ---------------------------------------------------

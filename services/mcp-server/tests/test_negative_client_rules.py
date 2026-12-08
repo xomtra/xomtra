@@ -302,9 +302,10 @@ async def test_a_client_from_before_the_upgrade_uses_only_its_callback(env: Env)
         client_name="Claude",
     )
     await env.provider._client_store.put(key="old", value=old)
-    assert (await env.authorize("old", CLAUDE)).status_code == 302
-    for uri in (EVIL, "https://claude.com/api/mcp/auth_callback", "http://127.0.0.1/cb"):
+    # PR 4a-3: a registration from before the upgrade is removed; it registers again.
+    for uri in (CLAUDE, EVIL, "https://claude.com/api/mcp/auth_callback", "http://127.0.0.1/cb"):
         assert (await env.authorize("old", uri)).status_code == 400, uri
+    assert await env.provider._client_store.get(key="old") is None
 
 
 async def test_the_placeholder_callback_of_an_old_client_is_no_web_callback(env: Env) -> None:
@@ -483,7 +484,8 @@ async def test_n282_1_consent_of_an_old_client_names_its_callback_host(env: Env)
         client_name=CHOSEN,
     )
     await env.provider._client_store.put(key="old-named", value=old)
-    assert await env.consent_name("old-named", CLAUDE) == "claude.ai"
+    # PR 4a-3: an old registration is removed, so its chosen name never reaches consent.
+    assert (await env.authorize("old-named", CLAUDE)).status_code == 400
 
 
 @pytest.mark.xfail(

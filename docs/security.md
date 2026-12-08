@@ -92,6 +92,10 @@ When the user loses the role or access, the token loses it too. Tokens issued be
 this change have no user and keep their fixed role. A revoked or expired token, or one
 whose user lost access, stops working within 30 seconds (verification cache). The `xmt_` prefix lets secret
 scanners recognise leaked tokens.
+In the public mode with Home Assistant sign-in, `/mcp` also takes personal tokens (ADR 126
+O16): the shape of the bearer decides, so a bearer starting with `xmt_` is checked only
+against the token store and never as a connector's JWT. Until the public reach replaces
+the IP filter, `/mcp` stays reachable only from the allowed networks.
 
 **OAuth (public mode):** tokens that FastMCP issues to Claude are signed with
 `XOMTRA_JWT_SIGNING_KEY` (at least 32 characters, generated at install). Redirect URIs are

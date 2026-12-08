@@ -148,6 +148,10 @@ def build_auth(
             session_days=settings.session_days,
             access_token_minutes=settings.access_token_minutes,
             audit=audit or build_audit(settings),
+            # ADR 126 (O16): personal tokens on /mcp too, from the same audit database.
+            tokens=PersonalTokenVerifier(tokens or PostgresTokenStore(str(dsn)))
+            if tokens is not None or dsn
+            else None,
         )
     client_id, tenant_id = settings.entra_client_id, settings.entra_tenant_id
     secret = settings.entra_client_secret
