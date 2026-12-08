@@ -40,7 +40,13 @@ pytestmark = [
     pytest.mark.skipif(not DSN, reason="needs XOMTRA_TEST_PG_DSN (a Postgres superuser)"),
 ]
 
-ROLES = {"audit_user": "neg279_mcp", "audit_admin_user": "neg279_gui", "ops_user": "neg279_ops"}
+# Unique per run (no clash with a parallel run); created per database, dropped after it.
+_RUN = uuid.uuid4().hex[:8]
+ROLES = {
+    "audit_user": f"neg279_mcp_{_RUN}",
+    "audit_admin_user": f"neg279_gui_{_RUN}",
+    "ops_user": f"neg279_ops_{_RUN}",
+}
 MCP, GUI, OPS = ROLES["audit_user"], ROLES["audit_admin_user"], ROLES["ops_user"]
 ADMIN, READER = "xomtra.Admin", "xomtra.Reader"
 CALLBACK = "https://claude.ai/api/mcp/auth_callback"
@@ -69,9 +75,7 @@ def _database(upto: int | None = None) -> Iterator[tuple[Sql, Callable[[], None]
     su.autocommit = True
     with su.cursor() as cur:
         for role in ROLES.values():
-            cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,))
-            if not cur.fetchone():
-                cur.execute(f"CREATE ROLE {role}")
+            cur.execute(f"CREATE ROLE {role}")
         cur.execute(f"CREATE DATABASE {name}")
     params = mig.Params({**ROLES, "audit_db": name}, {"audit_retention_days": 90})
     full = mig.load("audit")
@@ -94,6 +98,8 @@ def _database(upto: int | None = None) -> Iterator[tuple[Sql, Callable[[], None]
     finally:
         with su.cursor() as cur:
             cur.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
+            for role in ROLES.values():
+                cur.execute(f"DROP ROLE IF EXISTS {role}")
         su.close()
 
 
