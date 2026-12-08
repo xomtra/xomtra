@@ -14,8 +14,9 @@ role confirms, as the services run it. The sign-in goes through
 * without an https or loopback callback of the code exchange (also on a refresh whose
   session is gone) there is no session, the refusal is audited and HA's token revoked;
   the callback of one exchange is never seen by a concurrent request;
-* a pending connector lists and calls only ``whoami``, which tells only the code; once
-  confirmed the fresh claims win over the copy frozen at the sign-in;
+* a pending connector lists and calls only ``whoami``, which tells only the code, and
+  gets no server instructions at either handshake (``initialize``, ``server/discover``);
+  once confirmed the fresh claims win over the copy frozen at the sign-in;
 * the code is six ASCII digits, bound to the session and the server's key and stable
   across restarts with the same key; a code of another session never confirms;
 * after an hour, after five wrong codes or once revoked the connector gets nothing;
@@ -60,6 +61,7 @@ from xomtra_mcp.access import (
 )
 from xomtra_mcp.audit import MemoryAuditSink
 from xomtra_mcp.config import Settings
+from xomtra_mcp.guard import NO_ROLE_INSTRUCTIONS
 from xomtra_mcp.ha_auth import HomeAssistantProvider, RoleMap
 from xomtra_mcp.identity import identity_from_claims
 from xomtra_testing.connectors import CALLBACK
@@ -68,7 +70,7 @@ from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA, running_fake_ha
 DSN = os.environ.get("XOMTRA_TEST_PG_DSN")
 BASE = "https://xomtra.example"
 JWT_KEY = "j" * 40
-KEY = JWT_KEY.encode()
+KEY = ha_auth._pairing_key(JWT_KEY)  # as HomeAssistantProvider derives it
 PENDING_KEYS = {"sub", "roles", "idp", "sid", "session_expires_at", "pairing_code"}
 WHOAMI_KEYS = {"authenticated", "pending", "pairing_code", "message"}
 USER = {"id": "u2", "name": "Petr Novák", "is_owner": False, "is_admin": False}
@@ -334,7 +336,10 @@ async def test_a_sign_in_is_pending_and_carries_only_its_code(
     assert set(later.claims) <= PENDING_KEYS
     assert later.claims["roles"] == []
     # The sign-in is audited, HA's token revoked, and the code is nowhere in the audit or log.
-    assert [r.tool for r in signer.audit.records] == ["connector:sign_in"]
+    (record,) = signer.audit.records
+    assert record.tool == "connector:sign_in"
+    assert (record.arguments["pending"], record.arguments["platform"]) == (True, "claude.ai")
+    assert record.roles == []
     assert signer.revoked == ["ha-refresh-rt-a"]
     for record in signer.audit.records:
         assert code not in repr(record)
@@ -482,6 +487,51 @@ async def test_a_pending_connector_lists_and_calls_only_whoami(
         assert code not in repr(record)
 
 
+async def _instructions(
+    env: Env,
+    fake_ha: tuple[FakeHA, str],
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    *,
+    confirm: bool = False,
+) -> str | None:
+    signer = _signer(env, fake_ha, monkeypatch)
+    frozen = await signer.sign_in("rt-k")
+    if confirm:
+        assert _confirm(env, "rt-k", frozen["pairing_code"]) == "ok"
+    fresh = await signer.request("rt-k")
+    assert fresh is not None
+    mcp, _ = _server(monkeypatch, {**fresh.claims, "upstream_claims": frozen})
+    async with Client(mcp, mode=mode) as client:  # type: ignore[arg-type]
+        return client.instructions
+
+
+async def test_a_pending_connector_gets_no_server_instructions_at_initialize(
+    env: Env, fake_ha: tuple[FakeHA, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B-N3 over the legacy handshake (initialize)."""
+    assert await _instructions(env, fake_ha, monkeypatch, "legacy") == NO_ROLE_INSTRUCTIONS
+    confirmed = await _instructions(env, fake_ha, monkeypatch, "legacy", confirm=True)
+    assert confirmed not in (None, NO_ROLE_INSTRUCTIONS)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "N279-2 (low): PolicyMiddleware replaces the instructions only in on_initialize; "
+        "a client of the modern protocol era (server/discover, FastMCP's default 'auto') "
+        "gets the full server instructions while pending (B-N3); on_discover is missing"
+    ),
+)
+async def test_a_pending_connector_gets_no_server_instructions_at_discover(
+    env: Env, fake_ha: tuple[FakeHA, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B-N3 over the modern handshake (server/discover), as the default client does."""
+    instructions = await _instructions(env, fake_ha, monkeypatch, "auto")
+    assert instructions == NO_ROLE_INSTRUCTIONS, (instructions or "")[:80]
+
+
 async def test_a_confirmed_connector_gets_its_role_and_no_longer_its_code(
     env: Env, fake_ha: tuple[FakeHA, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -534,6 +584,29 @@ def test_the_code_depends_on_the_key_and_the_session() -> None:
         assert sum(pairing_code(KEY, s) == pairing_code(public, s) for s in sids) <= 3
 
 
+@pytest.mark.parametrize("jwt_key", ["", None])
+def test_no_recorded_sessions_without_a_key(jwt_key: str | None) -> None:
+    """An empty key would make every code follow from its (public) session id."""
+    with pytest.raises((ValueError, TypeError, AttributeError)):
+        ha_auth._pairing_key(jwt_key)  # type: ignore[arg-type]
+    for key in (None, b""):
+        with pytest.raises(ValueError, match="key"):
+            ha_auth.HomeAssistantTokenVerifier(
+                ha_url="http://ha.invalid",
+                role_map=RoleMap(),
+                store=MemoryAccessStore(),
+                pairing_key=key,
+            )
+
+
+def test_the_pairing_key_is_not_the_jwt_key() -> None:
+    assert KEY not in (JWT_KEY.encode(), b"")
+    assert ha_auth._pairing_key("a" * 40) != ha_auth._pairing_key("b" * 40)
+    # The JWT key itself does not give the codes.
+    sids = [f"rt-{i}" for i in range(100)]
+    assert sum(pairing_code(KEY, s) == pairing_code(JWT_KEY.encode(), s) for s in sids) <= 2
+
+
 def test_the_code_survives_a_restart_with_the_same_key(fake_ha: tuple[FakeHA, str]) -> None:
     _, url = fake_ha
 
@@ -543,6 +616,7 @@ def test_the_code_survives_a_restart_with_the_same_key(fake_ha: tuple[FakeHA, st
         )
 
     first, second, other = provider(JWT_KEY), provider(JWT_KEY), provider("p" * 40)
+    assert first._verifier.pairing_key == KEY
     assert first._verifier.pairing_key == second._verifier.pairing_key
     assert first._verifier.pairing_key != other._verifier.pairing_key
 
@@ -567,9 +641,9 @@ async def test_the_code_of_another_session_never_confirms(
     strict=True,
     raises=AssertionError,
     reason=(
-        "N279-1: the stored hash is still sha256('<sid>:<code>'): the admin GUI's role "
-        "(and every backup) recovers the code in a second without the key; #279 keys "
-        "the code, not the hash (review of #274, L1)"
+        "N279-1 (low, kept by the author in #279, the owner decides): the stored hash "
+        "is sha256('<sid>:<code>'), so the admin GUI's role and a database dump recover "
+        "the code in about a second without the key (review of #274, L1)"
     ),
 )
 async def test_the_stored_hash_does_not_reveal_the_code_without_the_key(
@@ -662,14 +736,17 @@ async def test_an_owner_deactivated_while_pending_gets_nothing(
         (CALLBACK, pairing_hash("s", "123456") + "\n"),
         (CALLBACK, pairing_hash("s", "123456").upper()),
         (CALLBACK, pairing_hash("s", "123456")[:-1]),
+        ("https://claude.ai/" + "a" * 1982, pairing_hash("s", "123456")),
+        ("https://claude.ai/" + "a" * 1983, pairing_hash("s", "123456")),
     ],
 )
 def test_the_memory_store_refuses_what_the_database_refuses(
     pg: Callable[[], Env], callback: str, pairing: str | None
 ) -> None:
-    accepted = callback in (CALLBACK, "http://127.0.0.1:33418/cb", "http://[::1]/cb") and (
-        pairing == pairing_hash("s", "123456")
-    )
+    accepted = (
+        callback in (CALLBACK, "http://127.0.0.1:33418/cb", "http://[::1]/cb")
+        or len(callback) == 2000
+    ) and pairing == pairing_hash("s", "123456")
     outcomes: list[object] = []
     for store in (_memory().mcp, pg().mcp):
         try:

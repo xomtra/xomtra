@@ -11,8 +11,8 @@ with the roles of the services (``SET ROLE``):
 * the old five-argument ``session_touch`` (servers before 4a-1 during an upgrade) never
   yields a connector that any code, role or caller can confirm;
 * a malformed code hash or callback never records a row (no ``$``-before-newline, no
-  case, no length games), the stored callback keeps its platform even when cut to 2000
-  characters, and the lifetime is clamped to 1-365 days;
+  case, no length games), a callback over 2000 characters is refused (never stored
+  cut), and the lifetime is clamped to 1-365 days;
 * a second sign-in with the same session id neither revives a revoked or expired
   connector nor resets its code, counter, callback or role;
 * the MCP role cannot write the state, role, callback or code hash of a session itself;
@@ -299,25 +299,15 @@ def test_no_connector_with_an_unsupported_callback(pg: Sql, callback: str) -> No
     assert _count(pg) == 0
 
 
-def test_a_long_callback_keeps_its_platform_when_cut(pg: Sql) -> None:
-    long = "https://claude.ai/" + "a" * 2500
-    pg(MCP, TOUCH7, ("s", "u2", 30, long, code_hash("s")))
-    stored = _row(pg, "s")["callback"]
-    assert len(stored) <= 2000
-    ((original, kept),) = pg(
-        None, "SELECT access.callback_platform(%s), access.callback_platform(%s)", (long, stored)
-    )
-    assert original == kept == "claude.ai"
-    # And a host past the cut is never made: no row cut inside its host.
-    host = "a" * 60 + "." + ".".join(["b" * 60] * 3) + ".example"
-    try:
-        pg(MCP, TOUCH7, ("t", "u2", 30, f"https://{host}/", code_hash("t")))
-    except Exception:
-        return
-    ((platform,),) = pg(
-        None, "SELECT access.callback_platform(callback) FROM access.session WHERE id = 't'"
-    )
-    assert platform == host
+def test_a_long_callback_is_refused_never_cut(pg: Sql) -> None:
+    psycopg2 = pytest.importorskip("psycopg2")
+    exact = "https://claude.ai/" + "a" * (2000 - len("https://claude.ai/"))
+    pg(MCP, TOUCH7, ("s", "u2", 30, exact, code_hash("s")))
+    assert _row(pg, "s")["callback"] == exact
+    for extra in (1, 500, 100000):
+        with pytest.raises(psycopg2.errors.CheckViolation):
+            pg(MCP, TOUCH7, ("t", "u2", 30, exact + "a" * extra, code_hash("t")))
+    assert _count(pg) == 1
 
 
 @pytest.mark.parametrize(("days", "low", "high"), [(0, 1, 1), (-30, 1, 1), (100000, 365, 365)])
