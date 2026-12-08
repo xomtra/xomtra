@@ -196,3 +196,19 @@ def test_a_callback_is_stored_as_validated(pg: Any) -> None:
     with pytest.raises(Exception, match="https or loopback callback"):
         _as(pg, MCP, TOUCH, ("s-long", "u1", long, code_hash("s-long", "123456")))
     assert _as(pg, None, "SELECT count(*) FROM access.session") == [(0,)]
+
+
+def test_only_the_admin_gui_reads_the_pairing_hash(pg: Any) -> None:
+    """The stored hash can be reversed by whoever reads it (six digits): only the admin
+    GUI's role, which confirms connectors itself, may read it (review of #279)."""
+    readers = [
+        role
+        for role in ROLES.values()
+        if _as(
+            pg,
+            None,
+            "SELECT has_column_privilege(%s, 'access.session', 'pairing_hash', 'SELECT')",
+            (role,),
+        )[0][0]
+    ]
+    assert readers == [GUI]
