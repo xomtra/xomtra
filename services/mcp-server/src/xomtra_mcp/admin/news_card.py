@@ -1,20 +1,12 @@
 """The card News on the Overview (ADR 075 §5, §7, §10).
 
 Shows what the channel sends, the last attempt, the items of the last verified file that
-<<<<<<< HEAD
 apply to this installation, and the two switches of the admin GUI. A news item is
 escaped first; then a fixed subset of Markdown (headings, lists, bold, code) becomes
 fixed tags without attributes (ADR 128), and only links that fully match the
 allowlist below become ``<a>``; no HTML of the file is ever rendered. An item is shown
 in the GUI language when the file has it, else in English (§2); the GUI translation
 (``i18n.py``) leaves its text alone (``<bdi>``). Reads and writes the schema ``news``
-=======
-apply to this installation, and the two switches of the admin GUI. A news item is shown
-as escaped plain text (no Markdown, no HTML); only links that fully match the allowlist
-below become ``<a>``, every other text stays text. An item is shown in the GUI language
-when the file has it, else in English (§2); the GUI translation (``i18n.py``) leaves its
-text alone (``<bdi>``). Reads and writes the schema ``news``
->>>>>>> origin/main
 through ``hacore.news.store``; it never downloads (only the job does, ``admin/news.py``).
 ``false`` in the configuration wins: with ``XOMTRA_NEWS=false`` the card offers no switch,
 with ``XOMTRA_NEWS_COUNT=false`` the count box is disabled and keeps the stored choice.
