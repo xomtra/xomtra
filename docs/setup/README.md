@@ -46,6 +46,8 @@ Only for claude.ai on the web and on the phone. It replaces A on the same instal
 - [Catalog and MCP data tools](mcp-tools.md) – catalog, tools, roles and policy, SQL
   limits, audit.
 - [Admin GUI and Dagster UI](admin-gui.md).
+- [News from xomtra](news.md) – what the card News shows, what is sent once a day, the
+  anonymous count and how to turn either off.
 
 Placeholders used in all guides: `<public-host>` (public DNS name of the MCP server),
 `<local-host>` (name or IP of the server in the LAN),
