@@ -13,8 +13,9 @@
 
 - Work on a branch and open a pull request against `main`. `main` requires a PR, green CI,
   the maintainer's approval and linear history (squash merge; ADR 106); the required checks are listed in the ruleset of
-  `main` (`lint`, `test`, `trivy`, `build`, and from ADR 103 on `authz-matrix`,
-  `pr-rules`, `ai-review`). Fill in the PR template (definition of done, security
+  `main` (`lint`, `test`, `trivy`, `build`, `contract (HA current)`, the upgrade tests
+  `upgrade (compose)` and `upgrade (add-on)` (ADR 101), and from ADR 103 on
+  `authz-matrix`, `pr-rules`, `ai-review`). Fill in the PR template (definition of done, security
   impact) and add one work label; see [docs/development.md](docs/development.md).
 - A red `main` stops merges: the next pull request is the fix.
 - Add a fragment `changelog.d/<PR>.<kind>.md` for every user-visible change
