@@ -4,6 +4,7 @@ names the callback hosts."""
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 import pytest
@@ -152,20 +153,18 @@ class BrokenAudit(MemoryAuditSink):
         raise OSError("disk full")
 
 
-async def test_any_audit_failure_removes_the_client(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_any_audit_failure_refuses_the_client() -> None:
     provider = _provider(BrokenAudit())
     with pytest.raises(RegistrationError, match="audit"):
         await provider.register_client(_client("c-4", CLAUDE))
     assert await provider.get_client("c-4") is None
-    # The removal fails as well: still refused, the client id never left the server.
+    # The client is never stored: nothing to remove when the audit fails.
+    c5 = f"c-5-{uuid.uuid4().hex}"  # FastMCP's store outlives one test
     provider = _provider(FailingAudit())
-
-    async def broken_delete(**_: Any) -> None:
-        raise OSError("store down")
-
-    monkeypatch.setattr(provider._client_store, "delete", broken_delete)
     with pytest.raises(RegistrationError, match="audit"):
-        await provider.register_client(_client("c-5", CLAUDE))
+        await provider.register_client(_client(c5, CLAUDE))
+    assert await provider._client_store.get(key=c5) is None
+    assert await provider.get_client(c5) is None
 
 
 async def test_no_client_without_an_audit_sink() -> None:

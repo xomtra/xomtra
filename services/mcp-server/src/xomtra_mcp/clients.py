@@ -12,13 +12,13 @@ xomtra registers clients under its own rules instead:
 * the upstream client id is never a client (no synthetic client, E5), and client ids
   that are URLs are never fetched (CIMD off, E6);
 * the consent page names the hosts of the callbacks, never the ``client_name`` the
-  client chose; the original name is only audited (E12, B-S10).
+  client chose; the original name is only audited, before the client is stored
+  (E12, B-S10).
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
-from contextlib import suppress
 from typing import Any
 
 from fastmcp.server.auth.oauth_proxy.models import ProxyDCRClient
@@ -76,17 +76,14 @@ class ClientRules:
             raise RegistrationError("invalid_client_metadata", "The audit is unavailable")
         chosen = client_info.client_name
         client_info.client_name = callback_hosts(uris)
-        await super().register_client(client_info)  # type: ignore[misc]
+        # Audited before it is stored: a client that cannot be audited never exists.
         try:
             await self._audit_registration(self._audit, client_info, chosen, uris)
         except Exception:
-            # Any failure of the audit: remove the client, refused either way. If the
-            # removal fails too, the client id was never sent to the client.
-            with suppress(Exception):
-                await self._client_store.delete(key=str(client_info.client_id))
             raise RegistrationError(
                 "invalid_client_metadata", "The audit is unavailable, try again later"
             ) from None
+        await super().register_client(client_info)  # type: ignore[misc]
 
     async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
         if client_id == self._upstream_client_id:
