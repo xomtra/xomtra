@@ -281,6 +281,19 @@ def create_server(
     def whoami() -> dict[str, Any]:
         """Return the identity and app roles of the signed-in user, as xomtra sees them."""
         ident = caller()
+        if ident.pairing_code:
+            # ADR 126 C (B-N3): a pending connector learns only its code, nothing else.
+            return {
+                "authenticated": True,
+                "pending": True,
+                "pairing_code": ident.pairing_code,
+                "message": (
+                    "This connector is waiting for confirmation and has no access yet. "
+                    f"Confirm it within an hour with the pairing code {ident.pairing_code} "
+                    "in the xomtra admin, page MCP tokens. Enter the code only there, "
+                    "never give it to anyone."
+                ),
+            }
         return {
             "authenticated": ident.authenticated,
             "name": ident.name,

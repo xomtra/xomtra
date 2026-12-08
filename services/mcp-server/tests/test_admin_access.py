@@ -341,7 +341,7 @@ async def test_access_page_roles_and_disconnect(fake_ha: tuple[FakeHA, str]) -> 
         assert access.users["u2"].role == "xomtra.Reader"
         gone = await client.post("/admin/access/disconnect", data={"id": "rt-1"}, headers=origin)
         assert gone.status_code == 303
-        assert access.rows["rt-1"].revoked_by == "Jana"
+        assert access.rows["rt-1"].revoked_by == "ha:u1"  # the principal, not the name (N-047)
         tokens = await client.get("/admin/tokens")
         assert "disconnected" in tokens.text
     tools = [r.tool for r in audit.records]
@@ -801,6 +801,8 @@ def test_writers_and_readers_of_the_directory_are_pinned() -> None:
         "packages/hacore/src/hacore/migrations/audit/0010_entra_roles_last_admin.sql": 2,
         "services/mcp-server/src/xomtra_mcp/access.py": 13,
         "services/mcp-server/src/xomtra_mcp/admin/app.py": 3,
+        # RM-043 PR 4a-1: access.session_touch reads it for the end of a new session.
+        "packages/hacore/src/hacore/migrations/audit/0013_pending_connectors.sql": 2,
     }
 
 

@@ -24,6 +24,7 @@ HA token, so the admin GUI, which is not exposed to the internet, lists HA's use
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import re
 import threading
@@ -60,6 +61,30 @@ PAIRING_CODE = re.compile(r"[0-9]{6}")
 
 def pairing_hash(session_id: str, code: str) -> str:
     return hashlib.sha256(f"{session_id}:{code}".encode()).hexdigest()
+
+
+def pairing_code(key: bytes, session_id: str) -> str:
+    """The six-digit pairing code of a connector (ADR 126 C): derived from the session
+    id with the MCP server's own key, so it is never stored and only the connector that
+    holds the session sees it; the database keeps only :func:`pairing_hash`."""
+    digest = hmac.new(key, f"xomtra-pairing:{session_id}".encode(), hashlib.sha256).digest()
+    return f"{int.from_bytes(digest[:8], 'big') % 1_000_000:06d}"
+
+
+_HASH = re.compile(r"[0-9a-f]{64}")
+
+
+# The longest callback a connector is recorded with (access.session_touch, 0013).
+CALLBACK_MAX = 2000
+
+
+def _new_connector_refused(callback: str | None, pairing: str | None) -> str | None:
+    """Why access.session_touch refuses a new connector with a callback (0013)."""
+    if callback_platform(callback) is None or len(callback or "") > CALLBACK_MAX:
+        return "a connector needs an https or loopback callback"
+    if pairing is None or not _HASH.fullmatch(pairing):
+        return "a connector needs the hash of its pairing code"
+    return None
 
 
 ADMIN_GUI = "admin"
@@ -209,8 +234,19 @@ class AccessStore(Protocol):
         ...
 
     def session_touch(
-        self, session_id: str, idp: str, subject: str, name: str | None, days: int
-    ) -> SessionInfo: ...
+        self,
+        session_id: str,
+        idp: str,
+        subject: str,
+        name: str | None,
+        days: int,
+        *,
+        callback: str | None = None,
+        pairing: str | None = None,
+    ) -> SessionInfo:
+        """Records a connector sign-in: new ones pending, without a role (ADR 126 C),
+        with the callback of the sign-in and the hash of its pairing code."""
+        ...
 
     def session_check(self, session_id: str) -> SessionAccess | None: ...
 
@@ -328,22 +364,34 @@ class MemoryAccessStore:
             return user.role if user.is_active else None
 
     def session_touch(
-        self, session_id: str, idp: str, subject: str, name: str | None, days: int
+        self,
+        session_id: str,
+        idp: str,
+        subject: str,
+        name: str | None,
+        days: int,
+        *,
+        callback: str | None = None,
+        pairing: str | None = None,
     ) -> SessionInfo:
         now = datetime.now(UTC)
         with self._lock:
             row = self.rows.get(session_id)
             if row is None:
-                # As access.session_touch: confirmed with the owner's role until PR 4a.
+                if callback is not None and (why := _new_connector_refused(callback, pairing)):
+                    raise AccessStoreError(why)
+                # As access.session_touch (0013): pending, without a role.
                 row = SessionInfo(
                     session_id,
                     idp,
                     subject,
                     name,
                     now,
-                    now + timedelta(days=days),
-                    role=ADMIN,
-                    state="confirmed",
+                    now + timedelta(days=min(max(days, 1), 365)),
+                    role=None,
+                    state="pending",
+                    callback=callback,
+                    pairing_hash=pairing,
                 )
                 self.rows[session_id] = row
             row.last_used_at = now
@@ -368,9 +416,21 @@ class MemoryAccessStore:
                 bool(user and user.is_admin),
                 user.role if user else None,
                 user.is_active if user else True,
-                # Stored role xomtra.Admin, confirmed (until RM-043 PR 3): the owner's role.
-                self.owner_role(f"{row.idp}:{row.subject}"),
+                self._effective_role(row),
             )
+
+    def _effective_role(self, row: SessionInfo) -> str | None:
+        """access.effective_role (ADR 126 C): none while pending or without a stored
+        role; an admin's access keeps its stored role, anyone else's has the owner's."""
+        who = f"{row.idp}:{row.subject}"
+        owner = self.owner_role(who)
+        if owner is None or row.state != "confirmed" or row.role is None:
+            return None
+        if owner == ADMIN:
+            return row.role
+        if owner == READER and self._role_of(who) == ADMIN:  # an Admin, old directory
+            return READER if row.role == ADMIN else row.role
+        return owner
 
     def owner_role(self, user: str) -> str | None:
         """access.owner_role in memory: principal_role with the deadlines of HA's user
@@ -639,11 +699,26 @@ class PostgresAccessStore:
         return rows[0][0] if rows else None
 
     def session_touch(
-        self, session_id: str, idp: str, subject: str, name: str | None, days: int
+        self,
+        session_id: str,
+        idp: str,
+        subject: str,
+        name: str | None,
+        days: int,
+        *,
+        callback: str | None = None,
+        pairing: str | None = None,
     ) -> SessionInfo:
-        rows = self._run(
-            f"SELECT {SESSION_COLUMNS} FROM access.session_touch(%s, %s, %s, %s, %s)",
-            (session_id, idp, subject, name, days),
+        rows = (
+            self._run(
+                f"SELECT {SESSION_COLUMNS} FROM access.session_touch(%s, %s, %s, %s, %s)",
+                (session_id, idp, subject, name, days),
+            )
+            if callback is None
+            else self._run(
+                f"SELECT {SESSION_COLUMNS} FROM access.session_touch(%s, %s, %s, %s, %s, %s, %s)",
+                (session_id, idp, subject, name, days, callback, pairing),
+            )
         )
         if not rows:
             raise AccessStoreError("Session not recorded")
@@ -651,15 +726,19 @@ class PostgresAccessStore:
 
     def session_check(self, session_id: str) -> SessionAccess | None:
         rows = self._run(
-            f"SELECT {SESSION_COLUMNS}, is_admin, role, is_active, effective_role"
-            " FROM access.session_access(%s)",
+            f"SELECT {SESSION_COLUMNS}, is_admin, role, is_active, effective_role, state"
+            " FROM access.connector_access(%s)",
             (session_id,),
         )
         if not rows:
             return None
-        *session, is_admin, role, is_active, effective = rows[0]
+        *session, is_admin, role, is_active, effective, state = rows[0]
         return SessionAccess(
-            SessionInfo(*session), bool(is_admin), role, is_active is not False, effective
+            replace(SessionInfo(*session), state=state),
+            bool(is_admin),
+            role,
+            is_active is not False,
+            effective,
         )
 
     def ha_users(self) -> list[HAUserAccess]:

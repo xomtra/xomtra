@@ -402,6 +402,8 @@ def test_tokens_and_sessions_of_one_owner_expire_together(pg: Any) -> None:
         )
     for sid, sub in (("s-a", "a"), ("s-r", "r")):
         run(pg, MCP, "SELECT id FROM access.session_touch(%s, 'ha', %s, 'x', 180)", (sid, sub))
+    # RM-043 PR 4a (0013): new connectors are pending until the owner confirms them.
+    run(pg, None, "UPDATE access.session SET state = 'confirmed', role = %s", (ADMIN,))
 
     def both() -> list[Any]:
         sessions = [

@@ -172,8 +172,25 @@ not six digits before the database counts it, and audits `admin:connector_confir
 `admin:connector_confirm` with the answer after (wrong codes and the revocation too,
 never the code); a confirmation whose answer cannot be audited is disconnected again. A user who is no admin confirms with their own role and disconnects
 only their own connectors (`admin:connector_disconnect_attempt` before,
-`admin:connector_disconnect` after; no audit, no disconnect). Until the MCP server records
-pending connectors (a later release) every connector is created confirmed.
+`admin:connector_disconnect` after; no audit, no disconnect).
+
+**Pending connectors** (ADR 126 C, migration 0013). A connector that signs in is recorded
+only while its authorization code is exchanged, with the callback of that sign-in (no
+https or loopback callback, no connector) and the hash of its pairing code. It starts
+pending, without a role: `whoami` returns only its six-digit pairing code, no name and no
+role, and every other tool is refused; at connect time a caller without a role gets no
+server instructions (core rules, answer guidelines) on `initialize` or `server/discover`,
+only how to get access. The code is
+derived from the session with a key derived from the MCP server's JWT key
+(`XOMTRA_JWT_SIGNING_KEY`, the same in every worker), so it does not follow from the
+session id alone. It is never audited or logged. xomtra stores it only as
+`sha256("<session>:<code>")` in `access.session.pairing_hash`, which the admin GUI's role
+alone can read (it confirms connectors anyway) and which reveals the code to anyone who
+reads the row, for the hour the code is valid; the connector's own tokens also carry it. The sign-in is audited as `connector:sign_in`
+with `pending` and the platform of its callback. Unconfirmed after an hour, the connector ends and has to
+connect again. Once confirmed, its role applies from the next request: the session is
+checked on every request, not only at the sign-in. Connectors signed in before this
+release keep working until their client registrations are removed (a later release).
 
 The policy (`xomtra_mcp/policy.yaml`, ADR 038) maps roles to tools, data views, hidden
 entities, hidden columns and a row limit. `tools/list` shows only allowed tools;

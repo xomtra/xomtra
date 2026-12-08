@@ -814,7 +814,8 @@ async def test_the_own_route_disconnects_only_own_connectors_even_for_an_admin(e
             f"{PREFIX}/access/disconnect", data={"id": "s-other"}, headers=POST
         )
         assert anyone.status_code == 303
-    assert env.get("s-other")["revoked_by"] == name_of("u-admin")
+    # N-047 (fixed in #279): the admin route also attributes by principal, not by name.
+    assert env.get("s-other")["revoked_by"] == "ha:u-admin"
     (record,) = gui.records("connector_disconnect")
     assert record.outcome == "error"
 

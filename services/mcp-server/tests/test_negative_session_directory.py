@@ -158,6 +158,11 @@ def _sign_in(db: Db, sid: str = "rt-1", user: str = "u1", admin: bool = True) ->
     store = db.mcp()
     store.ha_user_seen_connector(user, "Jana", admin)
     store.session_touch(sid, ha_auth.IDP, user, "Jana", 180)
+    # RM-043 PR 4a (0013): a new connector is pending until the owner confirms it.
+    db.rows(
+        "UPDATE access.session SET state = 'confirmed', role = 'xomtra.Admin' WHERE id = %s",
+        (sid,),
+    )
 
 
 def _length(db: Db, sid: str = "rt-1") -> timedelta:
@@ -168,6 +173,7 @@ def _length(db: Db, sid: str = "rt-1") -> timedelta:
 
 def _verifier(db: Db) -> HomeAssistantTokenVerifier:
     return HomeAssistantTokenVerifier(
+        pairing_key=b"k" * 32,
         ha_url="http://ha.invalid",
         role_map=RoleMap(),
         store=db.mcp(),

@@ -25,6 +25,8 @@ class Identity:
     session_expires_at: str | None = None
     # Entra ID: the tenant of the user (with the object id the user of xomtra, ADR 097 B).
     tenant: str | None = None
+    # A pending connector (ADR 126 C): the code its user confirms it with; no roles.
+    pairing_code: str | None = None
 
     @property
     def principal(self) -> str | None:
@@ -39,6 +41,11 @@ def identity_from_claims(claims: dict[str, Any], scopes: list[str]) -> Identity:
     # the token payload itself. Home Assistant users and personal tokens carry "idp".
     upstream = claims.get("upstream_claims")
     source: dict[str, Any] = upstream if isinstance(upstream, dict) else claims
+    if claims.get("idp") == "ha" and claims.get("sid"):
+        # A connector of an HA sign-in: its session is checked on every request, so
+        # these claims are current; the copy from the sign-in is not (a pending
+        # connector gets its role once confirmed, ADR 126 C).
+        source = claims
     roles = source.get("roles") or []
     return Identity(
         authenticated=True,
@@ -53,6 +60,7 @@ def identity_from_claims(claims: dict[str, Any], scopes: list[str]) -> Identity:
         idp=_entra(source) or _text(source.get("idp")) or _text(claims.get("idp")),
         session_expires_at=_text(source.get("session_expires_at")),
         tenant=_text(source.get("tid")),
+        pairing_code=_text(source.get("pairing_code")),
     )
 
 
