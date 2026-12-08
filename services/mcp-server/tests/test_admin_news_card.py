@@ -254,11 +254,15 @@ def test_card_shows_the_request_the_items_and_the_switches() -> None:
     assert "name=news value=1 checked" in html
 
 
-@pytest.mark.parametrize("lang", ["cs", "de", "pl", "nl"])
+@pytest.mark.parametrize("lang", [g for g in i18n.LANGS if g != "en"])
 def test_card_is_translated_and_the_items_are_not(lang: str) -> None:
     """The whole card follows the GUI language (no "Uložit" in an English card, nor
     English left in a translated one); an item comes in the GUI language when the file
     has it, else English, and the GUI translation never touches its text."""
+    own = item(  # an item in every GUI language: shown in the GUI language
+        title={"en": "Title", **{g: f"Title-{g}" for g in ("cs", "de", "pl", "nl")}},
+        body_md={"en": "Body", **{g: f"Body-{g}" for g in ("cs", "de", "pl", "nl")}},
+    )
     english = item(
         id="b",
         title={"en": "News"},
@@ -266,19 +270,19 @@ def test_card_is_translated_and_the_items_are_not(lang: str) -> None:
     )
     token = view.current.set(view.View(lang=lang))
     try:
-        page = asyncio.run(card(Store(shown=shown(item(), english))).html())
+        page = asyncio.run(card(Store(shown=shown(own, english))).html())
         page += asyncio.run(card(Store(), configured=Switches(news=True, news_count=False)).html())
         page += asyncio.run(card(Store(), configured=Switches(news=False)).html())
     finally:
         view.current.reset(token)
     out = i18n.translate(page, lang)
-    catalog = json.loads(i18n.CATALOG.read_text(encoding="utf-8"))["text"][lang]
-    same = {k for k, v in catalog.items() if k == v}  # e.g. "Information" in German
+    same = {"Information", "Update"}  # the same word in German or Dutch
     english_left = (nodes(page) & nodes(out)) - same
+    catalog = json.loads(i18n.CATALOG.read_text(encoding="utf-8"))["text"][lang]
+    assert all(catalog[k] == k for k in same & nodes(page) if k in catalog and k in out)
     assert not english_left, english_left
-    if lang == "cs":
-        assert "<bdi>Nadpis</bdi>" in out
-        assert "<bdi>Tělo</bdi>" in out
+    assert f"<bdi>Title-{lang}</bdi>" in out
+    assert f"<bdi>Body-{lang}</bdi>" in out
     assert "<bdi>News</bdi>" in out  # an item without the language: English, untouched
     assert "<bdi>Update: News are off in the configuration. <strong>Save</strong></bdi>" in out
     assert i18n.translate(page, "en") == page
@@ -796,6 +800,33 @@ A = 'target="_blank" rel="noopener noreferrer nofollow"'
         ),
         ("**open and `code**`", "**open and <code>code**</code>"),
         ("<h4 onclick=x>", "&lt;h4 onclick=x&gt;"),
+        # refused: link targets outside the allowlist or other schemes stay text
+        ("[x](javascript:alert(1))", "[x](javascript:alert(1))"),
+        (  # the allowed address alone is a link, as before ADR 128
+            "[x](data:text/html,https://xomtra.com/)",
+            f'[x](data:text/html,<a href="https://xomtra.com/" {A}>https://xomtra.com/</a>)',
+        ),
+        ('[x](https://xomtra.com/"onclick=1)', "[x](https://xomtra.com/&quot;onclick=1)"),
+        ("[x](https://xomtra.com/a?b=c)", "[x](https://xomtra.com/a?b=c)"),
+        # a label cannot close the anchor or add markup
+        (
+            "[</a><script>x</script>](https://xomtra.com/)",
+            f'<a href="https://xomtra.com/" {A}>&lt;/a&gt;&lt;script&gt;x&lt;/script&gt;</a>',
+        ),
+        # no link inside a code span; emphasis around a link stays marks
+        ("`https://xomtra.com/`", "<code>https://xomtra.com/</code>"),
+        (
+            "**https://xomtra.com/**",
+            f'**<a href="https://xomtra.com/" {A}>https://xomtra.com/</a>**',
+        ),
+        ("<strong>x</strong>", "&lt;strong&gt;x&lt;/strong&gt;"),
+        # list items and headings go through the same inline path
+        (
+            "- see https://xomtra.com/a and `<b>`\n### [x](https://evil.example/)",
+            f'<ul><li>see <a href="https://xomtra.com/a" {A}>https://xomtra.com/a</a> and '
+            "<code>&lt;b&gt;</code></li></ul><h4>[x](https://evil.example/)</h4>",
+        ),
+        ("3. three", "<ol><li>three</li></ol>"),  # numbers are not kept (no attributes)
     ],
 )
 def test_render_formats_a_fixed_subset_after_escaping(text: str, html: str) -> None:

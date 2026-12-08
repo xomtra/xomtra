@@ -44,7 +44,7 @@ from xomtra_mcp.access import READER, MemoryAccessStore
 from xomtra_mcp.admin import news as job_mod
 from xomtra_mcp.admin.app import SESSION_COOKIE, AdminApp
 from xomtra_mcp.admin.config import AdminSettings
-from xomtra_mcp.admin.news_card import render_text
+from xomtra_mcp.admin.news_card import _LINK, render_text
 from xomtra_mcp.audit import AuditError, AuditRecord
 from xomtra_mcp.tokens import MemoryTokenStore
 
@@ -145,10 +145,26 @@ def assert_safe(text: str) -> list[str]:
     shown = "".join(p.text)
     if not formatted and "](" not in text:
         assert shown == text, (text, out)
-    else:
-        rest = iter(text)
-        assert all(c in rest for c in shown), (text, out)  # a subsequence: nothing added
+    else:  # only the marks of ADR 128 may go, never other text, and nothing is added
+        assert _marks_off(shown) == _marks_off(_labels_only(text)), (text, out)
     return hrefs
+
+
+def _labels_only(text: str) -> str:
+    """``[label](allowed url)`` shows only its label (ADR 128); images never."""
+    return re.sub(
+        r"(?<!!)\[([^\[\]\n]{1,200})\]\((https://[^\s()<>]{1,600})\)",
+        lambda m: m.group(1) if _LINK.fullmatch(m.group(2)) else m.group(0),
+        text,
+    )
+
+
+def _marks_off(text: str) -> str:
+    """Without list and heading marks at a line start, emphasis and code marks and line
+    breaks (lists and headings end their line with a tag): what must stay of a text
+    whatever the formatting did. Spaces and every other character are compared."""
+    text = re.sub(r"(?m)^(?:[-*]|\d{1,3}\.|#{3,4}) +", "", text)
+    return re.sub(r"[*_`\n]", "", text)
 
 
 # --- 1. Rendering: XSS and getting round the link allowlist (§5) ---------------------
@@ -554,7 +570,11 @@ def test_a_hostile_signed_file_reaches_the_overview_only_as_text(
         "button",
         "a",
         "time",
+        "bdi",  # the text of the file, kept out of the GUI translation (#286)
     }
+    # <bdi> only as the card's own bare wrapper: title, body, the available version
+    assert all(not a for t, a in p.tags if t == "bdi")
+    assert [t for t, _ in p.tags].count("bdi") == 3
     links = [a["href"] for t, a in p.tags if t == "a"]
     # the address in <img src=...> is a plain link the user may click, never an image
     assert links == [

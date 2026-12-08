@@ -590,11 +590,14 @@ decides whether such a file is trusted is in `hacore.news`.
 - **Shown as escaped text with a fixed subset of formatting.** A news item is escaped
   first; no HTML of the file is ever rendered. Then the code puts fixed tags without
   attributes around pieces of the escaped text: `###`/`####` headings, `-`/`*`/`1.`
-  lists, `**bold**`, `*italic*`/`_italic_` and `` `code` `` (ADR 128). Images
-  (`![…](…)`), tables and raw HTML stay visible as text. Only an `https` link to
+  lists, `**bold**`, `*italic*`/`_italic_` and `` `code` `` (ADR 128). Image syntax
+  (`![…](…)`), tables and raw HTML stay visible as text (an allowlisted address in
+  them is still a link, never an image). Only an `https` link to
   `xomtra.com`, `github.com/xomtra` or `www.home-assistant.io` with a plain path (no `.`
   or `..` segment, no percent encoding, query, user or port) becomes a link (bare or as
-  `[label](url)`), opened in a new tab without referrer.
+  `[label](url)`), opened in a new tab without referrer. A labelled link shows its
+  label, not the address, and may name another place than it opens (only within the
+  allowlist); numbered lists always count from 1.
   The Content-Security-Policy of the admin GUI stays the second line of defence.
 - **Audit.** The configuration at start and on every change (`admin:news_config`) and
   every attempt (`admin:news_attempt` before it starts, `admin:news_check` with its
