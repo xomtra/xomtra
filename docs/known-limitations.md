@@ -98,9 +98,15 @@ Assistant, see [xomtra with ha-mcp](setup/with-ha-mcp.md).
 
 ## Data and security
 
-- xomtra sends none of your data anywhere. The one exception is optional and off by
-  default: the Open-Meteo weather archive (`XOMTRA_OPEN_METEO_ENABLED`) receives the
-  home location rounded to about 1 km ([mcp-tools.md](setup/mcp-tools.md#outside-temperature-history-from-open-meteo)).
+- xomtra sends none of your data anywhere. Apart from the connections you set up
+  yourself (Home Assistant, the sign-in provider such as Entra ID, certificates for
+  access from the internet), two requests leave the installation:
+  - the news request, on by default and can be turned off: once a day the admin GUI
+    downloads signed news from `news.xomtra.com`, sending only its version and edition
+    and an anonymous daily count mark, no ID ([news.md](setup/news.md));
+  - the Open-Meteo weather archive, optional and off by default
+    (`XOMTRA_OPEN_METEO_ENABLED`): it receives the home location rounded to about 1 km
+    ([mcp-tools.md](setup/mcp-tools.md#outside-temperature-history-from-open-meteo)).
 - Home Assistant has no read-only tokens. The read-only guarantee is xomtra's code (an
   allowlist of commands), not a permission in Home Assistant; with Docker give xomtra
   a separate user without admin rights ([security.md](security.md#1-read-only-towards-home-assistant)).

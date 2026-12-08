@@ -101,6 +101,31 @@ page Users. The last active `xomtra.Admin` cannot lose the role there; give anot
 user the role first. The `whoami` tool shows the role xomtra gives. What each role may do is described in
 [Catalog and MCP data tools](mcp-tools.md).
 
+## The Claude connector with Entra ID
+
+With access from the internet the Claude connector signs in with Entra ID, and xomtra
+gives it the role your user has on **Users**; a change there applies within 30 seconds
+(`EntraRoles` in `xomtra_mcp/access.py` caches it that long).
+The connector model of ADR 126 is so far implemented only for the Home Assistant
+sign-in; with Entra ID it **is not there yet** (RM-043, a later release):
+
+| | Home Assistant sign-in | Entra ID sign-in (this release) |
+| --- | --- | --- |
+| A new connector | pending, confirmed with a six-digit pairing code on **MCP tokens** | the user's role right away, no pairing code |
+| Allowed platforms (**MCP tokens → Allowed platforms**) | checked at the confirmation | not used; the callback must be one of Claude's (`XOMTRA_ALLOWED_CLIENT_REDIRECT_URIS`) |
+| Connector sign-ins on **MCP tokens**, **Disconnect** | listed, can be disconnected | not listed; **Disconnect everywhere** on **Users** does not end them |
+| Who reaches `/mcp` | Claude's IP ranges (`CLAUDE_IP_RANGES`) | the same |
+
+To take the connector away from someone with Entra ID, set *no access* on **Users**:
+within 30 seconds the connector may only call `whoami`. Removing the user from the app
+in Entra (**Users and groups**) stops their new sign-ins.
+
+ADR 126 also replaces `XOMTRA_ACCESS_MODE` and Claude's IP ranges with
+`XOMTRA_PUBLIC_REACH` (`none`, `direct`, `tunnel`) and opens the connector to other
+platforms; until that release this guide and [access from the internet](claude-connector.md)
+describe `XOMTRA_ACCESS_MODE`. The public opening with Entra ID follows only together
+with its pending connector.
+
 ## 7. Recommended hardening
 
 - Conditional Access policy for the app: MFA, compliant/known devices or named locations.

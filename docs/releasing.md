@@ -123,9 +123,11 @@ pull request edits [CHANGELOG.md](../CHANGELOG.md) (ADR 105).
   release (its release archive and images pinned by digest, the add-on image of the
   same version) with the data of a throwaway Home Assistant, then upgrade to the
   commit and check the migrations, the rows of the lake, the `finding_id`s, the tokens
-  and the audit. They run on every pull request and must be green for schema changes
-  and release PRs (required checks of the ruleset), and the publish jobs of `main`
-  need them. Locally: `scripts/ci/upgrade-compose.sh` and
+  and the audit. They run on every pull request and are required checks of the
+  ruleset of `main` (from the app GitHub Actions), so no pull request merges with a
+  red upgrade test, whether or not it changes a schema; the publish jobs of `main`
+  need them too. Both scripts retry the pull of the N-1 images, so a dropped
+  connection to the registry does not fail them. Locally: `scripts/ci/upgrade-compose.sh` and
   `scripts/ci/upgrade-addon.sh` (see their headers).
 
 ## Installing a release
