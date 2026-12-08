@@ -54,7 +54,8 @@ cat "$COMPOSE_DIR/.env"
 # The check is required for every pull request (ADR 101): a dropped connection to a
 # registry while pulling N-1 (ghcr.io answered EOF once) is retried before anything
 # starts, so it does not fail the upgrade test.
-retry() { local n=1; until "$@"; do [ "$n" -ge 3 ] && return 1; echo "retry $n: $*" >&2; sleep $((n * 15)); n=$((n + 1)); done; }
+# shellcheck source=scripts/ci/retry.sh
+. "$REPO/scripts/ci/retry.sh"
 retry dc pull --quiet
 retry docker pull --quiet "$HA_IMAGE"
 

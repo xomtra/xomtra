@@ -53,7 +53,8 @@ lake_py() { # [USER [SECRETS FILE [CATALOG ROLE]]]: Python on stdin with the lak
 
 # The check is required for every pull request (ADR 101): a dropped connection to
 # ghcr.io while pulling N-1 is retried, so it does not fail the upgrade test.
-retry() { local n=1; until "$@"; do [ "$n" -ge 3 ] && return 1; echo "retry $n: $*" >&2; sleep $((n * 15)); n=$((n + 1)); done; }
+# shellcheck source=scripts/ci/retry.sh
+. "$REPO/scripts/ci/retry.sh"
 retry docker pull --quiet "$PREV_IMAGE"
 start "$PREV_IMAGE"
 lake_py <<'PY'
