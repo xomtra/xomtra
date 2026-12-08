@@ -44,7 +44,7 @@ from xomtra_mcp.access import READER, MemoryAccessStore
 from xomtra_mcp.admin import news as job_mod
 from xomtra_mcp.admin.app import SESSION_COOKIE, AdminApp
 from xomtra_mcp.admin.config import AdminSettings
-from xomtra_mcp.admin.news_card import _LINK, render_text
+from xomtra_mcp.admin.news_card import render_text
 from xomtra_mcp.audit import AuditError, AuditRecord
 from xomtra_mcp.tokens import MemoryTokenStore
 
@@ -154,7 +154,7 @@ def _labels_only(text: str) -> str:
     """``[label](allowed url)`` shows only its label (ADR 128); images never."""
     return re.sub(
         r"(?<!!)\[([^\[\]\n]{1,200})\]\((https://[^\s()<>]{1,600})\)",
-        lambda m: m.group(1) if _LINK.fullmatch(m.group(2)) else m.group(0),
+        lambda m: m.group(1) if allowed_href(m.group(2)) else m.group(0),
         text,
     )
 
