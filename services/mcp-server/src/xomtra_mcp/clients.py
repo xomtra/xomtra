@@ -22,6 +22,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from fastmcp.server.auth.oauth_proxy.models import ProxyDCRClient
+from fastmcp.server.auth.redirect_validation import validate_redirect_uri
 from mcp.server.auth.provider import RegistrationError
 from mcp.shared.auth import OAuthClientInformationFull
 
@@ -59,6 +60,7 @@ class ClientRules:
     _audit: AuditSink | None
     _upstream_client_id: str
     _client_store: Any
+    _allowed_client_redirect_uris: list[str] | None
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         uris = [str(u) for u in client_info.redirect_uris or []]
@@ -71,6 +73,12 @@ class ClientRules:
         for uri in uris:
             if (why := callback_refused(uri)) is not None:
                 raise RegistrationError("invalid_redirect_uri", f"The callback {why}")
+            # The installation's own allowlist, checked before the audit: a client
+            # refused here is neither audited as registered nor stored.
+            if not validate_redirect_uri(
+                redirect_uri=uri, allowed_patterns=self._allowed_client_redirect_uris
+            ):
+                raise RegistrationError("invalid_redirect_uri", "The callback is not allowed")
         if self._audit is None:
             # Every registration is audited (ADR 040): without an audit, no client.
             raise RegistrationError("invalid_client_metadata", "The audit is unavailable")
