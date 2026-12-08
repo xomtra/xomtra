@@ -2,8 +2,8 @@
 
 Shows what the channel sends, the last attempt, the items of the last verified file that
 apply to this installation, and the two switches of the admin GUI. A news item is
-escaped first; then a fixed subset of Markdown (headings, lists, bold, italic, code)
-becomes fixed tags without attributes (ADR 128), and only links that fully match the
+escaped first; then a fixed subset of Markdown (headings, lists, bold, code) becomes
+fixed tags without attributes (ADR 128), and only links that fully match the
 allowlist below become ``<a>``; no HTML of the file is ever rendered. An item is shown
 in the GUI language when the file has it, else in English (§2); the GUI translation
 (``i18n.py``) leaves its text alone (``<bdi>``). Reads and writes the schema ``news``
@@ -65,76 +65,83 @@ _SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.]+))?", re.ASCII)
 _BOUND = re.compile(r"(>=|<=|>|<|=)?(.+)", re.ASCII)
 
 
-# Formatting (ADR 128): the text is escaped first; fixed tags without attributes are
-# then put around pieces of the escaped text. No HTML is ever parsed or let through.
+# Formatting (ADR 128, narrower B after the external review): the text is escaped first;
+# fixed tags without attributes are then put around pieces of the escaped text. No HTML
+# is ever parsed or let through. Bold, headings, lists, code and fenced code blocks; no
+# italic (it rewrote commands such as rm *.bak*) and no [label](url), whose label could
+# hide its target: a link is always the whole allowlisted address.
 _TOKEN = re.compile(
-    r"`(?P<code>[^`\n]{1,200})`"
-    r"|(?<!!)\[(?P<label>[^\[\]\n]{1,200})\]\((?P<target>https://[^\s()<>]{1,600})\)"
-    rf"|(?P<url>{_CANDIDATE.pattern})",
+    rf"`(?P<code>[^`\n]{{1,200}})`|(?P<url>{_CANDIDATE.pattern})",
     re.ASCII,
 )
-# The inner class excludes "<": a mark never spans a tag inserted before it, so crossed
-# marks (**a _b** c_) stay text instead of crossing tags (N292-1). Escaped text has no "<".
-_EMPHASIS = (
-    (re.compile(r"\*\*(?=\S)([^*\n<]+?)(?<=\S)\*\*"), "strong"),
-    (re.compile(r"(?<![\w*])\*(?=\S)([^*\n<]+?)(?<=\S)\*(?![\w*])"), "em"),
-    (re.compile(r"(?<![\w_])_(?=\S)([^_\n<]+?)(?<=\S)_(?![\w_])"), "em"),
-)
+# Bold is applied after code spans and links are held aside, so it may wrap them; the
+# inner class excludes "<" and NUL, so it never spans a tag (escaped text has no "<").
+_BOLD = re.compile(r"\*\*(?=\S)([^*\n<]+?)(?<=\S)\*\*")
+_HELD = re.compile(r"\x00(\d+)\x00")
 _HEADING = re.compile(r"(#{3,4}) +(\S.*)")
 _ITEM = re.compile(r"(?:(?P<ul>[-*])|(?P<ol>\d{1,3})\.) +(?P<text>\S.*)")
+_FENCE = re.compile(r"```[A-Za-z0-9_-]{0,20}")
 
 
-def _link(url: str, label: str) -> str:
-    return (
-        f'<a href="{escape(url)}" target="_blank" rel="noopener noreferrer nofollow">'
-        f"{escape(label)}</a>"
-    )
-
-
-def _plain(text: str) -> str:
-    """Escaped text with bold and italic; the tags have no attributes."""
-    out = escape(text)
-    for pattern, tag in _EMPHASIS:
-        out = pattern.sub(rf"<{tag}>\1</{tag}>", out)
-    return out
+def _link(url: str) -> str:
+    href = escape(url)
+    return f'<a href="{href}" target="_blank" rel="noopener noreferrer nofollow">{href}</a>'
 
 
 def _inline(text: str) -> str:
-    """One line: code spans as they are, allowlisted links (bare or ``[label](url)``)
-    as ``<a>``, everything else escaped with bold and italic."""
+    """One line: code spans as they are, allowlisted addresses as ``<a>``, everything
+    else escaped, then bold (which may wrap code and links)."""
+    if "\x00" in text:  # the feed refuses control characters; never mix with markers
+        return escape(text)
+    held: list[str] = []
     out: list[str] = []
     pos = 0
     for m in _TOKEN.finditer(text):
         if m.group("code") is not None:
-            html = f"<code>{escape(m.group('code'))}</code>"
-            stop = m.end()
-        elif m.group("target") is not None:
-            if not _LINK.fullmatch(m.group("target")):
-                continue  # stays text, the address visible
-            html, stop = _link(m.group("target"), m.group("label")), m.end()
+            html, stop = f"<code>{escape(m.group('code'))}</code>", m.end()
         else:
             url = m.group("url").rstrip(_TRAILING)
             if not _LINK.fullmatch(url):
-                continue
-            html, stop = _link(url, url), m.start() + len(url)
-        out.append(_plain(text[pos : m.start()]))
-        out.append(html)
+                continue  # stays text
+            html, stop = _link(url), m.start() + len(url)
+        out.append(escape(text[pos : m.start()]))
+        out.append(f"\x00{len(held)}\x00")
+        held.append(html)
         pos = stop
-    out.append(_plain(text[pos:]))
-    return "".join(out)
+    out.append(escape(text[pos:]))
+    bold = _BOLD.sub(r"<strong>\1</strong>", "".join(out))
+    return _HELD.sub(lambda m: held[int(m.group(1))], bold)
 
 
 def render_text(text: str) -> str:
     """The body of a news item (ADR 075 §5, ADR 128): escaped text with headings
-    (``###``, ``####``), lists, bold, italic, code and allowlisted links."""
+    (``###``, ``####``), lists, bold, code spans, fenced code blocks and allowlisted
+    links. A blank line between two items of the same list keeps the list open."""
+    lines = text.split("\n")
     out: list[str] = []
     open_list = ""
-    for line in text.split("\n"):
+    blanks = 0  # blank lines seen inside an open list, emitted only if it closes
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        if _FENCE.fullmatch(line) and "```" in lines[i:]:
+            end = lines.index("```", i)
+            block, i = lines[i:end], end + 1
+            if open_list:
+                out.append(f"</{open_list}>" + "\n" * blanks)
+                open_list, blanks = "", 0
+            out.append(f"<pre><code>{escape(chr(10).join(block))}</code></pre>")
+            continue
+        if open_list and not line:
+            blanks += 1
+            continue
         item = _ITEM.fullmatch(line)
         kind = ("ul" if item.group("ul") else "ol") if item else ""
         if open_list and kind != open_list:
-            out.append(f"</{open_list}>")
+            out.append(f"</{open_list}>" + "\n" * blanks)
             open_list = ""
+        blanks = 0
         if item:
             if not open_list:
                 out.append(f"<{kind}>")
