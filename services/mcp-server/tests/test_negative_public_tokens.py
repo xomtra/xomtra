@@ -1,5 +1,5 @@
 """Independent negative tests of personal tokens on /mcp of the public mode and of the
-removal of client registrations from before the client rules (ADR 126 O16, E15, E10, E;
+removal of client registrations from before the client rules (ADR 126 O16, E15, E10 and E;
 RM-043 PR 4a-3a, xomtra#285).
 
 Written by another session than the change (ADR 104), from ADR 126 (C, E, E10, E15,
@@ -307,11 +307,10 @@ async def test_an_unavailable_token_store_lets_no_token_through(no_egress: list[
     store = DownStore()
     async with _env(store) as e:
         token = "xmt_" + "a" * 12 + "_" + "b" * 43
-        try:
-            resp = await e.init(token)
-        except TokenVerificationError:
-            return  # unhandled: the HTTP server answers 500, nothing reaches a tool
-        assert resp.status_code in (401, 500, 503)
+        # Unhandled: the HTTP server answers 500 and nothing reaches a tool.
+        with pytest.raises(TokenVerificationError):
+            await e.init(token)
+    assert not [r for r in e.audit.records if not r.tool.startswith("connector:")]
 
 
 # ---- the shape decides ----------------------------------------------------------------
@@ -642,8 +641,8 @@ async def test_n285_1_an_unreadable_mark_refuses_without_deleting(
             status = (await _authorize(env, cid)).status_code
         except Exception:  # an error is a refusal (HTTP 500)
             status = None
-        if status == 302:
-            raise RuntimeError("an unreadable mark let the client through")
+        # A store fault is an error (500), never a refusal code or a redirect.
+        assert status in (None, 500), status
         kept = await env.provider._client_store.get(key=cid) is not None
     # Outside the server's task group, so the finding stays an AssertionError.
     assert kept
