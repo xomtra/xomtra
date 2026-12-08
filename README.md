@@ -83,7 +83,9 @@ day, an anonymous count mark; no ID and nothing from Home Assistant. The server 
 the IP address, as with any request, and does not store it. Both are on by
 default and can be turned off (`XOMTRA_NEWS=false`, `XOMTRA_NEWS_COUNT=false`, or the
 add-on options `news`, `news_count`); see [docs/setup/news.md](docs/setup/news.md).
-xomtra sends nothing else, except the optional Open-Meteo weather archive (off by default).
+Apart from this and the connections you set up yourself (Home Assistant, the sign-in
+provider, certificates for access from the internet), xomtra sends nothing anywhere,
+except the optional Open-Meteo weather archive (off by default).
 
 ## Security
 

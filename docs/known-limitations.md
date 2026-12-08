@@ -98,7 +98,9 @@ Assistant, see [xomtra with ha-mcp](setup/with-ha-mcp.md).
 
 ## Data and security
 
-- xomtra sends none of your data anywhere. Two requests leave the installation:
+- xomtra sends none of your data anywhere. Apart from the connections you set up
+  yourself (Home Assistant, the sign-in provider such as Entra ID, certificates for
+  access from the internet), two requests leave the installation:
   - the news request, on by default and can be turned off: once a day the admin GUI
     downloads signed news from `news.xomtra.com`, sending only its version and edition
     and an anonymous daily count mark, no ID ([news.md](setup/news.md));

@@ -613,9 +613,10 @@ decides whether such a file is trusted is in `hacore.news`.
   the D1 table `daily(day, version, edition, count)`, which is kept. The IP address is
   used only in memory for a rate limit (10 requests a minute); above it the file is
   still served, only not counted. User guide: [setup/news.md](setup/news.md).
-- **Nothing to the model (planned with the storage).** News will be shown only in the
-  admin GUI, and the MCP server's database role will get no privilege on it (ADR 075 §6,
-  ADR 090).
+- **Nothing to the model.** News are shown only in the admin GUI. Only the admin's
+  database role reaches the schema `news`; the MCP server's role (`xomtra_audit`), the other roles and
+  `public` have no privilege on it (ADR 075 §6, ADR 090; test
+  `test_no_role_but_the_admin_reaches_schema_news` in `packages/hacore/tests/test_news_negative_fetch.py`).
 
 ## Not decided yet
 
