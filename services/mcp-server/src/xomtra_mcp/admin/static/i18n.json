@@ -56,10 +56,10 @@
  "text": {
   "cs": {
    "(max 300)": "(max. 300)",
-   "). In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": "). Ve veřejném režimu se Claude připojuje přes OAuth (docs/setup/claude-connector.md).",
+   ") and in the public mode with Home Assistant sign-in. In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": ") a ve veřejném režimu s přihlášením přes Home Assistant. Ve veřejném režimu se Claude připojuje přes OAuth (docs/setup/claude-connector.md).",
    "+ Bearer token": "+ bearer token",
    "+ Issue a token": "+ Vydat token",
-   ", see docs/setup/local-access.md). In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": ", viz docs/setup/local-access.md). Ve veřejném režimu se Claude připojuje přes OAuth (docs/setup/claude-connector.md).",
+   ", see docs/setup/local-access.md) and in the public mode with Home Assistant sign-in. In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": ", viz docs/setup/local-access.md) a ve veřejném režimu s přihlášením přes Home Assistant. Ve veřejném režimu se Claude připojuje přes OAuth (docs/setup/claude-connector.md).",
    "1 request": "1 požadavek",
    "2 answer": "2 odpověď",
    "2 answer: data,": "2 odpověď: data,",
@@ -600,15 +600,16 @@
    "The pairing code has six digits.": "Párovací kód má šest číslic.",
    "The connector cannot be confirmed.": "Konektor nejde potvrdit.",
    "Copy a pairing code only from your own chat with the assistant. Never enter a code that someone else sent you: it would give them your access.": "Párovací kód opisuj jen z vlastního chatu s asistentem. Nikdy nezadávej kód, který ti poslal někdo jiný: dal bys mu svůj přístup.",
-   "Only the owner of a connector or an admin confirms it, and an owner who is no admin only with their own role. Check your role on the page Users.": "Konektor potvrzuje jeho vlastník nebo admin; vlastník, který není admin, jen svou vlastní rolí. Svou roli ověř na stránce Uživatelé."
+   "Only the owner of a connector or an admin confirms it, and an owner who is no admin only with their own role. Check your role on the page Users.": "Konektor potvrzuje jeho vlastník nebo admin; vlastník, který není admin, jen svou vlastní rolí. Svou roli ověř na stránce Uživatelé.",
+   "In the public mode a token works from the internet too: give it a short validity and revoke a token you no longer use.": "Ve veřejném režimu token funguje i z internetu: dej mu krátkou platnost a odvolej token, který už nepoužíváš."
   },
   "de": {
    "(max 300)": "(max. 300)",
-   "). In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": "). Im öffentlichen Modus verbindet sich Claude per OAuth (docs/setup/claude-connector.md).",
+   ") and in the public mode with Home Assistant sign-in. In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": ") und im öffentlichen Modus mit Anmeldung über Home Assistant. Im öffentlichen Modus verbindet sich Claude per OAuth (docs/setup/claude-connector.md).",
    "+ Bearer token": "+ Bearer-Token",
    "+ Issue a token": "+ Token ausstellen",
    "+ token": "+ Token",
-   ", see docs/setup/local-access.md). In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": ", siehe docs/setup/local-access.md). Im öffentlichen Modus verbindet sich Claude per OAuth (docs/setup/claude-connector.md).",
+   ", see docs/setup/local-access.md) and in the public mode with Home Assistant sign-in. In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": ", siehe docs/setup/local-access.md) und im öffentlichen Modus mit Anmeldung über Home Assistant. Im öffentlichen Modus verbindet sich Claude per OAuth (docs/setup/claude-connector.md).",
    "1 request": "1 Anfrage",
    "2 answer": "2 Antwort",
    "2 answer: data,": "2 Antwort: Daten,",
@@ -1150,14 +1151,15 @@
    "The pairing code has six digits.": "Der Kopplungscode hat sechs Ziffern.",
    "The connector cannot be confirmed.": "Der Connector kann nicht bestätigt werden.",
    "Copy a pairing code only from your own chat with the assistant. Never enter a code that someone else sent you: it would give them your access.": "Übernimm einen Kopplungscode nur aus deinem eigenen Chat mit dem Assistenten. Gib nie einen Code ein, den dir jemand anderes geschickt hat: Du würdest ihm deinen Zugriff geben.",
-   "Only the owner of a connector or an admin confirms it, and an owner who is no admin only with their own role. Check your role on the page Users.": "Einen Connector bestätigt sein Besitzer oder ein Admin; ein Besitzer, der kein Admin ist, nur mit seiner eigenen Rolle. Prüfe deine Rolle auf der Seite Benutzer."
+   "Only the owner of a connector or an admin confirms it, and an owner who is no admin only with their own role. Check your role on the page Users.": "Einen Connector bestätigt sein Besitzer oder ein Admin; ein Besitzer, der kein Admin ist, nur mit seiner eigenen Rolle. Prüfe deine Rolle auf der Seite Benutzer.",
+   "In the public mode a token works from the internet too: give it a short validity and revoke a token you no longer use.": "Im öffentlichen Modus funktioniert ein Token auch aus dem Internet: gib ihm eine kurze Gültigkeit und widerrufe Tokens, die du nicht mehr nutzt."
   },
   "nl": {
    "(max 300)": "(max. 300)",
-   "). In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": "). In de openbare modus verbindt Claude via OAuth (docs/setup/claude-connector.md).",
+   ") and in the public mode with Home Assistant sign-in. In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": ") en in de openbare modus met aanmelding via Home Assistant. In de openbare modus verbindt Claude via OAuth (docs/setup/claude-connector.md).",
    "+ Bearer token": "+ bearer-token",
    "+ Issue a token": "+ Token uitgeven",
-   ", see docs/setup/local-access.md). In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": ", zie docs/setup/local-access.md). In de openbare modus verbindt Claude via OAuth (docs/setup/claude-connector.md).",
+   ", see docs/setup/local-access.md) and in the public mode with Home Assistant sign-in. In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": ", zie docs/setup/local-access.md) en in de openbare modus met aanmelding via Home Assistant. In de openbare modus verbindt Claude via OAuth (docs/setup/claude-connector.md).",
    "1 request": "1 verzoek",
    "2 answer": "2 antwoord",
    "2 answer: data,": "2 antwoord: data,",
@@ -1698,14 +1700,15 @@
    "The pairing code has six digits.": "De koppelcode heeft zes cijfers.",
    "The connector cannot be confirmed.": "De connector kan niet worden bevestigd.",
    "Copy a pairing code only from your own chat with the assistant. Never enter a code that someone else sent you: it would give them your access.": "Neem een koppelcode alleen over uit je eigen chat met de assistent. Voer nooit een code in die iemand anders je stuurde: je zou die persoon je toegang geven.",
-   "Only the owner of a connector or an admin confirms it, and an owner who is no admin only with their own role. Check your role on the page Users.": "Een connector wordt bevestigd door de eigenaar of een admin; een eigenaar die geen admin is alleen met de eigen rol. Controleer je rol op de pagina Gebruikers."
+   "Only the owner of a connector or an admin confirms it, and an owner who is no admin only with their own role. Check your role on the page Users.": "Een connector wordt bevestigd door de eigenaar of een admin; een eigenaar die geen admin is alleen met de eigen rol. Controleer je rol op de pagina Gebruikers.",
+   "In the public mode a token works from the internet too: give it a short validity and revoke a token you no longer use.": "In de openbare modus werkt een token ook vanaf internet: geef het een korte geldigheid en trek een token in dat je niet meer gebruikt."
   },
   "pl": {
    "(max 300)": "(maks. 300)",
-   "). In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": "). W trybie publicznym Claude łączy się przez OAuth (docs/setup/claude-connector.md).",
+   ") and in the public mode with Home Assistant sign-in. In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": ") oraz w trybie publicznym z logowaniem przez Home Assistant. W trybie publicznym Claude łączy się przez OAuth (docs/setup/claude-connector.md).",
    "+ Bearer token": "+ token bearer",
    "+ Issue a token": "+ Wydaj token",
-   ", see docs/setup/local-access.md). In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": ", zob. docs/setup/local-access.md). W trybie publicznym Claude łączy się przez OAuth (docs/setup/claude-connector.md).",
+   ", see docs/setup/local-access.md) and in the public mode with Home Assistant sign-in. In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md).": ", zob. docs/setup/local-access.md) oraz w trybie publicznym z logowaniem przez Home Assistant. W trybie publicznym Claude łączy się przez OAuth (docs/setup/claude-connector.md).",
    "1 request": "1 żądanie",
    "2 answer": "2 odpowiedź",
    "2 answer: data,": "2 odpowiedź: dane,",
@@ -2248,7 +2251,8 @@
    "The pairing code has six digits.": "Kod parowania ma sześć cyfr.",
    "The connector cannot be confirmed.": "Konektora nie można potwierdzić.",
    "Copy a pairing code only from your own chat with the assistant. Never enter a code that someone else sent you: it would give them your access.": "Przepisuj kod parowania tylko z własnego czatu z asystentem. Nigdy nie wpisuj kodu, który przysłał ci ktoś inny: dałbyś mu swój dostęp.",
-   "Only the owner of a connector or an admin confirms it, and an owner who is no admin only with their own role. Check your role on the page Users.": "Konektor potwierdza jego właściciel lub admin; właściciel, który nie jest adminem, tylko własną rolą. Sprawdź swoją rolę na stronie Użytkownicy."
+   "Only the owner of a connector or an admin confirms it, and an owner who is no admin only with their own role. Check your role on the page Users.": "Konektor potwierdza jego właściciel lub admin; właściciel, który nie jest adminem, tylko własną rolą. Sprawdź swoją rolę na stronie Użytkownicy.",
+   "In the public mode a token works from the internet too: give it a short validity and revoke a token you no longer use.": "W trybie publicznym token działa także z internetu: nadaj mu krótką ważność i unieważnij token, którego już nie używasz."
   }
  },
  "th": {
