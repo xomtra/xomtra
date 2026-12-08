@@ -174,7 +174,8 @@ never the code); a confirmation whose answer cannot be audited is disconnected a
 only their own connectors (`admin:connector_disconnect_attempt` before,
 `admin:connector_disconnect` after; no audit, no disconnect).
 
-**Connector clients** (ADR 126 E). A client registers (DCR) only with `https` or loopback
+**Connector clients** (ADR 126 E; sign-in with Home Assistant, Entra follows with its
+own connector model, where today only CIMD is off). A client registers (DCR) only with `https` or loopback
 `http://127.0.0.1` / `http://[::1]` callbacks: exact URIs without wildcard, fragment or
 user info, at most 2000 characters and at most five per client. An authorization uses
 only a callback of that client's own registration, also for registrations stored before
