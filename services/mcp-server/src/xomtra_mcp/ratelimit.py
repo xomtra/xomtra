@@ -9,7 +9,8 @@ with the first request of a network:
   when it comes in and is given back unless it ends in 401, so concurrent requests are
   limited too). A network over the limit gets 429 before its bearer is verified when it
   sends anything but a bearer shaped like a JWT, so a flood of wrong ``xmt_`` tokens no
-  longer reaches the token store (L6 of #285). A JWT-shaped bearer (a connector's)
+  longer reaches the token store (L6 of #285). An IPv6 client also counts in its /48
+  (300 a minute), so rotating /64s within one /48 gains little. A JWT-shaped bearer (a connector's)
   always reaches authentication, whose signature check needs no store: a network
   shared by many users (Claude's servers) cannot lock out a valid connector (review M1).
 
@@ -61,6 +62,9 @@ REGISTER = Limit("register", 5, 3600)
 TOKEN = Limit("token", 30, 60)
 BROWSER = Limit("authorize", 30, 60)
 MCP = Limit("mcp_unauthorized", 60, 60, only_unauthorized=True)
+# The /48 of an IPv6 /mcp client as well: one /48 holds 65,536 /64s, so rotating within
+# it would pass the /64 limit (review O299-1 of #299). Five /64s' worth a minute.
+MCP_WIDE = Limit("mcp_unauthorized_48", 300, 60, only_unauthorized=True)
 
 
 def limit_for(path: str) -> Limit | None:
@@ -73,6 +77,13 @@ def limit_for(path: str) -> Limit | None:
     if path == "/mcp" or path.startswith("/mcp/"):
         return MCP
     return None
+
+
+def wide_network(address: str | None) -> str | None:
+    """The /48 of an IPv6 address, or None for IPv4 and no address."""
+    if address is None or ipaddress.ip_address(address).version != 6:
+        return None
+    return str(ipaddress.ip_network(f"{address}/48", strict=False))
 
 
 def network(address: str | None) -> str:
@@ -150,7 +161,7 @@ class RateLimit:
         self.proxy = proxy or TrustedProxy(None)
         self.clock = clock
         self.counters = {
-            limit.name: Counters(limit, cap) for limit in (REGISTER, TOKEN, BROWSER, MCP)
+            limit.name: Counters(limit, cap) for limit in (REGISTER, TOKEN, BROWSER, MCP, MCP_WIDE)
         }
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -158,34 +169,43 @@ class RateLimit:
         if limit is None:
             await self.app(scope, receive, send)
             return
-        key = network(await self._client(scope))
-        counters = self.counters[limit.name]
+        address = await self._client(scope)
+        key = network(address)
+        counted = [(self.counters[limit.name], key)]
+        if limit is MCP and (wide := wide_network(address)) is not None:
+            counted.append((self.counters[MCP_WIDE.name], wide))
         now = self.clock()
-        wait = counters.retry_after(key, now)
-        if wait is not None and (not limit.only_unauthorized or _lockable(scope)):
-            if counters.first_refusal(key, now):
-                logger.warning("Request limit %s reached for %s", limit.name, key)
-            await _too_many(send, wait)
+        over = [(c, k, w) for c, k in counted if (w := c.retry_after(k, now)) is not None]
+        if over and (not limit.only_unauthorized or _lockable(scope)):
+            for counters, k, _ in over:
+                if counters.first_refusal(k, now):
+                    logger.warning("Request limit %s reached for %s", counters.limit.name, k)
+            await _too_many(send, max(w for _, _, w in over))
             return
-        counters.add(key, now)
+        for counters, k in counted:
+            counters.add(k, now)
         if not limit.only_unauthorized:
             await self.app(scope, receive, send)
             return
         answered = False
+
+        def give_back() -> None:
+            for counters, k in counted:
+                counters.give_back(k, self.clock())
 
         async def counting(message: Message) -> None:
             nonlocal answered
             if message["type"] == "http.response.start":
                 answered = True
                 if message["status"] != 401:
-                    counters.give_back(key, self.clock())
+                    give_back()
             await send(message)
 
         try:
             await self.app(scope, receive, counting)
         finally:
             if not answered:
-                counters.give_back(key, self.clock())
+                give_back()
 
     async def _client(self, scope: Scope) -> str | None:
         client = scope.get("client")

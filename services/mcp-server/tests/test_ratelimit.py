@@ -118,17 +118,19 @@ async def test_only_unauthorized_answers_count_on_mcp() -> None:
 async def test_the_client_header_counts_only_from_the_trusted_proxy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(tokens.socket, "getaddrinfo", lambda *_: [(0, 0, 0, "", ("10.89.0.2", 0))])
+    monkeypatch.setattr(
+        tokens.socket, "getaddrinfo", lambda *_: [(0, 0, 0, "", ("198.51.100.2", 0))]
+    )
     inner = App()
     app = RateLimit(inner, proxy=TrustedProxy("caddy"), clock=Clock())
-    async with _client(app, "10.89.0.2") as caddy:
+    async with _client(app, "198.51.100.2") as caddy:
         for i in range(5):
             response = await caddy.post("/register", headers={"x-forwarded-for": f"192.0.2.{i}"})
             assert response.status_code == 200
         far = {"x-forwarded-for": "198.51.100.200, 192.0.2.1"}  # Caddy appends the last
         assert (await caddy.post("/register", headers=far)).status_code == 200
     # Another container cannot pick an address: its own counts.
-    async with _client(app, "10.89.0.7") as other:
+    async with _client(app, "198.51.100.7") as other:
         for i in range(5):
             response = await other.post("/register", headers={"x-forwarded-for": f"203.0.113.{i}"})
             assert response.status_code == 200
@@ -322,9 +324,11 @@ async def test_a_failed_proxy_lookup_is_tried_again_soon(monkeypatch: pytest.Mon
     before = time.monotonic()
     assert await proxy.addresses() == frozenset()
     assert proxy._found[0] <= before + 6
-    monkeypatch.setattr(tokens.socket, "getaddrinfo", lambda *_: [(0, 0, 0, "", ("10.89.0.2", 0))])
+    monkeypatch.setattr(
+        tokens.socket, "getaddrinfo", lambda *_: [(0, 0, 0, "", ("198.51.100.2", 0))]
+    )
     proxy._found = (0.0, frozenset())
-    assert await proxy.addresses() == frozenset({"10.89.0.2"})
+    assert await proxy.addresses() == frozenset({"198.51.100.2"})
     assert proxy._found[0] >= before + 59
 
 
@@ -352,3 +356,19 @@ async def test_the_store_budget_counts_every_call_over_time(
         per_minute.append(store.verified - before)
     assert max(per_minute) <= 12
     assert min(per_minute) >= tokens.STORE_CALLS_PER_MINUTE
+
+
+async def test_rotating_64s_within_one_48_is_limited_too() -> None:
+    """Review O299-1 of #299: a /48 holds 65,536 /64s; its own counter caps wrong bearers
+    from all of them at 300 a minute, and another /48 is not affected."""
+    inner, clock = App(401), Clock()
+    app = RateLimit(inner, clock=clock)
+    for i in range(400):
+        async with _client(app, f"2001:db8:7:{i:x}::1") as http:
+            await http.post("/mcp", headers={"authorization": "Bearer xmt_wrong"})
+    assert inner.calls == 300
+    async with _client(app, "2001:db8:8::1") as http:
+        assert (await http.post("/mcp")).status_code == 401
+    clock.now += 60
+    async with _client(app, "2001:db8:7:ffff::1") as http:
+        assert (await http.post("/mcp")).status_code == 401
