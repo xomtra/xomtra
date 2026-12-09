@@ -514,7 +514,7 @@
    "xomtra reads the users of Home Assistant every 5 minutes: removed or deactivated users and changed administrator rights take effect within minutes.": "xomtra čte uživatele Home Assistantu každých 5 minut: odebraní nebo deaktivovaní uživatelé a změněná práva administrátora platí do několika minut.",
    "xomtra does not see the users of Home Assistant (its Home Assistant token has no administrator rights). When you remove or deactivate someone in Home Assistant, also click Disconnect everywhere for them here.": "xomtra nevidí uživatele Home Assistantu (její token Home Assistantu nemá práva administrátora). Když v Home Assistantu někoho odeberete nebo deaktivujete, klikněte u něj i tady na Odpojit všude.",
    "Entra ID users": "Uživatelé Entra ID",
-   "Entra ID says who someone is, xomtra gives the role; app roles in Entra are not needed (a new user's app role is taken over once, at the first sign-in). A user appears in this list after their first sign-in and has no access until you give them a role here. You cannot change your own role.": "Entra ID říká, kdo kdo je, roli dává xomtra; role aplikace v Entra nejsou potřeba (roli aplikace nového uživatele xomtra převezme jednou, při prvním přihlášení). Uživatel se v seznamu objeví po svém prvním přihlášení a nemá přístup, dokud mu tu nedáte roli. Svou vlastní roli změnit nemůžete.",
+   "Entra ID says who someone is, xomtra gives the role; app roles in Entra give no role in xomtra and are not needed. A user appears in this list after their first sign-in and has no access until you give them a role here. You cannot change your own role.": "Entra ID říká, kdo je kdo, roli dává xomtra; role aplikace v Entra v xomtře žádnou roli nedávají a nejsou potřeba. Uživatel se v seznamu objeví po prvním přihlášení a nemá přístup, dokud mu tu roli nedáš. Svou vlastní roli změnit nemůžeš.",
    "With Entra ID, Entra says who someone is and xomtra gives the role, on the page": "S Entra ID říká Entra, kdo kdo je, a roli dává xomtra na stránce",
    "Applied daily at 03:30; the data files disappear about 8 days later. A value saved here wins over the installation's configuration and is used by the next run, without a restart. Reset hands the period back to the installation's configuration.": "Promazává se denně v 03:30; datové soubory zmizí zhruba o 8 dní později. Hodnota uložená tady má přednost před konfigurací instalace a použije ji příští běh, bez restartu. Tlačítko Výchozí vrátí dobu na hodnotu z konfigurace instalace.",
    "Held by old snapshots": "Drží staré snapshoty",
@@ -1091,7 +1091,7 @@
    "xomtra reads the users of Home Assistant every 5 minutes: removed or deactivated users and changed administrator rights take effect within minutes.": "xomtra liest die Benutzer von Home Assistant alle 5 Minuten: Entfernte oder deaktivierte Benutzer und geänderte Administratorrechte gelten innerhalb von Minuten.",
    "xomtra does not see the users of Home Assistant (its Home Assistant token has no administrator rights). When you remove or deactivate someone in Home Assistant, also click Disconnect everywhere for them here.": "xomtra sieht die Benutzer von Home Assistant nicht (sein Home-Assistant-Token hat keine Administratorrechte). Wenn Sie jemanden in Home Assistant entfernen oder deaktivieren, klicken Sie auch hier bei ihm auf Überall trennen.",
    "Entra ID users": "Benutzer von Entra ID",
-   "Entra ID says who someone is, xomtra gives the role; app roles in Entra are not needed (a new user's app role is taken over once, at the first sign-in). A user appears in this list after their first sign-in and has no access until you give them a role here. You cannot change your own role.": "Entra ID sagt, wer jemand ist, xomtra gibt die Rolle; App-Rollen in Entra sind nicht nötig (die App-Rolle eines neuen Benutzers wird einmal übernommen, bei der ersten Anmeldung). Ein Benutzer erscheint nach seiner ersten Anmeldung in dieser Liste und hat keinen Zugang, bis Sie ihm hier eine Rolle geben. Ihre eigene Rolle können Sie nicht ändern.",
+   "Entra ID says who someone is, xomtra gives the role; app roles in Entra give no role in xomtra and are not needed. A user appears in this list after their first sign-in and has no access until you give them a role here. You cannot change your own role.": "Entra ID sagt, wer jemand ist, die Rolle gibt xomtra; App-Rollen in Entra geben in xomtra keine Rolle und werden nicht gebraucht. Ein Benutzer erscheint nach seiner ersten Anmeldung in dieser Liste und hat keinen Zugriff, bis du ihm hier eine Rolle gibst. Deine eigene Rolle kannst du nicht ändern.",
    "With Entra ID, Entra says who someone is and xomtra gives the role, on the page": "Mit Entra ID sagt Entra, wer jemand ist, und xomtra gibt die Rolle, auf der Seite",
    "Applied daily at 03:30; the data files disappear about 8 days later. A value saved here wins over the installation's configuration and is used by the next run, without a restart. Reset hands the period back to the installation's configuration.": "Wird täglich um 03:30 angewendet; die Datendateien verschwinden etwa 8 Tage später. Ein hier gespeicherter Wert hat Vorrang vor der Konfiguration der Installation und gilt ab dem nächsten Lauf, ohne Neustart. Zurücksetzen gibt die Dauer an die Konfiguration der Installation zurück.",
    "Held by old snapshots": "Von alten Snapshots belegt",
@@ -1666,7 +1666,7 @@
    "xomtra reads the users of Home Assistant every 5 minutes: removed or deactivated users and changed administrator rights take effect within minutes.": "xomtra leest de gebruikers van Home Assistant elke 5 minuten: verwijderde of gedeactiveerde gebruikers en gewijzigde beheerdersrechten gelden binnen enkele minuten.",
    "xomtra does not see the users of Home Assistant (its Home Assistant token has no administrator rights). When you remove or deactivate someone in Home Assistant, also click Disconnect everywhere for them here.": "xomtra ziet de gebruikers van Home Assistant niet (zijn Home Assistant-token heeft geen beheerdersrechten). Als u iemand in Home Assistant verwijdert of deactiveert, klik dan ook hier bij die persoon op Overal ontkoppelen.",
    "Entra ID users": "Gebruikers van Entra ID",
-   "Entra ID says who someone is, xomtra gives the role; app roles in Entra are not needed (a new user's app role is taken over once, at the first sign-in). A user appears in this list after their first sign-in and has no access until you give them a role here. You cannot change your own role.": "Entra ID zegt wie iemand is, xomtra geeft de rol; app-rollen in Entra zijn niet nodig (de app-rol van een nieuwe gebruiker wordt één keer overgenomen, bij de eerste aanmelding). Een gebruiker verschijnt in deze lijst na de eerste aanmelding en heeft geen toegang tot u hem hier een rol geeft. Uw eigen rol kunt u niet wijzigen.",
+   "Entra ID says who someone is, xomtra gives the role; app roles in Entra give no role in xomtra and are not needed. A user appears in this list after their first sign-in and has no access until you give them a role here. You cannot change your own role.": "Entra ID zegt wie iemand is, xomtra geeft de rol; app-rollen in Entra geven geen rol in xomtra en zijn niet nodig. Een gebruiker verschijnt na de eerste aanmelding in deze lijst en heeft geen toegang tot je hier een rol geeft. Je eigen rol kun je niet wijzigen.",
    "With Entra ID, Entra says who someone is and xomtra gives the role, on the page": "Met Entra ID zegt Entra wie iemand is en geeft xomtra de rol, op de pagina",
    "Applied daily at 03:30; the data files disappear about 8 days later. A value saved here wins over the installation's configuration and is used by the next run, without a restart. Reset hands the period back to the installation's configuration.": "Dagelijks toegepast om 03:30; de gegevensbestanden verdwijnen ongeveer 8 dagen later. Een hier opgeslagen waarde gaat voor de configuratie van de installatie en geldt vanaf de volgende run, zonder herstart. Reset zet de periode terug op de configuratie van de installatie.",
    "Held by old snapshots": "In gebruik door oude snapshots",
@@ -2243,7 +2243,7 @@
    "xomtra reads the users of Home Assistant every 5 minutes: removed or deactivated users and changed administrator rights take effect within minutes.": "xomtra odczytuje użytkowników Home Assistanta co 5 minut: usunięci lub dezaktywowani użytkownicy i zmienione uprawnienia administratora obowiązują w ciągu kilku minut.",
    "xomtra does not see the users of Home Assistant (its Home Assistant token has no administrator rights). When you remove or deactivate someone in Home Assistant, also click Disconnect everywhere for them here.": "xomtra nie widzi użytkowników Home Assistanta (jej token Home Assistanta nie ma uprawnień administratora). Gdy usuniesz lub dezaktywujesz kogoś w Home Assistancie, kliknij też tutaj przy nim Rozłącz wszędzie.",
    "Entra ID users": "Użytkownicy Entra ID",
-   "Entra ID says who someone is, xomtra gives the role; app roles in Entra are not needed (a new user's app role is taken over once, at the first sign-in). A user appears in this list after their first sign-in and has no access until you give them a role here. You cannot change your own role.": "Entra ID mówi, kim ktoś jest, rolę nadaje xomtra; role aplikacji w Entra nie są potrzebne (rola aplikacji nowego użytkownika jest przejmowana raz, przy pierwszym logowaniu). Użytkownik pojawia się na liście po pierwszym logowaniu i nie ma dostępu, dopóki nie nadasz mu tutaj roli. Nie możesz zmienić własnej roli.",
+   "Entra ID says who someone is, xomtra gives the role; app roles in Entra give no role in xomtra and are not needed. A user appears in this list after their first sign-in and has no access until you give them a role here. You cannot change your own role.": "Entra ID mówi, kim ktoś jest, rolę nadaje xomtra; role aplikacji w Entra nie dają w xomtrze żadnej roli i nie są potrzebne. Użytkownik pojawia się na tej liście po pierwszym logowaniu i nie ma dostępu, dopóki nie nadasz mu tu roli. Własnej roli nie możesz zmienić.",
    "With Entra ID, Entra says who someone is and xomtra gives the role, on the page": "Z Entra ID to Entra mówi, kim ktoś jest, a rolę nadaje xomtra, na stronie",
    "Applied daily at 03:30; the data files disappear about 8 days later. A value saved here wins over the installation's configuration and is used by the next run, without a restart. Reset hands the period back to the installation's configuration.": "Stosowane codziennie o 03:30; pliki danych znikają około 8 dni później. Wartość zapisana tutaj ma pierwszeństwo przed konfiguracją instalacji i zostanie użyta przy następnym uruchomieniu, bez restartu. Reset przywraca okres z konfiguracji instalacji.",
    "Held by old snapshots": "Zajęte przez stare snapshoty",
@@ -2448,7 +2448,8 @@
    "sees": "vidí",
    "time zone": "časové pásmo",
    "platform": "platforma",
-   "state": "stav"
+   "state": "stav",
+   "last address": "poslední adresa"
   },
   "de": {
    "allowed": "erlaubt",
@@ -2538,7 +2539,8 @@
    "sees": "sieht",
    "time zone": "Zeitzone",
    "platform": "Plattform",
-   "state": "Status"
+   "state": "Status",
+   "last address": "letzte Adresse"
   },
   "nl": {
    "allowed": "toegestaan",
@@ -2628,7 +2630,8 @@
    "sees": "ziet",
    "time zone": "tijdzone",
    "platform": "platform",
-   "state": "status"
+   "state": "status",
+   "last address": "laatste adres"
   },
   "pl": {
    "allowed": "dozwolone",
@@ -2718,7 +2721,8 @@
    "sees": "widzi",
    "time zone": "strefa czasowa",
    "platform": "platforma",
-   "state": "stan"
+   "state": "stan",
+   "last address": "ostatni adres"
   }
  }
 }

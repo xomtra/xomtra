@@ -128,7 +128,9 @@ def build_auth(
         if tokens is None and dsn is None:
             raise RuntimeError("Local access needs the audit database")  # guarded by Settings
         logger.info("Local access: personal tokens only, no OAuth")
-        return PersonalTokenVerifier(tokens or PostgresTokenStore(str(dsn)))
+        return PersonalTokenVerifier(
+            tokens or PostgresTokenStore(str(dsn)), trusted_proxy=settings.trusted_proxy
+        )
     signing_key, base_url = settings.jwt_signing_key, settings.base_url
     if settings.auth_mode == "ha":
         ha_url, auth_url = settings.ha_url, settings.browser_ha_url
@@ -149,7 +151,9 @@ def build_auth(
             access_token_minutes=settings.access_token_minutes,
             audit=audit or build_audit(settings),
             # ADR 126 (O16): personal tokens on /mcp too, from the same audit database.
-            tokens=PersonalTokenVerifier(tokens or PostgresTokenStore(str(dsn)))
+            tokens=PersonalTokenVerifier(
+                tokens or PostgresTokenStore(str(dsn)), trusted_proxy=settings.trusted_proxy
+            )
             if tokens is not None or dsn
             else None,
         )

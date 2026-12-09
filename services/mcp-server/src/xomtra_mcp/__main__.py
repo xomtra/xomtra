@@ -47,7 +47,15 @@ def main() -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
     server = create_server(settings, data=build_data(settings))
-    server.run(transport="http", host=settings.host, port=settings.port, show_banner=False)
+    # The token verifier alone reads the client header, and only from the proxy it is
+    # given; uvicorn's own proxy headers would also trust the loopback (N296-3).
+    server.run(
+        transport="http",
+        host=settings.host,
+        port=settings.port,
+        show_banner=False,
+        uvicorn_config={"proxy_headers": False},
+    )
 
 
 if __name__ == "__main__":

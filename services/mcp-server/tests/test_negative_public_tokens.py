@@ -88,7 +88,7 @@ class StubData:
 
 
 class DownStore(MemoryTokenStore):
-    def verify(self, digest: bytes) -> TokenInfo | None:
+    def verify(self, digest: bytes, client_ip: str | None = None) -> TokenInfo | None:
         raise TokenStoreError("down")
 
 

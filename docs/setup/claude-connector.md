@@ -45,14 +45,20 @@ fixed combination: admin through HA Ingress, MCP with personal tokens.)
 
 What changes when you switch to public:
 
-- Claude Desktop extensions and Claude Code with personal tokens **stop working**:
-  Caddy lets `/mcp` through only from Claude's IP ranges. Use the claude.ai connector
+- Claude Desktop extensions and Claude Code with personal tokens **stop working** for
+  now: Caddy lets `/mcp` through only from Claude's IP ranges. Use the claude.ai connector
   instead (it also appears in Claude Desktop when you are signed in with the same
-  account).
-- The page **MCP tokens** explains that tokens belong to the local mode and lists the
-  sign-ins of the Claude connector with **Disconnect** (with the Home Assistant sign-in;
-  with Entra ID see [the connector with Entra ID](entra-app-registration.md#the-claude-connector-with-entra-id)); issued tokens stay stored and work
-  again if you switch back (unless they expired or you revoked them).
+  account). With the Home Assistant sign-in `/mcp` takes personal tokens in the public
+  mode too, so once the public reach replaces the IP filter (ADR 126), Claude Code
+  connects with a personal token. (Not verified yet: a connector sign-in of Claude Code
+  would likely register a `localhost` callback, which the client rules refuse.)
+- With the Home Assistant sign-in, the page **MCP tokens** lists, issues and revokes
+  personal tokens, with the time and client address of their last use and a warning that
+  a token works from the internet, and lists the sign-ins of the Claude connector with
+  **Disconnect**. With Entra ID it explains that tokens belong to the local mode (see
+  [the connector with Entra ID](entra-app-registration.md#the-claude-connector-with-entra-id));
+  issued tokens stay stored and work again if you switch back (unless they expired or
+  you revoked them).
 - The page **Users** shows who may use the connector.
 
 ## 0. Requirements

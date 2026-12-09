@@ -2036,13 +2036,24 @@ class AdminApp:
                     t.created_at,
                     t.expires_at,
                     t.last_used_at,
+                    t.last_ip,
                     action,
                 ]
             )
         listing = table(
-            ["id", "user", "description", "role", "created", "expires", "last used", ""],
+            [
+                "id",
+                "user",
+                "description",
+                "role",
+                "created",
+                "expires",
+                "last used",
+                "last address",
+                "",
+            ],
             rows,
-            trusted_html={3, 7},
+            trusted_html={3, 8},
         )
         public = self._connectors_shown()
         reach = (
@@ -2350,10 +2361,9 @@ class AdminApp:
         return (
             "<h2>Entra ID users</h2>"
             "<p class=muted>Entra ID says who someone is, xomtra gives the role; app roles "
-            "in Entra are not needed (a new user's app role is taken over once, at the "
-            "first sign-in). A user appears in this list after their first sign-in and "
-            "has no access until you give them a role here. You cannot change your own "
-            "role.</p>"
+            "in Entra give no role in xomtra and are not needed. A user appears in this "
+            "list after their first sign-in and has no access until you give them a role "
+            "here. You cannot change your own role.</p>"
             + table(["user", "account", "last seen", "role", ""], rows, trusted_html={3, 4})
         )
 

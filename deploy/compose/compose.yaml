@@ -263,6 +263,10 @@ services:
       # Read only by permissions (ADR 107 point 2): its own catalog role and S3 identity.
       XOMTRA_LAKE_PG_USER: ducklake_reader
       XOMTRA_SECRETS_FILE: /secrets/mcp.env
+      # The client address behind Caddy, for the last use of a personal token (ADR 126
+      # O16): only from Caddy's own address is X-Forwarded-For taken (Caddy sets it itself
+      # and drops one sent by the client); any other peer gets its own address recorded.
+      XOMTRA_TRUSTED_PROXY: caddy
       XOMTRA_AUTH_MODE: ${XOMTRA_AUTH_MODE:-ha}
       XOMTRA_ACCESS_MODE: ${XOMTRA_ACCESS_MODE:-local}
       XOMTRA_BASE_URL: ${XOMTRA_BASE_URL:-}
