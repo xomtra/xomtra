@@ -449,7 +449,7 @@ async def test_policy_takes_entra_roles_from_xomtra() -> None:
 
 async def test_personal_token_verifier_store_down() -> None:
     class Down(MemoryTokenStore):
-        def verify(self, digest: bytes) -> Any:
+        def verify(self, digest: bytes, client_ip: str | None = None) -> Any:
             raise TokenStoreError("down")
 
     with pytest.raises(TokenVerificationError):

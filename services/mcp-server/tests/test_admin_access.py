@@ -233,6 +233,7 @@ async def test_tokens_in_the_public_mode_with_ha_sign_in(fake_ha: tuple[FakeHA, 
         page = await client.get("/admin/tokens")
         assert "only in the local access mode" not in page.text
         assert "works from the internet too" in page.text
+        assert "<th>last address</th>" in page.text  # ADR 126 O16 (PR 4a-3b)
         resp = await client.post(
             "/admin/tokens/issue",
             data={"description": "phone", "role": "xomtra.Reader", "days": "30"},

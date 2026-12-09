@@ -889,9 +889,9 @@ class PostgresAccessStore:
 class EntraRoles:
     """The role xomtra gives an Entra user (ADR 097 B1), cached for ``ttl`` seconds.
 
-    Entra's app roles are only the first role of a new user, taken at the first sign-in
-    to the admin GUI; a user first seen here waits without a role until then or until an
-    admin gives one. Without the database the caller gets no role (fail closed)."""
+    Entra's app roles give no role (ADR 126 O12, audit migration 0010): a user first
+    seen here waits without a role until an admin gives one on the page Users. Without
+    the database the caller gets no role (fail closed)."""
 
     def __init__(self, store: AccessStore, ttl: float = 30.0) -> None:
         self.store = store

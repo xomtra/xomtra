@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import ipaddress
 import secrets
 import threading
 import time
@@ -30,6 +31,7 @@ from typing import Any, Protocol
 
 from fastmcp.server.auth import TokenVerificationError, TokenVerifier
 from fastmcp.server.auth.auth import AccessToken
+from fastmcp.server.dependencies import get_http_request
 
 from xomtra_mcp.access import capped
 
@@ -64,6 +66,8 @@ class TokenInfo:
     user_principal: str | None = None
     # The role in force, as verify() found it (the user's role, at most ``role``).
     effective_role: str | None = None
+    # The client address of the last use (ADR 126 O16), as the MCP server saw it.
+    last_ip: str | None = None
 
     def active(self, now: datetime | None = None) -> bool:
         now = now or datetime.now(UTC)
@@ -75,7 +79,7 @@ class TokenStoreError(RuntimeError):
 
 
 class TokenStore(Protocol):
-    def verify(self, digest: bytes) -> TokenInfo | None: ...
+    def verify(self, digest: bytes, client_ip: str | None = None) -> TokenInfo | None: ...
 
     def issue(
         self,
@@ -102,11 +106,12 @@ class MemoryTokenStore:
     # user has the token's own role.
     role_of: Any = None
 
-    def verify(self, digest: bytes) -> TokenInfo | None:
+    def verify(self, digest: bytes, client_ip: str | None = None) -> TokenInfo | None:
         info = self.tokens.get(digest)
         if info is None or not info.active():
             return None
         info.last_used_at = datetime.now(UTC)
+        info.last_ip = client_ip or info.last_ip
         role: str | None = info.role
         if info.user_principal is not None and self.role_of is not None:
             role = capped(self.role_of(info.user_principal), info.role)
@@ -159,6 +164,8 @@ COLUMNS = (
     "id, owner, description, role, created_at, created_by, expires_at, revoked_at, "
     "revoked_by, last_used_at, user_principal"
 )
+# The page MCP tokens also shows the address of the last use (audit migration 0014).
+LISTED = COLUMNS + ", NULL, host(last_ip)"
 
 
 class PostgresTokenStore:
@@ -193,9 +200,10 @@ class PostgresTokenStore:
     def _info(row: tuple[Any, ...]) -> TokenInfo:
         return TokenInfo(*row)
 
-    def verify(self, digest: bytes) -> TokenInfo | None:
+    def verify(self, digest: bytes, client_ip: str | None = None) -> TokenInfo | None:
         rows = self._run(
-            f"SELECT {COLUMNS}, effective_role FROM access.verify_token(%s)", (digest,)
+            f"SELECT {COLUMNS}, effective_role FROM access.verify_token(%s, %s::inet)",
+            (digest, valid_ip(client_ip)),
         )
         return self._info(rows[0]) if rows else None
 
@@ -229,10 +237,10 @@ class PostgresTokenStore:
 
     def list(self, user_principal: str | None = None) -> list[TokenInfo]:
         if user_principal is None:
-            rows = self._run(f"SELECT {COLUMNS} FROM access.token ORDER BY created_at DESC", ())
+            rows = self._run(f"SELECT {LISTED} FROM access.token ORDER BY created_at DESC", ())
         else:
             rows = self._run(
-                f"SELECT {COLUMNS} FROM access.token WHERE user_principal = %s "
+                f"SELECT {LISTED} FROM access.token WHERE user_principal = %s "
                 "ORDER BY created_at DESC",
                 (user_principal,),
             )
@@ -247,6 +255,26 @@ class PostgresTokenStore:
         return bool(rows)
 
 
+def valid_ip(value: str | None) -> str | None:
+    """A client address as Postgres takes it, or None (never an error on a bad value)."""
+    if not value:
+        return None
+    try:
+        return str(ipaddress.ip_address(value))
+    except ValueError:
+        return None
+
+
+def client_ip() -> str | None:
+    """The client address of the HTTP request being authenticated, if there is one: the
+    peer as uvicorn sets it (behind Caddy from X-Forwarded-For of a trusted proxy)."""
+    try:
+        request = get_http_request()
+    except RuntimeError:
+        return None
+    return valid_ip(request.client.host) if request.client else None
+
+
 def expiry(days: int | None, now: datetime | None = None) -> datetime | None:
     return None if not days else (now or datetime.now(UTC)) + timedelta(days=days)
 
@@ -258,18 +286,20 @@ class PersonalTokenVerifier(TokenVerifier):
         super().__init__()
         self.store = store
         self.cache_seconds = cache_seconds
-        self._cache: dict[bytes, tuple[float, AccessToken | None]] = {}
+        self._cache: dict[tuple[bytes, str | None], tuple[float, AccessToken | None]] = {}
 
     async def verify_token(self, token: str) -> AccessToken | None:
         if not token.startswith(PREFIX):
             return None
         digest = token_hash(token)
+        ip = client_ip()
         now = time.monotonic()
-        cached = self._cache.get(digest)
+        # Per address: a use from another address reaches the store and is recorded.
+        cached = self._cache.get((digest, ip))
         if cached and cached[0] > now:
             return cached[1]
         try:
-            info = await asyncio.to_thread(self.store.verify, digest)
+            info = await asyncio.to_thread(self.store.verify, digest, ip)
         except TokenStoreError as err:
             raise TokenVerificationError("Token store unavailable") from err
         result = None
@@ -292,5 +322,5 @@ class PersonalTokenVerifier(TokenVerifier):
             )
         if len(self._cache) > 1000:
             self._cache = {k: v for k, v in self._cache.items() if v[0] > now}
-        self._cache[digest] = (now + self.cache_seconds, result)
+        self._cache[(digest, ip)] = (now + self.cache_seconds, result)
         return result

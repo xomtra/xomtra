@@ -95,7 +95,11 @@ scanners recognise leaked tokens.
 In the public mode with Home Assistant sign-in, `/mcp` also takes personal tokens (ADR 126
 O16): the shape of the bearer decides, so a bearer starting with `xmt_` is checked only
 against the token store and never as a connector's JWT. Until the public reach replaces
-the IP filter, `/mcp` stays reachable only from the allowed networks.
+the IP filter, `/mcp` stays reachable only from the allowed networks. Every verification
+records the client address of the last use (`access.token.last_ip`, audit migration
+0014; behind Caddy from the `X-Forwarded-For` that Caddy sets itself and that uvicorn
+takes from its peer, while only containers of the stack reach the port of `mcp`). A use from another address reaches the store at
+once, not after the 30-second cache, and the page MCP tokens shows it.
 
 **OAuth (public mode):** tokens that FastMCP issues to Claude are signed with
 `XOMTRA_JWT_SIGNING_KEY` (at least 32 characters, generated at install). Redirect URIs are
