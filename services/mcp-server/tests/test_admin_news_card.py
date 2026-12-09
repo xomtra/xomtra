@@ -17,6 +17,7 @@ from hacore.news.feed import Item, Trust
 from hacore.news.fetch import FetchError
 from hacore.news.schedule import State, after_attempt
 from hacore.news.store import Shown, Switches
+from xomtra_mcp.admin import i18n, view
 from xomtra_mcp.admin import news as job_mod
 from xomtra_mcp.admin.news import NewsJob
 from xomtra_mcp.admin.news_card import _LINK, NewsCard, applies, render_text, version_matches
@@ -248,8 +249,57 @@ def test_card_shows_the_request_the_items_and_the_switches() -> None:
     assert "&lt;script&gt;" in html
     assert "<script" not in html
     assert html.count("<h3") == 1  # the compose item does not apply
-    assert "xomtra 0.13.2 is available" in html
+    assert "xomtra <bdi>0.13.2</bdi> is available." in html
     assert "name=news value=1 checked" in html
+
+
+@pytest.mark.parametrize("lang", [g for g in i18n.LANGS if g != "en"])
+def test_card_is_translated_and_the_items_are_not(lang: str) -> None:
+    """The whole card follows the GUI language (no "Uložit" in an English card, nor
+    English left in a translated one); an item comes in the GUI language when the file
+    has it, else English, and the GUI translation never touches its text."""
+    own = item(  # an item in every GUI language: shown in the GUI language
+        title={"en": "Title", **{g: f"Title-{g}" for g in ("cs", "de", "pl", "nl")}},
+        body_md={"en": "Body", **{g: f"Body-{g}" for g in ("cs", "de", "pl", "nl")}},
+    )
+    english = item(
+        id="b",
+        title={"en": "News"},
+        body_md={"en": "Update: News are off in the configuration. **Save**"},
+    )
+    token = view.current.set(view.View(lang=lang))
+    try:
+        page = asyncio.run(card(Store(shown=shown(own, english))).html())
+        page += asyncio.run(card(Store(), configured=Switches(news=True, news_count=False)).html())
+        page += asyncio.run(card(Store(), configured=Switches(news=False)).html())
+    finally:
+        view.current.reset(token)
+    out = i18n.translate(page, lang)
+    # the same word in that language, nowhere else
+    same = {"de": {"Information", "Update"}, "nl": {"Update"}}.get(lang, set())
+    english_left = (nodes(page) & nodes(out)) - same
+    assert not english_left, english_left
+    assert f"<bdi>Title-{lang}</bdi>" in out
+    assert f"<bdi>Body-{lang}</bdi>" in out
+    assert "<bdi>News</bdi>" in out  # an item without the language: English, untouched
+    assert "<bdi>Update: News are off in the configuration. **Save**</bdi>" in out
+    assert i18n.translate(page, "en") == page
+
+
+class Text(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts: list[str] = []
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+
+def nodes(page: str) -> set[str]:
+    """The texts of a page a translation must change: no values (code, pre, bdi, time)."""
+    text = Text()
+    text.feed(re.sub(r"<(code|pre|bdi|time)\b[^>]*>.*?</\1>", "", page, flags=re.DOTALL))
+    return {t.strip() for t in text.parts if t.strip()} - {"xomtra", "·", "-", ".", ","}
 
 
 def test_card_hides_items_of_an_expired_file() -> None:
