@@ -72,10 +72,10 @@ class Settings(BaseSettings):
     ha_role_map: str = DEFAULT_ROLE_MAP
     # Claude connector with HA sign-in: only HA users with two-factor authentication.
     ha_require_mfa: bool = True
-    # Claude connector: a sign-in ends this many days after it started (ADR 081).
     # The proxy whose X-Forwarded-For gives the client address of a personal token's last
     # use (ADR 126 O16): its host name, e.g. caddy in compose; unset: the peer's address.
     trusted_proxy: str | None = None
+    # Claude connector: a sign-in ends this many days after it started (ADR 081).
     session_days: int = Field(default=DEFAULT_SESSION_DAYS, ge=7, le=365)
     # Claude connector with HA sign-in: lifetime of an access token; it is refreshed
     # against the session (ADR 098).
