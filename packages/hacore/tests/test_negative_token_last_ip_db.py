@@ -133,17 +133,17 @@ def test_n296_2_the_admin_role_cannot_insert_a_used_token(pg: Any, column: str) 
     """Only verify_token writes the last use; the admin role issues tokens unused."""
     psycopg2 = pytest.importorskip("psycopg2")
     value = "'203.0.113.9'" if column == "last_ip" else "now() - interval '1 day'"
-    refused = False
+    code = None
     try:
         _as(
             pg,
             GUI,
             f"INSERT INTO access.token (id, token_hash, owner, description, role, {column}) "
-            f"VALUES ('forged', '\\x00', 'o', 'd', 'xomtra.Reader', {value})",
+            f"VALUES ('forged-{column}', '\\x00', 'o', 'd', 'xomtra.Reader', {value})",
         )
-    except psycopg2.Error:
-        refused = True
-    assert refused
+    except psycopg2.Error as err:
+        code = err.pgcode
+    assert code == "42501"  # insufficient_privilege, not any other error
 
 
 def test_the_admin_role_still_issues_a_token(pg: Any) -> None:

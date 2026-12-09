@@ -86,15 +86,24 @@ class StubData:
         return lambda *_a, **_k: {}
 
 
+class Dns(dict[str, list[str]]):
+    """The answers of the name lookup, and every name looked up (``lookups``)."""
+
+    def __init__(self) -> None:
+        super().__init__(caddy=[CADDY])
+        self.lookups: list[str] = []
+
+
 @pytest.fixture
-def dns(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, list[str]]]:
+def dns(monkeypatch: pytest.MonkeyPatch) -> Iterator[Dns]:
     """Name lookups answer only from this table (as Docker's DNS answers ``caddy``);
     any other lookup or connection fails the test (E10: no call to HA). A name mapped
-    to an empty list fails like an unknown host."""
-    table: dict[str, list[str]] = {"caddy": [CADDY]}
+    to an empty list fails like an unknown host. Every lookup is recorded."""
+    table = Dns()
     seen: list[str] = []
 
     def lookup(host: Any, *args: Any, **kwargs: Any) -> Any:
+        table.lookups.append(str(host))
         if host in table:
             if not table[host]:
                 raise socket.gaierror("Name or service not known")
@@ -111,6 +120,37 @@ def dns(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, list[str]]]:
     yield table
     if seen:
         pytest.fail(f"outbound lookup or connection attempted: {seen}")
+
+
+def _started_uvicorn_config() -> Any:
+    """The ``uvicorn.Config`` the real start (``xomtra_mcp.__main__.main``) gets: its
+    ``server.run`` arguments captured and given to ``uvicorn.Config`` as FastMCP's HTTP
+    transport does, without FORWARDED_ALLOW_IPS (compose and add-on set none)."""
+    from xomtra_mcp import __main__ as entry
+
+    captured: dict[str, Any] = {}
+
+    class Captured:
+        def run(self, **kwargs: Any) -> None:
+            captured.update(kwargs)
+
+    settings = Settings(
+        auth_mode="ha",
+        base_url=BASE,  # type: ignore[arg-type]
+        ha_url="http://ha.invalid:8123",
+        jwt_signing_key=SecretStr("k" * 40),
+        audit_pg_host="postgres",
+        audit_pg_password=SecretStr("pw"),
+    )
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(entry, "readable_foreign_files", list)
+        mp.setattr(entry, "Settings", lambda: settings)
+        mp.setattr(entry, "build_data", lambda _s: None)
+        mp.setattr(entry, "create_server", lambda *_a, **_k: Captured())
+        mp.delenv("FORWARDED_ALLOW_IPS", raising=False)
+        entry.main()
+        assert captured.get("transport") == "http"
+        return uvicorn.Config(app=None, **(captured.get("uvicorn_config") or {}))
 
 
 @asynccontextmanager
@@ -140,13 +180,10 @@ async def _mcp(
         reader_filter=CachedReaderFilter(dict),
     )
     app = srv.http_app()
-    default = os.environ.pop("FORWARDED_ALLOW_IPS", None)
-    try:
-        allow = uvicorn.Config(app=None).forwarded_allow_ips
-    finally:
-        if default is not None:
-            os.environ["FORWARDED_ALLOW_IPS"] = default
-    outer = ProxyHeadersMiddleware(app, trusted_hosts=allow)
+    config = _started_uvicorn_config()
+    outer: Any = app
+    if config.proxy_headers:  # as uvicorn.Config.load() wraps the app
+        outer = ProxyHeadersMiddleware(app, trusted_hosts=config.forwarded_allow_ips)
     transport = httpx2.ASGITransport(app=outer, client=(peer, 40000))
     async with (
         app.router.lifespan_context(app),
@@ -182,7 +219,7 @@ def _last_ip(store: MemoryTokenStore, token_id: str) -> str | None:
 # ---- 1. Where the address comes from ---------------------------------------------------
 
 
-async def test_the_peer_is_recorded_over_http(dns: dict[str, list[str]]) -> None:
+async def test_the_peer_is_recorded_over_http(dns: Dns) -> None:
     """Control: without a trusted proxy the peer of the connection is the last address."""
     store = MemoryTokenStore()
     token_id, token = _issue(store)
@@ -191,7 +228,7 @@ async def test_the_peer_is_recorded_over_http(dns: dict[str, list[str]]) -> None
     assert _last_ip(store, token_id) == LAN
 
 
-async def test_add_on_ignores_a_forged_forwarded_header(dns: dict[str, list[str]]) -> None:
+async def test_add_on_ignores_a_forged_forwarded_header(dns: Dns) -> None:
     """The add-on publishes port 8000 in the LAN and names no trusted proxy: a LAN
     client cannot choose the address shown, and nothing is looked up."""
     store = MemoryTokenStore()
@@ -200,7 +237,7 @@ async def test_add_on_ignores_a_forged_forwarded_header(dns: dict[str, list[str]
         assert await _init(http, token, xff=FAR) == 200
         assert await _init(http, token, xff=f"{FAR}, 198.51.100.1") == 200
     assert _last_ip(store, token_id) == LAN
-    dns.clear()  # no lookup happened (an unknown name would have failed the test)
+    assert dns.lookups == []  # no trusted proxy: nothing is looked up
 
 
 def test_add_on_and_server_do_not_trust_forwarding_headers() -> None:
@@ -211,8 +248,13 @@ def test_add_on_and_server_do_not_trust_forwarding_headers() -> None:
     for text in (run, main):
         assert "FORWARDED_ALLOW_IPS" not in text
         assert "TRUSTED_PROXY" not in text
-        assert "forwarded" not in text.lower()
-        assert "proxy_headers" not in text
+        assert "forwarded_allow_ips" not in text
+    # What the real start hands uvicorn: at most the loopback is trusted.
+    config = _started_uvicorn_config()
+    assert not config.proxy_headers or set(config.forwarded_allow_ips.split(",")) <= {
+        "127.0.0.1",
+        "::1",
+    }
     for path in (ROOT / "addon/xomtra").rglob("*"):
         if path.is_file() and path.suffix not in {".png"}:
             text = path.read_text(errors="replace")
@@ -220,7 +262,7 @@ def test_add_on_and_server_do_not_trust_forwarding_headers() -> None:
             assert "TRUSTED_PROXY" not in text, path
 
 
-async def test_compose_records_the_address_caddy_sets(dns: dict[str, list[str]]) -> None:
+async def test_compose_records_the_address_caddy_sets(dns: Dns) -> None:
     """Compose: from Caddy's address the X-Forwarded-For Caddy sets is recorded; of a
     chain only the last entry (the one Caddy adds), never one a client wrote first."""
     store = MemoryTokenStore()
@@ -235,9 +277,7 @@ async def test_compose_records_the_address_caddy_sets(dns: dict[str, list[str]])
 
 
 @pytest.mark.parametrize("other", ["172.18.0.9", "172.18.0.50", "10.0.0.1", "fd00::9"])
-async def test_compose_another_container_cannot_choose_the_address(
-    other: str, dns: dict[str, list[str]]
-) -> None:
+async def test_compose_another_container_cannot_choose_the_address(other: str, dns: Dns) -> None:
     """Any peer that is not Caddy (another container of the stack, the loopback) gets
     its own address recorded, whatever X-Forwarded-For it sends."""
     store = MemoryTokenStore()
@@ -250,21 +290,30 @@ async def test_compose_another_container_cannot_choose_the_address(
 
 
 @pytest.mark.parametrize("loopback", ["127.0.0.1", "::1"])
-async def test_pin_uvicorn_still_trusts_the_loopback(
-    loopback: str, dns: dict[str, list[str]]
+@pytest.mark.parametrize("proxy", ["caddy", None])
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "N296-3: the real start leaves uvicorn's proxy_headers on (trusting the "
+        "loopback), so a loopback peer still sets the recorded address through "
+        "X-Forwarded-For, besides XOMTRA_TRUSTED_PROXY. Fix: uvicorn_config="
+        "{'proxy_headers': False} in server.run (the verifier reads the header itself)."
+    ),
+)
+async def test_n296_3_a_loopback_peer_cannot_choose_the_address(
+    loopback: str, proxy: str | None, dns: Dns
 ) -> None:
-    """Pin (O296-6): uvicorn's own proxy middleware (on by default, trusting the
-    loopback) still replaces the peer of a loopback connection by X-Forwarded-For. Only
-    a process inside the mcp container connects from there; it could write the shown
-    address, nothing more. ``proxy_headers=False`` in ``run`` would close it."""
+    """Only the trusted proxy gives the address; a loopback peer (a process inside the
+    mcp container, or on the add-on's host network) gets its own address recorded."""
     store = MemoryTokenStore()
     token_id, token = _issue(store)
-    async with _mcp(store, loopback, "caddy") as http:
+    async with _mcp(store, loopback, proxy) as http:
         assert await _init(http, token, xff=FAR) == 200
-    assert _last_ip(store, token_id) == FAR
+    assert _last_ip(store, token_id) == valid_ip(loopback)
 
 
-async def test_compose_a_failed_lookup_trusts_no_one(dns: dict[str, list[str]]) -> None:
+async def test_compose_a_failed_lookup_trusts_no_one(dns: Dns) -> None:
     """Caddy's name does not resolve: the peer's own address is recorded, the token
     still works (the address grants nothing)."""
     dns["caddy"] = []
@@ -275,7 +324,7 @@ async def test_compose_a_failed_lookup_trusts_no_one(dns: dict[str, list[str]]) 
     assert _last_ip(store, token_id) == CADDY
 
 
-async def test_compose_a_mapped_address_of_caddy_is_caddy(dns: dict[str, list[str]]) -> None:
+async def test_compose_a_mapped_address_of_caddy_is_caddy(dns: Dns) -> None:
     """A dual-stack peer ``::ffff:<Caddy>`` is Caddy; ``::ffff:<other>`` is not."""
     store = MemoryTokenStore()
     token_id, token = _issue(store)
@@ -288,7 +337,7 @@ async def test_compose_a_mapped_address_of_caddy_is_caddy(dns: dict[str, list[st
 
 
 async def test_compose_a_moved_caddy_is_trusted_only_after_the_new_lookup(
-    monkeypatch: pytest.MonkeyPatch, dns: dict[str, list[str]]
+    monkeypatch: pytest.MonkeyPatch, dns: Dns
 ) -> None:
     """Caddy's address is looked up at most once a minute: after a restart with another
     address, the old address is no proxy any more once the minute is over."""
@@ -310,7 +359,7 @@ async def test_compose_a_moved_caddy_is_trusted_only_after_the_new_lookup(
     assert _last_ip(store, token_id) == LAN
 
 
-async def test_compose_caddy_without_a_header_records_none(dns: dict[str, list[str]]) -> None:
+async def test_compose_caddy_without_a_header_records_none(dns: Dns) -> None:
     """From Caddy without X-Forwarded-For (never sent by Caddy) nothing is recorded:
     not Caddy's own address, and the last one stays."""
     store = MemoryTokenStore()
@@ -322,7 +371,7 @@ async def test_compose_caddy_without_a_header_records_none(dns: dict[str, list[s
     assert _last_ip(store, token_id) == FAR
 
 
-async def test_a_random_bearer_looks_nothing_up(dns: dict[str, list[str]]) -> None:
+async def test_a_random_bearer_looks_nothing_up(dns: Dns) -> None:
     """Only an ``xmt_`` bearer reaches the verifier's lookup of Caddy (E10)."""
     dns["caddy"] = []  # a lookup would now count as an unknown host, not a failure
     store = MemoryTokenStore()
@@ -338,6 +387,7 @@ async def test_a_random_bearer_looks_nothing_up(dns: dict[str, list[str]]) -> No
         async with _mcp(store, CADDY, "caddy") as http:
             assert await _init(http, "not-a-token", xff=FAR) == 401
     assert calls == []
+    assert dns.lookups == []
 
 
 def _service(compose: str, name: str) -> str:
@@ -388,9 +438,7 @@ def test_compose_caddy_never_passes_a_client_header_on() -> None:
         f"{FAR}, unknown",
     ],
 )
-async def test_a_header_from_caddy_that_is_no_address_is_stored_as_none(
-    xff: str, dns: dict[str, list[str]]
-) -> None:
+async def test_a_header_from_caddy_that_is_no_address_is_stored_as_none(xff: str, dns: Dns) -> None:
     """Junk in the last entry leaves the token working and keeps the last address (a
     port is junk too: Caddy never sends one)."""
     store = MemoryTokenStore()
