@@ -29,6 +29,7 @@ import uuid
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, closing, contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx2
@@ -327,7 +328,8 @@ def _from(host: str | None) -> Iterator[None]:
 class Clock:
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.now = 1000.0
-        monkeypatch.setattr(tokens_module.time, "monotonic", lambda: self.now)
+        # Only the clock tokens.py sees: the event loop keeps the real time.monotonic.
+        monkeypatch.setattr(tokens_module, "time", SimpleNamespace(monotonic=lambda: self.now))
 
 
 class Switch(MemoryTokenStore):

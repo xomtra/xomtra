@@ -118,18 +118,45 @@ def test_the_admin_role_cannot_write_the_address(pg: Any, sql: str) -> None:
     assert _as(pg, None, "SELECT count(*) FROM access.token WHERE last_ip IS NOT NULL") == [(0,)]
 
 
-def test_pin_the_admin_role_may_insert_a_token_with_an_address(pg: Any) -> None:
-    """Pin (O296-3): the admin role issues tokens with INSERT on the whole row (0001), so
-    it could write last_ip / last_used_at into a new token. The GUI never does; a forged
-    value on a token nobody has used grants nothing."""
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "N296-2: the admin role has INSERT on the whole row of access.token (0001), so it "
+        "can write last_ip and last_used_at into a token it issues: the address would "
+        "then have a second writer besides verify_token. Fix in 0014: REVOKE INSERT ON "
+        "access.token and GRANT INSERT on the issued columns only."
+    ),
+)
+@pytest.mark.parametrize("column", ["last_ip", "last_used_at"])
+def test_n296_2_the_admin_role_cannot_insert_a_used_token(pg: Any, column: str) -> None:
+    """Only verify_token writes the last use; the admin role issues tokens unused."""
+    psycopg2 = pytest.importorskip("psycopg2")
+    value = "'203.0.113.9'" if column == "last_ip" else "now() - interval '1 day'"
+    refused = False
+    try:
+        _as(
+            pg,
+            GUI,
+            f"INSERT INTO access.token (id, token_hash, owner, description, role, {column}) "
+            f"VALUES ('forged', '\\x00', 'o', 'd', 'xomtra.Reader', {value})",
+        )
+    except psycopg2.Error:
+        refused = True
+    assert refused
+
+
+def test_the_admin_role_still_issues_a_token(pg: Any) -> None:
+    """Control for N296-2: the columns the GUI writes when it issues a token."""
     _as(
         pg,
         GUI,
-        "INSERT INTO access.token (id, token_hash, owner, description, role, last_ip) "
-        "VALUES ('forged', '\\x00', 'o', 'd', 'xomtra.Reader', '203.0.113.9')",
+        "INSERT INTO access.token (id, token_hash, owner, description, role, created_by, "
+        "expires_at, user_principal) VALUES ('issued', '\\x01', 'o', 'd', 'xomtra.Reader', "
+        "'ha:u1', now() + interval '1 day', 'ha:u1')",
     )
-    assert _as(pg, None, "SELECT host(last_ip) FROM access.token WHERE id = 'forged'") == [
-        ("203.0.113.9",)
+    assert _as(pg, None, "SELECT last_ip, last_used_at FROM access.token WHERE id = 'issued'") == [
+        (None, None)
     ]
 
 
