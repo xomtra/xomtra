@@ -220,7 +220,9 @@ class RateLimit:
         forwarded = None
         for name, value in scope.get("headers", []):
             if name == b"x-forwarded-for":
+                # The first header, as Starlette's request.headers.get gives the verifier.
                 forwarded = value.decode("latin-1")
+                break
         return forwarded_client(peer, forwarded, await self.proxy.addresses())
 
 
