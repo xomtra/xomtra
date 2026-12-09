@@ -123,8 +123,9 @@ tokens stop reaching the token store (a valid personal token from that network w
 the minute). A connector's JWT always reaches authentication, whose signature check needs
 no store: a network that many users share (Claude's servers) cannot lock out a valid
 connector. The limits run before FastMCP's authentication. Each limit keeps at most 10,000 networks; when full,
-the oldest window goes first. Caddy caps the request body of `/register`, `/token` and
-`/revoke` at 64 KB (413). The numbers are preliminary and are checked on staging (ADR 126).
+the oldest window goes first. Caddy caps the request body of `/register`, `/token`,
+`/revoke`, `/authorize` and `/consent` at 64 KB (413). The numbers are preliminary and
+are checked on staging (ADR 126).
 
 **OAuth (public mode):** tokens that FastMCP issues to Claude are signed with
 `XOMTRA_JWT_SIGNING_KEY` (at least 32 characters, generated at install). Redirect URIs are

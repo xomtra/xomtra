@@ -242,7 +242,7 @@ def test_caddy_caps_the_body_of_the_oauth_endpoints() -> None:
     from pathlib import Path
 
     text = (Path(__file__).parents[3] / "deploy/caddy/Caddyfile").read_text()
-    assert "@oauth_body path /register /token /revoke" in text
+    assert "@oauth_body path /register /token /revoke /authorize /consent" in text
     assert "request_body @oauth_body {\n\t\tmax_size 64KB\n\t}" in text
 
 

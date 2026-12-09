@@ -16,7 +16,8 @@ description of #299. What must hold:
 * a random bearer reaches no host: at most the configured proxy name is looked up;
 * the OAuth endpoints reachable from anywhere do not take unbounded bodies.
 
-Findings are strict xfails (N299-n). Pins of accepted behaviour say so.
+Findings were strict xfails (N299-n); N299-1 and N299-2 are fixed in #299.
+Pins of accepted behaviour say so.
 """
 
 from __future__ import annotations
@@ -565,12 +566,6 @@ async def test_random_bearers_look_up_only_the_proxy_name(dns: Dns) -> None:
     assert dns.lookups == ["caddy", "caddy"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N299-1: TrustedProxy stores its answer only after the lookup returns, so "
-    "requests arriving during a lookup each start their own (one per request)",
-)
 async def test_concurrent_requests_share_one_proxy_lookup(dns: Dns) -> None:
     """Since #299 every limited request looks the proxy up before authentication. The
     docstring promises at most one lookup a minute; a burst while the cached answer is
@@ -634,13 +629,6 @@ async def test_the_app_redirects_a_trailing_slash_without_reading(dns: Dns) -> N
     assert read == 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N299-2: /authorize and /consent take POST bodies from anywhere (Caddy's "
-    "@browser) without request_body; the app holds the whole parsed form in memory "
-    "(up to 1000 fields of 1 MB, more than the 1536 MiB of the mcp container)",
-)
 def test_the_browser_oauth_endpoints_have_a_body_cap() -> None:
     """HLD 13 says 'tělo 64 KB' for the public OAuth endpoints; /authorize and
     /consent are the only ones reachable from any address today (and stay so after the

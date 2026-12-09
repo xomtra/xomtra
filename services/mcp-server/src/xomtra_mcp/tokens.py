@@ -304,13 +304,21 @@ class TrustedProxy:
     def __init__(self, name: str | None) -> None:
         self.name = name
         self._found: tuple[float, frozenset[str]] = (0.0, frozenset())
+        # Concurrent requests wait for one lookup instead of each starting its own (N299-1).
+        self._lookup = asyncio.Lock()
 
     async def addresses(self) -> frozenset[str]:
         if not self.name:
             return frozenset()
+        if self._found[0] > time.monotonic():
+            return self._found[1]
+        async with self._lookup:
+            return await self._look_up()
+
+    async def _look_up(self) -> frozenset[str]:
         now = time.monotonic()
         if self._found[0] > now:
-            return self._found[1]
+            return self._found[1]  # found while this request waited
         try:
             infos = await asyncio.to_thread(socket.getaddrinfo, self.name, None)
             found = frozenset(ip for i in infos if (ip := valid_ip(str(i[4][0]))))

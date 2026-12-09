@@ -14,7 +14,7 @@
 #   - Everything else (MCP endpoint, token/registration endpoints, metadata) is called by
 #     Claude's servers and is accepted only from CLAUDE_IP_RANGES.
 #   - The MCP server limits requests per client network (ADR 126 E); Caddy only caps
-#     the request body of /register, /token and /revoke at 64 KB.
+#     the request body of /register, /token, /revoke, /authorize and /consent at 64 KB.
 #   - /admin (admin GUI and Dagster UI) only from ADMIN_CIDR; the admin app then requires
 #     an Entra sign-in with the role xomtra.Admin and guards the Dagster UI through
 #     forward_auth (ADR 041).
@@ -54,7 +54,9 @@
 
 	# ADR 126 E (E7): the bodies of the OAuth endpoints are small; a larger one gets 413
 	# (at once by Content-Length, otherwise when the proxied read passes the limit).
-	@oauth_body path /register /token /revoke
+	# /authorize and /consent too: reachable from anywhere, and the app would hold a whole
+	# form in memory (N299-2).
+	@oauth_body path /register /token /revoke /authorize /consent
 	request_body @oauth_body {
 		max_size 64KB
 	}
