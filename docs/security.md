@@ -594,10 +594,16 @@ decides whether such a file is trusted is in `hacore.news`.
 - **Nothing is written to Home Assistant.** News are shown only in the admin GUI; a
   notification in Home Assistant is postponed until after the beta (maintainer
   2026-12-01), so xomtra stays read only towards Home Assistant.
-- **Shown as plain text.** A news item is escaped and shown as text, never rendered as
-  Markdown or HTML. Only an `https` link to `xomtra.com`, `github.com/xomtra` or
-  `www.home-assistant.io` with a plain path (no `.` or `..` segment, no percent
-  encoding, query, user or port) becomes a link, opened in a new tab without referrer.
+- **Shown as escaped text with a fixed subset of formatting.** A news item is escaped
+  first; no HTML of the file is ever rendered. Then the code puts fixed tags without
+  attributes around pieces of the escaped text: `###`/`####` headings, `-`/`*`/`1.`
+  lists, `**bold**`, `` `code` `` and fenced code blocks (ADR 128). There is no italic
+  (it would rewrite commands such as `rm *.bak*`) and no `[label](url)`: a link always
+  shows its whole address. Image syntax, tables and raw HTML stay visible as text (an
+  allowlisted address in them is still a link, never an image). Only an `https`
+  address of `xomtra.com`, `github.com/xomtra` or `www.home-assistant.io` with a plain
+  path (no `.` or `..` segment, no percent encoding, query, user or port) becomes a
+  link, opened in a new tab without referrer; numbered lists always count from 1.
   The Content-Security-Policy of the admin GUI stays the second line of defence.
 - **Audit.** The configuration at start and on every change (`admin:news_config`) and
   every attempt (`admin:news_attempt` before it starts, `admin:news_check` with its

@@ -119,13 +119,22 @@ def parse(html: str) -> Tags:
     return p
 
 
+FORMAT = {"strong", "code", "ul", "ol", "li", "h4", "h5", "pre"}  # ADR 128, no attributes
+
+
 def assert_safe(text: str) -> list[str]:
-    """Only <a> with exactly the three attributes and an allowed href; the visible text
-    is the input unchanged (nothing dropped, nothing added). Returns the hrefs."""
+    """Only <a> with exactly the three attributes and an allowed href, and the formatting
+    tags of ADR 128 without any attribute; the visible text is the input unchanged when
+    nothing is formatted, else a subsequence of it (nothing added). Returns the hrefs."""
     out = render_text(text)
     p = parse(out)
     hrefs = []
+    formatted = False
     for tag, attrs in p.tags:
+        if tag in FORMAT:
+            assert not attrs, (text, out)
+            formatted = True
+            continue
         assert tag == "a", (text, out)
         assert attrs.keys() == {"href", "target", "rel"}, (text, out)
         assert attrs["target"] == "_blank"
@@ -133,8 +142,21 @@ def assert_safe(text: str) -> list[str]:
         href = attrs["href"] or ""
         assert allowed_href(href), (text, href)
         hrefs.append(href)
-    assert "".join(p.text) == text, (text, out)
+    shown = "".join(p.text)
+    if not formatted and "](" not in text:
+        assert shown == text, (text, out)
+    else:  # only the marks of ADR 128 may go, never other text, and nothing is added
+        assert _marks_off(shown) == _marks_off(text), (text, out)
     return hrefs
+
+
+def _marks_off(text: str) -> str:
+    """Without list and heading marks at a line start, emphasis and code marks and line
+    breaks (lists and headings end their line with a tag): what must stay of a text
+    whatever the formatting did. Spaces and every other character are compared."""
+    text = re.sub(r"(?m)^```[A-Za-z0-9_-]*$", "", text)  # fence lines with a language
+    text = re.sub(r"(?m)^(?:[-*]|\d{1,3}\.|#{3,4}) +", "", text)
+    return re.sub(r"\*\*|`|\n", "", text)  # only the marks of ADR 128 (no italic)
 
 
 # --- 1. Rendering: XSS and getting round the link allowlist (§5) ---------------------

@@ -282,7 +282,7 @@ def test_card_is_translated_and_the_items_are_not(lang: str) -> None:
     assert f"<bdi>Title-{lang}</bdi>" in out
     assert f"<bdi>Body-{lang}</bdi>" in out
     assert "<bdi>News</bdi>" in out  # an item without the language: English, untouched
-    assert "<bdi>Update: News are off in the configuration. **Save**</bdi>" in out
+    assert "<bdi>Update: News are off in the configuration. <strong>Save</strong></bdi>" in out
     assert i18n.translate(page, "en") == page
 
 
@@ -765,3 +765,88 @@ def test_check_now_with_the_state_unreadable_sends_nothing(
     with pytest.raises(RuntimeError):  # check_now: the state is not readable at all
         asyncio.run(job.check_now())
     assert sent == []
+
+
+# --- formatting: a fixed subset after escaping (ADR 128) -------------------------------
+
+A = 'target="_blank" rel="noopener noreferrer nofollow"'
+
+
+@pytest.mark.parametrize(
+    ("text", "html"),
+    [
+        ("We have **new releases**.", "We have <strong>new releases</strong>."),
+        # no italic (B-V1): commands and globs stay as written
+        ("*one* and _two_", "*one* and _two_"),
+        ("rm *.bak* and *.tmp*", "rm *.bak* and *.tmp*"),
+        ("snake_case_name and 2*3*4", "snake_case_name and 2*3*4"),
+        ("`**not bold**`", "<code>**not bold**</code>"),
+        ("**<b>x</b>**", "<strong>&lt;b&gt;x&lt;/b&gt;</strong>"),
+        ("### Fixed\ntext", "<h4>Fixed</h4>text"),
+        ("#### Small", "<h5>Small</h5>"),
+        ("## Too big", "## Too big"),
+        ("- a\n- **b**\n\nend", "<ul><li>a</li><li><strong>b</strong></li></ul>\nend"),
+        ("1. one\n2. two", "<ol><li>one</li><li>two</li></ol>"),
+        ("- a\n1. b", "<ul><li>a</li></ul><ol><li>b</li></ol>"),
+        # no [label](url) (B-V2): a link always shows its whole address
+        (
+            "[the release](https://github.com/xomtra/xomtra/releases)",
+            f'[the release](<a href="https://github.com/xomtra/xomtra/releases" {A}>'
+            "https://github.com/xomtra/xomtra/releases</a>)",
+        ),
+        ("[x](https://evil.example/)", "[x](https://evil.example/)"),
+        (
+            "[**x**](https://xomtra.com/)",
+            f'[<strong>x</strong>](<a href="https://xomtra.com/" {A}>https://xomtra.com/</a>)',
+        ),
+        (
+            "![x](https://xomtra.com/p.png)",
+            f'![x](<a href="https://xomtra.com/p.png" {A}>https://xomtra.com/p.png</a>)',
+        ),
+        ("**open and `code**`", "**open and <code>code**</code>"),
+        ("<h4 onclick=x>", "&lt;h4 onclick=x&gt;"),
+        # refused: link targets outside the allowlist or other schemes stay text
+        ("[x](javascript:alert(1))", "[x](javascript:alert(1))"),
+        (  # the allowed address alone is a link, as before ADR 128
+            "[x](data:text/html,https://xomtra.com/)",
+            f'[x](data:text/html,<a href="https://xomtra.com/" {A}>https://xomtra.com/</a>)',
+        ),
+        (  # a quote ends the address; it never reaches the attribute
+            'https://xomtra.com/"onclick=1',
+            f'<a href="https://xomtra.com/" {A}>https://xomtra.com/</a>&quot;onclick=1',
+        ),
+        ("https://xomtra.com/a?b=c", "https://xomtra.com/a?b=c"),
+        (
+            "</a><script>x</script> https://xomtra.com/",
+            f'&lt;/a&gt;&lt;script&gt;x&lt;/script&gt; <a href="https://xomtra.com/" {A}>https://xomtra.com/</a>',
+        ),
+        # no link inside a code span; bold may wrap code and links (B-S1)
+        ("`https://xomtra.com/`", "<code>https://xomtra.com/</code>"),
+        (
+            "**see https://xomtra.com/**",
+            f'<strong>see <a href="https://xomtra.com/" {A}>https://xomtra.com/</a></strong>',
+        ),
+        ("**run `xomtra check`**", "<strong>run <code>xomtra check</code></strong>"),
+        ("**a `b** c`", "**a <code>b** c</code>"),  # crossed: code wins (B-S2)
+        # fenced code blocks (B-V1): text as it is, unclosed fence stays text
+        (
+            "```sh\nrm *.bak* **x**\n<b>\n```\nend",
+            "<pre><code>rm *.bak* **x**\n&lt;b&gt;</code></pre>end",
+        ),
+        ("```\nopen", "```\nopen"),
+        ("- a\n```\nb\n```", "<ul><li>a</li></ul><pre><code>b</code></pre>"),
+        ("<strong>x</strong>", "&lt;strong&gt;x&lt;/strong&gt;"),
+        # list items and headings go through the same inline path
+        (
+            "- see https://xomtra.com/a and `<b>`\n### [x](https://evil.example/)",
+            f'<ul><li>see <a href="https://xomtra.com/a" {A}>https://xomtra.com/a</a> and '
+            "<code>&lt;b&gt;</code></li></ul><h4>[x](https://evil.example/)</h4>",
+        ),
+        ("3. three", "<ol><li>three</li></ol>"),  # numbers are not kept (no attributes)
+        # a blank line between items keeps one list (B-S3)
+        ("1. one\n\n2. two\n\n3. three", "<ol><li>one</li><li>two</li><li>three</li></ol>"),
+        ("- a\n\nend", "<ul><li>a</li></ul>\nend"),
+    ],
+)
+def test_render_formats_a_fixed_subset_after_escaping(text: str, html: str) -> None:
+    assert render_text(text) == html
