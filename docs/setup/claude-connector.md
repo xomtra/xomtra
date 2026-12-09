@@ -50,8 +50,8 @@ What changes when you switch to public:
   instead (it also appears in Claude Desktop when you are signed in with the same
   account). With the Home Assistant sign-in `/mcp` takes personal tokens in the public
   mode too, so once the public reach replaces the IP filter (ADR 126), Claude Code
-  connects with a personal token; a connector sign-in of Claude Code would register a
-  `localhost` callback, which the client rules refuse.
+  connects with a personal token. (Not verified yet: a connector sign-in of Claude Code
+  would likely register a `localhost` callback, which the client rules refuse.)
 - With the Home Assistant sign-in, the page **MCP tokens** lists, issues and revokes
   personal tokens, with the time and client address of their last use and a warning that
   a token works from the internet, and lists the sign-ins of the Claude connector with

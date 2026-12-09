@@ -99,7 +99,8 @@ the IP filter, `/mcp` stays reachable only from the allowed networks. Every veri
 records the client address of the last use (`access.token.last_ip`, audit migration
 0014; behind Caddy from the `X-Forwarded-For` that Caddy sets itself and that uvicorn
 takes from its peer, while only containers of the stack reach the port of `mcp`). A use from another address reaches the store at
-once, not after the 30-second cache, and the page MCP tokens shows it.
+once, not after the 30-second cache, and the page MCP tokens shows it until the next use
+(only the last address is kept; the audit has every tool call).
 
 **OAuth (public mode):** tokens that FastMCP issues to Claude are signed with
 `XOMTRA_JWT_SIGNING_KEY` (at least 32 characters, generated at install). Redirect URIs are

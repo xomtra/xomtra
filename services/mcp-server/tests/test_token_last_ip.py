@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -134,3 +135,49 @@ def test_the_postgres_store_records_and_lists_the_address() -> None:
         with admin.cursor() as cur:
             cur.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
         admin.close()
+
+
+@pytest.mark.parametrize(
+    ("trusted", "peer", "forwarded", "expected"),
+    [
+        ("*", "172.18.0.5", "192.0.2.10", "192.0.2.10"),  # compose: Caddy's header
+        ("127.0.0.1,::1", "192.0.2.20", "198.51.100.1", "192.0.2.20"),  # add-on: the peer
+        ("127.0.0.1,::1", "192.0.2.20", None, "192.0.2.20"),
+    ],
+)
+async def test_the_address_chain_through_uvicorn(
+    trusted: str, peer: str, forwarded: str | None, expected: str
+) -> None:
+    """uvicorn's proxy headers (FORWARDED_ALLOW_IPS) before FastMCP's request context:
+    the address the verifier records is Caddy's X-Forwarded-For only where trusted."""
+    from fastmcp.server.http import RequestContextMiddleware
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    seen: list[str | None] = []
+
+    async def app(scope: Any, receive: Any, send: Any) -> None:
+        seen.append(client_ip())
+        await send({"type": "http.response.start", "status": 204, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    stack = ProxyHeadersMiddleware(RequestContextMiddleware(app), trusted_hosts=trusted)
+    headers = [(b"x-forwarded-for", forwarded.encode())] if forwarded else []
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/mcp",
+        "headers": headers,
+        "client": (peer, 40000),
+        "scheme": "http",
+        "query_string": b"",
+        "app": SimpleNamespace(state=SimpleNamespace()),  # Starlette sets it in FastMCP
+    }
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(_: Any) -> None:
+        return None
+
+    await stack(scope, receive, send)
+    assert seen == [expected]
