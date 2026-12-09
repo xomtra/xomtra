@@ -359,9 +359,10 @@ async def test_compose_caddy_without_a_header_records_none(dns: Dns) -> None:
 
 
 async def test_a_random_bearer_looks_nothing_up(dns: Dns) -> None:
-    """A random bearer looks nothing up but the proxy's name (E10): since the request
-    limits (PR 4b-1) every limited request needs the client address, so the limiter
-    looks Caddy up, at most once a minute; nothing reaches HA or another host."""
+    """A random bearer looks nothing up but the proxy's name (E10). Since the request
+    limits (#299) the limiter needs the client address of every request on /mcp, so it
+    looks the name ``caddy`` up (at most once a minute, after a failure once in 5 s);
+    no other name is looked up and nothing reaches HA."""
     dns["caddy"] = []  # a lookup would now count as an unknown host, not a failure
     store = MemoryTokenStore()
     calls: list[str] = []

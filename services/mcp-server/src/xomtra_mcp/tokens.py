@@ -299,7 +299,7 @@ def client_ip(proxies: frozenset[str] = frozenset()) -> str | None:
 
 class TrustedProxy:
     """The addresses of the proxy whose X-Forwarded-For gives the client address, looked
-    up by name at most once a minute; a failed lookup trusts no one."""
+    up by name at most once a minute; a failed lookup trusts no one (for 5 s)."""
 
     def __init__(self, name: str | None) -> None:
         self.name = name
@@ -316,7 +316,9 @@ class TrustedProxy:
             found = frozenset(ip for i in infos if (ip := valid_ip(str(i[4][0]))))
         except OSError:
             found = frozenset()
-        self._found = (now + 60, found)
+        # A failed lookup is tried again after 5 s, not a minute: meanwhile every request
+        # counts under the proxy's own address (review of #299, L1).
+        self._found = (now + (60 if found else 5), found)
         return found
 
 

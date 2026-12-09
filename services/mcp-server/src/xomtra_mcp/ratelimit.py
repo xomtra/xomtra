@@ -5,9 +5,13 @@ with the first request of a network:
 
 * ``/register`` 5 per hour, ``/token`` 30 per minute, ``/authorize`` with ``/consent``
   30 per minute: every request counts;
-* ``/mcp`` without a valid token 60 per minute: only answers 401 count, and a network that
-  used up its limit gets 429 on ``/mcp`` before its bearer is verified, so a flood of
-  wrong ``xmt_`` tokens no longer reaches the token store (L6 of #285).
+* ``/mcp`` without a valid token 60 per minute: only answers 401 count (a request counts
+  when it comes in and is given back unless it ends in 401, so concurrent requests are
+  limited too). A network over the limit gets 429 before its bearer is verified when it
+  sends no bearer or a personal ``xmt_`` token, so a flood of wrong ``xmt_`` tokens no
+  longer reaches the token store (L6 of #285). Any other bearer (a connector's JWT)
+  always reaches authentication, whose signature check needs no store: a network
+  shared by many users (Claude's servers) cannot lock out a valid connector (review M1).
 
 A refusal is 429 with ``Retry-After``; the log names the limit and the network, never a
 token. The client address is the peer's, or the last ``X-Forwarded-For`` entry when the
@@ -96,6 +100,19 @@ class Counters:
             return None
         return window
 
+    def give_back(self, key: str, now: float) -> None:
+        window = self._window(key, now)
+        if window is not None and window[1] > 0:
+            window[1] -= 1
+
+    def first_refusal(self, key: str, now: float) -> bool:
+        """True once per window: a refusal is logged once, not for every request."""
+        window = self._window(key, now)
+        if window is None or len(window) > 2:
+            return False
+        window.append(1.0)
+        return True
+
     def retry_after(self, key: str, now: float) -> int | None:
         """Seconds until the network may ask again, or None while it is under the limit."""
         window = self._window(key, now)
@@ -144,21 +161,30 @@ class RateLimit:
         counters = self.counters[limit.name]
         now = self.clock()
         wait = counters.retry_after(key, now)
-        if wait is not None:
-            logger.warning("Request limit %s reached for %s", limit.name, key)
+        if wait is not None and (not limit.only_unauthorized or _lockable(scope)):
+            if counters.first_refusal(key, now):
+                logger.warning("Request limit %s reached for %s", limit.name, key)
             await _too_many(send, wait)
             return
+        counters.add(key, now)
         if not limit.only_unauthorized:
-            counters.add(key, now)
             await self.app(scope, receive, send)
             return
+        answered = False
 
         async def counting(message: Message) -> None:
-            if message["type"] == "http.response.start" and message["status"] == 401:
-                counters.add(key, self.clock())
+            nonlocal answered
+            if message["type"] == "http.response.start":
+                answered = True
+                if message["status"] != 401:
+                    counters.give_back(key, self.clock())
             await send(message)
 
-        await self.app(scope, receive, counting)
+        try:
+            await self.app(scope, receive, counting)
+        finally:
+            if not answered:
+                counters.give_back(key, self.clock())
 
     async def _client(self, scope: Scope) -> str | None:
         client = scope.get("client")
@@ -168,6 +194,16 @@ class RateLimit:
             if name == b"x-forwarded-for":
                 forwarded = value.decode("latin-1")
         return forwarded_client(peer, forwarded, await self.proxy.addresses())
+
+
+def _lockable(scope: Scope) -> bool:
+    """True for a request on /mcp without a bearer or with a personal token: one that a
+    refused network may not even have checked. A connector's JWT always is."""
+    for name, value in scope.get("headers", []):
+        if name == b"authorization":
+            scheme, _, token = bytes(value).decode("latin-1").partition(" ")
+            return bool(scheme.lower() != "bearer" or token.strip().startswith("xmt_"))
+    return True
 
 
 async def _too_many(send: Send, retry_after: int) -> None:

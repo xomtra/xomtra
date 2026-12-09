@@ -244,3 +244,78 @@ def test_caddy_caps_the_body_of_the_oauth_endpoints() -> None:
     text = (Path(__file__).parents[3] / "deploy/caddy/Caddyfile").read_text()
     assert "@oauth_body path /register /token /revoke" in text
     assert "request_body @oauth_body {\n\t\tmax_size 64KB\n\t}" in text
+
+
+async def test_a_locked_network_still_reaches_authentication_with_a_jwt() -> None:
+    """Review M1: a network over the /mcp limit (Claude's servers are shared by every
+    claude.ai user) still has a connector's JWT checked; no bearer or an ``xmt_`` token
+    is refused before it is looked up."""
+    inner, clock = App(401), Clock()
+    app = RateLimit(inner, clock=clock)
+    async with _client(app, "160.79.104.10") as http:
+        for _ in range(60):
+            assert (await http.post("/mcp")).status_code == 401
+        calls = inner.calls
+        assert (await http.post("/mcp")).status_code == 429
+        bad = {"authorization": "Bearer xmt_wrong"}
+        assert (await http.post("/mcp", headers=bad)).status_code == 429
+        assert (await http.post("/mcp", headers={"authorization": "Basic x"})).status_code == 429
+        assert inner.calls == calls
+        inner.status = 200
+        jwt = {"authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.e30.sig"}
+        assert (await http.post("/mcp", headers=jwt)).status_code == 200
+        assert inner.calls == calls + 1
+
+
+async def test_concurrent_unauthorized_requests_are_limited_too() -> None:
+    """Review M2: a request counts when it comes in, so 200 concurrent requests of one
+    network reach the app at most 60 times."""
+    import asyncio
+
+    class Slow(App):
+        async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+            await asyncio.sleep(0.01)
+            await super().__call__(scope, receive, send)
+
+    inner = Slow(401)
+    app = RateLimit(inner, clock=Clock())
+    async with _client(app, "198.51.100.9") as http:
+        answers = await asyncio.gather(*(http.post("/mcp") for _ in range(200)))
+    assert inner.calls == 60
+    assert sorted({a.status_code for a in answers}) == [401, 429]
+
+
+async def test_answers_other_than_401_give_their_count_back() -> None:
+    inner = App(200)
+    app = RateLimit(inner, clock=Clock())
+    async with _client(app, "198.51.100.10") as http:
+        for _ in range(500):
+            assert (await http.post("/mcp")).status_code == 200
+    assert app.counters["mcp_unauthorized"]._windows["198.51.100.10"][1] == 0
+
+
+async def test_a_refusal_is_logged_once_per_window(caplog: pytest.LogCaptureFixture) -> None:
+    app = RateLimit(App(), clock=Clock())
+    async with _client(app, "192.0.2.80") as http:
+        for _ in range(20):
+            await http.post("/register")
+    assert sum("Request limit register" in r.message for r in caplog.records) == 1
+
+
+async def test_a_failed_proxy_lookup_is_tried_again_soon(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review L1: after a failed lookup every request counts under Caddy's own address,
+    so the lookup is tried again after 5 seconds, not a minute."""
+    import time
+
+    def failing(*_: Any) -> Any:
+        raise OSError("no such host")
+
+    proxy = TrustedProxy("caddy")
+    monkeypatch.setattr(tokens.socket, "getaddrinfo", failing)
+    before = time.monotonic()
+    assert await proxy.addresses() == frozenset()
+    assert proxy._found[0] <= before + 6
+    monkeypatch.setattr(tokens.socket, "getaddrinfo", lambda *_: [(0, 0, 0, "", ("10.89.0.2", 0))])
+    proxy._found = (0.0, frozenset())
+    assert await proxy.addresses() == frozenset({"10.89.0.2"})
+    assert proxy._found[0] >= before + 59

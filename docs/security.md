@@ -116,9 +116,13 @@ client network (an IPv4 address, or the /64 of an IPv6 address; the address as f
 last use above), in memory, in a window that starts with the network's first request:
 `/register` 5 an hour, `/token` 30 a minute, `/authorize` with `/consent` 30 a minute,
 and on `/mcp` 60 answers 401 a minute. A network over a limit gets 429 with
-`Retry-After`; on `/mcp` before its bearer is checked, so wrong tokens stop reaching the
-token store (also a valid token from that network waits out the minute). The limits run
-before FastMCP's authentication. Each limit keeps at most 10,000 networks; when full,
+`Retry-After`. On `/mcp` a request counts when it comes in and is given back unless it
+ends in 401 (concurrent requests are limited too); a network over the limit is refused
+before its bearer is checked when it sends no bearer or a personal `xmt_` token, so wrong
+tokens stop reaching the token store (a valid personal token from that network waits out
+the minute). A connector's JWT always reaches authentication, whose signature check needs
+no store: a network that many users share (Claude's servers) cannot lock out a valid
+connector. The limits run before FastMCP's authentication. Each limit keeps at most 10,000 networks; when full,
 the oldest window goes first. Caddy caps the request body of `/register`, `/token` and
 `/revoke` at 64 KB (413). The numbers are preliminary and are checked on staging (ADR 126).
 
