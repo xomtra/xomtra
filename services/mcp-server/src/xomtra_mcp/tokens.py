@@ -42,7 +42,8 @@ IDP = "token"
 VERIFY_CACHE_SECONDS = 30
 # Bounds of the verification cache (ADR 126 E, L5 of #296): entries in all, and store
 # calls per token and minute (a token used from many addresses then reuses its last
-# result instead of a database write per address).
+# result instead of a database write per address). Once that result is older than the
+# cache time, one call renews it, so a token makes at most 12 store calls a minute.
 VERIFY_CACHE_MAX = 1000
 STORE_CALLS_PER_MINUTE = 10
 
@@ -354,33 +355,36 @@ class PersonalTokenVerifier(TokenVerifier):
         self._cache = OrderedDict()
         self._latest: OrderedDict[bytes, tuple[float, AccessToken | None]] = OrderedDict()
         self._calls: OrderedDict[bytes, list[float]] = OrderedDict()
+        self._clock = time.monotonic
 
     async def _proxy_addresses(self) -> frozenset[str]:
         return await self._proxy.addresses()
 
-    def _over_budget(self, digest: bytes, now: float) -> bool:
-        """True once a token has used its store calls of the minute (counts this one)."""
+    def _spent(self, digest: bytes, now: float) -> bool:
+        """True once a token has made its store calls of the minute."""
+        window = self._calls.get(digest)
+        return window is not None and window[0] > now and window[1] >= STORE_CALLS_PER_MINUTE
+
+    def _count(self, digest: bytes, now: float) -> None:
+        """Counts a store call of a token (every one, review round 1 of #299)."""
         window = self._calls.get(digest)
         if window is None or window[0] <= now:
-            self._calls.pop(digest, None)
-            _bounded(self._calls, now)
-            self._calls[digest] = [now + 60, 1]
-            return False
-        window[1] += 1
-        return window[1] > STORE_CALLS_PER_MINUTE
+            _put(self._calls, digest, [now + 60, 1], now)
+        else:
+            window[1] += 1
 
     async def verify_token(self, token: str) -> AccessToken | None:
         if not token.startswith(PREFIX):
             return None
         digest = token_hash(token)
         ip = client_ip(await self._proxy_addresses())
-        now = time.monotonic()
+        now = self._clock()
         # Per address: a use from another address reaches the store and is recorded.
         cached = self._cache.get((digest, ip))
         if cached and cached[0] > now:
             return cached[1]
         latest = self._latest.get(digest)
-        if latest and latest[0] > now and self._over_budget(digest, now):
+        if latest and latest[0] > now and self._spent(digest, now):
             # Another address of a token over its budget: its last result, unrecorded.
             return latest[1]
         try:
@@ -408,8 +412,7 @@ class PersonalTokenVerifier(TokenVerifier):
         entry = (now + self.cache_seconds, result)
         _put(self._cache, (digest, ip), entry, now)
         _put(self._latest, digest, entry, now)
-        if digest not in self._calls:
-            self._over_budget(digest, now)
+        self._count(digest, now)
         return result
 
 

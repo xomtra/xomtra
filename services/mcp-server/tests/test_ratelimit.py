@@ -252,14 +252,21 @@ async def test_a_locked_network_still_reaches_authentication_with_a_jwt() -> Non
     is refused before it is looked up."""
     inner, clock = App(401), Clock()
     app = RateLimit(inner, clock=clock)
-    async with _client(app, "160.79.104.10") as http:
+    async with _client(app, "203.0.113.10") as http:
         for _ in range(60):
             assert (await http.post("/mcp")).status_code == 401
         calls = inner.calls
         assert (await http.post("/mcp")).status_code == 429
-        bad = {"authorization": "Bearer xmt_wrong"}
-        assert (await http.post("/mcp", headers=bad)).status_code == 429
-        assert (await http.post("/mcp", headers={"authorization": "Basic x"})).status_code == 429
+        for refused in (
+            "Bearer xmt_wrong",
+            "Basic x",
+            "Bearer junk",
+            "Bearer a.b",
+            "Bearer a.b.c.d",
+        ):
+            assert (await http.post("/mcp", headers={"authorization": refused})).status_code == 429
+        two = [("authorization", "Bearer a.b.c"), ("authorization", "Bearer a.b.c")]
+        assert (await http.post("/mcp", headers=two)).status_code == 429
         assert inner.calls == calls
         inner.status = 200
         jwt = {"authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.e30.sig"}
@@ -319,3 +326,29 @@ async def test_a_failed_proxy_lookup_is_tried_again_soon(monkeypatch: pytest.Mon
     proxy._found = (0.0, frozenset())
     assert await proxy.addresses() == frozenset({"10.89.0.2"})
     assert proxy._found[0] >= before + 59
+
+
+async def test_the_store_budget_counts_every_call_over_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review round 1 of #299: every store call counts, also the one that renews a last
+    result older than 30 s, so a token used from a new address every second makes at
+    most 12 store calls a minute, over several minutes."""
+    store = CountingStore()
+    _, token = store.issue(
+        owner="Jana", description="laptop", role=READER, created_by="ha:u1", expires_at=None
+    )
+    verifier = PersonalTokenVerifier(store)
+    clock = Clock()
+    verifier._clock = clock
+    counter = iter(range(10_000))
+    monkeypatch.setattr(tokens, "client_ip", lambda *_: f"2001:db8:{next(counter):x}::1")
+    per_minute = []
+    for _ in range(5):
+        before = store.verified
+        for _ in range(60):
+            assert await verifier.verify_token(token) is not None
+            clock.now += 1
+        per_minute.append(store.verified - before)
+    assert max(per_minute) <= 12
+    assert min(per_minute) >= tokens.STORE_CALLS_PER_MINUTE

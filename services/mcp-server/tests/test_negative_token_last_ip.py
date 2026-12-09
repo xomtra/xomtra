@@ -359,27 +359,34 @@ async def test_compose_caddy_without_a_header_records_none(dns: Dns) -> None:
 
 
 async def test_a_random_bearer_looks_nothing_up(dns: Dns) -> None:
-    """A random bearer looks nothing up but the proxy's name (E10). Since the request
-    limits (#299) the limiter needs the client address of every request on /mcp, so it
-    looks the name ``caddy`` up (at most once a minute, after a failure once in 5 s);
-    no other name is looked up and nothing reaches HA."""
-    dns["caddy"] = []  # a lookup would now count as an unknown host, not a failure
+    """Only an ``xmt_`` bearer reaches the verifier's lookup of Caddy (E10). The request
+    limits (#299) look the proxy up for the client address before authentication; that
+    lookup is warmed up first and pinned in the next test, so this one still pins that a
+    random bearer itself looks nothing up and reaches nothing."""
     store = MemoryTokenStore()
-    calls: list[str] = []
-    original = socket.getaddrinfo
+    async with _mcp(store, CADDY, "caddy") as http:
+        assert (await http.post("/mcp", json=INIT, headers=MCP_HEADERS)).status_code == 401
+        assert dns.lookups == ["caddy"]  # the limiter's, once
+        dns.lookups.clear()
+        assert await _init(http, "not-a-token", xff=FAR) == 401
+        assert await _init(http, "not-a-token", xff=FAR) == 401
+    assert dns.lookups == []
 
-    def counting(host: Any, *a: Any, **k: Any) -> Any:
-        calls.append(str(host))
-        return original(host, *a, **k)
 
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(socket, "getaddrinfo", counting)
-        async with _mcp(store, CADDY, "caddy") as http:
-            assert await _init(http, "not-a-token", xff=FAR) == 401
-            assert await _init(http, "not-a-token", xff=FAR) == 401
-    assert calls in ([], ["caddy"])
-    assert set(dns.lookups) <= {"caddy"}
-    assert len(dns.lookups) <= 1
+async def test_the_limits_look_up_only_the_proxy_name(dns: Dns) -> None:
+    """The limiter's lookup (#299): the name of XOMTRA_TRUSTED_PROXY only, once for many
+    requests; nothing reaches HA (the dns fixture fails any other lookup or connection);
+    with no trusted proxy nothing is looked up."""
+    store = MemoryTokenStore()
+    async with _mcp(store, CADDY, "caddy") as http:
+        for i in range(10):
+            assert await _init(http, f"random{i}", xff=FAR) == 401
+    assert dns.lookups == ["caddy"]
+    dns.lookups.clear()
+    async with _mcp(store, FAR) as http:
+        for i in range(10):
+            assert await _init(http, f"random{i}") == 401
+    assert dns.lookups == []
 
 
 def _service(compose: str, name: str) -> str:

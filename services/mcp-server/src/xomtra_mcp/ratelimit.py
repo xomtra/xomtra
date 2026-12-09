@@ -8,8 +8,8 @@ with the first request of a network:
 * ``/mcp`` without a valid token 60 per minute: only answers 401 count (a request counts
   when it comes in and is given back unless it ends in 401, so concurrent requests are
   limited too). A network over the limit gets 429 before its bearer is verified when it
-  sends no bearer or a personal ``xmt_`` token, so a flood of wrong ``xmt_`` tokens no
-  longer reaches the token store (L6 of #285). Any other bearer (a connector's JWT)
+  sends anything but a bearer shaped like a JWT, so a flood of wrong ``xmt_`` tokens no
+  longer reaches the token store (L6 of #285). A JWT-shaped bearer (a connector's)
   always reaches authentication, whose signature check needs no store: a network
   shared by many users (Claude's servers) cannot lock out a valid connector (review M1).
 
@@ -27,6 +27,7 @@ import ipaddress
 import json
 import logging
 import math
+import re
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, MutableMapping
@@ -196,14 +197,21 @@ class RateLimit:
         return forwarded_client(peer, forwarded, await self.proxy.addresses())
 
 
+_JWT = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
+
+
 def _lockable(scope: Scope) -> bool:
-    """True for a request on /mcp without a bearer or with a personal token: one that a
-    refused network may not even have checked. A connector's JWT always is."""
-    for name, value in scope.get("headers", []):
-        if name == b"authorization":
-            scheme, _, token = bytes(value).decode("latin-1").partition(" ")
-            return bool(scheme.lower() != "bearer" or token.strip().startswith("xmt_"))
-    return True
+    """True for a request on /mcp that a refused network may not even have checked: no
+    bearer, a personal ``xmt_`` token or any other string. Only a bearer shaped like a
+    JWT (three base64url parts, a connector's token) still reaches authentication, whose
+    signature check needs no store (review round 1 of #299)."""
+    values = [v for n, v in scope.get("headers", []) if n == b"authorization"]
+    if len(values) != 1:
+        return True
+    scheme, _, token = bytes(values[0]).decode("latin-1").partition(" ")
+    token = token.strip()
+    jwt = scheme.lower() == "bearer" and _JWT.fullmatch(token) is not None
+    return not jwt or token.startswith("xmt_")
 
 
 async def _too_many(send: Send, retry_after: int) -> None:

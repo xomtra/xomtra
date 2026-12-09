@@ -107,9 +107,10 @@ once, not after the 30-second cache, and the page MCP tokens shows it until the 
 trusted proxy and records the peer as Docker passes it; where Docker's userland proxy
 is in use that is the gateway, so every use shows the same address there (not yet
 verified on HA OS). The address is information only: it authorizes nothing.
-To bound the database writes of a token used from many addresses, a token makes at
-most 10 store calls a minute; beyond that a new address gets the token's last result
-for the rest of its 30 seconds and is not recorded. The cache holds at most 1000 entries.
+To bound the database writes of a token used from many addresses, a token makes 10
+store calls a minute; beyond that a new address gets the token's last result for the
+rest of its 30 seconds and is not recorded, and once that result is older, one call
+renews it (at most 12 a minute). The cache holds at most 1000 entries.
 
 **Request limits** (ADR 126 E, `xomtra_mcp/ratelimit.py`, public mode only). Counted per
 client network (an IPv4 address, or the /64 of an IPv6 address; the address as for the
@@ -118,9 +119,9 @@ last use above), in memory, in a window that starts with the network's first req
 and on `/mcp` 60 answers 401 a minute. A network over a limit gets 429 with
 `Retry-After`. On `/mcp` a request counts when it comes in and is given back unless it
 ends in 401 (concurrent requests are limited too); a network over the limit is refused
-before its bearer is checked when it sends no bearer or a personal `xmt_` token, so wrong
-tokens stop reaching the token store (a valid personal token from that network waits out
-the minute). A connector's JWT always reaches authentication, whose signature check needs
+before its bearer is checked unless the bearer is shaped like a JWT, so wrong tokens stop
+reaching the token store (a valid personal token from that network waits out the
+minute). A connector's JWT always reaches authentication, whose signature check needs
 no store: a network that many users share (Claude's servers) cannot lock out a valid
 connector. The limits run before FastMCP's authentication. Each limit keeps at most 10,000 networks; when full,
 the oldest window goes first. Caddy caps the request body of `/register`, `/token`,
