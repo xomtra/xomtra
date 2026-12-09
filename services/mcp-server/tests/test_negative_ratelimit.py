@@ -519,6 +519,7 @@ async def test_random_bearers_look_up_only_the_proxy_name(dns: Dns) -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="N299-1: TrustedProxy stores its answer only after the lookup returns, so "
     "requests arriving during a lookup each start their own (one per request)",
 )
@@ -571,6 +572,7 @@ async def test_the_app_redirects_a_trailing_slash_without_reading(dns: Dns) -> N
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="N299-2: /authorize and /consent take POST bodies from anywhere (Caddy's "
     "@browser) without request_body; Starlette parses forms of up to 1000 fields of "
     "1 MB each",
