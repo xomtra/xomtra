@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from importlib import metadata
+
 import pytest
 
 from hacore.news import fetch
-from xomtra_mcp import semver
+from xomtra_mcp import __version__, semver
 from xomtra_mcp.admin.news_card import version_matches
+from xomtra_mcp.desktop import manifest
 
 
 @pytest.mark.parametrize(
@@ -34,3 +37,12 @@ def test_prerelease_in_feed_range() -> None:
     mine = semver("0.15.0rc1")
     assert version_matches(">=0.14.1,<0.15.0", mine)
     assert not version_matches(">=0.15.0", mine)
+
+
+def test_the_installed_version_is_what_is_sent() -> None:
+    """The value the admin passes to the news job and the card, and the desktop
+    manifest default: SemVer of the installed package, accepted by the User-Agent."""
+    assert __version__ == semver(metadata.version("xomtra-mcp"))
+    assert fetch.user_agent(__version__, "compose") == f"xomtra/{__version__} (compose)"
+    assert version_matches(f">=0.0.1,<={__version__}", __version__)
+    assert manifest()["version"] == __version__
