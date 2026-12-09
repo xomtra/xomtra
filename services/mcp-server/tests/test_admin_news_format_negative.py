@@ -1,11 +1,14 @@
-"""Independent negative tests of the formatting of news items (ADR 128 variant B, PR #292).
+"""Independent negative tests of the formatting of news items (ADR 128 v2, narrower
+variant B, PR #292): bold, code spans, fenced code blocks, headings, lists and bare
+allowlisted addresses; no italic and no ``[label](url)`` (both stay escaped text).
 
 Written by a different session than the code (ADR 104), from ADR 128 and ADR 075 §5 and
 the public function ``xomtra_mcp.admin.news_card.render_text`` and the card
 ``NewsCard``. The oracle below is written from the ADR, not from the PR's patterns:
 
 - the output holds only the fixed tags of ADR 128 without attributes, and ``<a>`` with
-  exactly ``href``, ``target`` and ``rel`` and an allowlisted ``href`` (ADR 075 §5);
+  exactly ``href``, ``target`` and ``rel``, an allowlisted ``href`` and the whole address
+  as its text (ADR 075 §5, ADR 128 v2: no label hides the target);
 - the whole input is escaped before anything is formatted: markup, entities and quotes
   of the file come out as visible text, inside every construct (bold, italic, code,
   heading, list item, link label);
@@ -53,7 +56,7 @@ def _load(name: str, path: Path) -> Any:
 # The card helpers (Store, item, shown, card) of the card's own tests: no database.
 ct = _load("_news_card_tests_292", Path(__file__).with_name("test_admin_news_card.py"))
 
-FORMAT = {"strong", "em", "code", "ul", "ol", "li", "h4", "h5"}  # ADR 128, no attributes
+FORMAT = {"strong", "code", "pre", "ul", "ol", "li", "h4", "h5"}  # ADR 128 v2, no attributes
 REL = "noopener noreferrer nofollow"
 HOSTS = {"xomtra.com", "www.home-assistant.io", "github.com"}
 MAX_BODY = 4000  # hacore.news.feed: the longest body a verified file can carry
@@ -130,7 +133,7 @@ def doc(html: str) -> Doc:
 
 _GENERATED = re.compile(
     r'<a href="[^"<>]*" target="_blank" rel="noopener noreferrer nofollow">'
-    r"|</?(?:strong|em|code|ul|ol|li|h4|h5|a)>"
+    r"|</?(?:strong|code|pre|ul|ol|li|h4|h5|a)>"
 )
 
 
@@ -148,6 +151,9 @@ def check(text: str) -> tuple[str, Doc]:
         assert attrs["target"] == "_blank", (text, out)
         assert attrs["rel"] == REL, (text, out)
         assert allowed_href(attrs["href"] or ""), (text, out)
+    # ADR 128 v2: the text of a link is always its whole address, never a label
+    for href, label in d.links:
+        assert label == href, (text, out)
     # every closing tag is one of the allowed ones and closes an open tag
     opened = Counter[str]()
     for kind, tag in d.events:
@@ -165,40 +171,38 @@ def check(text: str) -> tuple[str, Doc]:
     return out, d
 
 
-_BRACKET = re.compile(r"(?<!!)\[([^\[\]\n]+)\]\((https://[^\s()<>]+)\)")
 _LINE_MARK = re.compile(r"(?m)^(?:[-*]|\d{1,3}\.|#{3,4}) +(?=\S)")
-_SPAN = re.compile(r"`[^`\n]+`|(?<!!)\[([^\[\]\n]+)\]\((https://[^\s()<>]+)\)")
-
-
-def labels_only(text: str, links: set[tuple[str, str]]) -> str:
-    """``[label](url)`` outside a code span (leftmost span wins) shows only its label
-    when the address is allowlisted (our oracle) and the renderer linked exactly this
-    label to it (it may refuse more, e.g. very long labels)."""
-
-    def label(m: re.Match[str]) -> str:
-        if m.group(2) is None:
-            return m.group(0)  # a code span
-        ok = allowed_href(m.group(2)) and (m.group(2), m.group(1)) in links
-        return m.group(1) if ok else m.group(0)
-
-    return _SPAN.sub(label, text)
 
 
 def marks_off(text: str, *, lines: bool = False) -> str:
-    """Without emphasis and code marks and line breaks (and, for the input, list and
-    heading marks at a line start, which a list or heading consumes): what must stay of a
-    text whatever the subset did. Every other character, spaces, digits and dots
-    included, is compared in its position."""
-    return re.sub(r"[*_`\n]", "", _LINE_MARK.sub("", text) if lines else text)
+    """Without bold and code marks and line breaks (and, for the input, list and heading
+    marks at a line start, which a list or heading consumes): what must stay of a text
+    whatever the subset did. Every other character, ``_`` (no italic), the brackets and
+    label of a ``[label](url)``, spaces, digits and dots included, is compared in place."""
+    return re.sub(r"[*`\n]", "", _input_lines(text) if lines else text)
+
+
+_FENCE_LINE = re.compile(r"```[A-Za-z0-9_-]{0,20}")  # ADR 128 v2: optional language name
+
+
+def _input_lines(text: str) -> str:
+    """The input as the subset consumes it: a closed fenced block loses its fence lines
+    and keeps its content as it is; other lines lose a list or heading mark."""
+    rows, out, i = text.split("\n"), [], 0
+    while i < len(rows):
+        if _FENCE_LINE.fullmatch(rows[i]) and "```" in rows[i + 1 :]:
+            end = rows.index("```", i + 1)
+            out.extend(rows[i + 1 : end])
+            i = end + 1
+            continue
+        out.append(_LINE_MARK.sub("", rows[i]))
+        i += 1
+    return "\n".join(out)
 
 
 def assert_only_markup_removed(text: str, d: Doc) -> None:
-    """Only the marks of the subset (and hidden link targets) disappear, in place."""
-    links = set(d.links)
-    assert marks_off("".join(d.text)) == marks_off(labels_only(text, links), lines=True), (
-        text,
-        d.text,
-    )
+    """Only the marks of the subset disappear, in place; nothing hides behind a link."""
+    assert marks_off("".join(d.text)) == marks_off(text, lines=True), (text, d.text)
 
 
 # --- 1. escaping comes first, in every construct --------------------------------------
@@ -230,6 +234,9 @@ WRAPS = [
     "* **{}**",
     "### **_{}_**",
     "[{}](https://xomtra.com/)",
+    "```\n{}\n```",
+    "```sh\n{}\n```",
+    "- **`{}`**",
 ]
 
 
@@ -441,15 +448,17 @@ def test_crossing_markers_never_give_crossed_tags(text: str) -> None:
 
 POSITIVE = [
     ("**b**", ["strong"], "b"),
-    ("*i* and _j_", ["em", "em"], "i and j"),
+    ("**`c` https://xomtra.com/**", ["strong", "code", "a"], "c https://xomtra.com/"),
+    ("```sh\nrm *.bak* **x**\n```", ["pre", "code"], "rm *.bak* **x**"),
     ("***x***", ["strong"], "*x*"),  # since 6b31d33 em never spans the inner tag
     ("`c`", ["code"], "c"),
     ("### H", ["h4"], "H"),
     ("#### H", ["h5"], "H"),
     ("- a\n- b", ["ul", "li", "li"], "ab"),
     ("1. a\n2. b", ["ol", "li", "li"], "ab"),
-    ("- **a** _b_ `c`", ["ul", "li", "strong", "em", "code"], "a b c"),
-    ("### [x](https://xomtra.com/)", ["h4", "a"], "x"),
+    ("- **a** `c`", ["ul", "li", "strong", "code"], "a c"),
+    ("- a\n\n- b", ["ul", "li", "li"], "ab"),  # a blank line keeps the list open (B-S3)
+    ("### H **b**", ["h4", "strong"], "H b"),
     ("text 1.5 - a.b 3", [], "text 1.5 - a.b 3"),
 ]
 
@@ -469,6 +478,84 @@ def test_the_oracle_catches_a_dropped_prose_character() -> None:
     d = doc("text 15 - ab 3")
     with pytest.raises(AssertionError):
         assert_only_markup_removed("text 1.5 - a.b 3", d)
+
+
+NOT_FORMATTED = [
+    "*i* and _j_",
+    "rm *.bak* and ls _tmp_",
+    "- **a** _b_ `c`",
+    "### _x_ *y*",
+    "***x***",
+    "__x__",
+    "[x](https://xomtra.com/)",
+    "[https://evil.example/](https://xomtra.com/)",
+    "### [x](https://xomtra.com/security)",
+    "**[x](https://github.com/xomtra/xomtra)**",
+    "- [label](https://www.home-assistant.io/)",
+    "![x](https://xomtra.com/p.png)",
+]
+
+
+@pytest.mark.parametrize("text", NOT_FORMATTED)
+def test_italic_and_labels_stay_escaped_text(text: str) -> None:
+    """ADR 128 v2: no ``<em>`` ever, and ``[label](url)`` stays text with the whole
+    allowlisted address as the link; the label never stands in for the target."""
+    out, d = check(text)
+    assert "<em>" not in out
+    assert all(tag != "em" for tag, _ in d.starts), (text, out)
+    assert_only_markup_removed(text, d)  # "_", "[", "]", "(", ")" and labels stay
+    for href, label in d.links:
+        assert label == href, (text, out)
+    if "](" in text:
+        assert "](" in "".join(d.text), (text, out)
+
+
+FENCES = [
+    "```\n<script>alert(1)</script>\n```",
+    "```sh\n</code></pre><img src=x onerror=alert(1)>\n```",
+    "```\n**b** `c` https://xomtra.com/ ### h\n- li\n```",
+    "```\n```\n```",
+    "```<script>\nx\n```",
+    '```" onclick="x\nx\n```',
+    "```" + "a" * 30 + "\nx\n```",
+    "```\nunclosed <b>",
+    "- a\n```\ncode\n```\n- b",
+    "``` sh\nx\n```",
+    "````\nx\n````",
+    "x ```\ny\n```",
+    "```\n\x00<b>\x00\n```",
+]
+
+
+@pytest.mark.parametrize("text", FENCES)
+def test_fenced_blocks_never_carry_markup(text: str) -> None:
+    """A fenced block is ``<pre><code>`` around escaped text and nothing inside it is
+    formatted; a fence line with anything else than a short language name, or an
+    unclosed fence, stays text."""
+    out, d = check(text)
+    assert tag_stack_ok(out), (text, out)
+    for block in re.findall(r"<pre><code>(.*?)</code></pre>", out, re.DOTALL):
+        assert "<" not in block, (text, out)
+        assert ">" not in block, (text, out)
+    starts = [t for t, _ in d.starts]
+    if "pre" in starts:
+        assert starts[starts.index("pre") + 1] == "code", (text, out)
+
+
+def test_nul_never_becomes_a_placeholder() -> None:
+    """The renderer holds code and links aside behind NUL markers; a NUL in the text
+    (the feed refuses control characters, a fault there must not matter) never makes
+    one placeholder pull in another piece of HTML."""
+    for text in [
+        "\x000\x00 `<b>`",
+        "**\x000\x00** https://xomtra.com/",
+        "`a` \x000\x00 \x001\x00 https://xomtra.com/x",
+        "- \x000\x00 `c`",
+        "### \x000\x00",
+    ]:
+        out, d = check(text)
+        assert "<b>" not in out
+        assert "\x00" in "".join(d.text) or "\x00" not in text, (text, out)
 
 
 # --- 4. the card: the body stays in its box, the title is never formatted -------------
@@ -561,7 +648,7 @@ PIECES = [
     '"', "'", "</bdi>", "<script>", " onerror=", "javascript:", "https://", "xomtra.com",
     "https://xomtra.com/", "https://github.com/xomtra/x", "https://evil.example/",
     "https://xomtra.com/a b", "[x](https://xomtra.com/)", "[y](javascript:alert(1))",
-    "\u202e", "\u00a0", "\r",
+    "\u202e", "\u00a0", "\r", "```", "\n```\n", "\n```sh\n", "\x00", "\x000\x00",
 ]  # fmt: skip
 
 
