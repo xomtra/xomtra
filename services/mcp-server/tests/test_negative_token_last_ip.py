@@ -248,13 +248,8 @@ def test_add_on_and_server_do_not_trust_forwarding_headers() -> None:
     for text in (run, main):
         assert "FORWARDED_ALLOW_IPS" not in text
         assert "TRUSTED_PROXY" not in text
-        assert "forwarded_allow_ips" not in text
-    # What the real start hands uvicorn: at most the loopback is trusted.
-    config = _started_uvicorn_config()
-    assert not config.proxy_headers or set(config.forwarded_allow_ips.split(",")) <= {
-        "127.0.0.1",
-        "::1",
-    }
+        assert "forwarded" not in text.lower()
+    # uvicorn's own trust of the loopback in the real start is N296-3 (strict xfail).
     for path in (ROOT / "addon/xomtra").rglob("*"):
         if path.is_file() and path.suffix not in {".png"}:
             text = path.read_text(errors="replace")
@@ -309,7 +304,9 @@ async def test_n296_3_a_loopback_peer_cannot_choose_the_address(
     store = MemoryTokenStore()
     token_id, token = _issue(store)
     async with _mcp(store, loopback, proxy) as http:
-        assert await _init(http, token, xff=FAR) == 200
+        status = await _init(http, token, xff=FAR)
+    if status != 200:  # a set-up failure is no expected failure of the finding
+        raise RuntimeError(f"initialize: {status}")
     assert _last_ip(store, token_id) == valid_ip(loopback)
 
 

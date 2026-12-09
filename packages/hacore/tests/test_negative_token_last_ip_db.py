@@ -142,8 +142,10 @@ def test_n296_2_the_admin_role_cannot_insert_a_used_token(pg: Any, column: str) 
             f"VALUES ('forged-{column}', '\\x00', 'o', 'd', 'xomtra.Reader', {value})",
         )
     except psycopg2.Error as err:
+        if err.pgcode != "42501":  # any other error is a broken test, not the finding
+            raise RuntimeError(f"unexpected error {err.pgcode}") from err
         code = err.pgcode
-    assert code == "42501"  # insufficient_privilege, not any other error
+    assert code == "42501"  # refused for missing privilege
 
 
 def test_the_admin_role_still_issues_a_token(pg: Any) -> None:
@@ -246,3 +248,39 @@ def test_the_new_form_is_owned_by_no_service_role(pg: Any) -> None:
         for role in (MCP, GUI, OPS, STRANGER)
     }
     assert privileges == {MCP: True, GUI: False, OPS: False, STRANGER: False}
+
+
+def test_the_writers_of_the_last_use_are_pinned(pg: Any) -> None:
+    """Every writer of last_ip and last_used_at: no service role may UPDATE them; only
+    the admin role may INSERT them (N296-2, to be removed by its fix); the only
+    SECURITY DEFINER functions that write them are the two forms of verify_token. A new
+    writer fails here. (The migration owner is the superuser that owns the schema.)"""
+    updaters, inserters = set(), set()
+    for role in (MCP, GUI, OPS, STRANGER):
+        for column in ("last_ip", "last_used_at"):
+            [(upd, ins)] = _as(
+                pg,
+                None,
+                "SELECT has_column_privilege(%s, 'access.token', %s, 'UPDATE'),"
+                " has_column_privilege(%s, 'access.token', %s, 'INSERT')",
+                (role, column, role, column),
+            )
+            if upd:
+                updaters.add((role, column))
+            if ins:
+                inserters.add((role, column))
+    assert updaters == set()
+    assert inserters == {(GUI, "last_ip"), (GUI, "last_used_at")}  # N296-2
+    definers = {
+        sig
+        for (sig,) in _as(
+            pg,
+            None,
+            "SELECT p.oid::regprocedure::text FROM pg_proc p"
+            " JOIN pg_namespace n ON n.oid = p.pronamespace"
+            " WHERE p.prosecdef AND n.nspname NOT IN ('pg_catalog', 'information_schema')"
+            " AND p.prosrc ~ 'UPDATE\\s+access\\.token\\s'"
+            " AND p.prosrc ~ '(last_ip|last_used_at)\\s*='",
+        )
+    }
+    assert definers == {"access.verify_token(bytea)", "access.verify_token(bytea,inet)"}
