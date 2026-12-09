@@ -145,8 +145,7 @@ def test_the_mcp_role_cannot_do_by_hand_what_the_function_does(pg: Any) -> None:
 def test_exactly_an_hour_old_is_not_ended(pg: Any) -> None:
     """The confirmation refuses only ``created_at < now() - 1 hour`` (0012): a connector
     it still accepts is not ended under it. One transaction, so now() is one instant."""
-    psycopg2 = pytest.importorskip("psycopg2")
-    with closing(psycopg2.connect(DSN, dbname=pg().info.dbname)) as conn, conn.cursor() as cur:
+    with closing(pg()) as conn, conn.cursor() as cur:
         cur.execute(INSERT, ("edge", "1 hour", "connector", "pending", HASH))
         cur.execute(INSERT, ("past", "1 hour 1 second", "connector", "pending", HASH))
         cur.execute(f"SET LOCAL ROLE {MCP}")
@@ -158,26 +157,23 @@ def test_exactly_an_hour_old_is_not_ended(pg: Any) -> None:
         conn.rollback()
 
 
-@pytest.mark.parametrize("state", ["confirmed", "active", "disabled"])
+@pytest.mark.parametrize("state", ["confirmed", "PENDING", "pending ", "", "Pending"])
 def test_only_the_pending_state_ends(pg: Any, state: str) -> None:
-    psycopg2 = pytest.importorskip("psycopg2")
-    try:
-        _session(pg, "other", "5 hours", state=state)
-    except psycopg2.errors.CheckViolation:
-        pytest.skip(f"state {state!r} does not exist")
+    """``state`` is free text (no constraint): only the exact value 'pending' ends."""
+    _session(pg, "other", "5 hours", state=state)
     assert _as(pg, MCP, "SELECT access.pending_expire()") == [(0,)]
     assert _row(pg, "other") == (False, None, HASH, state)
 
 
 def test_a_pending_admin_session_keeps_everything(pg: Any) -> None:
+    """Not a connector: an old pending admin session is not revoked and keeps its hash,
+    and a revoked admin session keeps its hash too."""
     _session(pg, "adm", "5 hours", kind="admin")
-    _as(pg, None, "UPDATE access.session SET revoked_at = now() WHERE id = 'adm'")
+    _session(pg, "adm-revoked", "5 hours", kind="admin")
+    _as(pg, None, "UPDATE access.session SET revoked_at = now() WHERE id = 'adm-revoked'")
     assert _as(pg, MCP, "SELECT access.pending_expire()") == [(0,)]
-    # Not a connector: neither revoked by it nor stripped of anything.
-    [(revoked_by, _pairing)] = _as(
-        pg, None, "SELECT revoked_by, pairing_hash FROM access.session WHERE id = 'adm'"
-    )
-    assert revoked_by is None
+    assert _row(pg, "adm") == (False, None, HASH, "pending")
+    assert _row(pg, "adm-revoked") == (True, None, HASH, "pending")
 
 
 def test_an_ended_connector_cannot_be_confirmed(pg: Any) -> None:
