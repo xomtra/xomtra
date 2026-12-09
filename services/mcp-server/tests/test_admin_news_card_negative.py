@@ -156,7 +156,7 @@ def _marks_off(text: str) -> str:
     whatever the formatting did. Spaces and every other character are compared."""
     text = re.sub(r"(?m)^```[A-Za-z0-9_-]*$", "", text)  # fence lines with a language
     text = re.sub(r"(?m)^(?:[-*]|\d{1,3}\.|#{3,4}) +", "", text)
-    return re.sub(r"[*_`\n]", "", text)
+    return re.sub(r"\*\*|`|\n", "", text)  # only the marks of ADR 128 (no italic)
 
 
 # --- 1. Rendering: XSS and getting round the link allowlist (§5) ---------------------
