@@ -92,6 +92,8 @@ class Registration(BaseModel):
     network: str
     registered_at: float
     signed_in: bool = False
+    # The last sign-in (code exchange): its refresh token ends kept_seconds later.
+    signed_in_at: float | None = None
 
 
 class ClientIndex(BaseModel):
@@ -114,6 +116,9 @@ class ClientRules:
     _index_lock: asyncio.Lock | None = None
     # The proxy whose X-Forwarded-For gives the client address (XOMTRA_TRUSTED_PROXY).
     _client_proxy: TrustedProxy | None = None
+    # How long a signed-in registration is kept after its last sign-in: the lifetime of
+    # its refresh token (XOMTRA_SESSION_DAYS), after which it cannot be used any more.
+    _kept_seconds: float = 30 * 86400
 
     def _index(self) -> PydanticAdapter[ClientIndex]:
         if self._client_index is None:
@@ -136,12 +141,20 @@ class ClientRules:
         index = await self._index().get(key=INDEX_KEY)
         return index or ClientIndex()
 
+    def _ended(self, entry: Registration, now: float) -> str | None:
+        """Why a registration ends now, or None."""
+        if not entry.signed_in:
+            return "unused_24h" if entry.registered_at < now - UNUSED_SECONDS else None
+        last = entry.signed_in_at or entry.registered_at
+        return "sign_in_expired" if last < now - self._kept_seconds else None
+
     async def _prune(self, index: ClientIndex, now: float) -> None:
-        """Removes the registrations without a sign-in older than 24 hours (E13)."""
+        """Removes the registrations without a sign-in older than 24 hours (E13), and the
+        signed-in ones whose refresh token has ended (no sign-in for kept_seconds)."""
         for client_id, entry in list(index.clients.items()):
-            if not entry.signed_in and entry.registered_at < now - UNUSED_SECONDS:
+            if (reason := self._ended(entry, now)) is not None:
                 del index.clients[client_id]
-                await self._remove_client(client_id, "unused_24h")
+                await self._remove_client(client_id, reason)
 
     async def _admit(self, client_id: str) -> None:
         """Counts a new registration in, or refuses it (ADR 126 E, limits table)."""
@@ -157,13 +170,15 @@ class ClientRules:
                     "invalid_client_metadata", "The client could not be stored, try again later"
                 ) from None
             unused = [(e.registered_at, cid) for cid, e in index.clients.items() if not e.signed_in]
-            if sum(1 for _, cid in unused if index.clients[cid].network == network) >= (
-                PER_NETWORK
-            ):
-                log.warning("registration refused: %d unused from %s", PER_NETWORK, network)
-                raise RegistrationError(
-                    "invalid_client_metadata", "Too many registrations from this network"
-                )
+            mine = [u for u in unused if index.clients[u[1]].network == network]
+            if len(mine) >= PER_NETWORK:
+                # /register is called by the platform's servers, so one network is every
+                # user of a platform: the oldest unused registration of that network is
+                # freed, never the network refused (review of #301, M1).
+                first = min(mine)
+                unused.remove(first)
+                del index.clients[first[1]]
+                await self._remove_client(first[1], "network_full")
             while len(index.clients) >= IN_ALL:
                 if not unused:
                     raise RegistrationError(
@@ -182,14 +197,17 @@ class ClientRules:
                     "invalid_client_metadata", "The client could not be stored, try again later"
                 ) from None
 
-    async def _signed_in(self, client_id: str) -> None:
-        """A registration that signed in stays (it no longer counts as unused)."""
+    async def _signed_in(self, client_id: str, *, refreshed: bool = False) -> None:
+        """A registration that signed in stays (it no longer counts as unused) until its
+        refresh token ends. A refresh only marks one whose sign-in was not recorded."""
         async with self._lock():
             index = await self._load_index()
             entry = index.clients.get(client_id)
-            if entry is not None and not entry.signed_in:
-                entry.signed_in = True
-                await self._index().put(key=INDEX_KEY, value=index)
+            if entry is None or (refreshed and entry.signed_in):
+                return
+            entry.signed_in = True
+            entry.signed_in_at = time.time()
+            await self._index().put(key=INDEX_KEY, value=index)
 
     async def _adopt(self, client_id: str, mark: ClientMark) -> None:
         """A registration with a mark but no index entry was made before the caps (a
@@ -205,6 +223,7 @@ class ClientRules:
                 network="before-the-caps",
                 registered_at=mark.registered_at,
                 signed_in=mark.registered_at < time.time() - UNUSED_SECONDS,
+                signed_in_at=time.time(),
             )
             await self._index().put(key=INDEX_KEY, value=index)
 
@@ -256,7 +275,11 @@ class ClientRules:
             raise RegistrationError(
                 "invalid_client_metadata", "The audit is unavailable, try again later"
             ) from None
-        await super().register_client(client_info)  # type: ignore[misc]
+        try:
+            await super().register_client(client_info)  # type: ignore[misc]
+        except Exception:
+            await self._forget(str(client_info.client_id))
+            raise
         try:
             await self._marks().put(
                 key=str(client_info.client_id), value=ClientMark(registered_at=time.time())
@@ -265,6 +288,7 @@ class ClientRules:
             # Without its mark the client is no client (get_client): refused either way,
             # and not left in the store until its next use.
             await self._remove_client(str(client_info.client_id), "no_mark")
+            await self._forget(str(client_info.client_id))
             raise RegistrationError(
                 "invalid_client_metadata", "The client could not be stored, try again later"
             ) from None
@@ -287,10 +311,11 @@ class ClientRules:
         if mark.registered_at < time.time() - UNUSED_SECONDS:
             index = await self._load_index()
             entry = index.clients.get(client_id)
-            if entry is not None and not entry.signed_in:
-                # Unused for 24 hours (E13): removed, also before the next registration.
+            if entry is not None and (reason := self._ended(entry, time.time())) is not None:
+                # Unused for 24 hours (E13), or its refresh token has ended: removed, also
+                # before the next registration.
                 await self._forget(client_id)
-                await self._remove_client(client_id, "unused_24h")
+                await self._remove_client(client_id, reason)
                 return None
         try:
             await self._adopt(client_id, mark)
@@ -324,6 +349,22 @@ class ClientRules:
         except Exception as exc:
             log.warning(
                 "could not record the sign-in of %s: %s", client.client_id, type(exc).__name__
+            )
+        return token
+
+    async def exchange_refresh_token(
+        self, client: OAuthClientInformationFull, refresh_token: Any, scopes: list[str]
+    ) -> OAuthToken:
+        token: OAuthToken = await super().exchange_refresh_token(  # type: ignore[misc]
+            client, refresh_token, scopes
+        )
+        try:
+            # A sign-in that could not be recorded at the code exchange is recorded here,
+            # so a working connector is not removed as unused (review of #301, L1).
+            await self._signed_in(str(client.client_id), refreshed=True)
+        except Exception as exc:
+            log.warning(
+                "could not record the refresh of %s: %s", client.client_id, type(exc).__name__
             )
         return token
 

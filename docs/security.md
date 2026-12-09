@@ -227,13 +227,18 @@ client id that is a URL is never fetched (CIMD off). The consent page names the 
 the callbacks; the `client_name` the client chose is only audited
 (`connector:register`), and a registration that cannot be audited is refused.
 Registrations are capped (ADR 126 E, PR 4b-2; numbers preliminary). At most 20 not yet
-used may come from one network (IPv4 /24, IPv6 /48, the client address as for the
-request limits), and at most 200 in all. A full store frees the oldest registration
-without a sign-in, and refuses when every registration has signed in. A registration
-without a sign-in is removed after 24 hours, with its mark, at its next use or at the
-next registration of anyone. Removals are audited as `connector:register_removed`
-(`unused_24h`, `store_full`). The index of registrations lives in FastMCP's encrypted
-storage next to the clients.
+used count for one network (IPv4 /24, IPv6 /48, the client address as for the request
+limits): `/register` is called by a platform's servers, so one network is every user of
+that platform, and a 21st registration frees the oldest unused one of its network
+instead of being refused. At most 200 registrations are kept in all: a full store frees
+the oldest registration without a sign-in, and refuses only when every registration has
+signed in. A registration without a sign-in is removed after 24 hours; a signed-in one
+when its refresh token has ended (`XOMTRA_SESSION_DAYS` after its last sign-in), at its
+next use or at the next registration of anyone. Removals are audited as
+`connector:register_removed` (`unused_24h`, `network_full`, `store_full`,
+`sign_in_expired`). The index of registrations lives in FastMCP's encrypted storage next
+to the clients; an index that cannot be read refuses registrations and is never
+overwritten.
 
 **Pending connectors** (ADR 126 C, migration 0013). A connector that signs in is recorded
 only while its authorization code is exchanged, with the callback of that sign-in (no

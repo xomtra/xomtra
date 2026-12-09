@@ -375,7 +375,7 @@ class HomeAssistantTokenVerifier(TokenVerifier):
                 )
             )
             self._expired_unaudited = 0
-        except AuditError:
+        except Exception:  # any failure: audited with the next call
             self._expired_unaudited = count
             logger.warning("The end of %d pending connectors is not audited yet", count)
 
@@ -583,6 +583,7 @@ class HomeAssistantProvider(ClientRules, OAuthProxy):
         base = base_url.rstrip("/")
         # ADR 126 E: registrations count per client network (the address as for tokens).
         self._client_proxy = TrustedProxy(trusted_proxy)
+        self._kept_seconds = session_days * 86400
         # ADR 126 (O16): personal tokens (xmt_…) also on /mcp of the public mode.
         self._tokens = tokens
         self._ha_url = ha_url

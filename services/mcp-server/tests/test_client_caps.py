@@ -70,22 +70,102 @@ def test_networks() -> None:
     assert registration_network(None) == "unknown"
 
 
-async def test_twenty_unused_registrations_per_network(env: Env) -> None:
-    for i in range(20):
-        assert (await env.register(f"192.0.2.{i}")).status_code == 201
-    refused = await env.register("192.0.2.200")  # the same /24
-    assert refused.status_code == 400
-    assert "Too many registrations from this network" in refused.text
-    assert len(await env.index()) == 20
-    # Another network is not affected.
-    assert (await env.register("198.51.100.1")).status_code == 201
+async def test_a_full_network_frees_its_oldest_unused_registration(env: Env) -> None:
+    """20 + 1 from one /24: admitted, the oldest of that network removed (vlastník
+    2026-12-09, review of #301 M1: one network is every user of a platform)."""
+    ids = [(await env.register(f"192.0.2.{i}")).json()["client_id"] for i in range(20)]
+    other = (await env.register("198.51.100.1")).json()["client_id"]
+    new = await env.register("192.0.2.200")  # the same /24
+    assert new.status_code == 201
+    index = await env.index()
+    assert ids[0] not in index
+    assert set(ids[1:]) <= set(index)
+    assert other in index  # another network is not affected
+    assert sum(1 for e in index.values() if e.network == "192.0.2.0/24") == 20
+    assert await env.provider.get_client(ids[0]) is None
+    assert await env.provider._client_store.get(key=ids[0]) is None
+    removed = [r for r in env.provider._audit.records if r.tool == "connector:register_removed"]  # type: ignore[union-attr]
+    assert [(r.client_id, r.arguments["reason"]) for r in removed] == [(ids[0], "network_full")]
 
 
-async def test_a_registration_that_signed_in_no_longer_counts(env: Env) -> None:
+async def test_a_registration_that_signed_in_is_never_freed_for_its_network(env: Env) -> None:
     ids = [(await env.register()).json()["client_id"] for _ in range(20)]
-    assert (await env.register()).status_code == 400
     await env.provider._signed_in(ids[0])
-    assert (await env.register()).status_code == 201
+    await env.register()  # 20 unused again
+    await env.register()  # frees the oldest unused
+    index = await env.index()
+    assert ids[0] in index  # signed in: does not count, is not freed
+    assert ids[1] not in index  # the oldest unused
+
+
+async def test_a_signed_in_registration_ends_with_its_refresh_token(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """200 sign-ins must not close the store for good (review of #301, M2)."""
+    import time
+
+    used = (await env.register()).json()["client_id"]
+    await env.provider._signed_in(used)
+    later = time.time() + env.provider._kept_seconds + 1
+    monkeypatch.setattr(clients.time, "time", lambda: later)
+    assert await env.provider.get_client(used) is None
+    assert used not in await env.index()
+    removed = [r for r in env.provider._audit.records if r.tool == "connector:register_removed"]  # type: ignore[union-attr]
+    assert [(r.client_id, r.arguments["reason"]) for r in removed] == [(used, "sign_in_expired")]
+
+
+async def test_a_full_store_of_signed_in_registrations_opens_when_they_end(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+
+    monkeypatch.setattr(clients, "IN_ALL", 2)
+    for address in ("192.0.2.1", "198.51.100.1"):
+        await env.provider._signed_in((await env.register(address)).json()["client_id"])
+    assert (await env.register("203.0.113.1")).status_code == 400
+    later = time.time() + env.provider._kept_seconds + 1
+    monkeypatch.setattr(clients.time, "time", lambda: later)
+    assert (await env.register("203.0.113.1")).status_code == 201
+
+
+async def test_a_refresh_records_a_sign_in_that_was_not_recorded(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fastmcp.server.auth.oauth_proxy import OAuthProxy
+    from mcp.shared.auth import OAuthToken
+
+    async def refreshed(self: Any, client: Any, token: Any, scopes: Any) -> OAuthToken:
+        return OAuthToken(access_token="a", token_type="Bearer")
+
+    monkeypatch.setattr(OAuthProxy, "exchange_refresh_token", refreshed)
+    cid = (await env.register()).json()["client_id"]
+    client = await env.provider.get_client(cid)
+    assert client is not None
+    monkeypatch.setattr(env.provider, "_stored_ha_access_token", _none)
+
+    class Refresh:
+        token = "r"
+
+    await env.provider.exchange_refresh_token(client, Refresh(), [])  # type: ignore[arg-type]
+    assert (await env.index())[cid].signed_in
+
+
+async def _none(*_: Any) -> None:
+    return None
+
+
+async def test_a_failed_store_of_the_client_leaves_no_index_entry(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fastmcp.server.auth.oauth_proxy import OAuthProxy
+
+    async def down(*_: Any, **__: Any) -> None:
+        raise RuntimeError("store down")
+
+    monkeypatch.setattr(OAuthProxy, "register_client", down)
+    with pytest.raises(RuntimeError):
+        await env.register()
+    assert await env.index() == {}
 
 
 async def test_a_full_store_frees_the_oldest_unused_registration(
