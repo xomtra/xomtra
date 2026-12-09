@@ -321,6 +321,7 @@ async def _after(delay: float, coro: Any) -> Any:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="N301-1: a registration freed (store_full, network_full) while it is still "
     "being audited is stored after it was freed: a client outside the index, so outside "
     "both caps until its first use, usable although its removal was audited",
