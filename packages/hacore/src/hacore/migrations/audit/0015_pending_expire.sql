@@ -24,4 +24,4 @@ GRANT EXECUTE ON FUNCTION access.pending_expire() TO ${audit_user};
 
 -- Revoked connectors from before this migration drop their pairing hash now.
 UPDATE access.session SET pairing_hash = NULL
-WHERE revoked_at IS NOT NULL AND pairing_hash IS NOT NULL;
+WHERE kind = 'connector' AND revoked_at IS NOT NULL AND pairing_hash IS NOT NULL;

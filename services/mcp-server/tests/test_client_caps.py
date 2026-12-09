@@ -173,6 +173,71 @@ async def test_an_index_that_cannot_be_read_refuses_registration(
     assert await env.provider._client_store.get(key="x") is None
 
 
+async def test_an_index_that_cannot_be_decoded_refuses_and_is_kept(env: Env) -> None:
+    first = (await env.register()).json()["client_id"]
+    # A corrupt index is neither read as empty nor overwritten (fail-closed).
+    await env.provider._client_storage.put(
+        key=clients.INDEX_KEY, value={"clients": "broken"}, collection="xomtra-client-index"
+    )
+    assert (await env.register("198.51.100.1")).status_code == 400
+    stored = await env.provider._client_storage.get(
+        key=clients.INDEX_KEY, collection="xomtra-client-index"
+    )
+    assert stored == {"clients": "broken"}
+    assert await env.provider._client_store.get(key=first) is not None
+
+
+async def test_the_sign_in_marks_the_registration(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The exchange of an authorization code, not a direct call, marks the sign-in."""
+    import time
+
+    from fastmcp.server.auth.oauth_proxy import OAuthProxy
+    from mcp.shared.auth import OAuthToken
+
+    async def exchanged(self: Any, client: Any, code: Any) -> OAuthToken:
+        return OAuthToken(access_token="a", token_type="Bearer")
+
+    monkeypatch.setattr(OAuthProxy, "exchange_authorization_code", exchanged)
+    cid = (await env.register()).json()["client_id"]
+    client = await env.provider.get_client(cid)
+    assert client is not None
+
+    class Code:
+        redirect_uri = CLAUDE
+
+    await env.provider.exchange_authorization_code(client, Code())  # type: ignore[arg-type]
+    assert (await env.index())[cid].signed_in
+    later = time.time() + clients.UNUSED_SECONDS + 1
+    monkeypatch.setattr(clients.time, "time", lambda: later)
+    await env.register("198.51.100.5")  # prunes unused ones
+    assert await env.provider.get_client(cid) is not None
+
+
+async def test_a_registration_from_before_the_caps_is_counted(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+
+    young = (await env.register()).json()["client_id"]
+    old = (await env.register("198.51.100.1")).json()["client_id"]
+    # As registered by a release with marks but without the index.
+    await env.provider._index().put(key=clients.INDEX_KEY, value=clients.ClientIndex())
+    await env.provider._marks().put(
+        key=old, value=clients.ClientMark(registered_at=time.time() - clients.UNUSED_SECONDS - 5)
+    )
+    assert await env.provider.get_client(young) is not None
+    assert await env.provider.get_client(old) is not None
+    index = await env.index()
+    assert not index[young].signed_in  # counted as unused, ends after a day
+    assert index[old].signed_in  # older than a day: kept, counted in all
+    later = time.time() + clients.UNUSED_SECONDS + 1
+    monkeypatch.setattr(clients.time, "time", lambda: later)
+    assert await env.provider.get_client(young) is None
+    assert await env.provider.get_client(old) is not None
+
+
 def _pending(sid: str, age: timedelta, **extra: Any) -> SessionInfo:
     created = datetime.now(UTC) - age
     return SessionInfo(
@@ -235,3 +300,34 @@ async def test_a_failing_store_does_not_fail_the_sign_in() -> None:
         ha_url="http://ha.invalid", role_map=RoleMap(), store=Down(), pairing_key=b"k" * 32
     )
     await verifier.expire_pending()  # logged, no error
+
+
+async def test_a_lost_audit_of_ended_connectors_is_written_later() -> None:
+    from xomtra_mcp.audit import AuditError
+
+    class Flaky(MemoryAuditSink):
+        down = True
+
+        async def write(self, record: Any) -> None:
+            if self.down:
+                raise AuditError("down")
+            await super().write(record)
+
+    store = MemoryAccessStore()
+    store.rows["old"] = _pending("old", timedelta(hours=2))
+    audit = Flaky()
+    verifier = HomeAssistantTokenVerifier(
+        ha_url="http://ha.invalid",
+        role_map=RoleMap(),
+        store=store,
+        audit=audit,
+        pairing_key=b"k" * 32,
+    )
+    await verifier.expire_pending()
+    assert store.rows["old"].revoked_by == "pending expired"
+    assert audit.records == []
+    audit.down = False
+    verifier._expire_after = 0.0  # the next minute
+    await verifier.expire_pending()
+    [record] = [r for r in audit.records if r.tool == "connector:pending_expired"]
+    assert record.arguments == {"count": 1}

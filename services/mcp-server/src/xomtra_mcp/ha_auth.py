@@ -345,6 +345,8 @@ class HomeAssistantTokenVerifier(TokenVerifier):
         self.session_days = session_days
         self._cache: dict[str, tuple[float, AccessToken | None]] = {}
         self._expire_after = 0.0
+        # Connectors ended but not yet audited: audited with the next call (ADR 040).
+        self._expired_unaudited = 0
 
     async def expire_pending(self) -> None:
         """Ends connectors pending longer than an hour (ADR 126 E, migration 0015), at most
@@ -357,19 +359,25 @@ class HomeAssistantTokenVerifier(TokenVerifier):
             ended = await asyncio.to_thread(self.store.pending_expire)
         except AccessStoreError as err:
             logger.warning("Pending connectors could not be ended: %s", type(err).__name__)
+            ended = 0
+        # The function is idempotent, so a lost audit would never be written again: the
+        # count waits for the next minute's call.
+        count = self._expired_unaudited + ended
+        if not count or self.audit is None:
             return
-        if ended and self.audit is not None:
-            try:
-                await self.audit.write(
-                    AuditRecord(
-                        tool="connector:pending_expired",
-                        decision="denied",
-                        outcome="ok",
-                        arguments={"count": ended},
-                    )
+        try:
+            await self.audit.write(
+                AuditRecord(
+                    tool="connector:pending_expired",
+                    decision="denied",
+                    outcome="ok",
+                    arguments={"count": count},
                 )
-            except AuditError:
-                logger.warning("The end of %d pending connectors was not audited", ended)
+            )
+            self._expired_unaudited = 0
+        except AuditError:
+            self._expired_unaudited = count
+            logger.warning("The end of %d pending connectors is not audited yet", count)
 
     async def user_claims(self, token: str) -> dict[str, Any] | None:
         """Claims of the token's user, or None if the session, HA or the user refuse.

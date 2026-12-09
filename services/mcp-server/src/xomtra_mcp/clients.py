@@ -121,7 +121,9 @@ class ClientRules:
                 key_value=self._client_storage,
                 pydantic_model=ClientIndex,
                 default_collection="xomtra-client-index",
-                raise_on_validation_error=False,
+                # An index that cannot be read refuses registrations (fail-closed), it is
+                # never taken as empty and overwritten.
+                raise_on_validation_error=True,
             )
         return self._client_index
 
@@ -188,6 +190,23 @@ class ClientRules:
             if entry is not None and not entry.signed_in:
                 entry.signed_in = True
                 await self._index().put(key=INDEX_KEY, value=index)
+
+    async def _adopt(self, client_id: str, mark: ClientMark) -> None:
+        """A registration with a mark but no index entry was made before the caps (a
+        release between 4a-3a and 4b-2): counted from its first use. Younger than a day
+        it counts as unused and ends after 24 hours like any other; older, it has been
+        used or kept for a day already and counts as signed in, so the cap in all
+        holds it but it is not evicted."""
+        async with self._lock():
+            index = await self._load_index()
+            if client_id in index.clients:
+                return
+            index.clients[client_id] = Registration(
+                network="before-the-caps",
+                registered_at=mark.registered_at,
+                signed_in=mark.registered_at < time.time() - UNUSED_SECONDS,
+            )
+            await self._index().put(key=INDEX_KEY, value=index)
 
     async def _forget(self, client_id: str) -> None:
         async with self._lock():
@@ -273,6 +292,10 @@ class ClientRules:
                 await self._forget(client_id)
                 await self._remove_client(client_id, "unused_24h")
                 return None
+        try:
+            await self._adopt(client_id, mark)
+        except Exception as exc:  # counted at a later use; the client is valid either way
+            log.warning("could not count client %s: %s", client_id, type(exc).__name__)
         client = await super().get_client(client_id)  # type: ignore[misc]
         # CIMD is off (E6): only clients this server registered itself.
         if not isinstance(client, ProxyDCRClient) or client.cimd_document is not None:
