@@ -148,27 +148,35 @@ class ClientRules:
         last = entry.signed_in_at or entry.registered_at
         return "sign_in_expired" if last < now - self._kept_seconds else None
 
-    async def _prune(self, index: ClientIndex, now: float) -> None:
-        """Removes the registrations without a sign-in older than 24 hours (E13), and the
-        signed-in ones whose refresh token has ended (no sign-in for kept_seconds)."""
+    def _prune(self, index: ClientIndex, now: float) -> list[tuple[str, str]]:
+        """Takes out of the index the registrations without a sign-in older than 24 hours
+        (E13) and the signed-in ones whose refresh token has ended; returns them with the
+        reason, to be removed once the index is saved."""
+        ended: list[tuple[str, str]] = []
         for client_id, entry in list(index.clients.items()):
             if (reason := self._ended(entry, now)) is not None:
                 del index.clients[client_id]
-                await self._remove_client(client_id, reason)
+                ended.append((client_id, reason))
+        return ended
 
     async def _admit(self, client_id: str) -> None:
-        """Counts a new registration in, or refuses it (ADR 126 E, limits table)."""
+        """Counts a new registration in, or refuses it (ADR 126 E, limits table).
+
+        The index is saved before any stored client is removed, also when the
+        registration is refused, so a removal is done and audited once."""
         proxies = await self._client_proxy.addresses() if self._client_proxy else frozenset()
         network = registration_network(client_ip(proxies))
         now = time.time()
+        stored_later = RegistrationError(
+            "invalid_client_metadata", "The client could not be stored, try again later"
+        )
         async with self._lock():
             try:
                 index = await self._load_index()
-                await self._prune(index, now)
             except Exception:
-                raise RegistrationError(
-                    "invalid_client_metadata", "The client could not be stored, try again later"
-                ) from None
+                raise stored_later from None
+            removed = self._prune(index, now)
+            refused: RegistrationError | None = None
             unused = [(e.registered_at, cid) for cid, e in index.clients.items() if not e.signed_in]
             mine = [u for u in unused if index.clients[u[1]].network == network]
             if len(mine) >= PER_NETWORK:
@@ -178,24 +186,28 @@ class ClientRules:
                 first = min(mine)
                 unused.remove(first)
                 del index.clients[first[1]]
-                await self._remove_client(first[1], "network_full")
+                removed.append((first[1], "network_full"))
             while len(index.clients) >= IN_ALL:
                 if not unused:
-                    raise RegistrationError(
+                    refused = RegistrationError(
                         "invalid_client_metadata", "Too many registrations, try again later"
                     )
+                    break
                 first = min(unused)
                 unused.remove(first)
-                oldest = first[1]
-                del index.clients[oldest]
-                await self._remove_client(oldest, "store_full")
-            index.clients[client_id] = Registration(network=network, registered_at=now)
-            try:
-                await self._index().put(key=INDEX_KEY, value=index)
-            except Exception:
-                raise RegistrationError(
-                    "invalid_client_metadata", "The client could not be stored, try again later"
-                ) from None
+                del index.clients[first[1]]
+                removed.append((first[1], "store_full"))
+            if refused is None:
+                index.clients[client_id] = Registration(network=network, registered_at=now)
+            if removed or refused is None:
+                try:
+                    await self._index().put(key=INDEX_KEY, value=index)
+                except Exception:
+                    raise stored_later from None
+            for gone, reason in removed:
+                await self._remove_client(gone, reason)
+            if refused is not None:
+                raise refused
 
     async def _signed_in(self, client_id: str, *, refreshed: bool = False) -> None:
         """A registration that signed in stays (it no longer counts as unused) until its
@@ -211,19 +223,18 @@ class ClientRules:
 
     async def _adopt(self, client_id: str, mark: ClientMark) -> None:
         """A registration with a mark but no index entry was made before the caps (a
-        release between 4a-3a and 4b-2): counted from its first use. Younger than a day
-        it counts as unused and ends after 24 hours like any other; older, it has been
-        used or kept for a day already and counts as signed in, so the cap in all
-        holds it but it is not evicted."""
+        release between 4a-3a and 4b-2): counted from its first use, as unused for a
+        day. Registrations of that kind never used again are not counted until then."""
         async with self._lock():
             index = await self._load_index()
             if client_id in index.clients:
                 return
             index.clients[client_id] = Registration(
                 network="before-the-caps",
-                registered_at=mark.registered_at,
-                signed_in=mark.registered_at < time.time() - UNUSED_SECONDS,
-                signed_in_at=time.time(),
+                # Counted from now as unused: a working connector refreshes its short access
+                # tokens and is marked signed in by that (exchange_refresh_token); one that
+                # is never used again ends a day later, like any other.
+                registered_at=time.time(),
             )
             await self._index().put(key=INDEX_KEY, value=index)
 

@@ -241,7 +241,8 @@ to the clients; an index that cannot be read refuses new registrations and is ne
 overwritten, while stored clients keep working; removing the collection
 `xomtra-client-index` from the MCP data volume recovers it, and each client is counted
 again at its next use. Lowering `XOMTRA_SESSION_DAYS` also shortens how long signed-in
-registrations are kept.
+registrations are kept. A registration made by a release before these caps is counted
+from its first use, as unused for a day; one never used again is not counted.
 
 **Pending connectors** (ADR 126 C, migration 0013). A connector that signs in is recorded
 only while its authorization code is exchanged, with the callback of that sign-in (no
@@ -257,9 +258,10 @@ session id alone. It is never audited or logged. xomtra stores it only as
 alone can read (it confirms connectors anyway) and which reveals the code to anyone who
 reads the row, for the hour the code is valid; the connector's own tokens also carry it. The sign-in is audited as `connector:sign_in`
 with `pending` and the platform of its callback. Unconfirmed after an hour, the connector ends and has to
-connect again: the MCP server revokes it at most a minute later
-(`access.pending_expire`, migration 0015, audited as `connector:pending_expired` with the
-count), and a revoked connector keeps no pairing hash. Once confirmed, its role applies from the next request: the session is
+connect again: it can no longer be confirmed, and the MCP server revokes it with its next
+sign-in check, at most once a minute (`access.pending_expire`, migration 0015, audited
+as `connector:pending_expired` with the count; without any MCP traffic it stays until
+then), and a revoked connector keeps no pairing hash. Once confirmed, its role applies from the next request: the session is
 checked on every request, not only at the sign-in. Connectors signed in before this
 release keep working until their client registrations are removed (a later release).
 

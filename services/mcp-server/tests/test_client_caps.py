@@ -313,24 +313,67 @@ async def test_the_sign_in_marks_the_registration(
 async def test_a_registration_from_before_the_caps_is_counted(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Counted from its first use as unused for a day: a refresh keeps a working one, an
+    unused one ends (E13), whatever its age."""
     import time
 
-    young = (await env.register()).json()["client_id"]
-    old = (await env.register("198.51.100.1")).json()["client_id"]
-    # As registered by a release with marks but without the index.
+    from fastmcp.server.auth.oauth_proxy import OAuthProxy
+    from mcp.shared.auth import OAuthToken
+
+    async def refreshed(self: Any, client: Any, token: Any, scopes: Any) -> OAuthToken:
+        return OAuthToken(access_token="a", token_type="Bearer")
+
+    monkeypatch.setattr(OAuthProxy, "exchange_refresh_token", refreshed)
+    monkeypatch.setattr(env.provider, "_stored_ha_access_token", _none)
+    working = (await env.register()).json()["client_id"]
+    idle = (await env.register("198.51.100.1")).json()["client_id"]
+    # As registered by a release with marks but without the index, two days ago.
     await env.provider._index().put(key=clients.INDEX_KEY, value=clients.ClientIndex())
-    await env.provider._marks().put(
-        key=old, value=clients.ClientMark(registered_at=time.time() - clients.UNUSED_SECONDS - 5)
-    )
-    assert await env.provider.get_client(young) is not None
-    assert await env.provider.get_client(old) is not None
+    for cid in (working, idle):
+        await env.provider._marks().put(
+            key=cid, value=clients.ClientMark(registered_at=time.time() - 2 * 86400)
+        )
+    for cid in (working, idle):
+        client = await env.provider.get_client(cid)
+        assert client is not None
     index = await env.index()
-    assert not index[young].signed_in  # counted as unused, ends after a day
-    assert index[old].signed_in  # older than a day: kept, counted in all
+    assert not index[working].signed_in
+    assert not index[idle].signed_in
+
+    class Refresh:
+        token = "r"
+
+    client = await env.provider.get_client(working)
+    assert client is not None
+    await env.provider.exchange_refresh_token(client, Refresh(), [])  # type: ignore[arg-type]
+    assert (await env.index())[working].signed_in
     later = time.time() + clients.UNUSED_SECONDS + 1
     monkeypatch.setattr(clients.time, "time", lambda: later)
-    assert await env.provider.get_client(young) is None
-    assert await env.provider.get_client(old) is not None
+    assert await env.provider.get_client(idle) is None
+    assert await env.provider.get_client(working) is not None
+
+
+async def test_a_refusal_after_removals_saves_the_index_and_audits_once(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A prune followed by a refusal in one call: saved, removed and audited once."""
+    import time
+
+    monkeypatch.setattr(clients, "IN_ALL", 3)
+    a = (await env.register("198.51.100.1")).json()["client_id"]
+    b = (await env.register("203.0.113.1")).json()["client_id"]
+    stale = (await env.register("192.0.2.1")).json()["client_id"]
+    await env.provider._signed_in(a)
+    await env.provider._signed_in(b)
+    monkeypatch.setattr(clients, "IN_ALL", 2)
+    later = time.time() + clients.UNUSED_SECONDS + 1
+    monkeypatch.setattr(clients.time, "time", lambda: later)
+    for _ in range(2):
+        assert (await env.register("192.0.2.9")).status_code == 400
+    assert set(await env.index()) == {a, b}
+    assert await env.provider._client_store.get(key=stale) is None
+    removed = [r for r in env.provider._audit.records if r.tool == "connector:register_removed"]  # type: ignore[union-attr]
+    assert [(r.client_id, r.arguments["reason"]) for r in removed] == [(stale, "unused_24h")]
 
 
 def _pending(sid: str, age: timedelta, **extra: Any) -> SessionInfo:
