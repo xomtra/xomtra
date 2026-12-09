@@ -436,6 +436,9 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   (`APK_FLOORS` in the Caddy image, `GO_MODULE_FLOORS` for Caddy's Go modules,
   `DEB_FLOORS` in the Debian-based MCP, ingest and add-on images); changing
   the floor rebuilds the layer, and the build fails if the fixed version is not available.
+  Each floor names its CVE in the CHANGELOG (Security), for example glibc
+  2.41-12+deb13u6 for CVE-2026-136270; `scripts/tests/test_deb_floors.py` requires the
+  floors to be the same in all Debian images and refuses a lower or missing package.
 - `main` is protected: pull requests, required checks, the maintainer's approval as code
   owner, linear history; every commit on `main` is a squash commit signed by GitHub.
   Release tags are signed. Secret scanning with push protection and CodeQL run on the
