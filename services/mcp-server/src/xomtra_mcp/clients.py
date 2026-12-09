@@ -18,17 +18,24 @@ xomtra registers clients under its own rules instead:
 
 from __future__ import annotations
 
+import logging
+import time
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, Literal
 
 from fastmcp.server.auth.oauth_proxy.models import ProxyDCRClient
 from fastmcp.server.auth.redirect_validation import validate_redirect_uri
+from key_value.aio.adapters.pydantic import PydanticAdapter
+from key_value.aio.errors import DeserializationError
 from mcp.server.auth.provider import RegistrationError
 from mcp.shared.auth import OAuthClientInformationFull
+from pydantic import BaseModel
 
 from xomtra_mcp.access import CALLBACK_MAX
 from xomtra_mcp.audit import AuditRecord, AuditSink, clip_arguments
 from xomtra_mcp.platforms import callback_platform
+
+log = logging.getLogger(__name__)
 
 MAX_CALLBACKS = 5
 
@@ -54,6 +61,12 @@ def callback_hosts(uris: Iterable[str]) -> str:
     return ", ".join(hosts)
 
 
+class ClientMark(BaseModel):
+    """Marks a client registered under these rules; any other stored client is none."""
+
+    registered_at: float
+
+
 class ClientRules:
     """Mixed into an ``OAuthProxy`` subclass before it: the methods call ``super()``."""
 
@@ -61,6 +74,19 @@ class ClientRules:
     _upstream_client_id: str
     _client_store: Any
     _allowed_client_redirect_uris: list[str] | None
+
+    _client_storage: Any
+    _client_marks: PydanticAdapter[ClientMark] | None = None
+
+    def _marks(self) -> PydanticAdapter[ClientMark]:
+        if self._client_marks is None:
+            self._client_marks = PydanticAdapter[ClientMark](
+                key_value=self._client_storage,
+                pydantic_model=ClientMark,
+                default_collection="xomtra-client-rules",
+                raise_on_validation_error=True,
+            )
+        return self._client_marks
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         uris = [str(u) for u in client_info.redirect_uris or []]
@@ -92,10 +118,33 @@ class ClientRules:
                 "invalid_client_metadata", "The audit is unavailable, try again later"
             ) from None
         await super().register_client(client_info)  # type: ignore[misc]
+        try:
+            await self._marks().put(
+                key=str(client_info.client_id), value=ClientMark(registered_at=time.time())
+            )
+        except Exception:
+            # Without its mark the client is no client (get_client): refused either way,
+            # and not left in the store until its next use.
+            await self._remove_client(str(client_info.client_id), "no_mark")
+            raise RegistrationError(
+                "invalid_client_metadata", "The client could not be stored, try again later"
+            ) from None
 
     async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
         if client_id == self._upstream_client_id:
             return None  # no synthetic client (E5)
+        try:
+            mark = await self._marks().get(key=client_id)
+        except DeserializationError:
+            mark = None  # a corrupt mark is no mark: refused and removed, not a 500
+        # Any other error (the store is down) propagates: refused now, never deleted (N285-1).
+        if mark is None:
+            # Registered before these rules (or not by them): removed, it registers again
+            # (ADR 126: registrations from before the upgrade are deleted).
+            # Only a stored client is removed and audited: an unknown id writes nothing.
+            if await self._client_store.get(key=client_id) is not None:
+                await self._remove_client(client_id, "registered_before_the_rules")
+            return None
         client = await super().get_client(client_id)  # type: ignore[misc]
         # CIMD is off (E6): only clients this server registered itself.
         if not isinstance(client, ProxyDCRClient) or client.cimd_document is not None:
@@ -112,6 +161,34 @@ class ClientRules:
         # upgrade with the name it chose (E12, N282-1).
         client.client_name = callback_hosts(uris)
         return client
+
+    async def _remove_client(self, client_id: str, reason: str) -> None:
+        """Delete a stored client and audit it; a failure is logged, never raised, as the
+        client is refused either way."""
+        outcome: Literal["ok", "error"] = "ok"
+        try:
+            await self._client_store.delete(key=client_id)
+        except Exception as exc:
+            outcome = "error"
+            log.warning("could not remove client %s: %s", client_id, type(exc).__name__)
+        try:
+            await self._marks().delete(key=client_id)
+        except Exception as exc:
+            log.warning("could not remove the mark of %s: %s", client_id, type(exc).__name__)
+        if self._audit is None:
+            return
+        try:
+            await self._audit.write(
+                AuditRecord(
+                    tool="connector:register_removed",
+                    decision="denied",
+                    outcome=outcome,
+                    arguments={"reason": reason},
+                    client_id=client_id,
+                )
+            )
+        except Exception as exc:
+            log.warning("could not audit removal of %s: %s", client_id, type(exc).__name__)
 
     @staticmethod
     async def _audit_registration(

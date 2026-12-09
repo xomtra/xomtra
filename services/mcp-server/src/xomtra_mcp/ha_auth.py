@@ -42,7 +42,7 @@ from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlencode
 
 import httpx2
@@ -69,6 +69,7 @@ from xomtra_mcp.access import (
 from xomtra_mcp.audit import AuditError, AuditRecord, AuditSink
 from xomtra_mcp.clients import ClientRules
 from xomtra_mcp.platforms import callback_platform
+from xomtra_mcp.tokens import PREFIX as PERSONAL_PREFIX
 
 logger = logging.getLogger(__name__)
 
@@ -540,8 +541,11 @@ class HomeAssistantProvider(ClientRules, OAuthProxy):
         session_days: int = DEFAULT_SESSION_DAYS,
         access_token_minutes: int = DEFAULT_ACCESS_TOKEN_MINUTES,
         audit: AuditSink | None = None,
+        tokens: TokenVerifier | None = None,
     ) -> None:
         base = base_url.rstrip("/")
+        # ADR 126 (O16): personal tokens (xmt_…) also on /mcp of the public mode.
+        self._tokens = tokens
         self._ha_url = ha_url
         self._audit = audit
         self._revoke_after_sign_in = store is not None
@@ -582,6 +586,13 @@ class HomeAssistantProvider(ClientRules, OAuthProxy):
             # ADR 126 E (E6): a client id that is a URL is never fetched.
             enable_cimd=False,
         )
+
+    async def load_access_token(self, token: str) -> AccessToken | None:
+        # ADR 126 (O16, E15): the shape of the token decides; a personal token is checked
+        # only against xomtra's token store, never as a JWT of the connector.
+        if token.startswith(PERSONAL_PREFIX):
+            return await self._tokens.verify_token(token) if self._tokens else None
+        return cast("AccessToken | None", await super().load_access_token(token))
 
     async def exchange_authorization_code(
         self, client: OAuthClientInformationFull, authorization_code: AuthorizationCode
