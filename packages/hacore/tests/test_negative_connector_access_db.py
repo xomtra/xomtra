@@ -48,6 +48,9 @@ MCP_FUNCTIONS = {
     "access.connector_access",
     "access.verify_token",
     "access.role_grants",
+    # ADR 126 E (RM-043 PR 4b-2, migration 0015): only revokes connectors pending longer
+    # than an hour and drops pairing hashes of revoked ones; sets no role or activity.
+    "access.pending_expire",
     # Deletes only audit rows older than AUDIT_RETENTION_DAYS (R_audit_retention.sql,
     # ADR 040); the MCP server runs it daily. Not part of #205.
     "audit.purge_expired",

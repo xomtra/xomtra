@@ -13,11 +13,17 @@ xomtra registers clients under its own rules instead:
   that are URLs are never fetched (CIMD off, E6);
 * the consent page names the hosts of the callbacks, never the ``client_name`` the
   client chose; the original name is only audited, before the client is stored
-  (E12, B-S10).
+  (E12, B-S10);
+* registrations are capped (ADR 126 E, limits table; RM-043 PR 4b-2): at most 20 not
+  yet used from one network (IPv4 /24, IPv6 /48) and 200 in all, where a full store
+  frees the oldest registration without a sign-in; a registration without a sign-in is
+  removed after 24 hours, with its mark (E13).
 """
 
 from __future__ import annotations
 
+import asyncio
+import ipaddress
 import logging
 import time
 from collections.abc import Iterable
@@ -28,16 +34,22 @@ from fastmcp.server.auth.redirect_validation import validate_redirect_uri
 from key_value.aio.adapters.pydantic import PydanticAdapter
 from key_value.aio.errors import DeserializationError
 from mcp.server.auth.provider import RegistrationError
-from mcp.shared.auth import OAuthClientInformationFull
+from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import BaseModel
 
 from xomtra_mcp.access import CALLBACK_MAX
 from xomtra_mcp.audit import AuditRecord, AuditSink, clip_arguments
 from xomtra_mcp.platforms import callback_platform
+from xomtra_mcp.tokens import TrustedProxy, client_ip
 
 log = logging.getLogger(__name__)
 
 MAX_CALLBACKS = 5
+# ADR 126 E, limits table (preliminary, checked on staging).
+PER_NETWORK = 20
+IN_ALL = 200
+UNUSED_SECONDS = 24 * 3600
+INDEX_KEY = "all"
 
 
 def callback_refused(uri: str) -> str | None:
@@ -67,6 +79,27 @@ class ClientMark(BaseModel):
     registered_at: float
 
 
+def registration_network(address: str | None) -> str:
+    """The network a registration is counted in: IPv4 /24, IPv6 /48."""
+    if address is None:
+        return "unknown"
+    ip = ipaddress.ip_address(address)
+    prefix = 24 if ip.version == 4 else 48
+    return str(ipaddress.ip_network(f"{ip}/{prefix}", strict=False))
+
+
+class Registration(BaseModel):
+    network: str
+    registered_at: float
+    signed_in: bool = False
+
+
+class ClientIndex(BaseModel):
+    """The registrations made under these rules since PR 4b-2, by client id."""
+
+    clients: dict[str, Registration] = {}
+
+
 class ClientRules:
     """Mixed into an ``OAuthProxy`` subclass before it: the methods call ``super()``."""
 
@@ -77,6 +110,90 @@ class ClientRules:
 
     _client_storage: Any
     _client_marks: PydanticAdapter[ClientMark] | None = None
+    _client_index: PydanticAdapter[ClientIndex] | None = None
+    _index_lock: asyncio.Lock | None = None
+    # The proxy whose X-Forwarded-For gives the client address (XOMTRA_TRUSTED_PROXY).
+    _client_proxy: TrustedProxy | None = None
+
+    def _index(self) -> PydanticAdapter[ClientIndex]:
+        if self._client_index is None:
+            self._client_index = PydanticAdapter[ClientIndex](
+                key_value=self._client_storage,
+                pydantic_model=ClientIndex,
+                default_collection="xomtra-client-index",
+                raise_on_validation_error=False,
+            )
+        return self._client_index
+
+    def _lock(self) -> asyncio.Lock:
+        if self._index_lock is None:
+            self._index_lock = asyncio.Lock()
+        return self._index_lock
+
+    async def _load_index(self) -> ClientIndex:
+        index = await self._index().get(key=INDEX_KEY)
+        return index or ClientIndex()
+
+    async def _prune(self, index: ClientIndex, now: float) -> None:
+        """Removes the registrations without a sign-in older than 24 hours (E13)."""
+        for client_id, entry in list(index.clients.items()):
+            if not entry.signed_in and entry.registered_at < now - UNUSED_SECONDS:
+                del index.clients[client_id]
+                await self._remove_client(client_id, "unused_24h")
+
+    async def _admit(self, client_id: str) -> None:
+        """Counts a new registration in, or refuses it (ADR 126 E, limits table)."""
+        proxies = await self._client_proxy.addresses() if self._client_proxy else frozenset()
+        network = registration_network(client_ip(proxies))
+        now = time.time()
+        async with self._lock():
+            try:
+                index = await self._load_index()
+                await self._prune(index, now)
+            except Exception:
+                raise RegistrationError(
+                    "invalid_client_metadata", "The client could not be stored, try again later"
+                ) from None
+            unused = [(e.registered_at, cid) for cid, e in index.clients.items() if not e.signed_in]
+            if sum(1 for _, cid in unused if index.clients[cid].network == network) >= (
+                PER_NETWORK
+            ):
+                log.warning("registration refused: %d unused from %s", PER_NETWORK, network)
+                raise RegistrationError(
+                    "invalid_client_metadata", "Too many registrations from this network"
+                )
+            while len(index.clients) >= IN_ALL:
+                if not unused:
+                    raise RegistrationError(
+                        "invalid_client_metadata", "Too many registrations, try again later"
+                    )
+                first = min(unused)
+                unused.remove(first)
+                oldest = first[1]
+                del index.clients[oldest]
+                await self._remove_client(oldest, "store_full")
+            index.clients[client_id] = Registration(network=network, registered_at=now)
+            try:
+                await self._index().put(key=INDEX_KEY, value=index)
+            except Exception:
+                raise RegistrationError(
+                    "invalid_client_metadata", "The client could not be stored, try again later"
+                ) from None
+
+    async def _signed_in(self, client_id: str) -> None:
+        """A registration that signed in stays (it no longer counts as unused)."""
+        async with self._lock():
+            index = await self._load_index()
+            entry = index.clients.get(client_id)
+            if entry is not None and not entry.signed_in:
+                entry.signed_in = True
+                await self._index().put(key=INDEX_KEY, value=index)
+
+    async def _forget(self, client_id: str) -> None:
+        async with self._lock():
+            index = await self._load_index()
+            if index.clients.pop(client_id, None) is not None:
+                await self._index().put(key=INDEX_KEY, value=index)
 
     def _marks(self) -> PydanticAdapter[ClientMark]:
         if self._client_marks is None:
@@ -108,12 +225,15 @@ class ClientRules:
         if self._audit is None:
             # Every registration is audited (ADR 040): without an audit, no client.
             raise RegistrationError("invalid_client_metadata", "The audit is unavailable")
+        # Counted before it is audited or stored: a refused registration leaves nothing.
+        await self._admit(str(client_info.client_id))
         chosen = client_info.client_name
         client_info.client_name = callback_hosts(uris)
         # Audited before it is stored: a client that cannot be audited never exists.
         try:
             await self._audit_registration(self._audit, client_info, chosen, uris)
         except Exception:
+            await self._forget(str(client_info.client_id))
             raise RegistrationError(
                 "invalid_client_metadata", "The audit is unavailable, try again later"
             ) from None
@@ -145,6 +265,14 @@ class ClientRules:
             if await self._client_store.get(key=client_id) is not None:
                 await self._remove_client(client_id, "registered_before_the_rules")
             return None
+        if mark.registered_at < time.time() - UNUSED_SECONDS:
+            index = await self._load_index()
+            entry = index.clients.get(client_id)
+            if entry is not None and not entry.signed_in:
+                # Unused for 24 hours (E13): removed, also before the next registration.
+                await self._forget(client_id)
+                await self._remove_client(client_id, "unused_24h")
+                return None
         client = await super().get_client(client_id)  # type: ignore[misc]
         # CIMD is off (E6): only clients this server registered itself.
         if not isinstance(client, ProxyDCRClient) or client.cimd_document is not None:
@@ -161,6 +289,20 @@ class ClientRules:
         # upgrade with the name it chose (E12, N282-1).
         client.client_name = callback_hosts(uris)
         return client
+
+    async def exchange_authorization_code(
+        self, client: OAuthClientInformationFull, authorization_code: Any
+    ) -> OAuthToken:
+        token: OAuthToken = await super().exchange_authorization_code(  # type: ignore[misc]
+            client, authorization_code
+        )
+        try:
+            await self._signed_in(str(client.client_id))
+        except Exception as exc:
+            log.warning(
+                "could not record the sign-in of %s: %s", client.client_id, type(exc).__name__
+            )
+        return token
 
     async def _remove_client(self, client_id: str, reason: str) -> None:
         """Delete a stored client and audit it; a failure is logged, never raised, as the

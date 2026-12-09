@@ -227,3 +227,15 @@ def data(lake_paths: tuple[str, str]) -> Iterator[DataAccess]:
         yield access
     finally:
         access.close()
+
+
+@pytest.fixture(autouse=True)
+def _own_fastmcp_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every test gets its own FastMCP storage (OAuth clients, marks, the registration
+    index of PR 4b-2): a file tree shared by all tests would carry the registration
+    caps from one test into the next."""
+    import fastmcp
+
+    home = tmp_path / "fastmcp-home"
+    home.mkdir()
+    monkeypatch.setattr(fastmcp.settings, "home", home)

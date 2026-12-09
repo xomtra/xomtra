@@ -250,6 +250,11 @@ class AccessStore(Protocol):
 
     def session_check(self, session_id: str) -> SessionAccess | None: ...
 
+    def pending_expire(self) -> int:
+        """Revokes every connector pending longer than an hour and drops the pairing hash
+        of every revoked connector (ADR 126 E, migration 0015); the number revoked now."""
+        ...
+
     # admin GUI
     def ha_user_seen(self, ha_user_id: str, name: str, is_admin: bool) -> str | None: ...
 
@@ -403,6 +408,24 @@ class MemoryAccessStore:
         return replace(
             row, expires_at=session_ends(row.idp, row.created_at, row.expires_at, listed)
         )
+
+    def pending_expire(self) -> int:
+        now = datetime.now(UTC)
+        ended = 0
+        with self._lock:
+            for row in self.rows.values():
+                if row.kind != CONNECTOR:
+                    continue
+                if (
+                    row.state == "pending"
+                    and row.revoked_at is None
+                    and row.created_at < now - PENDING_HOURS
+                ):
+                    row.revoked_at, row.revoked_by = now, "pending expired"
+                    ended += 1
+                if row.revoked_at is not None:
+                    row.pairing_hash = None
+        return ended
 
     def session_check(self, session_id: str) -> SessionAccess | None:
         with self._lock:
@@ -723,6 +746,10 @@ class PostgresAccessStore:
         if not rows:
             raise AccessStoreError("Session not recorded")
         return SessionInfo(*rows[0])
+
+    def pending_expire(self) -> int:
+        rows = self._run("SELECT access.pending_expire()", ())
+        return int(rows[0][0]) if rows else 0
 
     def session_check(self, session_id: str) -> SessionAccess | None:
         rows = self._run(

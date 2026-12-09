@@ -157,6 +157,7 @@ def build_auth(
             )
             if tokens is not None or dsn
             else None,
+            trusted_proxy=settings.trusted_proxy,
         )
     client_id, tenant_id = settings.entra_client_id, settings.entra_tenant_id
     secret = settings.entra_client_secret
