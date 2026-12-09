@@ -35,6 +35,7 @@ from xomtra_mcp.guidelines import CORE_GUIDELINES, ActiveSource, Guidelines
 from xomtra_mcp.ha_auth import HomeAssistantProvider
 from xomtra_mcp.identity import Identity, caller, current_identity
 from xomtra_mcp.policy import Policy, current_access
+from xomtra_mcp.ratelimit import limit_requests
 from xomtra_mcp.reader_filter import CachedReaderFilter, PostgresReaderFilterSource
 from xomtra_mcp.tokens import PersonalTokenVerifier, PostgresTokenStore, TokenStore
 
@@ -265,10 +266,14 @@ def create_server(
 ) -> FastMCP:
     guidelines = guidelines or build_guidelines(settings)
     with_guidelines = guidelines_attacher(guidelines)
+    auth = build_auth(settings, tokens, access, audit)
+    if auth is not None and settings.access_mode == "public":
+        # ADR 126 E (E7): request limits before the bearer is verified.
+        limit_requests(auth, settings.trusted_proxy)
     mcp = FastMCP(
         name="xomtra",
         instructions=build_instructions(guidelines),
-        auth=build_auth(settings, tokens, access, audit),
+        auth=auth,
         mask_error_details=True,
     )
     mcp.add_middleware(
