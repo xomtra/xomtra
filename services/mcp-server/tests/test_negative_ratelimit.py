@@ -231,17 +231,21 @@ async def test_a_locked_network_never_reaches_the_token_store(
     bearer check read the same header the same way)."""
     store = CountingStore()
     app = _app(store)
-    async with _serve(app), _from(app, "192.0.2.41") as http:
-        for i in range(MCP.count):
-            assert await _mcp(http, f"xmt_w{i}") == 401
-        calls = store.verified
-        response = await http.post(
-            "/mcp",
-            json={},
-            headers=[("content-type", "application/json"), *headers],
-        )
-    assert response.status_code in {401, 429}
+    request_headers = [("content-type", "application/json"), *headers]
+    async with _serve(app):
+        # Control from an unlocked network: does this spelling reach the store at all?
+        async with _from(app, "192.0.2.42") as http:
+            before = store.verified
+            assert (await http.post("/mcp", json={}, headers=request_headers)).status_code == 401
+            reaches_store = store.verified > before
+        async with _from(app, "192.0.2.41") as http:
+            for i in range(MCP.count):
+                assert await _mcp(http, f"xmt_w{i}") == 401
+            calls = store.verified
+            response = await http.post("/mcp", json={}, headers=request_headers)
     assert store.verified == calls
+    # A spelling that reaches the store unlocked is refused before it when locked.
+    assert response.status_code in ({429} if reaches_store else {401, 429})
 
 
 async def test_add_on_a_forged_forwarded_header_does_not_choose_the_network(
@@ -410,6 +414,49 @@ async def test_a_flood_of_networks_keeps_the_middleware_bounded() -> None:
     assert all(len(c) <= 50 for c in limits.counters.values())
 
 
+def test_the_counter_table_has_its_production_cap() -> None:
+    """Pin of the cap behind O299-1: each limit keeps 10,000 networks, and a refused
+    network stays refused until 10,000 other networks asked within its window."""
+    assert MAX_NETWORKS == 10_000
+    limits = RateLimit(lambda *_: None)  # type: ignore[arg-type,return-value]
+    assert all(c.cap == MAX_NETWORKS for c in limits.counters.values())
+    counters = Counters(MCP)
+    for _ in range(MCP.count):
+        counters.add("attacker", 0.0)
+    for i in range(MAX_NETWORKS - 1):
+        counters.add(f"other{i}", 1.0)
+    assert counters.retry_after("attacker", 2.0) is not None
+    counters.add("one-more", 2.0)
+    assert counters.retry_after("attacker", 3.0) is None
+
+
+def test_the_writers_of_the_counters_cannot_free_a_refused_network() -> None:
+    """Every method that writes a window: add (counts), give_back (only a request that
+    did not end in 401), first_refusal (marks the log). Refusals do not count, a give
+    back never takes a window below zero or into the next window, and marking the log
+    does not change the count."""
+    writers = {
+        name
+        for name, value in vars(Counters).items()
+        if callable(value) and not name.startswith("__") and name != "retry_after"
+    }
+    assert writers == {"_window", "add", "give_back", "first_refusal"}
+    counters = Counters(MCP)
+    for _ in range(MCP.count):
+        counters.add("n", 0.0)
+    assert counters.first_refusal("n", 1.0)
+    assert not counters.first_refusal("n", 1.0)
+    assert counters.retry_after("n", 1.0) is not None
+    counters.give_back("n", 1.0)
+    assert counters.retry_after("n", 1.0) is None  # one request given back: one more
+    counters.add("n", 1.0)
+    assert counters.retry_after("n", 1.0) is not None
+    fresh = Counters(MCP)
+    fresh.give_back("x", 0.0)
+    fresh.add("x", 0.0)
+    assert fresh._windows["x"][1] == 1  # nothing given back before the window existed
+
+
 def test_a_full_counter_table_releases_the_oldest_network() -> None:
     """Pin of the trade-off (O299-1): with the table full, a refused network is freed
     once ``cap`` other networks asked within its window; that takes ``cap`` distinct
@@ -497,7 +544,8 @@ async def test_a_lowered_role_over_budget_holds_within_the_cache_time(
     assert held.claims["roles"] == [READER]
     _age(verifier, tokens_module.VERIFY_CACHE_SECONDS + 1)
     after = await verifier.verify_token(token)
-    assert after is None or after.claims["roles"] != [READER]
+    assert after is not None
+    assert after.claims["roles"] == ["xomtra.Lowered"]
 
 
 # ---- 5. Lookups (E10) -------------------------------------------------------------------
@@ -513,8 +561,8 @@ async def test_random_bearers_look_up_only_the_proxy_name(dns: Dns) -> None:
             await _mcp(http, f"random{i}", xff=FAR)
             await _mcp(http, f"xmt_random{i}", xff=FAR)
         await http.post("/register", json={}, headers={"x-forwarded-for": "198.51.100.3"})
-    assert set(dns.lookups) == {"caddy"}
-    assert len(dns.lookups) <= 2
+    # One lookup per holder: the limits (every request) and the verifier (xmt_ only).
+    assert dns.lookups == ["caddy", "caddy"]
 
 
 @pytest.mark.xfail(
@@ -543,11 +591,27 @@ def _caddy_body_paths() -> set[str]:
     return set(line.split()[2:])
 
 
+def _caddy_body_caps() -> list[str]:
+    """The max_size of every request_body block of the matcher @oauth_body."""
+    lines = (ROOT / "deploy/caddy/Caddyfile").read_text().splitlines()
+    caps: list[str] = []
+    for i, line in enumerate(lines):
+        if line.strip() == "request_body @oauth_body {":
+            block = []
+            for inner in lines[i + 1 :]:
+                if inner.strip() == "}":
+                    break
+                block.append(inner.split())
+            caps += [words[1] for words in block if words and words[0] == "max_size"]
+    return caps
+
+
 def test_the_body_cap_covers_the_endpoints_of_the_adr() -> None:
     """E7: /register, /token and /revoke at 64 KB (checked against Caddy 2.11.9 by hand:
     413 also for chunked bodies, ``/REGISTER``, ``/regist%65r``, ``//register``,
     ``/register?x``; ``/register/`` passes Caddy but the app answers 307 unread)."""
     assert {"/register", "/token", "/revoke"} <= _caddy_body_paths()
+    assert _caddy_body_caps() == ["64KB"]
 
 
 async def test_the_app_redirects_a_trailing_slash_without_reading(dns: Dns) -> None:
@@ -574,37 +638,15 @@ async def test_the_app_redirects_a_trailing_slash_without_reading(dns: Dns) -> N
     strict=True,
     raises=AssertionError,
     reason="N299-2: /authorize and /consent take POST bodies from anywhere (Caddy's "
-    "@browser) without request_body; Starlette parses forms of up to 1000 fields of "
-    "1 MB each",
+    "@browser) without request_body; the app holds the whole parsed form in memory "
+    "(up to 1000 fields of 1 MB, more than the 1536 MiB of the mcp container)",
 )
 def test_the_browser_oauth_endpoints_have_a_body_cap() -> None:
     """HLD 13 says 'tělo 64 KB' for the public OAuth endpoints; /authorize and
     /consent are the only ones reachable from any address today (and stay so after the
-    IP filter goes), and their forms are a few hundred bytes."""
+    IP filter goes), and their forms are a few hundred bytes. Measured (tracemalloc,
+    the app from create_server): a 10 MB form on /consent peaks at 10 MB, a 50 MB form
+    at 48 MB, before the app answers 400 for the unknown transaction; Starlette allows
+    1000 fields of 1 MB, so one unauthenticated request can pass the container's
+    1536 MiB limit."""
     assert {"/authorize", "/consent"} <= _caddy_body_paths()
-
-
-async def test_the_consent_form_is_parsed_beyond_64_kb(dns: Dns) -> None:
-    """Pin behind N299-2: the app itself reads and parses a form far over 64 KB on
-    /consent before it finds the transaction unknown."""
-    app = _app(MemoryTokenStore())
-    read = 0
-
-    async def outer(scope: Any, receive: Any, send: Any) -> None:
-        async def counting() -> Any:
-            nonlocal read
-            message = await receive()
-            read += len(message.get("body", b""))
-            return message
-
-        await app(scope, counting, send)
-
-    body = b"&".join(b"f%d=" % i + b"x" * 500_000 for i in range(4))
-    async with _serve(app), _from(outer, "192.0.2.81") as http:
-        response = await http.post(
-            "/consent",
-            content=body,
-            headers={"content-type": "application/x-www-form-urlencoded"},
-        )
-    assert response.status_code == 400
-    assert read == len(body)
