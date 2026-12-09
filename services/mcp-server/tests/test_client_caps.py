@@ -267,6 +267,21 @@ async def test_an_index_that_cannot_be_decoded_refuses_and_is_kept(env: Env) -> 
     assert await env.provider._client_store.get(key=first) is not None
 
 
+async def test_an_unreadable_index_keeps_stored_clients_working(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+
+    used = (await env.register()).json()["client_id"]
+    await env.provider._signed_in(used)
+    await env.provider._client_storage.put(
+        key=clients.INDEX_KEY, value={"clients": "broken"}, collection="xomtra-client-index"
+    )
+    later = time.time() + clients.UNUSED_SECONDS + 1
+    monkeypatch.setattr(clients.time, "time", lambda: later)
+    assert await env.provider.get_client(used) is not None
+
+
 async def test_the_sign_in_marks_the_registration(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:

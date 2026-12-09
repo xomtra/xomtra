@@ -237,8 +237,11 @@ when its refresh token has ended (`XOMTRA_SESSION_DAYS` after its last sign-in),
 next use or at the next registration of anyone. Removals are audited as
 `connector:register_removed` (`unused_24h`, `network_full`, `store_full`,
 `sign_in_expired`). The index of registrations lives in FastMCP's encrypted storage next
-to the clients; an index that cannot be read refuses registrations and is never
-overwritten.
+to the clients; an index that cannot be read refuses new registrations and is never
+overwritten, while stored clients keep working; removing the collection
+`xomtra-client-index` from the MCP data volume recovers it, and each client is counted
+again at its next use. Lowering `XOMTRA_SESSION_DAYS` also shortens how long signed-in
+registrations are kept.
 
 **Pending connectors** (ADR 126 C, migration 0013). A connector that signs in is recorded
 only while its authorization code is exchanged, with the callback of that sign-in (no

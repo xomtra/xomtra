@@ -309,18 +309,20 @@ class ClientRules:
                 await self._remove_client(client_id, "registered_before_the_rules")
             return None
         if mark.registered_at < time.time() - UNUSED_SECONDS:
-            index = await self._load_index()
-            entry = index.clients.get(client_id)
+            try:
+                index = await self._load_index()
+            except Exception as exc:
+                # An unreadable index only stops new registrations (_admit); clients
+                # already stored keep working (review of #301 round 2, L4).
+                log.warning("client index unreadable: %s", type(exc).__name__)
+                index = None
+            entry = index.clients.get(client_id) if index is not None else None
             if entry is not None and (reason := self._ended(entry, time.time())) is not None:
                 # Unused for 24 hours (E13), or its refresh token has ended: removed, also
                 # before the next registration.
                 await self._forget(client_id)
                 await self._remove_client(client_id, reason)
                 return None
-        try:
-            await self._adopt(client_id, mark)
-        except Exception as exc:  # counted at a later use; the client is valid either way
-            log.warning("could not count client %s: %s", client_id, type(exc).__name__)
         client = await super().get_client(client_id)  # type: ignore[misc]
         # CIMD is off (E6): only clients this server registered itself.
         if not isinstance(client, ProxyDCRClient) or client.cimd_document is not None:
@@ -330,6 +332,10 @@ class ClientRules:
         uris = [str(u) for u in client.redirect_uris or []]
         if not uris or len(uris) > MAX_CALLBACKS or any(map(callback_refused, uris)):
             return None
+        try:
+            await self._adopt(client_id, mark)
+        except Exception as exc:  # counted at a later use; the client is valid either way
+            log.warning("could not count client %s: %s", client_id, type(exc).__name__)
         # Only the callbacks of this registration (E4), never the global allowlist.
         client.allowed_redirect_uri_patterns = None
         client.allow_unregistered_redirect_uris = False
