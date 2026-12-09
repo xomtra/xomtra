@@ -97,7 +97,8 @@ async def test_no_request_keeps_the_last_address(monkeypatch: pytest.MonkeyPatch
 
 @pytest.mark.postgres
 def test_the_postgres_store_records_and_lists_the_address() -> None:
-    """Audit migration 0014 through PostgresTokenStore (as the superuser of the test)."""
+    """Audit migration 0014 through PostgresTokenStore (as the superuser of the test,
+    and the issue as the admin role)."""
     import os
     import uuid
     from contextlib import closing
@@ -124,6 +125,20 @@ def test_the_postgres_store_records_and_lists_the_address() -> None:
         with closing(psycopg2.connect(dsn, dbname=name)) as conn:
             mig.migrate(conn, mig.load("audit"), params, lambda n: f'"{n}"', "t")
         store = PostgresTokenStore(psycopg2.extensions.make_dsn(dsn, dbname=name))
+        # The production INSERT as the admin role: it holds INSERT only on the issued
+        # columns since 0014 (N296-2), so a new column in issue() fails here.
+        gui = PostgresTokenStore(
+            psycopg2.extensions.make_dsn(dsn, dbname=name, options="-c role=lipm_admin")
+        )
+        issued, _ = gui.issue(
+            owner="Petr",
+            description="phone",
+            role=READER,
+            created_by="ha:u2",
+            expires_at=None,
+            user_principal="ha:u2",
+        )
+        assert (issued.last_ip, issued.last_used_at) == (None, None)
         info, token = store.issue(
             owner="Jana",
             description="laptop",
@@ -134,8 +149,8 @@ def test_the_postgres_store_records_and_lists_the_address() -> None:
         )
         assert store.verify(token_hash(token), "192.0.2.10") is not None
         assert store.verify(token_hash(token), "not an address") is not None
-        [listed] = store.list()
-        assert (listed.id, listed.last_ip) == (info.id, "192.0.2.10")
+        [listed] = [t for t in store.list() if t.id == info.id]
+        assert listed.last_ip == "192.0.2.10"
         assert listed.effective_role is None
     finally:
         with admin.cursor() as cur:
@@ -156,7 +171,7 @@ def test_the_postgres_store_records_and_lists_the_address() -> None:
 async def test_only_the_trusted_proxy_sets_the_address(
     monkeypatch: pytest.MonkeyPatch, peer: str, forwarded: str | None, expected: str | None
 ) -> None:
-    """uvicorn (its default trusts only loopback) before FastMCP's request context, and the
+    """uvicorn before FastMCP's request context, and the
     verifier trusting X-Forwarded-For only from the address of XOMTRA_TRUSTED_PROXY."""
     from fastmcp.server.http import RequestContextMiddleware
     from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
