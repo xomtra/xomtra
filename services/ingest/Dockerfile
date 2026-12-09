@@ -40,7 +40,7 @@ LABEL org.opencontainers.image.source="https://github.com/xomtra/xomtra" \
 # was cached only lands when this line changes; the check fails the build if the mirror
 # does not ship the floor yet or the package is missing (fail closed). Drop an entry
 # once the base image ships it (scripts/tests/test_deb_floors.py runs the check).
-ARG DEB_FLOORS="libssl3t64:3.5.10-1~deb13u1 openssl:3.5.10-1~deb13u1 openssl-provider-legacy:3.5.10-1~deb13u1"
+ARG DEB_FLOORS="libssl3t64:3.5.10-1~deb13u1 openssl:3.5.10-1~deb13u1 openssl-provider-legacy:3.5.10-1~deb13u1 libc6:2.41-12+deb13u6 libc-bin:2.41-12+deb13u6"
 RUN apt-get update \
  && apt-get -y upgrade \
  && { [ -n "${DEB_FLOORS}" ] || { echo "DEB_FLOORS is empty" >&2; exit 1; }; } \
