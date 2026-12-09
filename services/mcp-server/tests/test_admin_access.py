@@ -222,21 +222,33 @@ async def test_tokens_issue_list_revoke_and_mcpb(fake_ha: tuple[FakeHA, str]) ->
     assert issue.arguments["id"] == info.id
 
 
-async def test_tokens_only_in_local_mode(fake_ha: tuple[FakeHA, str]) -> None:
+async def test_tokens_in_the_public_mode_with_ha_sign_in(fake_ha: tuple[FakeHA, str]) -> None:
+    """/mcp takes personal tokens from the internet here (ADR 126 O16), so the page lists,
+    issues and revokes them, and says that a token works from the internet."""
     fake, url = fake_ha
     fake.results["auth/current_user"] = {"id": "u1", "name": "Jana", "is_admin": True, **TWO_FACTOR}
     app, _, store = make_app(url, FakeHAHttp(), access_mode="public")
     async with client_for(app) as client:
         await sign_in(client)
         page = await client.get("/admin/tokens")
-        assert "only in the local access mode" in page.text
+        assert "only in the local access mode" not in page.text
+        assert "works from the internet too" in page.text
         resp = await client.post(
             "/admin/tokens/issue",
-            data={"owner": "x", "description": "y", "role": "xomtra.Reader", "days": "30"},
+            data={"description": "phone", "role": "xomtra.Reader", "days": "30"},
             headers={"origin": BASE},
         )
-        assert "only in the local access mode" in resp.text
-    assert store.list() == []
+        assert resp.status_code == 200, resp.text
+        [token] = store.list()
+        resp = await client.post(
+            "/admin/tokens/revoke", data={"id": token.id}, headers={"origin": BASE}
+        )
+        assert resp.status_code in (200, 303)
+    assert not store.list()[0].active()
+    # The page that sets up local clients stays in the local mode.
+    async with client_for(app) as client:
+        await sign_in(client)
+        assert "only in the local access mode" in (await client.get("/admin/connect")).text
 
 
 def test_admin_settings_for_ha() -> None:

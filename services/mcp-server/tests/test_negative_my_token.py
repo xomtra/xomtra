@@ -169,6 +169,8 @@ class Setup:
 
 MODES = [("ha", "local"), ("ha", "public"), ("entra", "local"), ("entra", "public")]
 LOCAL_MODES = [("ha", "local"), ("entra", "local")]
+# Where /mcp takes personal tokens (ADR 126 O16, #285): also the public mode with HA sign-in.
+TOKEN_MODES = [*LOCAL_MODES, ("ha", "public")]
 
 
 def _menu(text: str) -> list[str]:
@@ -209,7 +211,7 @@ def _assert_short_own_page(s: Setup, text: str, prefix: str = PREFIX) -> None:
 # ---- 1. The page My token: short, own tokens only -------------------------------------
 
 
-@pytest.mark.parametrize(("auth_mode", "access_mode"), LOCAL_MODES)
+@pytest.mark.parametrize(("auth_mode", "access_mode"), TOKEN_MODES)
 async def test_reader_sees_only_my_token_and_own_tokens(auth_mode: str, access_mode: str) -> None:
     s = Setup(auth_mode, access_mode)
     async with await s.client("reader") as client:
@@ -300,16 +302,23 @@ async def test_demoted_admin_gets_my_token_not_every_token() -> None:
 
 @pytest.mark.parametrize("auth_mode", ["ha", "entra"])
 async def test_public_reader_page_has_no_tokens_of_anyone(auth_mode: str) -> None:
-    """Public mode: no personal tokens; the Reader gets the note, nothing of others."""
+    """Public mode: with Entra no personal tokens (the note); with HA sign-in /mcp takes
+    them from the internet (ADR 126 O16), so the Reader sees only their own. Nothing of
+    others either way."""
     s = Setup(auth_mode, "public")
     async with await s.client("reader") as client:
         resp = await client.get(f"{PREFIX}/tokens")
     assert resp.status_code == 200
     assert _menu(resp.text) == ["My token"]
-    assert "only in the local access mode" in resp.text
+    if auth_mode == "entra":
+        assert "only in the local access mode" in resp.text
+        assert MINE_DESC not in resp.text
+    else:
+        assert "works from the internet too" in resp.text
+        assert MINE_DESC in resp.text
     for snippet in ADMIN_ONLY_TEXT:
         assert snippet not in resp.text, snippet
-    for desc in (ADMIN_DESC, OTHER_DESC, LEGACY_DESC, MINE_DESC):
+    for desc in (ADMIN_DESC, OTHER_DESC, LEGACY_DESC):
         assert desc not in resp.text, desc
     for path in ADMIN_PAGES:
         assert path not in _local_links(resp.text), path
@@ -318,7 +327,7 @@ async def test_public_reader_page_has_no_tokens_of_anyone(auth_mode: str) -> Non
 # ---- 2. Forged POST: no Admin token ---------------------------------------------------
 
 
-@pytest.mark.parametrize(("auth_mode", "access_mode"), LOCAL_MODES)
+@pytest.mark.parametrize(("auth_mode", "access_mode"), TOKEN_MODES)
 async def test_forged_admin_role_issues_a_reader_token(auth_mode: str, access_mode: str) -> None:
     s = Setup(auth_mode, access_mode)
     forged = [
@@ -398,7 +407,7 @@ async def test_new_token_page_of_a_reader_links_only_its_own_way() -> None:
 # ---- 3. Revoke and list: own tokens only (IDOR on the token id) -----------------------
 
 
-@pytest.mark.parametrize(("auth_mode", "access_mode"), LOCAL_MODES)
+@pytest.mark.parametrize(("auth_mode", "access_mode"), TOKEN_MODES)
 async def test_reader_cannot_revoke_tokens_of_others(auth_mode: str, access_mode: str) -> None:
     s = Setup(auth_mode, access_mode)
     async with await s.client("reader") as client:

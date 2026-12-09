@@ -130,8 +130,9 @@ async def test_a_client_authorizes_only_with_its_own_callbacks_e4() -> None:
             a.validate_redirect_uri(AnyUrl(other))
 
 
-async def test_a_registration_from_before_the_upgrade_is_bound_too() -> None:
-    """A client stored by FastMCP itself (no xomtra rules) still uses only its callback."""
+async def test_a_registration_from_before_the_upgrade_is_removed() -> None:
+    """A client stored by FastMCP itself (no xomtra rules) is removed at its first use and
+    registers again (ADR 126, PR 4a-3)."""
     provider = _provider(allowed=CLAUDE)
     stored = ProxyDCRClient(
         client_id="c-old",
@@ -142,10 +143,30 @@ async def test_a_registration_from_before_the_upgrade_is_bound_too() -> None:
         allow_unregistered_redirect_uris=True,
     )
     await provider._client_store.put(key="c-old", value=stored)
-    old = await provider.get_client("c-old")
-    assert old is not None
-    with pytest.raises(InvalidRedirectUriError):
-        old.validate_redirect_uri(AnyUrl(CLAUDE[1]))
+    assert await provider.get_client("c-old") is None
+    assert await provider._client_store.get(key="c-old") is None
+    # The removal is audited once; an unknown id writes nothing.
+    assert await provider.get_client("c-unknown") is None
+    removed = [r for r in provider._audit.records if r.tool == "connector:register_removed"]
+    assert [(r.client_id, r.decision, r.outcome) for r in removed] == [("c-old", "denied", "ok")]
+    # A client registered under the rules carries its mark and stays.
+    await provider.register_client(_client("c-new", [CLAUDE[0]]))
+    assert await provider.get_client("c-new") is not None
+
+
+async def test_a_client_without_its_mark_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider = _provider()
+
+    async def broken_put(**_: Any) -> None:
+        raise OSError("store down")
+
+    monkeypatch.setattr(provider._marks(), "put", broken_put)
+    cid = f"c-mark-{uuid.uuid4().hex}"
+    with pytest.raises(RegistrationError, match="stored"):
+        await provider.register_client(_client(cid, CLAUDE))
+    # Not left in the store until its next use.
+    assert await provider._client_store.get(key=cid) is None
+    assert await provider.get_client(cid) is None
 
 
 class BrokenAudit(MemoryAuditSink):
@@ -233,3 +254,15 @@ async def test_a_url_client_id_is_never_fetched_e6(monkeypatch: pytest.MonkeyPat
     await provider._client_store.put(key=url, value=stored)
     assert await provider.get_client(url) is None
     assert fetched == []
+
+
+async def test_a_corrupt_mark_is_no_mark() -> None:
+    """A mark that does not parse refuses and removes the client, never a 500."""
+    provider = _provider()
+    cid = f"c-corrupt-{uuid.uuid4().hex}"
+    await provider.register_client(_client(cid, CLAUDE))
+    await provider._client_storage.put(
+        key=cid, value={"registered_at": "never"}, collection="xomtra-client-rules"
+    )
+    assert await provider.get_client(cid) is None
+    assert await provider._client_store.get(key=cid) is None

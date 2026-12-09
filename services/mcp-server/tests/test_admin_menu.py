@@ -266,7 +266,7 @@ async def test_claude_connectors_only_for_admins() -> None:
     assert mine.status_code == 200
     assert "<h2>Claude connectors</h2>" in mine.text
     assert theirs.status_code == 200
-    assert "only in the local access mode" in theirs.text
+    assert "works from the internet too" in theirs.text
     assert "Claude connectors" not in theirs.text
     assert "/access/disconnect" not in theirs.text
 

@@ -391,6 +391,11 @@ def _lake_fingerprint() -> frozenset[str]:
 _POST_FORM = re.compile(rb"<form\b[^>]*\bmethod=[\"']?post\b[^>]*>", re.IGNORECASE)
 
 
+# Where /mcp takes personal tokens: the local mode (any sign-in), and the public mode with
+# HA sign-in (ADR 126 O16).
+TOKEN_MODES = {("local", m) for m in ("ha", "entra", "ingress", "none")} | {("public", "ha")}
+
+
 class AdminApp:
     # The news job of this process (set by start_news), for an admin's "check now".
     _news_job: NewsJob | None = None
@@ -440,7 +445,8 @@ class AdminApp:
         self.ha_login = ha_login  # fixed (tests); else built from the current connection
         self._ha_login_built: tuple[tuple[str, str], HomeAssistantLogin] | None = None
         dsn = settings.audit_dsn
-        if tokens is None and settings.access_mode == "local" and dsn:
+        # Personal tokens: the local mode, and the public mode with HA sign-in (ADR 126 O16).
+        if tokens is None and dsn and (settings.access_mode, settings.auth_mode) in TOKEN_MODES:
             tokens = PostgresTokenStore(dsn)
         self.tokens = tokens
         if analysis is None and dsn:
@@ -1961,19 +1967,27 @@ class AdminApp:
             return None
         return HTMLResponse(page(title, self._local_only_note(), user.get("username")))
 
+    def _tokens_only(self, user: dict[str, Any], title: str) -> Response | None:
+        """Personal tokens: the local mode, and the public mode with HA sign-in, where
+        /mcp takes them from the internet too (ADR 126 O16)."""
+        if self._connectors_shown() and self.tokens is not None:
+            return None
+        return self._local_only(user, title)
+
     def _local_only_note(self) -> str:
         # With Entra ID the pointer to the local-access guide does not help, so it is left out.
         see = "" if self.settings.auth_mode == "entra" else ", see docs/setup/local-access.md"
         return (
             "<p class=warn>Personal tokens are used only in the local access mode "
-            f"(<code>XOMTRA_ACCESS_MODE=local</code>{see}). "
+            f"(<code>XOMTRA_ACCESS_MODE=local</code>{see}) and in the public mode with "
+            "Home Assistant sign-in. "
             "In the public mode, Claude connects with OAuth (docs/setup/claude-connector.md)."
             "</p>" + self._entra_note()
         )
 
     async def _public_tokens(self, user: dict[str, Any]) -> Response | None:
         """MCP tokens in the public mode: the note, and the connectors for admins."""
-        refused = self._local_only(user, "MCP tokens")
+        refused = self._tokens_only(user, "MCP tokens")
         if refused is None:
             return None
         body = self._local_only_note() + await self._connectors(user)
@@ -2030,12 +2044,20 @@ class AdminApp:
             rows,
             trusted_html={3, 7},
         )
+        public = self._connectors_shown()
+        reach = (
+            "<p class=warn>In the public mode a token works from the internet too: give "
+            "it a short validity and revoke a token you no longer use.</p>"
+            if public
+            else ""
+        )
+        connectors = await self._connectors(user)
         if not is_admin:
             # My token (HLD kap. 12): the form and the own tokens; the page of a new token
             # shows how to connect the client.
             body = (
-                "<p class=muted>Each device or app gets its own token. It is shown once; "
-                "only its hash is stored.</p>" + form + listing
+                reach + "<p class=muted>Each device or app gets its own token. It is shown "
+                "once; only its hash is stored.</p>" + form + listing + connectors
             )
             return HTMLResponse(page("MCP tokens", body, user.get("username")))
         ownerless = sum(1 for t in items if t.user_principal is None and t.active())
@@ -2053,10 +2075,18 @@ class AdminApp:
             "xomtra.Reader. A token is shown once; only its hash is stored. Revoked tokens "
             "and changed roles take effect within 30 seconds.</p>"
             + self._entra_note()
-            + "<p class=muted>Only assistants on a computer in your local network can "
-            "connect, such as Claude Desktop and Claude Code; claude.ai on the web and ChatGPT "
-            f"cannot. <a href='{prefix()}/connect'>How to connect Claude and other MCP "
-            "clients</a></p>" + token_flow() + form + listing
+            + (
+                reach
+                if public
+                else "<p class=muted>Only assistants on a computer in your local network can "
+                "connect, such as Claude Desktop and Claude Code; claude.ai on the web and "
+                f"ChatGPT cannot. <a href='{prefix()}/connect'>How to connect Claude and other "
+                "MCP clients</a></p>"
+            )
+            + token_flow()
+            + form
+            + listing
+            + connectors
         )
         return HTMLResponse(page("MCP tokens", body, user.get("username")))
 
@@ -2087,7 +2117,7 @@ class AdminApp:
         return {k: v[0].strip() for k, v in parse_qs(raw).items() if v}
 
     async def token_issue(self, request: Request, user: dict[str, Any]) -> Response:
-        refused = self._local_only(user, "MCP tokens")
+        refused = self._tokens_only(user, "MCP tokens")
         if refused is not None or self.tokens is None:
             return refused or Response(status_code=404)
         form = await self._form(request)
@@ -2146,7 +2176,7 @@ class AdminApp:
         return HTMLResponse(page("New token", body, user.get("username")))
 
     async def token_revoke(self, request: Request, user: dict[str, Any]) -> Response:
-        refused = self._local_only(user, "MCP tokens")
+        refused = self._tokens_only(user, "MCP tokens")
         if refused is not None or self.tokens is None:
             return refused or Response(status_code=404)
         token_id = (await self._form(request)).get("id", "")[:40]
