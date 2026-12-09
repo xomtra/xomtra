@@ -244,7 +244,13 @@ async def test_signed_in_registrations_do_not_fill_the_network_cap(env: Env) -> 
 async def test_concurrent_burst_from_one_network_keeps_twenty(env: Env) -> None:
     victim = await env.ok("198.51.100.1")
     results = await asyncio.gather(*(env.register(f"192.0.2.{i + 1}") for i in range(60)))
-    assert all(r.status_code == 201 for r in results)
+    # A registration freed by a later one while it was audited is refused (N301-1 fix).
+    assert {r.status_code for r in results} <= {201, 400}
+    index = await env.index()
+    for r in results:
+        if r.status_code == 201:
+            cid = r.json()["client_id"]
+            assert (cid in index) == await env.stored(cid)
     networks = await _networks(env)
     assert networks == {"192.0.2.0/24": 20, "198.51.100.0/24": 1}
     assert victim in await env.index()
@@ -308,9 +314,10 @@ async def _freed_while_audited(env: Env, monkeypatch: pytest.MonkeyPatch, full: 
     first, second = await asyncio.gather(
         env.register("2001:db8:1::1"), _after(0.002, env.register(second_address))
     )
-    assert first.status_code == second.status_code == 201
-    freed = str(first.json()["client_id"])
-    assert freed in _removed(env)
+    assert second.status_code == 201
+    # A is refused once it finds itself freed (fix of N301-1).
+    assert first.status_code == 400
+    [freed] = _removed(env)
     return freed
 
 
@@ -319,12 +326,6 @@ async def _after(delay: float, coro: Any) -> Any:
     return await coro
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="N301-1: a registration freed (store_full, network_full) while it is still "
-    "being audited is stored after it was freed: a client outside the index, so outside "
-    "both caps until its first use, usable although its removal was audited",
-)
 @pytest.mark.parametrize("full", ["IN_ALL", "PER_NETWORK"])
 async def test_a_registration_freed_while_audited_is_not_stored(
     env: Env, monkeypatch: pytest.MonkeyPatch, full: str
@@ -332,29 +333,6 @@ async def test_a_registration_freed_while_audited_is_not_stored(
     freed = await _freed_while_audited(env, monkeypatch, full)
     assert not await env.stored(freed)
     assert await env.provider.get_client(freed) is None
-
-
-async def test_n301_1_precondition_the_freed_registration_works(
-    env: Env, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Pins today's state that N301-1 describes, so the xfails above fail for that reason
-    only. Remove with the fix."""
-    freed = await _freed_while_audited(env, monkeypatch, "PER_NETWORK")
-    assert await env.stored(freed)
-    assert await env.provider.get_client(freed) is not None
-
-
-async def test_an_orphaned_registration_is_counted_at_its_first_use(
-    env: Env, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Mitigation of N301-1 in 845e5a9 (_adopt): its first use counts it, and unused it
-    ends after a day."""
-    freed = await _freed_while_audited(env, monkeypatch, "PER_NETWORK")
-    assert await env.provider.get_client(freed) is not None
-    assert freed in await env.index()
-    _later(monkeypatch, clients.UNUSED_SECONDS + 60)
-    assert await env.provider.get_client(freed) is None
-    assert not await env.stored(freed)
 
 
 async def test_a_registration_without_its_mark_leaves_no_index_entry(

@@ -303,6 +303,29 @@ class ClientRules:
             raise RegistrationError(
                 "invalid_client_metadata", "The client could not be stored, try again later"
             ) from None
+        await self._still_admitted(str(client_info.client_id))
+
+    async def _still_admitted(self, client_id: str) -> None:
+        """A registration freed by another one (network_full, store_full) while it was
+        audited and stored is taken out again: its removal is already audited, so it is
+        deleted without a second record, and refused (N301-1)."""
+        async with self._lock():
+            try:
+                admitted = client_id in (await self._load_index()).clients
+            except Exception:
+                admitted = False
+            if admitted:
+                return
+            for delete in (self._client_store.delete, self._marks().delete):
+                try:
+                    await delete(key=client_id)
+                except Exception as exc:
+                    log.warning(
+                        "could not delete freed client %s: %s", client_id, type(exc).__name__
+                    )
+        raise RegistrationError(
+            "invalid_client_metadata", "Too many registrations, try again later"
+        )
 
     async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
         if client_id == self._upstream_client_id:
