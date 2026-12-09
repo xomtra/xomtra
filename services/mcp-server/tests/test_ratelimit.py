@@ -410,3 +410,21 @@ async def test_concurrent_uses_of_a_token_share_its_store_budget(
     results = await asyncio.gather(*(verifier.verify_token(token) for _ in range(100)))
     assert all(r is not None for r in results)
     assert store.verified <= tokens.STORE_CALLS_PER_MINUTE
+
+
+async def test_the_limits_pause_while_the_proxy_cannot_be_looked_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review round 6 of #299: with the trusted proxy unknown every client would count
+    under the proxy's address; the limits pass requests on instead of locking all out."""
+
+    def failing(*_: Any) -> Any:
+        raise OSError("no such host")
+
+    monkeypatch.setattr(tokens.socket, "getaddrinfo", failing)
+    inner = App()
+    app = RateLimit(inner, proxy=TrustedProxy("caddy"), clock=Clock())
+    async with _client(app, "198.51.100.2") as caddy:
+        for _ in range(10):
+            assert (await caddy.post("/register")).status_code == 200
+    assert all(len(c) == 0 for c in app.counters.values())

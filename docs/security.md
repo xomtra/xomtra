@@ -119,9 +119,11 @@ last use above), in memory, in a window that starts with the network's first req
 and on `/mcp` 60 answers 401 a minute. An IPv6 client also counts in its /48, at five
 times each limit, so rotating /64s within one /48 gains little. While `/register`,
 `/token` and `/mcp` are reachable only from Claude's servers (`CLAUDE_IP_RANGES`), all
-claude.ai users share those few networks: heavy use by others can make a new connection
-wait (`/register`, `/token`), never a connected connector (`/mcp` with its JWT). The
-staging check of the numbers before the IP filter goes covers this. A network over a limit gets 429 with
+claude.ai users share those few networks: heavy use by others can make a registration
+or a token exchange wait, including a connector's refresh on `/token`, but never a
+request on `/mcp` with a valid JWT. The staging check of the numbers before the IP filter
+goes covers this. While the trusted proxy cannot be looked up, the limits pause rather
+than count every client under the proxy's own address. A network over a limit gets 429 with
 `Retry-After`. On `/mcp` a request counts when it comes in and is given back unless it
 ends in 401 (concurrent requests are limited too); a network over the limit is refused
 before its bearer is checked unless the bearer is shaped like a JWT, so wrong tokens stop

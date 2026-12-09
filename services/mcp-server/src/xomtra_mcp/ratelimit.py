@@ -176,6 +176,12 @@ class RateLimit:
         if limit is None:
             await self.app(scope, receive, send)
             return
+        if self.proxy.name and not await self.proxy.addresses():
+            # The trusted proxy cannot be looked up: every client would count under the
+            # proxy's own address, so one lookup failure could lock all of them out for
+            # an hour. The limits wait for the next lookup instead (review round 6).
+            await self.app(scope, receive, send)
+            return
         address = await self._client(scope)
         key = network(address)
         counted = [(self.counters[limit.name], key)]
