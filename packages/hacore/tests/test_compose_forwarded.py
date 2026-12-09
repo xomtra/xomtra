@@ -1,6 +1,6 @@
 """Contract of the compose file with the last address of a personal token (ADR 126 O16,
-RM-043 PR 4a-3b): mcp trusts X-Forwarded-For from any peer, so its port stays unpublished,
-the peers that reach it are pinned, and Caddy sets the header itself."""
+RM-043 PR 4a-3b): mcp takes X-Forwarded-For only from Caddy (by name), uvicorn trusts no
+peer's header, mcp stays unpublished, its peers are pinned, and Caddy sets the header."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 COMPOSE = ROOT / "deploy/compose/compose.yaml"
 CADDY = ROOT / "deploy/caddy"
-# Every service that shares a network with mcp, and so can send it a forged header. A
-# new one is a decision: it could write the last address of a token.
+# Every service that shares a network with mcp. Only caddy's header counts; a new peer is
+# still a decision, as it can reach the MCP endpoint without Caddy.
 PEERS = {
     "caddy",
     "postgres",
@@ -37,9 +37,15 @@ def _networks(service: dict[str, Any]) -> set[str]:
     return set(nets) if not isinstance(nets, dict) else set(nets.keys())
 
 
-def test_mcp_trusts_forwarded_headers_only_unpublished() -> None:
-    mcp = services()["mcp"]
-    assert mcp["environment"]["FORWARDED_ALLOW_IPS"] == "*"
+def test_mcp_trusts_the_header_of_caddy_only() -> None:
+    all_services = services()
+    mcp = all_services["mcp"]
+    assert mcp["environment"]["XOMTRA_TRUSTED_PROXY"] == "caddy"
+    assert "caddy" in all_services
+    # uvicorn's own proxy headers stay at its default (loopback only) in every service.
+    for name, s in all_services.items():
+        env = s.get("environment") or {}
+        assert "FORWARDED_ALLOW_IPS" not in env, name
     assert "ports" not in mcp
     assert mcp.get("network_mode") is None
 

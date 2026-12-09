@@ -42,7 +42,13 @@ def test_the_address_comes_from_the_request() -> None:
         assert client_ip() is None
 
 
-@pytest.mark.parametrize("value", ["", "testclient", "192.0.2.1; DROP", "::g", "1.2.3"])
+def test_a_zone_is_dropped_and_a_mapped_address_unmapped() -> None:
+    assert valid_ip("fe80::1%eth0") == "fe80::1"
+    assert valid_ip("::ffff:192.0.2.1") == "192.0.2.1"
+    assert valid_ip(" 192.0.2.1 ") == "192.0.2.1"
+
+
+@pytest.mark.parametrize("value", ["", "testclient", "192.0.2.1; DROP", "::g", "1.2.3", "%eth0"])
 def test_anything_but_an_address_is_none(value: str) -> None:
     assert valid_ip(value) is None
     with _request(value or None):
@@ -82,9 +88,9 @@ async def test_no_request_keeps_the_last_address(monkeypatch: pytest.MonkeyPatch
         owner="Jana", description="laptop", role=READER, created_by="ha:u1", expires_at=None
     )
     verifier = PersonalTokenVerifier(store, cache_seconds=0)
-    monkeypatch.setattr(tokens, "client_ip", lambda: "192.0.2.10")
+    monkeypatch.setattr(tokens, "client_ip", lambda *_: "192.0.2.10")
     await verifier.verify_token(token)
-    monkeypatch.setattr(tokens, "client_ip", lambda: None)
+    monkeypatch.setattr(tokens, "client_ip", lambda *_: None)
     await verifier.verify_token(token)
     assert store.list()[0].last_ip == "192.0.2.10"
 
@@ -138,29 +144,40 @@ def test_the_postgres_store_records_and_lists_the_address() -> None:
 
 
 @pytest.mark.parametrize(
-    ("trusted", "peer", "forwarded", "expected"),
+    ("peer", "forwarded", "expected"),
     [
-        ("*", "172.18.0.5", "192.0.2.10", "192.0.2.10"),  # compose: Caddy's header
-        ("127.0.0.1,::1", "192.0.2.20", "198.51.100.1", "192.0.2.20"),  # add-on: the peer
-        ("127.0.0.1,::1", "192.0.2.20", None, "192.0.2.20"),
+        ("10.89.0.2", "192.0.2.10", "192.0.2.10"),  # Caddy: the header it sets
+        ("10.89.0.2", "198.51.100.1, 192.0.2.10", "192.0.2.10"),  # the last entry only
+        ("10.89.0.2", None, None),  # Caddy without the header: nothing to record
+        ("10.89.0.7", "192.0.2.10", "10.89.0.7"),  # another container: its own address
+        ("192.0.2.20", "198.51.100.1", "192.0.2.20"),  # add-on: the peer
     ],
 )
-async def test_the_address_chain_through_uvicorn(
-    trusted: str, peer: str, forwarded: str | None, expected: str
+async def test_only_the_trusted_proxy_sets_the_address(
+    monkeypatch: pytest.MonkeyPatch, peer: str, forwarded: str | None, expected: str | None
 ) -> None:
-    """uvicorn's proxy headers (FORWARDED_ALLOW_IPS) before FastMCP's request context:
-    the address the verifier records is Caddy's X-Forwarded-For only where trusted."""
+    """uvicorn (its default trusts only loopback) before FastMCP's request context, and the
+    verifier trusting X-Forwarded-For only from the address of XOMTRA_TRUSTED_PROXY."""
     from fastmcp.server.http import RequestContextMiddleware
     from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-    seen: list[str | None] = []
+    def lookup(host: str, *_: Any) -> list[Any]:
+        assert host == "caddy"
+        return [(0, 0, 0, "", ("10.89.0.2", 0))]
+
+    monkeypatch.setattr(tokens.socket, "getaddrinfo", lookup)
+    store = MemoryTokenStore()
+    _, token = store.issue(
+        owner="Jana", description="laptop", role=READER, created_by="ha:u1", expires_at=None
+    )
+    verifier = PersonalTokenVerifier(store, cache_seconds=0, trusted_proxy="caddy")
 
     async def app(scope: Any, receive: Any, send: Any) -> None:
-        seen.append(client_ip())
+        assert await verifier.verify_token(token) is not None
         await send({"type": "http.response.start", "status": 204, "headers": []})
         await send({"type": "http.response.body", "body": b""})
 
-    stack = ProxyHeadersMiddleware(RequestContextMiddleware(app), trusted_hosts=trusted)
+    stack = ProxyHeadersMiddleware(RequestContextMiddleware(app), trusted_hosts="127.0.0.1,::1")
     headers = [(b"x-forwarded-for", forwarded.encode())] if forwarded else []
     scope = {
         "type": "http",
@@ -180,4 +197,80 @@ async def test_the_address_chain_through_uvicorn(
         return None
 
     await stack(scope, receive, send)
-    assert seen == [expected]
+    assert store.list()[0].last_ip == expected
+
+
+async def test_a_failed_lookup_of_the_proxy_trusts_no_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    def lookup(*_: Any) -> Any:
+        raise OSError("no such host")
+
+    monkeypatch.setattr(tokens.socket, "getaddrinfo", lookup)
+    verifier = PersonalTokenVerifier(MemoryTokenStore(), trusted_proxy="caddy")
+    assert await verifier._proxy_addresses() == frozenset()
+
+
+async def test_the_route_records_the_address_of_the_request() -> None:
+    """The real app: FastMCP verifies the bearer inside its request context, so the
+    address of the HTTP client reaches the store (a FastMCP change that ran
+    authentication outside it would leave the address empty here)."""
+    import httpx2
+    from pydantic import SecretStr
+
+    from xomtra_mcp.access import MemoryAccessStore
+    from xomtra_mcp.audit import MemoryAuditSink
+    from xomtra_mcp.config import Settings
+    from xomtra_mcp.guidelines import Guidelines
+    from xomtra_mcp.reader_filter import CachedReaderFilter
+    from xomtra_mcp.server import create_server
+
+    base = "https://xomtra.example.com"
+    init = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "last-ip", "version": "0"},
+        },
+    }
+    headers = {"accept": "application/json, text/event-stream", "content-type": "application/json"}
+
+    class StubData:
+        def __getattr__(self, name: str) -> Any:
+            if name.startswith("_"):
+                raise AttributeError(name)
+            return lambda *_a, **_k: {}
+
+    settings = Settings(
+        auth_mode="ha",
+        base_url=base,  # type: ignore[arg-type]
+        ha_url="http://ha.invalid:8123",
+        jwt_signing_key=SecretStr("k" * 40),
+        audit_pg_host="postgres",
+        audit_pg_password=SecretStr("pw"),
+    )
+    store = MemoryTokenStore()
+    _, token = store.issue(
+        owner="Jana", description="laptop", role=READER, created_by="ha:u1", expires_at=None
+    )
+    srv = create_server(
+        settings,
+        data=StubData(),  # type: ignore[arg-type]
+        audit=MemoryAuditSink(),
+        tokens=store,
+        access=MemoryAccessStore(),
+        guidelines=Guidelines(None),
+        reader_filter=CachedReaderFilter(dict),
+    )
+    app = srv.http_app()
+    transport = httpx2.ASGITransport(app=app, client=("203.0.113.9", 5555))
+    async with (
+        app.router.lifespan_context(app),
+        httpx2.AsyncClient(transport=transport, base_url=base) as http,
+    ):
+        resp = await http.post(
+            "/mcp", json=init, headers=headers | {"authorization": f"Bearer {token}"}
+        )
+    assert resp.status_code == 200, resp.text
+    assert store.list()[0].last_ip == "203.0.113.9"

@@ -97,8 +97,11 @@ O16): the shape of the bearer decides, so a bearer starting with `xmt_` is check
 against the token store and never as a connector's JWT. Until the public reach replaces
 the IP filter, `/mcp` stays reachable only from the allowed networks. Every verification
 records the client address of the last use (`access.token.last_ip`, audit migration
-0014; behind Caddy from the `X-Forwarded-For` that Caddy sets itself and that uvicorn
-takes from its peer, while only containers of the stack reach the port of `mcp`). A use from another address reaches the store at
+0014). Behind Caddy the address comes from the `X-Forwarded-For` that Caddy sets itself
+(it drops one sent by the client), and only when the peer is Caddy
+(`XOMTRA_TRUSTED_PROXY=caddy`, looked up by name); any other peer, such as another
+container of the stack, gets its own address recorded. The address is kept with the token
+until the token row is deleted. A use from another address reaches the store at
 once, not after the 30-second cache, and the page MCP tokens shows it until the next use
 (only the last address is kept; the audit has every tool call).
 

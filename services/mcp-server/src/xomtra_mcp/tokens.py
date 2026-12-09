@@ -23,6 +23,7 @@ import asyncio
 import hashlib
 import ipaddress
 import secrets
+import socket
 import threading
 import time
 from dataclasses import dataclass, field, replace
@@ -256,23 +257,31 @@ class PostgresTokenStore:
 
 
 def valid_ip(value: str | None) -> str | None:
-    """A client address as Postgres takes it, or None (never an error on a bad value)."""
+    """A client address as Postgres takes it, or None (never an error on a bad value):
+    without an IPv6 zone, an IPv4-mapped IPv6 address as the IPv4 one."""
     if not value:
         return None
     try:
-        return str(ipaddress.ip_address(value))
+        ip = ipaddress.ip_address(value.strip().split("%", 1)[0])
     except ValueError:
         return None
+    mapped = getattr(ip, "ipv4_mapped", None)
+    return str(mapped or ip)
 
 
-def client_ip() -> str | None:
-    """The client address of the HTTP request being authenticated, if there is one: the
-    peer as uvicorn sets it (behind Caddy from X-Forwarded-For of a trusted proxy)."""
+def client_ip(proxies: frozenset[str] = frozenset()) -> str | None:
+    """The client address of the HTTP request being authenticated, if there is one: its
+    peer, or, when the peer is the trusted proxy (Caddy in compose), the last entry of
+    the X-Forwarded-For that proxy sets itself; any other peer cannot set the address."""
     try:
         request = get_http_request()
     except RuntimeError:
         return None
-    return valid_ip(request.client.host) if request.client else None
+    peer = valid_ip(request.client.host) if request.client else None
+    if peer is None or peer not in proxies:
+        return peer
+    forwarded = request.headers.get("x-forwarded-for", "").split(",")[-1]
+    return valid_ip(forwarded)
 
 
 def expiry(days: int | None, now: datetime | None = None) -> datetime | None:
@@ -282,17 +291,41 @@ def expiry(days: int | None, now: datetime | None = None) -> datetime | None:
 class PersonalTokenVerifier(TokenVerifier):
     """Bearer tokens of the local access mode, checked against the store (cached 30 s)."""
 
-    def __init__(self, store: TokenStore, cache_seconds: int = VERIFY_CACHE_SECONDS) -> None:
+    def __init__(
+        self,
+        store: TokenStore,
+        cache_seconds: int = VERIFY_CACHE_SECONDS,
+        trusted_proxy: str | None = None,
+    ) -> None:
         super().__init__()
         self.store = store
         self.cache_seconds = cache_seconds
+        # The host name of the proxy whose X-Forwarded-For gives the client address.
+        self.trusted_proxy = trusted_proxy
+        self._proxies: tuple[float, frozenset[str]] = (0.0, frozenset())
         self._cache: dict[tuple[bytes, str | None], tuple[float, AccessToken | None]] = {}
+
+    async def _proxy_addresses(self) -> frozenset[str]:
+        """The addresses of the trusted proxy, looked up at most once a minute; a failed
+        lookup trusts no one (the peer's own address is recorded)."""
+        if not self.trusted_proxy:
+            return frozenset()
+        now = time.monotonic()
+        if self._proxies[0] > now:
+            return self._proxies[1]
+        try:
+            infos = await asyncio.to_thread(socket.getaddrinfo, self.trusted_proxy, None)
+            found = frozenset(ip for i in infos if (ip := valid_ip(str(i[4][0]))))
+        except OSError:
+            found = frozenset()
+        self._proxies = (now + 60, found)
+        return found
 
     async def verify_token(self, token: str) -> AccessToken | None:
         if not token.startswith(PREFIX):
             return None
         digest = token_hash(token)
-        ip = client_ip()
+        ip = client_ip(await self._proxy_addresses())
         now = time.monotonic()
         # Per address: a use from another address reaches the store and is recorded.
         cached = self._cache.get((digest, ip))
