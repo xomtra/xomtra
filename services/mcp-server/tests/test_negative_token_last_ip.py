@@ -16,8 +16,8 @@ description of #296. What must hold:
   everyone else only for their own, and nobody can set it through the form.
 
 The database side (migration 0014) is in packages/hacore/tests/
-test_negative_token_last_ip_db.py. Findings are strict xfails with
-``raises=AssertionError`` (N296-n).
+test_negative_token_last_ip_db.py. Findings were strict xfails (N296-n);
+N296-1 is fixed in #296 and its tests now pass.
 """
 
 from __future__ import annotations
@@ -250,11 +250,14 @@ def test_compose_caddy_never_passes_a_client_header_on() -> None:
         assert not re.search(r"header_up\s+\+?Forwarded", text, re.I), name
     compose = (ROOT / "deploy/compose/compose.yaml").read_text()
     mcp = _service(compose, "mcp")
-    assert 'FORWARDED_ALLOW_IPS: "*"' in mcp
+    # The forwarded address is taken only from the peer named caddy (fixed in #296
+    # after review: uvicorn no longer trusts every peer, see XOMTRA_TRUSTED_PROXY).
+    assert "XOMTRA_TRUSTED_PROXY: caddy" in mcp
     assert not re.search(r"^    ports:", mcp, re.M)
     assert "network_mode" not in mcp
-    # The trust is given to mcp alone among the services (admin sets it in code).
-    assert compose.count("FORWARDED_ALLOW_IPS") == 1
+    # No service lets uvicorn trust a forwarded header (admin sets its own in code).
+    assert "FORWARDED_ALLOW_IPS" not in compose
+    assert compose.count("XOMTRA_TRUSTED_PROXY") == 1
     # The development override publishes mcp on the loopback only (O296-2).
     dev = (ROOT / "deploy/compose/compose.dev.yaml").read_text()
     published = re.findall(r'^\s+- "?([^"\n]+)"?$', _service(dev, "mcp"), re.M)
@@ -303,17 +306,6 @@ async def test_a_forged_header_that_is_no_address_is_stored_as_none(
 
 
 @pytest.mark.parametrize("value", ["fe80::1%eth0", "fe80::1%1", "ff02::1%lo"])
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "N296-1: valid_ip passes an IPv6 address with a zone (fe80::1%eth0, as "
-        "getpeername returns a link-local peer); Postgres inet refuses it, so "
-        "verify_token fails with a store error (HTTP 500) for that client: the "
-        "docstring promises never an error. Fix: drop the zone (ip.scope_id) or "
-        "return None."
-    ),
-)
 def test_n296_1_an_address_with_a_zone_is_one_postgres_takes(value: str) -> None:
     shown = valid_ip(value)
     assert shown is None or "%" not in shown
@@ -668,11 +660,6 @@ def test_pg_junk_is_stored_as_none_without_an_error(
 
 
 @pytest.mark.postgres
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N296-1: a peer with an IPv6 zone makes the Postgres store fail (HTTP 500).",
-)
 def test_n296_1_pg_a_link_local_peer_with_a_zone_still_verifies(
     pg_store: tuple[PostgresTokenStore, Any],
 ) -> None:
