@@ -359,7 +359,9 @@ async def test_compose_caddy_without_a_header_records_none(dns: Dns) -> None:
 
 
 async def test_a_random_bearer_looks_nothing_up(dns: Dns) -> None:
-    """Only an ``xmt_`` bearer reaches the verifier's lookup of Caddy (E10)."""
+    """A random bearer looks nothing up but the proxy's name (E10): since the request
+    limits (PR 4b-1) every limited request needs the client address, so the limiter
+    looks Caddy up, at most once a minute; nothing reaches HA or another host."""
     dns["caddy"] = []  # a lookup would now count as an unknown host, not a failure
     store = MemoryTokenStore()
     calls: list[str] = []
@@ -373,8 +375,10 @@ async def test_a_random_bearer_looks_nothing_up(dns: Dns) -> None:
         mp.setattr(socket, "getaddrinfo", counting)
         async with _mcp(store, CADDY, "caddy") as http:
             assert await _init(http, "not-a-token", xff=FAR) == 401
-    assert calls == []
-    assert dns.lookups == []
+            assert await _init(http, "not-a-token", xff=FAR) == 401
+    assert calls in ([], ["caddy"])
+    assert set(dns.lookups) <= {"caddy"}
+    assert len(dns.lookups) <= 1
 
 
 def _service(compose: str, name: str) -> str:

@@ -1,0 +1,246 @@
+"""Request limits of the public MCP server and the bounds of the token cache (ADR 126 E,
+E7; RM-043 PR 4b-1)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import httpx2
+import pytest
+from pydantic import SecretStr
+
+from xomtra_mcp import ratelimit, tokens
+from xomtra_mcp.access import MemoryAccessStore
+from xomtra_mcp.audit import MemoryAuditSink
+from xomtra_mcp.config import Settings
+from xomtra_mcp.guidelines import Guidelines
+from xomtra_mcp.ratelimit import MCP, REGISTER, Counters, RateLimit, limit_for, network
+from xomtra_mcp.reader_filter import CachedReaderFilter
+from xomtra_mcp.server import create_server
+from xomtra_mcp.tokens import MemoryTokenStore, PersonalTokenVerifier, TrustedProxy
+
+READER = "xomtra.Reader"
+BASE = "https://xomtra.example.com"
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_paths_and_networks() -> None:
+    assert limit_for("/register") is REGISTER
+    assert limit_for("/mcp") is MCP
+    assert limit_for("/mcp/") is MCP
+    assert limit_for("/token").count == 30  # type: ignore[union-attr]
+    assert limit_for("/consent") is limit_for("/authorize")
+    assert limit_for("/.well-known/oauth-authorization-server") is None
+    assert limit_for("/mcpx") is None
+    assert network("192.0.2.7") == "192.0.2.7"
+    assert network("2001:db8:1:2:aaaa::1") == network("2001:db8:1:2:ffff::9") == "2001:db8:1:2::/64"
+    assert network("2001:db8:1:3::1") != network("2001:db8:1:2::1")
+    assert network(None) == "unknown"
+
+
+def test_counters_stay_bounded_and_expire() -> None:
+    counters = Counters(REGISTER, cap=3)
+    for i in range(10):
+        counters.add(f"n{i}", 0.0)
+        assert len(counters) <= 3
+    for _ in range(5):
+        counters.add("n9", 1.0)
+    assert counters.retry_after("n9", 1.0) == 3599
+    assert counters.retry_after("n9", 3600.5) is None  # the window ended
+    counters.add("late", 3601.0)
+    assert len(counters) == 1  # expired windows go first
+
+
+class App:
+    """The app behind the limits: answers with a fixed status and counts its calls."""
+
+    def __init__(self, status: int = 200) -> None:
+        self.status = status
+        self.calls = 0
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        self.calls += 1
+        await send({"type": "http.response.start", "status": self.status, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+
+def _client(app: Any, peer: str) -> httpx2.AsyncClient:
+    return httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app, client=(peer, 4000)), base_url=BASE
+    )
+
+
+async def test_the_sixth_registration_of_a_network_in_an_hour_is_refused() -> None:
+    inner, clock = App(), Clock()
+    app = RateLimit(inner, clock=clock)
+    for i in range(5):
+        async with _client(app, f"2001:db8:5:6::{i + 1}") as http:
+            assert (await http.post("/register")).status_code == 200
+    # Another address of the same /64 does not get around it.
+    async with _client(app, "2001:db8:5:6:ffff::1") as http:
+        refused = await http.post("/register")
+    assert refused.status_code == 429
+    assert refused.headers["retry-after"] == "3600"
+    assert refused.json()["error"] == "rate_limited"
+    assert inner.calls == 5
+    # Another network is not affected, and an hour later the network may register again.
+    async with _client(app, "2001:db8:5:7::1") as http:
+        assert (await http.post("/register")).status_code == 200
+    clock.now += 3600
+    async with _client(app, "2001:db8:5:6::1") as http:
+        assert (await http.post("/register")).status_code == 200
+
+
+async def test_only_unauthorized_answers_count_on_mcp() -> None:
+    inner, clock = App(200), Clock()
+    app = RateLimit(inner, clock=clock)
+    async with _client(app, "198.51.100.4") as http:
+        for _ in range(100):
+            assert (await http.post("/mcp")).status_code == 200
+        inner.status = 401
+        for _ in range(60):
+            assert (await http.post("/mcp")).status_code == 401
+        calls = inner.calls
+        refused = await http.post("/mcp")
+        assert refused.status_code == 429
+        assert inner.calls == calls  # refused before the bearer is looked at
+        clock.now += 60
+        assert (await http.post("/mcp")).status_code == 401
+
+
+async def test_the_client_header_counts_only_from_the_trusted_proxy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tokens.socket, "getaddrinfo", lambda *_: [(0, 0, 0, "", ("10.89.0.2", 0))])
+    inner = App()
+    app = RateLimit(inner, proxy=TrustedProxy("caddy"), clock=Clock())
+    async with _client(app, "10.89.0.2") as caddy:
+        for i in range(5):
+            response = await caddy.post("/register", headers={"x-forwarded-for": f"192.0.2.{i}"})
+            assert response.status_code == 200
+        far = {"x-forwarded-for": "198.51.100.200, 192.0.2.1"}  # Caddy appends the last
+        assert (await caddy.post("/register", headers=far)).status_code == 200
+    # Another container cannot pick an address: its own counts.
+    async with _client(app, "10.89.0.7") as other:
+        for i in range(5):
+            response = await other.post("/register", headers={"x-forwarded-for": f"203.0.113.{i}"})
+            assert response.status_code == 200
+        response = await other.post("/register", headers={"x-forwarded-for": "203.0.113.99"})
+        assert response.status_code == 429
+
+
+def _server(store: MemoryTokenStore, access_mode: str = "public") -> Any:
+    class StubData:
+        def __getattr__(self, name: str) -> Any:
+            if name.startswith("_"):
+                raise AttributeError(name)
+            return lambda *_a, **_k: {}
+
+    settings = Settings(
+        auth_mode="ha",
+        access_mode=access_mode,  # type: ignore[arg-type]
+        base_url=BASE,  # type: ignore[arg-type]
+        ha_url="http://ha.invalid:8123",
+        jwt_signing_key=SecretStr("k" * 40),
+        audit_pg_host="postgres",
+        audit_pg_password=SecretStr("pw"),
+    )
+    return create_server(
+        settings,
+        data=StubData(),  # type: ignore[arg-type]
+        audit=MemoryAuditSink(),
+        tokens=store,
+        access=MemoryAccessStore(),
+        guidelines=Guidelines(None),
+        reader_filter=CachedReaderFilter(dict),
+    ).http_app()
+
+
+class CountingStore(MemoryTokenStore):
+    def __init__(self) -> None:
+        super().__init__()
+        self.verified = 0
+
+    def verify(self, digest: bytes, client_ip: str | None = None) -> Any:
+        self.verified += 1
+        return super().verify(digest, client_ip)
+
+
+@pytest.mark.parametrize("access_mode", ["public", "local"])
+async def test_wrong_personal_tokens_stop_reaching_the_store(access_mode: str) -> None:
+    """The real app: in the public mode the 61st wrong ``xmt_`` of a network within a
+    minute gets 429 without a store call; the local mode has no limits (LAN only)."""
+    store = CountingStore()
+    app = _server(store, access_mode)
+    async with app.router.lifespan_context(app), _client(app, "203.0.113.9") as http:
+        for i in range(60):
+            bad = {"authorization": f"Bearer xmt_wrong{i}"}
+            assert (await http.post("/mcp", json={}, headers=bad)).status_code == 401
+        assert store.verified == 60
+        last = await http.post("/mcp", json={}, headers={"authorization": "Bearer xmt_more"})
+    if access_mode == "public":
+        assert last.status_code == 429
+        assert store.verified == 60
+    else:
+        assert last.status_code == 401
+
+
+async def test_registrations_are_limited_in_the_real_app() -> None:
+    app = _server(MemoryTokenStore())
+    body = {"redirect_uris": ["https://claude.ai/api/mcp/auth_callback"]}
+    async with app.router.lifespan_context(app), _client(app, "192.0.2.50") as http:
+        answers = [(await http.post("/register", json=body)).status_code for _ in range(6)]
+    assert 429 not in answers[:5]
+    assert answers[5] == 429
+
+
+async def test_the_verification_cache_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tokens, "VERIFY_CACHE_MAX", 5)
+    verifier = PersonalTokenVerifier(MemoryTokenStore())
+    for i in range(20):
+        assert await verifier.verify_token(f"xmt_unknown{i}") is None
+        assert len(verifier._cache) <= 5
+        assert len(verifier._latest) <= 5
+
+
+async def test_a_token_from_many_addresses_has_a_budget_of_store_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """L5 of #296: a token used from many addresses within a minute makes at most
+    STORE_CALLS_PER_MINUTE store calls; beyond that it gets its last result, unrecorded."""
+    store = CountingStore()
+    _, token = store.issue(
+        owner="Jana", description="laptop", role=READER, created_by="ha:u1", expires_at=None
+    )
+    verifier = PersonalTokenVerifier(store)
+    addresses = iter(f"2001:db8:{i:x}::1" for i in range(60))
+    monkeypatch.setattr(tokens, "client_ip", lambda *_: next(addresses))
+    for _ in range(50):
+        assert await verifier.verify_token(token) is not None
+    assert store.verified == tokens.STORE_CALLS_PER_MINUTE
+    # After the cache time the token reaches the store again (a revocation still counts).
+    verifier._latest.clear()
+    verifier._cache.clear()
+    store.revoke(store.list()[0].id, "ha:u1")
+    assert await verifier.verify_token(token) is None
+
+
+def test_the_limits_come_before_authentication() -> None:
+    app = _server(MemoryTokenStore())
+    first = app.user_middleware[1]  # after FastMCP's request context
+    assert first.cls is ratelimit.RateLimit
+
+
+def test_caddy_caps_the_body_of_the_oauth_endpoints() -> None:
+    from pathlib import Path
+
+    text = (Path(__file__).parents[3] / "deploy/caddy/Caddyfile").read_text()
+    assert "@oauth_body path /register /token /revoke" in text
+    assert "request_body @oauth_body {\n\t\tmax_size 64KB\n\t}" in text

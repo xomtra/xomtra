@@ -107,6 +107,20 @@ once, not after the 30-second cache, and the page MCP tokens shows it until the 
 trusted proxy and records the peer as Docker passes it; where Docker's userland proxy
 is in use that is the gateway, so every use shows the same address there (not yet
 verified on HA OS). The address is information only: it authorizes nothing.
+To bound the database writes of a token used from many addresses, a token makes at
+most 10 store calls a minute; beyond that a new address gets the token's last result
+for the rest of its 30 seconds and is not recorded. The cache holds at most 1000 entries.
+
+**Request limits** (ADR 126 E, `xomtra_mcp/ratelimit.py`, public mode only). Counted per
+client network (an IPv4 address, or the /64 of an IPv6 address; the address as for the
+last use above), in memory, in a window that starts with the network's first request:
+`/register` 5 an hour, `/token` 30 a minute, `/authorize` with `/consent` 30 a minute,
+and on `/mcp` 60 answers 401 a minute. A network over a limit gets 429 with
+`Retry-After`; on `/mcp` before its bearer is checked, so wrong tokens stop reaching the
+token store (also a valid token from that network waits out the minute). The limits run
+before FastMCP's authentication. Each limit keeps at most 10,000 networks; when full,
+the oldest window goes first. Caddy caps the request body of `/register`, `/token` and
+`/revoke` at 64 KB (413). The numbers are preliminary and are checked on staging (ADR 126).
 
 **OAuth (public mode):** tokens that FastMCP issues to Claude are signed with
 `XOMTRA_JWT_SIGNING_KEY` (at least 32 characters, generated at install). Redirect URIs are

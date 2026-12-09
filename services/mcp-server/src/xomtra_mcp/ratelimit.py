@@ -1,0 +1,201 @@
+"""Request limits of the public MCP server (ADR 126 E, E7; RM-043 PR 4b-1).
+
+Counted per client network (IPv4 /32, IPv6 /64), in memory, in a fixed window that starts
+with the first request of a network:
+
+* ``/register`` 5 per hour, ``/token`` 30 per minute, ``/authorize`` with ``/consent``
+  30 per minute: every request counts;
+* ``/mcp`` without a valid token 60 per minute: only answers 401 count, and a network that
+  used up its limit gets 429 on ``/mcp`` before its bearer is verified, so a flood of
+  wrong ``xmt_`` tokens no longer reaches the token store (L6 of #285).
+
+A refusal is 429 with ``Retry-After``; the log names the limit and the network, never a
+token. The client address is the peer's, or the last ``X-Forwarded-For`` entry when the
+peer is the trusted proxy (the same rule as the last address of a token). The middleware
+runs before FastMCP's authentication: ``limit_requests`` puts it first in the auth
+provider's middleware. The counters of each limit are capped, the oldest window goes
+first, so memory stays bounded however many networks ask.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+import logging
+import math
+import time
+from collections import OrderedDict
+from collections.abc import Awaitable, Callable, MutableMapping
+from dataclasses import dataclass
+from typing import Any
+
+from starlette.middleware import Middleware
+
+from xomtra_mcp.tokens import TrustedProxy, forwarded_client
+
+logger = logging.getLogger(__name__)
+
+Scope = MutableMapping[str, Any]
+Message = MutableMapping[str, Any]
+Receive = Callable[[], Awaitable[Message]]
+Send = Callable[[Message], Awaitable[None]]
+ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
+
+MAX_NETWORKS = 10_000  # counters kept per limit
+
+
+@dataclass(frozen=True)
+class Limit:
+    name: str
+    count: int
+    seconds: int
+    only_unauthorized: bool = False
+
+
+REGISTER = Limit("register", 5, 3600)
+TOKEN = Limit("token", 30, 60)
+BROWSER = Limit("authorize", 30, 60)
+MCP = Limit("mcp_unauthorized", 60, 60, only_unauthorized=True)
+
+
+def limit_for(path: str) -> Limit | None:
+    if path == "/register":
+        return REGISTER
+    if path == "/token":
+        return TOKEN
+    if path in {"/authorize", "/consent"}:
+        return BROWSER
+    if path == "/mcp" or path.startswith("/mcp/"):
+        return MCP
+    return None
+
+
+def network(address: str | None) -> str:
+    """The key a limit counts by: an IPv4 address, or the /64 of an IPv6 address."""
+    if address is None:
+        return "unknown"
+    ip = ipaddress.ip_address(address)
+    if ip.version == 6:
+        return str(ipaddress.ip_network(f"{ip}/64", strict=False))
+    return str(ip)
+
+
+class Counters:
+    """Fixed windows per network for one limit, at most ``cap`` of them."""
+
+    def __init__(self, limit: Limit, cap: int = MAX_NETWORKS) -> None:
+        self.limit = limit
+        self.cap = cap
+        # Every window lasts as long, so insertion order is the order of their ends.
+        self._windows: OrderedDict[str, list[float]] = OrderedDict()
+
+    def _window(self, key: str, now: float) -> list[float] | None:
+        window = self._windows.get(key)
+        if window is not None and window[0] <= now:
+            del self._windows[key]
+            return None
+        return window
+
+    def retry_after(self, key: str, now: float) -> int | None:
+        """Seconds until the network may ask again, or None while it is under the limit."""
+        window = self._window(key, now)
+        if window is None or window[1] < self.limit.count:
+            return None
+        return max(1, math.ceil(window[0] - now))
+
+    def add(self, key: str, now: float) -> None:
+        window = self._window(key, now)
+        if window is not None:
+            window[1] += 1
+            return
+        while self._windows and (
+            len(self._windows) >= self.cap or next(iter(self._windows.values()))[0] <= now
+        ):
+            self._windows.popitem(last=False)
+        self._windows[key] = [now + self.limit.seconds, 1]
+
+    def __len__(self) -> int:
+        return len(self._windows)
+
+
+class RateLimit:
+    """ASGI middleware with the limits above."""
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        proxy: TrustedProxy | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        cap: int = MAX_NETWORKS,
+    ) -> None:
+        self.app = app
+        self.proxy = proxy or TrustedProxy(None)
+        self.clock = clock
+        self.counters = {
+            limit.name: Counters(limit, cap) for limit in (REGISTER, TOKEN, BROWSER, MCP)
+        }
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        limit = limit_for(scope.get("path", "")) if scope["type"] == "http" else None
+        if limit is None:
+            await self.app(scope, receive, send)
+            return
+        key = network(await self._client(scope))
+        counters = self.counters[limit.name]
+        now = self.clock()
+        wait = counters.retry_after(key, now)
+        if wait is not None:
+            logger.warning("Request limit %s reached for %s", limit.name, key)
+            await _too_many(send, wait)
+            return
+        if not limit.only_unauthorized:
+            counters.add(key, now)
+            await self.app(scope, receive, send)
+            return
+
+        async def counting(message: Message) -> None:
+            if message["type"] == "http.response.start" and message["status"] == 401:
+                counters.add(key, self.clock())
+            await send(message)
+
+        await self.app(scope, receive, counting)
+
+    async def _client(self, scope: Scope) -> str | None:
+        client = scope.get("client")
+        peer = client[0] if client else None
+        forwarded = None
+        for name, value in scope.get("headers", []):
+            if name == b"x-forwarded-for":
+                forwarded = value.decode("latin-1")
+        return forwarded_client(peer, forwarded, await self.proxy.addresses())
+
+
+async def _too_many(send: Send, retry_after: int) -> None:
+    body = json.dumps(
+        {"error": "rate_limited", "error_description": "Too many requests, try again later."}
+    ).encode()
+    await send(
+        {
+            "type": "http.response.start",
+            "status": 429,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode()),
+                (b"retry-after", str(retry_after).encode()),
+                (b"cache-control", b"no-store"),
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})
+
+
+def limit_requests(auth: Any, trusted_proxy: str | None) -> None:
+    """Put the limits first in the middleware of an auth provider, before the bearer is
+    verified (FastMCP adds an app's own middleware only after authentication)."""
+    provided = auth.get_middleware
+
+    def get_middleware() -> list[Middleware]:
+        limits = Middleware(RateLimit, proxy=TrustedProxy(trusted_proxy))
+        return [limits, *provided()]
+
+    auth.get_middleware = get_middleware

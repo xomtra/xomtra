@@ -26,6 +26,7 @@ import secrets
 import socket
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
@@ -39,6 +40,11 @@ from xomtra_mcp.access import capped
 PREFIX = "xmt_"
 IDP = "token"
 VERIFY_CACHE_SECONDS = 30
+# Bounds of the verification cache (ADR 126 E, L5 of #296): entries in all, and store
+# calls per token and minute (a token used from many addresses then reuses its last
+# result instead of a database write per address).
+VERIFY_CACHE_MAX = 1000
+STORE_CALLS_PER_MINUTE = 10
 
 
 def new_token() -> tuple[str, str]:
@@ -269,19 +275,49 @@ def valid_ip(value: str | None) -> str | None:
     return str(mapped or ip)
 
 
+def forwarded_client(
+    peer: str | None, forwarded: str | None, proxies: frozenset[str]
+) -> str | None:
+    """The client address: the peer's, or, when the peer is the trusted proxy (Caddy in
+    compose), the last entry of the X-Forwarded-For that proxy sets itself; any other
+    peer cannot set the address."""
+    peer = valid_ip(peer)
+    if peer is None or peer not in proxies:
+        return peer
+    return valid_ip((forwarded or "").split(",")[-1])
+
+
 def client_ip(proxies: frozenset[str] = frozenset()) -> str | None:
-    """The client address of the HTTP request being authenticated, if there is one: its
-    peer, or, when the peer is the trusted proxy (Caddy in compose), the last entry of
-    the X-Forwarded-For that proxy sets itself; any other peer cannot set the address."""
+    """The client address of the HTTP request being authenticated, if there is one."""
     try:
         request = get_http_request()
     except RuntimeError:
         return None
-    peer = valid_ip(request.client.host) if request.client else None
-    if peer is None or peer not in proxies:
-        return peer
-    forwarded = request.headers.get("x-forwarded-for", "").split(",")[-1]
-    return valid_ip(forwarded)
+    peer = request.client.host if request.client else None
+    return forwarded_client(peer, request.headers.get("x-forwarded-for"), proxies)
+
+
+class TrustedProxy:
+    """The addresses of the proxy whose X-Forwarded-For gives the client address, looked
+    up by name at most once a minute; a failed lookup trusts no one."""
+
+    def __init__(self, name: str | None) -> None:
+        self.name = name
+        self._found: tuple[float, frozenset[str]] = (0.0, frozenset())
+
+    async def addresses(self) -> frozenset[str]:
+        if not self.name:
+            return frozenset()
+        now = time.monotonic()
+        if self._found[0] > now:
+            return self._found[1]
+        try:
+            infos = await asyncio.to_thread(socket.getaddrinfo, self.name, None)
+            found = frozenset(ip for i in infos if (ip := valid_ip(str(i[4][0]))))
+        except OSError:
+            found = frozenset()
+        self._found = (now + 60, found)
+        return found
 
 
 def expiry(days: int | None, now: datetime | None = None) -> datetime | None:
@@ -300,26 +336,28 @@ class PersonalTokenVerifier(TokenVerifier):
         super().__init__()
         self.store = store
         self.cache_seconds = cache_seconds
-        # The host name of the proxy whose X-Forwarded-For gives the client address.
+        # The proxy whose X-Forwarded-For gives the client address.
         self.trusted_proxy = trusted_proxy
-        self._proxies: tuple[float, frozenset[str]] = (0.0, frozenset())
-        self._cache: dict[tuple[bytes, str | None], tuple[float, AccessToken | None]] = {}
+        self._proxy = TrustedProxy(trusted_proxy)
+        # Every entry lasts as long, so insertion order is the order of expiry.
+        self._cache: OrderedDict[tuple[bytes, str | None], tuple[float, AccessToken | None]]
+        self._cache = OrderedDict()
+        self._latest: OrderedDict[bytes, tuple[float, AccessToken | None]] = OrderedDict()
+        self._calls: OrderedDict[bytes, list[float]] = OrderedDict()
 
     async def _proxy_addresses(self) -> frozenset[str]:
-        """The addresses of the trusted proxy, looked up at most once a minute; a failed
-        lookup trusts no one (the peer's own address is recorded)."""
-        if not self.trusted_proxy:
-            return frozenset()
-        now = time.monotonic()
-        if self._proxies[0] > now:
-            return self._proxies[1]
-        try:
-            infos = await asyncio.to_thread(socket.getaddrinfo, self.trusted_proxy, None)
-            found = frozenset(ip for i in infos if (ip := valid_ip(str(i[4][0]))))
-        except OSError:
-            found = frozenset()
-        self._proxies = (now + 60, found)
-        return found
+        return await self._proxy.addresses()
+
+    def _over_budget(self, digest: bytes, now: float) -> bool:
+        """True once a token has used its store calls of the minute (counts this one)."""
+        window = self._calls.get(digest)
+        if window is None or window[0] <= now:
+            self._calls.pop(digest, None)
+            _bounded(self._calls, now)
+            self._calls[digest] = [now + 60, 1]
+            return False
+        window[1] += 1
+        return window[1] > STORE_CALLS_PER_MINUTE
 
     async def verify_token(self, token: str) -> AccessToken | None:
         if not token.startswith(PREFIX):
@@ -331,6 +369,10 @@ class PersonalTokenVerifier(TokenVerifier):
         cached = self._cache.get((digest, ip))
         if cached and cached[0] > now:
             return cached[1]
+        latest = self._latest.get(digest)
+        if latest and latest[0] > now and self._over_budget(digest, now):
+            # Another address of a token over its budget: its last result, unrecorded.
+            return latest[1]
         try:
             info = await asyncio.to_thread(self.store.verify, digest, ip)
         except TokenStoreError as err:
@@ -353,7 +395,25 @@ class PersonalTokenVerifier(TokenVerifier):
                     "idp": IDP,
                 },
             )
-        if len(self._cache) > 1000:
-            self._cache = {k: v for k, v in self._cache.items() if v[0] > now}
-        self._cache[(digest, ip)] = (now + self.cache_seconds, result)
+        entry = (now + self.cache_seconds, result)
+        _put(self._cache, (digest, ip), entry, now)
+        _put(self._latest, digest, entry, now)
+        if digest not in self._calls:
+            self._over_budget(digest, now)
         return result
+
+
+def _put(cache: OrderedDict[Any, Any], key: Any, value: Any, now: float) -> None:
+    cache.pop(key, None)
+    _bounded(cache, now)
+    cache[key] = value
+
+
+def _bounded(cache: OrderedDict[Any, Any], now: float) -> None:
+    """Room for one more entry: drop expired ones from the front, then the oldest."""
+    while cache and (len(cache) >= VERIFY_CACHE_MAX or _ends(next(iter(cache.values()))) <= now):
+        cache.popitem(last=False)
+
+
+def _ends(value: Any) -> float:
+    return float(value[0])
