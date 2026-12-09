@@ -206,10 +206,21 @@ async def test_entries_prepended_in_front_of_caddys_own_do_not_count(env: Env) -
     assert victim in await env.index()
 
 
-@pytest.mark.parametrize("forwarded", ["", "not-an-address", "fe80::1%eth0", " , ", "999.1.1.1"])
-async def test_a_bad_forwarded_value_is_never_a_server_error(env: Env, forwarded: str) -> None:
-    response = await env.register(CADDY, forwarded=forwarded)
-    assert response.status_code in (201, 400)
+@pytest.mark.parametrize(
+    ("forwarded", "network"),
+    [
+        ("", "unknown"),  # an empty header names no client
+        ("not-an-address", "unknown"),
+        ("fe80::1%eth0", "fe80::/48"),  # the zone is dropped, the address counts
+        (" , ", "unknown"),
+        ("999.1.1.1", "unknown"),
+    ],
+)
+async def test_a_bad_forwarded_value_is_never_a_server_error(
+    env: Env, forwarded: str, network: str
+) -> None:
+    cid = await env.ok(CADDY, forwarded=forwarded)
+    assert (await env.index())[cid].network == network
 
 
 async def test_unreadable_client_addresses_share_one_bucket(env: Env) -> None:
