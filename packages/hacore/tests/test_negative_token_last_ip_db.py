@@ -118,16 +118,6 @@ def test_the_admin_role_cannot_write_the_address(pg: Any, sql: str) -> None:
     assert _as(pg, None, "SELECT count(*) FROM access.token WHERE last_ip IS NOT NULL") == [(0,)]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "N296-2: the admin role has INSERT on the whole row of access.token (0001), so it "
-        "can write last_ip and last_used_at into a token it issues: the address would "
-        "then have a second writer besides verify_token. Fix in 0014: REVOKE INSERT ON "
-        "access.token and GRANT INSERT on the issued columns only."
-    ),
-)
 @pytest.mark.parametrize("column", ["last_ip", "last_used_at"])
 def test_n296_2_the_admin_role_cannot_insert_a_used_token(pg: Any, column: str) -> None:
     """Only verify_token writes the last use; the admin role issues tokens unused."""
@@ -251,8 +241,8 @@ def test_the_new_form_is_owned_by_no_service_role(pg: Any) -> None:
 
 
 def test_the_writers_of_the_last_use_are_pinned(pg: Any) -> None:
-    """Every writer of last_ip and last_used_at: no service role may UPDATE them; only
-    the admin role may INSERT them (N296-2, to be removed by its fix); the only
+    """Every writer of last_ip and last_used_at: no service role may UPDATE them; none
+    may INSERT them (N296-2, fixed by column grants in 0014); the only
     SECURITY DEFINER functions that write them are the two forms of verify_token. A new
     writer fails here. (The migration owner is the superuser that owns the schema.)"""
     updaters, inserters = set(), set()
@@ -270,7 +260,7 @@ def test_the_writers_of_the_last_use_are_pinned(pg: Any) -> None:
             if ins:
                 inserters.add((role, column))
     assert updaters == set()
-    assert inserters == {(GUI, "last_ip"), (GUI, "last_used_at")}  # N296-2
+    assert inserters == set()  # N296-2 fixed: INSERT per issued column (0014)
     definers = {
         sig
         for (sig,) in _as(

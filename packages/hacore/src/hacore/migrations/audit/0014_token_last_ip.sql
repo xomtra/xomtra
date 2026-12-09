@@ -32,3 +32,9 @@ $f$;
 -- The one-argument function stays for an older MCP server during a rolling upgrade.
 REVOKE ALL ON FUNCTION access.verify_token(bytea, inet) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION access.verify_token(bytea, inet) TO ${audit_user};
+
+-- Only verify_token writes the last use (N296-2): the admin role issues tokens unused,
+-- so its INSERT covers the issued columns and no longer last_ip or last_used_at.
+REVOKE INSERT ON access.token FROM ${audit_admin_user};
+GRANT INSERT (id, token_hash, owner, description, role, created_by, expires_at, user_principal)
+  ON access.token TO ${audit_admin_user};

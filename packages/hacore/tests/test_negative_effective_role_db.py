@@ -488,7 +488,9 @@ def test_only_the_admin_gui_writes_tokens(pg: Any) -> None:
         "WHERE c.oid = 'access.token'::regclass AND a.grantee <> c.relowner "
         "AND a.privilege_type IN ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE') ORDER BY 1, 2",
     )
-    assert rows == [(GUI, "INSERT")]  # PUBLIC included; UPDATE only on the columns below
+    # PUBLIC included; INSERT and UPDATE only on the columns below (INSERT per column
+    # since audit 0014, N296-2: the admin role issues tokens unused).
+    assert rows == []
     cols = run(
         pg,
         None,
@@ -508,7 +510,12 @@ def test_only_the_admin_gui_writes_tokens(pg: Any) -> None:
         "WHERE t.attrelid = 'access.token'::regclass AND t.attacl IS NOT NULL "
         "AND a.privilege_type IN ('INSERT', 'UPDATE', 'REFERENCES') ORDER BY 1, 2, 3",
     )
-    assert columns == [(GUI, "UPDATE", "revoked_at"), (GUI, "UPDATE", "revoked_by")]
+    issued = ("created_by", "description", "expires_at", "id", "owner", "role")
+    issued += ("token_hash", "user_principal")
+    assert columns == [(GUI, "INSERT", c) for c in issued] + [
+        (GUI, "UPDATE", "revoked_at"),
+        (GUI, "UPDATE", "revoked_by"),
+    ]
     for role in (MCP, OPS):
         refused(
             pg,

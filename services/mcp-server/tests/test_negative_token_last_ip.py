@@ -249,7 +249,7 @@ def test_add_on_and_server_do_not_trust_forwarding_headers() -> None:
         assert "FORWARDED_ALLOW_IPS" not in text
         assert "TRUSTED_PROXY" not in text
         assert "forwarded" not in text.lower()
-    # uvicorn's own trust of the loopback in the real start is N296-3 (strict xfail).
+    # uvicorn's own trust of the loopback in the real start was N296-3 (fixed).
     for path in (ROOT / "addon/xomtra").rglob("*"):
         if path.is_file() and path.suffix not in {".png"}:
             text = path.read_text(errors="replace")
@@ -286,16 +286,6 @@ async def test_compose_another_container_cannot_choose_the_address(other: str, d
 
 @pytest.mark.parametrize("loopback", ["127.0.0.1", "::1"])
 @pytest.mark.parametrize("proxy", ["caddy", None])
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "N296-3: the real start leaves uvicorn's proxy_headers on (trusting the "
-        "loopback), so a loopback peer still sets the recorded address through "
-        "X-Forwarded-For, besides XOMTRA_TRUSTED_PROXY. Fix: uvicorn_config="
-        "{'proxy_headers': False} in server.run (the verifier reads the header itself)."
-    ),
-)
 async def test_n296_3_a_loopback_peer_cannot_choose_the_address(
     loopback: str, proxy: str | None, dns: Dns
 ) -> None:
