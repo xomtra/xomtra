@@ -116,8 +116,12 @@ renews it (at most 12 a minute). The cache holds at most 1000 entries.
 client network (an IPv4 address, or the /64 of an IPv6 address; the address as for the
 last use above), in memory, in a window that starts with the network's first request:
 `/register` 5 an hour, `/token` 30 a minute, `/authorize` with `/consent` 30 a minute,
-and on `/mcp` 60 answers 401 a minute (an IPv6 client also counts in its /48, 300 a
-minute, so rotating /64s within one /48 gains little). A network over a limit gets 429 with
+and on `/mcp` 60 answers 401 a minute. An IPv6 client also counts in its /48, at five
+times each limit, so rotating /64s within one /48 gains little. While `/register`,
+`/token` and `/mcp` are reachable only from Claude's servers (`CLAUDE_IP_RANGES`), all
+claude.ai users share those few networks: heavy use by others can make a new connection
+wait (`/register`, `/token`), never a connected connector (`/mcp` with its JWT). The
+staging check of the numbers before the IP filter goes covers this. A network over a limit gets 429 with
 `Retry-After`. On `/mcp` a request counts when it comes in and is given back unless it
 ends in 401 (concurrent requests are limited too); a network over the limit is refused
 before its bearer is checked unless the bearer is shaped like a JWT, so wrong tokens stop

@@ -372,3 +372,41 @@ async def test_rotating_64s_within_one_48_is_limited_too() -> None:
     clock.now += 60
     async with _client(app, "2001:db8:7:ffff::1") as http:
         assert (await http.post("/mcp")).status_code == 401
+
+
+async def test_rotating_64s_does_not_multiply_registrations() -> None:
+    """Every limit counts the /48 too: 25 registrations an hour from one /48 at most."""
+    inner = App()
+    app = RateLimit(inner, clock=Clock())
+    for i in range(100):
+        async with _client(app, f"2001:db8:9:{i:x}::1") as http:
+            await http.post("/register")
+    assert inner.calls == 25
+
+
+async def test_concurrent_uses_of_a_token_share_its_store_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The budget is counted before the store is called: a burst from many addresses
+    after the token's first result reaches the store at most STORE_CALLS_PER_MINUTE
+    times (review round 5 of #299)."""
+    import asyncio
+    import time
+
+    class Slow(CountingStore):
+        def verify(self, digest: bytes, client_ip: str | None = None) -> Any:
+            time.sleep(0.01)
+            return super().verify(digest, client_ip)
+
+    store = Slow()
+    _, token = store.issue(
+        owner="Jana", description="laptop", role=READER, created_by="ha:u1", expires_at=None
+    )
+    verifier = PersonalTokenVerifier(store)
+    verifier._clock = Clock()
+    counter = iter(range(10_000))
+    monkeypatch.setattr(tokens, "client_ip", lambda *_: f"2001:db8:{next(counter):x}::1")
+    assert await verifier.verify_token(token) is not None
+    results = await asyncio.gather(*(verifier.verify_token(token) for _ in range(100)))
+    assert all(r is not None for r in results)
+    assert store.verified <= tokens.STORE_CALLS_PER_MINUTE

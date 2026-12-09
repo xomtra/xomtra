@@ -387,6 +387,8 @@ class PersonalTokenVerifier(TokenVerifier):
         if latest and latest[0] > now and self._spent(digest, now):
             # Another address of a token over its budget: its last result, unrecorded.
             return latest[1]
+        # Counted before the store is called, so concurrent requests share the budget.
+        self._count(digest, now)
         try:
             info = await asyncio.to_thread(self.store.verify, digest, ip)
         except TokenStoreError as err:
@@ -412,7 +414,6 @@ class PersonalTokenVerifier(TokenVerifier):
         entry = (now + self.cache_seconds, result)
         _put(self._cache, (digest, ip), entry, now)
         _put(self._latest, digest, entry, now)
-        self._count(digest, now)
         return result
 
 
