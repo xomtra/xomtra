@@ -51,6 +51,11 @@ lake_py() { # [USER [SECRETS FILE [CATALOG ROLE]]]: Python on stdin with the lak
     sh "${1:-xomtra}" "${2:-ingest}" "${3:-ducklake}"
 }
 
+# The check is required for every pull request (ADR 101): a dropped connection to
+# ghcr.io while pulling N-1 is retried, so it does not fail the upgrade test.
+# shellcheck source=scripts/ci/retry.sh
+. "$REPO/scripts/ci/retry.sh"
+retry docker pull --quiet "$PREV_IMAGE"
 start "$PREV_IMAGE"
 lake_py <<'PY'
 from hacore.lake import LakeSettings, connect

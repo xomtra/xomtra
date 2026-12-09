@@ -123,7 +123,8 @@ listed in the [ADR index](adr/README.md).
   For every change under `.github/workflows/` (also without the label `security`), the
   maintainer also checks the job ids and names: no job outside its own workflow may
   carry the name of a required check (`lint`, `test`, `trivy`, `build`, `contract (...)`,
-  `authz-matrix`, `pr-rules`, `ai-review`; the ruleset of `main` is the list), that
+  `authz-matrix`, `upgrade (compose)`, `upgrade (add-on)`, `pr-rules`, `ai-review`; the
+  ruleset of `main` is the list), that
   `pr-rules.yml` and `ai-review.yml` still run on every pull request, and that every run
   of `pr-rules` is green. `pr-rules` checks the names too, but a fake job named
   `pr-rules`, or a disabled `pr-rules.yml`, could hide its result ([security.md](security.md#10-supply-chain)).

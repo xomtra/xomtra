@@ -65,7 +65,9 @@ def below(version: str) -> str:
 def test_same_floors_everywhere() -> None:
     values = [floors(p) for p in DOCKERFILES]
     assert all(v == values[0] for v in values), values
-    assert set(values[0]) >= {"libssl3t64", "openssl", "openssl-provider-legacy"}
+    # OpenSSL CVE-2026-107494/-124709 (#257), glibc CVE-2026-136270 (#295).
+    required = {"libssl3t64", "openssl", "openssl-provider-legacy", "libc6", "libc-bin"}
+    assert set(values[0]) >= required
 
 
 @needs_dpkg
