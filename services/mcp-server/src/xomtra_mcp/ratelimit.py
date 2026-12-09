@@ -176,10 +176,12 @@ class RateLimit:
         if limit is None:
             await self.app(scope, receive, send)
             return
-        if self.proxy.name and not await self.proxy.addresses():
+        if limit is not MCP and self.proxy.name and not await self.proxy.addresses():
             # The trusted proxy cannot be looked up: every client would count under the
-            # proxy's own address, so one lookup failure could lock all of them out for
-            # an hour. The limits wait for the next lookup instead (review round 6).
+            # proxy's own address, so one lookup failure could lock all registrations out
+            # for an hour; these limits wait for the next lookup (review round 6). The
+            # /mcp limit keeps counting, so wrong tokens never reach the store unlimited
+            # (round 7); a JWT passes it anyway.
             await self.app(scope, receive, send)
             return
         address = await self._client(scope)

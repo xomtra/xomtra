@@ -427,4 +427,12 @@ async def test_the_limits_pause_while_the_proxy_cannot_be_looked_up(
     async with _client(app, "198.51.100.2") as caddy:
         for _ in range(10):
             assert (await caddy.post("/register")).status_code == 200
-    assert all(len(c) == 0 for c in app.counters.values())
+        assert all(len(c) == 0 for c in app.counters.values())
+        # /mcp keeps counting (fail closed for wrong tokens): under the proxy's address.
+        inner.status = 401
+        for _ in range(60):
+            await caddy.post("/mcp", headers={"authorization": "Bearer xmt_wrong"})
+        calls = inner.calls
+        refused = await caddy.post("/mcp", headers={"authorization": "Bearer xmt_wrong"})
+        assert refused.status_code == 429
+        assert inner.calls == calls

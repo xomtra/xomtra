@@ -122,8 +122,9 @@ times each limit, so rotating /64s within one /48 gains little. While `/register
 claude.ai users share those few networks: heavy use by others can make a registration
 or a token exchange wait, including a connector's refresh on `/token`, but never a
 request on `/mcp` with a valid JWT. The staging check of the numbers before the IP filter
-goes covers this. While the trusted proxy cannot be looked up, the limits pause rather
-than count every client under the proxy's own address. A network over a limit gets 429 with
+goes covers this. While the trusted proxy cannot be looked up, the limits of the OAuth endpoints pause
+rather than count every client under the proxy's own address; the `/mcp` limit keeps
+counting. A network over a limit gets 429 with
 `Retry-After`. On `/mcp` a request counts when it comes in and is given back unless it
 ends in 401 (concurrent requests are limited too); a network over the limit is refused
 before its bearer is checked unless the bearer is shaped like a JWT, so wrong tokens stop
