@@ -256,7 +256,7 @@ def test_the_writers_of_the_last_use_are_pinned(pg: Any) -> None:
     SECURITY DEFINER functions that write them are the two forms of verify_token. A new
     writer fails here. (The migration owner is the superuser that owns the schema.)"""
     updaters, inserters = set(), set()
-    for role in (MCP, GUI, OPS, STRANGER):
+    for role in (MCP, GUI, OPS, STRANGER, "public"):
         for column in ("last_ip", "last_used_at"):
             [(upd, ins)] = _as(
                 pg,
@@ -279,8 +279,9 @@ def test_the_writers_of_the_last_use_are_pinned(pg: Any) -> None:
             "SELECT p.oid::regprocedure::text FROM pg_proc p"
             " JOIN pg_namespace n ON n.oid = p.pronamespace"
             " WHERE p.prosecdef AND n.nspname NOT IN ('pg_catalog', 'information_schema')"
-            " AND p.prosrc ~ 'UPDATE\\s+access\\.token\\s'"
-            " AND p.prosrc ~ '(last_ip|last_used_at)\\s*='",
+            # UPDATE or INSERT INTO access.token, quoted or not, naming either column.
+            ' AND p.prosrc ~* \'(update|insert\\s+into)\\s+"?access"?\\."?token"?[\\s(]\''
+            " AND p.prosrc ~* '\"?(last_ip|last_used_at)\"?'",
         )
     }
     assert definers == {"access.verify_token(bytea)", "access.verify_token(bytea,inet)"}
