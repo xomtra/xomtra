@@ -1,6 +1,8 @@
 """Independent negative tests of the formatting of news items (ADR 128 v2, narrower
 variant B, PR #292): bold, code spans, fenced code blocks, headings, lists and bare
 allowlisted addresses; no italic and no ``[label](url)`` (both stay escaped text).
+The oracle tracks ADR 128 v2 as chosen by the owner on 2026-12-09 (a proposal until
+accepted); if the owner settles on another revision, this file changes with #292.
 
 Written by a different session than the code (ADR 104), from ADR 128 and ADR 075 §5 and
 the public function ``xomtra_mcp.admin.news_card.render_text`` and the card
@@ -542,6 +544,32 @@ def test_fenced_blocks_never_carry_markup(text: str) -> None:
         assert starts[starts.index("pre") + 1] == "code", (text, out)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "```\nunclosed <b>",
+        "```sh\nx\n``",
+        "```\nx\n```sh",
+        "```\nx\n ```",
+        "```<script>\nx\n```<script>",
+        "``` sh\nx\n``` sh",
+        "```" + "a" * 21 + "\nx\n```" + "a" * 21,
+        "x ```\ny\nz ```",
+        "```<script>\nx\n```",
+        "``` sh\nx\n```",
+        '```" onclick="x\nx\n```',
+        "```" + "a" * 21 + "\nx\n```",
+    ],
+)
+def test_an_unclosed_or_malformed_fence_stays_text(text: str) -> None:
+    """No closing line of exactly three backticks, or an opening line with anything else
+    than a short language name: no ``<pre>`` at all, the fence characters stay visible
+    except a pair that forms a code span."""
+    out, d = check(text)
+    assert "<pre" not in out, (text, out)
+    assert all(tag != "pre" for tag, _ in d.starts), (text, out)
+
+
 def test_nul_never_becomes_a_placeholder() -> None:
     """The renderer holds code and links aside behind NUL markers; a NUL in the text
     (the feed refuses control characters, a fault there must not matter) never makes
@@ -554,8 +582,10 @@ def test_nul_never_becomes_a_placeholder() -> None:
         "### \x000\x00",
     ]:
         out, d = check(text)
-        assert "<b>" not in out
-        assert "\x00" in "".join(d.text) or "\x00" not in text, (text, out)
+        # a line with a NUL is escaped as a whole: no code span, link or bold on it, and
+        # its visible text is the line itself (only a list or heading mark consumed)
+        assert [t for t, _ in d.starts if t not in {"ul", "li", "h4"}] == [], (text, out)
+        assert "".join(d.text) == _LINE_MARK.sub("", text), (text, out)
 
 
 # --- 4. the card: the body stays in its box, the title is never formatted -------------
