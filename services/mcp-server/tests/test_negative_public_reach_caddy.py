@@ -6,8 +6,9 @@ real Caddy with the real ``Caddyfile`` / ``Caddyfile.local``: only the TLS lines
 global options are replaced (plain HTTP on 127.0.0.1) and the backends point to local
 recorders; the filter comes from running ``deploy/caddy/start.sh`` itself. Every
 request comes from 127.0.0.1, so ``ADMIN_CIDR``, ``LAN_CIDR`` and ``CLAUDE_IP_RANGES``
-of 192.0.2.0/24 make it an outside client. They need a ``caddy`` binary
-(``XOMTRA_TEST_CADDY`` or ``PATH``, any 2.x without plugins) and are skipped without one.
+of 192.0.2.0/24 make it an outside client. The binary is ``XOMTRA_TEST_CADDY``, else
+``caddy`` on ``PATH``, else the one of the pinned base image of deploy/caddy/Dockerfile
+through Docker (the CI test job); without any they are skipped, in CI they fail.
 
 * direct + Home Assistant sign-in: the admin GUI and the Dagster UI stay behind
   ``ADMIN_CIDR`` for every spelling of the path and every forwarding header; /healthz
@@ -37,7 +38,7 @@ import httpx2
 import pytest
 from pydantic import SecretStr
 
-from xomtra_mcp.access import MemoryAccessStore
+from xomtra_mcp.access import READER, MemoryAccessStore
 from xomtra_mcp.audit import MemoryAuditSink
 from xomtra_mcp.guidelines import Guidelines
 from xomtra_mcp.reader_filter import CachedReaderFilter
@@ -46,8 +47,59 @@ from xomtra_mcp.tokens import MemoryTokenStore
 ROOT = Path(__file__).parents[3]
 CADDY_DIR = ROOT / "deploy/caddy"
 OUTSIDE = "192.0.2.0/24"
-CADDY = os.environ.get("XOMTRA_TEST_CADDY") or shutil.which("caddy")
-needs_caddy = pytest.mark.skipif(CADDY is None, reason="no caddy binary (XOMTRA_TEST_CADDY)")
+# The runtime base of deploy/caddy/Dockerfile: its binary routes like ours (the DNS
+# plugin is not under test) and is static, so it runs on the host.
+CADDY_BASE = re.findall(
+    r"^FROM (caddy:\S+-alpine@sha256:[0-9a-f]{64})", (CADDY_DIR / "Dockerfile").read_text(), re.M
+)
+
+
+def _docker_ok() -> bool:
+    if shutil.which("docker") is None:
+        return False
+    info = subprocess.run(
+        ["docker", "info", "--format", "{{.ServerVersion}}"],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return info.returncode == 0
+
+
+@pytest.fixture(scope="session")
+def caddy_binary(tmp_path_factory: pytest.TempPathFactory) -> str:
+    """XOMTRA_TEST_CADDY, else caddy on PATH, else the binary of the pinned base image
+    through Docker (the CI test job has a daemon). In CI a missing binary fails: these
+    are the only tests of the routing itself."""
+    found = os.environ.get("XOMTRA_TEST_CADDY") or shutil.which("caddy")
+    if found:
+        return found
+    if CADDY_BASE and _docker_ok():
+        out = tmp_path_factory.mktemp("caddy-bin")
+        name = f"xomtra-neg303-{os.getpid()}"
+        subprocess.run(  # noqa: S603
+            ["docker", "create", "--name", name, CADDY_BASE[0]],  # noqa: S607
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        try:
+            subprocess.run(  # noqa: S603
+                ["docker", "cp", f"{name}:/usr/bin/caddy", str(out / "caddy")],  # noqa: S607
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+        finally:
+            subprocess.run(  # noqa: S603
+                ["docker", "rm", "-f", name],  # noqa: S607
+                capture_output=True,
+                check=False,
+            )
+        return str(out / "caddy")
+    if os.environ.get("CI") == "true":
+        pytest.fail("no caddy binary in CI (XOMTRA_TEST_CADDY, PATH or Docker)")
+    pytest.skip("no caddy binary (XOMTRA_TEST_CADDY, PATH or a Docker daemon)")
 
 
 def _free_port() -> int:
@@ -138,7 +190,7 @@ def _plain_http(text: str, port: int, site: str, backends: dict[str, Backend]) -
 
 
 @pytest.fixture
-def run_caddy(tmp_path: Path) -> Iterator[object]:
+def run_caddy(tmp_path: Path, caddy_binary: str) -> Iterator[object]:
     procs: list[subprocess.Popen[bytes]] = []
     backends: list[Backend] = []
 
@@ -154,7 +206,7 @@ def run_caddy(tmp_path: Path) -> Iterator[object]:
         conf = tmp_path / f"{name}.{port}"
         conf.write_text(_plain_http((CADDY_DIR / name).read_text(), port, site, bs))
         proc = subprocess.Popen(  # noqa: S603 - the caddy binary under test
-            [str(CADDY), "run", "--config", str(conf), "--adapter", "caddyfile"],
+            [caddy_binary, "run", "--config", str(conf), "--adapter", "caddyfile"],
             env={
                 "PATH": "/usr/bin:/bin",
                 "HOME": str(tmp_path),
@@ -227,7 +279,6 @@ def _start(run_caddy: object, tmp_path: Path, local: bool, env: dict[str, str]) 
     return run_caddy(local, env)  # type: ignore[operator, no-any-return]
 
 
-@needs_caddy
 @pytest.mark.parametrize("sign_in", ["ha", "entra"])
 def test_admin_and_dagster_stay_behind_admin_cidr(
     run_caddy: object, tmp_path: Path, sign_in: str
@@ -245,16 +296,14 @@ def test_admin_and_dagster_stay_behind_admin_cidr(
         assert not re.match(r"(?i)/+admin(/|$)", p), p
 
 
-@needs_caddy
 def test_admin_cidr_lets_the_admin_network_in(run_caddy: object, tmp_path: Path) -> None:
     """Control: the same proxy with 127.0.0.0/8 in ADMIN_CIDR reaches the admin GUI."""
-    env = PUBLIC_ENV | {"ADMIN_CIDR": "127.0.0.0/8"}
+    env = PUBLIC_ENV | {"ADMIN_CIDR": "127.0.0.0/8", "XOMTRA_AUTH_MODE": "ha"}
     proxy = _start(run_caddy, tmp_path, False, env)
     assert proxy.get("/admin/").text == "admin"
     assert proxy.get("/admin/dagster/").text == "dagster"
 
 
-@needs_caddy
 def test_the_open_mcp_reaches_the_server_and_healthz_stays_internal(
     run_caddy: object, tmp_path: Path
 ) -> None:
@@ -266,7 +315,6 @@ def test_the_open_mcp_reaches_the_server_and_healthz_stays_internal(
     assert not any(p.lower() == "/healthz" for p in proxy.reached("mcp"))
 
 
-@needs_caddy
 @pytest.mark.parametrize("sign_in", ["entra", "none", "HA"])
 def test_without_the_ha_sign_in_only_browser_steps_reach_the_server(
     run_caddy: object, tmp_path: Path, sign_in: str
@@ -299,7 +347,6 @@ def test_without_the_ha_sign_in_only_browser_steps_reach_the_server(
         assert proxy.get(path).text == "mcp", path  # control: the user's own browser
 
 
-@needs_caddy
 def test_a_filter_of_blanks_matches_nobody(run_caddy: object, tmp_path: Path) -> None:
     """start.sh accepts CLAUDE_IP_RANGES of only blanks with Entra; Caddy must then
     refuse everyone, not treat the empty list as 'any'."""
@@ -317,7 +364,6 @@ LOCAL_ENV = {
 }
 
 
-@needs_caddy
 def test_reach_none_serves_nothing_outside_the_lan(run_caddy: object, tmp_path: Path) -> None:
     proxy = _start(run_caddy, tmp_path, True, LOCAL_ENV)
     paths = [
@@ -340,7 +386,6 @@ def test_reach_none_serves_nothing_outside_the_lan(run_caddy: object, tmp_path: 
         assert proxy.reached(name) == [], name
 
 
-@needs_caddy
 def test_reach_none_offers_no_oauth_even_in_the_lan(run_caddy: object, tmp_path: Path) -> None:
     proxy = _start(run_caddy, tmp_path, True, LOCAL_ENV | {"LAN_CIDR": "127.0.0.0/8"})
     assert proxy.get("/mcp").text == "mcp"  # control: the LAN reaches /mcp
@@ -399,6 +444,77 @@ def direct_settings(monkeypatch: pytest.MonkeyPatch) -> object:
     return settings
 
 
+HEADERS = {"accept": "application/json, text/event-stream", "content-type": "application/json"}
+WHOAMI = {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "method": "tools/call",
+    "params": {"name": "whoami", "arguments": {}},
+}
+
+
+async def _session(
+    settings: object, store: MemoryTokenStore, headers: dict[str, str]
+) -> tuple[list[httpx2.Response], MemoryAuditSink]:
+    """initialize, initialized, whoami (and GET) on /mcp of create_server's app -> responses."""
+    from xomtra_mcp.server import create_server
+
+    audit = MemoryAuditSink()
+    srv = create_server(
+        settings,  # type: ignore[arg-type]
+        data=StubData(),  # type: ignore[arg-type]
+        audit=audit,
+        tokens=store,
+        access=MemoryAccessStore(),
+        guidelines=Guidelines(None),
+        reader_filter=CachedReaderFilter(dict),
+    )
+    app = srv.http_app()
+    out: list[httpx2.Response] = []
+    async with (
+        app.router.lifespan_context(app),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app), base_url="https://xomtra.example.com"
+        ) as http,
+    ):
+        h = dict(headers)
+        out.append(await http.post("/mcp", json=INIT, headers=h))
+        if sid := out[-1].headers.get("mcp-session-id"):
+            h["mcp-session-id"] = sid
+        note = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+        out.append(await http.post("/mcp", json=note, headers=h))
+        out.append(await http.post("/mcp", json=WHOAMI, headers=h))
+        if out[0].status_code != 200:
+            # A refused session only: an accepted GET opens an endless event stream.
+            out.append(await http.get("/mcp", headers=h))
+    return out, audit
+
+
+@pytest.fixture
+def no_egress(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*_a: object, **_k: object) -> object:
+        raise OSError("no outbound connection in this test")
+
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+    monkeypatch.setattr(socket, "create_connection", refuse)
+
+
+async def test_control_a_personal_token_is_served_and_audited(
+    direct_settings: object, no_egress: None
+) -> None:
+    """Control for the refusals below: the same server and sink record a tool call."""
+    store = MemoryTokenStore()
+    _, token = store.issue(
+        owner="Jana", description="laptop", role=READER, created_by="ha:u1", expires_at=None
+    )
+    responses, audit = await _session(
+        direct_settings, store, HEADERS | {"authorization": f"Bearer {token}"}
+    )
+    assert responses[0].status_code == 200, responses[0].text
+    assert responses[2].status_code == 200, responses[2].text
+    assert [r.tool for r in audit.records] == ["whoami"]
+
+
 @pytest.mark.parametrize(
     "authorization",
     [
@@ -415,49 +531,20 @@ def direct_settings(monkeypatch: pytest.MonkeyPatch) -> object:
     ],
 )
 async def test_mcp_refuses_every_request_without_a_valid_token(
-    direct_settings: object, monkeypatch: pytest.MonkeyPatch, authorization: str | None
+    direct_settings: object, no_egress: None, authorization: str | None
 ) -> None:
-    from xomtra_mcp.server import create_server
-
-    def refuse(*_a: object, **_k: object) -> object:
-        raise OSError("no outbound connection without a valid token")
-
-    monkeypatch.setattr(socket, "getaddrinfo", refuse)
-    monkeypatch.setattr(socket, "create_connection", refuse)
-    audit = MemoryAuditSink()
-    srv = create_server(
-        direct_settings,  # type: ignore[arg-type]
-        data=StubData(),  # type: ignore[arg-type]
-        audit=audit,
-        tokens=MemoryTokenStore(),
-        access=MemoryAccessStore(),
-        guidelines=Guidelines(None),
-        reader_filter=CachedReaderFilter(dict),
-    )
-    app = srv.http_app()
-    headers = {"accept": "application/json, text/event-stream", "content-type": "application/json"}
+    headers = dict(HEADERS)
     if authorization is not None:
         headers["authorization"] = authorization
-    call = {
-        "jsonrpc": "2.0",
-        "id": 2,
-        "method": "tools/call",
-        "params": {"name": "whoami", "arguments": {}},
-    }
-    async with (
-        app.router.lifespan_context(app),
-        httpx2.AsyncClient(
-            transport=httpx2.ASGITransport(app=app), base_url="https://xomtra.example.com"
-        ) as http,
-    ):
-        for body in (INIT, call):
-            resp = await http.post("/mcp", json=body, headers=headers)
-            assert resp.status_code == 401, (authorization, resp.status_code, resp.text)
-            assert "mcp-session-id" not in resp.headers
-            assert resp.headers.get("www-authenticate", "").lower().startswith("bearer")
-        resp = await http.get("/mcp", headers=headers)
-        assert resp.status_code == 401
-    assert not any(getattr(e, "tool", None) for e in getattr(audit, "events", []))
+    responses, audit = await _session(direct_settings, MemoryTokenStore(), headers)
+    for resp in responses:
+        assert resp.status_code == 401, (authorization, resp.status_code, resp.text)
+        assert "mcp-session-id" not in resp.headers
+        assert resp.headers.get("www-authenticate", "").lower().startswith("bearer")
+    assert audit.records == []
+
+
+REFUSAL = r"contradict|none or direct|not supported yet|local or public"
 
 
 @pytest.mark.parametrize(
@@ -468,16 +555,23 @@ def test_settings_refuse_a_wrong_or_contradicting_reach(
     monkeypatch: pytest.MonkeyPatch, value: str, former: str
 ) -> None:
     """Fail-closed: the MCP server and the admin GUI do not start on a reach they do
-    not know or that contradicts the former variable."""
+    not know or that contradicts the former variable; only the reach causes the refusal
+    (the same settings with a consistent reach start, control)."""
     from xomtra_mcp.admin.config import AdminSettings
     from xomtra_mcp.config import Settings
 
+    for var in list(os.environ):
+        if var.startswith("XOMTRA_"):
+            monkeypatch.delenv(var)
     monkeypatch.setenv("XOMTRA_AUTH_MODE", "none")
+    monkeypatch.setenv("XOMTRA_PUBLIC_REACH", "none")
+    assert Settings().access_mode == "local"  # control
+    assert AdminSettings().access_mode == "local"
     monkeypatch.setenv("XOMTRA_PUBLIC_REACH", value)
     monkeypatch.setenv("XOMTRA_ACCESS_MODE", former)
-    with pytest.raises(ValueError):  # noqa: PT011 - pydantic wraps the message
+    with pytest.raises(ValueError, match=REFUSAL):
         Settings()
-    with pytest.raises(ValueError):  # noqa: PT011
+    with pytest.raises(ValueError, match=REFUSAL):
         AdminSettings()
 
 
