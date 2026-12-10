@@ -120,11 +120,11 @@ To take the connector away from someone with Entra ID, set *no access* on **User
 within 30 seconds the connector may only call `whoami`. Removing the user from the app
 in Entra (**Users and groups**) stops their new sign-ins.
 
-ADR 126 also replaces `XOMTRA_ACCESS_MODE` and Claude's IP ranges with
-`XOMTRA_PUBLIC_REACH` (`none`, `direct`, `tunnel`) and opens the connector to other
-platforms; until that release this guide and [access from the internet](claude-connector.md)
-describe `XOMTRA_ACCESS_MODE`. The public opening with Entra ID follows only together
-with its pending connector.
+ADR 126 replaces `XOMTRA_ACCESS_MODE` with `XOMTRA_PUBLIC_REACH` (`none` = `local`,
+`direct` = `public`; the old name keeps working) and, with the Home Assistant sign-in,
+opens the connector to other platforms. With Entra ID `/mcp` stays behind Claude's IP
+ranges; the public opening with Entra ID follows only together with its pending
+connector.
 
 ## 7. Recommended hardening
 

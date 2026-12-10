@@ -16,7 +16,7 @@ An installation runs one of the two modes, not both.
 Follow the [Docker Compose install](docker.md), steps 1 to 3: download the release,
 `docker compose up -d`, connect Home Assistant with the one-time setup link. Nothing has
 to be prepared (ADR 077) and nothing has to be set for the local mode: it is the default
-(`XOMTRA_ACCESS_MODE=local`).
+(`XOMTRA_PUBLIC_REACH=none`, formerly `XOMTRA_ACCESS_MODE=local`).
 
 `LAN_CIDR` (default: the private ranges without 172.16.0.0/12, where Docker puts its own
 networks) limits who may reach the MCP endpoint. If your LAN uses addresses from
