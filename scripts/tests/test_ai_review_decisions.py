@@ -79,6 +79,8 @@ class Fake:
         self.notes: dict[int, list[dict[str, Any]]] = kw.get("notes", {})
         # the workflow file of each Actions run, by run id
         self.paths: dict[int, str] = kw.get("paths", {})
+        # the jobs of each Actions run, by run id (default: one job ai-review of that id)
+        self.jobs: dict[int, list[dict[str, Any]]] = kw.get("jobs", {})
         self.posted: list[str] = []
 
     def state(self, path: str) -> Any:
@@ -122,6 +124,9 @@ class Fake:
                 return self.comments if page == 1 else []
             self.posted.append(body["body"])
             return None
+        if "/actions/runs/" in path and "/jobs?" in path:
+            run_id = int(path.split("/actions/runs/")[1].split("/", 1)[0])
+            return {"jobs": self.jobs.get(run_id, [{"id": run_id, "name": "ai-review"}])}
         if "/actions/runs/" in path:
             run_id = int(path.rsplit("/", 1)[1])
             return {"path": self.paths.get(run_id, ".github/workflows/ai-review.yml")}
@@ -499,8 +504,9 @@ def test_the_counts_have_one_reader() -> None:
     """Evidence for the accepted risk: only flagged() reads annotations, and only
     rounds_note() uses what it returns. A new reader fails here and needs its own case."""
     code = (SCRIPTS / "ai_review.py").read_text()
-    # flagged() and model_answered(); the latter only decides whether a verdict is kept,
-    # never the counts, and only for a run of this workflow (of_this_workflow).
+    # flagged() and model_answered(); the latter decides whether the maintainer's review
+    # keeps a verdict, only for a check run that is the job ai-review of a run of this
+    # workflow (of_this_workflow, docs/security.md).
     assert code.count("/annotations") == 2
     assert code.count("model_answered(") == 2  # the definition and own_review()
     assert code.count("flagged(") == 2  # the definition and rounds()
@@ -695,8 +701,11 @@ def test_actions_read_serves_one_call() -> None:
     """The job token has `actions: read` for one read: the workflow file of a run."""
     code = (SCRIPTS / "ai_review.py").read_text()
     calls = re.findall(r'github\(\s*"(\w+)",\s*f?"([^"]*/actions/[^"]*)"', code)
-    assert calls == [("GET", "/repos/{repo}/actions/runs/{found.group(1)}")]
-    assert code.count("/actions/") == 3  # that call, its pattern and the own run's url
+    assert calls == [
+        ("GET", "/repos/{repo}/actions/runs/{found.group(1)}"),
+        ("GET", "/repos/{repo}/actions/runs/{found.group(1)}/jobs?per_page=100"),
+    ]
+    assert code.count("/actions/") == 4  # those calls, their pattern and the own run's url
 
 
 @pytest.mark.parametrize(
@@ -708,6 +717,26 @@ def test_a_review_of_the_maintainer_never_keeps_a_verdict_of_another_workflow(
     # A job named ai-review in a workflow the PR adds runs as GitHub Actions too (S229-3).
     fake = Fake(
         runs=[run(1, "success", "2026-12-01T10:00:00Z")], notes={1: answered()}, paths={1: path}
+    )
+    status, _, calls = own_review(monkeypatch, capsys, tmp_path, fake, [high()])
+    assert (status, len(calls)) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    "jobs",
+    [
+        [{"id": 2, "name": "ai-review"}],  # a check run made through the API, not a job
+        [{"id": 1, "name": "other"}],  # a job of the run under another name
+        [],
+    ],
+)
+def test_a_review_of_the_maintainer_never_keeps_a_check_run_that_is_no_job_of_the_run(
+    monkeypatch, capsys, tmp_path, jobs
+) -> None:
+    # details_url and annotations are set by whoever creates the check run: the forged
+    # one points at a real run of ai-review.yml and carries the counts of a model answer.
+    fake = Fake(
+        runs=[run(1, "success", "2026-12-01T10:00:00Z")], notes={1: answered()}, jobs={1: jobs}
     )
     status, _, calls = own_review(monkeypatch, capsys, tmp_path, fake, [high()])
     assert (status, len(calls)) == (1, 1)

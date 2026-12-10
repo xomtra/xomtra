@@ -759,14 +759,19 @@ def latest_run(repo: str, sha: str) -> dict[str, Any]:
 
 
 def of_this_workflow(repo: str, run: dict[str, Any]) -> bool:
-    """Is the check run a job of this workflow? A job named ai-review in a workflow the PR
-    adds also runs as GitHub Actions (S229-3); its verdict is never kept."""
+    """Is the check run the job ai-review of a run of this workflow? A job named ai-review
+    in a workflow the PR adds also runs as GitHub Actions (S229-3), and a check run made
+    through the API may point its details_url at any run: only a check run that is one of
+    the jobs of that run (a job's id is its check run's id) is kept."""
     found = re.search(r"/actions/runs/(\d+)/", run.get("details_url") or "")
     if not found:
         return False
     workflow = os.environ.get("GITHUB_WORKFLOW_REF", "").split("@", 1)[0]
     path = str(github("GET", f"/repos/{repo}/actions/runs/{found.group(1)}").get("path"))
-    return bool(workflow) and f"{repo}/{path.split('@', 1)[0]}" == workflow
+    if not workflow or f"{repo}/{path.split('@', 1)[0]}" != workflow:
+        return False
+    jobs = github("GET", f"/repos/{repo}/actions/runs/{found.group(1)}/jobs?per_page=100")
+    return any(j.get("id") == run.get("id") and j.get("name") == "ai-review" for j in jobs["jobs"])
 
 
 def model_answered(repo: str, run: dict[str, Any]) -> bool:

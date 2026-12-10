@@ -534,13 +534,18 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
 - `ai-review` and `pr-rules` cancel only an older run of the same event (push or review):
   a cancelled latest run of either blocks the merge, so a review cannot cancel the run of
   a push. The review rounds `ai-review` shows come from annotations of earlier runs; a
-  workflow of the pull request could fake them, so they only inform and never change the
-  result; one function reads them (a test pins it). Counting stops above 60 commits or
+  workflow of the pull request could fake them, so the count only informs; a second
+  reader (the maintainer's review, below) trusts them only on the job `ai-review` of a run
+  of `ai-review.yml` (tests pin both readers). Counting stops above 60 commits or
   150 requests, at most about 15 % of the hourly quota of the job token (1000).
 - A review never sends the same commit to the model twice. Someone else's review keeps
   the verdict of the newest finished run on the head. The maintainer's review keeps it
-  only when that run is a job of `ai-review.yml` (the workflow file of the Actions run,
-  read with `actions: read`) and left the counts of a model answer; a run that passed in
+  only when that check run is the job `ai-review` of a run of `ai-review.yml` (the
+  workflow file and the jobs of the Actions run, read with `actions: read`; a check run
+  made through the API is no job) and left the counts of a model answer. A workflow of
+  the pull request with `checks: write` could still change that job's check run, as it
+  could the required check itself: such a workflow is a change under `.github/`, a strict
+  pull request the maintainer reviews (CODEOWNERS). A run that passed in
   an outage of the API, a cancelled or running one, and a run of another workflow are
   reviewed again. With `risk-ack` or `review-skip` the approval can change the result,
   so the maintainer's review always reviews. Anything that cannot be read reviews.
