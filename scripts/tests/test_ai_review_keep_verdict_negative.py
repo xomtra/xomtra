@@ -17,7 +17,8 @@ against a fake GitHub API and a fake model:
 
 Gaps are ``xfail(strict=True, raises=...)`` with the finding ID ``N306-n`` (ADR 120
 point 4, ADR 121 point 2): the author of the fix removes the marker in the commit of the
-fix and changes nothing else in the test. ``mutate_ai_review_keep_verdict.py`` next to
+fix and changes nothing else in the test (N306-1..3 were fixed in #306, no marker is
+left). ``mutate_ai_review_keep_verdict.py`` next to
 this file is the mutation check.
 """
 

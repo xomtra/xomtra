@@ -748,6 +748,28 @@ def test_a_review_of_the_maintainer_never_keeps_a_check_run_that_is_no_job_of_th
     assert (status, len(calls)) == (1, 1)
 
 
+@pytest.mark.parametrize(
+    ("labels", "files"),
+    [
+        (["infra"], [{"filename": ".github/workflows/ai-review.yml"}]),  # its own workflow
+        (["infra"], [{"filename": "scripts/ai_review.py"}]),
+        (["infra"], [{"filename": "x.py", "previous_filename": ".github/workflows/a.yml"}]),
+        (["infra", "security"], [{"filename": "docs/a.md"}]),
+    ],
+)
+def test_a_strict_pr_never_keeps_a_verdict(monkeypatch, capsys, tmp_path, labels, files) -> None:
+    # A PR that may change ai-review.yml ran its own copy, which wrote the counts.
+    fake = Fake(
+        labels=labels,
+        files=files,
+        runs=[run(1, "success", "2026-12-01T10:00:00Z")],
+        notes={1: answered()},
+    )
+    _, out, calls = own_review(monkeypatch, capsys, tmp_path, fake, [])
+    assert "the verdict of run" not in out
+    assert len(calls) == 1
+
+
 def test_a_red_without_a_high_finding_is_reviewed_again(monkeypatch, capsys, tmp_path) -> None:
     # The run failed after the counts for another reason (posting, an error): no verdict
     # of the model, so the approval does not keep it red (availability).

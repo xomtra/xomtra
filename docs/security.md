@@ -544,7 +544,9 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   workflow file and the jobs of the Actions run, read with `actions: read`; a check run
   made through the API is no job), belongs to this pull request into its current base
   (the same head in another pull request is another diff), and left the counts of a model
-  answer without a high finding (a green with one was a `risk-ack`). A workflow of
+  answer without a high finding (a green with one was a `risk-ack`). A strict pull request
+  (`security`, or changes under `.github/` or `scripts/`) may change `ai-review.yml`, whose
+  copy wrote those counts: the maintainer's review of it always reviews. A workflow of
   the pull request with `checks: write` could still change that job's check run, as it
   could the required check itself: such a workflow is a change under `.github/`, a strict
   pull request the maintainer reviews (CODEOWNERS). A run that passed in

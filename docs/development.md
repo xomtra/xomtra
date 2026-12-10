@@ -104,8 +104,9 @@ listed in the [ADR index](adr/README.md).
     commit after the checklist (part B), and a skip there passes 24 hours after it. A
     review by another account keeps the latest verdict and never calls the model. The
     maintainer's review keeps the verdict of the model on the same commit too (approval
-    waits seconds, not minutes); it reviews again only with `risk-ack` or `review-skip`
-    or when no finished review of the commit by the model exists. A red verdict therefore
+    waits seconds, not minutes); it reviews again on a strict pull request, with
+    `risk-ack` or `review-skip`, or when no finished review of the commit by the model
+    exists. A red verdict therefore
     stays red after the approval; a new commit or `risk-ack` changes it. A comment alone
     starts no run: write it first, then add the label or re-run the job. More than 5
     decisions in a calendar month: the brief or the reviewer changes.

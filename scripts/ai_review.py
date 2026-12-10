@@ -802,7 +802,9 @@ def own_review(repo: str, number: int, pr: dict[str, Any], labels: list[str]) ->
     is not sent again, so the approval waits seconds, not minutes. Only where the approval
     can change the result (`risk-ack`, `review-skip`: ADR 120, 121), or without a finished
     review of this commit by the model, the job reviews (None)."""
-    if has(labels, ACK_LABEL) or has(labels, SKIP_LABEL):
+    # A strict PR (security, or it changes .github/ or scripts/) may change ai-review.yml,
+    # whose copy of the PR wrote the counts: its verdict is never kept, it reviews.
+    if has(labels, ACK_LABEL) or has(labels, SKIP_LABEL) or is_strict(repo, number, labels):
         return None
     try:
         last = latest_run(repo, pr["head"]["sha"])

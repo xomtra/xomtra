@@ -25,13 +25,13 @@ TEST = "test_ai_review_keep_verdict_negative.py"
 MUTATIONS = [
     (
         "decision labels ignored",
-        "    if has(labels, ACK_LABEL) or has(labels, SKIP_LABEL):\n        return None\n    try:",
-        "    try:",
+        "    if has(labels, ACK_LABEL) or has(labels, SKIP_LABEL) or is_strict(",
+        "    if is_strict(",
     ),
     (
         "only risk-ack counts",
-        " or has(labels, SKIP_LABEL):\n        return None\n    try:",
-        ":\n        return None\n    try:",
+        " or has(labels, SKIP_LABEL) or is_strict(",
+        " or is_strict(",
     ),
     ("an unfinished run is kept", 'done = last.get("status") == "completed"', "done = True"),
     # "any conclusion is kept" left out since the counts must agree with the conclusion
