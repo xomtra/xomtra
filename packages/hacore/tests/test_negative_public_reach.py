@@ -53,6 +53,8 @@ BOTH = {
     "ADMIN_CIDR": "192.0.2.0/24",
     "XOMTRA_LOCAL_HOST": "xomtra.home.arpa",
     "LAN_CIDR": "192.0.2.0/24",
+    # An unset sign-in keeps the filter (f794d23): give it one, the reach decides.
+    "CLAUDE_IP_RANGES": "192.0.2.0/24",
 }
 DDNS_TOKEN = "ddns-secret-0123456789"
 
@@ -82,10 +84,36 @@ REACHES += ["direct ", " none", "none;direct", "direct\n", "*", "0", "true"]
 MODES = [None, "", "local", "public", "Public", "LOCAL", "open", "local "]
 
 
-@pytest.mark.parametrize(("value", "former"), list(itertools.product(REACHES, MODES)))
-def test_the_script_never_accepts_what_python_refuses_or_maps_otherwise(
+def _pairs() -> list[Any]:
+    """Every pair; the ones Python accepts only after stripping blanks are N303-2."""
+    out: list[Any] = []
+    for value, former in itertools.product(REACHES, MODES):
+        blanks = any(v is not None and v != v.strip() for v in (value, former))
+        try:
+            accepted = reach.access_mode(value, former) is not None
+        except ValueError:
+            accepted = False
+        marks = (
+            [
+                pytest.mark.xfail(
+                    strict=True,
+                    raises=AssertionError,
+                    reason="N303-2: hacore.reach strips blanks, start.sh refuses the value",
+                )
+            ]
+            if blanks and accepted
+            else []
+        )
+        out.append(pytest.param(value, former, marks=marks))
+    return out
+
+
+@pytest.mark.parametrize(("value", "former"), _pairs())
+def test_the_script_and_python_agree_on_every_value(
     tmp_path: Path, value: str | None, former: str | None
 ) -> None:
+    """Both directions: what one accepts the other accepts with the same mode, what one
+    refuses the other refuses (a value only Python takes would stop Caddy alone)."""
     if not value and not former:
         pytest.skip("both unset: compose always passes a reach (default none)")
     env = dict(BOTH)
@@ -98,10 +126,9 @@ def test_the_script_never_accepts_what_python_refuses_or_maps_otherwise(
         expected: str | None = reach.access_mode(value, former)
     except ValueError:
         expected = None
-    if code == 0:
-        assert expected == mode, f"start.sh: {mode}, hacore.reach: {expected}"
-    if expected is None:
-        assert code != 0, f"hacore.reach refuses, start.sh starts {mode}"
+    assert (mode if code == 0 else None) == expected, (
+        f"start.sh: {mode or code}, Python: {expected}"
+    )
 
 
 @pytest.mark.parametrize("former", ["public", "Public", "direct"])
@@ -172,6 +199,7 @@ def test_the_environment_cannot_preset_the_filter(tmp_path: Path, preset: str) -
 
 def test_entra_without_ranges_never_starts(tmp_path: Path) -> None:
     env = PUBLIC | {"XOMTRA_AUTH_MODE": "entra", "XOMTRA_MCP_FROM": "0.0.0.0/0 ::/0"}
+    del env["CLAUDE_IP_RANGES"]
     assert _start(tmp_path, env)[0] != 0
 
 
