@@ -8,12 +8,17 @@ run on purpose: it reads ai_review.py and would fail on every mutant by itself.
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 TESTS = Path(__file__).resolve().parent
 
 
-def test_every_mutation_still_applies() -> None:
+@pytest.mark.parametrize(
+    "script", ["mutate_ai_review_decisions.py", "mutate_ai_review_keep_verdict.py"]
+)
+def test_every_mutation_still_applies(script: str) -> None:
     spec = importlib.util.spec_from_file_location(
-        "mutations_current", TESTS / "mutate_ai_review_decisions.py"
+        f"mutations_current_{script[:-3]}", TESTS / script
     )
     assert spec
     assert spec.loader
