@@ -19,7 +19,8 @@ description of #303, not from the author's tests. What must hold:
   sign-in nor the filter into a secret file.
 
 The live routing through Caddy is in ``services/mcp-server/tests/
-test_negative_public_reach_caddy.py``. Findings are strict xfails (N303-n).
+test_negative_public_reach_caddy.py``. Finding N303-1 is fixed: the template keeps
+the reach commented out.
 """
 
 from __future__ import annotations
@@ -209,11 +210,9 @@ def test_every_service_that_reads_the_reach_gets_the_same_value() -> None:
     for var in ("XOMTRA_PUBLIC_REACH", "XOMTRA_ACCESS_MODE"):
         values = {n: s["environment"][var] for n, s in readers.items()}
         assert len(set(values.values())) == 1, values
-    # The filter follows the sign-in of the MCP server: Caddy reads the same value.
-    assert (
-        services["caddy"]["environment"]["XOMTRA_AUTH_MODE"]
-        == (services["mcp"]["environment"]["XOMTRA_AUTH_MODE"])
-    )
+    # The filter follows the sign-in of the MCP server, but Caddy never defaults to
+    # `ha`: an unset mode keeps /mcp closed to the internet (review of #303, high).
+    assert services["caddy"]["environment"]["XOMTRA_AUTH_MODE"] == "${XOMTRA_AUTH_MODE:-}"
 
 
 def test_only_ddns_gets_the_ddns_token() -> None:
@@ -225,9 +224,12 @@ def test_only_ddns_gets_the_ddns_token() -> None:
 def test_ddns_gets_no_other_value_than_its_own() -> None:
     ddns = _services()["ddns"]
     used = set(re.findall(r"\$\{(\w+)", yaml.safe_dump(ddns)))
-    assert used <= {"XOMTRA_DDNS_CLOUDFLARE_TOKEN", "XOMTRA_DDNS_IP6", "XOMTRA_PUBLIC_HOST"}
-    # Never the token of Caddy's certificate, which may also read the zone.
-    assert ddns["environment"]["CLOUDFLARE_API_TOKEN"] == "${XOMTRA_DDNS_CLOUDFLARE_TOKEN:-}"
+    assert used <= {"XOMTRA_PUBLIC_HOST"}
+    # The token comes from its own file, never from the environment, and never the
+    # token of Caddy's certificate.
+    assert "CLOUDFLARE_API_TOKEN" not in ddns["environment"]
+    assert ddns["environment"]["CLOUDFLARE_API_TOKEN_FILE"] == "/run/secrets/ddns-cloudflare-token"
+    assert ddns["secrets"] == ["ddns-cloudflare-token"]
     assert ddns["environment"]["PROXIED"] == "false"
 
 
@@ -240,7 +242,6 @@ def test_ddns_is_confined() -> None:
         "expose",
         "volumes",
         "env_file",
-        "secrets",
         "network_mode",
         "pid",
         "ipc",
@@ -260,13 +261,15 @@ def test_ddns_is_confined() -> None:
     assert ddns["networks"] == ["ddns"]
     for name, service in services.items():
         if name != "ddns":
+            assert "ddns-cloudflare-token" not in yaml.safe_dump(service), name
             assert "ddns" not in (service.get("networks") or []), name
             assert "ddns" not in (service.get("depends_on") or {}), name
 
 
-def test_the_env_template_leaves_the_ddns_token_empty() -> None:
-    lines = ENV_EXAMPLE.read_text(encoding="utf-8").splitlines()
-    assert "XOMTRA_DDNS_CLOUDFLARE_TOKEN=" in lines
+def test_the_env_template_holds_no_ddns_token() -> None:
+    text = ENV_EXAMPLE.read_text(encoding="utf-8")
+    assert "XOMTRA_DDNS_CLOUDFLARE_TOKEN" not in text
+    assert "secrets/ddns-cloudflare-token" in text
 
 
 def _render(tmp_path: Path, env_text: str, *profiles: str) -> dict[str, Any]:
@@ -298,11 +301,15 @@ def test_rendered_compose_hands_the_ddns_token_to_ddns_only(tmp_path: Path) -> N
         f"CLOUDFLARE_API_TOKEN=caddy-token\nXOMTRA_DDNS_CLOUDFLARE_TOKEN={DDNS_TOKEN}\n"
     )
     services = _render(tmp_path, env, "ddns")
-    assert services["ddns"]["environment"]["CLOUDFLARE_API_TOKEN"] == DDNS_TOKEN
+    ddns = services["ddns"]
+    assert ddns["environment"]["CLOUDFLARE_API_TOKEN_FILE"] == "/run/secrets/ddns-cloudflare-token"
+    assert [s["source"] for s in ddns["secrets"]] == ["ddns-cloudflare-token"]
+    # A token in .env reaches no service, ddns included.
     for name, service in services.items():
+        assert DDNS_TOKEN not in yaml.safe_dump(service), name
         if name != "ddns":
-            assert DDNS_TOKEN not in yaml.safe_dump(service), name
-    assert "caddy-token" not in yaml.safe_dump(services["ddns"])
+            assert "ddns-cloudflare-token" not in yaml.safe_dump(service), name
+    assert "caddy-token" not in yaml.safe_dump(ddns)
     assert "ddns" not in _render(tmp_path, env), "the profile is off by default"
 
 
@@ -329,13 +336,6 @@ def test_rendered_compose_passes_one_reach_to_every_reader(
 # ---- upgrade: completing an older .env keeps the installation as it was ----------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N303-1: init-env.sh --fill appends XOMTRA_PUBLIC_REACH=none from the template "
-    "to an older .env with XOMTRA_ACCESS_MODE=public; every service then stops on the "
-    "contradiction (fail-closed, but the public installation is down after the upgrade)",
-)
 def test_fill_keeps_a_public_installation_public(tmp_path: Path) -> None:
     shutil.copy(INIT_ENV, tmp_path / "init-env.sh")
     shutil.copy(ENV_EXAMPLE, tmp_path / ".env.example")
