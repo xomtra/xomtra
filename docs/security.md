@@ -94,8 +94,8 @@ whose user lost access, stops working within 30 seconds (verification cache). Th
 scanners recognise leaked tokens.
 In the public mode with Home Assistant sign-in, `/mcp` also takes personal tokens (ADR 126
 O16): the shape of the bearer decides, so a bearer starting with `xmt_` is checked only
-against the token store and never as a connector's JWT. Until the public reach replaces
-the IP filter, `/mcp` stays reachable only from the allowed networks. Every verification
+against the token store and never as a connector's JWT. `/mcp` is reachable from
+anywhere there, so a personal token works from the internet as well (section 7). Every verification
 records the client address of the last use (`access.token.last_ip`, audit migration
 0014). Behind Caddy the address comes from the `X-Forwarded-For` that Caddy sets itself
 (it drops one sent by the client), and only when the peer is Caddy
@@ -117,12 +117,11 @@ client network (an IPv4 address, or the /64 of an IPv6 address; the address as f
 last use above), in memory, in a window that starts with the network's first request:
 `/register` 5 an hour, `/token` 30 a minute, `/authorize` with `/consent` 30 a minute,
 and on `/mcp` 60 answers 401 a minute. An IPv6 client also counts in its /48, at five
-times each limit, so rotating /64s within one /48 gains little. While `/register`,
-`/token` and `/mcp` are reachable only from Claude's servers (`CLAUDE_IP_RANGES`), all
-claude.ai users share those few networks: heavy use by others can make a registration
+times each limit, so rotating /64s within one /48 gains little. `/register`, `/token`
+and `/mcp` are called by the platforms' servers, so all claude.ai users share those few
+networks: heavy use by others can make a registration
 or a token exchange wait, including a connector's refresh on `/token`, but never a
-request on `/mcp` with a valid JWT. The staging check of the numbers before the IP filter
-goes covers this. While the trusted proxy cannot be looked up, the limits of the OAuth endpoints pause
+request on `/mcp` with a valid JWT. The staging check of the numbers covers this. While the trusted proxy cannot be looked up, the limits of the OAuth endpoints pause
 rather than count every client under the proxy's own address; the `/mcp` limit keeps
 counting. A network over a limit gets 429 with
 `Retry-After`. On `/mcp` a request counts when it comes in and is given back unless it
@@ -416,11 +415,22 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   HTTP; use it only in a network you trust. It is not meant to be published to the
   internet (claude.ai and other cloud clients cannot reach it).
 - **Docker:** Caddy with a local CA (`Caddyfile.local`), HTTPS in the LAN, HSTS.
-- **Public access**, Docker or VM (`XOMTRA_ACCESS_MODE=public`, `deploy/caddy/Caddyfile`, ADR 028): TLS from Let's Encrypt via
+- **Public access**, Docker or VM (`XOMTRA_PUBLIC_REACH=direct`, formerly `XOMTRA_ACCESS_MODE=public`, `deploy/caddy/Caddyfile`, ADR 028, ADR 126 G): TLS from Let's Encrypt via
   the DNS challenge, no open port 80. The browser sign-in paths (`/authorize`, `/consent`,
-  `/auth/callback`) are reachable from anywhere; `/mcp`, `/token`, `/register`, `/revoke`
-  and `/.well-known/*` only from Claude's published IP ranges (`CLAUDE_IP_RANGES`);
-  `/healthz` and everything else is refused. HSTS, `nosniff`, `Referrer-Policy:
+  `/auth/callback`) are reachable from anywhere. With the Home Assistant sign-in, `/mcp`,
+  `/token`, `/register`, `/revoke` and `/.well-known/*` are reachable from anywhere too
+  (ADR 126 E, any OAuth platform and personal tokens): a connector gets data only after
+  its owner confirms it with the pairing code, and the request limits above apply.
+  `CLAUDE_IP_RANGES` is then ignored with a warning. With Entra they stay reachable only
+  from `CLAUDE_IP_RANGES` (Entra connectors are not pending connectors yet); any sign-in
+  value other than exactly `ha` keeps that filter (`deploy/caddy/start.sh`). `/healthz`
+  and everything else is refused. Only port 443 is forwarded to Caddy. With a dynamic
+  IP the optional `ddns` service (compose profile `ddns`, `favonia/cloudflare-ddns`
+  pinned by digest) keeps the record of `XOMTRA_PUBLIC_HOST` at the current address
+  with its own Cloudflare token (`XOMTRA_DDNS_CLOUDFLARE_TOKEN`, DNS edit only, never
+  Caddy's), on its own network without access to any other service, no volume and no
+  port; a router's DDNS does the same. `XOMTRA_PUBLIC_REACH` and `XOMTRA_ACCESS_MODE`
+  set to different modes stop the start; `tunnel` is refused until it is supported. HSTS, `nosniff`, `Referrer-Policy:
   no-referrer`, no `Server` header.
 
 ## 8. Secrets

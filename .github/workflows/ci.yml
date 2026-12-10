@@ -240,7 +240,8 @@ jobs:
         # file capabilities, which the plain `docker run` default would hide.
         run: |
           docker run --rm --cap-drop ALL --security-opt no-new-privileges --read-only \
-            -e XOMTRA_PUBLIC_HOST -e ACME_EMAIL -e CLAUDE_IP_RANGES -e ADMIN_CIDR \
+            -e XOMTRA_PUBLIC_HOST -e ACME_EMAIL -e XOMTRA_MCP_FROM="$CLAUDE_IP_RANGES" \
+            -e ADMIN_CIDR \
             xomtra-caddy:ci caddy adapt --config /etc/caddy/Caddyfile >/dev/null
           # Local access mode (ADR 056): own CA, LAN only.
           docker run --rm --cap-drop ALL --security-opt no-new-privileges --read-only \

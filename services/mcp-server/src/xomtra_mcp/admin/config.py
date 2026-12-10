@@ -8,6 +8,7 @@ from typing import Annotated, Literal, Self
 from pydantic import AnyHttpUrl, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from hacore import reach
 from hacore import timezone as tz
 from hacore.ha_connection import Resolver
 from xomtra_mcp.ha_auth import DEFAULT_ROLE_MAP, RoleMap
@@ -23,6 +24,8 @@ class AdminSettings(BaseSettings):
     # Default: a Home Assistant account (ADR 081); Entra ID is optional.
     auth_mode: Literal["ha", "entra", "ingress", "none"] = "ha"
     access_mode: Literal["public", "local"] = "public"
+    # ADR 126 G (O17): none (= local) or direct (= public); replaces access_mode.
+    public_reach: str | None = None
     host: str = "0.0.0.0"  # noqa: S104 - container port, only reachable through Caddy
     admin_port: int = Field(default=8100, ge=1, le=65535)
     log_level: str = "INFO"
@@ -58,6 +61,17 @@ class AdminSettings(BaseSettings):
     # Root certificate of the server's own CA (Caddy, local access), put into the
     # Claude Desktop extension so that it trusts only this CA; unset: no certificate.
     local_ca_url: AnyHttpUrl | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _public_reach(cls, data: object) -> object:
+        """XOMTRA_PUBLIC_REACH replaces XOMTRA_ACCESS_MODE (ADR 126 O17)."""
+        if isinstance(data, dict):
+            mode = reach.access_mode(data.get("public_reach"), data.get("access_mode"))
+            if mode is not None:
+                data["access_mode"] = mode
+        return data
+
     # Explicit time zone (ADR 108); empty: stored choice, Home Assistant, OS, UTC.
     timezone: str = ""
     # News channel (ADR 075 §10): false turns it off for good (the admin GUI cannot

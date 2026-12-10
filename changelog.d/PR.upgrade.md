@@ -1,0 +1,1 @@
+- Nothing to change: `XOMTRA_ACCESS_MODE` in `.env` keeps working. To use the new name, replace `XOMTRA_ACCESS_MODE=local` with `XOMTRA_PUBLIC_REACH=none`, or `public` with `direct`; both set to different modes stop the start. In the public mode with the Home Assistant sign-in, `CLAUDE_IP_RANGES` is ignored now and can be removed; forward only port 443 to the server.

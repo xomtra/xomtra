@@ -13,6 +13,7 @@ from typing import Annotated, Literal, Self
 from pydantic import AnyHttpUrl, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from hacore import reach
 from hacore import timezone as tz
 from xomtra_mcp.access import DEFAULT_SESSION_DAYS
 from xomtra_mcp.ha_auth import DEFAULT_ACCESS_TOKEN_MINUTES, DEFAULT_ROLE_MAP, RoleMap
@@ -40,6 +41,8 @@ class Settings(BaseSettings):
     # public = OAuth for Claude through Caddy on a public host (ADR 026/028);
     # local = MCP only in the LAN with personal tokens from the admin GUI (ADR 056/059).
     access_mode: Literal["public", "local"] = "public"
+    # ADR 126 G (O17): none (= local) or direct (= public); replaces access_mode.
+    public_reach: str | None = None
     host: str = "127.0.0.1"
     port: int = Field(default=8000, ge=1, le=65535)
     log_level: str = "INFO"
@@ -101,6 +104,16 @@ class Settings(BaseSettings):
     audit_pg_db: str = "audit"
     audit_pg_user: str = "xomtra_audit"
     audit_pg_password: SecretStr | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _public_reach(cls, data: object) -> object:
+        """XOMTRA_PUBLIC_REACH replaces XOMTRA_ACCESS_MODE (ADR 126 O17)."""
+        if isinstance(data, dict):
+            mode = reach.access_mode(data.get("public_reach"), data.get("access_mode"))
+            if mode is not None:
+                data["access_mode"] = mode
+        return data
 
     @model_validator(mode="before")
     @classmethod

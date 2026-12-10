@@ -1,7 +1,9 @@
 #!/bin/sh
 # Picks the Caddy configuration of the access mode (ADR 056) and checks its settings,
 # so that a missing value fails here with a clear message instead of inside Caddy.
-#   XOMTRA_ACCESS_MODE=public (default): public host, ACME DNS-01, Claude IP filter.
+#   XOMTRA_ACCESS_MODE=public (default): public host, ACME DNS-01. With the Home Assistant
+#     sign-in the MCP and OAuth endpoints are open to any client (ADR 126 E); with Entra
+#     they stay behind CLAUDE_IP_RANGES until Entra connectors follow the same model.
 #   XOMTRA_ACCESS_MODE=local: LAN only, Caddy's local CA, no internet exposure.
 set -eu
 # Compose edition (ADR 077): values derived at start (the server's LAN address).
@@ -10,25 +12,55 @@ if [ -n "${XOMTRA_SECRETS_FILE:-}" ] && [ -r "$XOMTRA_SECRETS_FILE" ]; then
   . "$XOMTRA_SECRETS_FILE"
   set +a
 fi
-mode=${XOMTRA_ACCESS_MODE:-public}
+# XOMTRA_PUBLIC_REACH=none|direct replaces XOMTRA_ACCESS_MODE=local|public (ADR 126
+# O17, hacore/reach.py); the former names are accepted as reaches too.
+reach=${XOMTRA_PUBLIC_REACH:-}
+old=${XOMTRA_ACCESS_MODE:-}
+case $reach in
+  none | local) mode=local ;;
+  direct | public) mode=public ;;
+  "") mode=${old:-public} ;;
+  tunnel)
+    echo "XOMTRA_PUBLIC_REACH=tunnel is not supported yet, use none or direct" >&2
+    exit 1 ;;
+  *)
+    echo "XOMTRA_PUBLIC_REACH must be none or direct, not '$reach'" >&2
+    exit 1 ;;
+esac
+if [ -n "$reach" ] && [ -n "$old" ] && [ "$old" != "$mode" ]; then
+  echo "XOMTRA_PUBLIC_REACH=$reach and XOMTRA_ACCESS_MODE=$old contradict each other: remove XOMTRA_ACCESS_MODE from .env" >&2
+  exit 1
+fi
 need() {
   for name in "$@"; do
     eval "value=\${$name:-}"
     if [ -z "$value" ]; then
-      echo "XOMTRA_ACCESS_MODE=$mode requires $name (set it in .env)" >&2
+      echo "XOMTRA_PUBLIC_REACH=${reach:-$mode} requires $name (set it in .env)" >&2
       exit 1
     fi
   done
 }
 case $mode in
   public)
-    need XOMTRA_PUBLIC_HOST ACME_EMAIL CLOUDFLARE_API_TOKEN CLAUDE_IP_RANGES ADMIN_CIDR
+    need XOMTRA_PUBLIC_HOST ACME_EMAIL CLOUDFLARE_API_TOKEN ADMIN_CIDR
+    # Opened only for exactly the Home Assistant sign-in: any other value keeps the
+    # filter (fail-closed).
+    if [ "${XOMTRA_AUTH_MODE:-ha}" = ha ]; then
+      if [ -n "${CLAUDE_IP_RANGES:-}" ]; then
+        echo "CLAUDE_IP_RANGES is ignored: /mcp is open to any OAuth client (ADR 126)" >&2
+      fi
+      XOMTRA_MCP_FROM="0.0.0.0/0 ::/0"
+    else
+      need CLAUDE_IP_RANGES
+      XOMTRA_MCP_FROM=$CLAUDE_IP_RANGES
+    fi
+    export XOMTRA_MCP_FROM
     config=/etc/caddy/Caddyfile ;;
   local)
     need XOMTRA_LOCAL_HOST LAN_CIDR ADMIN_CIDR
     config=/etc/caddy/Caddyfile.local ;;
   *)
-    echo "XOMTRA_ACCESS_MODE must be public or local, not '$mode'" >&2
+    echo "XOMTRA_ACCESS_MODE must be local or public, not '$mode'" >&2
     exit 1 ;;
 esac
 exec caddy run --config "$config" --adapter caddyfile

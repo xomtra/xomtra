@@ -1,0 +1,133 @@
+"""Who reaches /mcp through Caddy in the public mode (ADR 126 E, RM-043 PR 5).
+
+deploy/caddy/start.sh is run with a fake ``caddy`` that prints what Caddy would get."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).parents[3]
+START = ROOT / "deploy/caddy/start.sh"
+PUBLIC = {
+    "XOMTRA_ACCESS_MODE": "public",
+    "XOMTRA_PUBLIC_HOST": "xomtra.example.com",
+    "ACME_EMAIL": "dev@xomtra.com",
+    "CLOUDFLARE_API_TOKEN": "t",
+    "ADMIN_CIDR": "192.168.0.0/16",
+}
+
+
+def _start(tmp_path: Path, **env: str) -> subprocess.CompletedProcess[str]:
+    fake = tmp_path / "caddy"
+    fake.write_text('#!/bin/sh\necho "from=$XOMTRA_MCP_FROM config=$3"\n')
+    fake.chmod(0o755)
+    clean = {"PATH": f"{tmp_path}:{os.environ['PATH']}", **env}
+    return subprocess.run(  # noqa: S603 - our own script
+        ["/bin/sh", str(START)], env=clean, capture_output=True, text=True, check=False
+    )
+
+
+def test_home_assistant_sign_in_opens_mcp_to_any_client(tmp_path: Path) -> None:
+    out = _start(tmp_path, **PUBLIC, XOMTRA_AUTH_MODE="ha")
+    assert out.returncode == 0, out.stderr
+    assert "from=0.0.0.0/0 ::/0 config=/etc/caddy/Caddyfile" in out.stdout
+
+
+def test_the_default_sign_in_is_home_assistant(tmp_path: Path) -> None:
+    out = _start(tmp_path, **PUBLIC)
+    assert "from=0.0.0.0/0 ::/0" in out.stdout
+
+
+def test_claude_ranges_are_ignored_with_a_warning(tmp_path: Path) -> None:
+    out = _start(tmp_path, **PUBLIC, CLAUDE_IP_RANGES="192.0.2.0/24")
+    assert "from=0.0.0.0/0 ::/0" in out.stdout
+    assert "CLAUDE_IP_RANGES is ignored" in out.stderr
+
+
+@pytest.mark.parametrize("mode", ["entra", "none", "HA", "ha ", "x"])
+def test_any_other_sign_in_keeps_the_claude_filter(tmp_path: Path, mode: str) -> None:
+    """Fail-closed: only exactly ``ha`` opens /mcp; Entra connectors are not in the
+    model of pending connectors yet (PR 2e)."""
+    refused = _start(tmp_path, **PUBLIC, XOMTRA_AUTH_MODE=mode)
+    assert refused.returncode != 0
+    assert "requires CLAUDE_IP_RANGES" in refused.stderr
+    kept = _start(tmp_path, **PUBLIC, XOMTRA_AUTH_MODE=mode, CLAUDE_IP_RANGES="192.0.2.0/24")
+    assert kept.returncode == 0, kept.stderr
+    assert "from=192.0.2.0/24 " in kept.stdout
+
+
+def test_an_empty_filter_is_never_handed_to_caddy(tmp_path: Path) -> None:
+    out = _start(tmp_path, **PUBLIC, XOMTRA_AUTH_MODE="entra", CLAUDE_IP_RANGES="")
+    assert out.returncode != 0
+
+
+def test_the_caddyfile_routes_mcp_by_the_start_script_only() -> None:
+    text = (ROOT / "deploy/caddy/Caddyfile").read_text()
+    assert "@mcp_from remote_ip {$XOMTRA_MCP_FROM}" in text
+    assert "CLAUDE_IP_RANGES}" not in text
+    # /admin stays behind ADMIN_CIDR, matched on the connection, never a header.
+    assert "@admin_net remote_ip {$ADMIN_CIDR}" in text
+    assert "client_ip" not in text
+
+
+@pytest.mark.parametrize(
+    ("env", "config"),
+    [
+        ({"XOMTRA_PUBLIC_REACH": "direct"}, "/etc/caddy/Caddyfile"),
+        ({"XOMTRA_PUBLIC_REACH": "public", "XOMTRA_ACCESS_MODE": "public"}, "/etc/caddy/Caddyfile"),
+        ({"XOMTRA_ACCESS_MODE": "public"}, "/etc/caddy/Caddyfile"),
+    ],
+)
+def test_the_reach_picks_the_configuration(
+    tmp_path: Path, env: dict[str, str], config: str
+) -> None:
+    base = {k: v for k, v in PUBLIC.items() if k != "XOMTRA_ACCESS_MODE"}
+    out = _start(tmp_path, **base, **env)
+    assert out.returncode == 0, out.stderr
+    assert f"config={config}" in out.stdout
+
+
+def test_reach_none_is_the_local_configuration(tmp_path: Path) -> None:
+    out = _start(
+        tmp_path,
+        XOMTRA_PUBLIC_REACH="none",
+        XOMTRA_LOCAL_HOST="xomtra.lan",
+        LAN_CIDR="192.168.0.0/16",
+        ADMIN_CIDR="192.168.0.0/16",
+    )
+    assert out.returncode == 0, out.stderr
+    assert "config=/etc/caddy/Caddyfile.local" in out.stdout
+
+
+@pytest.mark.parametrize(
+    ("env", "message"),
+    [
+        ({"XOMTRA_PUBLIC_REACH": "direct", "XOMTRA_ACCESS_MODE": "local"}, "contradict"),
+        ({"XOMTRA_PUBLIC_REACH": "tunnel"}, "not supported yet"),
+        ({"XOMTRA_PUBLIC_REACH": "everywhere"}, "none or direct"),
+    ],
+)
+def test_a_wrong_reach_stops_caddy(tmp_path: Path, env: dict[str, str], message: str) -> None:
+    base = {k: v for k, v in PUBLIC.items() if k != "XOMTRA_ACCESS_MODE"}
+    out = _start(tmp_path, **base, **env)
+    assert out.returncode != 0
+    assert message in out.stderr
+
+
+def test_settings_follow_the_reach(monkeypatch: pytest.MonkeyPatch) -> None:
+    from xomtra_mcp.admin.config import AdminSettings
+    from xomtra_mcp.config import Settings
+
+    monkeypatch.setenv("XOMTRA_AUTH_MODE", "none")
+    monkeypatch.setenv("XOMTRA_PUBLIC_REACH", "none")
+    assert Settings().access_mode == "local"
+    assert AdminSettings().access_mode == "local"
+    monkeypatch.setenv("XOMTRA_ACCESS_MODE", "public")
+    with pytest.raises(ValueError, match="contradict"):
+        Settings()
+    with pytest.raises(ValueError, match="contradict"):
+        AdminSettings()
