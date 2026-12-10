@@ -115,6 +115,11 @@ def actions_run(path: str = WORKFLOW, number: int = 7, base: str = "main") -> di
     }
 
 
+class UnexpectedCallError(RuntimeError):
+    """A call the fake API does not know: never an AssertionError, so neither a strict
+    xfail nor the mutation check can take a broken fake for the requirement."""
+
+
 class Api:
     """A fake repository: PR 7 with ``head``; check runs per commit sha."""
 
@@ -166,7 +171,7 @@ class Api:
         # comments, events, reviews, files, commits: nothing there
         if "page=" in path:
             return []
-        raise AssertionError(f"unexpected call {method} {path}")
+        raise UnexpectedCallError(f"unexpected call {method} {path}")
 
 
 def drive(
@@ -252,6 +257,24 @@ def test_the_running_job_itself_is_not_the_newest_run(monkeypatch, capsys, tmp_p
     api = green(checks={HEAD: [check(1), own]})
     status, _ = drive(monkeypatch, capsys, tmp_path, api)
     assert (status, api.model_calls) == (0, 0)
+
+
+@pytest.mark.parametrize("other", [9001, 1900, 90, 9000])
+def test_a_run_whose_id_contains_the_jobs_id_still_counts(
+    monkeypatch, capsys, tmp_path, other
+) -> None:
+    # The job's own run is excluded by its id; another run whose id contains it (job 900)
+    # is not the job: its newer red verdict is found and stands.
+    own = check(3, None, "2026-12-10T12:00:00Z", status="in_progress", url_run=OWN_RUN)
+    newer_red = check(2, "failure", "2026-12-10T11:00:00Z", url_run=other)
+    api = green(
+        checks={HEAD: [check(1), newer_red, own]},
+        notes={1: counts(), 2: counts(high=1)},
+        findings=[],
+    )
+    status, out = drive(monkeypatch, capsys, tmp_path, api)
+    assert (status, api.model_calls) == (1, 0)
+    assert f"{KEPT} 2 stands" in out
 
 
 # --- 2. a run of another workflow, app, repository or fork (S229-3) ----------------------
