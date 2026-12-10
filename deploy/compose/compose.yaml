@@ -527,10 +527,12 @@ services:
       DOMAINS: ${XOMTRA_PUBLIC_HOST:-}
       # DNS only: the connection must reach Caddy itself (TLS ends here, ADR 126 G).
       PROXIED: "false"
-      IP6_PROVIDER: ${XOMTRA_DDNS_IP6:-none}
+      # IPv4 only: Caddy's port is published on IPv4 (XOMTRA_HTTPS_BIND).
+      IP6_PROVIDER: none
     read_only: true
     cap_drop: [ALL]
     secrets: [ddns-cloudflare-token]
+    mem_limit: 64m
     networks: [ddns]
 
 secrets:

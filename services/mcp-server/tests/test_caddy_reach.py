@@ -167,6 +167,8 @@ def test_the_ddns_service_is_isolated() -> None:
     assert ddns["read_only"] is True
     assert ddns["cap_drop"] == ["ALL"]
     assert ddns["environment"]["PROXIED"] == "false"
+    assert ddns["environment"]["IP6_PROVIDER"] == "none"
+    assert ddns["mem_limit"] == "64m"
     assert "@sha256:" in ddns["image"]
     others = [n for n, svc in compose["services"].items() if n != "ddns"]
     for name in others:
