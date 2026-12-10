@@ -21,7 +21,6 @@ from hacore.reach import access_mode, from_env
         # compose passes the former value as the reach when only it is set
         ("public", "public", "public"),
         ("local", "", "local"),
-        (" direct ", None, "public"),
     ],
 )
 def test_conversion(reach: str | None, mode: str | None, expected: str | None) -> None:
@@ -57,3 +56,12 @@ def test_the_template_does_not_set_a_reach() -> None:
     text = (Path(__file__).parents[3] / "deploy/compose/.env.example").read_text()
     active = [line for line in text.splitlines() if line.startswith("XOMTRA_PUBLIC_REACH=")]
     assert active == []
+
+
+@pytest.mark.parametrize(
+    ("reach", "mode"), [(" direct ", None), ("none\n", None), (None, " public")]
+)
+def test_blanks_are_refused_like_start_sh(reach: str | None, mode: str | None) -> None:
+    """N303-2: start.sh refuses a value with blanks, so Python does not strip them."""
+    with pytest.raises(ValueError, match="must be"):
+        access_mode(reach, mode)

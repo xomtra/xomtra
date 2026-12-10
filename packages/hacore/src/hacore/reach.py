@@ -28,8 +28,10 @@ def access_mode(reach: str | None, mode: str | None) -> AccessMode | None:
 
     Raises ValueError for an unknown or not yet supported reach, or a contradiction.
     """
-    reach = (reach or "").strip() or None
-    mode = (mode or "").strip() or None
+    # Blanks are not stripped: start.sh refuses " none" too, so every service stops
+    # on the same value (N303-2).
+    reach = reach or None
+    mode = mode or None
     if reach is None:
         if mode is None:
             return None
