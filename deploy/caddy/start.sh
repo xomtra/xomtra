@@ -34,7 +34,7 @@ case $reach in
     exit 1 ;;
 esac
 if [ -n "$reach" ] && [ -n "$old" ] && [ "$old" != "$mode" ]; then
-  echo "XOMTRA_PUBLIC_REACH=$reach and XOMTRA_ACCESS_MODE=$old contradict each other: remove XOMTRA_ACCESS_MODE from .env" >&2
+  echo "XOMTRA_PUBLIC_REACH=$reach and XOMTRA_ACCESS_MODE=$old contradict each other: keep one of them in .env (local = none, public = direct)" >&2
   exit 1
 fi
 need() {

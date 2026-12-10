@@ -522,14 +522,20 @@ services:
     image: favonia/cloudflare-ddns:1.18.0@sha256:345b41895a8846d74c62d30bd27e61101a754f8ab8da10c68115823883803afb
     user: "65534:65534"
     environment:
-      CLOUDFLARE_API_TOKEN: ${XOMTRA_DDNS_CLOUDFLARE_TOKEN:-}
+      # A file, never the environment (HLD 14): secrets/ddns-cloudflare-token.
+      CLOUDFLARE_API_TOKEN_FILE: /run/secrets/ddns-cloudflare-token
       DOMAINS: ${XOMTRA_PUBLIC_HOST:-}
       # DNS only: the connection must reach Caddy itself (TLS ends here, ADR 126 G).
       PROXIED: "false"
       IP6_PROVIDER: ${XOMTRA_DDNS_IP6:-none}
     read_only: true
     cap_drop: [ALL]
+    secrets: [ddns-cloudflare-token]
     networks: [ddns]
+
+secrets:
+  ddns-cloudflare-token:
+    file: ./secrets/ddns-cloudflare-token
 
 volumes:
   # Internal passwords and keys (secrets-init); back it up with the data volumes.

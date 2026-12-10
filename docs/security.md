@@ -427,10 +427,11 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   and everything else is refused. Only port 443 is forwarded to Caddy. With a dynamic
   IP the optional `ddns` service (compose profile `ddns`, `favonia/cloudflare-ddns`
   pinned by digest) keeps the record of `XOMTRA_PUBLIC_HOST` at the current address
-  with its own Cloudflare token (`XOMTRA_DDNS_CLOUDFLARE_TOKEN`, DNS edit only, never
+  with its own Cloudflare token (the file `secrets/ddns-cloudflare-token`, a compose
+  secret mounted only into `ddns`, never in the environment; DNS edit only, never
   Caddy's), on its own network without access to any other service, no volume and no
   port; a router's DDNS does the same. Accepted risk: Cloudflare grants DNS edit for a
-  whole zone, so whoever gets this token (from `.env`, or through the third-party image)
+  whole zone, so whoever gets this token (from that file, or through the third-party image)
   can change every record of that zone, for example point the host elsewhere and get a
   certificate for it; hence a zone just for xomtra, and the token held only by `ddns`
   (pinned by a test). `XOMTRA_PUBLIC_REACH` and `XOMTRA_ACCESS_MODE`

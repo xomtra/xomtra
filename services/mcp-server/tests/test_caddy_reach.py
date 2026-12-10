@@ -81,7 +81,11 @@ def test_an_empty_filter_is_never_handed_to_caddy(tmp_path: Path) -> None:
 
 def test_the_caddyfile_routes_mcp_by_the_start_script_only() -> None:
     text = (ROOT / "deploy/caddy/Caddyfile").read_text()
-    assert "@mcp_from remote_ip {$XOMTRA_MCP_FROM}" in text
+    # Only the MCP and OAuth paths are opened, never every path (review of #303, L1).
+    assert (
+        "@mcp_from {\n\t\tpath /mcp /mcp/* /token /register /revoke /.well-known/*\n"
+        "\t\tremote_ip {$XOMTRA_MCP_FROM}\n\t}"
+    ) in text
     # The open handle comes before the refusal of the same paths, and /admin before both.
     assert text.index("handle @admin {") < text.index("handle @mcp_from {")
     assert text.index("handle @mcp_from {") < text.index("handle @mcp_only {")
@@ -168,4 +172,8 @@ def test_the_ddns_service_is_isolated() -> None:
     for name in others:
         svc = compose["services"][name]
         assert "ddns" not in (svc.get("networks") or [])
-        assert "XOMTRA_DDNS_CLOUDFLARE_TOKEN" not in str(svc.get("environment", ""))
+        assert "ddns-cloudflare-token" not in (svc.get("secrets") or [])
+    # The token is a file, never in the environment (HLD 14).
+    assert ddns["secrets"] == ["ddns-cloudflare-token"]
+    assert "CLOUDFLARE_API_TOKEN" not in ddns["environment"]
+    assert ddns["environment"]["CLOUDFLARE_API_TOKEN_FILE"] == "/run/secrets/ddns-cloudflare-token"

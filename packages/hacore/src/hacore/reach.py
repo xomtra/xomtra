@@ -45,7 +45,7 @@ def access_mode(reach: str | None, mode: str | None) -> AccessMode | None:
     if mode is not None and mode != converted:
         raise ValueError(
             f"XOMTRA_PUBLIC_REACH={reach} and XOMTRA_ACCESS_MODE={mode} contradict each "
-            "other: remove XOMTRA_ACCESS_MODE from .env"
+            "other: keep one of them in .env (local = none, public = direct)"
         )
     return converted
 

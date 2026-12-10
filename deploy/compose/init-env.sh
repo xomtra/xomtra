@@ -73,7 +73,7 @@ else
   ask XOMTRA_PUBLIC_HOST "Public DNS name of this server" mcp.example.org
   set_value XOMTRA_PUBLIC_HOST "$XOMTRA_PUBLIC_HOST"
   echo "Direct reach also needs ACME_EMAIL and CLOUDFLARE_API_TOKEN, with a dynamic IP" \
-    "XOMTRA_DDNS_CLOUDFLARE_TOKEN or the router's DDNS," \
+    "secrets/ddns-cloudflare-token or the router's DDNS," \
     "in $ENV_FILE (docs/setup/claude-connector.md)." >&2
 fi
 

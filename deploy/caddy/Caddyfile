@@ -95,7 +95,10 @@
 		import refuse 404 "Not found"
 	}
 
-	@mcp_from remote_ip {$XOMTRA_MCP_FROM}
+	@mcp_from {
+		path /mcp /mcp/* /token /register /revoke /.well-known/*
+		remote_ip {$XOMTRA_MCP_FROM}
+	}
 	handle @mcp_from {
 		reverse_proxy mcp:8000 {
 			# MCP streamable HTTP uses SSE responses: do not buffer.

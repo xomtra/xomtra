@@ -47,3 +47,13 @@ def test_refused(reach: str | None, mode: str | None, message: str) -> None:
 def test_from_env() -> None:
     assert from_env({"XOMTRA_PUBLIC_REACH": "direct"}) == "public"
     assert from_env({}) is None
+
+
+def test_the_template_does_not_set_a_reach() -> None:
+    """`init-env.sh --fill` appends active template lines to an existing .env: an active
+    reach would contradict XOMTRA_ACCESS_MODE=public (review of #303, M1)."""
+    from pathlib import Path
+
+    text = (Path(__file__).parents[3] / "deploy/compose/.env.example").read_text()
+    active = [line for line in text.splitlines() if line.startswith("XOMTRA_PUBLIC_REACH=")]
+    assert active == []
