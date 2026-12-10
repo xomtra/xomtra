@@ -485,8 +485,10 @@ services:
       # ADR 126 O17: XOMTRA_PUBLIC_REACH=none|direct; XOMTRA_ACCESS_MODE still works.
       XOMTRA_PUBLIC_REACH: ${XOMTRA_PUBLIC_REACH:-${XOMTRA_ACCESS_MODE:-none}}
       XOMTRA_ACCESS_MODE: ${XOMTRA_ACCESS_MODE:-}
+      # Only the new name opens /mcp to any client, never the derived value above.
+      XOMTRA_PUBLIC_REACH_WRITTEN: ${XOMTRA_PUBLIC_REACH:-}
       # The sign-in decides who reaches /mcp in public mode (start.sh, ADR 126 E): only
-      # XOMTRA_AUTH_MODE=ha written in .env opens it; unset keeps CLAUDE_IP_RANGES.
+      # XOMTRA_AUTH_MODE=ha plus XOMTRA_PUBLIC_REACH=direct in .env open it.
       XOMTRA_AUTH_MODE: ${XOMTRA_AUTH_MODE:-}
       XOMTRA_PUBLIC_HOST: ${XOMTRA_PUBLIC_HOST:-}
       ACME_EMAIL: ${ACME_EMAIL:-}

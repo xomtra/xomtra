@@ -19,6 +19,8 @@ PUBLIC = {
     "CLOUDFLARE_API_TOKEN": "t",
     "ADMIN_CIDR": "192.168.0.0/16",
 }
+# The new name written in .env: compose hands it over unchanged, never derived.
+DIRECT = {**PUBLIC, "XOMTRA_PUBLIC_REACH": "direct", "XOMTRA_PUBLIC_REACH_WRITTEN": "direct"}
 
 
 def _start(tmp_path: Path, **env: str) -> subprocess.CompletedProcess[str]:
@@ -32,9 +34,37 @@ def _start(tmp_path: Path, **env: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_home_assistant_sign_in_opens_mcp_to_any_client(tmp_path: Path) -> None:
-    out = _start(tmp_path, **PUBLIC, XOMTRA_AUTH_MODE="ha")
+    out = _start(tmp_path, **{**DIRECT, "XOMTRA_ACCESS_MODE": ""}, XOMTRA_AUTH_MODE="ha")
     assert out.returncode == 0, out.stderr
     assert "from=0.0.0.0/0 ::/0 config=/etc/caddy/Caddyfile" in out.stdout
+
+
+@pytest.mark.parametrize(
+    "written", [{}, {"XOMTRA_PUBLIC_REACH": "public"}, {"XOMTRA_PUBLIC_REACH_WRITTEN": "public"}]
+)
+def test_an_upgrade_with_the_old_name_keeps_the_filter(
+    tmp_path: Path, written: dict[str, str]
+) -> None:
+    """No opening without a switch (review of #303, high): XOMTRA_ACCESS_MODE=public
+    with the Home Assistant sign-in keeps CLAUDE_IP_RANGES until the owner writes
+    XOMTRA_PUBLIC_REACH=direct."""
+    refused = _start(tmp_path, **PUBLIC, **written, XOMTRA_AUTH_MODE="ha")
+    assert refused.returncode != 0
+    assert "requires CLAUDE_IP_RANGES" in refused.stderr
+    assert "write XOMTRA_PUBLIC_REACH=direct" in refused.stderr
+    kept = _start(
+        tmp_path, **PUBLIC, **written, XOMTRA_AUTH_MODE="ha", CLAUDE_IP_RANGES="192.0.2.0/24"
+    )
+    assert kept.returncode == 0, kept.stderr
+    assert "from=192.0.2.0/24 " in kept.stdout
+
+
+def test_a_derived_reach_never_opens(tmp_path: Path) -> None:
+    """Compose derives XOMTRA_PUBLIC_REACH from the old name; only the written one opens."""
+    env = {**DIRECT, "XOMTRA_PUBLIC_REACH_WRITTEN": "", "CLAUDE_IP_RANGES": "192.0.2.0/24"}
+    out = _start(tmp_path, **env, XOMTRA_AUTH_MODE="ha")
+    assert out.returncode == 0, out.stderr
+    assert "from=192.0.2.0/24 " in out.stdout
 
 
 def test_an_unset_sign_in_keeps_the_filter(tmp_path: Path) -> None:
@@ -52,12 +82,12 @@ def test_neither_reach_nor_mode_is_refused(tmp_path: Path) -> None:
 
 
 def test_opening_is_announced(tmp_path: Path) -> None:
-    out = _start(tmp_path, **PUBLIC, XOMTRA_AUTH_MODE="ha")
+    out = _start(tmp_path, **DIRECT, XOMTRA_AUTH_MODE="ha")
     assert "answer any client" in out.stderr
 
 
 def test_claude_ranges_are_ignored_with_a_warning(tmp_path: Path) -> None:
-    out = _start(tmp_path, **PUBLIC, XOMTRA_AUTH_MODE="ha", CLAUDE_IP_RANGES="192.0.2.0/24")
+    out = _start(tmp_path, **DIRECT, XOMTRA_AUTH_MODE="ha", CLAUDE_IP_RANGES="192.0.2.0/24")
     assert "from=0.0.0.0/0 ::/0" in out.stdout
     assert "CLAUDE_IP_RANGES is ignored" in out.stderr
 
@@ -66,10 +96,10 @@ def test_claude_ranges_are_ignored_with_a_warning(tmp_path: Path) -> None:
 def test_any_other_sign_in_keeps_the_claude_filter(tmp_path: Path, mode: str) -> None:
     """Fail-closed: only exactly ``ha`` opens /mcp; Entra connectors are not in the
     model of pending connectors yet (PR 2e)."""
-    refused = _start(tmp_path, **PUBLIC, XOMTRA_AUTH_MODE=mode)
+    refused = _start(tmp_path, **DIRECT, XOMTRA_AUTH_MODE=mode)
     assert refused.returncode != 0
     assert "requires CLAUDE_IP_RANGES" in refused.stderr
-    kept = _start(tmp_path, **PUBLIC, XOMTRA_AUTH_MODE=mode, CLAUDE_IP_RANGES="192.0.2.0/24")
+    kept = _start(tmp_path, **DIRECT, XOMTRA_AUTH_MODE=mode, CLAUDE_IP_RANGES="192.0.2.0/24")
     assert kept.returncode == 0, kept.stderr
     assert "from=192.0.2.0/24 " in kept.stdout
 
@@ -107,7 +137,7 @@ def test_the_reach_picks_the_configuration(
     tmp_path: Path, env: dict[str, str], config: str
 ) -> None:
     base = {k: v for k, v in PUBLIC.items() if k != "XOMTRA_ACCESS_MODE"}
-    out = _start(tmp_path, **base, **env, XOMTRA_AUTH_MODE="ha")
+    out = _start(tmp_path, **base, **env, XOMTRA_AUTH_MODE="ha", CLAUDE_IP_RANGES="192.0.2.0/24")
     assert out.returncode == 0, out.stderr
     assert f"config={config}" in out.stdout
 
@@ -194,3 +224,9 @@ def test_compose_opens_mcp_only_for_a_written_sign_in() -> None:
     assert compose["services"]["caddy"]["environment"]["XOMTRA_AUTH_MODE"] == (
         "${XOMTRA_AUTH_MODE:-}"
     )
+    # Only the new name as written opens /mcp, never the value derived from the old one.
+    caddy = compose["services"]["caddy"]["environment"]
+    assert caddy["XOMTRA_PUBLIC_REACH_WRITTEN"] == "${XOMTRA_PUBLIC_REACH:-}"
+    for name, service in compose["services"].items():
+        if name != "caddy":
+            assert "XOMTRA_PUBLIC_REACH_WRITTEN" not in str(service), name

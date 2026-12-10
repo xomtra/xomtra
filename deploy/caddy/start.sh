@@ -2,8 +2,8 @@
 # Picks the Caddy configuration of the access mode (ADR 056) and checks its settings,
 # so that a missing value fails here with a clear message instead of inside Caddy.
 #   XOMTRA_ACCESS_MODE=public (default): public host, ACME DNS-01. With the Home Assistant
-#     sign-in the MCP and OAuth endpoints are open to any client (ADR 126 E); with Entra
-#     they stay behind CLAUDE_IP_RANGES until Entra connectors follow the same model.
+#     sign-in and XOMTRA_PUBLIC_REACH=direct written in .env, the MCP and OAuth endpoints
+#     are open to any client (ADR 126 E); otherwise they stay behind CLAUDE_IP_RANGES.
 #   XOMTRA_ACCESS_MODE=local: LAN only, Caddy's local CA, no internet exposure.
 set -eu
 # Compose edition (ADR 077): values derived at start (the server's LAN address).
@@ -49,10 +49,10 @@ need() {
 case $mode in
   public)
     need XOMTRA_PUBLIC_HOST ACME_EMAIL CLOUDFLARE_API_TOKEN ADMIN_CIDR
-    # Opened only for exactly the Home Assistant sign-in: any other value keeps the
-    # filter (fail-closed).
-    # An unset sign-in is refused too: compose always passes it.
-    if [ "${XOMTRA_AUTH_MODE:-}" = ha ]; then
+    # Opened only for exactly the Home Assistant sign-in and the new name written in
+    # .env: an upgrade with XOMTRA_ACCESS_MODE=public keeps the filter until the owner
+    # writes XOMTRA_PUBLIC_REACH=direct (no opening without a switch; fail-closed).
+    if [ "${XOMTRA_AUTH_MODE:-}" = ha ] && [ "${XOMTRA_PUBLIC_REACH_WRITTEN:-}" = direct ]; then
       if [ -n "${CLAUDE_IP_RANGES:-}" ]; then
         echo "CLAUDE_IP_RANGES is ignored: /mcp is open to any OAuth client (ADR 126)" >&2
       fi
@@ -60,6 +60,10 @@ case $mode in
         "connectors get data only after confirmation with the pairing code (ADR 126 E)" >&2
       XOMTRA_MCP_FROM="0.0.0.0/0 ::/0"
     else
+      if [ "${XOMTRA_AUTH_MODE:-}" = ha ]; then
+        echo "/mcp answers only CLAUDE_IP_RANGES; write XOMTRA_PUBLIC_REACH=direct in" \
+          ".env to open it to any OAuth client (ADR 126 E)" >&2
+      fi
       need CLAUDE_IP_RANGES
       XOMTRA_MCP_FROM=$CLAUDE_IP_RANGES
     fi

@@ -186,6 +186,8 @@ def run_caddy(tmp_path: Path) -> Iterator[object]:
 
 PUBLIC_ENV = {
     "XOMTRA_PUBLIC_REACH": "direct",
+    # As compose hands over the reach written in .env (only that one opens /mcp).
+    "XOMTRA_PUBLIC_REACH_WRITTEN": "direct",
     "XOMTRA_PUBLIC_HOST": "xomtra.example.com",
     "ACME_EMAIL": "dev@xomtra.com",
     "CLOUDFLARE_API_TOKEN": "t",

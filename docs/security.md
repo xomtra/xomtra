@@ -417,7 +417,9 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
 - **Docker:** Caddy with a local CA (`Caddyfile.local`), HTTPS in the LAN, HSTS.
 - **Public access**, Docker or VM (`XOMTRA_PUBLIC_REACH=direct`, formerly `XOMTRA_ACCESS_MODE=public`, `deploy/caddy/Caddyfile`, ADR 028, ADR 126 G): TLS from Let's Encrypt via
   the DNS challenge, no open port 80. The browser sign-in paths (`/authorize`, `/consent`,
-  `/auth/callback`) are reachable from anywhere. With the Home Assistant sign-in, `/mcp`,
+  `/auth/callback`) are reachable from anywhere. With the Home Assistant sign-in and
+  `XOMTRA_PUBLIC_REACH=direct` written in `.env` (the former `XOMTRA_ACCESS_MODE=public`
+  keeps `CLAUDE_IP_RANGES`, so an upgrade opens nothing by itself), `/mcp`,
   `/token`, `/register`, `/revoke` and `/.well-known/*` are reachable from anywhere too
   (ADR 126 E, any OAuth platform and personal tokens): a connector gets data only after
   its owner confirms it with the pairing code, and the request limits above apply.
