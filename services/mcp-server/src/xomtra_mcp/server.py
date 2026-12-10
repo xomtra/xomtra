@@ -28,7 +28,7 @@ from xomtra_mcp import __version__
 from xomtra_mcp.access import AccessStore, EntraRoles, PostgresAccessStore, expiry_warning
 from xomtra_mcp.answer_sets import PostgresActiveSource
 from xomtra_mcp.audit import AuditSink, LogAuditSink, PostgresAuditSink
-from xomtra_mcp.config import Settings
+from xomtra_mcp.config import CLAUDE_REDIRECT_URIS, Settings
 from xomtra_mcp.data import DataAccess, parse_time
 from xomtra_mcp.guard import PolicyMiddleware
 from xomtra_mcp.guidelines import CORE_GUIDELINES, ActiveSource, Guidelines
@@ -145,6 +145,7 @@ def build_auth(
             jwt_signing_key=signing_key.get_secret_value(),
             role_map=settings.role_map,
             allowed_users=settings.ha_allowed_users,
+            # None: the DCR rules and the allowed platforms decide (ADR 126 E, O14).
             allowed_client_redirect_uris=settings.allowed_client_redirect_uris,
             store=access or (PostgresAccessStore(dsn) if dsn else None),
             require_mfa=settings.ha_require_mfa,
@@ -170,7 +171,9 @@ def build_auth(
         base_url=str(base_url).rstrip("/"),
         required_scopes=settings.entra_required_scopes,
         jwt_signing_key=signing_key.get_secret_value(),
-        allowed_client_redirect_uris=settings.allowed_client_redirect_uris,
+        # Entra connectors are not pending yet (PR 2e): only Claude's callbacks.
+        allowed_client_redirect_uris=settings.allowed_client_redirect_uris
+        or list(CLAUDE_REDIRECT_URIS),
         # Used when Entra sends no refresh token lifetime (ADR 081).
         fallback_refresh_token_expiry_seconds=settings.session_days * 86400,
         # The consent screen stays on (ADR 098).

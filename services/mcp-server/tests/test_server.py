@@ -5,7 +5,7 @@ from fastmcp import Client
 from fastmcp.server.auth.providers.azure import AzureProvider
 from pydantic import SecretStr
 
-from xomtra_mcp.config import Settings
+from xomtra_mcp.config import CLAUDE_REDIRECT_URIS, Settings
 from xomtra_mcp.identity import identity_from_claims
 from xomtra_mcp.server import build_auth, create_server
 from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA, running_fake_ha
@@ -68,6 +68,8 @@ def test_build_auth_entra() -> None:
     auth = build_auth(settings)
     assert isinstance(auth, AzureProvider)
     assert auth.identifier_uri == "api://00000000-0000-0000-0000-000000000002"
+    # Entra connectors are not pending yet (PR 2e): only Claude's callbacks.
+    assert auth._allowed_client_redirect_uris == CLAUDE_REDIRECT_URIS
 
 
 def test_identity_from_nested_claims() -> None:

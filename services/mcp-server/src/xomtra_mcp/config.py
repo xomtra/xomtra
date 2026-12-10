@@ -58,7 +58,10 @@ class Settings(BaseSettings):
     # Secret used to sign the tokens FastMCP issues to Claude and to encrypt its
     # OAuth state. Must be stable across restarts, otherwise users must reconnect.
     jwt_signing_key: SecretStr | None = None
-    allowed_client_redirect_uris: Annotated[list[str], NoDecode] = CLAUDE_REDIRECT_URIS
+    # Unset: with the Home Assistant sign-in any callback the DCR rules accept (ADR 126
+    # E: https or loopback; the platform is checked at the confirmation, O14); with
+    # Entra ID only Claude's callbacks. Set, it limits both sign-ins to the list.
+    allowed_client_redirect_uris: Annotated[list[str] | None, NoDecode] = None
 
     # Home Assistant for the sign-in (XOMTRA_AUTH_MODE=ha). The MCP server holds no HA
     # token (ADR 098): XOMTRA_HA_TOKEN and XOMTRA_SETTINGS_KEY are ignored here; HA's
@@ -127,6 +130,9 @@ class Settings(BaseSettings):
             ):
                 if key in data:
                     data[key] = _split_csv(data[key])
+            # An empty list is unset, never "no callback at all".
+            if data.get("allowed_client_redirect_uris") == []:
+                data["allowed_client_redirect_uris"] = None
             for key in ("policy_file", "base_url", "ha_url", "ha_token", "settings_key"):
                 if data.get(key) == "":
                     data[key] = None

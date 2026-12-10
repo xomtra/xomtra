@@ -136,8 +136,11 @@ the oldest window goes first. Caddy caps the request body of `/register`, `/toke
 are checked on staging (ADR 126).
 
 **OAuth (public mode):** tokens that FastMCP issues to Claude are signed with
-`XOMTRA_JWT_SIGNING_KEY` (at least 32 characters, generated at install). Redirect URIs are
-limited to Claude's callbacks (`XOMTRA_ALLOWED_CLIENT_REDIRECT_URIS`). The consent screen
+`XOMTRA_JWT_SIGNING_KEY` (at least 32 characters, generated at install). Redirect URIs: with
+Entra ID only Claude's callbacks; with the Home Assistant sign-in any `https` or loopback
+callback that the registration rules accept, and the connector is confirmed only from a
+host on **Allowed platforms** (ADR 126 E, O14). `XOMTRA_ALLOWED_CLIENT_REDIRECT_URIS`, when
+set, limits both to its list. The consent screen
 before the sign-in is always on (ADR 098): it names the client, against links that would
 connect someone else's Claude account. With the Home Assistant sign-in an access token
 lives `XOMTRA_ACCESS_TOKEN_MINUTES` (60 by default, 15–60); Claude renews it with its

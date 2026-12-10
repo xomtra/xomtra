@@ -46,8 +46,13 @@ def test_entra_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     s = Settings()
     assert s.auth_mode == "entra"
     assert s.entra_required_scopes == ["mcp.access"]
-    assert s.allowed_client_redirect_uris == CLAUDE_REDIRECT_URIS
+    # Unset: Entra gets Claude's callbacks in build_auth (test_server.py).
+    assert s.allowed_client_redirect_uris is None
     assert "s3cr3t-value" not in repr(s)
+    _set(monkeypatch, {"XOMTRA_ALLOWED_CLIENT_REDIRECT_URIS": ""})
+    assert Settings().allowed_client_redirect_uris is None
+    _set(monkeypatch, {"XOMTRA_ALLOWED_CLIENT_REDIRECT_URIS": CLAUDE_REDIRECT_URIS[0]})
+    assert Settings().allowed_client_redirect_uris == CLAUDE_REDIRECT_URIS[:1]
 
 
 def test_csv_lists(monkeypatch: pytest.MonkeyPatch) -> None:
