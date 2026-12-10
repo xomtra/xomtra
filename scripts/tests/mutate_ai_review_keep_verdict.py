@@ -34,11 +34,8 @@ MUTATIONS = [
         ":\n        return None\n    try:",
     ),
     ("an unfinished run is kept", 'done = last.get("status") == "completed"', "done = True"),
-    (
-        "any conclusion is kept",
-        'if not done or last.get("conclusion") not in ("success", "failure"):',
-        "if not done:",
-    ),
+    # "any conclusion is kept" left out since the counts must agree with the conclusion
+    # (7dce6c6+): a cancelled run is then kept only as red, never as green (fail-closed).
     (
         "a run of any workflow is kept",
         "        if not of_this_workflow(repo, last, number, base):\n            return None\n",
@@ -130,8 +127,8 @@ MUTATIONS = [
     ),
     (
         "N306-3: an acknowledged green is kept",
-        ' or (last["conclusion"] == "success" and highs > 0)',
-        "",
+        'if highs is None or (last["conclusion"] == "success") != (highs == 0):',
+        'if highs is None or (last["conclusion"] == "failure" and highs == 0):',
     ),
 ]
 

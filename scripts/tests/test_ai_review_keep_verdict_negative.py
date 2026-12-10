@@ -274,6 +274,7 @@ def test_a_run_whose_id_contains_the_jobs_id_still_counts(
     api = green(
         checks={HEAD: [check(1), newer_red, own]},
         notes={1: counts(), 2: counts(high=1)},
+        jobs={other: [{"id": 2, "name": "ai-review"}]},  # check run 2 is a job of run `other`
         findings=[],
     )
     status, out = drive(monkeypatch, capsys, tmp_path, api)

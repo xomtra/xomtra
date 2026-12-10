@@ -813,8 +813,10 @@ def own_review(repo: str, number: int, pr: dict[str, Any], labels: list[str]) ->
         if not of_this_workflow(repo, last, number, base):
             return None
         highs = model_highs(repo, last)
-        # A green with a high finding was the maintainer's risk-ack, not the model (N306-3).
-        if highs is None or (last["conclusion"] == "success" and highs > 0):
+        # Only the model's own verdict: green without a high finding, red with one. A green
+        # with one was the maintainer's risk-ack (N306-3); a red without one failed after
+        # the counts for another reason, and is reviewed again.
+        if highs is None or (last["conclusion"] == "success") != (highs == 0):
             return None
     except Exception as err:  # what cannot be read is reviewed again
         print(f"::warning::No verdict to keep ({type(err).__name__}): the model reviews.")

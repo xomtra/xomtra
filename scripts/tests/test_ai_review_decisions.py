@@ -638,7 +638,8 @@ def own_review(monkeypatch, capsys, tmp_path, fake: Fake, findings: list[dict[st
 def test_a_review_of_the_maintainer_keeps_the_verdict_of_the_model(
     monkeypatch, capsys, tmp_path, conclusion, expected
 ) -> None:
-    fake = Fake(runs=[run(1, conclusion, "2026-12-01T10:00:00Z")], notes={1: answered()})
+    notes = {1: answered("high=1 medium=0 low=0" if expected else "high=0 medium=0 low=0")}
+    fake = Fake(runs=[run(1, conclusion, "2026-12-01T10:00:00Z")], notes=notes)
     findings = [] if expected else [high()]  # the model would answer the opposite
     status, out, calls = own_review(monkeypatch, capsys, tmp_path, fake, findings)
     assert (status, calls) == (expected, [])
@@ -745,6 +746,14 @@ def test_a_review_of_the_maintainer_never_keeps_a_check_run_that_is_no_job_of_th
     )
     status, _, calls = own_review(monkeypatch, capsys, tmp_path, fake, [high()])
     assert (status, len(calls)) == (1, 1)
+
+
+def test_a_red_without_a_high_finding_is_reviewed_again(monkeypatch, capsys, tmp_path) -> None:
+    # The run failed after the counts for another reason (posting, an error): no verdict
+    # of the model, so the approval does not keep it red (availability).
+    fake = Fake(runs=[run(1, "failure", "2026-12-01T10:00:00Z")], notes={1: answered()})
+    status, _, calls = own_review(monkeypatch, capsys, tmp_path, fake, [])
+    assert (status, len(calls)) == (0, 1)
 
 
 @pytest.mark.parametrize("label", ["risk-ack", "Review-Skip"])
