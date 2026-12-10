@@ -535,7 +535,9 @@ services:
     read_only: true
     cap_drop: [ALL]
     secrets: [ddns-cloudflare-token]
+    # No swap, as every capped service (ADR 125).
     mem_limit: 64m
+    memswap_limit: 64m
     networks: [ddns]
 
 secrets:

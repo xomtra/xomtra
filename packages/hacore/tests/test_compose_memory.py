@@ -11,7 +11,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 COMPOSE = ROOT / "deploy/compose/compose.yaml"
-CAPPED = {"mcp", "ingest-stream", "dagster-daemon", "dagster-webserver", "admin"}
+CAPPED = {"mcp", "ingest-stream", "dagster-daemon", "dagster-webserver", "admin", "ddns"}
 
 
 def services() -> dict[str, dict[str, Any]]:

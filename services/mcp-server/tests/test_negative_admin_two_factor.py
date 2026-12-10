@@ -466,6 +466,8 @@ def test_compose_passes_one_variable_to_the_connector_and_the_admin_gui() -> Non
         for name, svc in services.items()
         if isinstance(svc.get("environment"), dict)
         and (svc["environment"].get("XOMTRA_AUTH_MODE") is not None)
+        # Caddy reads the sign-in only to pick the /mcp filter (RM-043 PR 5), never 2FA.
+        and name != "caddy"
     }
     assert len(values) >= 2, values
     assert set(values.values()) == {"${XOMTRA_HA_REQUIRE_MFA:-true}"}, values
