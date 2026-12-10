@@ -423,7 +423,8 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   its owner confirms it with the pairing code, and the request limits above apply.
   `CLAUDE_IP_RANGES` is then ignored with a warning. With Entra they stay reachable only
   from `CLAUDE_IP_RANGES` (Entra connectors are not pending connectors yet); any sign-in
-  value other than exactly `ha` keeps that filter (`deploy/caddy/start.sh`). `/healthz`
+  value other than exactly `ha` written in `.env`, also none, keeps that filter
+  (`deploy/caddy/start.sh`). `/healthz`
   and everything else is refused. Only port 443 is forwarded to Caddy. With a dynamic
   IP the optional `ddns` service (compose profile `ddns`, `favonia/cloudflare-ddns`
   pinned by digest) keeps the record of `XOMTRA_PUBLIC_HOST` at the current address

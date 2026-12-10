@@ -179,3 +179,14 @@ def test_the_ddns_service_is_isolated() -> None:
     assert ddns["secrets"] == ["ddns-cloudflare-token"]
     assert "CLOUDFLARE_API_TOKEN" not in ddns["environment"]
     assert ddns["environment"]["CLOUDFLARE_API_TOKEN_FILE"] == "/run/secrets/ddns-cloudflare-token"
+
+
+def test_compose_opens_mcp_only_for_a_written_sign_in() -> None:
+    """The caddy service gets the sign-in only as written in .env: an unset one never
+    becomes ``ha`` on its way to start.sh (review of #303, round 1)."""
+    import yaml
+
+    compose = yaml.safe_load((ROOT / "deploy/compose/compose.yaml").read_text())
+    assert compose["services"]["caddy"]["environment"]["XOMTRA_AUTH_MODE"] == (
+        "${XOMTRA_AUTH_MODE:-}"
+    )
