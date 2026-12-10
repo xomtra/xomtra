@@ -174,7 +174,11 @@ def test_the_ddns_service_is_isolated() -> None:
     for name in others:
         svc = compose["services"][name]
         assert "ddns" not in (svc.get("networks") or [])
-        assert "ddns-cloudflare-token" not in (svc.get("secrets") or [])
+        # No other way to the token: no secret, volume, bind mount or variable names it.
+        text = str(svc)
+        assert "ddns-cloudflare-token" not in text
+        assert "DDNS" not in text
+        assert "./secrets" not in text
     # The token is a file, never in the environment (HLD 14).
     assert ddns["secrets"] == ["ddns-cloudflare-token"]
     assert "CLOUDFLARE_API_TOKEN" not in ddns["environment"]
