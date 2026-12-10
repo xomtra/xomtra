@@ -252,11 +252,19 @@ def test_add_on_and_server_do_not_trust_forwarding_headers() -> None:
         assert "TRUSTED_PROXY" not in text
         assert "forwarded" not in text.lower()
     # uvicorn's own trust of the loopback in the real start was N296-3 (fixed).
+    # The add-on's CHANGELOG.md holds release notes (generated from changelog.d, with
+    # upgrade notes of compose), not configuration: only that one file is skipped.
+    notes = ROOT / "addon/xomtra/CHANGELOG.md"
+    checked = 0
     for path in (ROOT / "addon/xomtra").rglob("*"):
-        if path.is_file() and path.suffix not in {".png"}:
+        if path.is_file() and path.suffix not in {".png"} and path != notes:
+            checked += 1
             text = path.read_text(errors="replace")
             assert "FORWARDED_ALLOW_IPS" not in text, path
             assert "TRUSTED_PROXY" not in text, path
+    # Control: the run script, config and the rest of the add-on are still checked.
+    assert checked >= 3
+    assert run  # the s6 run script was read above and is among them
 
 
 async def test_compose_records_the_address_caddy_sets(dns: Dns) -> None:
