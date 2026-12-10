@@ -70,6 +70,7 @@ from xomtra_mcp.audit import AuditError, AuditRecord, AuditSink
 from xomtra_mcp.clients import ClientRules
 from xomtra_mcp.platforms import callback_platform
 from xomtra_mcp.tokens import PREFIX as PERSONAL_PREFIX
+from xomtra_mcp.tokens import TrustedProxy
 
 logger = logging.getLogger(__name__)
 
@@ -343,6 +344,40 @@ class HomeAssistantTokenVerifier(TokenVerifier):
         self.require_mfa = require_mfa
         self.session_days = session_days
         self._cache: dict[str, tuple[float, AccessToken | None]] = {}
+        self._expire_after = 0.0
+        # Connectors ended but not yet audited: audited with the next call (ADR 040).
+        self._expired_unaudited = 0
+
+    async def expire_pending(self) -> None:
+        """Ends connectors pending longer than an hour (ADR 126 E, migration 0015), at most
+        once a minute; a failure is logged and tried again a minute later."""
+        now = time.monotonic()
+        if self.store is None or self._expire_after > now:
+            return
+        self._expire_after = now + 60
+        try:
+            ended = await asyncio.to_thread(self.store.pending_expire)
+        except AccessStoreError as err:
+            logger.warning("Pending connectors could not be ended: %s", type(err).__name__)
+            ended = 0
+        # The function is idempotent, so a lost audit would never be written again: the
+        # count waits for the next minute's call.
+        count = self._expired_unaudited + ended
+        if not count or self.audit is None:
+            return
+        try:
+            await self.audit.write(
+                AuditRecord(
+                    tool="connector:pending_expired",
+                    decision="denied",
+                    outcome="ok",
+                    arguments={"count": count},
+                )
+            )
+            self._expired_unaudited = 0
+        except Exception:  # any failure: audited with the next call
+            self._expired_unaudited = count
+            logger.warning("The end of %d pending connectors is not audited yet", count)
 
     async def user_claims(self, token: str) -> dict[str, Any] | None:
         """Claims of the token's user, or None if the session, HA or the user refuse.
@@ -350,6 +385,7 @@ class HomeAssistantTokenVerifier(TokenVerifier):
         With a store, a token whose sign-in has a session is checked against the session
         only (its HA token was revoked at the sign-in); otherwise HA checks the token.
         """
+        await self.expire_pending()
         try:
             sid = session_id(token) if self.store is not None else None
             state = await self._store_call(self._check, sid) if sid else None
@@ -542,8 +578,12 @@ class HomeAssistantProvider(ClientRules, OAuthProxy):
         access_token_minutes: int = DEFAULT_ACCESS_TOKEN_MINUTES,
         audit: AuditSink | None = None,
         tokens: TokenVerifier | None = None,
+        trusted_proxy: str | None = None,
     ) -> None:
         base = base_url.rstrip("/")
+        # ADR 126 E: registrations count per client network (the address as for tokens).
+        self._client_proxy = TrustedProxy(trusted_proxy)
+        self._kept_seconds = session_days * 86400
         # ADR 126 (O16): personal tokens (xmt_…) also on /mcp of the public mode.
         self._tokens = tokens
         self._ha_url = ha_url
