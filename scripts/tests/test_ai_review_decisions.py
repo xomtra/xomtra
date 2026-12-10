@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -74,10 +75,23 @@ class Fake:
         # (sha, number of parents, the counts each finished review of it left)
         self.commits: list[tuple[str, int, list[str]]] = kw.get("commits", [(HEAD, 1, [])])
         self.body: str = kw.get("body", "")
+        # annotations of the runs in ``runs``, by run id
+        self.notes: dict[int, list[dict[str, Any]]] = kw.get("notes", {})
+        # the workflow file of each Actions run, by run id
+        self.paths: dict[int, str] = kw.get("paths", {})
+        # the jobs of each Actions run, by run id (default: one job ai-review of that id)
+        self.jobs: dict[int, list[dict[str, Any]]] = kw.get("jobs", {})
         self.posted: list[str] = []
 
     def state(self, path: str) -> Any:
         """The commits of the PR, their review runs and the counts those runs left."""
+        run_id = (
+            path.split("/check-runs/")[1].split("/", maxsplit=1)[0]
+            if "/annotations" in path
+            else ""
+        )
+        if run_id.isdigit():
+            return self.notes.get(int(run_id), [])
         if "/annotations" in path:
             sha, i = path.split("/check-runs/")[1].split("/", maxsplit=1)[0].split("-")
             counts = next(c for s, _, c in self.commits if s == sha)[int(i)]
@@ -110,6 +124,15 @@ class Fake:
                 return self.comments if page == 1 else []
             self.posted.append(body["body"])
             return None
+        if "/actions/runs/" in path and "/jobs?" in path:
+            run_id = int(path.split("/actions/runs/")[1].split("/", 1)[0])
+            return {"jobs": self.jobs.get(run_id, [{"id": run_id, "name": "ai-review"}])}
+        if "/actions/runs/" in path:
+            run_id = int(path.rsplit("/", 1)[1])
+            return {
+                "path": self.paths.get(run_id, ".github/workflows/ai-review.yml"),
+                "pull_requests": [{"number": 7, "base": {"ref": "main"}}],
+            }
         if "/check-runs?" in path or "/annotations" in path:  # one page, not listing()
             return self.state(path)
         if "/pulls/7/commits" in path:
@@ -123,6 +146,8 @@ class Fake:
             "body": self.body,
             "labels": [{"name": n} for n in self.labels],
             "head": {"sha": HEAD},
+            "base": {"ref": "main"},
+            "number": 7,
         }
 
 
@@ -484,7 +509,11 @@ def test_the_counts_have_one_reader() -> None:
     """Evidence for the accepted risk: only flagged() reads annotations, and only
     rounds_note() uses what it returns. A new reader fails here and needs its own case."""
     code = (SCRIPTS / "ai_review.py").read_text()
-    assert code.count("/annotations") == 1
+    # flagged() and model_highs(); the latter decides whether the maintainer's review
+    # keeps a verdict, only for a check run that is the job ai-review of a run of this
+    # workflow (of_this_workflow, docs/security.md).
+    assert code.count("/annotations") == 2
+    assert code.count("model_highs(") == 2  # the definition and own_review()
     assert code.count("flagged(") == 2  # the definition and rounds()
     assert code.count("rounds(") == 2  # the definition and rounds_note()
     assert code.count("rounds_note(") == 2  # the definition and finish()
@@ -552,6 +581,7 @@ def run(id_: int, conclusion: str, at: str, slug: str = "github-actions") -> dic
         "started_at": at,
         "completed_at": at,
         "app": {"slug": slug},
+        "details_url": f"https://github.com/o/r/actions/runs/{id_}/job/9",
     }
 
 
@@ -589,13 +619,189 @@ def test_a_review_by_another_account_keeps_the_last_verdict(
     assert not calls
 
 
-def test_a_review_of_the_maintainer_reviews(monkeypatch, capsys, tmp_path) -> None:
+def answered(counts: str = "high=0 medium=0 low=0") -> list[dict[str, Any]]:
+    """The annotation a run leaves when the model reviewed."""
+    return [{"title": ai.STATE_TITLE, "message": counts}]
+
+
+def own_review(monkeypatch, capsys, tmp_path, fake: Fake, findings: list[dict[str, Any]]):
     event = tmp_path / "event.json"
     event.write_text(json.dumps({"review": {"user": {"login": "xomtra-admin"}}}))
-    fake = Fake(runs=[run(1, "success", "2026-12-01T10:00:00Z")])
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
-    _, _, calls = drive(monkeypatch, capsys, fake, [high()], event="pull_request_review")
-    assert calls
+    monkeypatch.setenv(
+        "GITHUB_WORKFLOW_REF", "o/r/.github/workflows/ai-review.yml@refs/pull/7/merge"
+    )
+    return drive(monkeypatch, capsys, fake, findings, event="pull_request_review")
+
+
+@pytest.mark.parametrize(("conclusion", "expected"), [("success", 0), ("failure", 1)])
+def test_a_review_of_the_maintainer_keeps_the_verdict_of_the_model(
+    monkeypatch, capsys, tmp_path, conclusion, expected
+) -> None:
+    notes = {1: answered("high=1 medium=0 low=0" if expected else "high=0 medium=0 low=0")}
+    fake = Fake(runs=[run(1, conclusion, "2026-12-01T10:00:00Z")], notes=notes)
+    findings = [] if expected else [high()]  # the model would answer the opposite
+    status, out, calls = own_review(monkeypatch, capsys, tmp_path, fake, findings)
+    assert (status, calls) == (expected, [])
+    assert "The maintainer's review: the verdict of run 1 stands." in out
+
+
+@pytest.mark.parametrize(
+    ("runs", "notes"),
+    [
+        ([], {}),  # no run on the commit
+        ([run(1, "cancelled", "2026-12-01T10:00:00Z")], {1: answered()}),
+        ([{**run(1, None, "2026-12-01T10:00:00Z"), "status": "in_progress"}], {}),
+        ([run(1, "success", "2026-12-01T10:00:00Z")], {}),  # passed in an outage of the API
+        ([run(1, "success", "2026-12-01T10:00:00Z", "other-app")], {1: answered()}),
+        (  # the newest run decides, not an older green
+            [run(1, "success", "2026-12-01T10:00:00Z"), run(2, "success", "2026-12-01T11:00:00Z")],
+            {1: answered()},
+        ),
+        ([run(1, "success", "2026-12-01T10:00:00Z")], {1: "junk"}),
+        ([{**run(1, "success", "2026-12-01T10:00:00Z"), "details_url": None}], {1: answered()}),
+    ],
+)
+def test_a_review_of_the_maintainer_without_a_verdict_of_the_model_reviews(
+    monkeypatch, capsys, tmp_path, runs, notes
+) -> None:
+    fake = Fake(runs=runs, notes=notes)
+    status, _, calls = own_review(monkeypatch, capsys, tmp_path, fake, [high()])
+    assert (status, len(calls)) == (1, 1)
+
+
+@pytest.mark.parametrize("broken", ["/actions/runs/", "/annotations"])
+def test_a_review_of_the_maintainer_reviews_when_a_lookup_fails(
+    monkeypatch, capsys, tmp_path, broken
+) -> None:
+    class Broken(Fake):
+        def __call__(self, method: str, path: str, body: Any = None, accept: Any = None) -> Any:
+            if broken in path:
+                raise RuntimeError("the API failed")
+            return super().__call__(method, path, body, accept)
+
+    fake = Broken(runs=[run(1, "success", "2026-12-01T10:00:00Z")], notes={1: answered()})
+    status, out, calls = own_review(monkeypatch, capsys, tmp_path, fake, [high()])
+    assert (status, len(calls)) == (1, 1)
+    assert "No verdict to keep (RuntimeError): the model reviews." in out
+
+
+def test_the_counts_annotation_on_a_later_page_is_found(monkeypatch, capsys, tmp_path) -> None:
+    other = [{"title": "x", "message": "y"}] * 100
+    fake = Fake(runs=[run(1, "success", "2026-12-01T10:00:00Z")], notes={1: other + answered()})
+    pages = fake.notes[1]
+
+    class Paged(Fake):
+        def __call__(self, method: str, path: str, body: Any = None, accept: Any = None) -> Any:
+            if "/annotations" in path and "/check-runs/1/" in path:
+                n = int(path.rsplit("page=", 1)[1])
+                return pages[(n - 1) * 100 : n * 100]
+            return super().__call__(method, path, body, accept)
+
+    paged = Paged(runs=fake.runs, notes=fake.notes)
+    status, _, calls = own_review(monkeypatch, capsys, tmp_path, paged, [high()])
+    assert (status, calls) == (0, [])
+
+
+def test_actions_read_serves_one_call() -> None:
+    """The job token has `actions: read` for one read: the workflow file of a run."""
+    code = (SCRIPTS / "ai_review.py").read_text()
+    calls = re.findall(r'github\(\s*"(\w+)",\s*f?"([^"]*/actions/[^"]*)"', code)
+    assert calls == [
+        ("GET", "/repos/{repo}/actions/runs/{found.group(1)}"),
+        ("GET", "/repos/{repo}/actions/runs/{found.group(1)}/jobs?per_page=100"),
+    ]
+    assert code.count("/actions/") == 4  # those calls, their pattern and the own run's url
+
+
+@pytest.mark.parametrize(
+    "path", [".github/workflows/forged.yml", ".github/workflows/ai-review.yml.bak", "None"]
+)
+def test_a_review_of_the_maintainer_never_keeps_a_verdict_of_another_workflow(
+    monkeypatch, capsys, tmp_path, path
+) -> None:
+    # A job named ai-review in a workflow the PR adds runs as GitHub Actions too (S229-3).
+    fake = Fake(
+        runs=[run(1, "success", "2026-12-01T10:00:00Z")], notes={1: answered()}, paths={1: path}
+    )
+    status, _, calls = own_review(monkeypatch, capsys, tmp_path, fake, [high()])
+    assert (status, len(calls)) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    "jobs",
+    [
+        [{"id": 2, "name": "ai-review"}],  # a check run made through the API, not a job
+        [{"id": 1, "name": "other"}],  # a job of the run under another name
+        [],
+    ],
+)
+def test_a_review_of_the_maintainer_never_keeps_a_check_run_that_is_no_job_of_the_run(
+    monkeypatch, capsys, tmp_path, jobs
+) -> None:
+    # details_url and annotations are set by whoever creates the check run: the forged
+    # one points at a real run of ai-review.yml and carries the counts of a model answer.
+    fake = Fake(
+        runs=[run(1, "success", "2026-12-01T10:00:00Z")], notes={1: answered()}, jobs={1: jobs}
+    )
+    status, _, calls = own_review(monkeypatch, capsys, tmp_path, fake, [high()])
+    assert (status, len(calls)) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    ("labels", "files"),
+    [
+        (["infra"], [{"filename": ".github/workflows/ai-review.yml"}]),  # its own workflow
+        (["infra"], [{"filename": "scripts/ai_review.py"}]),
+        (["infra"], [{"filename": "x.py", "previous_filename": ".github/workflows/a.yml"}]),
+        (["infra", "security"], [{"filename": "docs/a.md"}]),
+    ],
+)
+def test_a_strict_pr_never_keeps_a_verdict(monkeypatch, capsys, tmp_path, labels, files) -> None:
+    # A PR that may change ai-review.yml ran its own copy, which wrote the counts.
+    fake = Fake(
+        labels=labels,
+        files=files,
+        runs=[run(1, "success", "2026-12-01T10:00:00Z")],
+        notes={1: answered()},
+    )
+    _, out, calls = own_review(monkeypatch, capsys, tmp_path, fake, [])
+    assert "the verdict of run" not in out
+    assert len(calls) == 1
+
+
+def test_a_red_without_a_high_finding_is_reviewed_again(monkeypatch, capsys, tmp_path) -> None:
+    # The run failed after the counts for another reason (posting, an error): no verdict
+    # of the model, so the approval does not keep it red (availability).
+    fake = Fake(runs=[run(1, "failure", "2026-12-01T10:00:00Z")], notes={1: answered()})
+    status, _, calls = own_review(monkeypatch, capsys, tmp_path, fake, [])
+    assert (status, len(calls)) == (0, 1)
+
+
+@pytest.mark.parametrize("label", ["risk-ack", "Review-Skip"])
+def test_a_review_of_the_maintainer_reviews_where_the_approval_counts(
+    monkeypatch, capsys, tmp_path, label
+) -> None:
+    # The approval can change the result of these decisions (ADR 120, 121): no old verdict.
+    fake = Fake(
+        labels=["infra", label],
+        runs=[run(1, "success", "2026-12-01T10:00:00Z")],
+        notes={1: answered()},
+    )
+    _, out, calls = own_review(monkeypatch, capsys, tmp_path, fake, [high()])
+    assert "the verdict of run" not in out
+    assert len(calls) == 1
+
+
+def test_a_review_by_another_account_with_a_label_keeps_the_last_verdict(
+    monkeypatch, capsys, tmp_path
+) -> None:
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"review": {"user": {"login": "someone"}}}))
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    fake = Fake(labels=["infra", "risk-ack"], runs=[run(1, "failure", "2026-12-01T10:00:00Z")])
+    status, _, calls = drive(monkeypatch, capsys, fake, [], event="pull_request_review")
+    assert (status, calls) == (1, [])
 
 
 @pytest.mark.parametrize("conclusion", [None, "cancelled", "skipped"])

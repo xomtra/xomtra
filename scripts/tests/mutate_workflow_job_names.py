@@ -117,6 +117,8 @@ def main() -> int:
         shutil.copy(REPO / "scripts" / "tests" / TEST, tree / "scripts" / "tests" / TEST)
         for wf in (REPO / ".github" / "workflows").glob("*.yml"):
             shutil.copy(wf, tree / ".github" / "workflows" / wf.name)
+        # pr_rules.py imports xfail_rules.py from its own folder.
+        shutil.copy(REPO / "scripts" / "xfail_rules.py", tree / "scripts" / "xfail_rules.py")
         target = tree / "scripts" / "pr_rules.py"
         target.write_text(source)
         failed, bad = run(tree)
