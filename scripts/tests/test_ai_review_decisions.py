@@ -129,7 +129,10 @@ class Fake:
             return {"jobs": self.jobs.get(run_id, [{"id": run_id, "name": "ai-review"}])}
         if "/actions/runs/" in path:
             run_id = int(path.rsplit("/", 1)[1])
-            return {"path": self.paths.get(run_id, ".github/workflows/ai-review.yml")}
+            return {
+                "path": self.paths.get(run_id, ".github/workflows/ai-review.yml"),
+                "pull_requests": [{"number": 7, "base": {"ref": "main"}}],
+            }
         if "/check-runs?" in path or "/annotations" in path:  # one page, not listing()
             return self.state(path)
         if "/pulls/7/commits" in path:
@@ -143,6 +146,8 @@ class Fake:
             "body": self.body,
             "labels": [{"name": n} for n in self.labels],
             "head": {"sha": HEAD},
+            "base": {"ref": "main"},
+            "number": 7,
         }
 
 
@@ -504,11 +509,11 @@ def test_the_counts_have_one_reader() -> None:
     """Evidence for the accepted risk: only flagged() reads annotations, and only
     rounds_note() uses what it returns. A new reader fails here and needs its own case."""
     code = (SCRIPTS / "ai_review.py").read_text()
-    # flagged() and model_answered(); the latter decides whether the maintainer's review
+    # flagged() and model_highs(); the latter decides whether the maintainer's review
     # keeps a verdict, only for a check run that is the job ai-review of a run of this
     # workflow (of_this_workflow, docs/security.md).
     assert code.count("/annotations") == 2
-    assert code.count("model_answered(") == 2  # the definition and own_review()
+    assert code.count("model_highs(") == 2  # the definition and own_review()
     assert code.count("flagged(") == 2  # the definition and rounds()
     assert code.count("rounds(") == 2  # the definition and rounds_note()
     assert code.count("rounds_note(") == 2  # the definition and finish()
@@ -752,8 +757,9 @@ def test_a_review_of_the_maintainer_reviews_where_the_approval_counts(
         runs=[run(1, "success", "2026-12-01T10:00:00Z")],
         notes={1: answered()},
     )
-    _, out, _ = own_review(monkeypatch, capsys, tmp_path, fake, [high()])
+    _, out, calls = own_review(monkeypatch, capsys, tmp_path, fake, [high()])
     assert "the verdict of run" not in out
+    assert len(calls) == 1
 
 
 def test_a_review_by_another_account_with_a_label_keeps_the_last_verdict(

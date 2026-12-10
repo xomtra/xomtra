@@ -755,36 +755,49 @@ def latest_run(repo: str, sha: str) -> dict[str, Any]:
         if (r.get("app") or {}).get("slug") == "github-actions"
         and own not in (r.get("details_url") or "")
     ]
-    return max(runs, key=lambda r: r.get("started_at") or "", default={})
+    # started_at is null while a run is queued: such a run is the newest (N306-2).
+    return max(runs, key=lambda r: r.get("started_at") or "~", default={})
 
 
-def of_this_workflow(repo: str, run: dict[str, Any]) -> bool:
+def of_this_workflow(repo: str, run: dict[str, Any], number: int, base: str) -> bool:
     """Is the check run the job ai-review of a run of this workflow? A job named ai-review
     in a workflow the PR adds also runs as GitHub Actions (S229-3), and a check run made
     through the API may point its details_url at any run: only a check run that is one of
-    the jobs of that run (a job's id is its check run's id) is kept."""
+    the jobs of that run (a job's id is its check run's id) is kept. The run must belong
+    to this PR into its current base: another PR, or this one before its base changed,
+    has the same head but another diff (N306-1)."""
     found = re.search(r"/actions/runs/(\d+)/", run.get("details_url") or "")
     if not found:
         return False
     workflow = os.environ.get("GITHUB_WORKFLOW_REF", "").split("@", 1)[0]
-    path = str(github("GET", f"/repos/{repo}/actions/runs/{found.group(1)}").get("path"))
+    actions = github("GET", f"/repos/{repo}/actions/runs/{found.group(1)}")
+    path = str(actions.get("path"))
     if not workflow or f"{repo}/{path.split('@', 1)[0]}" != workflow:
+        return False
+    if not any(
+        p.get("number") == number and (p.get("base") or {}).get("ref") == base
+        for p in actions.get("pull_requests") or []
+    ):
         return False
     jobs = github("GET", f"/repos/{repo}/actions/runs/{found.group(1)}/jobs?per_page=100")
     return any(j.get("id") == run.get("id") and j.get("name") == "ai-review" for j in jobs["jobs"])
 
 
-def model_answered(repo: str, run: dict[str, Any]) -> bool:
-    """Did the model review in this run? Only then it left its counts (STATE_TITLE); a run
-    that passed during an outage of the API or was skipped by the maintainer did not."""
+def model_highs(repo: str, run: dict[str, Any]) -> int | None:
+    """High findings the model reported in this run, from its counts (STATE_TITLE); None
+    when the model did not answer (a pass in an outage of the API, a skip)."""
     # finish() writes the counts before the findings: almost always on the first page.
     notes = listing(f"/repos/{repo}/check-runs/{run['id']}/annotations", pages=3)
-    return any(
-        a.get("title") == STATE_TITLE and STATE.search(a.get("message") or "") for a in notes
-    )
+    for a in notes:
+        if a.get("title") != STATE_TITLE:
+            continue
+        m = STATE.search(a.get("message") or "")
+        if m:
+            return int(m.group(1))
+    return None
 
 
-def own_review(repo: str, sha: str, labels: list[str]) -> int | None:
+def own_review(repo: str, number: int, pr: dict[str, Any], labels: list[str]) -> int | None:
     """The maintainer's review keeps the verdict of the model on this commit: the same diff
     is not sent again, so the approval waits seconds, not minutes. Only where the approval
     can change the result (`risk-ack`, `review-skip`: ADR 120, 121), or without a finished
@@ -792,11 +805,16 @@ def own_review(repo: str, sha: str, labels: list[str]) -> int | None:
     if has(labels, ACK_LABEL) or has(labels, SKIP_LABEL):
         return None
     try:
-        last = latest_run(repo, sha)
+        last = latest_run(repo, pr["head"]["sha"])
         done = last.get("status") == "completed"
         if not done or last.get("conclusion") not in ("success", "failure"):
             return None
-        if not (of_this_workflow(repo, last) and model_answered(repo, last)):
+        base = (pr.get("base") or {}).get("ref") or ""
+        if not of_this_workflow(repo, last, number, base):
+            return None
+        highs = model_highs(repo, last)
+        # A green with a high finding was the maintainer's risk-ack, not the model (N306-3).
+        if highs is None or (last["conclusion"] == "success" and highs > 0):
             return None
     except Exception as err:  # what cannot be read is reviewed again
         print(f"::warning::No verdict to keep ({type(err).__name__}): the model reviews.")
@@ -805,7 +823,7 @@ def own_review(repo: str, sha: str, labels: list[str]) -> int | None:
     return 0 if last["conclusion"] == "success" else 1
 
 
-def foreign_review(repo: str, sha: str, labels: list[str]) -> int | None:
+def foreign_review(repo: str, number: int, pr: dict[str, Any], labels: list[str]) -> int | None:
     """A review never calls the model for a commit it already reviewed. Someone other than
     the maintainer (anyone may review a public PR): the latest finished run on this commit
     stands, and without one the check fails until the job is re-run. The maintainer: see
@@ -814,9 +832,9 @@ def foreign_review(repo: str, sha: str, labels: list[str]) -> int | None:
         return None
     with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as fh:
         if is_owner((json.load(fh).get("review") or {}).get("user")):
-            return own_review(repo, sha, labels)
+            return own_review(repo, number, pr, labels)
     # The newest run decides; one still running, cancelled or skipped gives no verdict.
-    last = latest_run(repo, sha)
+    last = latest_run(repo, pr["head"]["sha"])
     if last.get("status") != "completed" or last.get("conclusion") not in ("success", "failure"):
         print(
             "::error::A review by another account and no finished review: re-run the job "
@@ -1001,7 +1019,7 @@ def main() -> int:
     diff = github("GET", f"/repos/{repo}/pulls/{number}", accept="application/vnd.github.diff")
     labels = [label["name"] for label in pr.get("labels", [])]
     sha = pr["head"]["sha"]
-    status = 1 if moved(number, sha) else foreign_review(repo, sha, labels)
+    status = 1 if moved(number, sha) else foreign_review(repo, number, pr, labels)
     if status is None:
         status = review_skip(repo, number, pr, labels)
     if status is not None:

@@ -41,28 +41,28 @@ MUTATIONS = [
     ),
     (
         "a run of any workflow is kept",
-        "if not (of_this_workflow(repo, last) and model_answered(repo, last)):",
-        "if not model_answered(repo, last):",
+        "        if not of_this_workflow(repo, last, number, base):\n            return None\n",
+        "",
     ),
     (
         "a run without a model answer is kept",
-        "if not (of_this_workflow(repo, last) and model_answered(repo, last)):",
-        "if not of_this_workflow(repo, last):",
+        "if highs is None or (",
+        "if (highs or 0) and (",
     ),
     (
         "workflow file compared by suffix",
-        "return bool(workflow) and f\"{repo}/{path.split('@', 1)[0]}\" == workflow",
-        "return bool(workflow) and workflow.endswith(path.split('@', 1)[0])",
+        "if not workflow or f\"{repo}/{path.split('@', 1)[0]}\" != workflow:",
+        "if not workflow or not workflow.endswith(path.split('@', 1)[0]):",
     ),
     (
         "without own workflow ref anything matches",
-        'return bool(workflow) and f"{repo}',
-        'return not workflow or f"{repo}',
+        'if not workflow or f"{repo}',
+        'if workflow and f"{repo}',
     ),
     (
         "file name without the repository",
-        "f\"{repo}/{path.split('@', 1)[0]}\" == workflow",
-        "path.split('@', 1)[0] == workflow.split('/', 2)[-1]",
+        "f\"{repo}/{path.split('@', 1)[0]}\" != workflow",
+        "path.split('@', 1)[0] != workflow.split('/', 2)[-1]",
     ),
     (
         "details_url without a run is kept",
@@ -71,13 +71,13 @@ MUTATIONS = [
     ),
     (
         "the title of the counts is not checked",
-        'a.get("title") == STATE_TITLE and STATE.search',
-        "STATE.search",
+        '        if a.get("title") != STATE_TITLE:\n            continue\n',
+        "",
     ),
     (
         "the counts are not checked",
-        'STATE_TITLE and STATE.search(a.get("message") or "") for a in notes',
-        "STATE_TITLE for a in notes",
+        "        if m:\n            return int(m.group(1))\n    return None",
+        "        return int(m.group(1)) if m else 0\n    return None",
     ),
     (
         "an unreadable run keeps a green",
@@ -92,8 +92,8 @@ MUTATIONS = [
     ),
     (
         "the oldest run decides",
-        'return max(runs, key=lambda r: r.get("started_at") or "", default={})',
-        'return min(runs, key=lambda r: r.get("started_at") or "", default={})',
+        'return max(runs, key=lambda r: r.get("started_at") or "~", default={})',
+        'return min(runs, key=lambda r: r.get("started_at") or "~", default={})',
     ),
     (
         "a run of any app is kept",
@@ -102,14 +102,14 @@ MUTATIONS = [
     ),
     (
         "the job's own run counts",
-        'and own not in (r.get("details_url") or "")\n    ]\n    return max',
-        "]\n    return max",
+        'and own not in (r.get("details_url") or "")\n    ]\n',
+        "]\n",
     ),
     (
         "any review keeps the model's verdict, also of others",
-        "            return own_review(repo, sha, labels)\n",
-        "            return own_review(repo, sha, labels)\n"
-        "        return own_review(repo, sha, labels)\n",
+        "            return own_review(repo, number, pr, labels)\n",
+        "            return own_review(repo, number, pr, labels)\n"
+        "        return own_review(repo, number, pr, labels)\n",
     ),
     (
         "a push keeps the verdict too",
@@ -117,6 +117,21 @@ MUTATIONS = [
         "        return None\n    with",
         'if os.environ.get("GITHUB_EVENT_NAME") not in ("pull_request_review", "pull_request"):\n'
         "        return None\n    with",
+    ),
+    (
+        "N306-1: a run of any PR is kept",
+        '    if not any(\n        p.get("number") == number',
+        '    if False and not any(\n        p.get("number") == number',
+    ),
+    (
+        "N306-1: the base branch is not compared",
+        ' and (p.get("base") or {}).get("ref") == base',
+        "",
+    ),
+    (
+        "N306-3: an acknowledged green is kept",
+        ' or (last["conclusion"] == "success" and highs > 0)',
+        "",
     ),
 ]
 

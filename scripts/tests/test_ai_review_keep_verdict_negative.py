@@ -124,6 +124,7 @@ class Api:
         self.checks: dict[str, list[dict[str, Any]]] = kw.get("checks", {})
         self.notes: dict[int, Any] = kw.get("notes", {})
         self.runs: dict[int, Any] = kw.get("runs", {})
+        self.jobs: dict[int, Any] = kw.get("jobs", {})
         self.broken: dict[str, BaseException] = kw.get("broken", {})
         self.listing: Any = kw.get("listing")  # junk for the list of check runs
         self.findings: list[Any] = kw.get("findings", [])
@@ -150,6 +151,9 @@ class Api:
         if "/annotations" in path:
             run_id = int(path.split("/check-runs/")[1].split("/", 1)[0])
             return self.notes.get(run_id, [])
+        if "/actions/runs/" in path and "/jobs?" in path:  # a job's id is its check run's id
+            run_id = int(path.split("/actions/runs/")[1].split("/", 1)[0])
+            return {"jobs": self.jobs.get(run_id, [{"id": run_id, "name": "ai-review"}])}
         if "/actions/runs/" in path:
             run_id = int(path.rsplit("/", 1)[1])
             return self.runs[run_id] if run_id in self.runs else actions_run()
@@ -420,11 +424,6 @@ def test_an_older_red_is_not_hidden_by_a_newer_cancelled_run(monkeypatch, capsys
     assert reviewed_again(api, status, out)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N306-2: a queued newest run without started_at loses to an older green run",
-)
 def test_a_queued_newest_run_without_a_start_time_is_still_the_newest(
     monkeypatch, capsys, tmp_path
 ) -> None:
@@ -471,11 +470,6 @@ def test_a_lookalike_label_is_no_decision_either(monkeypatch, capsys, tmp_path, 
     assert status == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N306-3: a green run that acknowledged a high finding is kept after risk-ack is gone",
-)
 def test_an_acknowledged_green_is_not_kept_without_the_label(monkeypatch, capsys, tmp_path) -> None:
     # The run was green only because of risk-ack (its counts say high=1). The label is
     # gone now: the green was a decision of the maintainer, not the model's verdict.
@@ -487,11 +481,6 @@ def test_an_acknowledged_green_is_not_kept_without_the_label(monkeypatch, capsys
 # --- 6. a run of another pull request with the same head ---------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N306-1: a verdict of another PR with the same head (another diff) is kept",
-)
 @pytest.mark.parametrize(
     "run",
     [
