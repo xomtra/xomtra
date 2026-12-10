@@ -130,6 +130,21 @@ MUTATIONS = [
         'if highs is None or (last["conclusion"] == "success") != (highs == 0):',
         'if highs is None or (last["conclusion"] == "failure" and highs == 0):',
     ),
+    (
+        "a check run that is no job of its run is kept",
+        'return any(j.get("id") == run.get("id") and j.get("name") == "ai-review" for j',
+        'return True or any(j.get("id") == run.get("id") and j.get("name") == "ai-review" for j',
+    ),
+    (
+        "the name of the job is not checked",
+        ' and j.get("name") == "ai-review" for j',
+        " for j",
+    ),
+    (
+        "a strict PR keeps the verdict",
+        " or has(labels, SKIP_LABEL) or is_strict(repo, number, labels):",
+        " or has(labels, SKIP_LABEL):",
+    ),
 ]
 
 

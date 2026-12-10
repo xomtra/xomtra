@@ -132,6 +132,7 @@ class Api:
         self.notes: dict[int, Any] = kw.get("notes", {})
         self.runs: dict[int, Any] = kw.get("runs", {})
         self.jobs: dict[int, Any] = kw.get("jobs", {})
+        self.files: list[dict[str, Any]] = kw.get("files", [])  # the files of PR 7
         self.broken: dict[str, BaseException] = kw.get("broken", {})
         self.listing: Any = kw.get("listing")  # junk for the list of check runs
         self.findings: list[Any] = kw.get("findings", [])
@@ -173,7 +174,9 @@ class Api:
                 "base": {"ref": self.base},
                 "user": {"login": "xomtra-bot"},
             }
-        # comments, events, reviews, files, commits: nothing there
+        if "/pulls/7/files?" in path:
+            return self.files if "page=1" in path else []
+        # comments, events, reviews, commits: nothing there
         if "page=" in path:
             return []
         raise UnexpectedCallError(f"unexpected call {method} {path}")
@@ -346,6 +349,50 @@ def test_a_newer_forged_run_of_another_app_does_not_hide_the_real_one(
 
 
 @pytest.mark.parametrize(
+    "jobs",
+    [
+        [{"id": 1, "name": "ai-review"}],  # the run's real job, not this check run
+        [],
+        [{"id": 2, "name": "pr-rules"}],  # the id of a job with another name
+        [{"id": 2, "name": "AI-review"}],
+        [{"id": 2, "name": None}],
+        [{"id": "2", "name": "ai-review"}],  # the id as text
+    ],
+)
+def test_a_check_run_that_is_no_job_of_its_actions_run_is_never_kept(
+    monkeypatch, capsys, tmp_path, jobs
+) -> None:
+    # A check run made through the API (by the github-actions app itself, e.g. with the
+    # job token of another workflow) points its details_url at a genuine run of
+    # ai-review.yml of this PR: only the job ai-review of that run is its verdict.
+    forged = check(2, at="2026-12-10T11:00:00Z", url_run=1)
+    api = green(
+        checks={HEAD: [check(1, "failure"), forged]},
+        notes={1: counts(1), 2: counts()},
+        jobs={1: jobs},
+        findings=[HIGH],
+    )
+    status, out = drive(monkeypatch, capsys, tmp_path, api)
+    assert reviewed_again(api, status, out)
+
+
+@pytest.mark.parametrize("junk", [{"jobs": "x"}, {}, [], None, {"jobs": [None]}])
+def test_an_unreadable_list_of_jobs_reviews_again(monkeypatch, capsys, tmp_path, junk) -> None:
+    api = green()
+    real = Api.__call__
+
+    def fake(self: Api, method: str, path: str, body: Any = None, accept: Any = None) -> Any:
+        if "/jobs?" in path:
+            self.calls.append(path)
+            return junk
+        return real(self, method, path, body, accept)
+
+    monkeypatch.setattr(Api, "__call__", fake)
+    status, out = drive(monkeypatch, capsys, tmp_path, api)
+    assert reviewed_again(api, status, out)
+
+
+@pytest.mark.parametrize(
     "url",
     [
         None,
@@ -500,6 +547,29 @@ def test_an_acknowledged_green_is_not_kept_without_the_label(monkeypatch, capsys
     # The run was green only because of risk-ack (its counts say high=1). The label is
     # gone now: the green was a decision of the maintainer, not the model's verdict.
     api = green(notes={1: counts(high=1)})
+    status, out = drive(monkeypatch, capsys, tmp_path, api)
+    assert reviewed_again(api, status, out)
+
+
+@pytest.mark.parametrize(
+    ("labels", "files"),
+    [
+        (["security"], []),
+        (["Security"], []),
+        ([], [{"filename": ".github/workflows/ai-review.yml"}]),
+        ([], [{"filename": "scripts/ai_review.py"}]),
+        ([], [{"filename": "docs/x.md", "previous_filename": ".github/workflows/x.yml"}]),
+    ],
+)
+def test_a_strict_pr_never_keeps_a_verdict(monkeypatch, capsys, tmp_path, labels, files) -> None:
+    # A strict PR may change ai-review.yml, whose copy of the PR wrote the counts.
+    api = green(labels=labels, files=files)
+    status, out = drive(monkeypatch, capsys, tmp_path, api)
+    assert reviewed_again(api, status, out)
+
+
+def test_an_unreadable_list_of_files_counts_as_strict(monkeypatch, capsys, tmp_path) -> None:
+    api = green(broken={"/pulls/7/files?": RuntimeError("HTTP 502")})
     status, out = drive(monkeypatch, capsys, tmp_path, api)
     assert reviewed_again(api, status, out)
 
