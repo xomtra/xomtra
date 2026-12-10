@@ -772,9 +772,8 @@ def of_this_workflow(repo: str, run: dict[str, Any]) -> bool:
 def model_answered(repo: str, run: dict[str, Any]) -> bool:
     """Did the model review in this run? Only then it left its counts (STATE_TITLE); a run
     that passed during an outage of the API or was skipped by the maintainer did not."""
-    notes = github("GET", f"/repos/{repo}/check-runs/{run['id']}/annotations?per_page=100")
-    if not isinstance(notes, list):
-        raise TypeError("the GitHub API did not answer the annotations with a list")
+    # finish() writes the counts before the findings: almost always on the first page.
+    notes = listing(f"/repos/{repo}/check-runs/{run['id']}/annotations", pages=3)
     return any(
         a.get("title") == STATE_TITLE and STATE.search(a.get("message") or "") for a in notes
     )

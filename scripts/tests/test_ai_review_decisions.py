@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -655,6 +656,47 @@ def test_a_review_of_the_maintainer_without_a_verdict_of_the_model_reviews(
     fake = Fake(runs=runs, notes=notes)
     status, _, calls = own_review(monkeypatch, capsys, tmp_path, fake, [high()])
     assert (status, len(calls)) == (1, 1)
+
+
+@pytest.mark.parametrize("broken", ["/actions/runs/", "/annotations"])
+def test_a_review_of_the_maintainer_reviews_when_a_lookup_fails(
+    monkeypatch, capsys, tmp_path, broken
+) -> None:
+    class Broken(Fake):
+        def __call__(self, method: str, path: str, body: Any = None, accept: Any = None) -> Any:
+            if broken in path:
+                raise RuntimeError("the API failed")
+            return super().__call__(method, path, body, accept)
+
+    fake = Broken(runs=[run(1, "success", "2026-12-01T10:00:00Z")], notes={1: answered()})
+    status, out, calls = own_review(monkeypatch, capsys, tmp_path, fake, [high()])
+    assert (status, len(calls)) == (1, 1)
+    assert "No verdict to keep (RuntimeError): the model reviews." in out
+
+
+def test_the_counts_annotation_on_a_later_page_is_found(monkeypatch, capsys, tmp_path) -> None:
+    other = [{"title": "x", "message": "y"}] * 100
+    fake = Fake(runs=[run(1, "success", "2026-12-01T10:00:00Z")], notes={1: other + answered()})
+    pages = fake.notes[1]
+
+    class Paged(Fake):
+        def __call__(self, method: str, path: str, body: Any = None, accept: Any = None) -> Any:
+            if "/annotations" in path and "/check-runs/1/" in path:
+                n = int(path.rsplit("page=", 1)[1])
+                return pages[(n - 1) * 100 : n * 100]
+            return super().__call__(method, path, body, accept)
+
+    paged = Paged(runs=fake.runs, notes=fake.notes)
+    status, _, calls = own_review(monkeypatch, capsys, tmp_path, paged, [high()])
+    assert (status, calls) == (0, [])
+
+
+def test_actions_read_serves_one_call() -> None:
+    """The job token has `actions: read` for one read: the workflow file of a run."""
+    code = (SCRIPTS / "ai_review.py").read_text()
+    calls = re.findall(r'github\(\s*"(\w+)",\s*f?"([^"]*/actions/[^"]*)"', code)
+    assert calls == [("GET", "/repos/{repo}/actions/runs/{found.group(1)}")]
+    assert code.count("/actions/") == 3  # that call, its pattern and the own run's url
 
 
 @pytest.mark.parametrize(
