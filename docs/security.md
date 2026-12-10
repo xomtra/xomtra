@@ -537,6 +537,13 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   workflow of the pull request could fake them, so they only inform and never change the
   result; one function reads them (a test pins it). Counting stops above 60 commits or
   150 requests, at most about 15 % of the hourly quota of the job token (1000).
+- A review never sends the same commit to the model twice. Someone else's review keeps
+  the verdict of the newest finished run on the head. The maintainer's review keeps it
+  only when that run is a job of `ai-review.yml` (the workflow file of the Actions run,
+  read with `actions: read`) and left the counts of a model answer; a run that passed in
+  an outage of the API, a cancelled or running one, and a run of another workflow are
+  reviewed again. With `risk-ack` or `review-skip` the approval can change the result,
+  so the maintainer's review always reviews. Anything that cannot be read reviews.
 - The ruleset of `main` requires checks by name and by the app GitHub Actions; it cannot
   name the workflow file. A job with the name of a required check in another workflow of
   the pull request could therefore report it (or the review rounds). `pr-rules`, from the

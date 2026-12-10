@@ -23,6 +23,7 @@ FILES = (
     "scripts/pr_rules.py",
     ".github/workflows/ai-review.yml",
     ".github/workflows/pr-rules.yml",
+    "scripts/xfail_rules.py",  # pr_rules.py imports it
 )
 SCRIPT, AI_WF, RULES_WF = FILES[0], FILES[2], FILES[3]
 
