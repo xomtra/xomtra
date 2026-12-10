@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from xomtra_mcp.config import CLAUDE_REDIRECT_URIS, Settings
 
 ENTRA = {
+    "XOMTRA_ACCESS_MODE": "public",
     "XOMTRA_AUTH_MODE": "entra",
     "XOMTRA_BASE_URL": "https://mcp.example.org",
     "XOMTRA_ENTRA_TENANT_ID": "00000000-0000-0000-0000-000000000001",
@@ -120,3 +121,26 @@ def test_a_left_over_admin_role_does_not_stop_the_admin_gui(
     settings = AdminSettings(_env_file=env, base_url="https://xomtra.example")  # type: ignore[call-arg]
     assert settings.auth_mode == "none"
     assert not hasattr(settings, "admin_role")
+
+
+def test_an_unset_reach_is_local(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A missing setting never opens more (review of #303): without XOMTRA_PUBLIC_REACH
+    and XOMTRA_ACCESS_MODE the MCP server and the admin GUI run local, as start.sh
+    refuses an unset reach and secretstore derives local."""
+    from pydantic import SecretStr
+
+    from xomtra_mcp.admin.config import AdminSettings
+
+    for name in ("XOMTRA_PUBLIC_REACH", "XOMTRA_ACCESS_MODE", "XOMTRA_AUTH_MODE"):
+        monkeypatch.delenv(name, raising=False)
+    audit = SecretStr("pw")
+    assert Settings(audit_pg_host="postgres", audit_pg_password=audit).access_mode == "local"
+    admin = {
+        "base_url": "https://xomtra.example",
+        "ha_url": "http://ha:8123",
+        "admin_session_key": SecretStr("s" * 40),
+    }
+    assert AdminSettings(**admin).access_mode == "local"  # type: ignore[arg-type]
+    for reach, mode in (("none", "local"), ("direct", "public")):
+        monkeypatch.setenv("XOMTRA_PUBLIC_REACH", reach)
+        assert AdminSettings(**admin).access_mode == mode  # type: ignore[arg-type]

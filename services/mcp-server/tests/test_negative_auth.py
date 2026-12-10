@@ -314,6 +314,7 @@ def test_claude_access_tokens_are_short() -> None:
     what the server built from it issues."""
     valid = {
         "auth_mode": "ha",
+        "access_mode": "public",
         "base_url": BASE,
         "ha_url": "http://ha:8123",
         "jwt_signing_key": SecretStr("k" * 40),
@@ -405,6 +406,7 @@ def test_short_signing_key_is_refused() -> None:
     def ha(key: str) -> Settings:
         return Settings(
             auth_mode="ha",
+            access_mode="public",
             base_url=BASE,  # type: ignore[arg-type]
             ha_url="http://ha:8123",
             jwt_signing_key=SecretStr(key),
@@ -429,6 +431,7 @@ def test_redirects_go_only_to_claude_by_default() -> None:
 def test_multi_tenant_entra_is_refused(tenant: str) -> None:
     single = Settings(
         auth_mode="entra",
+        access_mode="public",
         base_url=BASE,  # type: ignore[arg-type]
         entra_tenant_id="00000000-0000-0000-0000-000000000001",
         entra_client_id="c",
@@ -440,6 +443,7 @@ def test_multi_tenant_entra_is_refused(tenant: str) -> None:
     with pytest.raises(ValidationError, match="multi-tenant sign-in is not allowed"):
         Settings(
             auth_mode="entra",
+            access_mode="public",
             base_url=BASE,  # type: ignore[arg-type]
             entra_tenant_id=tenant,
             entra_client_id="c",
@@ -461,6 +465,7 @@ def test_multi_tenant_entra_is_refused_in_any_case(tenant: str) -> None:
     with pytest.raises(ValidationError):
         Settings(
             auth_mode="entra",
+            access_mode="public",
             base_url=BASE,  # type: ignore[arg-type]
             entra_tenant_id=tenant,
             entra_client_id="c",

@@ -57,6 +57,7 @@ async def test_ha_overview_without_ha_token(fake_ha: tuple[FakeHA, str]) -> None
 def test_build_auth_entra() -> None:
     settings = Settings(
         auth_mode="entra",
+        access_mode="public",
         base_url="https://mcp.example.org",  # type: ignore[arg-type]
         entra_tenant_id="00000000-0000-0000-0000-000000000001",
         entra_client_id="00000000-0000-0000-0000-000000000002",

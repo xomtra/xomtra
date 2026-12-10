@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     auth_mode: Literal["ha", "entra", "none"] = "ha"
     # public = OAuth for Claude through Caddy on a public host (ADR 026/028);
     # local = MCP only in the LAN with personal tokens from the admin GUI (ADR 056/059).
-    access_mode: Literal["public", "local"] = "public"
+    access_mode: Literal["public", "local"] = "local"
     # ADR 126 G (O17): none (= local) or direct (= public); replaces access_mode.
     public_reach: str | None = None
     host: str = "127.0.0.1"

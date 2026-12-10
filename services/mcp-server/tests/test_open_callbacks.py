@@ -53,6 +53,7 @@ GROK = "https://grok.com/connectors-oauth-exchange-code/"
 def _ha_settings(**kw: Any) -> Settings:
     return Settings(
         auth_mode="ha",
+        access_mode="public",
         base_url="https://xomtra.example",  # type: ignore[arg-type]
         ha_url="http://ha.lan:8123",
         ha_auth_url="https://ha.example",

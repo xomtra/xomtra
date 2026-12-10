@@ -23,7 +23,7 @@ class AdminSettings(BaseSettings):
     # the Supervisor's proxy passes them in X-Remote-User-* headers.
     # Default: a Home Assistant account (ADR 081); Entra ID is optional.
     auth_mode: Literal["ha", "entra", "ingress", "none"] = "ha"
-    access_mode: Literal["public", "local"] = "public"
+    access_mode: Literal["public", "local"] = "local"
     # ADR 126 G (O17): none (= local) or direct (= public); replaces access_mode.
     public_reach: str | None = None
     host: str = "0.0.0.0"  # noqa: S104 - container port, only reachable through Caddy

@@ -187,6 +187,7 @@ async def _env(store: MemoryTokenStore | None = None) -> AsyncIterator[Env]:
     """The server as ``create_server`` builds it for HA sign-in in the public mode."""
     settings = Settings(
         auth_mode="ha",
+        access_mode="public",
         base_url=BASE,  # type: ignore[arg-type]
         ha_url="http://ha.invalid:8123",
         jwt_signing_key=SecretStr("k" * 40),

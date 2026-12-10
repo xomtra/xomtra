@@ -136,6 +136,7 @@ def _started_uvicorn_config() -> Any:
 
     settings = Settings(
         auth_mode="ha",
+        access_mode="public",
         base_url=BASE,  # type: ignore[arg-type]
         ha_url="http://ha.invalid:8123",
         jwt_signing_key=SecretStr("k" * 40),
@@ -163,6 +164,7 @@ async def _mcp(
     without FORWARDED_ALLOW_IPS (trusting only the loopback)."""
     settings = Settings(
         auth_mode="ha",
+        access_mode="public",
         base_url=BASE,  # type: ignore[arg-type]
         ha_url="http://ha.invalid:8123",
         jwt_signing_key=SecretStr("k" * 40),
