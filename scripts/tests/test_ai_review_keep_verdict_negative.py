@@ -28,6 +28,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+import yaml
 
 SCRIPTS = Path(__file__).resolve().parent.parent
 
@@ -604,19 +605,15 @@ def test_the_maintainers_review_with_the_review_off_passes_as_before(
 # --- 9. the workflow gives the job what it reads, and nothing more ------------------------
 
 
-def test_the_job_token_reads_actions_and_writes_nothing_new() -> None:
+def test_the_job_token_has_exactly_the_scopes_it_needs() -> None:
+    # actions: read is the one scope #306 adds; nothing else changes, nothing at the top.
     text = (SCRIPTS.parent / ".github" / "workflows" / "ai-review.yml").read_text()
-    block = text.split("    permissions:\n", 1)[1].split("    steps:", 1)[0]
-    scopes = {
-        line.split(":", 1)[0].strip(): line.split(":", 1)[1].split("#", 1)[0].strip()
-        for line in block.splitlines()
-        if ":" in line
-    }
-    assert scopes == {
+    workflow = yaml.safe_load(text)
+    assert workflow["permissions"] == {}
+    assert workflow["jobs"]["ai-review"]["permissions"] == {
         "contents": "read",
         "pull-requests": "write",
         "issues": "read",
         "checks": "read",
         "actions": "read",
     }
-    assert "permissions: {}" in text  # nothing at the level of the workflow
