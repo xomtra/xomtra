@@ -17,6 +17,7 @@ from pydantic import AnyUrl
 
 from xomtra_mcp.audit import AuditError, AuditRecord, MemoryAuditSink
 from xomtra_mcp.clients import MAX_CALLBACKS, callback_hosts, callback_refused
+from xomtra_mcp.config import Settings
 from xomtra_mcp.ha_auth import HomeAssistantProvider, RoleMap
 
 BASE = "https://xomtra.example.com"
@@ -266,3 +267,18 @@ async def test_a_corrupt_mark_is_no_mark() -> None:
     )
     assert await provider.get_client(cid) is None
     assert await provider._client_store.get(key=cid) is None
+
+
+async def test_grok_registers_with_the_default_settings() -> None:
+    """Step 0b found Grok refused at /register: the Home Assistant sign-in now leaves the
+    callback to the DCR rules and checks the platform at the confirmation (ADR 126 E)."""
+    grok = "https://grok.com/connectors-oauth-exchange-code/"
+    provider = _provider(allowed=Settings(auth_mode="none").allowed_client_redirect_uris)
+    await provider.register_client(_client("c-grok", [grok]))
+    client = await provider.get_client("c-grok")
+    assert client is not None
+    assert str(client.validate_redirect_uri(AnyUrl(grok))) == grok
+    assert client.client_name == "grok.com"
+    # The DCR rules still refuse what is no https or loopback callback.
+    with pytest.raises(RegistrationError, match="https or loopback"):
+        await provider.register_client(_client("c-http", ["http://grok.com/cb"]))

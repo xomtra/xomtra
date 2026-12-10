@@ -127,9 +127,16 @@ def test_roles_for() -> None:
 
 def test_ha_auth_settings() -> None:
     with pytest.raises(ValidationError, match=r"Home Assistant auth requires: .*XOMTRA_HA_URL"):
-        Settings(auth_mode="ha", base_url=BASE, jwt_signing_key=SecretStr("k" * 40), **AUDIT)  # type: ignore[arg-type]
+        Settings(
+            auth_mode="ha",
+            access_mode="public",
+            base_url=BASE,  # type: ignore[arg-type]
+            jwt_signing_key=SecretStr("k" * 40),
+            **AUDIT,
+        )
     s = Settings(
         auth_mode="ha",
+        access_mode="public",
         base_url=BASE,  # type: ignore[arg-type]
         ha_url="http://ha.lan:8123",
         jwt_signing_key=SecretStr("k" * 40),
@@ -139,7 +146,7 @@ def test_ha_auth_settings() -> None:
     assert s.browser_ha_url == "http://ha.lan:8123"
     assert s.ha_allowed_users == ["u1", "Petr"]
     with pytest.raises(ValidationError, match="XOMTRA_HA_ROLE_MAP"):
-        Settings(auth_mode="ha", ha_role_map="x=y", **AUDIT)  # type: ignore[arg-type]
+        Settings(auth_mode="ha", access_mode="public", ha_role_map="x=y", **AUDIT)  # type: ignore[arg-type]
 
 
 def test_local_access_needs_only_the_audit_database() -> None:
@@ -152,6 +159,7 @@ def test_local_access_needs_only_the_audit_database() -> None:
 def test_build_auth_ha() -> None:
     s = Settings(
         auth_mode="ha",
+        access_mode="public",
         base_url=BASE,  # type: ignore[arg-type]
         ha_url="http://ha.lan:8123",
         ha_auth_url="https://ha.example.org",
@@ -1214,6 +1222,7 @@ def test_postgres_store_session_without_the_directory() -> None:
 def test_provider_session_lifetime_and_settings() -> None:
     s = Settings(
         auth_mode="ha",
+        access_mode="public",
         base_url=BASE,  # type: ignore[arg-type]
         ha_url="http://ha.lan:8123",
         jwt_signing_key=SecretStr("k" * 40),
@@ -1226,10 +1235,16 @@ def test_provider_session_lifetime_and_settings() -> None:
     assert auth._fallback_refresh_token_expiry_seconds == 180 * 86400
     assert auth._verifier.require_mfa is True
     with pytest.raises(ValidationError):
-        Settings(auth_mode="ha", session_days=400, **AUDIT)  # type: ignore[arg-type]
+        Settings(auth_mode="ha", access_mode="public", session_days=400, **AUDIT)  # type: ignore[arg-type]
     # Entra values without the mode: a clear hint instead of a silent switch.
     with pytest.raises(ValidationError, match="XOMTRA_AUTH_MODE=entra"):
-        Settings(base_url=BASE, entra_client_id="c", jwt_signing_key=SecretStr("k" * 40), **AUDIT)  # type: ignore[arg-type]
+        Settings(
+            access_mode="public",
+            base_url=BASE,  # type: ignore[arg-type]
+            entra_client_id="c",
+            jwt_signing_key=SecretStr("k" * 40),
+            **AUDIT,
+        )
 
 
 def test_expiry_warning() -> None:
@@ -1527,6 +1542,7 @@ async def test_refresh_is_checked_against_the_session(
 def test_entra_consent_stays_on() -> None:
     s = Settings(
         auth_mode="entra",
+        access_mode="public",
         base_url=BASE,  # type: ignore[arg-type]
         entra_tenant_id="00000000-0000-0000-0000-000000000001",
         entra_client_id="00000000-0000-0000-0000-000000000002",
@@ -1538,7 +1554,7 @@ def test_entra_consent_stays_on() -> None:
     assert auth._require_authorization_consent is True  # type: ignore[union-attr]
     assert auth._cimd_manager is None  # type: ignore[union-attr]  # ADR 126 E6 (review of #282)
     with pytest.raises(ValidationError):
-        Settings(auth_mode="ha", access_token_minutes=5, **AUDIT)  # type: ignore[arg-type]
+        Settings(auth_mode="ha", access_mode="public", access_token_minutes=5, **AUDIT)  # type: ignore[arg-type]
 
 
 def test_connector_sign_in_never_raises_the_admin_flag_or_reactivates() -> None:

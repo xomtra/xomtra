@@ -33,7 +33,7 @@ from xomtra_mcp.access import MemoryAccessStore
 from xomtra_mcp.admin.app import AdminApp
 from xomtra_mcp.admin.config import AdminSettings
 from xomtra_mcp.audit import MemoryAuditSink
-from xomtra_mcp.config import Settings
+from xomtra_mcp.config import CLAUDE_REDIRECT_URIS, Settings
 from xomtra_mcp.ha_auth import DirectoryUser, HomeAssistantProvider, RoleMap
 from xomtra_mcp.reader_filter import CachedReaderFilter
 from xomtra_mcp.server import build_auth, create_server
@@ -314,6 +314,7 @@ def test_claude_access_tokens_are_short() -> None:
     what the server built from it issues."""
     valid = {
         "auth_mode": "ha",
+        "access_mode": "public",
         "base_url": BASE,
         "ha_url": "http://ha:8123",
         "jwt_signing_key": SecretStr("k" * 40),
@@ -405,6 +406,7 @@ def test_short_signing_key_is_refused() -> None:
     def ha(key: str) -> Settings:
         return Settings(
             auth_mode="ha",
+            access_mode="public",
             base_url=BASE,  # type: ignore[arg-type]
             ha_url="http://ha:8123",
             jwt_signing_key=SecretStr(key),
@@ -417,9 +419,11 @@ def test_short_signing_key_is_refused() -> None:
 
 
 def test_redirects_go_only_to_claude_by_default() -> None:
-    uris = Settings(auth_mode="none").allowed_client_redirect_uris
-    assert uris
-    for uri in uris:
+    """Entra ID: only Claude's callbacks unless set (test_server.py pins the provider).
+    The Home Assistant sign-in accepts any callback of the DCR rules and checks the
+    platform at the confirmation (ADR 126 E, O14; step 0b found Grok refused)."""
+    assert Settings(auth_mode="none").allowed_client_redirect_uris is None
+    for uri in CLAUDE_REDIRECT_URIS:
         assert uri.startswith(("https://claude.ai/", "https://claude.com/")), uri
 
 
@@ -427,6 +431,7 @@ def test_redirects_go_only_to_claude_by_default() -> None:
 def test_multi_tenant_entra_is_refused(tenant: str) -> None:
     single = Settings(
         auth_mode="entra",
+        access_mode="public",
         base_url=BASE,  # type: ignore[arg-type]
         entra_tenant_id="00000000-0000-0000-0000-000000000001",
         entra_client_id="c",
@@ -438,6 +443,7 @@ def test_multi_tenant_entra_is_refused(tenant: str) -> None:
     with pytest.raises(ValidationError, match="multi-tenant sign-in is not allowed"):
         Settings(
             auth_mode="entra",
+            access_mode="public",
             base_url=BASE,  # type: ignore[arg-type]
             entra_tenant_id=tenant,
             entra_client_id="c",
@@ -459,6 +465,7 @@ def test_multi_tenant_entra_is_refused_in_any_case(tenant: str) -> None:
     with pytest.raises(ValidationError):
         Settings(
             auth_mode="entra",
+            access_mode="public",
             base_url=BASE,  # type: ignore[arg-type]
             entra_tenant_id=tenant,
             entra_client_id="c",

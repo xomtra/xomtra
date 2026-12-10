@@ -4,15 +4,18 @@
 #   XOMTRA_PUBLIC_HOST   public DNS name, e.g. mcp.example.org
 #   ACME_EMAIL            contact for Let's Encrypt
 #   CLOUDFLARE_API_TOKEN  token with Zone:DNS:Edit and Zone:Zone:Read on that zone only
-#   CLAUDE_IP_RANGES      space separated CIDRs Claude's servers connect from
-#                         (see docs/setup/claude-connector.md)
+#   XOMTRA_MCP_FROM       CIDRs the MCP and OAuth endpoints answer, set by start.sh:
+#                         anywhere with the Home Assistant sign-in (ADR 126 E),
+#                         CLAUDE_IP_RANGES with Entra
 #   ADMIN_CIDR            space separated CIDRs of the admin network (admin GUI)
 #
 # Access model:
 #   - OAuth browser steps (/authorize, /consent, /auth/callback) come from the user's own
-#     device and are reachable from anywhere; they only start or finish an Entra sign-in.
+#     device and are reachable from anywhere; they only start or finish a sign-in.
 #   - Everything else (MCP endpoint, token/registration endpoints, metadata) is called by
-#     Claude's servers and is accepted only from CLAUDE_IP_RANGES.
+#     the platforms' servers (Claude, Grok, ChatGPT, ...) or by MCP clients with a personal
+#     token, and is accepted from XOMTRA_MCP_FROM. A connector works only after its owner
+#     confirms it with the pairing code in the admin GUI (ADR 126 C).
 #   - The MCP server limits requests per client network (ADR 126 E); Caddy only caps
 #     the request body of /register, /token, /revoke, /authorize and /consent at 64 KB.
 #   - /admin (admin GUI and Dagster UI) only from ADMIN_CIDR; the admin app then requires
@@ -92,17 +95,20 @@
 		import refuse 404 "Not found"
 	}
 
-	@claude remote_ip {$CLAUDE_IP_RANGES}
-	handle @claude {
+	@mcp_from {
+		path /mcp /mcp/* /token /register /revoke /.well-known/*
+		remote_ip {$XOMTRA_MCP_FROM}
+	}
+	handle @mcp_from {
 		reverse_proxy mcp:8000 {
 			# MCP streamable HTTP uses SSE responses: do not buffer.
 			flush_interval -1
 		}
 	}
 
-	# Endpoints Claude's servers call, refused from anywhere else.
-	@claude_only path /mcp /mcp/* /token /register /revoke /.well-known/*
-	handle @claude_only {
+	# Endpoints the platforms' servers call, refused from anywhere else (Entra only).
+	@mcp_only path /mcp /mcp/* /token /register /revoke /.well-known/*
+	handle @mcp_only {
 		import refuse 403 Forbidden
 	}
 

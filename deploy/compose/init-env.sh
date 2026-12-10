@@ -6,7 +6,7 @@
 # up front, the setup page is then skipped) or for the public access mode.
 #
 #   ./init-env.sh            interactive; answers can also come from the environment:
-#   XOMTRA_ACCESS_MODE=local XOMTRA_LOCAL_HOST=xomtra.home.arpa \
+#   XOMTRA_PUBLIC_REACH=none XOMTRA_LOCAL_HOST=xomtra.home.arpa \
 #   XOMTRA_HA_URL=http://homeassistant.lan:8123 XOMTRA_HA_TOKEN=... ./init-env.sh
 #
 #   ./init-env.sh --fill     keep an existing .env, only add keys of the current template.
@@ -62,17 +62,18 @@ fi
 cp "$TEMPLATE" "$ENV_FILE"
 chmod 600 "$ENV_FILE"
 
-ask XOMTRA_ACCESS_MODE "Access mode: local (LAN only) or public (Claude connector)" local
-case $XOMTRA_ACCESS_MODE in local | public) ;; *) echo "local or public" >&2; exit 1 ;; esac
-set_value XOMTRA_ACCESS_MODE "$XOMTRA_ACCESS_MODE"
+ask XOMTRA_PUBLIC_REACH "Reach from the internet: none (LAN only) or direct (port 443 forwarded)" none
+case $XOMTRA_PUBLIC_REACH in none | direct) ;; *) echo "none or direct" >&2; exit 1 ;; esac
+set_value XOMTRA_PUBLIC_REACH "$XOMTRA_PUBLIC_REACH"
 
-if [ "$XOMTRA_ACCESS_MODE" = local ]; then
+if [ "$XOMTRA_PUBLIC_REACH" = none ]; then
   ask XOMTRA_LOCAL_HOST "Name or IP address of this server in the LAN (empty = found at start)" ""
   set_value XOMTRA_LOCAL_HOST "$XOMTRA_LOCAL_HOST"
 else
   ask XOMTRA_PUBLIC_HOST "Public DNS name of this server" mcp.example.org
   set_value XOMTRA_PUBLIC_HOST "$XOMTRA_PUBLIC_HOST"
-  echo "Public access also needs ACME_EMAIL, CLOUDFLARE_API_TOKEN and CLAUDE_IP_RANGES" \
+  echo "Direct reach also needs ACME_EMAIL and CLOUDFLARE_API_TOKEN, with a dynamic IP" \
+    "secrets/ddns-cloudflare-token or the router's DDNS," \
     "in $ENV_FILE (docs/setup/claude-connector.md)." >&2
 fi
 

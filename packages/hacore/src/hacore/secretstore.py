@@ -35,6 +35,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from hacore import reach
+
 logger = logging.getLogger(__name__)
 
 ENV_VAR = "XOMTRA_SECRETS_FILE"
@@ -244,7 +246,7 @@ def derived(env: Mapping[str, str], detected: str | None) -> dict[str, str]:
     Local access (the default) needs the name or address clients use; without one in
     .env, the host's LAN address is used.
     """
-    mode = (env.get("XOMTRA_ACCESS_MODE") or "local").strip()
+    mode = reach.from_env(env) or "local"
     out: dict[str, str] = {}
     if mode == "local":
         host = (env.get("XOMTRA_LOCAL_HOST") or "").strip() or (detected or "")

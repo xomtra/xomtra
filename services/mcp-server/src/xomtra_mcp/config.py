@@ -13,6 +13,7 @@ from typing import Annotated, Literal, Self
 from pydantic import AnyHttpUrl, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from hacore import reach
 from hacore import timezone as tz
 from xomtra_mcp.access import DEFAULT_SESSION_DAYS
 from xomtra_mcp.ha_auth import DEFAULT_ACCESS_TOKEN_MINUTES, DEFAULT_ROLE_MAP, RoleMap
@@ -39,7 +40,9 @@ class Settings(BaseSettings):
     auth_mode: Literal["ha", "entra", "none"] = "ha"
     # public = OAuth for Claude through Caddy on a public host (ADR 026/028);
     # local = MCP only in the LAN with personal tokens from the admin GUI (ADR 056/059).
-    access_mode: Literal["public", "local"] = "public"
+    access_mode: Literal["public", "local"] = "local"
+    # ADR 126 G (O17): none (= local) or direct (= public); replaces access_mode.
+    public_reach: str | None = None
     host: str = "127.0.0.1"
     port: int = Field(default=8000, ge=1, le=65535)
     log_level: str = "INFO"
@@ -55,7 +58,10 @@ class Settings(BaseSettings):
     # Secret used to sign the tokens FastMCP issues to Claude and to encrypt its
     # OAuth state. Must be stable across restarts, otherwise users must reconnect.
     jwt_signing_key: SecretStr | None = None
-    allowed_client_redirect_uris: Annotated[list[str], NoDecode] = CLAUDE_REDIRECT_URIS
+    # Unset: with the Home Assistant sign-in any callback the DCR rules accept (ADR 126
+    # E: https or loopback; the platform is checked at the confirmation, O14); with
+    # Entra ID only Claude's callbacks. Set, it limits both sign-ins to the list.
+    allowed_client_redirect_uris: Annotated[list[str] | None, NoDecode] = None
 
     # Home Assistant for the sign-in (XOMTRA_AUTH_MODE=ha). The MCP server holds no HA
     # token (ADR 098): XOMTRA_HA_TOKEN and XOMTRA_SETTINGS_KEY are ignored here; HA's
@@ -104,6 +110,16 @@ class Settings(BaseSettings):
 
     @model_validator(mode="before")
     @classmethod
+    def _public_reach(cls, data: object) -> object:
+        """XOMTRA_PUBLIC_REACH replaces XOMTRA_ACCESS_MODE (ADR 126 O17)."""
+        if isinstance(data, dict):
+            mode = reach.access_mode(data.get("public_reach"), data.get("access_mode"))
+            if mode is not None:
+                data["access_mode"] = mode
+        return data
+
+    @model_validator(mode="before")
+    @classmethod
     def _csv_lists(cls, data: object) -> object:
         if isinstance(data, dict):
             for key in (
@@ -114,6 +130,9 @@ class Settings(BaseSettings):
             ):
                 if key in data:
                     data[key] = _split_csv(data[key])
+            # An empty list is unset, never "no callback at all".
+            if data.get("allowed_client_redirect_uris") == []:
+                data["allowed_client_redirect_uris"] = None
             for key in ("policy_file", "base_url", "ha_url", "ha_token", "settings_key"):
                 if data.get(key) == "":
                     data[key] = None
