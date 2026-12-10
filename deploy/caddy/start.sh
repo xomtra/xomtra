@@ -19,7 +19,13 @@ old=${XOMTRA_ACCESS_MODE:-}
 case $reach in
   none | local) mode=local ;;
   direct | public) mode=public ;;
-  "") mode=${old:-public} ;;
+  "")
+    # Neither set: refused rather than guessed (fail-closed); compose always sets one.
+    if [ -z "$old" ]; then
+      echo "Set XOMTRA_PUBLIC_REACH (none or direct) in .env" >&2
+      exit 1
+    fi
+    mode=$old ;;
   tunnel)
     echo "XOMTRA_PUBLIC_REACH=tunnel is not supported yet, use none or direct" >&2
     exit 1 ;;
@@ -45,10 +51,13 @@ case $mode in
     need XOMTRA_PUBLIC_HOST ACME_EMAIL CLOUDFLARE_API_TOKEN ADMIN_CIDR
     # Opened only for exactly the Home Assistant sign-in: any other value keeps the
     # filter (fail-closed).
-    if [ "${XOMTRA_AUTH_MODE:-ha}" = ha ]; then
+    # An unset sign-in is refused too: compose always passes it.
+    if [ "${XOMTRA_AUTH_MODE:-}" = ha ]; then
       if [ -n "${CLAUDE_IP_RANGES:-}" ]; then
         echo "CLAUDE_IP_RANGES is ignored: /mcp is open to any OAuth client (ADR 126)" >&2
       fi
+      echo "/mcp, /token, /register, /revoke and /.well-known answer any client;" \
+        "connectors get data only after confirmation with the pairing code (ADR 126 E)" >&2
       XOMTRA_MCP_FROM="0.0.0.0/0 ::/0"
     else
       need CLAUDE_IP_RANGES

@@ -37,18 +37,32 @@ def test_home_assistant_sign_in_opens_mcp_to_any_client(tmp_path: Path) -> None:
     assert "from=0.0.0.0/0 ::/0 config=/etc/caddy/Caddyfile" in out.stdout
 
 
-def test_the_default_sign_in_is_home_assistant(tmp_path: Path) -> None:
+def test_an_unset_sign_in_keeps_the_filter(tmp_path: Path) -> None:
+    """Fail-closed: compose always passes the sign-in; without it nothing opens."""
     out = _start(tmp_path, **PUBLIC)
-    assert "from=0.0.0.0/0 ::/0" in out.stdout
+    assert out.returncode != 0
+    assert "requires CLAUDE_IP_RANGES" in out.stderr
+
+
+def test_neither_reach_nor_mode_is_refused(tmp_path: Path) -> None:
+    base = {k: v for k, v in PUBLIC.items() if k != "XOMTRA_ACCESS_MODE"}
+    out = _start(tmp_path, **base, XOMTRA_AUTH_MODE="ha")
+    assert out.returncode != 0
+    assert "Set XOMTRA_PUBLIC_REACH" in out.stderr
+
+
+def test_opening_is_announced(tmp_path: Path) -> None:
+    out = _start(tmp_path, **PUBLIC, XOMTRA_AUTH_MODE="ha")
+    assert "answer any client" in out.stderr
 
 
 def test_claude_ranges_are_ignored_with_a_warning(tmp_path: Path) -> None:
-    out = _start(tmp_path, **PUBLIC, CLAUDE_IP_RANGES="192.0.2.0/24")
+    out = _start(tmp_path, **PUBLIC, XOMTRA_AUTH_MODE="ha", CLAUDE_IP_RANGES="192.0.2.0/24")
     assert "from=0.0.0.0/0 ::/0" in out.stdout
     assert "CLAUDE_IP_RANGES is ignored" in out.stderr
 
 
-@pytest.mark.parametrize("mode", ["entra", "none", "HA", "ha ", "x"])
+@pytest.mark.parametrize("mode", ["entra", "none", "HA", "ha ", "x", ""])
 def test_any_other_sign_in_keeps_the_claude_filter(tmp_path: Path, mode: str) -> None:
     """Fail-closed: only exactly ``ha`` opens /mcp; Entra connectors are not in the
     model of pending connectors yet (PR 2e)."""
@@ -68,6 +82,9 @@ def test_an_empty_filter_is_never_handed_to_caddy(tmp_path: Path) -> None:
 def test_the_caddyfile_routes_mcp_by_the_start_script_only() -> None:
     text = (ROOT / "deploy/caddy/Caddyfile").read_text()
     assert "@mcp_from remote_ip {$XOMTRA_MCP_FROM}" in text
+    # The open handle comes before the refusal of the same paths, and /admin before both.
+    assert text.index("handle @admin {") < text.index("handle @mcp_from {")
+    assert text.index("handle @mcp_from {") < text.index("handle @mcp_only {")
     assert "CLAUDE_IP_RANGES}" not in text
     # /admin stays behind ADMIN_CIDR, matched on the connection, never a header.
     assert "@admin_net remote_ip {$ADMIN_CIDR}" in text
@@ -86,7 +103,7 @@ def test_the_reach_picks_the_configuration(
     tmp_path: Path, env: dict[str, str], config: str
 ) -> None:
     base = {k: v for k, v in PUBLIC.items() if k != "XOMTRA_ACCESS_MODE"}
-    out = _start(tmp_path, **base, **env)
+    out = _start(tmp_path, **base, **env, XOMTRA_AUTH_MODE="ha")
     assert out.returncode == 0, out.stderr
     assert f"config={config}" in out.stdout
 
@@ -131,3 +148,24 @@ def test_settings_follow_the_reach(monkeypatch: pytest.MonkeyPatch) -> None:
         Settings()
     with pytest.raises(ValueError, match="contradict"):
         AdminSettings()
+
+
+def test_the_ddns_service_is_isolated() -> None:
+    """ADR 126 G2: own network, no port, no volume, read-only, its token nowhere else."""
+    import yaml
+
+    compose = yaml.safe_load((ROOT / "deploy/compose/compose.yaml").read_text())
+    ddns = compose["services"]["ddns"]
+    assert ddns["profiles"] == ["ddns"]
+    assert ddns["networks"] == ["ddns"]
+    assert "ports" not in ddns
+    assert "volumes" not in ddns
+    assert ddns["read_only"] is True
+    assert ddns["cap_drop"] == ["ALL"]
+    assert ddns["environment"]["PROXIED"] == "false"
+    assert "@sha256:" in ddns["image"]
+    others = [n for n, svc in compose["services"].items() if n != "ddns"]
+    for name in others:
+        svc = compose["services"][name]
+        assert "ddns" not in (svc.get("networks") or [])
+        assert "XOMTRA_DDNS_CLOUDFLARE_TOKEN" not in str(svc.get("environment", ""))
