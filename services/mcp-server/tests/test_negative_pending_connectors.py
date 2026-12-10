@@ -459,7 +459,11 @@ async def test_a_pending_connector_lists_and_calls_only_whoami(
     code = pairing_code(KEY, "rt-d")
     mcp, audit = _server(monkeypatch, {**fresh.claims, "upstream_claims": frozen})
     async with Client(mcp) as client:
-        assert [t.name for t in await client.list_tools()] == ["whoami"]
+        # The tools of a confirmed Reader are listed (clients keep the first list, step
+        # 0b), never Admin's; every call but whoami is refused below.
+        listed = [t.name for t in await client.list_tools()]
+        assert "whoami" in listed
+        assert "ha_overview" not in listed
         who = (await client.call_tool("whoami")).structured_content
         assert who is not None
         assert set(who) == WHOAMI_KEYS

@@ -37,6 +37,8 @@ logger = logging.getLogger(__name__)
 
 # The role the database never changes (ADR 097).
 ADMIN = "xomtra.Admin"
+# The default role of a confirmed connector (ADR 126 O9).
+READER = "xomtra.Reader"
 
 # ADR 126 C (B-N3): what a caller without a role (a pending connector, an expired
 # directory) learns at connect time instead of the server instructions.
@@ -137,7 +139,16 @@ class PolicyMiddleware(Middleware):
         call_next: CallNext[mt.ListToolsRequest, Sequence[Tool]],
     ) -> Sequence[Tool]:
         tools = await call_next(context)
-        _, access = await self._access()
+        ident, access = await self._access()
+        if ident.pairing_code is not None and not ident.roles:
+            # A pending connector lists what a confirmed connector gets by default
+            # (READER, ADR 126 O9): many clients keep the tool list of the first
+            # connect and never ask again after the confirmation (step 0b, Grok).
+            # Every call but whoami is still refused and audited in on_call_tool.
+            shown = self.effective_policy({}).access_for(
+                replace(ident, roles=(READER,)), KNOWN_VIEWS
+            )
+            return [t for t in tools if access.can_call(t.name) or shown.can_call(t.name)]
         return [t for t in tools if access.can_call(t.name)]
 
     async def on_call_tool(

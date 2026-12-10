@@ -294,8 +294,10 @@ async def test_a_caller_without_a_role_gets_no_server_instructions() -> None:
 
 
 async def test_a_pending_connector_lists_and_calls_only_whoami() -> None:
-    """ADR 126 C: without a role a pending connector sees and calls whoami only; every
-    other tool is refused before it runs, and the refusal is audited without the code."""
+    """ADR 126 C: without a role a pending connector calls whoami only; every other tool
+    is refused before it runs, and the refusal is audited without the code. It lists the
+    tools of a confirmed Reader (O9), never Admin's: clients keep the first tool list
+    (step 0b, Grok)."""
     claims = {"sub": "u2", "roles": [], "idp": "ha", "sid": "rt-1", "pairing_code": "123456"}
     ident = identity_from_claims(claims, [])
     audit = MemoryAuditSink()
@@ -311,7 +313,9 @@ async def test_a_pending_connector_lists_and_calls_only_whoami() -> None:
     async def listed(_: Any) -> list[Tool]:
         return [tool(n) for n in names]
 
-    assert [t.name for t in await guard.on_list_tools(None, listed)] == ["whoami"]  # type: ignore[arg-type]
+    listed_names = [t.name for t in await guard.on_list_tools(None, listed)]  # type: ignore[arg-type]
+    assert listed_names == ["whoami", "server_info", "query_sql", "get_findings"]
+    assert "ha_overview" not in listed_names  # Admin only, never shown
     ran: list[str] = []
 
     async def run(context: Any) -> Any:

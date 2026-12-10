@@ -250,7 +250,10 @@ from its first use, as unused for a day; one never used again is not counted.
 only while its authorization code is exchanged, with the callback of that sign-in (no
 https or loopback callback, no connector) and the hash of its pairing code. It starts
 pending, without a role: `whoami` returns only its six-digit pairing code, no name and no
-role, and every other tool is refused; at connect time a caller without a role gets no
+role, and every other tool is refused and audited. `tools/list` already shows the tools
+of a confirmed connector's default role (`xomtra.Reader`, never Admin's), because many
+clients keep the tool list of their first connect and never ask again after the
+confirmation (Grok, step 0b); at connect time a caller without a role gets no
 server instructions (core rules, answer guidelines) on `initialize` or `server/discover`,
 only how to get access. The code is
 derived from the session with a key derived from the MCP server's JWT key
