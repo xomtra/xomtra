@@ -64,14 +64,14 @@ class Setup:
         )
         self.app = self.admin.build()
 
-    def pending(self, sid: str, user: str) -> None:
+    def pending(self, sid: str, user: str, created: datetime | None = None) -> None:
         now = datetime.now(UTC)
         self.access.rows[sid] = SessionInfo(
             id=sid,
             idp="ha",
             subject=user,
             name=f"{user} connector",
-            created_at=now,
+            created_at=created or now,
             expires_at=now + timedelta(days=30),
             callback="https://claude.ai/api/mcp/auth_callback",
             pairing_hash=pairing_hash(sid, CODE),
@@ -123,7 +123,16 @@ async def test_the_pending_card_of_an_admin_holds_every_connector_with_a_role() 
     assert f"action='{PREFIX}/access/disconnect'" in card
 
 
-async def test_a_confirmed_or_old_connector_leaves_the_card() -> None:
+async def test_a_connector_pending_over_an_hour_is_not_on_the_card() -> None:
+    s = Setup()
+    s.pending("s-reader", "u-reader", datetime.now(UTC) - timedelta(hours=2))
+    async with await s.client("reader") as client:
+        page = await client.get(f"{PREFIX}/tokens")
+    assert CARD not in page.text
+    assert "name=code" not in page.text
+
+
+async def test_a_confirmed_connector_leaves_the_card() -> None:
     s = Setup()
     async with await s.client("reader") as client:
         resp = await client.post(
@@ -192,3 +201,25 @@ async def test_the_guide_for_clients_only_where_tokens_work(
     tokens = access_mode == "local" or auth_mode == "ha"
     assert ("claude mcp add" in page.text) == tokens
     assert ("only in the local access mode" in page.text) == (not tokens)
+
+
+@pytest.mark.parametrize("access_mode", ["local", "public"])
+async def test_the_add_on_keeps_the_guide_for_clients_in_its_own_mode(access_mode: str) -> None:
+    """Ingress (the add-on) has no connectors: /connect follows the local mode only, also
+    with access_mode public (the one mode that _tokens_only adds is HA sign-in)."""
+    settings = AdminSettings(
+        auth_mode="ingress",
+        access_mode=access_mode,  # type: ignore[arg-type]
+        base_url=BASE,  # type: ignore[arg-type]
+        ha_url="http://ha.invalid:8123",
+        admin_session_key=SecretStr("q" * 40),
+    )
+    admin = AdminApp(
+        settings, data=None, audit=MemoryAuditSink(), tokens=MemoryTokenStore(), access=None
+    )
+    user = {"principal": "ha:u-admin", "roles": [ADMIN], "username": "admin"}
+    assert not admin._connectors_shown()
+    page = await admin.connect_page(None, user)  # type: ignore[arg-type]
+    text = bytes(page.body).decode()
+    assert ("claude mcp add" in text) == (access_mode == "local")
+    assert ("only in the local access mode" in text) == (access_mode == "public")
