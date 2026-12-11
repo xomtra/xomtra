@@ -8,7 +8,7 @@ FROM caddy:2.11.9-builder@sha256:f9beaa5ddbe7df6f26ebbcf9cbf44e05a1917b9bba464f0
 ARG CADDY_DNS_PLUGIN=github.com/caddy-dns/cloudflare@v0.2.4
 # Security floors for transitive Go modules ahead of the next Caddy release
 # (Trivy image scan). Drop an entry once Caddy ships the fixed version itself.
-ARG GO_MODULE_FLOORS="golang.org/x/net@v0.62.0"
+ARG GO_MODULE_FLOORS="golang.org/x/net@v0.62.0 github.com/klauspost/compress@v1.20.2"
 # The builder image sets XCADDY_SETCAP=1, which puts cap_net_bind_service on the built
 # binary. A binary with file capabilities cannot be executed under compose's
 # cap_drop: [ALL] (EPERM on exec), and Caddy listens on unprivileged ports anyway.
