@@ -23,6 +23,7 @@ async def test_reader_brief_names_entities_not_ids(data: DataAccess) -> None:
     assert result["sentences"][1] == "Energie in Technická was higher than usual."
     assert len(result["sentences"]) <= MAX_SENTENCES
     assert result["speech"] == " ".join(result["sentences"])
+    assert result["answer_guidelines"]  # the active set travels with the briefing
     assert not any(part in result["speech"] for part in IDS)
 
 

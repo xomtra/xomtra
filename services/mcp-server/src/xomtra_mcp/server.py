@@ -532,7 +532,8 @@ def register_data_tools(mcp: FastMCP, data: DataAccess, guidelines: Guidelines) 
         add numbers or names that are not in it; for details call get_findings or
         get_weekly_summary."""
         result: dict[str, Any] = await run(data.get_brief, period=period)
-        return await with_set(result)
+        # The guidelines travel with the briefing: their voice section shapes how it is said.
+        return await with_guidelines(result)
 
     @mcp.tool(annotations=READ_ONLY)
     @with_rules
