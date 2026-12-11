@@ -227,6 +227,11 @@ def test_admin_role_cannot_insert_a_second_start_profile(pg: tuple[Any, str]) ->
         )
         == "23505"
     )
+    # profile:basic is deleted (above): its origin stays taken all the same.
+    assert (
+        refused(connect, "", "INSERT INTO guidance.answer_set (id, origin) VALUES ('c:b', 'basic')")
+        == "23505"
+    )
     assert q(connect, "SELECT count(*) FROM guidance.answer_set WHERE origin IS NOT NULL") == [(3,)]
 
 
