@@ -514,11 +514,13 @@ def test_upgrade_keeps_the_rules_of_every_former_choice(pg: tuple[Any, str]) -> 
     run(connect, db, _until(15))
     big = "x" * 7500
     own = "## Basic rules\nMy own basic rules."
+    crlf = "Intro.\r\n## Basic Rules \r\nMine, saved with CRLF."
     with closing(connect()) as conn, conn, conn.cursor() as cur:
         for set_id, body in (
             ("custom:small", "Be brief."),
             ("custom:big", big),
             ("custom:own", own),
+            ("custom:crlf", crlf),
             ("custom:empty", ""),
         ):
             cur.execute("INSERT INTO guidance.answer_set (id) VALUES (%s)", (set_id,))
@@ -535,9 +537,16 @@ def test_upgrade_keeps_the_rules_of_every_former_choice(pg: tuple[Any, str]) -> 
     assert bodies["custom:empty"] == (basic, "xomtra:upgrade")
     assert bodies["custom:big"] == (big, "admin")  # would exceed 8000 characters
     assert bodies["custom:own"] == (own, "admin")  # has the heading already
+    assert bodies["custom:crlf"] == (crlf, "admin")  # also with CRLF line ends
     assert dict(
         rows(connect, "SELECT id, needs_review FROM guidance.answer_set WHERE id LIKE 'custom:%'")
-    ) == {"custom:small": False, "custom:big": True, "custom:own": False, "custom:empty": False}
+    ) == {
+        "custom:small": False,
+        "custom:big": True,
+        "custom:own": False,
+        "custom:crlf": False,
+        "custom:empty": False,
+    }
     assert rows(
         connect, "SELECT id FROM guidance.answer_set WHERE upgrade_notice IS NOT NULL ORDER BY id"
     ) == [("custom:empty",), ("custom:small",)]

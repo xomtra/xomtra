@@ -44,6 +44,9 @@ PROTOCOL = (
 BASIC_RULES_HEADING = "Basic rules"
 # Wait this long after a failed read before trying again (ADR 131 7b).
 RETRY_SECONDS = 5.0
+# Serve the last profile read for at most this long while the store is down; then data
+# tools refuse as if it had never been read (ADR 131 7b, fail-closed).
+STALE_MAX_SECONDS = 600.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,7 +117,8 @@ class Guidelines:
     no active profile (ADR 131 7a); /healthz shows ``none``, the server logs it at start.
     With a store that was never read successfully, :meth:`active` raises
     :class:`GuidelinesUnavailableError` and tries again after :data:`RETRY_SECONDS`; once
-    read, a later failure keeps the last known profile.
+    read, a later failure keeps the last known profile for at most
+    :data:`STALE_MAX_SECONDS`, then data tools refuse again until a read succeeds.
     """
 
     def __init__(
@@ -122,60 +126,73 @@ class Guidelines:
         source: ActiveSource | None = None,
         *,
         ttl: float = 30.0,
+        stale_max: float = STALE_MAX_SECONDS,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._source = source
         self._ttl = ttl
+        self._stale_max = stale_max
         self._clock = clock
         self._lock = threading.Lock()
         self._cached: AnswerSet | None = None
         self._loaded = source is None
-        self._read_at: float | None = None
-        self._failed_at: float | None = None
+        # Last successful read and last attempt (successful or not).
+        self._ok_at: float | None = None
+        self._tried_at: float | None = None
 
     def active(self) -> AnswerSet | None:
         if self._source is None:
             return None
         with self._lock:
             now = self._clock()
-            if self._loaded and self._read_at is not None and now - self._read_at < self._ttl:
-                return self._cached
-            if (
-                not self._loaded
-                and self._failed_at is not None
-                and now - self._failed_at < RETRY_SECONDS
-            ):
-                raise GuidelinesUnavailableError
-            try:
-                found = self._source()
-            except Exception as err:
-                logger.warning("Answer guidelines store unavailable", exc_info=True)
+            if self._tried_at is not None:
+                wait = self._ttl if self._loaded else RETRY_SECONDS
+                if now - self._tried_at < wait:
+                    if not self._loaded:
+                        raise GuidelinesUnavailableError
+                    return self._cached
+            # Claim this read; other calls meanwhile get the cache or the refusal.
+            self._tried_at = now
+        # The database round trip runs without the lock.
+        try:
+            found = self._source()
+        except Exception as err:
+            logger.warning("Answer guidelines store unavailable", exc_info=True)
+            with self._lock:
+                if self._loaded and self._ok_at is not None and now - self._ok_at > self._stale_max:
+                    logger.warning(
+                        "Answer guidelines store down for over %.0f s: data tools refuse",
+                        self._stale_max,
+                    )
+                    self._loaded = False
+                    self._cached = None
                 if not self._loaded:
-                    self._failed_at = now
                     raise GuidelinesUnavailableError from err
                 # Keep the last known profile; try again after the ttl.
-            else:
-                if found is None and self._cached is not None:
-                    # Deleted (also outside the GUI) or nothing active any more (7c).
-                    logger.warning(
-                        "No active answer guidelines set any more (was %r): the assistant "
-                        "gets no guidelines",
-                        self._cached.name,
-                    )
-                self._cached = found
-                self._loaded = True
-            self._read_at = now
-            return self._cached
+                return self._cached
+        with self._lock:
+            if found is None and self._cached is not None:
+                # Deleted (also outside the GUI) or nothing active any more (7c).
+                logger.warning(
+                    "No active answer guidelines set any more (was %r): the assistant "
+                    "gets no guidelines",
+                    self._cached.name,
+                )
+            self._cached = found
+            self._loaded = True
+            self._ok_at = now
+            return found
 
     @property
     def available(self) -> bool:
-        """Whether the active profile was read at least once (or there is no store)."""
+        """Whether data tools may answer: the profile was read and is not stale (or no store)."""
         return self._loaded
 
     @property
     def state(self) -> str:
-        """For /healthz: ``unavailable`` (never read), ``none`` (no store, no active or an
-        empty profile: the assistant gets no guidelines, ADR 131 7a) or ``ok``."""
+        """For /healthz: ``unavailable`` (not read yet, or the store down too long),
+        ``none`` (no store, no active or an empty profile: the assistant gets no
+        guidelines, ADR 131 7a) or ``ok``."""
         if not self._loaded:
             return "unavailable"
         if self._cached is None or not self._cached.text.strip():

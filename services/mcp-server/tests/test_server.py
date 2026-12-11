@@ -180,6 +180,63 @@ def test_store_outage_keeps_the_last_set() -> None:
     assert calls["n"] == 2
 
 
+def test_store_outage_longer_than_the_stale_limit_refuses() -> None:
+    """ADR 131 7b: the last profile is served for at most STALE_MAX_SECONDS of outage;
+    then data tools refuse until a read succeeds again."""
+    from xomtra_mcp import guidelines as g
+
+    up = {"db": True}
+
+    def source():  # type: ignore[no-untyped-def]
+        if not up["db"]:
+            raise RuntimeError("down")
+        return g.AnswerSet("profile:basic", "Basic rules", "## Basic rules\n- x")
+
+    clock = {"t": 1000.0}
+    guidelines = g.Guidelines(source, ttl=30, stale_max=600, clock=lambda: clock["t"])
+    assert guidelines.active().name == "Basic rules"  # type: ignore[union-attr]
+    up["db"] = False
+    clock["t"] += 590
+    assert guidelines.active().name == "Basic rules"  # type: ignore[union-attr]
+    clock["t"] += 30
+    with pytest.raises(g.GuidelinesUnavailableError):
+        guidelines.active()
+    assert guidelines.state == "unavailable"
+    up["db"] = True
+    with pytest.raises(g.GuidelinesUnavailableError):  # within RETRY_SECONDS
+        guidelines.active()
+    clock["t"] += g.RETRY_SECONDS
+    assert guidelines.active().name == "Basic rules"  # type: ignore[union-attr]
+    assert guidelines.state == "ok"
+
+
+def test_the_store_is_read_without_holding_the_lock() -> None:
+    """A slow store does not block calls that the cache can answer."""
+    import threading
+
+    from xomtra_mcp import guidelines as g
+
+    entered, release = threading.Event(), threading.Event()
+    clock = {"t": 1000.0}
+
+    def source():  # type: ignore[no-untyped-def]
+        if clock["t"] > 1000.0:
+            entered.set()
+            release.wait(5)
+        return g.AnswerSet("profile:basic", "Basic rules", "## Basic rules")
+
+    guidelines = g.Guidelines(source, ttl=30, clock=lambda: clock["t"])
+    guidelines.active()
+    clock["t"] += 31
+    slow = threading.Thread(target=guidelines.active)
+    slow.start()
+    assert entered.wait(5)
+    # The slow read claimed the refresh; this call gets the cache at once.
+    assert guidelines.active().name == "Basic rules"  # type: ignore[union-attr]
+    release.set()
+    slow.join(5)
+
+
 async def test_unread_profile_refuses_results_and_retries() -> None:
     """ADR 131 7b: a profile that was never read refuses results (fail-closed) and is
     read again after RETRY_SECONDS; /healthz shows it."""
@@ -255,3 +312,42 @@ def test_check_set_limits_and_section() -> None:
     assert check_set("ok", "", "x" * (TEXT_MAX + 1))
     assert check_set("ok", "", "a\x00b")
     assert clean_text("a  \r\n\r\n\r\n\nb ") == "a\n\nb"
+
+
+# Every place that reads or applies the answer guidelines, with the tests of the state
+# without guidelines (ADR 131 7a, 7c; docs/security.md, "Without answer guidelines").
+GUIDELINE_READERS = {
+    "guidelines.py": "test_compose_without_a_profile_is_empty",
+    "server.py": "test_active_set_is_read_for_every_call",
+    "admin/answers.py": "test_no_active_profile_is_shown_as_such",
+}
+
+
+def test_compose_without_a_profile_is_empty() -> None:
+    from xomtra_mcp.guidelines import AnswerSet, compose
+
+    assert compose(None) == ""
+    assert compose(AnswerSet("p", "Empty", " \n ")) == ""
+    assert compose(AnswerSet("p", "Basic rules", "## Basic rules")).startswith(
+        'Answer guidelines set "Basic rules"'
+    )
+
+
+def test_the_places_that_read_the_guidelines_are_pinned() -> None:
+    """A new reader of the guidelines must be added here, to docs/security.md and get a
+    test of the state without guidelines; the review checks the list (ADR 131 7a)."""
+    import re
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[1] / "src" / "xomtra_mcp"
+    reader = re.compile(r"\bcompose\(|\bguidelines\.(active|text|state|available)\b")
+    found = {
+        path.relative_to(src).as_posix()
+        for path in src.rglob("*.py")
+        if reader.search(path.read_text(encoding="utf-8"))
+    }
+    assert found == set(GUIDELINE_READERS)
+    doc = (Path(__file__).resolve().parents[3] / "docs" / "security.md").read_text("utf-8")
+    for name, test in GUIDELINE_READERS.items():
+        assert f"`{name}`" in doc, name
+        assert f"`{test}`" in doc, test

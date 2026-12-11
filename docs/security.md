@@ -626,9 +626,38 @@ How to verify a released image: [releasing.md](releasing.md); a build of `main`:
   section it adds is a new version, shown on the page. The upgrade to these sets puts the
   basic rules first in every custom set, except one that would exceed 8,000 characters,
   which is marked for review instead; `/healthz` of the MCP server shows `answer_guidelines`
-  as `ok`, `none` or `unavailable`. Only administrators can change
+  as `ok`, `none` or `unavailable`. During an outage of the audit database the last set
+  read is used for at most 10 minutes. Only administrators can change
   them. They guide the model; they are not a security boundary: what the model can do
   and see is enforced by the roles, the read only access and the audit.
+
+### Without answer guidelines (ADR 131 7a, 7c, accepted risk)
+
+The maintainer decided (ADR 131) that no rule for the model is fixed in the code, so an
+administrator can leave the model without guidelines: no active set, an empty active
+set, an active set deleted outside the GUI, or a custom set over 8,000 characters that
+the upgrade could not extend (`needs_review`). Data tools then answer with
+`answer_guidelines` empty and `answer_guidelines_set` null; they do not refuse. They
+refuse only when the active set cannot be read: never read since the start, or the
+store down for over 10 minutes (`STALE_MAX_SECONDS`).
+
+Limit of impact: the guidelines shape wording only. What the model can fetch (roles,
+hidden columns, row caps), that xomtra cannot write anything (ADR 107), and the audit do
+not depend on them; the read only sentence stays in the server instructions. Only an
+administrator can reach the state, and it is visible: the admin page warns (no set
+active, set without basic rules, marked for review), `/healthz` shows `none` and the
+server logs a warning when the active set disappears. Fresh installations and every
+upgrade activate a start set with the basic rules.
+
+The places that read or apply the guidelines, each with the test of the state without
+them; `test_the_places_that_read_the_guidelines_are_pinned` fails when a new one appears:
+
+| Place | What it does without guidelines | Test |
+|---|---|---|
+| `guidelines.py` | `compose()` returns an empty text; `state` is `none` | `test_compose_without_a_profile_is_empty` |
+| `server.py` | data results and `server_info` carry empty guidelines, set null; `/healthz` `none` | `test_active_set_is_read_for_every_call` |
+| `admin/answers.py` | warns that no set is active; preview shows that nothing is sent | `test_no_active_profile_is_shown_as_such` |
+| migration `0016_answer_profiles.sql` | activates a start set on install and for every earlier choice | `test_upgrade_replaces_a_deleted_active_set_and_keeps_names_unique` |
 
 ## 12. Public access with Home Assistant sign-in (ADR 081, 084)
 
