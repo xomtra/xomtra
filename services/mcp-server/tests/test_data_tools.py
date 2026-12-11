@@ -334,9 +334,37 @@ async def test_guidelines_travel_with_every_data_result(data: DataAccess) -> Non
         result = await call(srv, name, **args)
         assert "Never invent data" in result["answer_guidelines"], name
         assert result["answer_guidelines_set"] == "Default", name
+    # Every registered tool with house data is in the list above (a new one cannot ship
+    # without guidelines unnoticed); whoami and server_info carry no house data.
+    assert set(tools) - {"whoami", "server_info"} == set(calls) | {"ha_overview"}
     assert "Follow answer_guidelines in this result" in tools["ha_overview"]
     overview = await call(srv, "ha_overview")
     assert overview["answer_guidelines_set"] == "Default"
+
+
+async def test_data_tools_refuse_while_the_guidelines_are_unread(data: DataAccess) -> None:
+    """ADR 131 7b: a set that was never read refuses data from every data tool."""
+    from xomtra_mcp.guidelines import Guidelines
+
+    def down():  # type: ignore[no-untyped-def]
+        raise RuntimeError("down")
+
+    settings = Settings(auth_mode="none", host="127.0.0.1", dev_roles=ADMIN)  # type: ignore[arg-type]
+    srv = create_server(settings, data=data, audit=MemoryAuditSink(), guidelines=Guidelines(down))
+    calls = {
+        "search_catalog": {},
+        "describe_entity": {"entity_id": "sensor.temp"},
+        "list_views": {},
+        "get_timeseries": {"entity_id": "sensor.temp", "start": "1d"},
+        "get_findings": {},
+        "get_weekly_summary": {},
+        "query_sql": {"sql": "SELECT 1 AS one"},
+        "ha_overview": {},
+    }
+    async with Client(srv) as client:
+        for name, args in calls.items():
+            with pytest.raises(ToolError, match="Answer guidelines unavailable"):
+                await client.call_tool(name, args)
 
 
 def reader_server(data: DataAccess, setting: Any) -> Any:

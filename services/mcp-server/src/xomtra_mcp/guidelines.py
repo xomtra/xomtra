@@ -147,7 +147,7 @@ class Guidelines:
             ):
                 raise GuidelinesUnavailableError
             try:
-                self._cached = self._source()
+                found = self._source()
             except Exception as err:
                 logger.warning("Answer guidelines store unavailable", exc_info=True)
                 if not self._loaded:
@@ -155,6 +155,14 @@ class Guidelines:
                     raise GuidelinesUnavailableError from err
                 # Keep the last known profile; try again after the ttl.
             else:
+                if found is None and self._cached is not None:
+                    # Deleted (also outside the GUI) or nothing active any more (7c).
+                    logger.warning(
+                        "No active answer guidelines set any more (was %r): the assistant "
+                        "gets no guidelines",
+                        self._cached.name,
+                    )
+                self._cached = found
                 self._loaded = True
             self._read_at = now
             return self._cached
