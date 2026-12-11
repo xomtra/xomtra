@@ -141,6 +141,16 @@ button[value=reset], button[value=preview] { background:var(--surface);
   color:var(--ink); border-color:var(--line); }
 button.secondary { background:var(--surface); color:var(--ink); border-color:var(--line); }
 label.choice { display:flex; margin:14px 0 2px; }
+.via { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr));
+  gap:12px; margin-bottom:16px; }
+.via a { display:block; background:var(--surface); border:1px solid var(--line);
+  border-radius:12px; padding:14px 16px; color:var(--ink); text-decoration:none; }
+.via a[aria-current] { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+.pending { border:1px solid var(--accent); border-radius:12px; padding:4px 16px;
+  margin-bottom:16px; }
+.pending .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center;
+  margin-bottom:12px; }
+.pending .row form { margin:0; }
 form.filters { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:14px; }
 form.filters.row { flex-wrap:nowrap; margin-bottom:0; white-space:nowrap; }
 p.filters { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
@@ -258,12 +268,14 @@ SECTIONS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
             ("/roles/xomtra.Reader", "xomtra.Reader", "xomtra.Reader"),
         ),
     ),
+    # One page without tabs (ADR 132); the guide for clients and the allowed platforms
+    # are linked from it and keep the item highlighted (an empty tab label: no tab).
     (
-        "MCP tokens",
+        "AI assistants",
         (
-            ("/tokens", "MCP tokens", "Tokens"),
-            ("/connect", "Connect clients", "Connect client"),
-            ("/platforms", "Allowed platforms", "Allowed platforms"),
+            ("/tokens", "AI assistants", "AI assistants"),
+            ("/connect", "Connect clients", ""),
+            ("/platforms", "Allowed platforms", ""),
         ),
     ),
     ("MCP Guardrails", (("/answers", "MCP Guardrails", "MCP Guardrails"),)),
@@ -286,8 +298,8 @@ SECTIONS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
 USER_NAV = frozenset({"/tokens"})
 
 
-# The one item of every other role: its own tokens (the page MCP tokens).
-OTHER_ROLES_ITEM = "My token"
+# The one item of every other role: its own assistants (the page AI assistants).
+OTHER_ROLES_ITEM = "My assistants"
 
 
 def _visible(path: str, v: view.View) -> bool:
@@ -350,7 +362,7 @@ def page(title: str, body: str, user: str | None) -> str:
     heading, browser_title, tab_bar = title, title, ""
     if current:
         heading = current[0] if v.admin else OTHER_ROLES_ITEM
-        own_tabs = [t for t in current[1] if _visible(t[0], v)]
+        own_tabs = [t for t in current[1] if t[2] and _visible(t[0], v)]
         if not v.admin:
             browser_title = heading
         elif title != heading:
@@ -558,12 +570,14 @@ def _hotspot(x: int, y: int, w: int, href: str, label: str, *, download: bool = 
     )
 
 
-AGENT = ("LLM agent", ("Claude Desktop, Claude Code", "or another MCP client"), "")
+AGENT = ("App", ("Claude Desktop, Claude Code", "or another MCP client"), "")
 XOMTRA = (
-    "xomtra add-on",
+    "xomtra",
     ("MCP server, checks the token", "own copy of the history,", "analyses"),
     "",
 )
+WEB = ("AI assistant", ("Claude, Grok, ChatGPT", "in the browser or app"), "")
+SIGN_IN = ("Home Assistant", ("signs you in", "with two-factor authentication"), "")
 HA = ("Home Assistant", ("entities, states", "and statistics"), "read only")
 
 
@@ -580,7 +594,7 @@ def token_flow() -> str:
     issue_t = _hotspot(38, 316, 170, "#issue", "+ Issue a token")
     wide = (
         f"<svg class='wide' viewBox='0 0 960 {top + 214}' role='img' aria-labelledby='flow-t'>"
-        "<title id='flow-t'>LLM agent sends requests with the token to xomtra; xomtra answers "
+        "<title id='flow-t'>The app sends requests with the token to xomtra; xomtra answers "
         "from its own copy of the Home Assistant history, which it reads from Home Assistant."
         "</title>"
         + _defs("w")
@@ -604,7 +618,7 @@ def token_flow() -> str:
     tall = (
         "<svg class='tall' display='none' viewBox='0 0 330 560' role='img' "
         "aria-labelledby='flow-t2'>"
-        "<title id='flow-t2'>LLM agent, xomtra and Home Assistant</title>"
+        "<title id='flow-t2'>App, xomtra and Home Assistant</title>"
         + _defs("t")
         + _box(20, 0, 290, 130, title=AGENT[0], lines=AGENT[1], mono=AGENT[2])
         + _box(20, 210, 290, 150, title=XOMTRA[0], lines=XOMTRA[1], us=True, mono=XOMTRA[2])
@@ -620,11 +634,56 @@ def token_flow() -> str:
         + "</svg>"
     )
     return (
-        f"<figure class='flow'>{wide}{tall}<figcaption>Issue a token and paste it into the "
-        "agent; the page of the new token has the download for Claude Desktop. The agent "
-        "sends every request with it to xomtra (1); xomtra checks it and answers with data "
-        "and findings within the token's role (2). xomtra reads Home Assistant on its own "
-        "and only reads (3): the agent never talks to Home Assistant and cannot switch "
-        "anything. The model sees only the answers it asked for.</figcaption>"
-        "</figure>"
+        f"<figure class='flow'>{wide}{tall}<figcaption>The app sends every request with "
+        "the token (1); xomtra answers within the token's role (2). xomtra only reads Home "
+        "Assistant (3); the app never talks to it.</figcaption></figure>"
+    )
+
+
+def oauth_flow() -> str:
+    """How a connector of a web assistant signs in (ADR 126, page AI assistants).
+
+    The xomtra box jumps to the URL to copy (``#url``); the arrow labels sit above and
+    below the boxes as in :func:`token_flow`.
+    """
+    top = 58
+    wide = (
+        f"<svg class='wide' viewBox='0 0 960 {top + 214}' role='img' aria-labelledby='oflow-t'>"
+        "<title id='oflow-t'>The AI assistant connects to xomtra, Home Assistant signs you "
+        "in, and xomtra gives the assistant a pairing code.</title>"
+        + _defs("o")
+        + _box(4, top, 270, 150, title=WEB[0], lines=WEB[1])
+        + _box(345, top, 270, 150, title=XOMTRA[0], lines=("MCP server",), us=True)
+        + _box(686, top, 270, 150, title=SIGN_IN[0], lines=SIGN_IN[1])
+        + _hotspot(363, top + 104, 170, "#url", "Copy the URL")
+        + _line("ln req", "ob", f"M278 {top + 48}H339")
+        + _label(280, 22, "1 connector")
+        + _label(280, 38, "+ URL")
+        + _line("ln", "oa", f"M341 {top + 102}H282")
+        + _label(280, top + 176, "3 pairing code")
+        + _line("ln req", "ob", f"M621 {top + 75}H680")
+        + _label(621, 22, "2 sign-in")
+        + "</svg>"
+    )
+    tall = (
+        "<svg class='tall' display='none' viewBox='0 0 330 560' role='img' "
+        "aria-labelledby='oflow-t2'>"
+        "<title id='oflow-t2'>AI assistant, xomtra and Home Assistant</title>"
+        + _defs("p")
+        + _box(20, 0, 290, 130, title=WEB[0], lines=WEB[1])
+        + _box(20, 210, 290, 150, title=XOMTRA[0], lines=("MCP server",), us=True)
+        + _box(20, 440, 290, 120, title=SIGN_IN[0], lines=SIGN_IN[1])
+        + _hotspot(38, 316, 170, "#url", "Copy the URL")
+        + _line("ln req", "pb", "M110 134V204")
+        + _label(120, 172, "1 connector")
+        + _line("ln", "pa", "M230 206V138")
+        + _label(238, 172, "3 code")
+        + _line("ln req", "pb", "M165 366V436")
+        + _label(175, 405, "2 sign-in")
+        + "</svg>"
+    )
+    return (
+        f"<figure class='flow'>{wide}{tall}<figcaption>The assistant connects with the URL "
+        "(1), Home Assistant signs you in (2), and you confirm the assistant with its "
+        "pairing code (3).</figcaption></figure>"
     )

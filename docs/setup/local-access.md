@@ -74,7 +74,7 @@ exception nor a CA it has not been given; without it, it fails with
 
 ## 3. Issue a token
 
-Open `https://<local-host>/admin/`, sign in and go to **MCP tokens**: a description
+Open `https://<local-host>/admin/`, sign in and go to **AI assistants**: a description
 (device or app), the role and expiry. Like a long-lived token in Home Assistant, a token
 has **the role of the user who issued it** (ADR 097 B), checked at every call: an admin
 may limit it to `xomtra.Reader` (recommended) or give it the full role `xomtra.Admin`; a
@@ -94,7 +94,7 @@ before 0.11 keep the role they were issued with until you revoke them.
 
 ### Claude Desktop
 
-1. Admin GUI → **MCP tokens** → issue a token → **Download for Claude Desktop**
+1. Admin GUI → **AI assistants** → issue a token → **Download for Claude Desktop**
    (`xomtra.mcpb`, also on **Connect clients**). The file is made for this server: the
    address and the certificate of its local CA are filled in, and the extension trusts
    only this certificate (pinned) instead of the computer's trust store. Nothing has

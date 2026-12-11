@@ -21,7 +21,7 @@ ADMIN_MENU = [
     "Home Assistant",
     "Users",
     "MCP roles",
-    "MCP tokens",
+    "AI assistants",
     "MCP Guardrails",
     "Data",
     "Audit log",
@@ -62,8 +62,8 @@ def test_add_on_has_no_users_item() -> None:
 def test_other_roles_see_only_their_tokens() -> None:
     """Same links as before the reorganisation: only /tokens, in Docker and add-on."""
     for access in (True, False):
-        page = _render("MCP tokens", admin=False, access=access)
-        assert _menu(page) == ["My token"]
+        page = _render("AI assistants", admin=False, access=access)
+        assert _menu(page) == ["My assistants"]
         assert _tabs(page) == []
         links = set(re.findall(r'href="/admin(/[a-z]*)"', page))
         assert links == {"/", "/tokens"}  # the brand link; "/" sends them to /tokens
@@ -98,7 +98,7 @@ def test_menu_is_translated() -> None:
         "Home Assistant",
         "Uživatelé",
         "MCP Role",
-        "MCP Tokeny",
+        "AI asistenti",
         "MCP Guardrails",
         "Data",
         "Audit Log",
@@ -262,12 +262,12 @@ async def test_claude_connectors_only_for_admins() -> None:
     async with await _client(admin, app, "u-admin") as client:
         mine = await client.get(f"{PREFIX}/tokens")
     async with await _client(admin, app, "u-reader") as client:
-        theirs = await client.get(f"{PREFIX}/tokens")
+        theirs = await client.get(f"{PREFIX}/tokens?via=lan")
     assert mine.status_code == 200
-    assert "<h2>Claude connectors</h2>" in mine.text
+    assert "<h2>Connected assistants</h2>" in mine.text
     assert theirs.status_code == 200
-    assert "works from the internet too" in theirs.text
-    assert "Claude connectors" not in theirs.text
+    assert "also works from the internet" in theirs.text
+    assert "<h2>Connected assistants</h2>" not in theirs.text
     assert "/access/disconnect" not in theirs.text
 
 
@@ -276,13 +276,13 @@ async def test_claude_connectors_only_for_admins() -> None:
 
 def test_other_roles_see_my_token() -> None:
     for access in (True, False):
-        page = _render("MCP tokens", admin=False, access=access)
-        assert _menu(page) == ["My token"]
-        assert "<h1>My token</h1>" in page
-        assert "<title>My token · xomtra admin</title>" in page
-    admin = _render("MCP tokens")
-    assert "<h1>MCP tokens</h1>" in admin
-    assert "My token" not in admin
+        page = _render("AI assistants", admin=False, access=access)
+        assert _menu(page) == ["My assistants"]
+        assert "<h1>My assistants</h1>" in page
+        assert "<title>My assistants · xomtra admin</title>" in page
+    admin = _render("AI assistants")
+    assert "<h1>AI assistants</h1>" in admin
+    assert "My assistants" not in admin
 
 
 async def test_reader_my_token_page_is_short_and_own_only() -> None:
@@ -307,9 +307,8 @@ async def test_reader_my_token_page_is_short_and_own_only() -> None:
     stored = [t for t in admin.tokens.list() if t.description == "reader phone"]
     assert [t.role for t in stored] == ["xomtra.Reader"]
     assert page.status_code == 200
-    assert "<h1>My token</h1>" in page.text
+    assert "<h1>My assistants</h1>" in page.text
     assert "admin laptop" not in page.text  # not the tokens of others
-    assert "<figure class='flow'>" not in page.text
     assert "name=role value=xomtra.Admin" not in page.text
     # Every href, whatever its quotes; only the static files besides the two pages.
     hrefs = re.findall(r"""href=["']?([^"'\s>]+)""", page.text)

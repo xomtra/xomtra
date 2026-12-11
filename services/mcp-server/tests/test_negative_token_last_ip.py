@@ -697,7 +697,10 @@ async def test_the_admin_sees_each_address_under_its_column(access_mode: str) ->
     p = Page(access_mode)
     resp = await p.get("admin")
     assert resp.status_code == 200
-    head = re.findall(r"<th[^>]*>(.*?)</th>", resp.text.split("<table>", 1)[1].split("</tr>")[0])
+    head = re.findall(
+        r"<th[^>]*>(.*?)</th>",
+        resp.text.split("<h2>Personal tokens</h2>", 1)[1].split("</tr>")[0],
+    )
     column = head.index("last address")
     for who, ip in p.ips.items():
         cells = _cells(resp.text, p.infos[who].id)

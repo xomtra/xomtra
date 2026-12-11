@@ -55,7 +55,7 @@ page *Users* to set one, so normally only Home Assistant administrators get in. 
 xomtra until it can. Every page view is in the
 audit with the Home Assistant user. Port 8100 is not published outside the add-on.
 
-Menu: Overview (with the findings), Home Assistant, MCP roles, MCP tokens (with connecting
+Menu: Overview (with the findings), Home Assistant, MCP roles, AI assistants (with connecting
 clients and the Claude Desktop extension), MCP Guardrails, Data (catalog, entity changes,
 retention, analysis parameters) and Audit log; the page Users exists only in the Docker
 edition. The Dagster UI of the full edition does not exist here. Without the `mcp_url`

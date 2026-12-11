@@ -104,6 +104,7 @@ from xomtra_mcp.admin.html import (
     cards,
     e,
     fmt,
+    oauth_flow,
     out_link,
     page,
     table,
@@ -753,7 +754,7 @@ class AdminApp:
         view.current.set(replace(view.current.get(), admin=False))
         body = (
             "<p class=bad>Your role may not open this page.</p>"
-            f"<p><a href='{prefix()}/tokens'>Your MCP tokens</a></p>"
+            f"<p><a href='{prefix()}/tokens'>Your AI assistants</a></p>"
         )
         return HTMLResponse(
             page("Access refused", body, user.get("username")), 403, headers=self.headers
@@ -1986,12 +1987,90 @@ class AdminApp:
         )
 
     async def _public_tokens(self, user: dict[str, Any]) -> Response | None:
-        """MCP tokens in the public mode: the note, and the connectors for admins."""
-        refused = self._tokens_only(user, "MCP tokens")
+        """AI assistants without personal tokens: the connector steps (with Entra ID
+        without a pairing code), the note, and the connectors."""
+        refused = self._tokens_only(user, "AI assistants")
         if refused is None:
             return None
-        body = self._local_only_note() + await self._connectors(user)
-        return HTMLResponse(page("MCP tokens", body, user.get("username")))
+        shown = self._connectors_shown()
+        sessions, failed = await self._connector_sessions(user)
+        is_admin = ADMIN in (user.get("roles") or [])
+        public = self.settings.access_mode == "public"
+        body = (
+            self._pending(sessions, is_admin)
+            + (self._internet_steps(code=shown) if public else "")
+            + self._local_only_note()
+            + self._connector_list(sessions, failed, is_admin)
+        )
+        return HTMLResponse(page("AI assistants", body, user.get("username")))
+
+    def _internet_steps(self, *, code: bool = True) -> str:
+        """How a web assistant (Claude, Grok, ChatGPT) connects with OAuth (ADR 126)."""
+        last = (
+            "<li>Ask in a new chat: call whoami on xomtra. You get a six-digit code.</li>"
+            "<li>Enter the code above within an hour.</li>"
+            if code
+            else "<li>Ask in a new chat: call whoami on xomtra. It shows your name and role.</li>"
+        )
+        return (
+            oauth_flow() + "<ol><li>Add a custom connector in Claude, Grok or ChatGPT.</li>"
+            "<li>Enter this URL and leave client ID and secret empty:"
+            f"<input id=url class=token readonly value='{e(self._endpoint())}'></li>"
+            "<li>Sign in with your Home Assistant account.</li>" + last + "</ol>"
+        )
+
+    def _lan_steps(self, form: str, public: bool) -> str:
+        """How an app in the local network (Claude Desktop, Claude Code) connects with a
+        personal token; the token works from the internet too in the public mode (O16)."""
+        return (
+            token_flow() + "<ol><li>Issue a token below, one per device.</li>"
+            "<li>Copy it. It is shown only once.</li>"
+            "<li>Paste it into the app. The next page shows how.</li>"
+            "<li>Ask in a new chat: call whoami on xomtra. It shows your name and role.</li>"
+            "<li>Revoke the token when you stop using the device.</li></ol>"
+            + form
+            + (
+                "<p class=warn>The token also works from the internet. Keep its validity short.</p>"
+                if public
+                else ""
+            )
+        )
+
+    @staticmethod
+    def _via(chosen: str) -> str:
+        """The choice of the public mode: links, so that it works without a script."""
+        links = "".join(
+            f"<a href='{prefix()}/tokens?via={key}'"
+            f"{' aria-current=page' if key == chosen else ''}>{label}</a>"
+            for key, label in (
+                ("internet", "Access xomtra MCP from the internet (Claude, Grok, ChatGPT)"),
+                ("lan", "Access xomtra MCP from your LAN (Claude Desktop, Claude Code)"),
+            )
+        )
+        return f"<h2>Connect an AI assistant</h2><nav class=via>{links}</nav>"
+
+    def _pending(self, sessions: list[Any], is_admin: bool) -> str:
+        """Connectors waiting for their pairing code, on top of the page (ADR 132)."""
+        now = datetime.now(UTC)
+        disconnect = "access/disconnect" if is_admin else "connectors/disconnect"
+        cards = "".join(
+            f"<div class=row><span><b>{e(sess.name or sess.subject)}</b> · "
+            f"{e(sess.platform or 'unknown host')}</span>"
+            + self._confirm_form(sess.id, is_admin)
+            + f"<form method=post action='{prefix()}/{disconnect}'>"
+            f"<input type=hidden name=id value='{e(sess.id)}'>"
+            "<button class=secondary>Not mine</button></form></div>"
+            for sess in sessions
+            if sess.state == "pending"
+            and sess.active(now)
+            and sess.created_at > now - PENDING_HOURS
+        )
+        if not cards:
+            return ""
+        return (
+            "<section class=pending><h2>An assistant is waiting for its code</h2>"
+            "<p class=warn>Enter only a code from your own chat.</p>" + cards + "</section>"
+        )
 
     async def tokens_page(self, request: Request, user: dict[str, Any]) -> Response:
         refused = await self._public_tokens(user)
@@ -2004,7 +2083,8 @@ class AdminApp:
             items = await asyncio.to_thread(self.tokens.list, None if is_admin else mine or "")
         except TokenStoreError:
             return HTMLResponse(
-                page("MCP tokens", "<p class=bad>The token store is unavailable.</p>", None), 503
+                page("AI assistants", "<p class=bad>The token store is unavailable.</p>", None),
+                503,
             )
         roles = await self._role_cards(is_admin)
         days = "".join(
@@ -2040,7 +2120,7 @@ class AdminApp:
                     action,
                 ]
             )
-        listing = table(
+        listing = "<h2>Personal tokens</h2>" + table(
             [
                 "id",
                 "user",
@@ -2056,21 +2136,23 @@ class AdminApp:
             trusted_html={3, 8},
         )
         public = self._connectors_shown()
-        reach = (
-            "<p class=warn>In the public mode a token works from the internet too: give "
-            "it a short validity and revoke a token you no longer use.</p>"
-            if public
-            else ""
-        )
-        connectors = await self._connectors(user)
-        if not is_admin:
-            # My token (HLD kap. 12): the form and the own tokens; the page of a new token
-            # shows how to connect the client.
-            body = (
-                reach + "<p class=muted>Each device or app gets its own token. It is shown "
-                "once; only its hash is stored.</p>" + form + listing + connectors
+        sessions, failed = await self._connector_sessions(user)
+        if public:
+            # The public mode asks where the assistant runs (ADR 132): from the internet
+            # (OAuth connector) by default, from the LAN with a personal token.
+            via = "lan" if request.query_params.get("via") == "lan" else "internet"
+            guide = self._via(via) + (
+                self._lan_steps(form, public) if via == "lan" else self._internet_steps()
             )
-            return HTMLResponse(page("MCP tokens", body, user.get("username")))
+        else:
+            guide = self._lan_steps(form, public) + (
+                "<p class=muted>Only assistants on a computer in your local network can "
+                "connect. "
+                f"<a href='{prefix()}/connect'>How to connect Claude and other MCP clients</a>"
+                "</p>"
+                if is_admin
+                else ""
+            )
         ownerless = sum(1 for t in items if t.user_principal is None and t.active())
         body = (
             (
@@ -2078,28 +2160,22 @@ class AdminApp:
                 "users had roles). They keep their fixed role until they end, 30 days "
                 "after the upgrade at the latest (ADR 126): issue a new token for its user "
                 "and revoke the old one.</p>"
-                if ownerless
+                if ownerless and is_admin
                 else ""
             )
-            + "<p class=muted>Each device or app gets its own token. A token has your role in "
-            "xomtra, like a long-lived token in Home Assistant; you can limit it to the role "
-            "xomtra.Reader. A token is shown once; only its hash is stored. Revoked tokens "
-            "and changed roles take effect within 30 seconds.</p>"
-            + self._entra_note()
-            + (
-                reach
-                if public
-                else "<p class=muted>Only assistants on a computer in your local network can "
-                "connect, such as Claude Desktop and Claude Code; claude.ai on the web and "
-                f"ChatGPT cannot. <a href='{prefix()}/connect'>How to connect Claude and other "
-                "MCP clients</a></p>"
-            )
-            + token_flow()
-            + form
+            + self._pending(sessions, is_admin)
+            + (self._entra_note() if is_admin else "")
+            + guide
+            + self._connector_list(sessions, failed, is_admin)
             + listing
-            + connectors
+            + (
+                f"<p class=muted><a href='{prefix()}/platforms'>Allowed platforms</a>: only "
+                "assistants of these platforms can be confirmed.</p>"
+                if public and is_admin
+                else ""
+            )
         )
-        return HTMLResponse(page("MCP tokens", body, user.get("username")))
+        return HTMLResponse(page("AI assistants", body, user.get("username")))
 
     async def _role_cards(self, is_admin: bool) -> str:
         """The role of a new token (ADR 097): an admin limits it to Reader (the default)
@@ -2128,7 +2204,7 @@ class AdminApp:
         return {k: v[0].strip() for k, v in parse_qs(raw).items() if v}
 
     async def token_issue(self, request: Request, user: dict[str, Any]) -> Response:
-        refused = self._tokens_only(user, "MCP tokens")
+        refused = self._tokens_only(user, "AI assistants")
         if refused is not None or self.tokens is None:
             return refused or Response(status_code=404)
         form = await self._form(request)
@@ -2142,7 +2218,7 @@ class AdminApp:
             days = -1
         if not owner or not description or role not in TOKEN_ROLES or days not in TOKEN_DAYS:
             return HTMLResponse(
-                page("MCP tokens", "<p class=bad>Fill in all fields.</p>", user.get("username")),
+                page("AI assistants", "<p class=bad>Fill in all fields.</p>", user.get("username")),
                 400,
             )
         try:
@@ -2169,7 +2245,7 @@ class AdminApp:
         except (TokenStoreError, AuditError):
             return HTMLResponse(
                 page(
-                    "MCP tokens",
+                    "AI assistants",
                     "<p class=bad>Not issued: the token store or audit is unavailable.</p>",
                     user.get("username"),
                 ),
@@ -2180,14 +2256,12 @@ class AdminApp:
             "<strong>Copy it now, it is not shown again.</strong></p>"
             f"<p><input class=token readonly size=80 value='{e(token)}'></p>"
             + self._connect_help(token)
-            + "<p class=muted>claude.ai on the web and on phones connects through Anthropic's "
-            "servers and needs the public access mode (docs/setup/claude-connector.md).</p>"
-            + f"<p><a href='{prefix()}/tokens'>Back to tokens</a></p>"
+            + f"<p><a href='{prefix()}/tokens?via=lan'>Back to AI assistants</a></p>"
         )
         return HTMLResponse(page("New token", body, user.get("username")))
 
     async def token_revoke(self, request: Request, user: dict[str, Any]) -> Response:
-        refused = self._tokens_only(user, "MCP tokens")
+        refused = self._tokens_only(user, "AI assistants")
         if refused is not None or self.tokens is None:
             return refused or Response(status_code=404)
         token_id = (await self._form(request)).get("id", "")[:40]
@@ -2210,7 +2284,7 @@ class AdminApp:
         except (TokenStoreError, AuditError):
             return HTMLResponse(
                 page(
-                    "MCP tokens",
+                    "AI assistants",
                     "<p class=bad>The token store or audit is unavailable.</p>",
                     user.get("username"),
                 ),
@@ -2384,7 +2458,7 @@ class AdminApp:
             ],
         ]
         body = (
-            "<p class=muted>A user has one role; their MCP tokens and Claude connectors "
+            "<p class=muted>A user has one role; their MCP tokens and connectors "
             "have the same role. An admin may limit a token to xomtra.Reader.</p>"
             + table(["role", "sees", ""], rows, trusted_html={2})
             + "<p class=muted>As in the built-in policy; a policy file set with "
@@ -2443,9 +2517,8 @@ class AdminApp:
             )
         body = (
             "<p class=muted>An AI platform connects to xomtra as an OAuth connector. Any "
-            "platform may register; once xomtra asks to confirm connectors, only a "
-            "connector whose sign-in returns to a host switched on here can be confirmed. "
-            "Until then this list has no effect. Hosts match exactly, without subdomains. "
+            "platform may register; only a connector whose sign-in returns to a host "
+            "switched on here can be confirmed. Hosts match exactly, without subdomains. "
             "Switching a host off or removing it stops new confirmations; connectors "
             "already confirmed keep working until you disconnect them. Personal tokens do "
             "not depend on this list.</p>"
@@ -2518,23 +2591,31 @@ class AdminApp:
             and not self.ingress
         )
 
-    async def _connectors(self, user: dict[str, Any]) -> str:
-        """Signed-in connectors on the page MCP tokens: every connector for admins, the
-        own ones for everyone else (ADR 126 E); empty where connectors have no sessions."""
-        if not self._connectors_shown():
-            return ""
+    async def _connector_sessions(self, user: dict[str, Any]) -> tuple[list[Any], str]:
+        """Signed-in connectors: every connector for admins, the own ones for everyone
+        else (ADR 126 E); none where connectors have no sessions. The second value is the
+        error to show instead of them."""
         is_admin = ADMIN in (user.get("roles") or [])
         mine = user.get("principal")
-        if not is_admin and not mine:
-            return ""
+        if not self._connectors_shown() or (not is_admin and not mine):
+            return [], ""
         try:
             # Everyone else's own connectors by owner, not from the newest of all (N-047).
-            sessions = await asyncio.to_thread(self.access.sessions, None if is_admin else mine)
+            return await asyncio.to_thread(self.access.sessions, None if is_admin else mine), ""
         except AccessStoreError:
-            return "<p class=bad>The access store or audit is unavailable.</p>"
-        if not is_admin and not sessions:
-            return ""
-        return self._connectors_section(sessions, is_admin)
+            return [], "<p class=bad>The access store or audit is unavailable.</p>"
+
+    async def _connectors(self, user: dict[str, Any]) -> str:
+        """The connectors of ``user`` as on the page AI assistants."""
+        sessions, failed = await self._connector_sessions(user)
+        return self._connector_list(sessions, failed, ADMIN in (user.get("roles") or []))
+
+    def _connector_list(self, sessions: list[Any], failed: str, is_admin: bool) -> str:
+        """Signed-in connectors on the page AI assistants; empty where connectors have no
+        sessions, and for everyone else than an admin without one."""
+        if failed or not self._connectors_shown():
+            return failed
+        return self._connectors_section(sessions, is_admin) if sessions or is_admin else ""
 
     def _confirm_form(self, session_id: str, is_admin: bool) -> str:
         """The pairing code of a pending connector and, for admins, its role (O9: Reader
@@ -2562,13 +2643,12 @@ class AdminApp:
         for sess in sessions:
             pending = sess.state == "pending"
             if sess.active(now):
+                # A pending one is confirmed in the card on top of the page.
                 action = (
                     f"<form method=post action='{prefix()}/{disconnect}'>"
                     f"<input type=hidden name=id value='{e(sess.id)}'>"
                     "<button>Disconnect</button></form>"
                 )
-                if pending and sess.created_at > now - PENDING_HOURS:
-                    action = self._confirm_form(sess.id, is_admin) + action
             else:
                 action = "disconnected" if sess.revoked_at else "ended"
             session_rows.append(
@@ -2584,15 +2664,22 @@ class AdminApp:
                 ]
             )
         mfa = (
-            "Two-factor authentication in Home Assistant is required for the Claude "
-            "connector and the admin GUI."
+            "Two-factor authentication in Home Assistant is required for connectors "
+            "and the admin GUI."
             if self.settings.ha_require_mfa
             else "Two-factor authentication in Home Assistant is not required "
             "(XOMTRA_HA_REQUIRE_MFA=false)."
         )
         return (
-            "<h2>Claude connectors</h2>"
-            "<p class=muted>Each sign-in of the Claude connector, newest first. xomtra "
+            "<h2>Connected assistants</h2>"
+            + table(
+                ["user", "platform", "state", "role", "signed in", "ends", "last used", ""],
+                session_rows,
+                trusted_html={7},
+            )
+            + "<details><summary>How sign-in works</summary>"
+            "<p class=muted>Each sign-in of a connector (Claude, Grok or another "
+            "platform), newest first. xomtra "
             "keeps no Home Assistant token of the user: it is revoked right after the "
             "sign-in. Disconnect stops a sign-in within a minute.</p>"
             "<p class=muted>A pending connector has no access. Confirm it within an hour "
@@ -2608,12 +2695,7 @@ class AdminApp:
             "<p class=muted>While xomtra does not see the users of Home Assistant, a "
             "sign-in ends 30 days after it started at the latest.</p>"
             "<p class=muted>After it, the user connects again from a network where the "
-            "browser reaches Home Assistant.</p>"
-            + table(
-                ["user", "platform", "state", "role", "signed in", "ends", "last used", ""],
-                session_rows,
-                trusted_html={7},
-            )
+            "browser reaches Home Assistant.</p></details>"
         )
 
     async def access_role(self, request: Request, user: dict[str, Any]) -> Response:
@@ -2740,12 +2822,12 @@ class AdminApp:
                     raise
             await self._audit_confirmed(user, session_id, {**args, "result": result})
         except (AccessStoreError, AuditError):
-            return self._unavailable("MCP tokens")
+            return self._unavailable("AI assistants")
         if result == "ok":
             return RedirectResponse(f"{prefix()}/tokens", status_code=303)
         why = CONFIRM_REFUSED.get(result, "The connector cannot be confirmed.")
         body = f"<p class=bad>{e(why)}</p><p><a href='{prefix()}/tokens'>Back to tokens</a></p>"
-        return HTMLResponse(page("MCP tokens", body, user.get("username")), 400)
+        return HTMLResponse(page("AI assistants", body, user.get("username")), 400)
 
     async def _audit_confirmed(
         self, user: dict[str, Any], session_id: str, args: dict[str, Any]
@@ -2805,7 +2887,7 @@ class AdminApp:
                 error=None if done else "not found, not yours or already disconnected",
             )
         except (AccessStoreError, AuditError):
-            return self._unavailable("MCP tokens")
+            return self._unavailable("AI assistants")
         return RedirectResponse(f"{prefix()}/tokens", status_code=303)
 
     async def access_disconnect_user(self, request: Request, user: dict[str, Any]) -> Response:
@@ -2925,12 +3007,13 @@ class AdminApp:
         )
 
     async def connect_page(self, request: Request, user: dict[str, Any]) -> Response:
-        refused = self._local_only(user, "Connect clients")
+        refused = self._tokens_only(user, "Connect clients")
         if refused is not None:
             return refused
+        note = "" if self._connectors_shown() else CLIENTS_NOTE
         body = (
-            f"<p>Issue a personal token on <a href='{prefix()}/tokens'>MCP tokens</a> first, one "
-            "per person and device.</p>" + CLIENTS_NOTE + self._connect_help()
+            f"<p>Issue a personal token on <a href='{prefix()}/tokens?via=lan'>AI assistants"
+            "</a> first, one per person and device.</p>" + note + self._connect_help()
         )
         return HTMLResponse(page("Connect clients", body, user.get("username")))
 
