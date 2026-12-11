@@ -344,11 +344,11 @@ async def test_h1_policy_file_role_hiding_the_sensor(voice: DataAccess, tmp_path
     text = spoken(result)
     for word in ("Power", "Kitchen", "Front door lock", "Car parking spot", "Street address"):
         assert word not in text
-    # Its own denials apply (what it does not hide is its owner's call): the four
-    # anomalies outside sensor.* and lock.*, two changes, no correlation (all pair the
-    # hidden sensor.power).
+    # Its own denials apply (what it does not hide is its owner's call): the five
+    # anomalies outside sensor.* and lock.* (person, zone, camera, image, alarm), two
+    # changes, no correlation (all pair the hidden sensor.power).
     assert result["sentences"][0] == (
-        "In the last week the analysis found 4 unusual readings and 2 lasting changes."
+        "In the last week the analysis found 5 unusual readings and 2 lasting changes."
     )
 
 
@@ -499,18 +499,43 @@ ANALYSIS_RUN_SQL = {
 
 
 def _functions(tree: ast.Module) -> Iterator[tuple[str, ast.FunctionDef | ast.AsyncFunctionDef]]:
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            yield node.name, node
-        elif isinstance(node, ast.ClassDef):
-            for item in node.body:
-                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    yield f"{node.name}.{item.name}", item
+    """Every function at any depth (also under if/try, nested or in a class), with
+    its dotted path; a nested function is listed on its own and inside its parent."""
+
+    def walk(node: ast.AST, prefix: str) -> Iterator[tuple[str, Any]]:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                yield f"{prefix}{child.name}", child
+                yield from walk(child, f"{prefix}{child.name}.")
+            elif isinstance(child, ast.ClassDef):
+                yield from walk(child, f"{prefix}{child.name}.")
+            else:
+                yield from walk(child, prefix)
+
+    yield from walk(tree, "")
 
 
 def _opens_trusted(fn: ast.AST) -> bool:
-    # Any reference counts, also one handed on without a call.
-    return any(isinstance(n, ast.Attribute) and n.attr == "trusted_cursor" for n in ast.walk(fn))
+    """Any reference: an attribute or a bare name, also one handed on without a call,
+    and a string naming it (getattr). Nested functions are counted in their parent."""
+    for n in ast.walk(fn):
+        if isinstance(n, ast.Attribute) and n.attr == "trusted_cursor":
+            return True
+        if isinstance(n, ast.Name) and n.id == "trusted_cursor":
+            return True
+        text = n.value if isinstance(n, ast.Constant) and isinstance(n.value, str) else ""
+        if "trusted_cursor" in text or text.endswith("trusted_"):
+            return True
+    return False
+
+
+def _innermost(found: set[tuple[str, str]]) -> set[tuple[str, str]]:
+    """Drop a function whose reference is only inside a nested function it holds."""
+    return {
+        (mod, name)
+        for mod, name in found
+        if not any(m == mod and other.startswith(name + ".") for m, other in found)
+    }
 
 
 def _trusted_readers() -> set[tuple[str, str]]:
@@ -518,9 +543,9 @@ def _trusted_readers() -> set[tuple[str, str]]:
     for path in sorted(SRC.rglob("*.py")):
         rel = path.relative_to(SRC).as_posix()
         for name, fn in _functions(ast.parse(path.read_text("utf-8"))):
-            if _opens_trusted(fn):
+            if _opens_trusted(fn) and not isinstance(fn, ast.ClassDef):
                 found.add((rel, name))
-    return found
+    return _innermost(found)
 
 
 def test_pin_who_opens_the_trusted_cursor() -> None:
@@ -543,21 +568,33 @@ def _sql_text(node: ast.AST) -> str:
 
 
 def test_pin_analysis_run_reads_of_mcp_code() -> None:
-    """Outside the admin GUI only the two pinned statements read catalog.analysis_run,
-    and get_brief's is the aggregate max(run_at), nothing per run."""
-    seen: dict[str, list[str]] = {}
+    """Outside the admin GUI only the two pinned statements name catalog.analysis_run
+    (any case, any string, not only in a FROM), and get_brief's is the aggregate
+    max(run_at), nothing per run. Every statement of a function is compared."""
+    seen: dict[str, set[str]] = {}
     for path in sorted(SRC.rglob("*.py")):
         rel = path.relative_to(SRC).as_posix()
         if rel.startswith("admin/"):
             continue
-        for name, fn in _functions(ast.parse(path.read_text("utf-8"))):
-            for node in ast.walk(fn):
-                text = _sql_text(node)
-                if "analysis_run" in text and "FROM" in text:
-                    seen.setdefault(name, []).append(text)
-    # Nested nodes repeat the same text; keep the longest statement per function.
-    longest = {name: max(texts, key=len) for name, texts in seen.items()}
-    assert longest == ANALYSIS_RUN_SQL
+        tree = ast.parse(path.read_text("utf-8"))
+        for name, fn in _functions(tree):
+            texts = {t for node in ast.walk(fn) if "analysis_run" in (t := _sql_text(node)).lower()}
+            # Parts of one concatenated statement are inside the whole one.
+            whole = {t for t in texts if not any(t != o and t in o for o in texts)}
+            if whole:
+                seen[name] = whole
+        # Also a module-level constant naming the table (outside any function).
+        for node in tree.body:
+            if isinstance(node, (ast.Assign, ast.AnnAssign)):
+                for sub in ast.walk(node):
+                    text = _sql_text(sub)
+                    assert "analysis_run" not in text.lower() or "SELECT" not in text.upper(), (
+                        rel,
+                        text,
+                    )
+    # A nested function's statements also appear under its parent; keep the innermost.
+    inner = {n: t for n, t in seen.items() if not any(o.startswith(n + ".") for o in seen)}
+    assert inner == {name: {sql} for name, sql in ANALYSIS_RUN_SQL.items()}
 
 
 class _FakeCursor:
