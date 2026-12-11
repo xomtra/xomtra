@@ -350,7 +350,7 @@ def test_deleted_active_profile_is_logged(caplog: pytest.LogCaptureFixture) -> N
 # -- admin GUI (schema and point 4d) ---------------------------------------------------
 
 
-BASE = "https://xomtra.lan"
+BASE = "https://xomtra.example.org"
 
 
 def admin_client(
@@ -431,11 +431,14 @@ async def test_import_cannot_bring_origin_or_get_past_the_limit() -> None:
             n = len(store.profiles())
             assert (await post(client, action="create", name=f"P{n}")).status_code == 303
         over = {"xomtra_answer_sets": 1, "sets": [{"name": "One more", "text": "z"}]}
-        assert (await post(client, action="import", json=json.dumps(over))).status_code == 400
-        assert (
-            await post(client, action="duplicate", set="profile:default", name="Dup")
-        ).status_code == 400
-        assert (await post(client, action="create", name="Another")).status_code == 400
+        for form in (
+            {"action": "import", "json": json.dumps(over)},
+            {"action": "duplicate", "set": "profile:default", "name": "Dup"},
+            {"action": "create", "name": "Another"},
+        ):
+            refused = await post(client, **form)
+            assert refused.status_code == 400, form
+            assert f"At most {g.SETS_MAX} sets." in refused.text, form
     assert len(store.profiles()) == g.SETS_MAX
     # The imported "Default" is a new own profile next to the start one, not a takeover.
     assert store.get("profile:default").set.text.endswith("Answer first.")  # type: ignore[union-attr]
@@ -450,6 +453,7 @@ async def test_admin_cannot_delete_the_active_profile() -> None:
     async with admin_client(store) as client:
         refused = await post(client, action="delete", set="profile:default", confirm="1")
     assert refused.status_code == 400
+    assert "The active set cannot be deleted" in refused.text
     assert store.get("profile:default") is not None
 
 
@@ -468,9 +472,12 @@ async def test_admin_cannot_write_as_a_reserved_author(monkeypatch: pytest.Monke
         saved = await post(
             client, action="save", set="profile:default", name="Default", text="Mine."
         )
-        assert saved.status_code in {303, 400}
+        assert saved.status_code == 303
+    # The save happened (a new version with the text), but never as a reserved author.
     latest = store.versions("profile:default", 1)[0]
-    assert latest.changed_by is None or not latest.changed_by.startswith("xomtra:")
+    assert latest.text == "Mine."
+    assert latest.changed_by
+    assert not latest.changed_by.startswith("xomtra:")
 
 
 # -- over the real Data Lake (runs in CI; locally the DuckLake extension may be blocked) --

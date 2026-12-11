@@ -452,4 +452,7 @@ def test_unknown_active_id_after_the_upgrade_gives_nothing(
     assert q(connect, PROFILE, role=MCP) == []
     # The old function of 0.15 no longer resolves factory ids into text either.
     old = q(connect, "SELECT set_id, name, body FROM guidance.active_set()", role=MCP)
-    assert all(r[2] is None for r in old)
+    if set_id.startswith("factory:"):
+        assert old == [(set_id, None, None)]  # an id only, no text
+    else:
+        assert old == []
