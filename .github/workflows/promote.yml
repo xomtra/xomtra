@@ -57,15 +57,19 @@ jobs:
             || { echo "::error::$TAG is a draft or a pre-release"; exit 1; }
           published=$(date -d "$(jq -r .published_at <<<"$release")" +%s)
           age=$(( ($(date +%s) - published) / 3600 ))
+          # canary gate (ADR 130), tested by scripts/tests/test_promote_canary.py
           reason=$(tr -s '[:space:]' ' ' <<<"$CANARY_OVERRIDE" | sed 's/^ //; s/ $//')
           if [ "$age" -lt "$CANARY_HOURS" ]; then
             [ ${#reason} -ge 10 ] \
               || { echo "::error::$TAG was published ${age} h ago; the canary needs ${CANARY_HOURS} h (or a reason of at least 10 characters in canary_override)"; exit 1; }
-            echo "::warning::canary shortened to ${age} h by $GITHUB_ACTOR: $reason"
+            # The reason never goes into a workflow command: the runner decodes %0A there.
+            echo "::warning::canary shortened to ${age} h of ${CANARY_HOURS} h; the reason is in the job summary"
+            echo "Canary shortened by $GITHUB_ACTOR. Reason: $reason"
             { echo "### Canary shortened"; echo
               echo "$TAG promoted ${age} h after publishing (gate ${CANARY_HOURS} h) by \`$GITHUB_ACTOR\`."
-              echo; echo "Reason: $reason"; } >> "$GITHUB_STEP_SUMMARY"
+              echo; echo "Reason:"; echo; echo '```text'; printf '%s\n' "$reason"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
+          # end of the canary gate
           # Only a run of the reviewed staging: the release event of this tag, the run after
           # the workflow Release (main's file), or a manual run from main. A run dispatched
           # from another branch does not count.
