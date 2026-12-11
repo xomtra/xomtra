@@ -171,6 +171,11 @@ async def test_the_guides_per_mode(auth_mode: str, access_mode: str) -> None:
     assert (INTERNET_STEP in page) == public
     assert (CODE_STEP in page) == (public and auth_mode == "ha")
     assert (LAN_STEP in page) == (not public)
+    # The picture follows: no pairing code and no Home Assistant sign-in with Entra ID.
+    entra_public = public and auth_mode == "entra"
+    assert ("3 pairing code" in page) == (public and auth_mode == "ha")
+    assert ("Entra ID signs you in" in page) == entra_public
+    assert ("Sign in with your Home Assistant account." in page) == (public and not entra_public)
 
 
 @pytest.mark.parametrize(("auth_mode", "access_mode"), MODES)

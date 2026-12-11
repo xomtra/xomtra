@@ -361,13 +361,16 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
 - **Every page and action names its roles** and the server checks them on every
   request (deny by default, ADR 097 B): anything not named is for `xomtra.Admin`. A
   user with `xomtra.Reader` gets only the page My assistants (the form, their own MCP
-  tokens and connectors, no role choice, no links to admin pages; the page of a new token shows how to
-  connect the client); no settings, no audit log, no catalog or findings. A refusal is
+  tokens and connectors, no role choice, no links to admin pages; the page of a new
+  token shows how to connect the client); no settings, no audit log, no catalog or
+  findings. The guide for clients (`/connect`, every role) holds only the endpoint and a
+  placeholder token; it opens where `/mcp` takes personal tokens (the local mode and the
+  public mode with Home Assistant sign-in, ADR 126 O16) and shows a note elsewhere. A refusal is
   answered with 403 and written to the audit log. Old addresses of moved pages
   (`/findings`, `/access`, `/reader`) redirect only after this check, so another role
   gets 403 and not the new address. The connector sign-ins are listed on
-  AI assistants, all of them for admins only (the page is open to every role, the list checks the role
-  again).
+  AI assistants: all of them for admins, their own for everyone else (the page is open
+  to every role, the list checks the role again).
 - Sessions live in the database (`access.session`, ADR 098 N5): the cookie carries only
   the session id, every request reads the user's current role, sign-out ends the session
   and **Disconnect everywhere** on the page Users ends all sessions of a user.

@@ -656,10 +656,11 @@
    "2 sign-in": "2 přihlášení",
    "The app sends requests with the token to xomtra; xomtra answers from its own copy of the Home Assistant history, which it reads from Home Assistant.": "Aplikace posílá xomtře požadavky s tokenem; xomtra odpovídá z vlastní kopie historie Home Assistantu, kterou z Home Assistantu čte.",
    "App, xomtra and Home Assistant": "Aplikace, xomtra a Home Assistant",
-   "The AI assistant connects to xomtra, Home Assistant signs you in, and xomtra gives the assistant a pairing code.": "AI asistent se připojí k xomtře, Home Assistant tě přihlásí a xomtra dá asistentovi párovací kód.",
    "AI assistant, xomtra and Home Assistant": "AI asistent, xomtra a Home Assistant",
    "The app sends every request with the token (1); xomtra answers within the token's role (2). xomtra only reads Home Assistant (3); the app never talks to it.": "Aplikace posílá každý požadavek s tokenem (1); xomtra odpovídá v rámci role tokenu (2). xomtra Home Assistant jen čte (3); aplikace s ním nikdy nemluví.",
-   "The assistant connects with the URL (1), Home Assistant signs you in (2), and you confirm the assistant with its pairing code (3).": "Asistent se připojí přes URL (1), Home Assistant tě přihlásí (2) a asistenta potvrdíš jeho párovacím kódem (3)."
+   "The assistant connects with the URL (1), Home Assistant signs you in (2), and you confirm the assistant with its pairing code (3).": "Asistent se připojí přes URL (1), Home Assistant tě přihlásí (2) a asistenta potvrdíš jeho párovacím kódem (3).",
+   "Sign in with your Entra ID account.": "Přihlas se svým účtem Entra ID.",
+   "The assistant connects with the URL (1) and Entra ID signs you in (2).": "Asistent se připojí přes URL (1) a Entra ID tě přihlásí (2)."
   },
   "de": {
    "(max 300)": "(max. 300)",
@@ -1265,10 +1266,11 @@
    "2 sign-in": "2 Anmeldung",
    "The app sends requests with the token to xomtra; xomtra answers from its own copy of the Home Assistant history, which it reads from Home Assistant.": "Die App sendet Anfragen mit dem Token an xomtra; xomtra antwortet aus der eigenen Kopie der Home-Assistant-Historie, die es aus Home Assistant liest.",
    "App, xomtra and Home Assistant": "App, xomtra und Home Assistant",
-   "The AI assistant connects to xomtra, Home Assistant signs you in, and xomtra gives the assistant a pairing code.": "Der KI-Assistent verbindet sich mit xomtra, Home Assistant meldet dich an, und xomtra gibt dem Assistenten einen Kopplungscode.",
    "AI assistant, xomtra and Home Assistant": "KI-Assistent, xomtra und Home Assistant",
    "The app sends every request with the token (1); xomtra answers within the token's role (2). xomtra only reads Home Assistant (3); the app never talks to it.": "Die App sendet jede Anfrage mit dem Token (1); xomtra antwortet im Rahmen der Rolle des Tokens (2). xomtra liest Home Assistant nur (3); die App spricht nie mit ihm.",
-   "The assistant connects with the URL (1), Home Assistant signs you in (2), and you confirm the assistant with its pairing code (3).": "Der Assistent verbindet sich mit der URL (1), Home Assistant meldet dich an (2), und du bestätigst den Assistenten mit seinem Kopplungscode (3)."
+   "The assistant connects with the URL (1), Home Assistant signs you in (2), and you confirm the assistant with its pairing code (3).": "Der Assistent verbindet sich mit der URL (1), Home Assistant meldet dich an (2), und du bestätigst den Assistenten mit seinem Kopplungscode (3).",
+   "Sign in with your Entra ID account.": "Melde dich mit deinem Entra-ID-Konto an.",
+   "The assistant connects with the URL (1) and Entra ID signs you in (2).": "Der Assistent verbindet sich mit der URL (1), und Entra ID meldet dich an (2)."
   },
   "nl": {
    "(max 300)": "(max. 300)",
@@ -1872,10 +1874,11 @@
    "2 sign-in": "2 aanmelding",
    "The app sends requests with the token to xomtra; xomtra answers from its own copy of the Home Assistant history, which it reads from Home Assistant.": "De app stuurt verzoeken met het token naar xomtra; xomtra antwoordt uit een eigen kopie van de Home Assistant-geschiedenis, die het uit Home Assistant leest.",
    "App, xomtra and Home Assistant": "App, xomtra en Home Assistant",
-   "The AI assistant connects to xomtra, Home Assistant signs you in, and xomtra gives the assistant a pairing code.": "De AI-assistent maakt verbinding met xomtra, Home Assistant meldt je aan en xomtra geeft de assistent een koppelcode.",
    "AI assistant, xomtra and Home Assistant": "AI-assistent, xomtra en Home Assistant",
    "The app sends every request with the token (1); xomtra answers within the token's role (2). xomtra only reads Home Assistant (3); the app never talks to it.": "De app stuurt elk verzoek met het token (1); xomtra antwoordt binnen de rol van het token (2). xomtra leest Home Assistant alleen (3); de app praat er nooit mee.",
-   "The assistant connects with the URL (1), Home Assistant signs you in (2), and you confirm the assistant with its pairing code (3).": "De assistent maakt verbinding met de URL (1), Home Assistant meldt je aan (2) en je bevestigt de assistent met zijn koppelcode (3)."
+   "The assistant connects with the URL (1), Home Assistant signs you in (2), and you confirm the assistant with its pairing code (3).": "De assistent maakt verbinding met de URL (1), Home Assistant meldt je aan (2) en je bevestigt de assistent met zijn koppelcode (3).",
+   "Sign in with your Entra ID account.": "Meld je aan met je Entra ID-account.",
+   "The assistant connects with the URL (1) and Entra ID signs you in (2).": "De assistent maakt verbinding met de URL (1) en Entra ID meldt je aan (2)."
   },
   "pl": {
    "(max 300)": "(maks. 300)",
@@ -2481,10 +2484,11 @@
    "2 sign-in": "2 logowanie",
    "The app sends requests with the token to xomtra; xomtra answers from its own copy of the Home Assistant history, which it reads from Home Assistant.": "Aplikacja wysyła do xomtry zapytania z tokenem; xomtra odpowiada z własnej kopii historii Home Assistanta, którą z niego czyta.",
    "App, xomtra and Home Assistant": "Aplikacja, xomtra i Home Assistant",
-   "The AI assistant connects to xomtra, Home Assistant signs you in, and xomtra gives the assistant a pairing code.": "Asystent AI łączy się z xomtrą, Home Assistant cię loguje, a xomtra daje asystentowi kod parowania.",
    "AI assistant, xomtra and Home Assistant": "Asystent AI, xomtra i Home Assistant",
    "The app sends every request with the token (1); xomtra answers within the token's role (2). xomtra only reads Home Assistant (3); the app never talks to it.": "Aplikacja wysyła każde zapytanie z tokenem (1); xomtra odpowiada w ramach roli tokenu (2). xomtra tylko czyta Home Assistanta (3); aplikacja nigdy się z nim nie łączy.",
-   "The assistant connects with the URL (1), Home Assistant signs you in (2), and you confirm the assistant with its pairing code (3).": "Asystent łączy się przez URL (1), Home Assistant cię loguje (2), a ty potwierdzasz asystenta jego kodem parowania (3)."
+   "The assistant connects with the URL (1), Home Assistant signs you in (2), and you confirm the assistant with its pairing code (3).": "Asystent łączy się przez URL (1), Home Assistant cię loguje (2), a ty potwierdzasz asystenta jego kodem parowania (3).",
+   "Sign in with your Entra ID account.": "Zaloguj się swoim kontem Entra ID.",
+   "The assistant connects with the URL (1) and Entra ID signs you in (2).": "Asystent łączy się przez URL (1), a Entra ID cię loguje (2)."
   }
  },
  "th": {

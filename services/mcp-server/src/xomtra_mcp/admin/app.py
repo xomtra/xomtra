@@ -1992,20 +1992,27 @@ class AdminApp:
         refused = self._tokens_only(user, "AI assistants")
         if refused is None:
             return None
-        shown = self._connectors_shown()
+        # Connectors have a pairing code only with HA sign-in; Entra ID confirms none.
+        code = self._connectors_shown()
         sessions, failed = await self._connector_sessions(user)
         is_admin = ADMIN in (user.get("roles") or [])
         public = self.settings.access_mode == "public"
         body = (
             self._pending(sessions, is_admin)
-            + (self._internet_steps(code=shown) if public else "")
+            + (self._internet_steps(code=code) if public else "")
             + self._local_only_note()
             + self._connector_list(sessions, failed, is_admin)
         )
         return HTMLResponse(page("AI assistants", body, user.get("username")))
 
     def _internet_steps(self, *, code: bool = True) -> str:
-        """How a web assistant (Claude, Grok, ChatGPT) connects with OAuth (ADR 126)."""
+        """How a web assistant (Claude, Grok, ChatGPT) connects with OAuth (ADR 126):
+        with HA sign-in and a pairing code, else (Entra ID) without one."""
+        sign_in = (
+            "<li>Sign in with your Home Assistant account.</li>"
+            if code
+            else "<li>Sign in with your Entra ID account.</li>"
+        )
         last = (
             "<li>Ask in a new chat: call whoami on xomtra. You get a six-digit code.</li>"
             "<li>Enter the code above within an hour.</li>"
@@ -2013,10 +2020,13 @@ class AdminApp:
             else "<li>Ask in a new chat: call whoami on xomtra. It shows your name and role.</li>"
         )
         return (
-            oauth_flow() + "<ol><li>Add a custom connector in Claude, Grok or ChatGPT.</li>"
+            oauth_flow(code=code)
+            + "<ol><li>Add a custom connector in Claude, Grok or ChatGPT.</li>"
             "<li>Enter this URL and leave client ID and secret empty:"
             f"<input id=url class=token readonly value='{e(self._endpoint())}'></li>"
-            "<li>Sign in with your Home Assistant account.</li>" + last + "</ol>"
+            + sign_in
+            + last
+            + "</ol>"
         )
 
     def _lan_steps(self, form: str, public: bool) -> str:
@@ -2120,7 +2130,17 @@ class AdminApp:
                     action,
                 ]
             )
-        listing = "<h2>Personal tokens</h2>" + table(
+        listing = (
+            "<h2>Personal tokens</h2>"
+            + (
+                "<p class=muted>Each device or app gets its own token. A token has your role "
+                "in xomtra, like a long-lived token in Home Assistant; you can limit it to the "
+                "role xomtra.Reader. A token is shown once; only its hash is stored. Revoked "
+                "tokens and changed roles take effect within 30 seconds.</p>"
+                if is_admin
+                else ""
+            )
+        ) + table(
             [
                 "id",
                 "user",

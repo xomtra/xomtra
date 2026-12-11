@@ -640,27 +640,35 @@ def token_flow() -> str:
     )
 
 
-def oauth_flow() -> str:
-    """How a connector of a web assistant signs in (ADR 126, page AI assistants).
+def oauth_flow(*, code: bool = True) -> str:
+    """How a connector of a web assistant signs in (ADR 126, page AI assistants): with
+    Home Assistant and a pairing code, or (``code=False``) with Entra ID and none.
 
     The xomtra box jumps to the URL to copy (``#url``); the arrow labels sit above and
     below the boxes as in :func:`token_flow`.
     """
+    idp = SIGN_IN if code else ("Entra ID", SIGN_IN[1][:1], "")
+    back_w = _line("ln", "oa", "M341 160H282") + _label(280, 234, "3 pairing code")
+    back_t = _line("ln", "pa", "M230 206V138") + _label(238, 172, "3 code")
+    caption = (
+        "The assistant connects with the URL (1), Home Assistant signs you in (2), and you "
+        "confirm the assistant with its pairing code (3)."
+        if code
+        else "The assistant connects with the URL (1) and Entra ID signs you in (2)."
+    )
     top = 58
     wide = (
         f"<svg class='wide' viewBox='0 0 960 {top + 214}' role='img' aria-labelledby='oflow-t'>"
-        "<title id='oflow-t'>The AI assistant connects to xomtra, Home Assistant signs you "
-        "in, and xomtra gives the assistant a pairing code.</title>"
+        f"<title id='oflow-t'>{caption}</title>"
         + _defs("o")
         + _box(4, top, 270, 150, title=WEB[0], lines=WEB[1])
         + _box(345, top, 270, 150, title=XOMTRA[0], lines=("MCP server",), us=True)
-        + _box(686, top, 270, 150, title=SIGN_IN[0], lines=SIGN_IN[1])
+        + _box(686, top, 270, 150, title=idp[0], lines=idp[1])
         + _hotspot(363, top + 104, 170, "#url", "Copy the URL")
         + _line("ln req", "ob", f"M278 {top + 48}H339")
         + _label(280, 22, "1 connector")
         + _label(280, 38, "+ URL")
-        + _line("ln", "oa", f"M341 {top + 102}H282")
-        + _label(280, top + 176, "3 pairing code")
+        + (back_w if code else "")
         + _line("ln req", "ob", f"M621 {top + 75}H680")
         + _label(621, 22, "2 sign-in")
         + "</svg>"
@@ -672,18 +680,13 @@ def oauth_flow() -> str:
         + _defs("p")
         + _box(20, 0, 290, 130, title=WEB[0], lines=WEB[1])
         + _box(20, 210, 290, 150, title=XOMTRA[0], lines=("MCP server",), us=True)
-        + _box(20, 440, 290, 120, title=SIGN_IN[0], lines=SIGN_IN[1])
+        + _box(20, 440, 290, 120, title=idp[0], lines=idp[1])
         + _hotspot(38, 316, 170, "#url", "Copy the URL")
         + _line("ln req", "pb", "M110 134V204")
         + _label(120, 172, "1 connector")
-        + _line("ln", "pa", "M230 206V138")
-        + _label(238, 172, "3 code")
+        + (back_t if code else "")
         + _line("ln req", "pb", "M165 366V436")
         + _label(175, 405, "2 sign-in")
         + "</svg>"
     )
-    return (
-        f"<figure class='flow'>{wide}{tall}<figcaption>The assistant connects with the URL "
-        "(1), Home Assistant signs you in (2), and you confirm the assistant with its "
-        "pairing code (3).</figcaption></figure>"
-    )
+    return f"<figure class='flow'>{wide}{tall}<figcaption>{caption}</figcaption></figure>"
