@@ -197,7 +197,7 @@ Goal: the most relevant answer from this house's data, as short as possible.
 WHERE NOT EXISTS (SELECT 1 FROM guidance.answer_set_version v WHERE v.set_id = p.id);
 
 -- Custom sets get the basic rules first (ADR 131 4b): a new version, undone in the
--- history. A set that already has the heading is skipped; one that would grow over
+-- history. A set that already has the heading (any line end) is skipped; one that would grow over
 -- 8000 characters stays as it is and is marked for review.
 WITH latest AS (
   SELECT DISTINCT ON (v.set_id) v.set_id, v.name, v.description, v.body
@@ -209,7 +209,7 @@ WITH latest AS (
   SELECT l.*, (SELECT x.body FROM guidance.answer_set_version x
                WHERE x.set_id = 'profile:basic' ORDER BY x.id LIMIT 1) AS basic
   FROM latest l
-  WHERE l.body !~* '(^|\n)[ \t]*##[ \t]+basic rules[ \t]*(\n|$)'
+  WHERE l.body !~* '(^|\n)[ \t]*##[ \t]+basic rules[ \t\r]*(\r?\n|$)'
 ), marked AS (
   UPDATE guidance.answer_set s SET needs_review = true
   FROM todo t
