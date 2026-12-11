@@ -31,6 +31,7 @@ async def test_reader_brief_leaves_out_hidden_entities(data: DataAccess) -> None
     reader = await call(server(data, READER), "get_brief", period="week")
     assert "Jana" in admin["speech"]  # the anomaly a3 and the correlation f2
     assert "Jana" not in reader["speech"]
+    assert "Energie in Technická was higher than usual." in reader["sentences"]
     assert "pattern" not in reader["speech"]  # f2 is hidden, f3 trivial
 
 
@@ -42,9 +43,9 @@ def test_brief_without_findings_view(data: DataAccess) -> None:
         max_rows=10,
         known_views=frozenset({"catalog_entity", "catalog_finding"}),
     )
-    result = data.get_brief(access)
-    assert result["sentences"][0] == "There are no analysis results to report yet."
-    assert "Energie" not in result["speech"]
+    result = data.get_brief(access, now=datetime.now(UTC) + timedelta(days=5))
+    # No finding and no time of the last run (the stale note) without catalog_finding.
+    assert result["sentences"] == ["There are no analysis results to report yet."]
 
 
 def test_brief_with_zero_row_limit_reads_nothing(data: DataAccess) -> None:
@@ -139,6 +140,16 @@ def test_compose_warns_when_analysis_is_stale() -> None:
 def test_compose_ignores_unknown_finding_types() -> None:
     out = compose([{"finding_type": "drift"}], {"drift": 2}, period="day", last_run=NOW, now=NOW)
     assert out == ["Nothing new or unusual in the last day."]
+
+
+def test_compose_drops_non_finite_values_and_negative_zero() -> None:
+    row = finding("anomaly", metric="mean", score=1, observed=float("inf"), expected=1.0)
+    assert "inf" not in compose([row], {"anomaly": 1}, period="day", last_run=NOW, now=NOW)[1]
+    row = finding("anomaly", metric="mean", score=-1, observed=-0.04, expected=1.0, unit="°C")
+    assert (
+        "about 0 °C instead of 1 °C"
+        in compose([row], {"anomaly": 1}, period="day", last_run=NOW, now=NOW)[1]
+    )
 
 
 def test_compose_shortens_long_names() -> None:

@@ -7,6 +7,7 @@ filtered views (``DataAccess.get_brief``), so a hidden entity is never in them.
 
 from __future__ import annotations
 
+import math
 import re
 from datetime import datetime, timedelta
 from typing import Any
@@ -111,12 +112,13 @@ def _number(value: Any) -> float | None:
         number = float(value)
     except (TypeError, ValueError):
         return None
-    return number if number == number else None  # NaN  # noqa: PLR0124
+    return number if math.isfinite(number) else None
 
 
 def _fmt(value: float) -> str:
     text = f"{value:.0f}" if abs(value) >= 100 else f"{value:.1f}"
-    return text.removesuffix(".0")
+    text = text.removesuffix(".0")
+    return "0" if text in {"-0", "-0.0"} else text
 
 
 def _count(n: int, one: str, many: str) -> str:

@@ -32,8 +32,9 @@ short English sentences in `speech` (the assistant says them in the user's langu
 a count of the new unusual readings, lasting changes and patterns, up to three of
 them by entity name and area, and a note when the last analysis is older than
 36 hours. It reads only the views of the caller's role: without `catalog_finding` it
-mentions no finding, entities hidden by the role never appear, and the rows read are
-capped by the role's row limit. Values are spoken only for measurements. Remove the tool
+mentions no finding, entities hidden by the role never appear, and the findings it
+names are read under the role's row limit (the counts cover all visible findings).
+Values are spoken only for measurements. Remove the tool
 from a role in the policy file to turn it off for that role.
 
 ## Catalog
