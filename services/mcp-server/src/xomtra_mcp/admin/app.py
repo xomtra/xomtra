@@ -397,6 +397,11 @@ _POST_FORM = re.compile(rb"<form\b[^>]*\bmethod=[\"']?post\b[^>]*>", re.IGNORECA
 TOKEN_MODES = {("local", m) for m in ("ha", "entra", "ingress", "none")} | {("public", "ha")}
 
 
+def _not_mine(sess: Any, mine: str | None) -> str:
+    """The label of the disconnect button on the pending card."""
+    return "Not mine" if principal(sess.idp, sess.subject) == mine else "Disconnect"
+
+
 class AdminApp:
     # The news job of this process (set by start_news), for an admin's "check now".
     _news_job: NewsJob | None = None
@@ -1998,7 +2003,7 @@ class AdminApp:
         is_admin = ADMIN in (user.get("roles") or [])
         public = self.settings.access_mode == "public"
         body = (
-            self._pending(sessions, is_admin)
+            self._pending(sessions, is_admin, user.get("principal"))
             + (self._internet_steps(code=code) if public else "")
             + self._local_only_note()
             + self._connector_list(sessions, failed, is_admin)
@@ -2015,7 +2020,7 @@ class AdminApp:
         )
         last = (
             "<li>Ask in a new chat: call whoami on xomtra. You get a six-digit code.</li>"
-            "<li>Enter the code above within an hour.</li>"
+            "<li>Within an hour, reload this page and enter the code in the card on top.</li>"
             if code
             else "<li>Ask in a new chat: call whoami on xomtra. It shows your name and role.</li>"
         )
@@ -2054,13 +2059,14 @@ class AdminApp:
             f"{' aria-current=page' if key == chosen else ''}>{label}</a>"
             for key, label in (
                 ("internet", "Access xomtra MCP from the internet (Claude, Grok, ChatGPT)"),
-                ("lan", "Access xomtra MCP from your LAN (Claude Desktop, Claude Code)"),
+                ("lan", "Access xomtra MCP from your LAN (Claude Desktop, Claude Code, scripts)"),
             )
         )
         return f"<h2>Connect an AI assistant</h2><nav class=via>{links}</nav>"
 
-    def _pending(self, sessions: list[Any], is_admin: bool) -> str:
-        """Connectors waiting for their pairing code, on top of the page (ADR 132)."""
+    def _pending(self, sessions: list[Any], is_admin: bool, mine: str | None) -> str:
+        """Connectors waiting for their pairing code, on top of the page (ADR 132). An
+        admin sees everyone's: those of others are disconnected, not "not mine"."""
         now = datetime.now(UTC)
         disconnect = "access/disconnect" if is_admin else "connectors/disconnect"
         cards = "".join(
@@ -2069,7 +2075,7 @@ class AdminApp:
             + self._confirm_form(sess.id, is_admin)
             + f"<form method=post action='{prefix()}/{disconnect}'>"
             f"<input type=hidden name=id value='{e(sess.id)}'>"
-            "<button class=secondary>Not mine</button></form></div>"
+            f"<button class=secondary>{_not_mine(sess, mine)}</button></form></div>"
             for sess in sessions
             if sess.state == "pending"
             and sess.active(now)
@@ -2183,7 +2189,7 @@ class AdminApp:
                 if ownerless and is_admin
                 else ""
             )
-            + self._pending(sessions, is_admin)
+            + self._pending(sessions, is_admin, user.get("principal"))
             + (self._entra_note() if is_admin else "")
             + guide
             + self._connector_list(sessions, failed, is_admin)
@@ -2965,7 +2971,8 @@ class AdminApp:
         tok = token or "xmt_..."
         origin = urlparse(url)
         ca = f"{origin.scheme}://{origin.netloc}/xomtra-ca.crt"
-        tls = origin.scheme == "https"
+        # The own certificate exists only in the local mode; a public one needs no hint.
+        tls = origin.scheme == "https" and self.settings.access_mode == "local"
         pinned = tls and self._bundles_ca()
         server = json.dumps(
             {
