@@ -543,7 +543,7 @@ def _trusted_readers() -> set[tuple[str, str]]:
     for path in sorted(SRC.rglob("*.py")):
         rel = path.relative_to(SRC).as_posix()
         for name, fn in _functions(ast.parse(path.read_text("utf-8"))):
-            if _opens_trusted(fn) and not isinstance(fn, ast.ClassDef):
+            if _opens_trusted(fn):
                 found.add((rel, name))
     return _innermost(found)
 
@@ -583,15 +583,11 @@ def test_pin_analysis_run_reads_of_mcp_code() -> None:
             whole = {t for t in texts if not any(t != o and t in o for o in texts)}
             if whole:
                 seen[name] = whole
-        # Also a module-level constant naming the table (outside any function).
-        for node in tree.body:
-            if isinstance(node, (ast.Assign, ast.AnnAssign)):
-                for sub in ast.walk(node):
-                    text = _sql_text(sub)
-                    assert "analysis_run" not in text.lower() or "SELECT" not in text.upper(), (
-                        rel,
-                        text,
-                    )
+        # Anywhere in the module (class body, if block, expression, constant): no
+        # statement on the run table besides the pinned ones.
+        everywhere = {t for n in ast.walk(tree) if "analysis_run" in (t := _sql_text(n)).lower()}
+        outer = {t for t in everywhere if not any(t != o and t in o for o in everywhere)}
+        assert outer <= set(ANALYSIS_RUN_SQL.values()), (rel, outer)
     # A nested function's statements also appear under its parent; keep the innermost.
     inner = {n: t for n, t in seen.items() if not any(o.startswith(n + ".") for o in seen)}
     assert inner == {name: {sql} for name, sql in ANALYSIS_RUN_SQL.items()}
