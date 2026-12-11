@@ -1,16 +1,19 @@
-# Access from the internet (Claude connector, OAuth)
+# Access from the internet (Grok, Claude and other connectors, OAuth)
 
 **Advanced, optional.** Most installations do not need this: Claude Desktop, Claude Code
 and other MCP clients at home (or over your VPN) use the
 [local access](local-access.md) that the [Docker Compose install](docker.md) sets up
-by default. Follow this guide only if you want **claude.ai on the web and on the phone**,
-also away from home. Those connect from Anthropic's servers, so xomtra needs a public
-`https://` address, a publicly trusted certificate and an OAuth sign-in.
+by default. Follow this guide only if you want **claude.ai, grok.com or another AI
+platform on the web and on the phone**, also away from home. Those connect from their
+own servers, so xomtra needs a public `https://` address, a publicly trusted certificate
+and an OAuth sign-in.
 
-Public access mode (`XOMTRA_ACCESS_MODE=public`): Claude reaches xomtra through
-Anthropic's servers and you sign in with a [Home Assistant account](ha-login.md)
-(default, ADR 081) or, optionally, with Entra ID (`XOMTRA_AUTH_MODE=entra`,
-[guide](entra-app-registration.md)).
+Public reach (`XOMTRA_PUBLIC_REACH=direct`, formerly `XOMTRA_ACCESS_MODE=public`): a
+port 443 forwarded on your router, with a fixed or a dynamic public IPv4 address (not
+CGNAT). You sign in with a [Home Assistant account](ha-login.md) (default, ADR 081):
+then any OAuth platform can add a connector, and each connector gets data only after you
+confirm it with a pairing code (ADR 126 E). With Entra ID (`XOMTRA_AUTH_MODE=entra`,
+[guide](entra-app-registration.md)) only Claude's servers reach `/mcp` for now.
 
 ## One access mode at a time
 
@@ -18,8 +21,8 @@ An installation runs **either** local **or** public access, never both:
 
 | | Local (default) | Public |
 | --- | --- | --- |
-| Who connects to `/mcp` | MCP clients in your LAN or VPN (`LAN_CIDR`) | only Claude's servers (`CLAUDE_IP_RANGES`) |
-| Sign-in of MCP clients | personal tokens `xmt_…` (page **MCP tokens**) | OAuth: Claude registers itself, you sign in with your HA account (2FA) |
+| Who connects to `/mcp` | MCP clients in your LAN or VPN (`LAN_CIDR`) | Home Assistant sign-in: any client, data only after confirmation; Entra ID: only Claude's servers (`CLAUDE_IP_RANGES`) |
+| Sign-in of MCP clients | personal tokens `xmt_…` (page **MCP tokens**) | OAuth: the platform registers itself, you sign in with your HA account (2FA) and confirm the connector; with HA also personal tokens |
 | Certificate | Caddy's own local CA | Let's Encrypt (ACME DNS-01 at Cloudflare) |
 | Reachable from the internet | no | port 443 |
 | Admin GUI | `https://<local-host>/admin/` from `ADMIN_CIDR` | `https://<public-host>/admin/` from `ADMIN_CIDR` |
@@ -45,13 +48,12 @@ fixed combination: admin through HA Ingress, MCP with personal tokens.)
 
 What changes when you switch to public:
 
-- Claude Desktop extensions and Claude Code with personal tokens **stop working** for
-  now: Caddy lets `/mcp` through only from Claude's IP ranges. Use the claude.ai connector
-  instead (it also appears in Claude Desktop when you are signed in with the same
-  account). With the Home Assistant sign-in `/mcp` takes personal tokens in the public
-  mode too, so once the public reach replaces the IP filter (ADR 126), Claude Code
-  connects with a personal token. (Not verified yet: a connector sign-in of Claude Code
-  would likely register a `localhost` callback, which the client rules refuse.)
+- With the Home Assistant sign-in, Claude Desktop extensions and Claude Code keep
+  working with a personal token against `https://<public-host>/mcp`, at home and away.
+  (Not verified yet: a connector sign-in of Claude Code would likely register a
+  `localhost` callback, which the client rules refuse; use a personal token.) With
+  Entra ID they **stop working**: Caddy lets `/mcp` through only from Claude's IP
+  ranges; use the claude.ai connector instead.
 - With the Home Assistant sign-in, the page **MCP tokens** lists, issues and revokes
   personal tokens, with the time and client address of their last use and a warning that
   a token works from the internet, and lists the sign-ins of the Claude connector with
@@ -70,7 +72,9 @@ All of these are required; the details and the reasons are in
    (steps 1–2 there, in the local mode). Start locally, check that it works, then switch.
 2. **Your own domain** with its DNS at **Cloudflare** (the free plan is enough) and an
    A record for xomtra pointing to the public IPv4 address of your home network
-   (static, or kept up to date by DDNS; not CGNAT).
+   (static, or kept up to date by DDNS, see [dynamic IP](#dynamic-ip-ddns); not CGNAT:
+   if the router's WAN address differs from what `curl -4 ifconfig.me` shows, a port
+   forward cannot work).
 3. **Port forward** on the router: TCP 443 from the WAN to the machine. No port 80.
 4. Home Assistant users who will connect have **two-factor authentication**
    ([HA sign-in](ha-login.md#who-gets-in-adr-081)).
@@ -82,17 +86,64 @@ Traffic path: Internet → router port forward 443 → machine → Caddy (TLS, I
 
 1. **DNS (Cloudflare):** `A <public-host> → <public-ip>`, proxy status **DNS only**
    (grey cloud). With the orange cloud Caddy would see Cloudflare's addresses instead of
-   Claude's and the IP rules could not work.
+   the clients' and the IP rules and request limits could not work. With a dynamic
+   address keep the record current, see [dynamic IP](#dynamic-ip-ddns).
 2. **Cloudflare API token** for the certificate (ACME DNS-01), limited to your zone:
    see [Cloudflare API token](#cloudflare-api-token) below.
-3. **Claude's IP ranges** (`CLAUDE_IP_RANGES`): see [Claude's IP ranges](#claudes-ip-ranges)
-   below.
+3. **Entra ID only, Claude's IP ranges** (`CLAUDE_IP_RANGES`): see
+   [Claude's IP ranges](#claudes-ip-ranges) below. With the Home Assistant sign-in skip it.
 4. **Router:** port forward TCP 443 from the WAN to the machine, port 443.
 5. **The admin GUI from your LAN:** it moves to `https://<public-host>/admin/` and stays
    limited to `ADMIN_CIDR`. Set it to your admin machine's network only (the default,
    the private ranges without 172.16.0.0/12, is meant for the local mode). Your computer must reach that
    name at the machine: a local DNS record for `<public-host>` pointing to the machine's
-   LAN address (router, Pi-hole; recommended), or NAT loopback in the router.
+   LAN address (router, Pi-hole; recommended), or NAT loopback in the router. With NAT
+   loopback many routers also rewrite the source address (SNAT): Caddy then sees the
+   router's LAN address instead of your computer's, and `ADMIN_CIDR` would have to
+   include the router, which lets in every device that goes the same way. Prefer the
+   local DNS record.
+
+### Dynamic IP (DDNS)
+
+With a dynamic public address the A record must follow it. Either way works; use one:
+
+- **The router** updates the record, if it supports Cloudflare (many do, some only
+  through a custom DDNS URL). Nothing to change in xomtra.
+- **The `ddns` service** of the compose installation
+  ([favonia/cloudflare-ddns](https://github.com/favonia/cloudflare-ddns), pinned by
+  digest) checks the address every few minutes and updates the A record of
+  `XOMTRA_PUBLIC_HOST`, DNS only, IPv4 only. It needs a **second** Cloudflare token
+  (`Zone → DNS → Edit` on your zone, created like the [certificate token](#cloudflare-api-token)),
+  never the certificate one. Cloudflare cannot limit a token to one record: whoever has it
+  can change every record of the zone, so a zone just for xomtra is recommended. The
+  token lives in a file, not in `.env`, readable only by the service:
+
+  ```bash
+  (
+  set -eu
+  D=$(docker ps -a --filter label=com.docker.compose.project=xomtra \
+    --format '{{.Label "com.docker.compose.project.working_dir"}}' | head -n 1)
+  case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" >&2; exit 1;; esac
+  cd "$D"
+  trap 'stty echo < /dev/tty' EXIT
+  trap 'exit 130' INT TERM HUP
+  printf 'Cloudflare DDNS token (input hidden): ' > /dev/tty
+  stty -echo < /dev/tty
+  IFS= read -r T < /dev/tty
+  stty echo < /dev/tty
+  echo > /dev/tty
+  case "$T" in ""|*[!A-Za-z0-9_-]*) echo "ERROR: that is not a Cloudflare API token" >&2; exit 1;; esac
+  install -d -m 700 secrets
+  (umask 077; printf '%s\n' "$T" > secrets/ddns-cloudflare-token)
+  sudo chown 65534:65534 secrets/ddns-cloudflare-token
+  docker compose --profile ddns up -d ddns
+  sleep 10
+  docker compose logs ddns | tail -n 5
+  )
+  ```
+
+  The log shows the address it found and whether the record was updated. Without
+  `--profile ddns` the service does not run; to stop it, `docker compose stop ddns`.
 
 ### Cloudflare API token
 
@@ -165,10 +216,13 @@ edit DNS shows at the first certificate (`certificate obtained` in the Caddy log
 
 ### Claude's IP ranges
 
+**Entra ID only.** With the Home Assistant sign-in and `XOMTRA_PUBLIC_REACH=direct`
+Caddy ignores this value (it says so at start) and you can skip this section.
+
 claude.ai does not reach xomtra from your browser but from Anthropic's servers: they
-register the connector, fetch tokens and call `/mcp`. Caddy lets those paths through
-only from the addresses in `CLAUDE_IP_RANGES` and answers everyone else with `403`. The
-value is a space separated list of CIDR ranges.
+register the connector, fetch tokens and call `/mcp`. With Entra ID Caddy lets those
+paths through only from the addresses in `CLAUDE_IP_RANGES` and answers everyone else
+with `403`. The value is a space separated list of CIDR ranges.
 
 Anthropic publishes the ranges in its documentation:
 [IP addresses → Outbound IP addresses](https://platform.claude.com/docs/en/api/ip-addresses),
@@ -217,17 +271,19 @@ grep '^CLAUDE_IP_RANGES=' .env
 )
 ```
 
-## 2. Switch to the public mode
+## 2. Switch to the public reach
 
 Save the Cloudflare token first ([block above](#cloudflare-api-token)). Then in
-`~/xomtra/deploy/compose` add to `.env` (keep the `*_IMAGE` lines you pinned):
+`~/xomtra/deploy/compose` set in `.env` (keep the `*_IMAGE` lines you pinned; remove an
+older `XOMTRA_ACCESS_MODE` line, both set to different modes stop the start):
 
 ```bash
-XOMTRA_ACCESS_MODE=public
+XOMTRA_PUBLIC_REACH=direct
+XOMTRA_AUTH_MODE=ha
 XOMTRA_PUBLIC_HOST=<public-host>
 ACME_EMAIL=<your e-mail for Let's Encrypt>
-# Claude's outbound ranges, see "Claude's IP ranges" above (state 2026-12-01)
-CLAUDE_IP_RANGES=160.79.104.0/21 153.61.208.0/20
+# Entra ID only: Claude's outbound ranges, see "Claude's IP ranges" above
+#CLAUDE_IP_RANGES=160.79.104.0/21 153.61.208.0/20
 # Home Assistant as this machine reaches it, the same URL as in the admin GUI
 XOMTRA_HA_URL=http://<ha-address>:8123
 # limit the admin GUI to your admin machine's network
@@ -245,30 +301,43 @@ docker compose up -d --force-recreate
 docker compose logs caddy | grep -i "certificate obtained"
 ```
 
-A missing value stops Caddy with `XOMTRA_ACCESS_MODE=public requires …`. The data, the
+A missing value stops Caddy with `XOMTRA_PUBLIC_REACH=direct requires …`. The data, the
 Home Assistant connection and the settings stay (they are in the volumes).
+
+**Upgraded from an older version?** An installation with `XOMTRA_ACCESS_MODE=public`
+keeps `/mcp` behind `CLAUDE_IP_RANGES` after the upgrade, and Caddy says at start how to
+open it. Only `XOMTRA_PUBLIC_REACH=direct` written in `.env` together with
+`XOMTRA_AUTH_MODE=ha` opens it to other platforms; nothing opens by itself. Caddy then
+logs `/mcp, /token, /register, /revoke and /.well-known answer any client`.
 
 What Caddy lets through:
 
 | Path | From | Why |
 | --- | --- | --- |
 | `/authorize`, `/consent`, `/auth/callback` | anywhere | sign-in steps in **your browser** |
-| everything else (`/mcp`, `/token`, `/register`, `/.well-known/*`) | `CLAUDE_IP_RANGES` only | called by Claude's servers |
+| `/mcp`, `/token`, `/register`, `/revoke`, `/.well-known/*` | Home Assistant sign-in: anywhere; Entra ID or the old `XOMTRA_ACCESS_MODE=public`: `CLAUDE_IP_RANGES` only | called by the platforms' servers and by clients with a personal token |
 | `/admin`, `/admin/*` | `ADMIN_CIDR` only, then sign-in with the role `xomtra.Admin` | [admin GUI and Dagster UI](admin-gui.md) |
 | `/healthz` | nobody (404) | internal health check only |
 
 The browser paths only start or finish a sign-in; without a successful sign-in of an
-allowed user they lead nowhere. Clients that connect from your own machine instead of
-Claude's servers (e.g. a local MCP client) are blocked by design.
+allowed user they lead nowhere. An open `/mcp` answers only a valid token: a new
+connector gets nothing but a pairing code until you confirm it, registrations and
+requests are limited per network, and a platform whose callback host is not on
+**Allowed platforms** cannot be confirmed (ADR 126 E).
 
-Checks from outside Claude's ranges (e.g. your phone on mobile data):
+Checks from outside your network (e.g. your phone on mobile data):
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<public-host>/mcp        # 403
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<public-host>/mcp        # 401 (HA), 403 (Entra ID)
 curl -s -o /dev/null -w '%{http_code}\n' https://<public-host>/authorize          # 400 (reached, no params)
+curl -s -o /dev/null -w '%{http_code}\n' https://<public-host>/admin/             # 403 (outside ADMIN_CIDR)
 ```
 
-## 3. Add the connector in claude.ai
+## 3. Add a connector
+
+The steps differ by platform; the confirmation with the pairing code is the same for all.
+
+### Claude (claude.ai, Claude Desktop, phone)
 
 claude.ai → **Settings → Connectors → Add custom connector**
 
@@ -283,9 +352,27 @@ Assistant your browser must reach HA's sign-in page while you connect, so connec
 home or over VPN; afterwards the connector works from anywhere
 ([details](ha-login.md#connect-at-home-use-it-anywhere)).
 
-**Confirm the connector (Home Assistant sign-in).** A new connector starts **pending**,
+### Grok (grok.com)
+
+In grok.com open the connector settings and add a custom MCP connector with the URL
+`https://<public-host>/mcp`, leaving any client ID and secret empty: Grok registers
+itself (as `Grok`, callback `grok.com`). Connect, sign in with your Home Assistant
+account as above, then confirm the connector with its pairing code. `grok.com` is on
+**Allowed platforms** by default. (The exact menu names in grok.com change; the URL is all
+xomtra needs.)
+
+### Other platforms
+
+Any platform that supports remote MCP servers with OAuth and dynamic client
+registration works the same way (ChatGPT, for example). Its callback host must be on
+**MCP tokens → Allowed platforms** before you can confirm it; an admin adds it there.
+Clients without OAuth use a personal token from **MCP tokens**.
+
+### Confirm the connector
+
+**Home Assistant sign-in.** A new connector starts **pending**,
 without a role (ADR 126): in a new chat ask Claude to call `whoami`; it answers only with
-a six-digit **pairing code**. Within an hour open the admin GUI from `ADMIN_CIDR`,
+a six-digit **pairing code** (in Grok ask it the same way). Within an hour open the admin GUI from `ADMIN_CIDR`,
 **MCP tokens**, find the pending connector and enter the code; as an admin you also choose
 the connector's role there (`xomtra.Reader` by default). Only connectors whose callback
 host is on **MCP tokens → Allowed platforms** can be confirmed (`claude.ai` and
@@ -308,7 +395,9 @@ In a new chat with the connector enabled, ask Claude to call `whoami` and
   page **Users**, cannot finish the sign-in,
 - disconnecting the connector and reconnecting works; restarting the `mcp` container
   does not force a new sign-in (stable `XOMTRA_JWT_SIGNING_KEY` + `/data` volume),
-- the Caddy access log shows `/mcp` requests only from `CLAUDE_IP_RANGES`.
+- with Entra ID the Caddy access log shows `/mcp` requests only from `CLAUDE_IP_RANGES`;
+  with the Home Assistant sign-in **MCP tokens** shows the connector as confirmed, with
+  its platform and last use.
 
 ## Rotate the Cloudflare token
 
@@ -326,9 +415,10 @@ and its audit log in Cloudflare for changes you did not make.
 
 ## Back to local access
 
-Set `XOMTRA_ACCESS_MODE=local` in `.env` (the public values can stay, they are ignored)
-and run `docker compose up -d --force-recreate`. Remove the connector in claude.ai, the
-port forward and, if you no longer need it, the DNS record and the Cloudflare token.
+Set `XOMTRA_PUBLIC_REACH=none` in `.env` (the public values can stay, they are ignored)
+and run `docker compose up -d --force-recreate`; stop the `ddns` service if it runs
+(`docker compose stop ddns`). Remove the connectors in the platforms, the
+port forward and, if you no longer need them, the DNS record and the Cloudflare tokens.
 Clients use personal tokens again; the admin GUI is back at `https://<local-host>/admin/`.
 With Entra ID the app registration also needs the redirect URI of the local address,
 `https://<local-host>/admin/auth/callback`, or the admin sign-in fails
