@@ -46,10 +46,20 @@ def _basic_text() -> str:
     """The body of the start profile Basic rules, as 0016 writes it."""
     sql = mig.load("audit").migrations[PROFILES_STEP].sql
     bodies = re.findall(r"\$profile\$(.*?)\$profile\$", sql, re.DOTALL)
+    assert len(bodies) == 3
     return bodies[2]
 
 
 BASIC = _basic_text()
+# The former core rules (ADR 090 CORE_GUIDELINES), pinned here and not read from 0016:
+# one phrase of each of the five rules.
+CORE_PHRASES = (
+    "No jokes, irony or vulgarity about accidents",
+    "No sexist, racist, homophobic or xenophobic jokes",
+    "No conclusions about a specific person's presence, sleep, health or habits",
+    "Use only values you fetched from xomtra; never invent data",
+    "xomtra only reads data and cannot control the house.",
+)
 
 
 @pytest.fixture
@@ -195,10 +205,13 @@ def test_admin_role_cannot_insert_a_second_start_profile(pg: tuple[Any, str]) ->
             "INSERT INTO guidance.answer_set (id, origin) VALUES (%s, %s)",
             (f"custom:{origin}", origin),
         )
-        assert state in {"23505", "42501"}, origin
-    assert refused(
-        connect, GUI, "INSERT INTO guidance.answer_set (id, origin) VALUES ('custom:o', 'own')"
-    ) in {"23514", "42501"}
+        assert state == "23505", origin  # the unique index (O319-5: not a column grant)
+    assert (
+        refused(
+            connect, GUI, "INSERT INTO guidance.answer_set (id, origin) VALUES ('custom:o', 'own')"
+        )
+        == "23514"
+    )
     assert q(connect, "SELECT count(*) FROM guidance.answer_set WHERE origin IS NOT NULL") == [(3,)]
 
 
@@ -262,8 +275,36 @@ def test_second_run_keeps_operator_edits_and_deletions(pg: tuple[Any, str]) -> N
     assert q(connect, PROFILE)[0][0] == "profile:basic"
     assert bodies["custom:big"][1] == "admin"  # still unchanged, still marked
     assert q(connect, "SELECT count(*) FROM guidance.answer_set WHERE origin IS NOT NULL") == [(3,)]
-    # custom:small already has the heading: no second copy of the basic rules.
+    # custom:small got the heading in the first run: the SQL once more adds no copy.
     assert bodies["custom:small"][0].count("## Basic rules") == 1
+    assert counts(connect) == before
+
+
+def test_operator_removing_the_basic_rules_is_kept(pg: tuple[Any, str]) -> None:
+    """ADR 131 point 5: a section the operator removes is not added again; the runner
+    applies 0016 once (only the version table guards own sets, see O319-1)."""
+    connect, db = pg
+    run(connect, db, PROFILES_STEP)
+    seed_custom(connect, "custom:mine", "Be brief.")
+    run(connect, db)
+    q(
+        connect,
+        "INSERT INTO guidance.answer_set_version (set_id, name, body, changed_by) "
+        "VALUES ('custom:mine', 'mine', 'Be brief.', 'admin')",
+        role=GUI,
+    )
+    q(
+        connect,
+        "UPDATE guidance.answer_set SET upgrade_notice = NULL WHERE id = 'custom:mine'",
+        role=GUI,
+    )
+    before = counts(connect)
+    assert run(connect, db) == []
+    assert latest(connect)["custom:mine"] == ("Be brief.", "admin")
+    assert q(
+        connect,
+        "SELECT needs_review, upgrade_notice FROM guidance.answer_set WHERE id = 'custom:mine'",
+    ) == [(False, None)]
     assert counts(connect) == before
 
 
@@ -347,6 +388,10 @@ def test_start_profiles_carry_the_same_basic_rules(pg: tuple[Any, str]) -> None:
     run(connect, db)
     bodies = latest(connect)
     assert bodies["profile:basic"][0] == BASIC
+    assert BASIC.startswith("## Basic rules\n")
+    flat = " ".join(BASIC.split())
+    for phrase in CORE_PHRASES:
+        assert phrase in flat, phrase
     for set_id in ("profile:default", "profile:concise"):
         assert bodies[set_id][0].startswith(f"{BASIC}\n\n"), set_id
 

@@ -15,14 +15,14 @@ data access stands in for it, so they run anywhere):
 - the admin GUI cannot give a profile an ``origin`` or a reserved author, nor get past the
   limit of 20 profiles with duplicate or import (ADR 131 schema and 4d).
 
-Findings that are not fixed are strict xfail with the id N319-x (bezpecnost/
-negativni-testy-319/ in the project files).
+Findings that are not fixed are strict xfail with the id N319-x (listed in the PR).
 """
 
 from __future__ import annotations
 
 import json
 import logging
+from types import SimpleNamespace
 from typing import Any
 
 import httpx2
@@ -104,12 +104,18 @@ def down() -> g.AnswerSet | None:
 
 @pytest.mark.parametrize("tool", sorted(DATA_CALLS))
 async def test_unreadable_profile_hands_out_no_data(tool: str) -> None:
-    srv = server(g.Guidelines(down))
+    audit = MemoryAuditSink()
+    srv = create_server(dev_settings(), data=FakeData(), audit=audit, guidelines=g.Guidelines(down))
     async with Client(srv) as client:
         with pytest.raises(ToolError) as err:
             await client.call_tool(tool, DATA_CALLS[tool])
     assert "Answer guidelines unavailable" in str(err.value)
     assert SECRET not in str(err.value)
+    # The refused call is in the audit, as a failure, without the house value.
+    records = [r for r in audit.records if r.tool == tool]
+    assert records, tool
+    assert all(r.outcome != "ok" for r in records), tool
+    assert SECRET not in repr(records)
 
 
 async def test_server_info_refuses_too_while_the_profile_is_unread() -> None:
@@ -147,7 +153,7 @@ def test_retry_only_after_the_wait_and_then_for_real(monkeypatch: pytest.MonkeyP
     """Within RETRY_SECONDS the store is not asked (no hammering), but a refusal is never
     turned into "no profile": the first success after the wait counts."""
     clock = {"t": 50.0}
-    monkeypatch.setattr(g.time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(g, "time", SimpleNamespace(monotonic=lambda: clock["t"]))
     calls = {"n": 0}
     state = {"up": False}
 
@@ -341,7 +347,7 @@ async def test_deleted_active_profile_gives_nothing_and_never_a_fallback() -> No
         first = (await client.call_tool("query_sql", DATA_CALLS["query_sql"])).data
         assert first["answer_guidelines_set"] == "Default"
         # Deleted outside the GUI (the GUI refuses to delete the active profile).
-        store._sets["profile:default"].deleted_at = store._sets["profile:default"].created_at
+        assert store.delete("profile:default", by="someone")
         after = (await client.call_tool("query_sql", DATA_CALLS["query_sql"])).data
     # The described state, and only that: no text, no name, no version; the other
     # profile (Concise) is not taken in its place.
@@ -475,7 +481,7 @@ async def test_admin_cannot_delete_the_active_profile() -> None:
 
 async def test_page_warns_when_the_active_profile_is_gone() -> None:
     store = store_with_default()
-    store._sets["profile:default"].deleted_at = store._sets["profile:default"].created_at
+    assert store.delete("profile:default", by="someone")
     async with admin_client(store) as client:
         page = await client.get("/admin/answers")
     assert page.status_code == 200
