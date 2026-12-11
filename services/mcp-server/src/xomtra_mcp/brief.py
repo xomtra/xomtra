@@ -40,12 +40,13 @@ def compose(
     """Sentences of the briefing. ``findings`` is None when the role may not read the
     findings or the analysis has not written any yet."""
     label = PERIOD_LABEL[period]
+    counts = {t: n for t, n in counts.items() if t in NOUNS and n > 0}
     if findings is None:
         sentences = ["There are no analysis results to report yet."]
-    elif not any(counts.values()):
+    elif not counts:
         sentences = [f"Nothing new or unusual in {label}."]
     else:
-        kinds = sorted((t for t in counts if counts[t] and t in NOUNS), key=ORDER.__getitem__)
+        kinds = sorted(counts, key=ORDER.__getitem__)
         parts = [_count(counts[t], *NOUNS[t]) for t in kinds]
         sentences = [f"In {label} the analysis found {_join(parts)}."]
         ranked = sorted(findings, key=lambda r: ORDER.get(str(r.get("finding_type")), 9))

@@ -814,26 +814,24 @@ class DataAccess:
         span = BRIEF_PERIODS[period]
         now = now or datetime.now(UTC)
         since = now - span
-        limit = max(1, min(access.max_rows, BRIEF_ROWS))
-        flagged = "coalesce(f.hidden, len(coalesce(f.flags, [])) > 0)"
+        limit = min(access.max_rows, BRIEF_ROWS)
         with self._cursor(access) as cur:
 
             def run() -> tuple[list[Row] | None, dict[str, int]]:
-                readable = access.can_view("catalog_finding")
+                readable = access.can_view("catalog_finding") and limit > 0
                 if not (readable and self._has_view(cur, "catalog_finding")):
                     return None, {}
-                counts = cur.execute(
-                    "SELECT f.finding_type, count(*) FROM catalog_finding AS f "
-                    f"WHERE f.first_detected_at >= ? AND NOT ({flagged}) GROUP BY ALL",
-                    [since],
-                ).fetchall()
                 select = self._finding_select(
                     access, "catalog_finding", names=self._has_view(cur, "catalog_entity")
                 )
+                # Counts and rows read the same filtered rows with the same predicate.
+                new = f"FROM ({select}) AS f WHERE f.first_detected_at >= ? AND NOT f.hidden"
+                counts = cur.execute(
+                    f"SELECT f.finding_type, count(*) {new} GROUP BY ALL", [since]
+                ).fetchall()
                 rows = self._rows(
                     cur.execute(
-                        f"SELECT * FROM ({select}) AS f WHERE f.first_detected_at >= ? "
-                        "AND NOT f.hidden ORDER BY f.usefulness DESC NULLS LAST, "
+                        f"SELECT * {new} ORDER BY f.usefulness DESC NULLS LAST, "
                         f"abs(f.score) DESC NULLS LAST LIMIT {limit}",
                         [since],
                     )
@@ -841,9 +839,9 @@ class DataAccess:
                 return rows, {str(t): int(n) for t, n in counts}
 
             findings, counts = self._timed(cur, run)
-        sentences = brief.compose(
-            findings, counts, period=period, last_run=self._last_run_at(), now=now
-        )
+        # The time of the last run only accompanies findings the role may read.
+        last_run = self._last_run_at() if findings is not None else None
+        sentences = brief.compose(findings, counts, period=period, last_run=last_run, now=now)
         return {
             "period": period,
             "since": since.isoformat(),

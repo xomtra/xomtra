@@ -34,7 +34,7 @@ async def test_reader_brief_leaves_out_hidden_entities(data: DataAccess) -> None
     assert "pattern" not in reader["speech"]  # f2 is hidden, f3 trivial
 
 
-async def test_brief_without_findings_view(data: DataAccess) -> None:
+def test_brief_without_findings_view(data: DataAccess) -> None:
     access = Access(
         roles=("custom",),
         tools=frozenset({"get_brief"}),
@@ -45,6 +45,31 @@ async def test_brief_without_findings_view(data: DataAccess) -> None:
     result = data.get_brief(access)
     assert result["sentences"][0] == "There are no analysis results to report yet."
     assert "Energie" not in result["speech"]
+
+
+def test_brief_with_zero_row_limit_reads_nothing(data: DataAccess) -> None:
+    access = Access(
+        roles=("custom",),
+        tools=frozenset({"get_brief"}),
+        views=frozenset({"catalog_finding", "catalog_entity"}),
+        max_rows=0,
+        known_views=frozenset({"catalog_entity", "catalog_finding"}),
+    )
+    result = data.get_brief(access, period="week")
+    assert result["sentences"] == ["There are no analysis results to report yet."]
+
+
+def test_brief_row_limit_caps_named_findings(data: DataAccess) -> None:
+    access = Access(
+        roles=("custom",),
+        tools=frozenset({"get_brief"}),
+        views=frozenset({"catalog_finding", "catalog_entity"}),
+        max_rows=1,
+        known_views=frozenset({"catalog_entity", "catalog_finding"}),
+    )
+    result = data.get_brief(access, period="week")
+    named = [s for s in result["sentences"][1:] if "than usual" in s or "together" in s]
+    assert len(named) == 1
 
 
 async def test_brief_rejects_unknown_period(data: DataAccess) -> None:
@@ -109,6 +134,11 @@ def test_compose_warns_when_analysis_is_stale() -> None:
     )
     assert out[-1] == "The last analysis ran 3 days ago, so this may be out of date."
     assert len(out) == 3
+
+
+def test_compose_ignores_unknown_finding_types() -> None:
+    out = compose([{"finding_type": "drift"}], {"drift": 2}, period="day", last_run=NOW, now=NOW)
+    assert out == ["Nothing new or unusual in the last day."]
 
 
 def test_compose_shortens_long_names() -> None:
