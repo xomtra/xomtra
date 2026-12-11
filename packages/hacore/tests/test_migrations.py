@@ -578,6 +578,44 @@ def test_upgrade_maps_core_only_and_a_deleted_profile_gives_nothing(pg: tuple[An
 
 @pytest.mark.postgres
 @needs_pg
+def test_upgrade_replaces_a_deleted_active_set_and_keeps_names_unique(
+    pg: tuple[Any, str],
+) -> None:
+    """R319-1: 0.15 used Default with the core rules for a deleted active custom set;
+    R319-5: an own set called "Basic rules" keeps its name."""
+    connect, db = pg
+    run(connect, db, _until(15))
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        for set_id, name, deleted in (
+            ("custom:gone", "Gone", True),
+            ("custom:br", "basic RULES", False),
+        ):
+            cur.execute(
+                "INSERT INTO guidance.answer_set (id, deleted_at) VALUES (%s, %s)",
+                (set_id, datetime.now() if deleted else None),
+            )
+            cur.execute(
+                "INSERT INTO guidance.answer_set_version (set_id, name, body) VALUES (%s, %s, 'x')",
+                (set_id, name),
+            )
+        cur.execute("INSERT INTO guidance.active_change (set_id) VALUES ('custom:gone')")
+    run(connect, db)
+    assert rows(connect, _PROFILE)[0][:2] == ("profile:default", "Default")
+    names = dict(_latest_names(connect))
+    assert names["profile:basic"] == "Basic rules (xomtra)"
+    assert names["custom:br"] == "basic RULES"
+
+
+def _latest_names(connect: Any) -> list[tuple[str, str]]:
+    return rows(
+        connect,
+        "SELECT DISTINCT ON (set_id) set_id, name FROM guidance.answer_set_version "
+        "ORDER BY set_id, id DESC",
+    )
+
+
+@pytest.mark.postgres
+@needs_pg
 def test_the_admin_role_cannot_change_origin(pg: tuple[Any, str]) -> None:
     connect, db = pg
     run(connect, db)
@@ -594,6 +632,18 @@ def test_the_admin_role_cannot_change_origin(pg: tuple[Any, str]) -> None:
         connect,
         "SELECT has_function_privilege('mig_audit', 'guidance.active_profile()', 'EXECUTE')",
     ) == [(True,)]
+    assert rows(
+        connect,
+        "SELECT has_column_privilege('mig_audit_admin', 'guidance.answer_set', 'origin', 'INSERT')",
+    ) == [(False,)]
+    assert rows(
+        connect,
+        "SELECT has_column_privilege('mig_audit_admin', 'guidance.answer_set', 'id', 'INSERT')",
+    ) == [(True,)]
+    assert rows(
+        connect,
+        "SELECT has_function_privilege('mig_audit_admin', 'guidance.active_profile()', 'EXECUTE')",
+    ) == [(False,)]
 
 
 def test_answer_profiles_doc_matches_the_migration() -> None:

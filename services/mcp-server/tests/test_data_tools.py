@@ -334,6 +334,7 @@ async def test_guidelines_travel_with_every_data_result(data: DataAccess) -> Non
         result = await call(srv, name, **args)
         assert "Never invent data" in result["answer_guidelines"], name
         assert result["answer_guidelines_set"] == "Default", name
+    assert "Follow answer_guidelines in this result" in tools["ha_overview"]
     overview = await call(srv, "ha_overview")
     assert overview["answer_guidelines_set"] == "Default"
 

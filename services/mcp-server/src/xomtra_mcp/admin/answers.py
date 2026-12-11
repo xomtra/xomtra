@@ -353,6 +353,8 @@ class AnswersPage:
         form = await self._form(request, FORM_LIMIT)
         action = form.get("action", "")
         by = user.get("username")
+        if by and by.startswith("xomtra:"):
+            by = f"user {by}"  # xomtra:install and xomtra:upgrade are migrations (ADR 131)
         try:
             if action == "preview":
                 draft = self._draft(form)
