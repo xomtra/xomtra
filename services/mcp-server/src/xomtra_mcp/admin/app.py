@@ -2001,7 +2001,8 @@ class AdminApp:
         code = self._connectors_shown()
         sessions, failed = await self._connector_sessions(user)
         is_admin = ADMIN in (user.get("roles") or [])
-        public = self.settings.access_mode == "public"
+        # The add-on has no connectors whatever access_mode says (ADR 070, review of #317).
+        public = self.settings.access_mode == "public" and not self.ingress
         body = (
             self._pending(sessions, is_admin, user.get("principal"))
             + (self._internet_steps(code=code) if public else "")

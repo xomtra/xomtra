@@ -229,3 +229,7 @@ async def test_the_add_on_keeps_the_guide_for_clients_in_its_own_mode(access_mod
     text = bytes(page.body).decode()
     assert ("claude mcp add" in text) == (access_mode == "local")
     assert ("only in the local access mode" in text) == (access_mode == "public")
+    # Nor does /tokens show connector steps in the add-on (review of #317).
+    tokens = await admin._public_tokens(user)
+    shown = "" if tokens is None else bytes(tokens.body).decode()
+    assert INTERNET_STEP not in shown
