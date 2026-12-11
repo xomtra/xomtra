@@ -3,8 +3,9 @@
 -- become ordinary rows (the start data below, ``origin`` names them); the former core
 -- rules are their section "## Basic rules". On an upgrade the active factory set is
 -- replaced by its row and every custom set gets the basic rules as a new version, so
--- the assistant gets the same rules as before. Every step checks first, so a second run
--- adds nothing.
+-- the assistant gets the same rules as before. The one exception: a custom set that would
+-- grow over 8000 characters stays as it is, marked needs_review, and the migration names
+-- it in a NOTICE (ADR 131 4b). Every step checks first, so a second run adds nothing.
 
 ALTER TABLE guidance.answer_set
   ADD COLUMN IF NOT EXISTS origin text CHECK (origin IN ('default', 'concise', 'basic')),
@@ -25,8 +26,18 @@ INSERT INTO guidance.answer_set (id, origin, created_by) VALUES
   ('profile:concise', 'concise', 'xomtra:install'),
   ('profile:basic', 'basic', 'xomtra:install')
 ON CONFLICT DO NOTHING;
+-- A set of the same name (say an own "Basic rules") keeps its name; the start profile
+-- gets " (xomtra)" added, so names stay unique.
 INSERT INTO guidance.answer_set_version (set_id, name, description, body, changed_by)
-SELECT p.id, p.name, p.description, p.body, 'xomtra:install'
+SELECT p.id,
+  CASE WHEN EXISTS (
+      SELECT 1 FROM guidance.answer_set s2
+      JOIN LATERAL (SELECT x.name FROM guidance.answer_set_version x WHERE x.set_id = s2.id
+                    ORDER BY x.id DESC LIMIT 1) n ON true
+      WHERE s2.deleted_at IS NULL AND s2.id NOT LIKE 'profile:%'
+        AND lower(n.name) = lower(p.name))
+    THEN p.name || ' (xomtra)' ELSE p.name END,
+  p.description, p.body, 'xomtra:install'
 FROM (VALUES
   ('profile:default', 'Default',
    'Relevant data first, answer first, then charts or tables; topics energy, security, '
@@ -213,13 +224,23 @@ SELECT t.set_id, t.name, t.description,
 FROM todo t
 WHERE char_length(t.basic || E'\n\n' || t.body) <= 8000;
 
+DO $n$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT s.id FROM guidance.answer_set s WHERE s.needs_review LOOP
+    RAISE NOTICE 'answer guidelines set % has no basic rules: over 8000 characters (ADR 131)', r.id;
+  END LOOP;
+END
+$n$;
+
 UPDATE guidance.answer_set SET upgrade_notice = 'Basic rules'
 WHERE id IN (SELECT set_id FROM guidance.answer_set_version
              WHERE changed_by = 'xomtra:upgrade')
   AND origin IS NULL AND upgrade_notice IS NULL;
 
--- The active set (ADR 131 4a): a factory id, or nothing chosen yet (a fresh install),
--- becomes the matching start profile. A custom set stays active.
+-- The active set (ADR 131 4a): a factory id, nothing chosen yet (a fresh install), or a
+-- custom set that was deleted or never existed (0.15 fell back to Default with the core
+-- rules) becomes the matching start profile. An existing custom set stays active.
 INSERT INTO guidance.active_change (set_id, changed_by)
 SELECT CASE a.set_id
     WHEN 'factory:concise' THEN 'profile:concise'
@@ -229,7 +250,9 @@ SELECT CASE a.set_id
   CASE WHEN a.set_id IS NULL THEN 'xomtra:install' ELSE 'xomtra:upgrade' END
 FROM (SELECT (SELECT c.set_id FROM guidance.active_change c ORDER BY c.id DESC LIMIT 1)
       AS set_id) a
-WHERE a.set_id IS NULL OR a.set_id LIKE 'factory:%';
+WHERE a.set_id IS NULL OR a.set_id LIKE 'factory:%'
+  OR NOT EXISTS (SELECT 1 FROM guidance.answer_set s
+                 WHERE s.id = a.set_id AND s.deleted_at IS NULL);
 
 -- The active profile with its latest version (the MCP server reads only this). No row:
 -- none is active or it was deleted; the server then gives the assistant no guidelines
@@ -246,6 +269,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f
                 WHERE x.set_id = s.id ORDER BY x.id DESC LIMIT 1) v ON true
 $f$;
 REVOKE ALL ON FUNCTION guidance.active_profile() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION guidance.active_profile() TO ${audit_admin_user}, ${audit_user};
--- The admin GUI clears the review mark and the notice; origin stays out of its reach.
+GRANT EXECUTE ON FUNCTION guidance.active_profile() TO ${audit_user};
+-- The admin GUI clears the review mark and the notice; origin stays out of its reach,
+-- also on a new row (INSERT only of the columns the GUI writes).
 GRANT UPDATE (needs_review, upgrade_notice) ON guidance.answer_set TO ${audit_admin_user};
+REVOKE INSERT ON guidance.answer_set FROM ${audit_admin_user};
+GRANT INSERT (id, based_on, based_on_version, created_at, created_by)
+  ON guidance.answer_set TO ${audit_admin_user};

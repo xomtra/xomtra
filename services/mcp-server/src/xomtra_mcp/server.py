@@ -34,7 +34,6 @@ from xomtra_mcp.data import DataAccess, parse_time
 from xomtra_mcp.guard import PolicyMiddleware
 from xomtra_mcp.guidelines import (
     PROTOCOL,
-    ActiveSource,
     Guidelines,
     GuidelinesUnavailableError,
     compose,
@@ -99,8 +98,11 @@ def guidelines_attacher(guidelines: Guidelines) -> Attacher:
         return {
             **result,
             "answer_guidelines": compose(active),
-            "answer_guidelines_set": active.name if active else None,
-            "answer_guidelines_version": active.version if active else None,
+            # An empty set gives the model nothing, so it names none (ADR 131 7a).
+            "answer_guidelines_set": active.name if active and active.text.strip() else None,
+            "answer_guidelines_version": (
+                active.version if active and active.text.strip() else None
+            ),
         }
 
     return attach
@@ -108,8 +110,19 @@ def guidelines_attacher(guidelines: Guidelines) -> Attacher:
 
 def build_guidelines(settings: Settings) -> Guidelines:
     dsn = settings.audit_dsn
-    source: ActiveSource | None = PostgresActiveSource(dsn) if dsn else None
-    return Guidelines(source)
+    if dsn:
+        return Guidelines(PostgresActiveSource(dsn))
+    if settings.auth_mode != "none":
+        # Sign-in on but no audit database (host or password empty): the set cannot be
+        # read, so data tools refuse (ADR 131 7b, N319-1).
+        logger.error("No audit database: data tools refuse until it is configured (ADR 131)")
+        return Guidelines(_no_store)
+    logger.warning("No audit database (development): the assistant gets no answer guidelines")
+    return Guidelines(None)
+
+
+def _no_store() -> None:
+    raise RuntimeError("the audit database is not configured")
 
 
 READ_ONLY = {"readOnlyHint": True, "openWorldHint": False}
@@ -294,9 +307,8 @@ def create_server(
 
     @mcp.custom_route("/healthz", methods=["GET"], include_in_schema=False)
     async def healthz(_: Request) -> JSONResponse:
-        # ADR 131 7b: whether the active answer guidelines profile could be read.
-        state = "ok" if guidelines.available else "unavailable"
-        return JSONResponse({"status": "ok", "answer_guidelines": state})
+        # ADR 131 7: ok, none (no guidelines for the assistant) or unavailable (refused).
+        return JSONResponse({"status": "ok", "answer_guidelines": guidelines.state})
 
     @mcp.tool(annotations=READ_ONLY)
     def whoami() -> dict[str, Any]:
@@ -345,6 +357,7 @@ def create_server(
     if data is not None:
 
         @mcp.tool(annotations=READ_ONLY)
+        @rules_decorator()
         async def ha_overview() -> dict[str, Any]:
             """Summarise the Home Assistant installation: counts of floors, areas and
             devices with entities, and entities per domain (from the registries as the

@@ -110,15 +110,23 @@ ActiveSource = Callable[[], AnswerSet | None]
 class Guidelines:
     """The active profile, read from the store at most every ``ttl`` s.
 
-    Without a store (no audit database, development) there is no profile. With a store
-    that was never read successfully, :meth:`active` raises
+    Without a store (no audit database, development) there is no profile, as with
+    no active profile (ADR 131 7a); /healthz shows ``none``, the server logs it at start.
+    With a store that was never read successfully, :meth:`active` raises
     :class:`GuidelinesUnavailableError` and tries again after :data:`RETRY_SECONDS`; once
     read, a later failure keeps the last known profile.
     """
 
-    def __init__(self, source: ActiveSource | None = None, *, ttl: float = 30.0) -> None:
+    def __init__(
+        self,
+        source: ActiveSource | None = None,
+        *,
+        ttl: float = 30.0,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._source = source
         self._ttl = ttl
+        self._clock = clock
         self._lock = threading.Lock()
         self._cached: AnswerSet | None = None
         self._loaded = source is None
@@ -129,7 +137,7 @@ class Guidelines:
         if self._source is None:
             return None
         with self._lock:
-            now = time.monotonic()
+            now = self._clock()
             if self._loaded and self._read_at is not None and now - self._read_at < self._ttl:
                 return self._cached
             if (
@@ -139,7 +147,7 @@ class Guidelines:
             ):
                 raise GuidelinesUnavailableError
             try:
-                self._cached = self._source()
+                found = self._source()
             except Exception as err:
                 logger.warning("Answer guidelines store unavailable", exc_info=True)
                 if not self._loaded:
@@ -147,6 +155,14 @@ class Guidelines:
                     raise GuidelinesUnavailableError from err
                 # Keep the last known profile; try again after the ttl.
             else:
+                if found is None and self._cached is not None:
+                    # Deleted (also outside the GUI) or nothing active any more (7c).
+                    logger.warning(
+                        "No active answer guidelines set any more (was %r): the assistant "
+                        "gets no guidelines",
+                        self._cached.name,
+                    )
+                self._cached = found
                 self._loaded = True
             self._read_at = now
             return self._cached
@@ -155,6 +171,16 @@ class Guidelines:
     def available(self) -> bool:
         """Whether the active profile was read at least once (or there is no store)."""
         return self._loaded
+
+    @property
+    def state(self) -> str:
+        """For /healthz: ``unavailable`` (never read), ``none`` (no store, no active or an
+        empty profile: the assistant gets no guidelines, ADR 131 7a) or ``ok``."""
+        if not self._loaded:
+            return "unavailable"
+        if self._cached is None or not self._cached.text.strip():
+            return "none"
+        return "ok"
 
     def text(self) -> str:
         return compose(self.active())

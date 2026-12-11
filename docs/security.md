@@ -623,7 +623,10 @@ How to verify a released image: [releasing.md](releasing.md); a build of `main`:
   active set cannot be read, data tools refuse instead of answering without it
   (fail-closed). The sets are kept in the local audit database; no text for the model
   comes from xomtra.com or any other central service. A release never rewrites a set; a
-  section it adds is a new version, shown on the page. Only administrators can change
+  section it adds is a new version, shown on the page. The upgrade to these sets puts the
+  basic rules first in every custom set, except one that would exceed 8,000 characters,
+  which is marked for review instead; `/healthz` of the MCP server shows `answer_guidelines`
+  as `ok`, `none` or `unavailable`. Only administrators can change
   them. They guide the model; they are not a security boundary: what the model can do
   and see is enforced by the roles, the read only access and the audit.
 

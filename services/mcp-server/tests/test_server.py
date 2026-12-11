@@ -1,3 +1,4 @@
+import contextlib
 from collections.abc import AsyncIterator
 
 import pytest
@@ -154,7 +155,7 @@ async def test_active_set_is_read_for_every_call() -> None:
         store.update(set_id, "Haiku", "", "", by="admin")
         info = (await client.call_tool("server_info", {})).data
         assert info["answer_guidelines"] == ""
-        assert info["answer_guidelines_set"] == "Haiku"
+        assert info["answer_guidelines_set"] is None  # ADR 131 7a
         # A deleted active profile: no guidelines, no fallback (ADR 131 7c).
         store.delete(set_id, by="admin")
         info = (await client.call_tool("server_info", {})).data
@@ -179,7 +180,7 @@ def test_store_outage_keeps_the_last_set() -> None:
     assert calls["n"] == 2
 
 
-async def test_unread_profile_refuses_results_and_retries(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+async def test_unread_profile_refuses_results_and_retries() -> None:
     """ADR 131 7b: a profile that was never read refuses results (fail-closed) and is
     read again after RETRY_SECONDS; /healthz shows it."""
     from fastmcp.exceptions import ToolError
@@ -196,9 +197,9 @@ async def test_unread_profile_refuses_results_and_retries(monkeypatch) -> None: 
         return g.AnswerSet("profile:basic", "Basic rules", "## Basic rules\n- x")
 
     clock = {"t": 1000.0}
-    monkeypatch.setattr(g.time, "monotonic", lambda: clock["t"])
-    guidelines = g.Guidelines(source)
+    guidelines = g.Guidelines(source, clock=lambda: clock["t"])
     srv = create_server(dev_settings(), guidelines=guidelines)
+    assert guidelines.state == "unavailable"
     async with Client(srv) as client:
         with pytest.raises(ToolError, match="Answer guidelines unavailable"):
             await client.call_tool("server_info", {})
@@ -210,6 +211,35 @@ async def test_unread_profile_refuses_results_and_retries(monkeypatch) -> None: 
         info = (await client.call_tool("server_info", {})).data
         assert info["answer_guidelines_set"] == "Basic rules"
     assert guidelines.available
+    assert guidelines.state == "ok"
+
+
+async def test_healthz_shows_the_state_of_the_answer_guidelines() -> None:
+    """ADR 131 7: /healthz says ok, none (no guidelines) or unavailable (data refused)."""
+    import httpx2
+
+    from xomtra_mcp.guidelines import AnswerSet, Guidelines
+
+    def down():  # type: ignore[no-untyped-def]
+        raise RuntimeError("down")
+
+    cases = (
+        (Guidelines(None), "none"),  # no store
+        (Guidelines(lambda: None), "none"),  # no active profile
+        (Guidelines(lambda: AnswerSet("p", "Empty", "")), "none"),
+        (Guidelines(lambda: AnswerSet("p", "Basic rules", "## Basic rules")), "ok"),
+        (Guidelines(down), "unavailable"),
+    )
+    for guidelines, expected in cases:
+        with contextlib.suppress(Exception):  # the unavailable case raises
+            guidelines.active()
+        app = create_server(dev_settings(), guidelines=guidelines).http_app()
+        async with (
+            app.router.lifespan_context(app),
+            httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://t") as c,
+        ):
+            body = (await c.get("/healthz")).json()
+        assert body == {"status": "ok", "answer_guidelines": expected}, expected
 
 
 def test_check_set_limits_and_section() -> None:
