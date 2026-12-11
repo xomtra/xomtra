@@ -83,10 +83,12 @@ maintainer's own installation runs it as the canary for 24 hours, while `staging
 checks it next to the replay Home Assistant (see *Staging*). After that the maintainer
 runs [`promote.yml`](../.github/workflows/promote.yml) with the tag (*Run workflow*). It
 refuses a pre-release, a release published less than 24 hours ago, a tag without a green
-staging run and a tag older than the current latest release; otherwise it moves `latest`
-of every image to the digest of `X.Y.Z` (nothing rebuilt or re-signed) and marks the
-GitHub release as latest. If the canary shows a problem, do not promote: fix forward
-with a patch release. The add-on has one channel: the Supervisor offers the version of
+staging run and a tag older than the current latest release. The maintainer may promote
+before 24 hours by writing the reason into *canary_override* (at least 10 characters); the
+reason and the hours are written to the log and the job summary, and the other checks
+stay (ADR 130). Otherwise it moves `latest` of every image to the digest of `X.Y.Z`
+(nothing rebuilt or re-signed) and marks the GitHub release as latest. If the canary
+shows a problem, do not promote: fix forward with a patch release. The add-on has one channel: the Supervisor offers the version of
 `addon/xomtra/config.yaml` on `main` as soon as its images exist, so the canary does not
 hold back add-on users.
 
