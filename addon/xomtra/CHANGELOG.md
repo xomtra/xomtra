@@ -39,6 +39,7 @@
 - Docker Compose: the nightly analysis (`catalog_daily`) now runs in a child process, like in the add-on. It shares the add-on's run history (`worker.job_run`): the next night's window follows the past peaks, and a run out of memory in the correlations is retried once with a shorter window. The child is stopped above the `dagster-daemon` limit less `XOMTRA_JOB_MEMORY_RESERVE` (1,344 MiB), so running out of memory ends that run and not the daemon. Every run stores the peak memory of each step (`phase_peak_rss_mib`). (#256)
 - A DuckDB memory limit set below the container bound is never raised; an unreadable cgroup swap file keeps the swap warning on, and the admin Overview shows no memory limit for a cgroup file it cannot read. (#256)
 - The Entra ID guide says what the Claude connector with Entra ID does not have yet (no pairing code, not listed on MCP tokens) and how to take it away; the connector guide confirms a new connector with its pairing code; the switch guide no longer says that an Entra app role gives a role. (#284)
+- The guide [access from the internet](docs/setup/claude-connector.md) describes `XOMTRA_PUBLIC_REACH=direct`, connectors from Grok and other OAuth platforms next to Claude, the confirmation with the pairing code, a dynamic IP with the router or the `ddns` service, and why the local DNS record beats NAT loopback for `ADMIN_CIDR`. `CLAUDE_IP_RANGES` is described as an Entra ID setting only. (#309)
 
 ### Fixed
 
