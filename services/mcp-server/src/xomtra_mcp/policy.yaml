@@ -27,6 +27,7 @@ roles:
       - query_sql
       - get_findings
       - get_weekly_summary
+      - get_brief
     views:
       - entities
       - states
