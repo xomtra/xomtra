@@ -217,6 +217,72 @@ def test_production_settings_without_a_store_do_not_mean_no_guidelines() -> None
     assert refused, "data tools would serve data with no guidelines"
 
 
+def test_stale_profile_is_served_at_most_stale_max_then_refused() -> None:
+    """ADR 131 7b (#319, STALE_MAX_SECONDS): after a read, an outage keeps the last
+    profile only up to stale_max (plus at most one ttl until the next read); then data
+    tools refuse until a read succeeds again, never fall to "no profile"."""
+    clock = {"t": 0.0}
+    state = {"up": True}
+
+    def source() -> g.AnswerSet | None:
+        if not state["up"]:
+            raise RuntimeError("down")
+        return g.AnswerSet("profile:default", "Default", BASIC, version=3)
+
+    guidelines = g.Guidelines(source, ttl=30, stale_max=600, clock=lambda: clock["t"])
+    assert guidelines.active() is not None  # read at t=0
+    state["up"] = False
+    # Reads at 30, 60, ... 600 fail, the profile is kept (600 - 0 is not over 600).
+    for t in range(30, 601, 30):
+        clock["t"] = float(t)
+        active = guidelines.active()
+        assert active is not None, t
+        assert active.version == 3
+    clock["t"] = 629.9  # within the ttl after the read at 600: the cache, no read
+    assert guidelines.active() is not None
+    assert guidelines.available
+    clock["t"] = 630.0  # the next read fails over stale_max: refused from now on
+    with pytest.raises(g.GuidelinesUnavailableError):
+        guidelines.active()
+    assert not guidelines.available
+    assert guidelines.state == "unavailable"
+    clock["t"] = 630.0 + g.RETRY_SECONDS - 0.01
+    with pytest.raises(g.GuidelinesUnavailableError):
+        guidelines.active()  # no read, no stale profile either
+    clock["t"] = 630.0 + g.RETRY_SECONDS
+    with pytest.raises(g.GuidelinesUnavailableError):
+        guidelines.active()  # read again, still down
+    state["up"] = True
+    clock["t"] += g.RETRY_SECONDS
+    active = guidelines.active()
+    assert active is not None
+    assert active.version == 3
+    assert guidelines.available
+
+
+async def test_data_tools_refuse_once_the_profile_is_too_stale() -> None:
+    clock = {"t": 0.0}
+    state = {"up": True}
+
+    def source() -> g.AnswerSet | None:
+        if not state["up"]:
+            raise RuntimeError("down")
+        return g.AnswerSet("profile:default", "Default", BASIC)
+
+    guidelines = g.Guidelines(source, ttl=0, stale_max=600, clock=lambda: clock["t"])
+    async with Client(server(guidelines)) as client:
+        ok = (await client.call_tool("query_sql", DATA_CALLS["query_sql"])).data
+        assert ok["answer_guidelines_set"] == "Default"
+        state["up"] = False
+        clock["t"] = 600.0
+        kept = (await client.call_tool("query_sql", DATA_CALLS["query_sql"])).data
+        assert kept["answer_guidelines_set"] == "Default"
+        clock["t"] = 600.5
+        with pytest.raises(ToolError, match="Answer guidelines unavailable") as err:
+            await client.call_tool("query_sql", DATA_CALLS["query_sql"])
+        assert SECRET not in str(err.value)
+
+
 # -- a client that ignores the instructions (ADR 131 point 2, B-V1) ---------------------
 
 
