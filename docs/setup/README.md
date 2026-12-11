@@ -33,8 +33,9 @@ Only for claude.ai on the web and on the phone. It replaces A on the same instal
 (one access mode at a time, switched in `.env`).
 
 1. A working installation from A (step 1).
-2. [Claude connector](claude-connector.md) – domain at Cloudflare, port forward, Claude's
-   IP ranges, the switch to `XOMTRA_ACCESS_MODE=public` and the connector in claude.ai.
+2. [Access from the internet](claude-connector.md) – domain at Cloudflare, port forward,
+   dynamic IP, the switch to `XOMTRA_PUBLIC_REACH=direct` and the connectors in claude.ai,
+   grok.com and other platforms.
    Sign-in with a [Home Assistant account](ha-login.md) (default) or optionally
    [Entra ID](entra-app-registration.md).
 3. Optional: a [hardened host VM](homelab-vm.md) in a DMZ (Proxmox, Debian 13).

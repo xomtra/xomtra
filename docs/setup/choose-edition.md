@@ -45,20 +45,22 @@ The token travels unencrypted inside your network (HTTP). Away from home use a V
 
 The default. As with the add-on: local network or VPN, personal tokens, the same
 assistants, but over HTTPS with xomtra's own certificate authority
-(`XOMTRA_ACCESS_MODE=local`, see [local access](local-access.md)). Nothing else needed.
+(`XOMTRA_PUBLIC_REACH=none`, see [local access](local-access.md)). Nothing else needed.
 
 ### 2b. External connector
 
-`XOMTRA_ACCESS_MODE=public`, advanced and optional: Claude on the web, on the desktop
-and on the phone. It replaces the local connector (an installation runs one of the two;
-personal tokens then stop working) and is switched in `.env`. **All of these are
+`XOMTRA_PUBLIC_REACH=direct`, advanced and optional: Claude, Grok and other platforms on
+the web, on the desktop and on the phone. It replaces the local connector (an
+installation runs one of the two; with the Home Assistant sign-in personal tokens keep
+working from anywhere) and is switched in `.env`. **All of these are
 required:**
 
 1. **Your own domain** with an **A record** (e.g. `xomtra.<your-domain>`) pointing to the
    public IP address of your home network.
    * **Static IP:** set the A record once.
    * **Dynamic IP:** a DDNS client updates the A record when the address changes (many
-     routers have one, or a small container for Cloudflare DDNS); keep the TTL short
+     routers have one, or the optional `ddns` service of the compose installation, see
+     [dynamic IP](claude-connector.md#dynamic-ip-ddns)); keep the TTL short
      (60–300 s). After a change the connector fails until the record is updated.
    * **A public IPv4 address, not CGNAT.** If the router's WAN address is in
      100.64.0.0/10 or differs from the address the internet sees, port forwarding cannot

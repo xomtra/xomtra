@@ -148,7 +148,7 @@ case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" 
 cd "$D"
 echo "xomtra in $PWD"
 touch .env && chmod 600 .env
-if grep -q '^XOMTRA_ACCESS_MODE=public' .env && ! grep -Eq '^XOMTRA_HA_URL=.' .env; then
+if grep -Eq '^XOMTRA_(ACCESS_MODE=public|PUBLIC_REACH=direct)' .env && ! grep -Eq '^XOMTRA_HA_URL=.' .env; then
   echo "ERROR: access from the internet needs XOMTRA_HA_URL in .env, see the guide" >&2; exit 1
 fi
 cp -p .env ".env.bak-$(date +%Y%m%d-%H%M%S)"
