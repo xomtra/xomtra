@@ -195,6 +195,7 @@ def test_outage_after_a_read_never_drops_to_no_guidelines() -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="N319-1: with sign-in on and an empty XOMTRA_AUDIT_PG_HOST or _PASSWORD the "
     "settings pass, audit_dsn is None and build_guidelines() makes a store-less "
     "Guidelines: data tools hand out data with no guidelines instead of refusing "
@@ -212,8 +213,12 @@ def test_production_settings_without_a_store_do_not_mean_no_guidelines() -> None
         audit_pg_password=SecretStr(""),
     )
     guidelines = build_guidelines(settings)
-    with pytest.raises(g.GuidelinesUnavailableError):
+    refused = False
+    try:
         guidelines.active()
+    except g.GuidelinesUnavailableError:
+        refused = True
+    assert refused, "data tools would serve data with no guidelines"
 
 
 # -- a client that ignores the instructions (ADR 131 point 2, B-V1) ---------------------
@@ -287,6 +292,7 @@ async def test_tool_descriptions_and_instructions_hold_no_rules() -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="N319-2: ha_overview returns house data with answer_guidelines but its "
     "description lacks the protocol sentence (no @with_rules); ADR 131 point 2 wants it "
     "in the description of every data tool",
@@ -346,6 +352,7 @@ async def test_deleted_active_profile_gives_nothing_and_never_a_fallback() -> No
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="N319-3: ADR 131 7c wants a warning in the log when the active profile was "
     "deleted outside the GUI; the server only sees 'no row' and logs nothing (the admin "
     "page shows the generic 'No set is active')",
@@ -477,6 +484,7 @@ async def test_page_warns_when_the_active_profile_is_gone() -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="N319-4: the reserved authors xomtra:install / xomtra:upgrade (ADR 131) are "
     "not refused for admins: an admin whose user name (HA display name, any text) is "
     "'xomtra:upgrade' saves versions under that author and the page shows 'xomtra' as "
