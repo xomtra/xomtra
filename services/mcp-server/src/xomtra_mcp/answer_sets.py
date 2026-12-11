@@ -1,9 +1,11 @@
-"""Stores of the answer guidelines sets (ADR 090), schema ``guidance`` of the audit DB.
+"""Stores of the answer guidelines profiles (ADR 090, 131), schema ``guidance`` of the
+audit DB.
 
-The admin GUI lists, writes and activates custom sets (:class:`PostgresAnswerSetStore`,
-admin role: SELECT and INSERT, deleting only marks a set). The MCP server only reads the
-active set through ``guidance.active_set()`` (:class:`PostgresActiveSource`).
-Factory sets are not stored: they live in :mod:`xomtra_mcp.guidelines`.
+The admin GUI lists, writes and activates profiles (:class:`PostgresAnswerSetStore`,
+admin role: SELECT and INSERT, deleting only marks a profile, and it may clear the marks
+``needs_review`` and ``upgrade_notice``). The MCP server only reads the active profile
+through ``guidance.active_profile()`` (:class:`PostgresActiveSource`). Every profile is a
+row, the start profiles too (``origin``, created by migration 0016); none is in the code.
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
-from xomtra_mcp.guidelines import FACTORY_BY_ID, AnswerSet
+from xomtra_mcp.guidelines import AnswerSet
 
 
 class AnswerSetStoreError(RuntimeError):
@@ -23,12 +25,14 @@ class AnswerSetStoreError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class StoredSet:
-    """A custom set with its latest version."""
+    """A profile with its latest version and its marks (ADR 131 4b, 5)."""
 
     set: AnswerSet
     changed_at: datetime
     changed_by: str | None
     created_at: datetime
+    needs_review: bool = False
+    upgrade_notice: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,17 +57,8 @@ def new_set_id() -> str:
     return f"custom:{secrets.token_hex(6)}"
 
 
-def resolve(set_id: str, name: str | None, text: str | None) -> AnswerSet | None:
-    """The set of a row from ``guidance.active_set()`` (None: unknown factory id)."""
-    if set_id in FACTORY_BY_ID:
-        return FACTORY_BY_ID[set_id]
-    if set_id.startswith("factory:") or name is None:
-        return None
-    return AnswerSet(set_id, name, text or "")
-
-
 class AnswerSetStore(Protocol):
-    def custom(self) -> list[StoredSet]: ...
+    def profiles(self) -> list[StoredSet]: ...
     def get(self, set_id: str) -> StoredSet | None: ...
     def create(
         self,
@@ -72,13 +67,12 @@ class AnswerSetStore(Protocol):
         text: str,
         *,
         by: str | None,
-        based_on: str | None = None,
-        based_on_version: int | None = None,
     ) -> str: ...
     def update(
         self, set_id: str, name: str, description: str, text: str, *, by: str | None
     ) -> bool: ...
     def delete(self, set_id: str, by: str | None) -> bool: ...
+    def dismiss_notice(self, set_id: str) -> bool: ...
     def versions(self, set_id: str, limit: int = 50) -> list[Version]: ...
     def active(self) -> Activation | None: ...
     def activate(self, set_id: str, by: str | None) -> None: ...
@@ -94,6 +88,9 @@ class _Row:
     created_by: str | None
     deleted_at: datetime | None = None
     versions: list[Version] = field(default_factory=list)
+    origin: str | None = None
+    needs_review: bool = False
+    upgrade_notice: str | None = None
 
 
 class MemoryAnswerSetStore:
@@ -111,17 +108,43 @@ class MemoryAnswerSetStore:
 
     def _stored(self, row: _Row) -> StoredSet:
         v = row.versions[-1]
-        answer_set = AnswerSet(
-            row.id,
-            v.name,
-            v.text,
-            v.description,
-            based_on=row.based_on,
-            based_on_version=row.based_on_version,
+        answer_set = AnswerSet(row.id, v.name, v.text, v.description, row.origin, v.id)
+        return StoredSet(
+            answer_set,
+            v.changed_at,
+            v.changed_by,
+            row.created_at,
+            row.needs_review,
+            row.upgrade_notice,
         )
-        return StoredSet(answer_set, v.changed_at, v.changed_by, row.created_at)
 
-    def custom(self) -> list[StoredSet]:
+    def seed(
+        self,
+        set_id: str,
+        name: str,
+        text: str,
+        *,
+        origin: str | None = None,
+        by: str = "xomtra:install",
+        needs_review: bool = False,
+        upgrade_notice: str | None = None,
+    ) -> str:
+        """A row as a migration writes it (start profiles, marks), for tests."""
+        row = _Row(
+            set_id,
+            None,
+            None,
+            datetime.now(UTC),
+            by,
+            origin=origin,
+            needs_review=needs_review,
+            upgrade_notice=upgrade_notice,
+        )
+        self._sets[set_id] = row
+        self._version(row, name, "", text, by)
+        return set_id
+
+    def profiles(self) -> list[StoredSet]:
         rows = [r for r in self._sets.values() if r.deleted_at is None]
         return sorted((self._stored(r) for r in rows), key=lambda s: s.set.name.lower())
 
@@ -136,10 +159,8 @@ class MemoryAnswerSetStore:
         text: str,
         *,
         by: str | None,
-        based_on: str | None = None,
-        based_on_version: int | None = None,
     ) -> str:
-        row = _Row(new_set_id(), based_on, based_on_version, datetime.now(UTC), by)
+        row = _Row(new_set_id(), None, None, datetime.now(UTC), by)
         self._sets[row.id] = row
         self._version(row, name, description, text, by)
         return row.id
@@ -151,6 +172,7 @@ class MemoryAnswerSetStore:
         if row is None or row.deleted_at is not None:
             return False
         self._version(row, name, description, text, by)
+        row.needs_review, row.upgrade_notice = False, None
         return True
 
     def delete(self, set_id: str, by: str | None) -> bool:
@@ -158,6 +180,13 @@ class MemoryAnswerSetStore:
         if row is None or row.deleted_at is not None:
             return False
         row.deleted_at = datetime.now(UTC)
+        return True
+
+    def dismiss_notice(self, set_id: str) -> bool:
+        row = self._sets.get(set_id)
+        if row is None or row.deleted_at is not None:
+            return False
+        row.upgrade_notice = None
         return True
 
     def versions(self, set_id: str, limit: int = 50) -> list[Version]:
@@ -179,9 +208,7 @@ class MemoryAnswerSetStore:
         if act is None:
             return None
         stored = self.get(act.set_id)
-        if stored is not None:
-            return stored.set
-        return resolve(act.set_id, None, None)
+        return stored.set if stored is not None else None
 
 
 class _Postgres:
@@ -212,22 +239,23 @@ class _Postgres:
 
 
 _LATEST = (
-    "SELECT s.id, v.name, v.description, v.body, s.based_on, s.based_on_version, "
-    "v.changed_at, v.changed_by, s.created_at FROM guidance.answer_set s "
+    "SELECT s.id, v.name, v.description, v.body, s.origin, v.id, "
+    "v.changed_at, v.changed_by, s.created_at, s.needs_review, s.upgrade_notice "
+    "FROM guidance.answer_set s "
     "JOIN LATERAL (SELECT * FROM guidance.answer_set_version x WHERE x.set_id = s.id "
     "ORDER BY x.id DESC LIMIT 1) v ON true WHERE s.deleted_at IS NULL"
 )
 
 
 def _stored(r: tuple[Any, ...]) -> StoredSet:
-    answer_set = AnswerSet(r[0], r[1], r[3], r[2], based_on=r[4], based_on_version=r[5])
-    return StoredSet(answer_set, r[6], r[7], r[8])
+    answer_set = AnswerSet(r[0], r[1], r[3], r[2], r[4], r[5])
+    return StoredSet(answer_set, r[6], r[7], r[8], r[9], r[10])
 
 
 class PostgresAnswerSetStore(_Postgres):
     """The admin GUI's view of ``guidance`` (admin role)."""
 
-    def custom(self) -> list[StoredSet]:
+    def profiles(self) -> list[StoredSet]:
         return [_stored(r) for r in self._run(f"{_LATEST} ORDER BY lower(v.name)")]
 
     def get(self, set_id: str) -> StoredSet | None:
@@ -241,16 +269,14 @@ class PostgresAnswerSetStore(_Postgres):
         text: str,
         *,
         by: str | None,
-        based_on: str | None = None,
-        based_on_version: int | None = None,
     ) -> str:
         set_id = new_set_id()
         self._run(
-            "WITH s AS (INSERT INTO guidance.answer_set (id, based_on, based_on_version, "
-            "created_by) VALUES (%s, %s, %s, %s) RETURNING id) "
+            "WITH s AS (INSERT INTO guidance.answer_set (id, created_by) "
+            "VALUES (%s, %s) RETURNING id) "
             "INSERT INTO guidance.answer_set_version (set_id, name, description, body, "
             "changed_by) SELECT id, %s, %s, %s, %s FROM s",
-            (set_id, based_on, based_on_version, by, name, description, text, by),
+            (set_id, by, name, description, text, by),
         )
         return set_id
 
@@ -258,10 +284,20 @@ class PostgresAnswerSetStore(_Postgres):
         self, set_id: str, name: str, description: str, text: str, *, by: str | None
     ) -> bool:
         rows = self._run(
-            "INSERT INTO guidance.answer_set_version (set_id, name, description, body, "
-            "changed_by) SELECT id, %s, %s, %s, %s FROM guidance.answer_set "
-            "WHERE id = %s AND deleted_at IS NULL RETURNING id",
+            "WITH v AS (INSERT INTO guidance.answer_set_version (set_id, name, description, "
+            "body, changed_by) SELECT id, %s, %s, %s, %s FROM guidance.answer_set "
+            "WHERE id = %s AND deleted_at IS NULL RETURNING set_id) "
+            "UPDATE guidance.answer_set s SET needs_review = false, upgrade_notice = NULL "
+            "FROM v WHERE s.id = v.set_id RETURNING s.id",
             (name, description, text, by, set_id),
+        )
+        return bool(rows)
+
+    def dismiss_notice(self, set_id: str) -> bool:
+        rows = self._run(
+            "UPDATE guidance.answer_set SET upgrade_notice = NULL "
+            "WHERE id = %s AND deleted_at IS NULL RETURNING id",
+            (set_id,),
         )
         return bool(rows)
 
@@ -301,8 +337,12 @@ class PostgresAnswerSetStore(_Postgres):
 
 
 class PostgresActiveSource(_Postgres):
-    """The MCP server's only access: the active set (MCP role, EXECUTE on one function)."""
+    """The MCP server's only access: the active profile (MCP role, EXECUTE on one
+    function). No row: none is active, the assistant gets no guidelines (ADR 131 7a)."""
 
     def __call__(self) -> AnswerSet | None:
-        rows = self._run("SELECT set_id, name, body FROM guidance.active_set()")
-        return resolve(*rows[0]) if rows else None
+        rows = self._run("SELECT set_id, name, body, version_id FROM guidance.active_profile()")
+        if not rows:
+            return None
+        set_id, name, body, version = rows[0]
+        return AnswerSet(set_id, name, body or "", version=version)

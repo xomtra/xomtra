@@ -254,7 +254,7 @@ role, and every other tool is refused and audited. `tools/list` already shows th
 of a confirmed connector's default role (`xomtra.Reader`, never Admin's), because many
 clients keep the tool list of their first connect and never ask again after the
 confirmation (Grok, step 0b); at connect time a caller without a role gets no
-server instructions (core rules, answer guidelines) on `initialize` or `server/discover`,
+server instructions on `initialize` or `server/discover`,
 only how to get access. The code is
 derived from the session with a key derived from the MCP server's JWT key
 (`XOMTRA_JWT_SIGNING_KEY`, the same in every worker), so it does not follow from the
@@ -612,14 +612,20 @@ How to verify a released image: [releasing.md](releasing.md); a build of `main`:
 - What the AI client fetches through MCP goes to that client's provider under the user's
   own account and its terms. Roles (section 3) and the labels (section 1) decide what it
   can fetch.
-- The tool descriptions and results carry answering guidelines (ADR 073, 080, 090):
-  fixed core rules (no conclusions about a person's presence, sleep or health unless
+- Every result with house data carries the answer guidelines set active on the admin
+  page MCP Guardrails, in full (`answer_guidelines`, ADR 090, 131); tool descriptions
+  carry only a sentence saying so. No rules are fixed in the code: the start sets
+  (Default, Concise, Basic rules, [answer-profiles.md](answer-profiles.md)) begin with
+  the former core rules (no conclusions about a person's presence, sleep or health unless
   asked, only fetched values, xomtra only reads, no jokes about accidents or threats to
-  life and health, nothing discriminating, political or religious) and the answer
-  guidelines set chosen on the admin page MCP Guardrails. The sets are kept in the local audit
-  database; no text for the model comes from xomtra.com or any other central service.
-  Only administrators can change them. They guide the model; they are not a security
-  boundary.
+  life and health, nothing discriminating, political or religious), and administrators
+  can edit or remove them. Without an active set the model gets no guidelines; when the
+  active set cannot be read, data tools refuse instead of answering without it
+  (fail-closed). The sets are kept in the local audit database; no text for the model
+  comes from xomtra.com or any other central service. A release never rewrites a set; a
+  section it adds is a new version, shown on the page. Only administrators can change
+  them. They guide the model; they are not a security boundary: what the model can do
+  and see is enforced by the roles, the read only access and the audit.
 
 ## 12. Public access with Home Assistant sign-in (ADR 081, 084)
 

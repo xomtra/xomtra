@@ -7,10 +7,21 @@ from xomtra_mcp.admin.app import AdminApp
 from xomtra_mcp.admin.config import AdminSettings
 from xomtra_mcp.answer_sets import MemoryAnswerSetStore
 from xomtra_mcp.audit import MemoryAuditSink
-from xomtra_mcp.guidelines import CORE_ONLY_SET_ID, CUSTOM_SETS_MAX, DEFAULT_SET_ID, TEXT_MAX
+from xomtra_mcp.guidelines import SETS_MAX, TEXT_MAX
 
 BASE = "https://xomtra.lan"
 ORIGIN = {"origin": BASE}
+BASIC = "## Basic rules\n- Use only values you fetched from xomtra."
+
+
+def seeded() -> MemoryAnswerSetStore:
+    """The start profiles as migration 0016 creates them (ADR 131), Default active."""
+    store = MemoryAnswerSetStore()
+    store.seed("profile:default", "Default", f"{BASIC}\n\nAnswer first.", origin="default")
+    store.seed("profile:concise", "Concise", f"{BASIC}\n\nShort.", origin="concise")
+    store.seed("profile:basic", "Basic rules", BASIC, origin="basic")
+    store.activate("profile:default", "xomtra:install")
+    return store
 
 
 def client_for(store: MemoryAnswerSetStore, audit: MemoryAuditSink) -> httpx2.AsyncClient:
@@ -24,39 +35,74 @@ async def post(client: httpx2.AsyncClient, **data: str) -> Any:
     return await client.post("/admin/answers", data=data, headers=ORIGIN)
 
 
-async def test_factory_sets_core_rules_and_activation() -> None:
-    store, audit = MemoryAnswerSetStore(), MemoryAuditSink()
+async def test_start_profiles_are_editable_and_activation() -> None:
+    store, audit = seeded(), MemoryAuditSink()
     async with client_for(store, audit) as client:
         page = await client.get("/admin/answers")
         assert page.status_code == 200
-        for name in ("Default", "Concise", "Core only"):
-            assert name in page.text
-        assert "Pub" not in page.text
-        assert "the pub" not in page.text
-        assert "Core rules (always apply, cannot be changed)" in page.text
-        assert "Style of the answers" in page.text  # the note lives here (not on Tokens)
-        assert "threatens life or health" in page.text
-        assert "Answer first" in page.text  # the default set is shown when none is chosen
+        for name in ("Default", "Concise", "Basic rules"):
+            assert f"<bdi>{name}</bdi>" in page.text
+        assert "cannot be changed" not in page.text
+        assert "Answer first" in page.text  # the active profile is shown
+        assert "start set" in page.text
 
-        done = await post(client, action="activate", set=CORE_ONLY_SET_ID)
+        done = await post(client, action="activate", set="profile:basic")
         assert done.status_code == 303
-        assert store.active_set() is not None
-        assert store.active_set().id == CORE_ONLY_SET_ID  # type: ignore[union-attr]
-        assert (await post(client, action="activate", set="factory:nope")).status_code == 400
-        # Factory sets are read only.
-        refused = await post(client, action="save", set=DEFAULT_SET_ID, name="Default", text="x")
-        assert refused.status_code == 400
-        assert "cannot be changed" in refused.text
+        assert store.active_set().id == "profile:basic"  # type: ignore[union-attr]
+        assert (await post(client, action="activate", set="factory:default")).status_code == 400
+        # A start profile is edited like any other (ADR 131), with history.
+        saved = await post(
+            client, action="save", set="profile:default", name="Default", text="Be brief."
+        )
+        assert saved.status_code == 303
+        assert store.get("profile:default").set.text == "Be brief."  # type: ignore[union-attr]
+        assert store.get("profile:default").set.origin == "default"  # type: ignore[union-attr]
+        page = await client.get("/admin/answers?set=profile:default")
+        assert "no basic rules" in page.text
+        # ... and deleted like any other, unless it is active.
+        gone = await post(client, action="delete", set="profile:default", confirm="1")
+        assert gone.status_code == 303
+        assert store.get("profile:default") is None
     assert any(r.tool == "admin:answers_activate" for r in audit.records)
 
 
-async def test_duplicate_edit_preview_restore_delete() -> None:
+async def test_no_active_profile_is_shown_as_such() -> None:
     store, audit = MemoryAnswerSetStore(), MemoryAuditSink()
+    store.create("Moje", "", "Text.", by="admin")
     async with client_for(store, audit) as client:
-        dup = await post(client, action="duplicate", set=DEFAULT_SET_ID, name="Moje")
+        page = await client.get("/admin/answers")
+    assert page.status_code == 200
+    assert "No set is active" in page.text
+    assert store.active_set() is None
+
+
+async def test_upgrade_marks_and_dismissing_the_notice() -> None:
+    store, audit = seeded(), MemoryAuditSink()
+    store.seed(
+        "custom:a", "Moje", f"{BASIC}\n\nMine.", by="xomtra:upgrade", upgrade_notice="Basic rules"
+    )
+    store.seed("custom:b", "Big", "x" * 7500, by="admin", needs_review=True)
+    async with client_for(store, audit) as client:
+        page = await client.get("/admin/answers?set=custom:a")
+        assert "extended by update" in page.text
+        assert "A new release of xomtra added the section" in page.text
+        assert "xomtra:upgrade" not in page.text  # a reserved author is shown as xomtra
+        hidden = await post(client, action="dismiss", set="custom:a")
+        assert hidden.status_code == 303
+        assert store.get("custom:a").upgrade_notice is None  # type: ignore[union-attr]
+        big = await client.get("/admin/answers?set=custom:b")
+        assert "could not add a section" in big.text
+        await post(client, action="save", set="custom:b", name="Big", text="Short now.")
+        assert store.get("custom:b").needs_review is False  # type: ignore[union-attr]
+
+
+async def test_duplicate_edit_preview_restore_delete() -> None:
+    store, audit = seeded(), MemoryAuditSink()
+    async with client_for(store, audit) as client:
+        dup = await post(client, action="duplicate", set="profile:default", name="Moje")
         assert dup.status_code == 303
-        (mine,) = store.custom()
-        assert mine.set.based_on == DEFAULT_SET_ID
+        mine = next(s for s in store.profiles() if s.set.name == "Moje")
+        assert mine.set.origin is None  # a copy is not a start profile
         assert "Answer first" in mine.set.text
 
         text = "Answer in Czech.\r\n\r\n\r\n<script>alert(1)</script>  "
@@ -73,6 +119,9 @@ async def test_duplicate_edit_preview_restore_delete() -> None:
         preview = await post(client, action="preview", set=mine.set.id, name="Moje", text="Hi")
         assert preview.status_code == 200
         assert "Answer guidelines set &quot;Moje&quot;" in preview.text
+        assert "Core rules" not in preview.text  # nothing is added (ADR 131)
+        empty = await post(client, action="preview", set=mine.set.id, name="Moje", text="")
+        assert "the assistant gets no guidelines" in empty.text
         assert store.get(mine.set.id).set.text.startswith("Answer in Czech")  # type: ignore[union-attr]
 
         too_long = await post(
@@ -91,37 +140,40 @@ async def test_duplicate_edit_preview_restore_delete() -> None:
         await post(client, action="activate", set=mine.set.id)
         active = await post(client, action="delete", set=mine.set.id, confirm="1")
         assert active.status_code == 400
-        await post(client, action="activate", set=DEFAULT_SET_ID)
+        await post(client, action="activate", set="profile:default")
         gone = await post(client, action="delete", set=mine.set.id, confirm="1")
         assert gone.status_code == 303
-        assert store.custom() == []
+        assert store.get(mine.set.id) is None
 
 
 async def test_export_import_and_limits() -> None:
-    store, audit = MemoryAnswerSetStore(), MemoryAuditSink()
+    store, audit = seeded(), MemoryAuditSink()
     store.create("Moje", "popis", "Text sady.", by="admin")
     async with client_for(store, audit) as client:
         export = await client.get("/admin/answers/export")
         assert export.status_code == 200
         data = export.json()
         assert data["xomtra_answer_sets"] == 1
-        assert data["sets"] == [{"name": "Moje", "description": "popis", "text": "Text sady."}]
+        assert {"name": "Moje", "description": "popis", "text": "Text sady."} in data["sets"]
+        assert len(data["sets"]) == 4  # the start profiles too
         assert data["active"] == "Default"
 
-        imported = await post(client, action="import", json=json.dumps(data))
+        mine = {**data, "sets": [s for s in data["sets"] if s["name"] == "Moje"]}
+        imported = await post(client, action="import", json=json.dumps(mine))
         assert imported.status_code == 303
-        assert sorted(s.set.name for s in store.custom()) == ["Moje", "Moje (2)"]
+        names = sorted(s.set.name for s in store.profiles())
+        assert names == ["Basic rules", "Concise", "Default", "Moje", "Moje (2)"]
         bad = await post(client, action="import", json="[1]")
         assert bad.status_code == 400
 
-        for i in range(CUSTOM_SETS_MAX - 2):
+        for i in range(SETS_MAX - 5):
             store.create(f"s{i}", "", "", by="admin")
         full = await post(client, action="create", name="one more")
         assert full.status_code == 400
 
 
 async def test_user_text_is_not_translated() -> None:
-    store, audit = MemoryAnswerSetStore(), MemoryAuditSink()
+    store, audit = seeded(), MemoryAuditSink()
     set_id = store.create("Overview", "", "Overview", by="admin")
     async with client_for(store, audit) as client:
         page = await client.get(
@@ -129,4 +181,6 @@ async def test_user_text_is_not_translated() -> None:
         )
     assert "<bdi>Overview</bdi>" in page.text
     assert ">Overview</textarea>" in page.text
-    assert "Výchozí" in page.text  # factory names are part of the GUI
+    assert "<bdi>Default</bdi>" in page.text  # start profile names are user text now
+    assert "Styl a pravidla odpovědí" in page.text
+    assert "Asistent dostane přesně tento text" in page.text

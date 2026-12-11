@@ -302,34 +302,40 @@ async def test_empty_lake(tmp_path: Path) -> None:
         empty.close()
 
 
-async def test_rules_travel_with_data_tools(data: DataAccess) -> None:
-    """ADR 080: the key rules are in every data tool description and in findings results."""
-    srv = server(data, ADMIN)
+async def test_guidelines_travel_with_every_data_result(data: DataAccess) -> None:
+    """ADR 131 (B-V1): every data tool description says where the guidelines are, holds
+    no rules, and every result with house data carries the full active profile."""
+    from xomtra_mcp.answer_sets import MemoryAnswerSetStore
+    from xomtra_mcp.guidelines import Guidelines
+
+    store = MemoryAnswerSetStore()
+    store.seed(
+        "profile:default", "Default", "## Basic rules\n- Never invent data.", origin="default"
+    )
+    store.activate("profile:default", "xomtra:install")
+    settings = Settings(auth_mode="none", host="127.0.0.1", dev_roles=ADMIN)  # type: ignore[arg-type]
+    srv = create_server(
+        settings, data=data, audit=MemoryAuditSink(), guidelines=Guidelines(store.active_set)
+    )
     async with Client(srv) as client:
         tools = {t.name: t.description or "" for t in await client.list_tools()}
-    for name in (
-        "search_catalog",
-        "describe_entity",
-        "list_views",
-        "get_timeseries",
-        "get_findings",
-        "get_weekly_summary",
-        "query_sql",
-    ):
-        assert "presence, sleep, health" in tools[name], name
-        assert "never invented" in tools[name], name
-        assert "political or religious" in tools[name], name
-        assert "threats to life or health" in tools[name], name
-        assert "answer_guidelines of server_info" in tools[name], name
-    assert "\n\nxomtra core rules" in tools["get_findings"]
-    findings = await call(srv, "get_findings")
-    summary = await call(srv, "get_weekly_summary")
-    for result in (findings, summary):
-        assert "Answer first" in result["answer_guidelines"]
-        assert "never invent data" in result["answer_guidelines"]
-    # Other results name the active set (ADR 090).
-    catalog = await call(srv, "search_catalog")
-    assert catalog["answer_guidelines_set"] == "Default"
+    calls = {
+        "search_catalog": {},
+        "describe_entity": {"entity_id": "sensor.temp"},
+        "list_views": {},
+        "get_timeseries": {"entity_id": "sensor.temp", "start": "1d"},
+        "get_findings": {},
+        "get_weekly_summary": {},
+        "query_sql": {"sql": "SELECT 1 AS one"},
+    }
+    for name, args in calls.items():
+        assert "Follow answer_guidelines in this result" in tools[name], name
+        assert "presence, sleep" not in tools[name], name
+        result = await call(srv, name, **args)
+        assert "Never invent data" in result["answer_guidelines"], name
+        assert result["answer_guidelines_set"] == "Default", name
+    overview = await call(srv, "ha_overview")
+    assert overview["answer_guidelines_set"] == "Default"
 
 
 def reader_server(data: DataAccess, setting: Any) -> Any:

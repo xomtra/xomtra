@@ -18,6 +18,7 @@ from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import AuthProvider
 from fastmcp.server.auth.providers.azure import AzureProvider
 from pydantic import Field
@@ -31,7 +32,13 @@ from xomtra_mcp.audit import AuditSink, LogAuditSink, PostgresAuditSink
 from xomtra_mcp.config import CLAUDE_REDIRECT_URIS, Settings
 from xomtra_mcp.data import DataAccess, parse_time
 from xomtra_mcp.guard import PolicyMiddleware
-from xomtra_mcp.guidelines import CORE_GUIDELINES, ActiveSource, Guidelines
+from xomtra_mcp.guidelines import (
+    PROTOCOL,
+    ActiveSource,
+    Guidelines,
+    GuidelinesUnavailableError,
+    compose,
+)
 from xomtra_mcp.ha_auth import HomeAssistantProvider
 from xomtra_mcp.identity import Identity, caller, current_identity
 from xomtra_mcp.policy import Policy, current_access
@@ -50,34 +57,27 @@ time. `get_findings` lists what the daily analysis found (correlations between
 entities, anomalies, lasting level changes); `get_weekly_summary` what changed in a
 week. `list_views` shows the SQL views you may query with `query_sql` (DuckDB SQL, one
 SELECT, view names without schema). All times are UTC unless stated otherwise. What you
-can see depends on your role; entities outside it are not returned.
+can see depends on your role; entities outside it are not returned. xomtra only reads
+data and cannot control the house.
 """
 
 
-def build_instructions(guidelines: Guidelines) -> str:
-    """Server instructions: the core rules and the answer guidelines set active at
-    start. The operator may switch the set at any time on the admin page MCP setup, so
-    results carry the current text in answer_guidelines (ADR 090)."""
-    text = f"{OVERVIEW}\nCore rules (always apply):\n{CORE_GUIDELINES}"
-    active = guidelines.active()
-    note = (
-        "\nThe answer guidelines of this installation can change while you are connected: "
-        "the answer_guidelines in results of server_info, get_findings and "
-        "get_weekly_summary are the current ones and win where they differ from these."
-    )
-    if not active.text.strip():
-        return text + note
+def build_instructions() -> str:
+    """Server instructions: the tools and where the answer guidelines are. The text of
+    the active profile is not here: it can change while a client is connected, so every
+    result with house data carries the current one (ADR 131 point 2)."""
     return (
-        f'{text}\nAnswer guidelines set "{active.name}" (ADR 090):\n{active.text.strip()}\n{note}'
+        f"{OVERVIEW}\nAnswer guidelines: every result with house data carries "
+        "answer_guidelines, the profile the operator of this installation chose on the "
+        "admin page MCP Guardrails; follow the latest one you received.\n"
     )
 
 
-def rules_decorator(guidelines: Guidelines) -> Callable[[Any], Any]:
-    """Appends the short answering rules to a tool's description (its docstring)."""
-    rules = guidelines.tool_rules
+def rules_decorator() -> Callable[[Any], Any]:
+    """Appends where the guidelines are to a tool's description (its docstring)."""
 
     def apply(fn: Any) -> Any:
-        fn.__doc__ = f"{inspect.cleandoc(fn.__doc__ or '')}\n\n{rules}"
+        fn.__doc__ = f"{inspect.cleandoc(fn.__doc__ or '')}\n\n{PROTOCOL}"
         return fn
 
     return apply
@@ -87,21 +87,21 @@ Attacher = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
 def guidelines_attacher(guidelines: Guidelines) -> Attacher:
-    """Attaches the current answering guidelines to a result the model interprets."""
+    """Attaches the active profile to a result with house data (ADR 131 point 2). A
+    profile that was never read refuses the result (fail-closed, ADR 131 7b)."""
 
     async def attach(result: dict[str, Any]) -> dict[str, Any]:
-        # The active set is read from the database at most every 30 s (in a thread).
-        return {**result, "answer_guidelines": await asyncio.to_thread(guidelines.text)}
-
-    return attach
-
-
-def set_namer(guidelines: Guidelines) -> Attacher:
-    """Names the active set in other results, as a reminder (a few bytes, ADR 090)."""
-
-    async def attach(result: dict[str, Any]) -> dict[str, Any]:
-        active = await asyncio.to_thread(guidelines.active)
-        return {**result, "answer_guidelines_set": active.name}
+        # The active profile is read from the database at most every 30 s (in a thread).
+        try:
+            active = await asyncio.to_thread(guidelines.active)
+        except GuidelinesUnavailableError as err:
+            raise ToolError("Answer guidelines unavailable, try again shortly") from err
+        return {
+            **result,
+            "answer_guidelines": compose(active),
+            "answer_guidelines_set": active.name if active else None,
+            "answer_guidelines_version": active.version if active else None,
+        }
 
     return attach
 
@@ -276,7 +276,7 @@ def create_server(
         limit_requests(auth, settings.trusted_proxy)
     mcp = FastMCP(
         name="xomtra",
-        instructions=build_instructions(guidelines),
+        instructions=build_instructions(),
         auth=auth,
         mask_error_details=True,
     )
@@ -294,7 +294,9 @@ def create_server(
 
     @mcp.custom_route("/healthz", methods=["GET"], include_in_schema=False)
     async def healthz(_: Request) -> JSONResponse:
-        return JSONResponse({"status": "ok"})
+        # ADR 131 7b: whether the active answer guidelines profile could be read.
+        state = "ok" if guidelines.available else "unavailable"
+        return JSONResponse({"status": "ok", "answer_guidelines": state})
 
     @mcp.tool(annotations=READ_ONLY)
     def whoami() -> dict[str, Any]:
@@ -325,9 +327,8 @@ def create_server(
 
     @mcp.tool(annotations=READ_ONLY)
     async def server_info() -> dict[str, Any]:
-        """Return xomtra server version and which back-ends are configured. Call it once
-        before answering about the house: it carries the guidelines for answering with
-        xomtra data (answer_guidelines)."""
+        """Return xomtra server version and which back-ends are configured, with the
+        guidelines for answering with xomtra data (answer_guidelines)."""
         status = await asyncio.to_thread(ha_status.get)
         info: dict[str, Any] = {
             "name": "xomtra",
@@ -350,10 +351,9 @@ def create_server(
             last ingest stored them, no state history)."""
             result: dict[str, Any] = await asyncio.to_thread(data.ha_overview, current_access())
             status = await asyncio.to_thread(ha_status.get)
-            return {
-                "home_assistant_version": status.get("version") if status else None,
-                **result,
-            }
+            return await with_guidelines(
+                {"home_assistant_version": status.get("version") if status else None, **result}
+            )
 
     if data is not None:
         register_data_tools(mcp, data, guidelines)
@@ -362,9 +362,8 @@ def create_server(
 
 def register_data_tools(mcp: FastMCP, data: DataAccess, guidelines: Guidelines) -> None:
     """Catalog and data tools; each runs under the caller's policy (current_access)."""
-    with_rules = rules_decorator(guidelines)
+    with_rules = rules_decorator()
     with_guidelines = guidelines_attacher(guidelines)
-    with_set = set_namer(guidelines)
 
     async def run(fn: Any, *args: Any, **kwargs: Any) -> Any:
         # The DuckDB work runs in a thread; the access context is copied along.
@@ -396,7 +395,7 @@ def register_data_tools(mcp: FastMCP, data: DataAccess, guidelines: Guidelines) 
             include_disabled=include_disabled,
             limit=limit,
         )
-        return await with_set(result)
+        return await with_guidelines(result)
 
     @mcp.tool(annotations=READ_ONLY)
     @with_rules
@@ -406,14 +405,14 @@ def register_data_tools(mcp: FastMCP, data: DataAccess, guidelines: Guidelines) 
         """Everything known about one entity: metadata, 30-day profile (value range,
         missing share, top states, stale), latest state, statistics metadata and drift."""
         result: dict[str, Any] = await run(data.describe_entity, entity_id)
-        return await with_set(result)
+        return await with_guidelines(result)
 
     @mcp.tool(annotations=READ_ONLY)
     @with_rules
     async def list_views() -> dict[str, Any]:
         """SQL views available to you for query_sql, with their columns."""
         views: list[dict[str, Any]] = await run(data.list_views)
-        return await with_set({"views": views, "row_count": len(views)})
+        return await with_guidelines({"views": views, "row_count": len(views)})
 
     @mcp.tool(annotations=READ_ONLY)
     @with_rules
@@ -437,7 +436,7 @@ def register_data_tools(mcp: FastMCP, data: DataAccess, guidelines: Guidelines) 
         result: dict[str, Any] = await run(
             data.get_timeseries, entity_id, start=start_ts, end=end_ts, resolution=resolution
         )
-        return await with_set(result)
+        return await with_guidelines(result)
 
     @mcp.tool(annotations=READ_ONLY)
     @with_rules
@@ -531,4 +530,4 @@ def register_data_tools(mcp: FastMCP, data: DataAccess, guidelines: Guidelines) 
     ) -> dict[str, Any]:
         """Run a read-only SQL query over the data views."""
         result: dict[str, Any] = await run(data.query_sql, sql)
-        return await with_set(result)
+        return await with_guidelines(result)

@@ -96,85 +96,74 @@ def test_identity_from_flat_claims() -> None:
     assert ident.roles == ()
 
 
-async def test_instructions_carry_the_core_rules_and_the_default_set() -> None:
-    """ADR 073, 090: the client puts the server instructions in the model's context."""
+def profile_store():  # type: ignore[no-untyped-def]
+    from xomtra_mcp.answer_sets import MemoryAnswerSetStore
+
+    store = MemoryAnswerSetStore()
+    store.seed(
+        "profile:default",
+        "Default",
+        "## Basic rules\n- Never invent data.\n\nAnswer first.",
+        origin="default",
+    )
+    store.activate("profile:default", "xomtra:install")
+    return store
+
+
+async def test_instructions_carry_no_rules_only_the_read_only_fact() -> None:
+    """ADR 131: no rules in the code; instructions say where the guidelines are."""
     text = " ".join((create_server(dev_settings()).instructions or "").split())
-    # Core rules (not editable)
-    assert "No jokes, irony or vulgarity about accidents, faults, outages" in text
-    assert "threatens life or health" in text
-    assert "sexist, racist, homophobic or xenophobic jokes or innuendo" in text
-    assert "nothing politically or religiously tinged" in text
-    assert "presence, sleep, health or habits" in text
-    assert "never invent data" in text
-    assert "only reads data and cannot control the house" in text
-    assert "locks, alarms" in text
-    # The default factory set: relevance and readable presentation, friendly tone.
-    assert 'Answer guidelines set "Default"' in text
-    assert "Answer first" in text
-    assert "line chart" in text
-    assert "hypotheses" in text
-    assert "local time" in text
-    assert "Friendly and warm" in text
-    # Topics of the default set (MD 2026-11-27): energy, security, vehicles and more.
-    for topic in (
-        "Energy: solar, grid, battery, costs",
-        "Security: alarms, cameras, motion",
-        "Vehicles: consumption, mileage, costs",
-        "Heating, cooling and indoor climate",
-        "Water",
-        "Appliances and device health",
-    ):
-        assert topic in text, topic
-    assert "self-sufficiency" in text
-    assert "spot or day-ahead electricity prices" in text
-    assert "never who was where or who it was" in text
-    assert "never advise disarming or changing alarms" in text
-    assert "only if you have a tool for them" in text
-    assert "crude" not in text
-    assert "the pub" not in text
-    assert "win where they differ" in text
+    assert "xomtra only reads data and cannot control the house." in text
+    assert "every result with house data carries answer_guidelines" in text
+    for gone in ("No jokes", "Core rules", "presence, sleep", "Answer first", "Friendly"):
+        assert gone not in text, gone
 
 
 async def test_guidelines_reach_the_model_without_instructions() -> None:
-    """ADR 080: proxies may drop the instructions; server_info carries the guidelines."""
-    async with Client(create_server(dev_settings())) as client:
+    """ADR 080, 131: server_info carries the active profile, its name and version."""
+    from xomtra_mcp.guidelines import Guidelines
+
+    store = profile_store()
+    srv = create_server(dev_settings(), guidelines=Guidelines(store.active_set, ttl=0))
+    async with Client(srv) as client:
         info = (await client.call_tool("server_info", {})).data
         tools = {t.name: t for t in await client.list_tools()}
+    assert info["answer_guidelines"].startswith('Answer guidelines set "Default"')
     assert "Answer first" in info["answer_guidelines"]
+    assert info["answer_guidelines_set"] == "Default"
+    assert info["answer_guidelines_version"] == store.get("profile:default").set.version
     assert "guidelines" in (tools["server_info"].description or "")
 
 
 async def test_active_set_is_read_for_every_call() -> None:
-    """ADR 090: a set chosen in the admin GUI applies without a restart; core first."""
-    from xomtra_mcp.answer_sets import MemoryAnswerSetStore
-    from xomtra_mcp.guidelines import CORE_ONLY_SET_ID, Guidelines
+    """ADR 090, 131: a profile chosen in the admin GUI applies without a restart; nothing
+    is added to it and without a profile there is nothing."""
+    from xomtra_mcp.guidelines import Guidelines
 
-    store = MemoryAnswerSetStore()
-    guidelines = Guidelines(store.active_set, ttl=0)
-    srv = create_server(dev_settings(), guidelines=guidelines)
+    store = profile_store()
+    srv = create_server(dev_settings(), guidelines=Guidelines(store.active_set, ttl=0))
     set_id = store.create("Haiku", "", "Answer in a haiku.", by="admin")
     store.activate(set_id, by="admin")
     async with Client(srv) as client:
         text = (await client.call_tool("server_info", {})).data["answer_guidelines"]
         assert 'set "Haiku"' in text
-        assert text.index("threatens life") < text.index("haiku")
+        assert "invent" not in text  # no core rules from the code
         store.update(set_id, "Haiku", "", "Answer in two haiku.", by="admin")
         text = (await client.call_tool("server_info", {})).data["answer_guidelines"]
         assert "two haiku" in text
-        store.activate(CORE_ONLY_SET_ID, by="admin")
-        text = (await client.call_tool("server_info", {})).data["answer_guidelines"]
-        assert "haiku" not in text
-        assert "Answer first" not in text
-        assert "threatens life or health" in text
-        # A deleted custom set falls back to the default set.
-        store.activate(set_id, by="admin")
+        store.update(set_id, "Haiku", "", "", by="admin")
+        info = (await client.call_tool("server_info", {})).data
+        assert info["answer_guidelines"] == ""
+        assert info["answer_guidelines_set"] == "Haiku"
+        # A deleted active profile: no guidelines, no fallback (ADR 131 7c).
         store.delete(set_id, by="admin")
-        text = (await client.call_tool("server_info", {})).data["answer_guidelines"]
-        assert "Answer first" in text
+        info = (await client.call_tool("server_info", {})).data
+        assert info["answer_guidelines"] == ""
+        assert info["answer_guidelines_set"] is None
 
 
 def test_store_outage_keeps_the_last_set() -> None:
-    from xomtra_mcp.guidelines import FACTORY_BY_ID, Guidelines
+    from xomtra_mcp.guidelines import AnswerSet, Guidelines
 
     calls = {"n": 0}
 
@@ -182,20 +171,53 @@ def test_store_outage_keeps_the_last_set() -> None:
         calls["n"] += 1
         if calls["n"] > 1:
             raise RuntimeError("down")
-        return FACTORY_BY_ID["factory:concise"]
+        return AnswerSet("profile:concise", "Concise", "Short.")
 
     guidelines = Guidelines(source, ttl=0)
-    assert guidelines.active().name == "Concise"
-    assert guidelines.active().name == "Concise"
+    assert guidelines.active().name == "Concise"  # type: ignore[union-attr]
+    assert guidelines.active().name == "Concise"  # type: ignore[union-attr]
     assert calls["n"] == 2
 
 
-def test_check_set_limits() -> None:
-    from xomtra_mcp.guidelines import FACTORY_SETS, TEXT_MAX, check_set, clean_text
+async def test_unread_profile_refuses_results_and_retries(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """ADR 131 7b: a profile that was never read refuses results (fail-closed) and is
+    read again after RETRY_SECONDS; /healthz shows it."""
+    from fastmcp.exceptions import ToolError
 
-    # Every factory set can be duplicated and saved as a custom set.
-    for factory in FACTORY_SETS:
-        assert check_set(factory.name, factory.description, factory.text) == []
+    from xomtra_mcp import guidelines as g
+
+    up = {"db": False}
+    calls = {"n": 0}
+
+    def source():  # type: ignore[no-untyped-def]
+        calls["n"] += 1
+        if not up["db"]:
+            raise RuntimeError("down")
+        return g.AnswerSet("profile:basic", "Basic rules", "## Basic rules\n- x")
+
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(g.time, "monotonic", lambda: clock["t"])
+    guidelines = g.Guidelines(source)
+    srv = create_server(dev_settings(), guidelines=guidelines)
+    async with Client(srv) as client:
+        with pytest.raises(ToolError, match="Answer guidelines unavailable"):
+            await client.call_tool("server_info", {})
+        up["db"] = True
+        with pytest.raises(ToolError):  # within RETRY_SECONDS: not asked again
+            await client.call_tool("server_info", {})
+        assert calls["n"] == 1
+        clock["t"] += g.RETRY_SECONDS
+        info = (await client.call_tool("server_info", {})).data
+        assert info["answer_guidelines_set"] == "Basic rules"
+    assert guidelines.available
+
+
+def test_check_set_limits_and_section() -> None:
+    from xomtra_mcp.guidelines import TEXT_MAX, check_set, clean_text, has_section
+
+    assert has_section("x\n  ## BASIC rules  \ny")
+    assert not has_section("### Basic rules\n")
+    assert not has_section("## Basic rules extra")
 
     assert check_set("Moje sada", "", "text") == []
     assert check_set("", "", "x")
