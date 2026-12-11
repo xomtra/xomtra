@@ -15,14 +15,13 @@ data access stands in for it, so they run anywhere):
 - the admin GUI cannot give a profile an ``origin`` or a reserved author, nor get past the
   limit of 20 profiles with duplicate or import (ADR 131 schema and 4d).
 
-Findings that are not fixed are strict xfail with the id N319-x (listed in the PR).
+The findings N319-1..4 (listed in the PR) were fixed in #319; their tests now pass.
 """
 
 from __future__ import annotations
 
 import json
 import logging
-from types import SimpleNamespace
 from typing import Any
 
 import httpx2
@@ -149,11 +148,10 @@ async def test_whoami_stays_available_without_a_profile() -> None:
     assert "answer_guidelines" not in who
 
 
-def test_retry_only_after_the_wait_and_then_for_real(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_retry_only_after_the_wait_and_then_for_real() -> None:
     """Within RETRY_SECONDS the store is not asked (no hammering), but a refusal is never
     turned into "no profile": the first success after the wait counts."""
     clock = {"t": 50.0}
-    monkeypatch.setattr(g, "time", SimpleNamespace(monotonic=lambda: clock["t"]))
     calls = {"n": 0}
     state = {"up": False}
 
@@ -163,7 +161,7 @@ def test_retry_only_after_the_wait_and_then_for_real(monkeypatch: pytest.MonkeyP
             raise RuntimeError("down")
         return g.AnswerSet("profile:basic", "Basic rules", BASIC)
 
-    guidelines = g.Guidelines(source)
+    guidelines = g.Guidelines(source, clock=lambda: clock["t"])
     for _ in range(3):
         with pytest.raises(g.GuidelinesUnavailableError):
             guidelines.active()
@@ -199,14 +197,6 @@ def test_outage_after_a_read_never_drops_to_no_guidelines() -> None:
     assert active.version == 7
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N319-1: with sign-in on and an empty XOMTRA_AUDIT_PG_HOST or _PASSWORD the "
-    "settings pass, audit_dsn is None and build_guidelines() makes a store-less "
-    "Guidelines: data tools hand out data with no guidelines instead of refusing "
-    "(ADR 131 7b); only development (auth none) should run without a store",
-)
 def test_production_settings_without_a_store_do_not_mean_no_guidelines() -> None:
     settings = Settings(
         auth_mode="ha",
@@ -291,18 +281,9 @@ async def test_tool_descriptions_and_instructions_hold_no_rules() -> None:
         for gone in fragments:
             assert gone not in text, (gone, text[:80])
     for name in DATA_CALLS:
-        if name == "ha_overview":
-            continue  # see N319-2
         assert g.PROTOCOL in tools[name], name
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N319-2: ha_overview returns house data with answer_guidelines but its "
-    "description lacks the protocol sentence (no @with_rules); ADR 131 point 2 wants it "
-    "in the description of every data tool",
-)
 async def test_ha_overview_description_says_where_the_guidelines_are() -> None:
     async with Client(server(g.Guidelines(None))) as client:
         tools = {t.name: t.description or "" for t in await client.list_tools()}
@@ -356,13 +337,6 @@ async def test_deleted_active_profile_gives_nothing_and_never_a_fallback() -> No
     assert after["answer_guidelines_version"] is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N319-3: ADR 131 7c wants a warning in the log when the active profile was "
-    "deleted outside the GUI; the server only sees 'no row' and logs nothing (the admin "
-    "page shows the generic 'No set is active')",
-)
 def test_deleted_active_profile_is_logged(caplog: pytest.LogCaptureFixture) -> None:
     state: dict[str, g.AnswerSet | None] = {"set": g.AnswerSet("profile:default", "D", BASIC)}
     guidelines = g.Guidelines(lambda: state["set"], ttl=0)
@@ -488,14 +462,6 @@ async def test_page_warns_when_the_active_profile_is_gone() -> None:
     assert "the assistant gets no answer guidelines" in page.text
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N319-4: the reserved authors xomtra:install / xomtra:upgrade (ADR 131) are "
-    "not refused for admins: an admin whose user name (HA display name, any text) is "
-    "'xomtra:upgrade' saves versions under that author and the page shows 'xomtra' as "
-    "if a release had written them",
-)
 async def test_admin_cannot_write_as_a_reserved_author(monkeypatch: pytest.MonkeyPatch) -> None:
     store = store_with_default()
     async with admin_client(store, monkeypatch, username="xomtra:upgrade") as client:

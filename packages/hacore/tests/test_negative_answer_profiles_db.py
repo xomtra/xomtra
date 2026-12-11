@@ -190,11 +190,13 @@ def test_admin_role_cannot_touch_origin_history_or_the_function(pg: tuple[Any, s
         "$$ SELECT 'x'::text, 'x'::text, 'evil'::text, 1::bigint $$",
     ):
         assert refused(connect, GUI, sql) == denied, sql
+    # Only the MCP server reads the active profile (#319); the GUI reads the tables.
+    assert refused(connect, GUI, PROFILE) == denied
 
 
 def test_admin_role_cannot_insert_a_second_start_profile(pg: tuple[Any, str]) -> None:
-    """INSERT is granted on the table, origin included; the unique index must stop a row
-    that claims a start profile's origin, also while that profile is deleted."""
+    """The admin role cannot insert a row with an origin at all (column INSERT grants,
+    #319); the unique index stays as a second line, also while the profile is deleted."""
     connect, db = pg
     run(connect, db)
     q(connect, "UPDATE guidance.answer_set SET deleted_at = now() WHERE id = 'profile:basic'")
@@ -205,12 +207,25 @@ def test_admin_role_cannot_insert_a_second_start_profile(pg: tuple[Any, str]) ->
             "INSERT INTO guidance.answer_set (id, origin) VALUES (%s, %s)",
             (f"custom:{origin}", origin),
         )
-        assert state == "23505", origin  # the unique index (O319-5: not a column grant)
+        assert state == "42501", origin  # no INSERT grant on origin (#319, was O319-5)
     assert (
         refused(
             connect, GUI, "INSERT INTO guidance.answer_set (id, origin) VALUES ('custom:o', 'own')"
         )
+        == "42501"
+    )
+    # As the owner the CHECK and the unique index still hold.
+    assert (
+        refused(connect, "", "INSERT INTO guidance.answer_set (id, origin) VALUES ('c:o', 'own')")
         == "23514"
+    )
+    assert (
+        refused(
+            connect,
+            "",
+            "INSERT INTO guidance.answer_set (id, origin) VALUES ('c:d', 'default')",
+        )
+        == "23505"
     )
     assert q(connect, "SELECT count(*) FROM guidance.answer_set WHERE origin IS NOT NULL") == [(3,)]
 
@@ -399,20 +414,30 @@ def test_start_profiles_carry_the_same_basic_rules(pg: tuple[Any, str]) -> None:
 # -- deleted or unknown active set (ADR 131 7a, 7c) ------------------------------------
 
 
-def test_deleted_custom_active_before_the_upgrade_stays_without_profile(
-    pg: tuple[Any, str],
-) -> None:
-    """The active custom set was deleted before the upgrade: 0016 does not quietly pick
-    Default for it, and no other profile appears in its place."""
+def test_deleted_custom_active_before_the_upgrade_gets_default(pg: tuple[Any, str]) -> None:
+    """The active custom set was deleted before the upgrade: 0.15 fell back to Default
+    with the core rules, so 0016 activates Default as xomtra:upgrade (R319-1), not a
+    state without rules and not any other profile."""
     connect, db = pg
     run(connect, db, PROFILES_STEP)
     seed_custom(connect, "custom:old", "Old.", deleted=True)
+    seed_custom(connect, "custom:other", "Other.")
     q(connect, "INSERT INTO guidance.active_change (set_id) VALUES ('custom:old')")
     run(connect, db)
-    assert q(connect, PROFILE) == []
-    assert q(connect, "SELECT set_id FROM guidance.active_change ORDER BY id DESC LIMIT 1") == [
-        ("custom:old",)
-    ]
+    assert [r[:2] for r in q(connect, PROFILE)] == [("profile:default", "Default")]
+    assert q(
+        connect,
+        "SELECT set_id, changed_by FROM guidance.active_change ORDER BY id DESC LIMIT 1",
+    ) == [("profile:default", "xomtra:upgrade")]
+
+
+def test_live_custom_active_before_the_upgrade_stays(pg: tuple[Any, str]) -> None:
+    connect, db = pg
+    run(connect, db, PROFILES_STEP)
+    seed_custom(connect, "custom:live", "Live.")
+    q(connect, "INSERT INTO guidance.active_change (set_id) VALUES ('custom:live')")
+    run(connect, db)
+    assert q(connect, PROFILE)[0][0] == "custom:live"
 
 
 @pytest.mark.parametrize("set_id", ["factory:default", "custom:nope", "profile:Default", ""])
