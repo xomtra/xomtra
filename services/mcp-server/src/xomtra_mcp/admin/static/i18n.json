@@ -631,7 +631,6 @@
    "How sign-in works": "Jak funguje přihlášení",
    "Connect an AI assistant": "Připojit AI asistenta",
    "Access xomtra MCP from the internet (Claude, Grok, ChatGPT)": "Přístup k MCP xomtry z internetu (Claude, Grok, ChatGPT)",
-   "Access xomtra MCP from your LAN (Claude Desktop, Claude Code)": "Přístup k MCP xomtry z místní sítě (Claude Desktop, Claude Code)",
    "An assistant is waiting for its code": "Asistent čeká na svůj kód",
    "Enter only a code from your own chat.": "Zadej jen kód z vlastního chatu.",
    "Not mine": "Není můj",
@@ -639,7 +638,6 @@
    "Enter this URL and leave client ID and secret empty:": "Zadej tuto adresu URL, ID klienta a tajný klíč nech prázdné:",
    "Sign in with your Home Assistant account.": "Přihlas se svým účtem Home Assistantu.",
    "Ask in a new chat: call whoami on xomtra. You get a six-digit code.": "V novém chatu napiš: zavolej whoami na xomtře. Dostaneš šestimístný kód.",
-   "Enter the code above within an hour.": "Do hodiny zadej kód nahoře.",
    "Ask in a new chat: call whoami on xomtra. It shows your name and role.": "V novém chatu napiš: zavolej whoami na xomtře. Ukáže tvé jméno a roli.",
    "Issue a token below, one per device.": "Níže vydej token, pro každé zařízení jeden.",
    "Copy it. It is shown only once.": "Zkopíruj ho. Zobrazí se jen jednou.",
@@ -654,7 +652,6 @@
    "MCP server": "MCP server",
    "signs you in": "tě přihlásí",
    "with two-factor authentication": "s dvoufázovým ověřením",
-   "Copy the URL": "Kopírovat URL",
    "1 connector": "1 konektor",
    "3 pairing code": "3 párovací kód",
    "3 code": "3 kód",
@@ -665,7 +662,11 @@
    "The app sends every request with the token (1); xomtra answers within the token's role (2). xomtra only reads Home Assistant (3); the app never talks to it.": "Aplikace posílá každý požadavek s tokenem (1); xomtra odpovídá v rámci role tokenu (2). xomtra Home Assistant jen čte (3); aplikace s ním nikdy nemluví.",
    "The assistant connects with the URL (1), Home Assistant signs you in (2), and you confirm the assistant with its pairing code (3).": "Asistent se připojí přes URL (1), Home Assistant tě přihlásí (2) a asistenta potvrdíš jeho párovacím kódem (3).",
    "Sign in with your Entra ID account.": "Přihlas se svým účtem Entra ID.",
-   "The assistant connects with the URL (1) and Entra ID signs you in (2).": "Asistent se připojí přes URL (1) a Entra ID tě přihlásí (2)."
+   "The assistant connects with the URL (1) and Entra ID signs you in (2).": "Asistent se připojí přes URL (1) a Entra ID tě přihlásí (2).",
+   "The URL to copy": "URL ke zkopírování",
+   "Within an hour, reload this page and enter the code in the card on top.": "Do hodiny obnov tuto stránku a zadej kód v kartě nahoře.",
+   "Access xomtra MCP from your LAN (Claude Desktop, Claude Code, scripts)": "Přístup k MCP xomtry z místní sítě (Claude Desktop, Claude Code, skripty)",
+   "AI assistant, xomtra and Entra ID": "AI asistent, xomtra a Entra ID"
   },
   "de": {
    "(max 300)": "(max. 300)",
@@ -1246,7 +1247,6 @@
    "How sign-in works": "So funktioniert die Anmeldung",
    "Connect an AI assistant": "KI-Assistenten verbinden",
    "Access xomtra MCP from the internet (Claude, Grok, ChatGPT)": "Zugriff auf xomtra MCP aus dem Internet (Claude, Grok, ChatGPT)",
-   "Access xomtra MCP from your LAN (Claude Desktop, Claude Code)": "Zugriff auf xomtra MCP aus deinem LAN (Claude Desktop, Claude Code)",
    "An assistant is waiting for its code": "Ein Assistent wartet auf seinen Code",
    "Enter only a code from your own chat.": "Gib nur einen Code aus deinem eigenen Chat ein.",
    "Not mine": "Nicht meiner",
@@ -1254,7 +1254,6 @@
    "Enter this URL and leave client ID and secret empty:": "Gib diese URL ein und lass Client-ID und Secret leer:",
    "Sign in with your Home Assistant account.": "Melde dich mit deinem Home-Assistant-Konto an.",
    "Ask in a new chat: call whoami on xomtra. You get a six-digit code.": "Schreib in einem neuen Chat: rufe whoami auf xomtra auf. Du bekommst einen sechsstelligen Code.",
-   "Enter the code above within an hour.": "Gib den Code innerhalb einer Stunde oben ein.",
    "Ask in a new chat: call whoami on xomtra. It shows your name and role.": "Schreib in einem neuen Chat: rufe whoami auf xomtra auf. Es zeigt deinen Namen und deine Rolle.",
    "Issue a token below, one per device.": "Stell unten einen Token aus, einen pro Gerät.",
    "Copy it. It is shown only once.": "Kopiere ihn. Er wird nur einmal angezeigt.",
@@ -1269,7 +1268,6 @@
    "MCP server": "MCP-Server",
    "signs you in": "meldet dich an",
    "with two-factor authentication": "mit Zwei-Faktor-Authentifizierung",
-   "Copy the URL": "URL kopieren",
    "1 connector": "1 Connector",
    "3 pairing code": "3 Kopplungscode",
    "3 code": "3 Code",
@@ -1280,7 +1278,11 @@
    "The app sends every request with the token (1); xomtra answers within the token's role (2). xomtra only reads Home Assistant (3); the app never talks to it.": "Die App sendet jede Anfrage mit dem Token (1); xomtra antwortet im Rahmen der Rolle des Tokens (2). xomtra liest Home Assistant nur (3); die App spricht nie mit ihm.",
    "The assistant connects with the URL (1), Home Assistant signs you in (2), and you confirm the assistant with its pairing code (3).": "Der Assistent verbindet sich mit der URL (1), Home Assistant meldet dich an (2), und du bestätigst den Assistenten mit seinem Kopplungscode (3).",
    "Sign in with your Entra ID account.": "Melde dich mit deinem Entra-ID-Konto an.",
-   "The assistant connects with the URL (1) and Entra ID signs you in (2).": "Der Assistent verbindet sich mit der URL (1), und Entra ID meldet dich an (2)."
+   "The assistant connects with the URL (1) and Entra ID signs you in (2).": "Der Assistent verbindet sich mit der URL (1), und Entra ID meldet dich an (2).",
+   "The URL to copy": "Die URL zum Kopieren",
+   "Within an hour, reload this page and enter the code in the card on top.": "Lade diese Seite innerhalb einer Stunde neu und gib den Code in der Karte oben ein.",
+   "Access xomtra MCP from your LAN (Claude Desktop, Claude Code, scripts)": "Zugriff auf xomtra MCP aus deinem LAN (Claude Desktop, Claude Code, Skripte)",
+   "AI assistant, xomtra and Entra ID": "KI-Assistent, xomtra und Entra ID"
   },
   "nl": {
    "(max 300)": "(max. 300)",
@@ -1859,7 +1861,6 @@
    "How sign-in works": "Zo werkt aanmelden",
    "Connect an AI assistant": "Een AI-assistent verbinden",
    "Access xomtra MCP from the internet (Claude, Grok, ChatGPT)": "Toegang tot xomtra MCP vanaf internet (Claude, Grok, ChatGPT)",
-   "Access xomtra MCP from your LAN (Claude Desktop, Claude Code)": "Toegang tot xomtra MCP vanuit je LAN (Claude Desktop, Claude Code)",
    "An assistant is waiting for its code": "Een assistent wacht op zijn code",
    "Enter only a code from your own chat.": "Voer alleen een code uit je eigen chat in.",
    "Not mine": "Niet van mij",
@@ -1867,7 +1868,6 @@
    "Enter this URL and leave client ID and secret empty:": "Voer deze URL in en laat client-ID en secret leeg:",
    "Sign in with your Home Assistant account.": "Meld je aan met je Home Assistant-account.",
    "Ask in a new chat: call whoami on xomtra. You get a six-digit code.": "Vraag in een nieuwe chat: roep whoami aan op xomtra. Je krijgt een code van zes cijfers.",
-   "Enter the code above within an hour.": "Voer de code binnen een uur hierboven in.",
    "Ask in a new chat: call whoami on xomtra. It shows your name and role.": "Vraag in een nieuwe chat: roep whoami aan op xomtra. Het toont je naam en rol.",
    "Issue a token below, one per device.": "Geef hieronder een token uit, één per apparaat.",
    "Copy it. It is shown only once.": "Kopieer het. Het wordt maar één keer getoond.",
@@ -1882,7 +1882,6 @@
    "MCP server": "MCP-server",
    "signs you in": "meldt je aan",
    "with two-factor authentication": "met tweestapsverificatie",
-   "Copy the URL": "URL kopiëren",
    "1 connector": "1 connector",
    "3 pairing code": "3 koppelcode",
    "3 code": "3 code",
@@ -1893,7 +1892,11 @@
    "The app sends every request with the token (1); xomtra answers within the token's role (2). xomtra only reads Home Assistant (3); the app never talks to it.": "De app stuurt elk verzoek met het token (1); xomtra antwoordt binnen de rol van het token (2). xomtra leest Home Assistant alleen (3); de app praat er nooit mee.",
    "The assistant connects with the URL (1), Home Assistant signs you in (2), and you confirm the assistant with its pairing code (3).": "De assistent maakt verbinding met de URL (1), Home Assistant meldt je aan (2) en je bevestigt de assistent met zijn koppelcode (3).",
    "Sign in with your Entra ID account.": "Meld je aan met je Entra ID-account.",
-   "The assistant connects with the URL (1) and Entra ID signs you in (2).": "De assistent maakt verbinding met de URL (1) en Entra ID meldt je aan (2)."
+   "The assistant connects with the URL (1) and Entra ID signs you in (2).": "De assistent maakt verbinding met de URL (1) en Entra ID meldt je aan (2).",
+   "The URL to copy": "De URL om te kopiëren",
+   "Within an hour, reload this page and enter the code in the card on top.": "Herlaad deze pagina binnen een uur en voer de code in de kaart bovenaan in.",
+   "Access xomtra MCP from your LAN (Claude Desktop, Claude Code, scripts)": "Toegang tot xomtra MCP vanuit je LAN (Claude Desktop, Claude Code, scripts)",
+   "AI assistant, xomtra and Entra ID": "AI-assistent, xomtra en Entra ID"
   },
   "pl": {
    "(max 300)": "(maks. 300)",
@@ -2474,7 +2477,6 @@
    "How sign-in works": "Jak działa logowanie",
    "Connect an AI assistant": "Podłącz asystenta AI",
    "Access xomtra MCP from the internet (Claude, Grok, ChatGPT)": "Dostęp do MCP xomtry z internetu (Claude, Grok, ChatGPT)",
-   "Access xomtra MCP from your LAN (Claude Desktop, Claude Code)": "Dostęp do MCP xomtry z sieci lokalnej (Claude Desktop, Claude Code)",
    "An assistant is waiting for its code": "Asystent czeka na swój kod",
    "Enter only a code from your own chat.": "Wpisz tylko kod z własnego czatu.",
    "Not mine": "To nie mój",
@@ -2482,7 +2484,6 @@
    "Enter this URL and leave client ID and secret empty:": "Wpisz ten adres URL, identyfikator klienta i sekret zostaw puste:",
    "Sign in with your Home Assistant account.": "Zaloguj się swoim kontem Home Assistanta.",
    "Ask in a new chat: call whoami on xomtra. You get a six-digit code.": "Napisz w nowym czacie: wywołaj whoami na xomtrze. Dostaniesz sześciocyfrowy kod.",
-   "Enter the code above within an hour.": "Wpisz kod powyżej w ciągu godziny.",
    "Ask in a new chat: call whoami on xomtra. It shows your name and role.": "Napisz w nowym czacie: wywołaj whoami na xomtrze. Pokaże twoje imię i rolę.",
    "Issue a token below, one per device.": "Wydaj poniżej token, jeden na urządzenie.",
    "Copy it. It is shown only once.": "Skopiuj go. Jest pokazywany tylko raz.",
@@ -2497,7 +2498,6 @@
    "MCP server": "serwer MCP",
    "signs you in": "loguje cię",
    "with two-factor authentication": "z uwierzytelnianiem dwuskładnikowym",
-   "Copy the URL": "Kopiuj URL",
    "1 connector": "1 konektor",
    "3 pairing code": "3 kod parowania",
    "3 code": "3 kod",
@@ -2508,7 +2508,11 @@
    "The app sends every request with the token (1); xomtra answers within the token's role (2). xomtra only reads Home Assistant (3); the app never talks to it.": "Aplikacja wysyła każde zapytanie z tokenem (1); xomtra odpowiada w ramach roli tokenu (2). xomtra tylko czyta Home Assistanta (3); aplikacja nigdy się z nim nie łączy.",
    "The assistant connects with the URL (1), Home Assistant signs you in (2), and you confirm the assistant with its pairing code (3).": "Asystent łączy się przez URL (1), Home Assistant cię loguje (2), a ty potwierdzasz asystenta jego kodem parowania (3).",
    "Sign in with your Entra ID account.": "Zaloguj się swoim kontem Entra ID.",
-   "The assistant connects with the URL (1) and Entra ID signs you in (2).": "Asystent łączy się przez URL (1), a Entra ID cię loguje (2)."
+   "The assistant connects with the URL (1) and Entra ID signs you in (2).": "Asystent łączy się przez URL (1), a Entra ID cię loguje (2).",
+   "The URL to copy": "URL do skopiowania",
+   "Within an hour, reload this page and enter the code in the card on top.": "W ciągu godziny odśwież tę stronę i wpisz kod w karcie na górze.",
+   "Access xomtra MCP from your LAN (Claude Desktop, Claude Code, scripts)": "Dostęp do MCP xomtry z sieci lokalnej (Claude Desktop, Claude Code, skrypty)",
+   "AI assistant, xomtra and Entra ID": "Asystent AI, xomtra i Entra ID"
   }
  },
  "th": {
