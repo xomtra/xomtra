@@ -13,6 +13,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import closing
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -458,3 +459,220 @@ def test_session_end_does_not_depend_on_the_time_zone(pg: tuple[Any, str]) -> No
     assert len(ends) == 1
     (end,) = ends
     assert (end - datetime.fromisoformat("2026-10-10T12:00:00+00:00")).total_seconds() == 720 * 3600
+
+
+# -- ADR 131: answer guidelines profiles as start data (0016) ---------------------------
+
+_PROFILE = "SELECT set_id, name, body, version_id FROM guidance.active_profile()"
+_BASIC_HEADING = "## Basic rules\n"
+
+
+def _until(version: int) -> mig.Component:
+    full = mig.load("audit")
+    return mig.Component("audit", full.migrations[:version], full.repeatable)
+
+
+def _latest_bodies(connect: Any) -> dict[str, tuple[str, str | None]]:
+    return {
+        r[0]: (r[1], r[2])
+        for r in rows(
+            connect,
+            "SELECT DISTINCT ON (set_id) set_id, body, changed_by "
+            "FROM guidance.answer_set_version ORDER BY set_id, id DESC",
+        )
+    }
+
+
+@pytest.mark.postgres
+@needs_pg
+def test_fresh_install_gets_the_start_profiles_and_default_active(
+    pg: tuple[Any, str],
+) -> None:
+    connect, db = pg
+    run(connect, db)
+    assert rows(connect, "SELECT id, origin FROM guidance.answer_set ORDER BY id") == [
+        ("profile:basic", "basic"),
+        ("profile:concise", "concise"),
+        ("profile:default", "default"),
+    ]
+    assert rows(connect, "SELECT set_id, changed_by FROM guidance.active_change") == [
+        ("profile:default", "xomtra:install")
+    ]
+    ((set_id, name, body, version_id),) = rows(connect, _PROFILE)
+    assert (set_id, name) == ("profile:default", "Default")
+    assert body.startswith(_BASIC_HEADING)
+    assert version_id
+    # The former core rules, without the sentence that a set cannot loosen them.
+    assert "cannot be loosened" not in body
+    assert "- xomtra only reads data and cannot control the house." in body
+
+
+@pytest.mark.postgres
+@needs_pg
+def test_upgrade_keeps_the_rules_of_every_former_choice(pg: tuple[Any, str]) -> None:
+    connect, db = pg
+    run(connect, db, _until(15))
+    big = "x" * 7500
+    own = "## Basic rules\nMy own basic rules."
+    crlf = "Intro.\r\n## Basic Rules \r\nMine, saved with CRLF."
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        for set_id, body in (
+            ("custom:small", "Be brief."),
+            ("custom:big", big),
+            ("custom:own", own),
+            ("custom:crlf", crlf),
+            ("custom:empty", ""),
+        ):
+            cur.execute("INSERT INTO guidance.answer_set (id) VALUES (%s)", (set_id,))
+            cur.execute(
+                "INSERT INTO guidance.answer_set_version (set_id, name, body, changed_by) "
+                "VALUES (%s, %s, %s, 'admin')",
+                (set_id, set_id[7:], body),
+            )
+        cur.execute("INSERT INTO guidance.active_change (set_id) VALUES ('factory:concise')")
+    assert run(connect, db) == ["0016_answer_profiles"]
+    bodies = _latest_bodies(connect)
+    basic = bodies["profile:basic"][0]
+    assert bodies["custom:small"] == (f"{basic}\n\nBe brief.", "xomtra:upgrade")
+    assert bodies["custom:empty"] == (basic, "xomtra:upgrade")
+    assert bodies["custom:big"] == (big, "admin")  # would exceed 8000 characters
+    assert bodies["custom:own"] == (own, "admin")  # has the heading already
+    assert bodies["custom:crlf"] == (crlf, "admin")  # also with CRLF line ends
+    assert dict(
+        rows(connect, "SELECT id, needs_review FROM guidance.answer_set WHERE id LIKE 'custom:%'")
+    ) == {
+        "custom:small": False,
+        "custom:big": True,
+        "custom:own": False,
+        "custom:crlf": False,
+        "custom:empty": False,
+    }
+    assert rows(
+        connect, "SELECT id FROM guidance.answer_set WHERE upgrade_notice IS NOT NULL ORDER BY id"
+    ) == [("custom:empty",), ("custom:small",)]
+    assert rows(connect, _PROFILE)[0][:2] == ("profile:concise", "Concise")
+    assert rows(
+        connect, "SELECT changed_by FROM guidance.active_change ORDER BY id DESC LIMIT 1"
+    ) == [("xomtra:upgrade",)]
+    # A second run of the same SQL adds nothing.
+    count = (
+        "SELECT (SELECT count(*) FROM guidance.answer_set_version), "
+        "(SELECT count(*) FROM guidance.active_change)"
+    )
+    before = rows(connect, count)
+    sql = mig.load("audit").migrations[15].sql
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        cur.execute(params_for(db).render(sql, quote))
+    assert rows(connect, count) == before
+
+
+@pytest.mark.postgres
+@needs_pg
+def test_upgrade_maps_core_only_and_a_deleted_profile_gives_nothing(pg: tuple[Any, str]) -> None:
+    connect, db = pg
+    run(connect, db, _until(15))
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        cur.execute("INSERT INTO guidance.active_change (set_id) VALUES ('factory:core-only')")
+    run(connect, db)
+    assert rows(connect, _PROFILE)[0][:2] == ("profile:basic", "Basic rules")
+
+    # A deleted active profile (outside the GUI): no guidelines, no fallback (ADR 131 7c).
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        cur.execute("INSERT INTO guidance.active_change (set_id) VALUES ('profile:concise')")
+        cur.execute(
+            "UPDATE guidance.answer_set SET deleted_at = now() WHERE id = 'profile:concise'"
+        )
+    assert rows(connect, _PROFILE) == []
+
+
+@pytest.mark.postgres
+@needs_pg
+def test_upgrade_replaces_a_deleted_active_set_and_keeps_names_unique(
+    pg: tuple[Any, str],
+) -> None:
+    """R319-1: 0.15 used Default with the core rules for a deleted active custom set;
+    R319-5: an own set called "Basic rules" keeps its name."""
+    connect, db = pg
+    run(connect, db, _until(15))
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        for set_id, name, deleted in (
+            ("custom:gone", "Gone", True),
+            ("custom:br", "basic RULES", False),
+        ):
+            cur.execute(
+                "INSERT INTO guidance.answer_set (id, deleted_at) VALUES (%s, %s)",
+                (set_id, datetime.now() if deleted else None),
+            )
+            cur.execute(
+                "INSERT INTO guidance.answer_set_version (set_id, name, body) VALUES (%s, %s, 'x')",
+                (set_id, name),
+            )
+        cur.execute("INSERT INTO guidance.active_change (set_id) VALUES ('custom:gone')")
+    run(connect, db)
+    assert rows(connect, _PROFILE)[0][:2] == ("profile:default", "Default")
+    names = dict(_latest_names(connect))
+    assert names["profile:basic"] == "Basic rules (xomtra)"
+    assert names["custom:br"] == "basic RULES"
+
+
+def _latest_names(connect: Any) -> list[tuple[str, str]]:
+    return rows(
+        connect,
+        "SELECT DISTINCT ON (set_id) set_id, name FROM guidance.answer_set_version "
+        "ORDER BY set_id, id DESC",
+    )
+
+
+@pytest.mark.postgres
+@needs_pg
+def test_the_admin_role_cannot_change_origin(pg: tuple[Any, str]) -> None:
+    connect, db = pg
+    run(connect, db)
+    assert rows(
+        connect,
+        "SELECT has_column_privilege('mig_audit_admin', 'guidance.answer_set', 'origin', 'UPDATE')",
+    ) == [(False,)]
+    assert rows(
+        connect,
+        "SELECT has_column_privilege('mig_audit_admin', "
+        "'guidance.answer_set', 'needs_review', 'UPDATE')",
+    ) == [(True,)]
+    assert rows(
+        connect,
+        "SELECT has_function_privilege('mig_audit', 'guidance.active_profile()', 'EXECUTE')",
+    ) == [(True,)]
+    assert rows(
+        connect,
+        "SELECT has_column_privilege('mig_audit_admin', 'guidance.answer_set', 'origin', 'INSERT')",
+    ) == [(False,)]
+    assert rows(
+        connect,
+        "SELECT has_column_privilege('mig_audit_admin', 'guidance.answer_set', 'id', 'INSERT')",
+    ) == [(True,)]
+    assert rows(
+        connect,
+        "SELECT has_function_privilege('mig_audit_admin', 'guidance.active_profile()', 'EXECUTE')",
+    ) == [(False,)]
+    # The admin role writes exactly these columns of guidance.answer_set.
+    grants = (
+        "SELECT a.attname FROM pg_attribute a WHERE a.attrelid = 'guidance.answer_set'::regclass "
+        "AND a.attnum > 0 AND NOT a.attisdropped "
+        "AND has_column_privilege('mig_audit_admin', a.attrelid, a.attnum, %s) ORDER BY 1"
+    )
+    with closing(connect()) as conn, conn.cursor() as cur:
+        cur.execute(grants, ("INSERT",))
+        assert [r[0] for r in cur.fetchall()] == ["created_by", "id"]
+        cur.execute(grants, ("UPDATE",))
+        updatable = {r[0] for r in cur.fetchall()}
+    assert updatable >= {"needs_review", "upgrade_notice"}
+    assert "origin" not in updatable
+
+
+def test_answer_profiles_doc_matches_the_migration() -> None:
+    """docs/answer-profiles.md shows the start profiles exactly as 0016 creates them."""
+    sql = next(m.sql for m in mig.load("audit").migrations if m.name == "answer_profiles")
+    created = re.findall(r"\$profile\$(.*?)\$profile\$", sql, re.DOTALL)
+    doc = (Path(__file__).parents[3] / "docs" / "answer-profiles.md").read_text("utf-8")
+    shown = re.findall(r"```text\n(.*?)\n```", doc, re.DOTALL)
+    assert len(created) == 3
+    assert shown == created

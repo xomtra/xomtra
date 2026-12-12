@@ -109,7 +109,7 @@ class PolicyMiddleware(Middleware):
         context: MiddlewareContext[mt.InitializeRequest],
         call_next: CallNext[mt.InitializeRequest, mt.InitializeResult | None],
     ) -> mt.InitializeResult | None:
-        """Server instructions (core rules, answer guidelines) only for a caller with a
+        """Server instructions (tools, where the guidelines are) only for a caller with a
         role; a caller without one sees only how to get access (ADR 126 C, B-N3)."""
         result = await call_next(context)
         if result is None:

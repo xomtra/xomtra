@@ -55,6 +55,8 @@ MCP_FUNCTIONS = {
     # ADR 040); the MCP server runs it daily. Not part of #205.
     "audit.purge_expired",
     "guidance.active_set",
+    # ADR 131 (migration 0016): the active profile with its version; reads only.
+    "guidance.active_profile",
     "setup.ha_status",
     "setup.time_zone",
 }
@@ -244,6 +246,7 @@ def _everything_the_connector_may_call(connect: Any) -> None:
     _as(connect, MCP, "SELECT audit.purge_expired()")
     # Read-only functions (no arguments): called so that a side effect would show.
     _as(connect, MCP, "SELECT * FROM guidance.active_set()")
+    _as(connect, MCP, "SELECT * FROM guidance.active_profile()")
     _as(connect, MCP, "SELECT * FROM setup.ha_status()")
     _as(connect, MCP, "SELECT * FROM setup.time_zone()")
 

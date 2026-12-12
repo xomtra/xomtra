@@ -25,18 +25,23 @@ Home Assistant permission.
 
 ## Style of the answers
 
-xomtra gives your assistant guidelines for answering: by default the set **Default**,
-which looks for the relevant data first, answers first and then shows the evidence as a
-chart or a table, in a friendly tone. On the admin page **MCP Guardrails** you can activate
-another set (**Concise**, or **Core only** for no guidelines at all) or duplicate one and
-write your own; several named sets can be kept and one is active. A change applies within
-30 seconds, without a restart. The sets are kept in the add-on's database (and in Home
-Assistant backups); nothing is sent from xomtra.com.
+xomtra gives your assistant the guidelines of the active set and nothing else; no rules
+are fixed in the code. By default the set **Default** is active: it looks for the
+relevant data first, answers first and then shows the evidence as a chart or a table, in
+a friendly tone. On the admin page **MCP Guardrails** you can activate another set
+(**Concise**, or **Basic rules** for the basic rules alone), edit, duplicate or delete
+any set, the start sets too, or write your own; one set is active, and without one the
+assistant gets no guidelines. A change applies within 30 seconds, without a restart. The
+sets are kept in the add-on's database (and in Home Assistant backups); nothing is sent
+from xomtra.com. A new release never rewrites a set; it may add a section as a new
+version, which the page shows and you can undo.
 
-Core rules always apply and cannot be changed: no jokes about accidents, outages, risky
-situations or threats to life and health; nothing sexist, racist, homophobic, xenophobic,
-political or religious; no conclusions about a person's presence, sleep, health or
-habits unless asked; only values fetched from xomtra; and xomtra only reads data.
+The start sets begin with the section **Basic rules**, which earlier releases sent as
+fixed core rules: no jokes about accidents, outages, risky situations or threats to life
+and health; nothing sexist, racist, homophobic, xenophobic, political or religious; no
+conclusions about a person's presence, sleep, health or habits unless asked; only values
+fetched from xomtra; and xomtra only reads data. The page marks a set without it. The
+texts are in [answer-profiles.md](https://github.com/xomtra/xomtra/blob/main/docs/answer-profiles.md).
 
 ## News from xomtra
 

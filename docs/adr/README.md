@@ -87,7 +87,7 @@ A published text may cite an ADR that is only in the index below.
 | 086 | Working number (light Docker edition) | Superseded by 100 | 2026-11-28 |
 | 087 | Working number (schema migrations) | Superseded by 101 | 2026-11-28 |
 | 089 | Target architecture: a core and data plugins (only the first step started) | Accepted | 2026-11-27 |
-| 090 | Guardrails as local named sets in the admin GUI | Implemented | 2026-11-27 |
+| 090 | Guardrails as local named sets in the admin GUI | Implemented; core rules and factory sets in the code replaced by 131 | 2026-11-27 |
 | 091 | Forecasts of consumption and trends | Proposed | 2026-11-27 |
 | 092 | Non-commercial licence | Rejected by 102 | 2026-11-28 |
 | 093 | Moving data to a new installation (export and import, after 1.0) | Accepted | 2026-11-29 |
@@ -120,3 +120,4 @@ A published text may cite an ADR that is only in the index below.
 | 125 | Compose: a memory fault must not swamp the host (no swap above a container cap, budget and DuckDB limit bounded by the cap, at least 8 GB RAM; amends gate point 3 of 099) | Implemented; reserves measured for gate point 3 (#276) | 2026-12-04 |
 | 126 | One access model: one effective role for every way in, the Home Assistant data account never an admin, Entra ID only authenticates, a public MCP endpoint for OAuth clients of allowed platforms, personal tokens also from the internet, `XOMTRA_PUBLIC_REACH` | Accepted | 2026-12-07 |
 | 127 | Custom roles: xomtra.Admin creates, assigns and deletes them (only when unused) | Accepted | 2026-12-07 |
+| 131 | Answer guidelines only in editable sets, no rules fixed in the code: the start sets are data, every data result carries the active set, fail-closed when it cannot be read; amends 080 and 090 | Accepted | 2026-12-11 |

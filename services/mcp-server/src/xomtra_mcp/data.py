@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 import duckdb
 
 from hacore.lake import LAKE_ALIAS, LakeSettings, connect, connect_local, sql_literal
-from xomtra_mcp import sqlguard
+from xomtra_mcp import brief, sqlguard
 from xomtra_mcp.policy import Access
 
 logger = logging.getLogger(__name__)
@@ -807,8 +807,64 @@ class DataAccess:
 
             return self._timed(cur, run)
 
+    def get_brief(self, access: Access, *, period: str = "day", now: datetime | None = None) -> Row:
+        """Spoken briefing (ADR 126 point H): what the analysis found new in the period,
+        read only from the caller's filtered views. Without the view catalog_finding the
+        briefing mentions no finding (H3); the rows read are capped by the role."""
+        span = BRIEF_PERIODS[period]
+        now = now or datetime.now(UTC)
+        since = now - span
+        limit = min(access.max_rows, BRIEF_ROWS)
+        with self._cursor(access) as cur:
+
+            def run() -> tuple[list[Row] | None, dict[str, int]]:
+                readable = access.can_view("catalog_finding") and limit > 0
+                if not (readable and self._has_view(cur, "catalog_finding")):
+                    return None, {}
+                select = self._finding_select(
+                    access, "catalog_finding", names=self._has_view(cur, "catalog_entity")
+                )
+                # Counts and rows read the same filtered rows with the same predicate.
+                new = f"FROM ({select}) AS f WHERE f.first_detected_at >= ? AND NOT f.hidden"
+                counts = cur.execute(
+                    f"SELECT f.finding_type, count(*) {new} GROUP BY ALL", [since]
+                ).fetchall()
+                rows = self._rows(
+                    cur.execute(
+                        f"SELECT * {new} ORDER BY f.usefulness DESC NULLS LAST, "
+                        f"abs(f.score) DESC NULLS LAST LIMIT {limit}",
+                        [since],
+                    )
+                )
+                return rows, {str(t): int(n) for t, n in counts}
+
+            findings, counts = self._timed(cur, run)
+        # The time of the last run only accompanies findings the role may read.
+        last_run = self._last_run_at() if findings is not None else None
+        sentences = brief.compose(findings, counts, period=period, last_run=last_run, now=now)
+        return {
+            "period": period,
+            "since": since.isoformat(),
+            "sentences": sentences,
+            "speech": " ".join(sentences),
+            "time_zone": self.timezone,
+        }
+
+    def _last_run_at(self) -> datetime | None:
+        """When the last analysis ran (aggregate, trusted cursor as in _last_runs)."""
+        with self.trusted_cursor() as cur:
+            try:
+                row = cur.execute("SELECT max(run_at) FROM lake.catalog.analysis_run").fetchone()
+            except duckdb.Error as err:
+                logger.debug("Last analysis run not read: %s", err)
+                return None
+        value = row[0] if row else None
+        return value if isinstance(value, datetime) else None
+
 
 YEAR_DAYS = 365
+BRIEF_PERIODS = {"day": timedelta(days=1), "week": timedelta(days=7)}
+BRIEF_ROWS = 50  # rows read for a briefing, further capped by the role
 # Columns of catalog.analysis_run that get_findings reads (aggregate counts only).
 RUN_COLUMNS = (
     "window_days",
