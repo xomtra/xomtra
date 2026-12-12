@@ -127,6 +127,16 @@ async def test_the_pending_card_of_an_admin_holds_every_connector_with_a_role() 
     assert card.count("<button class=secondary>Disconnect</button>") == 2
 
 
+async def test_the_own_pending_connector_of_an_admin_is_not_mine() -> None:
+    s = Setup()
+    s.pending("s-admin", "u-admin")
+    async with await s.client("admin") as client:
+        page = await client.get(f"{PREFIX}/tokens")
+    card = _card(page.text)
+    assert card.count("<button class=secondary>Not mine</button>") == 1
+    assert card.count("<button class=secondary>Disconnect</button>") == 2
+
+
 async def test_a_connector_pending_over_an_hour_is_not_on_the_card() -> None:
     s = Setup()
     s.pending("s-reader", "u-reader", datetime.now(UTC) - timedelta(hours=2))
@@ -231,5 +241,11 @@ async def test_the_add_on_keeps_the_guide_for_clients_in_its_own_mode(access_mod
     assert ("only in the local access mode" in text) == (access_mode == "public")
     # Nor does /tokens show connector steps in the add-on (review of #317).
     tokens = await admin._public_tokens(user)
-    shown = "" if tokens is None else bytes(tokens.body).decode()
-    assert INTERNET_STEP not in shown
+    if access_mode == "public":
+        # Not the token page (no HA sign-in), so the note; but no connector steps.
+        assert tokens is not None
+        shown = bytes(tokens.body).decode()
+        assert "only in the local access mode" in shown
+        assert INTERNET_STEP not in shown
+    else:
+        assert tokens is None  # the token page itself, which has no connector steps
