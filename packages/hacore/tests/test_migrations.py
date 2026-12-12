@@ -653,6 +653,19 @@ def test_the_admin_role_cannot_change_origin(pg: tuple[Any, str]) -> None:
         connect,
         "SELECT has_function_privilege('mig_audit_admin', 'guidance.active_profile()', 'EXECUTE')",
     ) == [(False,)]
+    # The admin role writes exactly these columns of guidance.answer_set.
+    grants = (
+        "SELECT a.attname FROM pg_attribute a WHERE a.attrelid = 'guidance.answer_set'::regclass "
+        "AND a.attnum > 0 AND NOT a.attisdropped "
+        "AND has_column_privilege('mig_audit_admin', a.attrelid, a.attnum, %s) ORDER BY 1"
+    )
+    with closing(connect()) as conn, conn.cursor() as cur:
+        cur.execute(grants, ("INSERT",))
+        assert [r[0] for r in cur.fetchall()] == ["created_by", "id"]
+        cur.execute(grants, ("UPDATE",))
+        updatable = {r[0] for r in cur.fetchall()}
+    assert updatable >= {"needs_review", "upgrade_notice"}
+    assert "origin" not in updatable
 
 
 def test_answer_profiles_doc_matches_the_migration() -> None:

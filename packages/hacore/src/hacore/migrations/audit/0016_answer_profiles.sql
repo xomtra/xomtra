@@ -274,5 +274,4 @@ GRANT EXECUTE ON FUNCTION guidance.active_profile() TO ${audit_user};
 -- also on a new row (INSERT only of the columns the GUI writes).
 GRANT UPDATE (needs_review, upgrade_notice) ON guidance.answer_set TO ${audit_admin_user};
 REVOKE INSERT ON guidance.answer_set FROM ${audit_admin_user};
-GRANT INSERT (id, based_on, based_on_version, created_at, created_by)
-  ON guidance.answer_set TO ${audit_admin_user};
+GRANT INSERT (id, created_by) ON guidance.answer_set TO ${audit_admin_user};

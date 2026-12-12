@@ -69,7 +69,7 @@ class GuidelinesUnavailableError(RuntimeError):
 
 def has_section(text: str, heading: str = BASIC_RULES_HEADING) -> bool:
     """Whether ``text`` has a line ``## <heading>`` (trimmed, any letter case)."""
-    pattern = rf"^[ \t]*##[ \t]+{re.escape(heading.lower())}[ \t]*$"
+    pattern = rf"^[ \t]*##[ \t]+{re.escape(heading.lower())}[ \t\r]*$"
     return re.search(pattern, text.lower(), re.MULTILINE) is not None
 
 
@@ -139,6 +139,7 @@ class Guidelines:
         # Last successful read and last attempt (successful or not).
         self._ok_at: float | None = None
         self._tried_at: float | None = None
+        self._failing = False
 
     def active(self) -> AnswerSet | None:
         if self._source is None:
@@ -157,8 +158,14 @@ class Guidelines:
         try:
             found = self._source()
         except Exception as err:
-            logger.warning("Answer guidelines store unavailable", exc_info=True)
             with self._lock:
+                # The traceback once per outage, then a line per retry.
+                logger.warning(
+                    "Answer guidelines store unavailable: %s",
+                    type(err).__name__,
+                    exc_info=not self._failing,
+                )
+                self._failing = True
                 if self._loaded and self._ok_at is not None and now - self._ok_at > self._stale_max:
                     logger.warning(
                         "Answer guidelines store down for over %.0f s: data tools refuse",
@@ -171,6 +178,7 @@ class Guidelines:
                 # Keep the last known profile; try again after the ttl.
                 return self._cached
         with self._lock:
+            self._failing = False
             if found is None and self._cached is not None:
                 # Deleted (also outside the GUI) or nothing active any more (7c).
                 logger.warning(

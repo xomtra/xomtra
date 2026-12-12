@@ -639,7 +639,8 @@ set, an active set deleted outside the GUI, or a custom set over 8,000 character
 the upgrade could not extend (`needs_review`). Data tools then answer with
 `answer_guidelines` empty and `answer_guidelines_set` null; they do not refuse. They
 refuse only when the active set cannot be read: never read since the start, or the
-store down for over 10 minutes (`STALE_MAX_SECONDS`).
+store down for over 10 minutes (`STALE_MAX_SECONDS`), or sign-in is on and no audit
+database is configured (`test_without_an_audit_database_sign_in_refuses_and_development_does_not`).
 
 Limit of impact: the guidelines shape wording only. What the model can fetch (roles,
 hidden columns, row caps), that xomtra cannot write anything (ADR 107), and the audit do
@@ -650,13 +651,16 @@ server logs a warning when the active set disappears. Fresh installations and ev
 upgrade activate a start set with the basic rules.
 
 The places that read or apply the guidelines, each with the test of the state without
-them; `test_the_places_that_read_the_guidelines_are_pinned` fails when a new one appears:
+them. `test_the_places_that_read_the_guidelines_are_pinned` fails when another module
+imports from the guidelines module (under any name), when a listed module takes other
+names from it, or when the `Guidelines` object appears anywhere else:
 
 | Place | What it does without guidelines | Test |
 |---|---|---|
 | `guidelines.py` | `compose()` returns an empty text; `state` is `none` | `test_compose_without_a_profile_is_empty` |
 | `server.py` | data results and `server_info` carry empty guidelines, set null; `/healthz` `none` | `test_active_set_is_read_for_every_call` |
 | `admin/answers.py` | warns that no set is active; preview shows that nothing is sent | `test_no_active_profile_is_shown_as_such` |
+| `answer_sets.py` | `guidance.active_profile()` returns no row: no active set | `test_upgrade_maps_core_only_and_a_deleted_profile_gives_nothing` |
 | migration `0016_answer_profiles.sql` | activates a start set on install and for every earlier choice | `test_upgrade_replaces_a_deleted_active_set_and_keeps_names_unique` |
 
 ## 12. Public access with Home Assistant sign-in (ADR 081, 084)

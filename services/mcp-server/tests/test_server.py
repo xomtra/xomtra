@@ -314,12 +314,33 @@ def test_check_set_limits_and_section() -> None:
     assert clean_text("a  \r\n\r\n\r\n\nb ") == "a\n\nb"
 
 
-# Every place that reads or applies the answer guidelines, with the tests of the state
-# without guidelines (ADR 131 7a, 7c; docs/security.md, "Without answer guidelines").
+# Every module that uses the guidelines module, the names it takes from it, and the test of
+# the state without guidelines there (ADR 131 7a, 7c; docs/security.md, "Without answer
+# guidelines"). The database side (guidance.active_profile()) is tested in hacore.
 GUIDELINE_READERS = {
-    "guidelines.py": "test_compose_without_a_profile_is_empty",
-    "server.py": "test_active_set_is_read_for_every_call",
-    "admin/answers.py": "test_no_active_profile_is_shown_as_such",
+    "guidelines.py": (set(), "test_compose_without_a_profile_is_empty"),
+    "server.py": (
+        {"PROTOCOL", "Guidelines", "GuidelinesUnavailableError", "compose"},
+        "test_active_set_is_read_for_every_call",
+    ),
+    "admin/answers.py": (
+        {
+            "DESCRIPTION_MAX",
+            "NAME_MAX",
+            "SETS_MAX",
+            "TEXT_MAX",
+            "AnswerSet",
+            "check_set",
+            "clean_text",
+            "compose",
+            "has_section",
+        },
+        "test_no_active_profile_is_shown_as_such",
+    ),
+    "answer_sets.py": (
+        {"AnswerSet"},
+        "test_upgrade_maps_core_only_and_a_deleted_profile_gives_nothing",
+    ),
 }
 
 
@@ -333,21 +354,95 @@ def test_compose_without_a_profile_is_empty() -> None:
     )
 
 
+def _guideline_imports(tree: object) -> set[str] | None:
+    """Names a module takes from xomtra_mcp.guidelines; None if it does not use it."""
+    import ast
+
+    names: set[str] = set()
+    used = False
+    for node in ast.walk(tree):  # type: ignore[arg-type]
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if module.endswith("guidelines") or any(a.name == "guidelines" for a in node.names):
+                used = True
+                names |= {a.name for a in node.names if a.name != "guidelines"}
+                if any(a.name == "guidelines" for a in node.names):
+                    names.add("*module*")
+        elif isinstance(node, ast.Import) and any(
+            a.name.endswith(".guidelines") for a in node.names
+        ):
+            used = True
+            names.add("*module*")
+    return names if used else None
+
+
 def test_the_places_that_read_the_guidelines_are_pinned() -> None:
-    """A new reader of the guidelines must be added here, to docs/security.md and get a
-    test of the state without guidelines; the review checks the list (ADR 131 7a)."""
-    import re
+    """Any module that imports from the guidelines module, under any name, must be in
+    GUIDELINE_READERS with the names it takes, in docs/security.md and have a test of the
+    state without guidelines; the review checks the list (ADR 131 7a)."""
+    import ast
     from pathlib import Path
 
     src = Path(__file__).resolve().parents[1] / "src" / "xomtra_mcp"
-    reader = re.compile(r"\bcompose\(|\bguidelines\.(active|text|state|available)\b")
-    found = {
-        path.relative_to(src).as_posix()
-        for path in src.rglob("*.py")
-        if reader.search(path.read_text(encoding="utf-8"))
-    }
-    assert found == set(GUIDELINE_READERS)
-    doc = (Path(__file__).resolve().parents[3] / "docs" / "security.md").read_text("utf-8")
-    for name, test in GUIDELINE_READERS.items():
+    found = {}
+    for path in src.rglob("*.py"):
+        name = path.relative_to(src).as_posix()
+        imports = _guideline_imports(ast.parse(path.read_text(encoding="utf-8")))
+        if name == "guidelines.py":
+            imports = set()
+        if imports is not None:
+            found[name] = imports
+    assert set(found) == set(GUIDELINE_READERS)
+    for name, (names, _) in GUIDELINE_READERS.items():
+        if names is not None:
+            assert found[name] == names, name
+    # Nothing outside these modules holds the Guidelines object under another name.
+    for path in src.rglob("*.py"):
+        name = path.relative_to(src).as_posix()
+        if name not in GUIDELINE_READERS:
+            assert "Guidelines" not in path.read_text(encoding="utf-8"), name
+    root = Path(__file__).resolve().parents[3]
+    doc = (root / "docs" / "security.md").read_text("utf-8")
+    for name, (_, test) in GUIDELINE_READERS.items():
         assert f"`{name}`" in doc, name
         assert f"`{test}`" in doc, test
+
+
+def test_without_an_audit_database_sign_in_refuses_and_development_does_not() -> None:
+    """N319-1: with sign-in on and no audit database the data tools refuse; only the
+    development mode without sign-in runs without guidelines."""
+    from types import SimpleNamespace
+
+    from xomtra_mcp import guidelines as g
+    from xomtra_mcp.server import build_guidelines
+
+    for mode in ("ha", "entra"):
+        built = build_guidelines(SimpleNamespace(audit_dsn=None, auth_mode=mode))  # type: ignore[arg-type]
+        with pytest.raises(g.GuidelinesUnavailableError):
+            built.active()
+        assert built.state == "unavailable"
+    dev = build_guidelines(SimpleNamespace(audit_dsn=None, auth_mode="none"))  # type: ignore[arg-type]
+    assert dev.active() is None
+    assert dev.state == "none"
+
+
+def test_a_crlf_heading_counts_as_the_section() -> None:
+    from xomtra_mcp.guidelines import has_section
+
+    assert has_section("Intro.\r\n## Basic Rules \r\nMine.")
+    assert not has_section("Intro.\r\n### Basic rules\r\n")
+
+
+def test_the_start_profiles_pass_the_limits_of_the_page() -> None:
+    """The texts of docs/answer-profiles.md (kept equal to migration 0016 by a hacore test)
+    can be saved unchanged on the admin page."""
+    import re
+    from pathlib import Path
+
+    from xomtra_mcp.guidelines import check_set
+
+    doc = (Path(__file__).resolve().parents[3] / "docs" / "answer-profiles.md").read_text("utf-8")
+    profiles = re.findall(r"^## (.+?)\n.*?```text\n(.*?)```", doc, re.MULTILINE | re.DOTALL)
+    assert [name for name, _ in profiles] == ["Default", "Concise", "Basic rules"]
+    for name, text in profiles:
+        assert check_set(name, "", text.strip()) == [], name
