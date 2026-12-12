@@ -956,7 +956,7 @@ def expiry_warning(expires_at: datetime, now: datetime | None = None) -> str | N
     if left > timedelta(days=WARN_DAYS):
         return None
     return (
-        f"The sign-in of this Claude connector to xomtra ends on {expires_at.date().isoformat()}"
+        f"The sign-in of this connector to xomtra ends on {expires_at.date().isoformat()}"
         " (UTC). Tell the user once, briefly: after that date they reconnect the connector "
         "in Claude's settings and sign in to Home Assistant again, from a network where "
         "their browser reaches Home Assistant (at home or over VPN). Nothing is lost."

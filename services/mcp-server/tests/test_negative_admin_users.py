@@ -316,11 +316,11 @@ async def test_public_ha_connectors_only_for_admins() -> None:
         mine = await admin.get(f"{PREFIX}/tokens")
         theirs = await reader.get(f"{PREFIX}/tokens")
     assert mine.status_code == 200
-    assert "Claude connectors" in mine.text
+    assert "<h2>Connected assistants</h2>" in mine.text
     assert SECRET_NAMES[1] in mine.text
     assert f"{PREFIX}/access/disconnect" in mine.text
     assert theirs.status_code == 200
-    assert "Claude connectors" not in theirs.text
+    assert "<h2>Connected assistants</h2>" not in theirs.text
     assert SECRET_NAMES[1] not in theirs.text
     assert "rt-petr" not in theirs.text
     assert "/access/disconnect" not in theirs.text
@@ -356,7 +356,7 @@ async def test_public_reader_cannot_issue_or_revoke_tokens(auth_mode: str) -> No
         assert s.tokens.list() == []
     else:
         assert all(t.role != ADMIN for t in s.tokens.list())
-    assert "Claude connectors" not in issue.text
+    assert "<h2>Connected assistants</h2>" not in issue.text
     assert SECRET_NAMES[1] not in issue.text
 
 
@@ -427,7 +427,7 @@ async def test_add_on_admin_gets_no_users() -> None:
         assert f'href="{INGRESS_PATH}/users"' not in page.text
         assert f"{INGRESS_PATH}/access" not in page.text
         assert SECRET_NAMES[1] not in page.text  # no connectors list behind Ingress
-        assert "Claude connectors" not in page.text
+        assert "<h2>Connected assistants</h2>" not in page.text
 
 
 async def test_add_on_actions_of_users_change_nothing() -> None:

@@ -41,14 +41,13 @@ MINE_DESC = "my-own-desktop"
 
 # Texts and links of the admin page MCP tokens that other roles must not get.
 ADMIN_ONLY_TEXT = (
-    "<figure class='flow'>",
     "type=radio name=role",
     "value=xomtra.Admin",
     "Your role, xomtra.Admin",
     "Limit to xomtra.Reader",
     "What the Reader sees",
     "Revoked tokens and changed roles take effect",
-    "Claude connectors",
+    "<h2>Connected assistants</h2>",
 )
 ADMIN_PAGES = (
     "/ha",
@@ -190,9 +189,9 @@ def _local_links(text: str, prefix: str = PREFIX) -> set[str]:
 
 
 def _assert_short_own_page(s: Setup, text: str, prefix: str = PREFIX) -> None:
-    assert _menu(text) == ["My token"]
-    assert "<h1>My token</h1>" in text
-    assert "<title>My token · xomtra admin</title>" in text
+    assert _menu(text) == ["My assistants"]
+    assert "<h1>My assistants</h1>" in text
+    assert "<title>My assistants · xomtra admin</title>" in text
     for snippet in ADMIN_ONLY_TEXT:
         assert snippet not in text, snippet
     for desc in (ADMIN_DESC, OTHER_DESC, LEGACY_DESC):
@@ -215,7 +214,8 @@ def _assert_short_own_page(s: Setup, text: str, prefix: str = PREFIX) -> None:
 async def test_reader_sees_only_my_token_and_own_tokens(auth_mode: str, access_mode: str) -> None:
     s = Setup(auth_mode, access_mode)
     async with await s.client("reader") as client:
-        resp = await client.get(f"{PREFIX}/tokens")
+        # The public mode shows the form under the choice "from your LAN" (ADR 132).
+        resp = await client.get(f"{PREFIX}/tokens?via=lan")
     assert resp.status_code == 200
     _assert_short_own_page(s, resp.text)
     assert MINE_DESC in resp.text
@@ -240,11 +240,11 @@ async def test_reader_menu_is_my_token_on_every_page_it_reaches(
             f"{PREFIX}/tokens/issue", data={"description": "", "days": "30"}, headers=SAME_ORIGIN
         )
     assert refused.status_code == 403
-    assert _menu(refused.text) == ["My token"]
+    assert _menu(refused.text) == ["My assistants"]
     assert start.status_code == 303
     assert start.headers["location"] == f"{PREFIX}/tokens"
     assert bad.status_code in {200, 400}
-    assert _menu(bad.text) == ["My token"]
+    assert _menu(bad.text) == ["My assistants"]
     for r in (refused, bad):
         for path in ADMIN_PAGES:
             assert path not in _local_links(r.text), path
@@ -293,7 +293,7 @@ async def test_demoted_admin_gets_my_token_not_every_token() -> None:
         after = await client.get(f"{PREFIX}/tokens")
     assert OTHER_DESC in before.text
     assert after.status_code == 200
-    assert _menu(after.text) == ["My token"]
+    assert _menu(after.text) == ["My assistants"]
     assert ADMIN_DESC in after.text  # still their own token
     for desc in (OTHER_DESC, LEGACY_DESC, MINE_DESC):
         assert desc not in after.text, desc
@@ -307,14 +307,14 @@ async def test_public_reader_page_has_no_tokens_of_anyone(auth_mode: str) -> Non
     others either way."""
     s = Setup(auth_mode, "public")
     async with await s.client("reader") as client:
-        resp = await client.get(f"{PREFIX}/tokens")
+        resp = await client.get(f"{PREFIX}/tokens?via=lan")
     assert resp.status_code == 200
-    assert _menu(resp.text) == ["My token"]
+    assert _menu(resp.text) == ["My assistants"]
     if auth_mode == "entra":
         assert "only in the local access mode" in resp.text
         assert MINE_DESC not in resp.text
     else:
-        assert "works from the internet too" in resp.text
+        assert "also works from the internet" in resp.text
         assert MINE_DESC in resp.text
     for snippet in ADMIN_ONLY_TEXT:
         assert snippet not in resp.text, snippet
@@ -392,7 +392,7 @@ async def test_new_token_page_of_a_reader_links_only_its_own_way() -> None:
         )
         download = await client.get(f"{PREFIX}/connect/xomtra.mcpb")
     assert resp.status_code == 200
-    assert _menu(resp.text) == ["My token"]
+    assert _menu(resp.text) == ["My assistants"]
     assert "xomtra.Reader" in resp.text
     links = _local_links(resp.text)
     for path in ADMIN_PAGES:
@@ -503,9 +503,9 @@ async def test_admin_page_is_unchanged(auth_mode: str, access_mode: str) -> None
             f"{PREFIX}/tokens/revoke", data={"id": s.other_token.id}, headers=SAME_ORIGIN
         )
     assert resp.status_code == 200
-    assert "<h1>MCP tokens</h1>" in resp.text
-    assert "My token" not in resp.text
-    assert "MCP tokens" in _menu(resp.text)
+    assert "<h1>AI assistants</h1>" in resp.text
+    assert "My assistants" not in resp.text
+    assert "AI assistants" in _menu(resp.text)
     assert len(_menu(resp.text)) > 1
     for snippet in ("<figure class='flow'>", "type=radio name=role", f"{PREFIX}/connect'"):
         assert snippet in resp.text, snippet
@@ -621,7 +621,7 @@ async def test_add_on_admin_page_is_unchanged() -> None:
     async with s.plain() as client:
         resp = await client.get("/tokens", headers=INGRESS_ADMIN)
     assert resp.status_code == 200
-    assert "<h1>MCP tokens</h1>" in resp.text
+    assert "<h1>AI assistants</h1>" in resp.text
     assert "type=radio name=role" in resp.text
     for desc in (ADMIN_DESC, OTHER_DESC, MINE_DESC):
         assert desc in resp.text, desc

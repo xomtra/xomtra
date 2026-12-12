@@ -60,14 +60,17 @@ jobs:
           # canary gate (ADR 130), tested by scripts/tests/test_promote_canary.py
           reason=$(tr -s '[:space:]' ' ' <<<"$CANARY_OVERRIDE" | sed 's/^ //; s/ $//')
           if [ "$age" -lt "$CANARY_HOURS" ]; then
-            [ ${#reason} -ge 10 ] \
+            # Characters, not bytes: under LC_ALL=C bash counts the bytes of ${#reason}.
+            length=$(printf '%s' "$reason" | LC_ALL=C.UTF-8 wc -m)
+            [ "$length" -ge 10 ] \
               || { echo "::error::$TAG was published ${age} h ago; the canary needs ${CANARY_HOURS} h (or a reason of at least 10 characters in canary_override)"; exit 1; }
             # The reason never goes into a workflow command: the runner decodes %0A there.
             echo "::warning::canary shortened to ${age} h of ${CANARY_HOURS} h; the reason is in the job summary"
             echo "Canary shortened by $GITHUB_ACTOR. Reason: $reason"
+            # Backticks in the reason would close the code fence of the summary.
             { echo "### Canary shortened"; echo
-              echo "$TAG promoted ${age} h after publishing (gate ${CANARY_HOURS} h) by \`$GITHUB_ACTOR\`."
-              echo; echo "Reason:"; echo; echo '```text'; printf '%s\n' "$reason"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+              echo "$TAG passed the canary gate ${age} h after publishing (gate ${CANARY_HOURS} h), shortened by \`$GITHUB_ACTOR\`; the other checks follow."
+              echo; echo "Reason:"; echo; echo '```text'; printf '%s\n' "${reason//\`/\'}"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
           # end of the canary gate
           # Only a run of the reviewed staging: the release event of this tag, the run after
@@ -134,4 +137,6 @@ jobs:
           done < promote.txt
 
       - name: Mark the GitHub release as latest
-        run: gh release edit "$TAG" --latest
+        run: |
+          gh release edit "$TAG" --latest
+          echo "$TAG promoted: \`latest\` points to the digests of the release." >> "$GITHUB_STEP_SUMMARY"
