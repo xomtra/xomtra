@@ -532,6 +532,23 @@ def register_data_tools(mcp: FastMCP, data: DataAccess, guidelines: Guidelines) 
 
     @mcp.tool(annotations=READ_ONLY)
     @with_rules
+    async def get_brief(
+        period: Annotated[
+            Literal["day", "week"],
+            Field(description="day = new in the last 24 hours, week = in the last 7 days"),
+        ] = "day",
+    ) -> dict[str, Any]:
+        """Short spoken briefing for voice assistants (ADR 126 point H): at most five
+        short sentences on what the analysis found new in the period, without tables or
+        identifiers. Read `speech` out in the user's language, keep it short and do not
+        add numbers or names that are not in it; for details call get_findings or
+        get_weekly_summary."""
+        result: dict[str, Any] = await run(data.get_brief, period=period)
+        # The guidelines travel with the briefing: their voice section shapes how it is said.
+        return await with_guidelines(result)
+
+    @mcp.tool(annotations=READ_ONLY)
+    @with_rules
     async def query_sql(
         sql: Annotated[
             str,

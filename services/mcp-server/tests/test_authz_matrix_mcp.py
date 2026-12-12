@@ -44,6 +44,7 @@ TOOLS: dict[str, frozenset[str]] = {
     "query_sql": DATA,
     "get_findings": DATA,
     "get_weekly_summary": DATA,
+    "get_brief": DATA,
 }
 
 #: Arguments a tool needs to get past argument validation to the policy gate.

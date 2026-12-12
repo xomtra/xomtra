@@ -16,12 +16,26 @@ the admin GUI, ADR 097 B) and is audited.
 | `query_sql` | one read-only DuckDB `SELECT` over the views |
 | `get_findings` | findings of the daily analysis with entity names; trivial ones hidden unless `include_flagged` |
 | `get_weekly_summary` | one week: anomalies, change points, correlations new or gone since the week before |
+| `get_brief` | spoken briefing for voice assistants: at most five short sentences on what is new in the last day or week, entity names only, no ids or tables |
 | `server_info`, `ha_overview` | server version; counts of floors, areas, devices and entities per domain from the registries in the Data Lake (Admin) |
 
 Views: `entities`, `states`, `statistics`, `statistics_meta`, `catalog_entity`,
 `catalog_finding`, `catalog_finding_weekly`, `catalog_drift` (Admin only by default). Times are UTC; daily buckets of
 `get_timeseries` use the effective time zone (ADR 108, [docker.md](docker.md#optional-settings-env)),
 named in the answer as `timezone`.
+
+## Voice briefing
+
+`get_brief` (ADR 126 point H) answers "anything new in the house?" in a voice
+assistant: `period` is `day` (last 24 hours, default) or `week`. It returns up to five
+short English sentences in `speech` (the assistant says them in the user's language):
+a count of the new unusual readings, lasting changes and patterns, up to three of
+them by entity name and area, and a note when the last analysis is older than
+36 hours. It reads only the views of the caller's role: without `catalog_finding` it
+mentions no finding, entities hidden by the role never appear, and the findings it
+names are read under the role's row limit (the counts cover all visible findings).
+Values are spoken only for measurements. Remove the tool
+from a role in the policy file to turn it off for that role.
 
 ## Catalog
 
