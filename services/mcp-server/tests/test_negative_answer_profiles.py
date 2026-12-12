@@ -51,6 +51,7 @@ DATA_CALLS: dict[str, dict[str, Any]] = {
     "get_timeseries": {"entity_id": "sensor.temp", "start": "1d"},
     "get_findings": {},
     "get_weekly_summary": {},
+    "get_brief": {},
     "query_sql": {"sql": "SELECT 1 AS one"},
 }
 
