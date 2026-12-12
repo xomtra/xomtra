@@ -326,6 +326,7 @@ async def test_guidelines_travel_with_every_data_result(data: DataAccess) -> Non
         "get_timeseries": {"entity_id": "sensor.temp", "start": "1d"},
         "get_findings": {},
         "get_weekly_summary": {},
+        "get_brief": {},
         "query_sql": {"sql": "SELECT 1 AS one"},
     }
     for name, args in calls.items():
@@ -358,6 +359,7 @@ async def test_data_tools_refuse_while_the_guidelines_are_unread(data: DataAcces
         "get_timeseries": {"entity_id": "sensor.temp", "start": "1d"},
         "get_findings": {},
         "get_weekly_summary": {},
+        "get_brief": {},
         "query_sql": {"sql": "SELECT 1 AS one"},
         "ha_overview": {},
     }
