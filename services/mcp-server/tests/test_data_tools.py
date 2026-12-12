@@ -327,6 +327,7 @@ async def test_guidelines_travel_with_every_data_result(data: DataAccess) -> Non
         "get_findings": {},
         "get_weekly_summary": {},
         "query_sql": {"sql": "SELECT 1 AS one"},
+        "get_brief": {},
     }
     for name, args in calls.items():
         assert "Follow answer_guidelines in this result" in tools[name], name
