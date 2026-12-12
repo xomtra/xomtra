@@ -230,9 +230,9 @@ async def test_tokens_in_the_public_mode_with_ha_sign_in(fake_ha: tuple[FakeHA, 
     app, _, store = make_app(url, FakeHAHttp(), access_mode="public")
     async with client_for(app) as client:
         await sign_in(client)
-        page = await client.get("/admin/tokens")
+        page = await client.get("/admin/tokens?via=lan")
         assert "only in the local access mode" not in page.text
-        assert "works from the internet too" in page.text
+        assert "also works from the internet" in page.text
         assert "<th>last address</th>" in page.text  # ADR 126 O16 (PR 4a-3b)
         resp = await client.post(
             "/admin/tokens/issue",
@@ -246,10 +246,12 @@ async def test_tokens_in_the_public_mode_with_ha_sign_in(fake_ha: tuple[FakeHA, 
         )
         assert resp.status_code in (200, 303)
     assert not store.list()[0].active()
-    # The page that sets up local clients stays in the local mode.
+    # The guide for clients holds here too: tokens work from the internet (ADR 132).
     async with client_for(app) as client:
         await sign_in(client)
-        assert "only in the local access mode" in (await client.get("/admin/connect")).text
+        guide = (await client.get("/admin/connect")).text
+        assert "only in the local access mode" not in guide
+        assert "Claude Code" in guide
 
 
 def test_admin_settings_for_ha() -> None:
@@ -333,9 +335,9 @@ async def test_access_page_roles_and_disconnect(fake_ha: tuple[FakeHA, str]) -> 
         assert 'href="/admin/users"' in page.text  # in the menu in the public mode
         assert "Home Assistant administrator" in page.text
         assert "Petr" in page.text
-        assert "Claude connectors" not in page.text  # on MCP tokens now
+        assert "<h2>Connected assistants</h2>" not in page.text  # on MCP tokens now
         tokens = await client.get("/admin/tokens")
-        assert "Claude connectors" in tokens.text
+        assert "<h2>Connected assistants</h2>" in tokens.text
         assert "/admin/access/disconnect" in tokens.text
         cross = await client.post(
             "/admin/access/role",
@@ -375,7 +377,7 @@ async def test_access_page_in_the_local_mode(fake_ha: tuple[FakeHA, str]) -> Non
         assert "Jana" in page.text  # recorded at the sign-in
         assert "does not see the users of Home Assistant" in page.text  # N1.1
         tokens = await client.get("/admin/tokens")
-        assert "Claude connectors" not in tokens.text  # local mode: personal tokens
+        assert "<h2>Connected assistants</h2>" not in tokens.text  # local mode: personal tokens
         assert "/admin/users" in tokens.text  # in the menu
 
 

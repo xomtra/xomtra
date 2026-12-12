@@ -22,7 +22,7 @@ An installation runs **either** local **or** public access, never both:
 | | Local (default) | Public |
 | --- | --- | --- |
 | Who connects to `/mcp` | MCP clients in your LAN or VPN (`LAN_CIDR`) | Home Assistant sign-in: any client, data only after confirmation; Entra ID: only Claude's servers (`CLAUDE_IP_RANGES`) |
-| Sign-in of MCP clients | personal tokens `xmt_…` (page **MCP tokens**) | OAuth: the platform registers itself, you sign in with your HA account (2FA) and confirm the connector; with HA also personal tokens |
+| Sign-in of MCP clients | personal tokens `xmt_…` (page **AI assistants**) | OAuth: the platform registers itself, you sign in with your HA account (2FA) and confirm the connector; with HA also personal tokens |
 | Certificate | Caddy's own local CA | Let's Encrypt (ACME DNS-01 at Cloudflare) |
 | Reachable from the internet | no | port 443 |
 | Admin GUI | `https://<local-host>/admin/` from `ADMIN_CIDR` | `https://<public-host>/admin/` from `ADMIN_CIDR` |
@@ -54,7 +54,7 @@ What changes when you switch to public:
   `localhost` callback, which the client rules refuse; use a personal token.) With
   Entra ID they **stop working**: Caddy lets `/mcp` through only from Claude's IP
   ranges; use the claude.ai connector instead.
-- With the Home Assistant sign-in, the page **MCP tokens** lists, issues and revokes
+- With the Home Assistant sign-in, the page **AI assistants** lists, issues and revokes
   personal tokens, with the time and client address of their last use and a warning that
   a token works from the internet, and lists the sign-ins of the Claude connector with
   **Disconnect**. With Entra ID it explains that tokens belong to the local mode (see
@@ -365,17 +365,17 @@ xomtra needs.)
 
 Any platform that supports remote MCP servers with OAuth and dynamic client
 registration works the same way (ChatGPT, for example). Its callback host must be on
-**MCP tokens → Allowed platforms** before you can confirm it; an admin adds it there.
-Clients without OAuth use a personal token from **MCP tokens**.
+**AI assistants → Allowed platforms** before you can confirm it; an admin adds it there.
+Clients without OAuth use a personal token from **AI assistants**.
 
 ### Confirm the connector
 
 **Home Assistant sign-in.** A new connector starts **pending**,
 without a role (ADR 126): in a new chat ask Claude to call `whoami`; it answers only with
 a six-digit **pairing code** (in Grok ask it the same way). Within an hour open the admin GUI from `ADMIN_CIDR`,
-**MCP tokens**, find the pending connector and enter the code; as an admin you also choose
+**AI assistants**, find the pending connector and enter the code; as an admin you also choose
 the connector's role there (`xomtra.Reader` by default). Only connectors whose callback
-host is on **MCP tokens → Allowed platforms** can be confirmed (`claude.ai` and
+host is on **AI assistants → Allowed platforms** can be confirmed (`claude.ai` and
 `claude.com` are there by default). The fifth wrong code disconnects the connector; an
 unconfirmed one ends after an hour and you connect again. Never give the code to anyone:
 whoever confirms it gives that connector access.
@@ -396,7 +396,7 @@ In a new chat with the connector enabled, ask Claude to call `whoami` and
 - disconnecting the connector and reconnecting works; restarting the `mcp` container
   does not force a new sign-in (stable `XOMTRA_JWT_SIGNING_KEY` + `/data` volume),
 - with Entra ID the Caddy access log shows `/mcp` requests only from `CLAUDE_IP_RANGES`;
-  with the Home Assistant sign-in **MCP tokens** shows the connector as confirmed, with
+  with the Home Assistant sign-in **AI assistants** shows the connector as confirmed, with
   its platform and last use.
 
 ## Rotate the Cloudflare token

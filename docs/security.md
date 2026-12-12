@@ -102,7 +102,7 @@ records the client address of the last use (`access.token.last_ip`, audit migrat
 (`XOMTRA_TRUSTED_PROXY=caddy`, looked up by name); any other peer, such as another
 container of the stack, gets its own address recorded. The address is kept with the token
 until the token row is deleted. A use from another address reaches the store at
-once, not after the 30-second cache, and the page MCP tokens shows it until the next use
+once, not after the 30-second cache, and the page AI assistants shows it until the next use
 (only the last address is kept; the audit has every tool call). The add-on has no
 trusted proxy and records the peer as Docker passes it; where Docker's userland proxy
 is in use that is the gateway, so every use shows the same address there (not yet
@@ -163,7 +163,7 @@ users change only through `access.set_entra_user_role()`, which keeps the last a
 Changing `XOMTRA_AUTH_MODE` (for example from Home Assistant to Entra ID) changes only
 how new sign-ins are checked. Admin GUI sessions of the other provider end at their
 normal expiry (at most 8 hours), and personal MCP tokens issued by its users keep their
-role until an admin revokes them on **MCP tokens**; the
+role until an admin revokes them on **AI assistants**; the
 [switch guide](setup/switch-sign-in.md)
 asks for that.
 
@@ -190,7 +190,7 @@ ago (then none). An HA administrator's sign-in to the admin GUI lists it. The ad
 (issued before ADR 097 B, or later without a sign-in in development) keep their fixed
 role and end 30 days after the upgrade or their issue at the latest.
 
-**Allowed platforms** (ADR 126 O14). The page **MCP tokens → Allowed platforms**
+**Allowed platforms** (ADR 126 O14). The page **AI assistants → Allowed platforms**
 (admin only) keeps the exact callback hosts whose OAuth connectors may be confirmed
 (`access.platform`; prefilled claude.ai, claude.com, grok.com, chatgpt.com and
 deepseek.com, local apps on 127.0.0.1 and [::1] off). No subdomains or wildcards;
@@ -210,7 +210,7 @@ the platform of its callback is switched on. The platform comes from one functio
 `access.callback_platform()`: the host of an `https` callback, local apps only for
 `http://127.0.0.1` and `http://[::1]`. The owner or an admin confirms it; the connector
 of an owner who is no admin gets exactly the owner's role, an admin's connector any role.
-The fifth wrong code revokes the connector. The page MCP tokens of the admin GUI is the
+The fifth wrong code revokes the connector. The page AI assistants of the admin GUI is the
 only caller: it lists each user's own connectors (admins all), takes the caller only from
 the signed-in admin GUI session, removes any spaces from the code and refuses one that is
 not six digits before the database counts it, and audits `admin:connector_confirm_attempt` before and
@@ -360,14 +360,17 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   section 3; the add-on and the Docker edition use the same roles.
 - **Every page and action names its roles** and the server checks them on every
   request (deny by default, ADR 097 B): anything not named is for `xomtra.Admin`. A
-  user with `xomtra.Reader` gets only the page My token (the form and their own MCP
-  tokens, no role choice, no links to admin pages; the page of a new token shows how to
-  connect the client); no settings, no audit log, no catalog or findings. A refusal is
+  user with `xomtra.Reader` gets only the page My assistants (the form, their own MCP
+  tokens and connectors, no role choice, no links to admin pages; the page of a new
+  token shows how to connect the client); no settings, no audit log, no catalog or
+  findings. The guide for clients (`/connect`, every role) holds only the endpoint and a
+  placeholder token; it opens where `/mcp` takes personal tokens (the local mode and the
+  public mode with Home Assistant sign-in, ADR 126 O16) and shows a note elsewhere. A refusal is
   answered with 403 and written to the audit log. Old addresses of moved pages
   (`/findings`, `/access`, `/reader`) redirect only after this check, so another role
-  gets 403 and not the new address. The sign-ins of the Claude connector are listed on
-  MCP tokens for admins only (the page is open to every role, the list checks the role
-  again).
+  gets 403 and not the new address. The connector sign-ins are listed on
+  AI assistants: all of them for admins, their own for everyone else (the page is open
+  to every role, the list checks the role again).
 - Sessions live in the database (`access.session`, ADR 098 N5): the cookie carries only
   the session id, every request reads the user's current role, sign-out ends the session
   and **Disconnect everywhere** on the page Users ends all sessions of a user.
@@ -648,7 +651,7 @@ Since 0.8.0 (`XOMTRA_AUTH_MODE=ha` is the default; Entra ID stays an option with
   renewal never goes to Home Assistant: xomtra checks the session, the access list and
   the user's state and refuses it once any of them says no (ADR 098).
 - Every request is checked against the session and the access list; **Disconnect** on
-  the page MCP tokens ends a sign-in. Removed or deactivated HA users and changed admin
+  the page AI assistants ends a sign-in. Removed or deactivated HA users and changed admin
   rights take effect within minutes when xomtra's own HA connection uses an
   administrator token: the admin GUI (not the MCP server) reads HA's user list every
   5 minutes into `access.ha_user`. With a token without admin rights xomtra cannot see

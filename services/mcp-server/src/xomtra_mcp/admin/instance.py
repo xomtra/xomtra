@@ -401,7 +401,7 @@ class ResetFlow:
             "<li>all states, statistics, registries, the catalog and the findings in the Data "
             "Lake (its catalog in Postgres and its files)</li>"
             "<li>dismissed findings</li>"
-            "<li>sign-ins of the Claude connector with Home Assistant accounts</li></ul>"
+            "<li>sign-ins of connectors with Home Assistant accounts</li></ul>"
             "<p>Kept: personal MCP tokens, analysis parameters, retention, answer sets and the "
             "audit log.</p>"
             "<p>The new instance's history then loads as on a new installation: long-term "

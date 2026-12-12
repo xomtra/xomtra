@@ -65,14 +65,14 @@ Home Assistant only says **who** someone is; the **role** is xomtra's own (ADR 0
    sign in, with 2FA.
 2. xomtra exchanges the code at `XOMTRA_HA_URL/auth/token` and asks HA who you are
    (WebSocket `auth/current_user`): name, admin flag, two-factor authentication.
-3. If you may use xomtra, xomtra records a **session** (sign-ins of the Claude connector are listed on the page MCP tokens) and **revokes your
+3. If you may use xomtra, xomtra records a **session** (connector sign-ins are listed on the page AI assistants) and **revokes your
    HA token right away**, for the admin GUI and for the Claude connector alike. No HA
    token of yours stays in xomtra; HA tokens have no scopes and would carry all your
    rights.
 4. A new connector starts **pending**, without a role (ADR 126): only if the callback
    is https or loopback, it is recorded with the platform of that callback. Ask it
    `whoami`: it answers with a six-digit pairing code and nothing else. Confirm the code
-   within an hour on the page MCP tokens (only on a platform the admin allowed);
+   within an hour on the page AI assistants (only on a platform the admin allowed);
    otherwise the connector ends and you connect again. Never give the code to anyone.
 5. Claude gets xomtra's own tokens. Every request is checked against the session and
    the access list and, when xomtra's own Home Assistant connection may list users,
@@ -95,7 +95,7 @@ You connect again when:
   while xomtra's Home Assistant token has no administrator rights and xomtra therefore
   does not see HA's user list); in the last 14 days `server_info` asks the assistant to
   tell you,
-* an administrator disconnects it on the page MCP tokens, removes your role on the page Users, or removes
+* an administrator disconnects it on the page AI assistants, removes your role on the page Users, or removes
   or deactivates your HA user,
 * `XOMTRA_JWT_SIGNING_KEY` changes or the `/data` volume of the MCP server is lost,
 * you disconnect the connector in Claude or sign in with another Claude account.

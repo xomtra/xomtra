@@ -111,9 +111,9 @@ sign-in; with Entra ID it **is not there yet** (RM-043, a later release):
 
 | | Home Assistant sign-in | Entra ID sign-in (this release) |
 | --- | --- | --- |
-| A new connector | pending, confirmed with a six-digit pairing code on **MCP tokens** | the user's role right away, no pairing code |
-| Allowed platforms (**MCP tokens → Allowed platforms**) | checked at the confirmation | not used; the callback must be one of Claude's (`XOMTRA_ALLOWED_CLIENT_REDIRECT_URIS`) |
-| Connector sign-ins on **MCP tokens**, **Disconnect** | listed, can be disconnected | not listed; **Disconnect everywhere** on **Users** does not end them |
+| A new connector | pending, confirmed with a six-digit pairing code on **AI assistants** | the user's role right away, no pairing code |
+| Allowed platforms (**AI assistants → Allowed platforms**) | checked at the confirmation | not used; the callback must be one of Claude's (`XOMTRA_ALLOWED_CLIENT_REDIRECT_URIS`) |
+| Connector sign-ins on **AI assistants**, **Disconnect** | listed, can be disconnected | not listed; **Disconnect everywhere** on **Users** does not end them |
 | Who reaches `/mcp` | Claude's IP ranges (`CLAUDE_IP_RANGES`) | the same |
 
 To take the connector away from someone with Entra ID, set *no access* on **Users**:
