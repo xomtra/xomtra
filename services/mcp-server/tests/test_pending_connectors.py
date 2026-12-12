@@ -270,7 +270,7 @@ async def test_a_callback_longer_than_stored_is_refused(
 
 
 async def test_a_caller_without_a_role_gets_no_server_instructions() -> None:
-    """B-N3: the core rules and answer guidelines reach only a caller with a role; a
+    """B-N3: the server instructions reach only a caller with a role; a
     pending connector learns at connect time only how to get access."""
     full = mt.InitializeResult(
         protocolVersion="2025-06-18",

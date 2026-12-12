@@ -98,8 +98,8 @@ class Settings(BaseSettings):
     # Explicit time zone of daily buckets and weeks (ADR 108); empty: the admin GUI's
     # choice, else Home Assistant's, else the OS's, else UTC (see time_zone_resolver).
     timezone: str = ""
-    # Answer guidelines: chosen on the admin page MCP setup and read from the audit
-    # database (ADR 090); there are no environment variables for them.
+    # Answer guidelines: the set chosen on the admin page MCP Guardrails, read from the
+    # audit database (ADR 090, 131); no environment variables, nothing in the code.
 
     # Audit database (ADR 040). Required with Entra auth: every call must be audited.
     audit_pg_host: str | None = None
