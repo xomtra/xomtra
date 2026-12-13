@@ -323,8 +323,8 @@ def create_server(
                 "message": (
                     "This connector is waiting for confirmation and has no access yet. "
                     f"Confirm it within an hour with the pairing code {ident.pairing_code} "
-                    "in the xomtra admin, page MCP tokens. Enter the code only there, "
-                    "never give it to anyone."
+                    "in the xomtra admin, page AI assistants (My assistants). Enter the code "
+                    "only there, never give it to anyone."
                 ),
             }
         return {

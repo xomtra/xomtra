@@ -468,6 +468,9 @@ async def test_a_pending_connector_lists_and_calls_only_whoami(
         assert who is not None
         assert set(who) == WHOAMI_KEYS
         assert (who["pending"], who["pairing_code"]) == (True, code)
+        # The page of the code is named as the admin menu names it (ADR 132, #324).
+        assert "page AI assistants" in who["message"]
+        assert "MCP tokens" not in who["message"]
         assert "Petr" not in str(who)
         assert "u2" not in str(who)
         denied = [
