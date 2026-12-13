@@ -161,6 +161,17 @@ REVOKE ALL ON {SCHEMA_TABLE} FROM PUBLIC;
 """
 
 
+def _log_notices(conn: _Connection, component: str, label: str) -> None:
+    """Writes what a migration said with RAISE NOTICE to the log (psycopg2 keeps it in
+    ``conn.notices``, which nothing else reads), so the operator sees it."""
+    notices = getattr(conn, "notices", None)
+    if not notices:
+        return
+    for notice in notices:
+        logger.warning("%s: %s: %s", component, label, str(notice).strip())
+    notices.clear()
+
+
 def current_version(cur: _Cursor, component: str) -> int:
     """The schema version of a component in the database (0 = none recorded)."""
     cur.execute("SELECT to_regclass(%s) IS NOT NULL", (SCHEMA_TABLE,))
@@ -216,6 +227,7 @@ def migrate(
                 logger.info("%s: applying %s", component.name, migration.label)
                 try:
                     cur.execute(params.render(migration.sql, quote_ident))
+                    _log_notices(conn, component.name, migration.label)
                     # A migration may SET LOCAL ROLE to the owner of its objects (ops).
                     cur.execute("RESET ROLE")
                     cur.execute(

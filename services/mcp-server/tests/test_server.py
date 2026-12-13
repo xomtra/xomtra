@@ -434,8 +434,9 @@ def test_a_crlf_heading_counts_as_the_section() -> None:
 
 
 def test_the_start_profiles_pass_the_limits_of_the_page() -> None:
-    """The texts of docs/answer-profiles.md (kept equal to migration 0016 by a hacore test)
-    can be saved unchanged on the admin page."""
+    """The texts of docs/answer-profiles.md (kept equal to migrations 0016 and 0017 by a
+    hacore test) can be saved unchanged on the admin page, also with the section Voice
+    answers that 0017 adds at the end (ADR 133)."""
     import re
     from pathlib import Path
 
@@ -443,6 +444,10 @@ def test_the_start_profiles_pass_the_limits_of_the_page() -> None:
 
     doc = (Path(__file__).resolve().parents[3] / "docs" / "answer-profiles.md").read_text("utf-8")
     profiles = re.findall(r"^## (.+?)\n.*?```text\n(.*?)```", doc, re.MULTILINE | re.DOTALL)
+    *profiles, (later, voice) = profiles
+    assert later == "Sections added by later releases"
+    assert voice.startswith("## Voice answers\n")
     assert [name for name, _ in profiles] == ["Default", "Concise", "Basic rules"]
     for name, text in profiles:
         assert check_set(name, "", text.strip()) == [], name
+        assert check_set(name, "", f"{text.strip()}\n\n{voice.strip()}") == [], name

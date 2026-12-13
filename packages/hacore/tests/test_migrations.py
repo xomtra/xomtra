@@ -7,6 +7,7 @@ database next to it.
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import uuid
@@ -530,7 +531,7 @@ def test_upgrade_keeps_the_rules_of_every_former_choice(pg: tuple[Any, str]) -> 
                 (set_id, set_id[7:], body),
             )
         cur.execute("INSERT INTO guidance.active_change (set_id) VALUES ('factory:concise')")
-    assert run(connect, db) == ["0016_answer_profiles"]
+    assert run(connect, db, _until(16)) == ["0016_answer_profiles"]
     bodies = _latest_bodies(connect)
     basic = bodies["profile:basic"][0]
     assert bodies["custom:small"] == (f"{basic}\n\nBe brief.", "xomtra:upgrade")
@@ -668,11 +669,183 @@ def test_the_admin_role_cannot_change_origin(pg: tuple[Any, str]) -> None:
     assert "origin" not in updatable
 
 
+# -- ADR 133: the section Voice answers for the start profiles (0017) ------------------
+
+_VOICE_SQL = next(m.sql for m in mig.load("audit").migrations if m.name == "voice_answers")
+_VOICE = re.findall(r"\$voice\$(.*?)\$voice\$", _VOICE_SQL, re.DOTALL)[0]
+_START = ("profile:basic", "profile:concise", "profile:default")
+_MARKS = "SELECT id, needs_review, upgrade_notice FROM guidance.answer_set ORDER BY id"
+
+
+def _start_texts() -> dict[str, str]:
+    sql = next(m.sql for m in mig.load("audit").migrations if m.name == "answer_profiles")
+    default, concise, basic = re.findall(r"\$profile\$(.*?)\$profile\$", sql, re.DOTALL)
+    return {"profile:default": default, "profile:concise": concise, "profile:basic": basic}
+
+
+def test_voice_section_is_short_and_runs_after_0016() -> None:
+    assert _VOICE.startswith("## Voice answers\n")
+    assert len(_VOICE) <= 1000  # ADR 133 point 2
+    assert mig.load("audit").migrations[16].name == "voice_answers"
+
+
+@pytest.mark.postgres
+@needs_pg
+def test_fresh_install_gets_the_voice_section_without_a_notice(pg: tuple[Any, str]) -> None:
+    connect, db = pg
+    run(connect, db)
+    texts = _start_texts()
+    bodies = _latest_bodies(connect)
+    for set_id in _START:
+        assert bodies[set_id] == (f"{texts[set_id]}\n\n{_VOICE}", "xomtra:upgrade")
+    assert rows(connect, _MARKS) == [(s, False, None) for s in _START]
+    ((set_id, _, body, _),) = rows(connect, _PROFILE)
+    assert set_id == "profile:default"
+    assert body.endswith(_VOICE)
+    assert len(body) <= 8000
+
+
+@pytest.mark.postgres
+@needs_pg
+def test_upgrade_across_0016_and_0017_shows_no_voice_notice(pg: tuple[Any, str]) -> None:
+    connect, db = pg
+    run(connect, db, _until(15))
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        cur.execute("INSERT INTO guidance.answer_set (id) VALUES ('custom:own')")
+        cur.execute(
+            "INSERT INTO guidance.answer_set_version (set_id, name, body, changed_by) "
+            "VALUES ('custom:own', 'Own', 'Be brief.', 'admin')"
+        )
+    assert run(connect, db) == ["0016_answer_profiles", "0017_voice_answers"]
+    bodies = _latest_bodies(connect)
+    assert all(bodies[s][0].endswith(_VOICE) for s in _START)
+    assert "Voice answers" not in bodies["custom:own"][0]  # own sets: by hand only
+    assert rows(connect, _MARKS) == [
+        ("custom:own", False, "Basic rules"),
+        *[(s, False, None) for s in _START],
+    ]
+
+
+@pytest.mark.postgres
+@needs_pg
+def test_upgrade_after_0016_extends_the_start_profiles_once(
+    pg: tuple[Any, str], caplog: pytest.LogCaptureFixture
+) -> None:
+    connect, db = pg
+    run(connect, db, _until(16))
+    texts = _start_texts()
+    mine = "My Concise.\r\n## voice  Answers \r\nSay it my way."
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        # Concise already has the heading (CRLF, other case, two spaces); Basic rules
+        # carries an earlier notice; Default grows to the limit; a copy of Default
+        # (no origin) is an own profile.
+        cur.execute(
+            "INSERT INTO guidance.answer_set_version (set_id, name, body, changed_by) "
+            "VALUES ('profile:concise', 'Concise', %s, 'admin')",
+            (mine,),
+        )
+        cur.execute(
+            "UPDATE guidance.answer_set SET upgrade_notice = 'Basic rules' "
+            "WHERE id = 'profile:basic'"
+        )
+        big = texts["profile:default"] + "\n" + "x" * (8000 - len(texts["profile:default"]) - 1)
+        cur.execute(
+            "INSERT INTO guidance.answer_set_version (set_id, name, body, changed_by) "
+            "VALUES ('profile:default', 'Default', %s, 'admin')",
+            (big,),
+        )
+        cur.execute("INSERT INTO guidance.answer_set (id) VALUES ('custom:copy')")
+        cur.execute(
+            "INSERT INTO guidance.answer_set_version (set_id, name, body, changed_by) "
+            "VALUES ('custom:copy', 'Copy', %s, 'admin')",
+            (texts["profile:default"],),
+        )
+    with caplog.at_level(logging.WARNING, logger=mig.__name__):
+        assert run(connect, db) == ["0017_voice_answers"]
+    # The NOTICE names only the profile this run marked, in the migration log.
+    said = [r.getMessage() for r in caplog.records if "Voice answers" in r.getMessage()]
+    assert len(said) == 1
+    assert "profile:default" in said[0]
+    assert said[0].startswith("audit: 0017_voice_answers: NOTICE:")
+    bodies = _latest_bodies(connect)
+    assert bodies["profile:basic"] == (
+        f"{texts['profile:basic']}\n\n{_VOICE}",
+        "xomtra:upgrade",
+    )
+    assert bodies["profile:concise"] == (mine, "admin")
+    assert bodies["profile:default"] == (big, "admin")  # would exceed 8000 characters
+    assert bodies["custom:copy"] == (texts["profile:default"], "admin")
+    assert rows(connect, _MARKS) == [
+        ("custom:copy", False, None),
+        ("profile:basic", False, "Basic rules, Voice answers"),
+        ("profile:concise", False, None),
+        ("profile:default", True, None),
+    ]
+    # The SQL once more (a lost version table) adds nothing.
+    count = "SELECT count(*) FROM guidance.answer_set_version"
+    before = rows(connect, count)
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        cur.execute(params_for(db).render(_VOICE_SQL, quote))
+    assert rows(connect, count) == before
+    assert rows(connect, _MARKS)[1] == ("profile:basic", False, "Basic rules, Voice answers")
+
+
+@pytest.mark.postgres
+@needs_pg
+def test_upgrade_after_0016_sets_the_notice_and_skips_a_deleted_profile(
+    pg: tuple[Any, str],
+) -> None:
+    connect, db = pg
+    run(connect, db, _until(16))
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        cur.execute(
+            "UPDATE guidance.answer_set SET deleted_at = now() WHERE id = 'profile:concise'"
+        )
+    before = _latest_bodies(connect)["profile:concise"]
+    run(connect, db)
+    # A deleted start profile gets no version and no notice.
+    assert _latest_bodies(connect)["profile:concise"] == before
+    assert rows(connect, _MARKS) == [
+        ("profile:basic", False, "Voice answers"),
+        ("profile:concise", False, None),
+        ("profile:default", False, "Voice answers"),
+    ]
+
+
+@pytest.mark.postgres
+@needs_pg
+@pytest.mark.parametrize("over", [0, 1])
+def test_voice_section_limit_is_exact(pg: tuple[Any, str], over: int) -> None:
+    """A result of exactly 8000 characters is added; one more is marked for review."""
+    connect, db = pg
+    run(connect, db, _until(16))
+    body = "b" * (8000 - len(_VOICE) - len("\n\n") + over)
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO guidance.answer_set_version (set_id, name, body, changed_by) "
+            "VALUES ('profile:basic', 'Basic rules', %s, 'admin')",
+            (body,),
+        )
+    run(connect, db)
+    text, by = _latest_bodies(connect)["profile:basic"]
+    review = rows(
+        connect, "SELECT needs_review FROM guidance.answer_set WHERE id = 'profile:basic'"
+    )
+    if over:
+        assert (text, by, review) == (body, "admin", [(True,)])
+    else:
+        assert (text, by, review) == (f"{body}\n\n{_VOICE}", "xomtra:upgrade", [(False,)])
+        assert len(text) == 8000
+
+
 def test_answer_profiles_doc_matches_the_migration() -> None:
-    """docs/answer-profiles.md shows the start profiles exactly as 0016 creates them."""
+    """docs/answer-profiles.md shows the start profiles exactly as 0016 creates them and
+    the section Voice answers exactly as 0017 adds it."""
     sql = next(m.sql for m in mig.load("audit").migrations if m.name == "answer_profiles")
     created = re.findall(r"\$profile\$(.*?)\$profile\$", sql, re.DOTALL)
+    added = re.findall(r"\$voice\$(.*?)\$voice\$", _VOICE_SQL, re.DOTALL)
     doc = (Path(__file__).parents[3] / "docs" / "answer-profiles.md").read_text("utf-8")
     shown = re.findall(r"```text\n(.*?)\n```", doc, re.DOTALL)
     assert len(created) == 3
-    assert shown == created
+    assert len(added) == 1
+    assert shown == created + added
