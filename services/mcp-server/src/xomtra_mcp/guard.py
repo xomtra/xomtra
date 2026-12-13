@@ -44,7 +44,7 @@ READER = "xomtra.Reader"
 # directory) learns at connect time instead of the server instructions.
 NO_ROLE_INSTRUCTIONS = (
     "xomtra: this connection has no access yet. Call whoami: a new connector gets a "
-    "pairing code to confirm in the xomtra admin, page MCP tokens."
+    "pairing code to confirm in the xomtra admin, page AI assistants (My assistants)."
 )
 
 

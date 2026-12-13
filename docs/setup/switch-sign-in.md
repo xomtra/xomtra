@@ -100,7 +100,7 @@ account as `xomtra.Admin`, and the **Audit log** shows the sign-in with the iden
 provider `entra`. If a service does not start, `docker compose logs admin mcp` in the
 stack directory names the missing value.
 
-**6.** Tokens (local access): issue new ones on **MCP tokens** under your Entra account,
+**6.** Tokens (local access): issue new ones on **AI assistants** under your Entra account,
 put them into Claude Desktop and Claude Code, then revoke every token of a Home Assistant
 user. Until you do, they keep working with the role their user had, also for people who
 are not in your Entra tenant.
@@ -166,7 +166,7 @@ with the identity provider `ha` in the **Audit log**. Other Home Assistant users
 role they had before Entra ID, or none until you give one.
 
 **4.** Tokens (local access): issue new ones under your Home Assistant account, put them
-into your clients, then revoke every token of an Entra user on **MCP tokens**. The page
+into your clients, then revoke every token of an Entra user on **AI assistants**. The page
 **Users** does not list Entra users now, so revoking their tokens is the only way to end
 their access.
 

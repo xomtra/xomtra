@@ -2882,7 +2882,7 @@ class AdminApp:
                     # Neither the audit nor the database: the log is the only record left.
                     logger.exception(
                         "Connector %s confirmed without its audit record and not "
-                        "disconnected: disconnect it on MCP tokens",
+                        "disconnected: disconnect it on AI assistants",
                         session_id,
                     )
             raise
