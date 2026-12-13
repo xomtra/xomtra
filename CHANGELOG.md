@@ -12,6 +12,34 @@ fragments here (ADR 105). Only the release pull request edits this file.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-13
+
+### Upgrade notes
+
+- Upgrade note: If you replace the access policy with `XOMTRA_POLICY_FILE`, add `get_brief` to the `tools` of the roles that should have the voice briefing; the packaged policy enables it for Admin and Reader. (#316)
+- Upgrade note: Audit database migration 0016 (back up first): the active factory set becomes the matching start set, and every custom set gets the former core rules as a first section `## Basic rules`, as a new version (undo it in the set's history on the page MCP Guardrails). The assistant then gets the same rules as before, with one exception: a custom set that would exceed 8,000 characters is left as it is, **without** the basic rules, marked for review on the page and named in a NOTICE of the migration log. If such a set is active, shorten it and add the section from docs/answer-profiles.md. (#319)
+- Upgrade note: Audit database migration 0017 (back up first): the start profiles Default, Concise and Basic rules get the section `## Voice answers` at the end, as a new version (undo it in the profile's history on the page MCP Guardrails). It shapes only answers that are spoken (voice mode, tested with Claude Desktop); chat answers stay as before. A profile that already has the heading is skipped; one that would exceed 8,000 characters is left as it is, marked for review and named in a NOTICE of the migration log. Own profiles and copies are not changed: paste the section from docs/answer-profiles.md if you want it there. The page shows "extended by update" only for profiles that existed before the upgrade. (#325)
+
+### Added
+
+- MCP tool `get_brief` for voice assistants: at most five short sentences on what the analysis found new in the last day or week, read only from the views of the caller's role, with entity names and no identifiers (ADR 126 point H). Enabled for Admin and Reader. (#316)
+
+### Changed
+
+- The admin menu item **MCP tokens** is now **AI assistants** (**My assistants** for other roles): one page without tabs. A connector waiting for its pairing code is on top, with **Confirm** and **Not mine**. In the public mode with Home Assistant sign-in you choose *from the internet* (connector of Claude, Grok or ChatGPT, with the URL and five steps) or *from your LAN* (personal token, with five steps and the form); below are the connected assistants and the personal tokens. The guide for clients (now also in the public mode with Home Assistant sign-in, where personal tokens work) and the allowed platforms are linked from the page. Texts about connectors no longer name only Claude. (#317)
+- Answer guidelines live only in editable sets, no rules are fixed in the code (ADR 131): the start sets **Default**, **Concise** and **Basic rules** (formerly Core only) can be edited, renamed and deleted like your own; their section `## Basic rules` holds the former core rules. Every result with house data carries the full active set (`answer_guidelines`, `answer_guidelines_set`, `answer_guidelines_version`); tool descriptions and server instructions no longer carry rules. Without an active set the assistant gets no guidelines. Texts in docs/answer-profiles.md. (#319)
+- The start profiles Default, Concise and Basic rules get a section `## Voice answers`: when an answer will be spoken, it is at most three short sentences without tables, lists, Markdown or entity ids, and `get_brief` is said in full (ADR 133). (#325)
+
+### Fixed
+
+- AI assistants: an admin disconnects someone else's pending connector with **Disconnect** (not **Not mine**), the code step says to reload the page, the guide for clients offers xomtra's own certificate only in the local mode, and the add-on no longer shows steps for connectors. (#321)
+- A connector waiting for its pairing code and the docs on switching the sign-in now name the page **AI assistants** (**My assistants**) instead of the former **MCP tokens**. (#324)
+- Migrations: what a migration reports with RAISE NOTICE (a profile that could not be extended, marked for review) now appears in the log of the migration tool as a warning; until now it was lost, also for migration 0016. (#325)
+
+### Security
+
+- When the active answer guidelines set cannot be read since the MCP server started, data tools refuse instead of answering without guidelines (fail-closed); during an outage of the audit database the last set read is used for at most 10 minutes, then data tools refuse too. `/healthz` of the MCP server shows `answer_guidelines`: `ok`, `none` (no active set, an empty one, or no audit database: the assistant gets no guidelines) or `unavailable` (data refused). The guidelines remain guidance, not a security boundary: read only access, roles and the audit are enforced by xomtra (docs/security.md). (#319)
+
 ## [0.15.0] - 2026-12-10
 
 ### Upgrade notes
@@ -1146,7 +1174,8 @@ with Entra ID as before.
 - Role `HAmmond.Reader` no longer sees state attributes; audit records are kept for
   90 days (`AUDIT_RETENTION_DAYS`) (#17).
 
-[Unreleased]: https://github.com/xomtra/xomtra/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/xomtra/xomtra/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/xomtra/xomtra/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/xomtra/xomtra/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/xomtra/xomtra/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/xomtra/xomtra/compare/v0.13.1...v0.14.0
