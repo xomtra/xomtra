@@ -664,7 +664,7 @@ def oauth_flow(*, code: bool = True) -> str:
         + _box(4, top, 270, 150, title=WEB[0], lines=WEB[1])
         + _box(345, top, 270, 150, title=XOMTRA[0], lines=("MCP server",), us=True)
         + _box(686, top, 270, 150, title=idp[0], lines=idp[1])
-        + _hotspot(363, top + 104, 170, "#url", "Copy the URL")
+        + _hotspot(363, top + 104, 170, "#url", "The URL to copy")
         + _line("ln req", "ob", f"M278 {top + 48}H339")
         + _label(280, 22, "1 connector")
         + _label(280, 38, "+ URL")
@@ -676,12 +676,12 @@ def oauth_flow(*, code: bool = True) -> str:
     tall = (
         "<svg class='tall' display='none' viewBox='0 0 330 560' role='img' "
         "aria-labelledby='oflow-t2'>"
-        "<title id='oflow-t2'>AI assistant, xomtra and Home Assistant</title>"
+        f"<title id='oflow-t2'>AI assistant, xomtra and {idp[0]}</title>"
         + _defs("p")
         + _box(20, 0, 290, 130, title=WEB[0], lines=WEB[1])
         + _box(20, 210, 290, 150, title=XOMTRA[0], lines=("MCP server",), us=True)
         + _box(20, 440, 290, 120, title=idp[0], lines=idp[1])
-        + _hotspot(38, 316, 170, "#url", "Copy the URL")
+        + _hotspot(38, 316, 170, "#url", "The URL to copy")
         + _line("ln req", "pb", "M110 134V204")
         + _label(120, 172, "1 connector")
         + (back_t if code else "")
