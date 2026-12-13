@@ -14,8 +14,15 @@
 -- The notice on the admin page ("extended by update") is shown only for a profile that
 -- existed before this run of the migrations. A fresh install, or an upgrade that
 -- creates the start profiles (0016) and extends them here in the same run, gets the
--- section without a notice. The run is the connection of the migration tool: a profile
--- created after that connection was opened was created by this run.
+-- section without a notice. The run is the connection of the migration tool (one per
+-- run and database, opened directly, no pooler): a profile created after that connection
+-- was opened was created by this run. This stands for ADR 133 point 3 ("created_at older
+-- than the first xomtra_schema row of the current app_version"), which the SQL cannot
+-- evaluate: the app version is not a placeholder and the row of 0017 is written after
+-- it. Limit: a run through a connection pooler would show the notice also on a fresh
+-- install (cosmetic; the profiles are the same).
+
+CREATE TEMP TABLE voice_review (id text) ON COMMIT DROP;
 
 WITH latest AS (
   SELECT DISTINCT ON (v.set_id) v.set_id, v.name, v.description, v.body, s.created_at
@@ -47,6 +54,8 @@ wins over the shape of the answer above:
   WHERE s.id = t.set_id
     AND char_length(t.body || E'\n\n' || t.voice) > 8000
   RETURNING s.id
+), noted AS (
+  INSERT INTO voice_review (id) SELECT id FROM marked
 ), added AS (
   INSERT INTO guidance.answer_set_version (set_id, name, description, body, changed_by)
   SELECT t.set_id, t.name, t.description,
@@ -70,16 +79,8 @@ WHERE s.id = t.set_id
 DO $n$
 DECLARE r record;
 BEGIN
-  FOR r IN
-    SELECT s.id FROM guidance.answer_set s
-    WHERE s.needs_review AND s.origin IS NOT NULL AND s.deleted_at IS NULL
-      AND NOT EXISTS (
-        SELECT 1 FROM guidance.answer_set_version v
-        WHERE v.set_id = s.id AND v.id = (SELECT max(x.id) FROM guidance.answer_set_version x
-                                          WHERE x.set_id = s.id)
-          AND v.body ~* '(^|\n)[ \t]*##[ \t]+voice[ \t]+answers[ \t\r]*(\r?\n|$)')
-  LOOP
-    RAISE NOTICE 'answer guidelines set % is marked for review and has no section Voice answers (ADR 133)', r.id;
+  FOR r IN SELECT id FROM voice_review ORDER BY id LOOP
+    RAISE NOTICE 'answer guidelines set % has no section Voice answers: over 8000 characters (ADR 133)', r.id;
   END LOOP;
 END
 $n$;

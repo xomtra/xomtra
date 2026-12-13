@@ -7,6 +7,7 @@ database next to it.
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import uuid
@@ -682,7 +683,7 @@ def _start_texts() -> dict[str, str]:
     return {"profile:default": default, "profile:concise": concise, "profile:basic": basic}
 
 
-def test_voice_section_is_short_and_follows_the_heading_rule() -> None:
+def test_voice_section_is_short_and_runs_after_0016() -> None:
     assert _VOICE.startswith("## Voice answers\n")
     assert len(_VOICE) <= 1000  # ADR 133 point 2
     assert mig.load("audit").migrations[16].name == "voice_answers"
@@ -727,7 +728,9 @@ def test_upgrade_across_0016_and_0017_shows_no_voice_notice(pg: tuple[Any, str])
 
 @pytest.mark.postgres
 @needs_pg
-def test_upgrade_after_0016_extends_the_start_profiles_once(pg: tuple[Any, str]) -> None:
+def test_upgrade_after_0016_extends_the_start_profiles_once(
+    pg: tuple[Any, str], caplog: pytest.LogCaptureFixture
+) -> None:
     connect, db = pg
     run(connect, db, _until(16))
     texts = _start_texts()
@@ -757,7 +760,13 @@ def test_upgrade_after_0016_extends_the_start_profiles_once(pg: tuple[Any, str])
             "VALUES ('custom:copy', 'Copy', %s, 'admin')",
             (texts["profile:default"],),
         )
-    assert run(connect, db) == ["0017_voice_answers"]
+    with caplog.at_level(logging.WARNING, logger=mig.__name__):
+        assert run(connect, db) == ["0017_voice_answers"]
+    # The NOTICE names only the profile this run marked, in the migration log.
+    said = [r.getMessage() for r in caplog.records if "Voice answers" in r.getMessage()]
+    assert len(said) == 1
+    assert "profile:default" in said[0]
+    assert said[0].startswith("audit: 0017_voice_answers: NOTICE:")
     bodies = _latest_bodies(connect)
     assert bodies["profile:basic"] == (
         f"{texts['profile:basic']}\n\n{_VOICE}",
@@ -783,7 +792,9 @@ def test_upgrade_after_0016_extends_the_start_profiles_once(pg: tuple[Any, str])
 
 @pytest.mark.postgres
 @needs_pg
-def test_upgrade_after_0016_notes_the_section_on_the_page(pg: tuple[Any, str]) -> None:
+def test_upgrade_after_0016_sets_the_notice_and_skips_a_deleted_profile(
+    pg: tuple[Any, str],
+) -> None:
     connect, db = pg
     run(connect, db, _until(16))
     with closing(connect()) as conn, conn, conn.cursor() as cur:
