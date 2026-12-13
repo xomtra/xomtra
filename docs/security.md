@@ -650,8 +650,11 @@ hidden columns, row caps), that xomtra cannot write anything (ADR 107), and the 
 not depend on them; the read only sentence stays in the server instructions. Only an
 administrator can reach the state, and it is visible: the admin page warns (no set
 active, set without basic rules, marked for review), `/healthz` shows `none` and the
-server logs a warning when the active set disappears. Fresh installations and every
-upgrade activate a start set with the basic rules.
+server logs a warning when the active set disappears. A fresh installation activates
+the start set Default. The upgrade to these sets activates the matching start set when
+the active choice was a former built-in set, none, or a deleted or missing set; a live
+custom set stays active and gets the basic rules first, unless it would exceed 8,000
+characters (then it stays as it is and is marked for review).
 
 The places that read or apply the guidelines, each with the test of the state without
 them. `test_the_places_that_read_the_guidelines_are_pinned` fails when another module
