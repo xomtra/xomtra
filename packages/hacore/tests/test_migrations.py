@@ -812,6 +812,32 @@ def test_upgrade_after_0016_sets_the_notice_and_skips_a_deleted_profile(
     ]
 
 
+@pytest.mark.postgres
+@needs_pg
+@pytest.mark.parametrize("over", [0, 1])
+def test_voice_section_limit_is_exact(pg: tuple[Any, str], over: int) -> None:
+    """A result of exactly 8000 characters is added; one more is marked for review."""
+    connect, db = pg
+    run(connect, db, _until(16))
+    body = "b" * (8000 - len(_VOICE) - len("\n\n") + over)
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO guidance.answer_set_version (set_id, name, body, changed_by) "
+            "VALUES ('profile:basic', 'Basic rules', %s, 'admin')",
+            (body,),
+        )
+    run(connect, db)
+    text, by = _latest_bodies(connect)["profile:basic"]
+    review = rows(
+        connect, "SELECT needs_review FROM guidance.answer_set WHERE id = 'profile:basic'"
+    )
+    if over:
+        assert (text, by, review) == (body, "admin", [(True,)])
+    else:
+        assert (text, by, review) == (f"{body}\n\n{_VOICE}", "xomtra:upgrade", [(False,)])
+        assert len(text) == 8000
+
+
 def test_answer_profiles_doc_matches_the_migration() -> None:
     """docs/answer-profiles.md shows the start profiles exactly as 0016 creates them and
     the section Voice answers exactly as 0017 adds it."""
