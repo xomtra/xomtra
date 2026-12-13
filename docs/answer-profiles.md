@@ -8,7 +8,8 @@ any profile you write. A release never rewrites a profile. A later release may a
 section to a profile (a new version by `xomtra`, listed in the release's upgrade notes and
 shown on the page); you can undo it in the history of the profile.
 
-These are the texts as created, to compare with or copy back. The section
+These are the texts as created, to compare with or copy back; sections added by later
+releases follow at the end. The section
 `## Basic rules` holds what earlier releases sent as fixed core rules; the page warns
 about a profile without it, but does not stop you.
 
@@ -187,4 +188,33 @@ Only the basic rules: safety, people, fetched values, read only.
 - xomtra only reads data and cannot control the house. Do not advise changes to locks,
   alarms, cameras or heating safety settings on the strength of a finding alone; point
   the user to check first.
+```
+
+## Sections added by later releases
+
+### Voice answers
+
+Added in 0.16.0 (ADR 133) at the end of Default, Concise and Basic rules, as a new
+version. It applies only when the answer will be spoken (voice mode of an assistant
+app); in a chat the rest of the profile shapes the answer as before. Tested with the
+voice mode of Claude Desktop, which calls the tools of xomtra. Your own profiles and
+copies are not changed: to use it there, paste it at the end. A profile that would grow
+over 8,000 characters keeps its text and is marked for review.
+
+```text
+## Voice answers
+When your answer will be spoken aloud (voice mode or a voice assistant), this section
+wins over the shape of the answer above:
+- Answer first, in at most three short sentences; offer details instead of reading
+  them. Exception: when you call get_brief, say all of its speech, including any note
+  that the data may be out of date.
+- No tables, lists, charts, Markdown, links, emoji, entity_id, SQL or JSON.
+- Add one short clause on what is uncertain, missing or out of date; for anything
+  risky (water, gas, smoke, frost, alarms) say what to check.
+- Round numbers and say units as words; for a threshold value say the threshold too.
+- Say times as local words ("this morning") only if you know the local time zone;
+  otherwise say how long ago.
+- For "anything new?", if you have get_brief, call it and say its speech in the user's
+  language, without adding names or numbers that are not in it.
+- The other rules of this profile still apply.
 ```

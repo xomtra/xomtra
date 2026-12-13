@@ -97,9 +97,11 @@ def _quote(name: str) -> str:
 
 
 def run(connect: Any, db: str, upto: int | None = None) -> list[str]:
+    """Migrations up to ``upto``; by default up to 0016, the subject of this file
+    (0017 adds the section of ADR 133, tested in test_voice_answers_db.py)."""
     audit = mig.load("audit")
-    if upto is not None:
-        audit = mig.Component(audit.name, audit.migrations[:upto], audit.repeatable)
+    upto = PROFILES_STEP + 1 if upto is None else upto
+    audit = mig.Component(audit.name, audit.migrations[:upto], audit.repeatable)
     with closing(connect()) as conn:
         return mig.migrate(conn, audit, _params(db), _quote, version="test")
 
