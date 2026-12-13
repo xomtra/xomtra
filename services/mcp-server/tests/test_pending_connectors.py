@@ -347,3 +347,9 @@ def test_the_test_store_that_confirms_every_connector_is_pinned() -> None:
         "test_negative_effective_role.py",
         "test_pending_connectors.py",
     ]
+
+
+def test_the_no_role_instructions_name_the_page_of_the_admin_menu() -> None:
+    """A caller without a role is sent to the page as the menu names it (ADR 132, #324)."""
+    assert "page AI assistants" in NO_ROLE_INSTRUCTIONS
+    assert "MCP tokens" not in NO_ROLE_INSTRUCTIONS
