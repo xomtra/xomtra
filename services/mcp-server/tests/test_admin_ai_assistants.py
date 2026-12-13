@@ -91,7 +91,7 @@ class Setup:
 
 
 INTERNET_STEP = "Add a custom connector in Claude, Grok or ChatGPT."
-CODE_STEP = "Enter the code above within an hour."
+CODE_STEP = "reload this page and enter the code in the card on top."
 LAN_STEP = "Issue a token below, one per device."
 CARD = "<section class=pending>"
 
@@ -109,6 +109,7 @@ async def test_the_pending_card_of_a_reader_holds_only_their_own_connector() -> 
     assert "s-other" not in page.text
     assert "name=role" not in card  # their own role, no choice
     assert f"action='{PREFIX}/connectors/disconnect'" in card  # Not mine: their own action
+    assert "Not mine" in card
     assert "/access/disconnect" not in page.text
 
 
@@ -121,6 +122,19 @@ async def test_the_pending_card_of_an_admin_holds_every_connector_with_a_role() 
     assert "s-other" in card
     assert card.count("name=role") == 2
     assert f"action='{PREFIX}/access/disconnect'" in card
+    # Connectors of others are disconnected, not "not mine" (review of #317, L1).
+    assert "Not mine" not in card
+    assert card.count("<button class=secondary>Disconnect</button>") == 2
+
+
+async def test_the_own_pending_connector_of_an_admin_is_not_mine() -> None:
+    s = Setup()
+    s.pending("s-admin", "u-admin")
+    async with await s.client("admin") as client:
+        page = await client.get(f"{PREFIX}/tokens")
+    card = _card(page.text)
+    assert card.count("<button class=secondary>Not mine</button>") == 1
+    assert card.count("<button class=secondary>Disconnect</button>") == 2
 
 
 async def test_a_connector_pending_over_an_hour_is_not_on_the_card() -> None:
@@ -201,6 +215,8 @@ async def test_the_guide_for_clients_only_where_tokens_work(
     tokens = access_mode == "local" or auth_mode == "ha"
     assert ("claude mcp add" in page.text) == tokens
     assert ("only in the local access mode" in page.text) == (not tokens)
+    # The own certificate exists only in the local mode (review of #317, L4).
+    assert ("xomtra-ca.crt" in page.text) == (access_mode == "local")
 
 
 @pytest.mark.parametrize("access_mode", ["local", "public"])
@@ -223,3 +239,13 @@ async def test_the_add_on_keeps_the_guide_for_clients_in_its_own_mode(access_mod
     text = bytes(page.body).decode()
     assert ("claude mcp add" in text) == (access_mode == "local")
     assert ("only in the local access mode" in text) == (access_mode == "public")
+    # Nor does /tokens show connector steps in the add-on (review of #317).
+    tokens = await admin._public_tokens(user)
+    if access_mode == "public":
+        # Not the token page (no HA sign-in), so the note; but no connector steps.
+        assert tokens is not None
+        shown = bytes(tokens.body).decode()
+        assert "only in the local access mode" in shown
+        assert INTERNET_STEP not in shown
+    else:
+        assert tokens is None  # the token page itself, which has no connector steps
