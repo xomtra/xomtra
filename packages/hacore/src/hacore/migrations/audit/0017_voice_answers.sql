@@ -7,7 +7,7 @@
 -- Concise and Basic rules (origin), as a new version by xomtra:upgrade, so the history
 -- shows it and Restore undoes it. Own profiles and copies (no origin) stay as they are;
 -- the upgrade notes and docs/answer-profiles.md give the text to paste by hand.
--- A profile that already has the heading (any line end) is skipped, so a second run adds
+-- A profile that already has the heading (any letter case, spaces or line end) is skipped, so a second run adds
 -- nothing; one that would grow over 8000 characters stays as it is, is marked
 -- needs_review and named in a NOTICE.
 --
@@ -40,7 +40,7 @@ wins over the shape of the answer above:
   language, without adding names or numbers that are not in it.
 - The other rules of this profile still apply.$voice$ AS voice
   FROM latest l
-  WHERE l.body !~* '(^|\n)[ \t]*##[ \t]+voice answers[ \t\r]*(\r?\n|$)'
+  WHERE l.body !~* '(^|\n)[ \t]*##[ \t]+voice[ \t]+answers[ \t\r]*(\r?\n|$)'
 ), marked AS (
   UPDATE guidance.answer_set s SET needs_review = true
   FROM todo t
@@ -77,9 +77,9 @@ BEGIN
         SELECT 1 FROM guidance.answer_set_version v
         WHERE v.set_id = s.id AND v.id = (SELECT max(x.id) FROM guidance.answer_set_version x
                                           WHERE x.set_id = s.id)
-          AND v.body ~* '(^|\n)[ \t]*##[ \t]+voice answers[ \t\r]*(\r?\n|$)')
+          AND v.body ~* '(^|\n)[ \t]*##[ \t]+voice[ \t]+answers[ \t\r]*(\r?\n|$)')
   LOOP
-    RAISE NOTICE 'answer guidelines set % has no section Voice answers: over 8000 characters (ADR 133)', r.id;
+    RAISE NOTICE 'answer guidelines set % is marked for review and has no section Voice answers (ADR 133)', r.id;
   END LOOP;
 END
 $n$;

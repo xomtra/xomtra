@@ -731,10 +731,11 @@ def test_upgrade_after_0016_extends_the_start_profiles_once(pg: tuple[Any, str])
     connect, db = pg
     run(connect, db, _until(16))
     texts = _start_texts()
-    mine = "My Concise.\r\n## voice Answers \r\nSay it my way."
+    mine = "My Concise.\r\n## voice  Answers \r\nSay it my way."
     with closing(connect()) as conn, conn, conn.cursor() as cur:
-        # Concise already has the heading (CRLF, other case); Basic rules carries an
-        # earlier notice; Default grows to the limit; a deleted copy stays deleted.
+        # Concise already has the heading (CRLF, other case, two spaces); Basic rules
+        # carries an earlier notice; Default grows to the limit; a copy of Default
+        # (no origin) is an own profile.
         cur.execute(
             "INSERT INTO guidance.answer_set_version (set_id, name, body, changed_by) "
             "VALUES ('profile:concise', 'Concise', %s, 'admin')",
@@ -785,8 +786,19 @@ def test_upgrade_after_0016_extends_the_start_profiles_once(pg: tuple[Any, str])
 def test_upgrade_after_0016_notes_the_section_on_the_page(pg: tuple[Any, str]) -> None:
     connect, db = pg
     run(connect, db, _until(16))
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        cur.execute(
+            "UPDATE guidance.answer_set SET deleted_at = now() WHERE id = 'profile:concise'"
+        )
+    before = _latest_bodies(connect)["profile:concise"]
     run(connect, db)
-    assert rows(connect, _MARKS) == [(s, False, "Voice answers") for s in _START]
+    # A deleted start profile gets no version and no notice.
+    assert _latest_bodies(connect)["profile:concise"] == before
+    assert rows(connect, _MARKS) == [
+        ("profile:basic", False, "Voice answers"),
+        ("profile:concise", False, None),
+        ("profile:default", False, "Voice answers"),
+    ]
 
 
 def test_answer_profiles_doc_matches_the_migration() -> None:
