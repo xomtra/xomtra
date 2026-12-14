@@ -33,7 +33,11 @@ def test_signer_roundtrip_tamper_expiry() -> None:
     token = s.dumps({"a": 1}, 60)
     assert s.loads(token) is not None
     assert s.loads(token)["a"] == 1  # type: ignore[index]
-    assert s.loads(token[:-2] + "AA") is None
+    # Change the last two characters of the MAC to something else; "AA" alone is a no-op
+    # when the MAC already ends with it (1 in 4096 runs, main 88fa9c3).
+    tampered = token[:-2] + ("AA" if token[-2:] != "AA" else "BB")
+    assert tampered != token
+    assert s.loads(tampered) is None
     assert Signer("x" * 40, "login").loads(token) is None  # other purpose
     assert s.loads(s.dumps({"a": 1}, 60, now=time.time() - 120)) is None
     assert s.loads("garbage") is None
