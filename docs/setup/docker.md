@@ -14,7 +14,8 @@ installation runs one of the two, not both.
 Requirements: Docker Engine with the Compose plugin v2 ([official install](https://docs.docker.com/engine/install/),
 check with `docker compose version`) on amd64 (the images are not built for arm64
 yet), 2 CPU cores, at least 8 GB RAM, an SSD with 20 GB of free
-space for a typical home (more for years of state history), and Home Assistant
+space for a typical home (more for years of state history, see
+[Disk space](#disk-space)), and Home Assistant
 reachable from this machine, usually on port 8123 (`http://<ha-address>:8123`).
 
 Tools: `curl` to download the release (`sudo apt-get install -y curl` on Debian and
@@ -415,6 +416,38 @@ by you (mode 0600, like `.env`); they may hold the Home Assistant token if you s
 
 With a clone instead of the archive: `git fetch --tags && git checkout v<new version>`
 in it, then `docker compose up -d`.
+
+### Free space after the upgrade
+
+Every upgrade downloads a new set of images (about 1 GB) and the old ones stay, and
+every cold backup in `~/xomtra-backup` holds the whole lake. Once the new version runs,
+remove what is no longer needed:
+
+```bash
+docker image prune -a -f
+ls -lh ~/xomtra-backup
+df -h /
+```
+
+`docker image prune -a` deletes every image that no container uses, also those of other
+projects on the machine; on a machine shared with other projects remove the old
+`ghcr.io/xomtra/…` images one by one instead (`docker image ls`, `docker image rm`).
+Keep the backup from before the upgrade until you are sure the new version works, then
+move it off the server or delete it with `rm -rf ~/xomtra-backup/<date>`.
+
+## Disk space
+
+The lake grows by roughly 1 GB per two weeks in a home with about a million state
+changes a day (bronze and silver together), so a year of state history (the default
+retention) needs about 25–40 GB, plus the images (about 2 GB) and any backups you keep
+on the same disk. The Overview of the admin GUI shows the free space of the disk with
+the data volumes and warns below 10 %.
+
+SeaweedFS, which stores the lake, adds space in volumes of 1 GB and refuses to write
+when it cannot create a new one: this can happen while several GB look free. xomtra
+then stops collecting; Home Assistant keeps its own history only for its recorder
+retention (10 days by default), so free space within that time. What to do:
+[Troubleshooting](troubleshooting.md#memory-and-disk).
 
 ### Schema versions and going back
 
