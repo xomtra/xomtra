@@ -434,17 +434,17 @@ in it, then `docker compose up -d`.
 
 Every upgrade downloads a new set of images (about 1 GB) and the old ones stay, and
 every cold backup in `~/xomtra-backup` holds the whole lake. Once the new version runs,
-remove what is no longer needed:
+remove what is no longer needed. `docker image prune -a` deletes every image that no
+container uses, also those of other projects on the machine; on a machine shared with
+other projects remove the old `ghcr.io/xomtra/…` images one by one instead
+(`docker image ls`, `docker image rm`). It asks before deleting:
 
 ```bash
-docker image prune -a -f
+docker image prune -a
 ls -lh ~/xomtra-backup
 df -h /
 ```
 
-`docker image prune -a` deletes every image that no container uses, also those of other
-projects on the machine; on a machine shared with other projects remove the old
-`ghcr.io/xomtra/…` images one by one instead (`docker image ls`, `docker image rm`).
 Going back to the old version pulls its images again. Keep the backup from before the
 upgrade until you are sure the new version works, then
 move it off the server or delete it with `rm -rf ~/xomtra-backup/<date>`.
