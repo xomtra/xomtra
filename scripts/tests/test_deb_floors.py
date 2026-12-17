@@ -101,3 +101,19 @@ def test_floor_check_on_the_real_floors(tmp_path: Path, dockerfile: Path) -> Non
 def test_floor_check_cases(tmp_path: Path, installed: dict[str, str], ok: bool) -> None:
     rc = run_check(tmp_path, DOCKERFILES[0], "a:1.2-1 b:1.2-1", installed)
     assert (rc == 0) is ok
+
+
+@needs_dpkg
+@pytest.mark.parametrize(
+    ("installed", "ok"),
+    [
+        ("1:4.17.5-0+deb13u1", True),
+        ("1:4.17.6-1", True),
+        ("4.17.5-0+deb13u1", False),  # without the epoch: lower than any "1:" version
+        ("1:4.17.4-2+deb13u1", False),  # the vulnerable version of CVE-2026-150246
+        ("4.17.4-2+deb13u1", False),
+    ],
+)
+def test_floor_with_epoch(tmp_path: Path, installed: str, ok: bool) -> None:
+    rc = run_check(tmp_path, DOCKERFILES[0], "passwd:1:4.17.5-0+deb13u1", {"passwd": installed})
+    assert (rc == 0) is ok
