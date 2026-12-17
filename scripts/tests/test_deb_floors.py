@@ -65,8 +65,10 @@ def below(version: str) -> str:
 def test_same_floors_everywhere() -> None:
     values = [floors(p) for p in DOCKERFILES]
     assert all(v == values[0] for v in values), values
-    # OpenSSL CVE-2026-107494/-124709 (#257), glibc CVE-2026-136270 (#295).
+    # OpenSSL CVE-2026-107494/-124709 (#257), glibc CVE-2026-136270 (#295),
+    # shadow CVE-2026-150246 (#329; a version with an epoch, "1:").
     required = {"libssl3t64", "openssl", "openssl-provider-legacy", "libc6", "libc-bin"}
+    required |= {"login.defs", "passwd"}
     assert set(values[0]) >= required
 
 
@@ -92,6 +94,8 @@ def test_floor_check_on_the_real_floors(tmp_path: Path, dockerfile: Path) -> Non
         ({"a": "1.1-9", "b": "1.2-1"}, False),
         ({"a": "1.2-1"}, False),
         ({}, False),
+        # An epoch outranks the upstream version; the floor splits at the first colon.
+        ({"a": "1:1.0-1", "b": "1.2-1"}, True),
     ],
 )
 def test_floor_check_cases(tmp_path: Path, installed: dict[str, str], ok: bool) -> None:

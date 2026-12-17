@@ -447,7 +447,8 @@ df -h /
 
 Going back to the old version pulls its images again. Keep the backup from before the
 upgrade until you are sure the new version works, then
-move it off the server or delete it with `rm -rf ~/xomtra-backup/<date>`.
+move it off the server, or delete it once you have a copy elsewhere
+(`rm -rf ~/xomtra-backup/<date>`).
 
 ### Schema versions and going back
 
