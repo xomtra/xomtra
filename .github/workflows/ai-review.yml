@@ -84,7 +84,7 @@ jobs:
         run: |
           echo "::error::The base branch has no scripts/ai_review.py: the maintainer reviews this pull request."
           exit 1
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
           python-version: "3.13"
