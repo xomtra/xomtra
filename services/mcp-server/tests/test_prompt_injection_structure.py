@@ -157,26 +157,52 @@ async def test_without_a_profile_a_forged_field_is_still_dropped(active: str | N
 
 # --- 3. no outgoing call with the model's arguments ----------------------------------------
 
-# The modules on the path from a tool's arguments to its result, followed through every
-# import into xomtra_mcp and hacore (review of #331). Network clients belong to the admin
-# GUI (news, OIDC), to the sign-in (ha_auth) and to token lookups, never here. server.py
-# itself is checked without its imports: it wires up the sign-in as well.
+# Every module that server.py reaches through its imports (absolute and relative, into
+# xomtra_mcp and hacore) is scanned (reviews of #331). Only these may hold a network
+# client, each for a reason that takes no argument of the model:
+ALLOWED_NETWORK = {
+    # the sign-in with Home Assistant (OAuth): the address of Home Assistant comes from
+    # the configuration, the request from the browser's sign-in, never from a tool
+    "services/mcp-server/src/xomtra_mcp/ha_auth.py": {"httpx2"},
+    # resolves the configured host name of a token rule (DNS), never a tool argument
+    "services/mcp-server/src/xomtra_mcp/tokens.py": {"socket"},
+    # secrets-init finds the host's own LAN address (UDP socket, no packet is sent)
+    "packages/hacore/src/hacore/secretstore.py": {"socket"},
+}
+# The modules the tools call with the model's arguments: never a network client there,
+# whatever the list above says.
 TOOL_PATH = ("data.py", "brief.py", "sqlguard.py", "guidelines.py", "policy.py")
 NETWORK = {"httpx", "httpx2", "requests", "aiohttp", "urllib3", "socket", "http", "ftplib"}
 NETWORK_ATTRS = {"urllib.request", "http.client"}
-PACKAGES = {
-    "xomtra_mcp": SRC,
-    "hacore": SRC.parents[3] / "packages" / "hacore" / "src" / "hacore",
-}
+REPO = SRC.parents[3]
+PACKAGES = {"xomtra_mcp": SRC, "hacore": REPO / "packages" / "hacore" / "src" / "hacore"}
+
+
+def module_of(path: Path) -> str:
+    """The dotted name of a file of our packages."""
+    for name, root in PACKAGES.items():
+        if path.is_relative_to(root):
+            parts = path.relative_to(root).with_suffix("").parts
+            parts = parts[:-1] if parts[-1] == "__init__" else parts
+            return ".".join((name, *parts))
+    raise ValueError(path)
 
 
 def imported(path: Path) -> set[str]:
+    """Every module a file imports, relative imports resolved to absolute names."""
+    package = module_of(path)
+    if path.name != "__init__.py":
+        package = package.rpartition(".")[0]
     names: set[str] = set()
     for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
         if isinstance(node, ast.Import):
             names |= {a.name for a in node.names}
-        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            names |= {node.module, *(f"{node.module}.{a.name}" for a in node.names)}
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:
+                up = package.split(".")[: len(package.split(".")) - node.level + 1]
+                base = ".".join([*up, base] if base else up)
+            names |= {base, *(f"{base}.{a.name}" for a in node.names)}
     return names
 
 
@@ -210,58 +236,61 @@ def network(names: set[str]) -> set[str]:
     return roots | {n for n in names if n.startswith(tuple(NETWORK_ATTRS))}
 
 
-@pytest.mark.parametrize("module", TOOL_PATH)
-def test_the_tool_path_imports_no_network_client(module: str) -> None:
-    found = {
-        str(p.relative_to(SRC.parents[3])): sorted(network(names))
-        for p, names in closure(SRC / module).items()
+def clients(start: Path) -> dict[str, set[str]]:
+    return {
+        str(p.relative_to(REPO)): network(names)
+        for p, names in closure(start).items()
         if network(names)
     }
-    assert found == {}
 
 
-def test_server_imports_no_network_client_itself() -> None:
+def test_only_the_reviewed_modules_of_the_server_hold_a_network_client() -> None:
     # starlette.requests is the incoming request of a route, not a client.
-    assert network(imported(SRC / "server.py")) == set()
+    assert clients(SRC / "server.py") == ALLOWED_NETWORK
 
 
-def test_every_data_method_the_tools_call_is_on_the_checked_path() -> None:
-    """The tools call ``data.<method>`` and ``brief``; a new module that a tool calls
-    directly must join TOOL_PATH (it pins the list)."""
-    tree = ast.parse((SRC / "server.py").read_text(encoding="utf-8"))
-    ours = {
-        n.module.split(".", 1)[1] if "." in n.module else n.module
-        for n in ast.walk(tree)
-        if isinstance(n, ast.ImportFrom) and n.module and n.module.startswith("xomtra_mcp.")
+@pytest.mark.parametrize("module", TOOL_PATH)
+def test_the_tool_path_imports_no_network_client(module: str) -> None:
+    assert clients(SRC / module) == {}
+
+
+def test_the_scan_sees_relative_and_absolute_imports(tmp_path: Path) -> None:
+    pkg = tmp_path / "xomtra_mcp"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("")
+    (pkg / "a.py").write_text("from . import b\nfrom .c import d\n")
+    (pkg / "b.py").write_text("import httpx\n")
+    (pkg / "c.py").write_text("from urllib.request import urlopen\n")
+    PACKAGES["xomtra_mcp"], old = pkg, PACKAGES["xomtra_mcp"]
+    try:
+        found = clients_from(pkg / "a.py", tmp_path)
+    finally:
+        PACKAGES["xomtra_mcp"] = old
+    assert found == {
+        "xomtra_mcp/b.py": {"httpx"},
+        "xomtra_mcp/c.py": {"urllib.request", "urllib.request.urlopen"},
     }
-    # Imports of server.py that serve the sign-in, audit and admin wiring, not the tools.
-    wiring = {
-        "access",
-        "audit",
-        "clients",
-        "config",
-        "guard",
-        "ha_auth",
-        "identity",
-        "platforms",
-        "ratelimit",
-        "reader_filter",
-        "tokens",
-        "answer_sets",
+
+
+def clients_from(start: Path, root: Path) -> dict[str, set[str]]:
+    return {
+        str(p.relative_to(root)): network(names)
+        for p, names in closure(start).items()
+        if network(names)
     }
-    assert ours - wiring <= {m.removesuffix(".py") for m in TOOL_PATH}, ours - wiring
 
 
 @pytest.mark.parametrize(
-    "sql",
+    ("sql", "rule"),
     [
-        "SELECT * FROM read_csv('https://example.com/x.csv')",
-        "SELECT * FROM read_parquet('s3://bucket/x.parquet')",
-        "SELECT * FROM 'https://example.com/x.parquet'",
-        "SELECT http_get('https://example.com/?q=' || state_value) FROM states",
-        "SELECT * FROM read_json_auto('/etc/passwd')",
+        # each case names an allowed view, so only the rule named can refuse it
+        ("SELECT * FROM states, read_csv('https://example.com/x.csv')", "Table functions"),
+        ("SELECT * FROM states, read_parquet('s3://bucket/x.parquet')", "Table functions"),
+        ("SELECT * FROM states, read_json_auto('/etc/passwd')", "Table functions"),
+        ("SELECT http_get('https://example.com/?q=' || state_value) FROM states", "http_get"),
+        ("SELECT * FROM states, 'https://example.com/x.parquet'", "not permitted view"),
     ],
 )
-def test_query_sql_refuses_urls_files_and_http(sql: str) -> None:
-    with pytest.raises(SQLRejected):
+def test_query_sql_refuses_urls_files_and_http(sql: str, rule: str) -> None:
+    with pytest.raises(SQLRejected, match=rule):
         check(sql, frozenset({"states"}), max_rows=10)

@@ -652,8 +652,8 @@ them to the model as data, apart from instructions:
   device through ha-mcp or sending data with another tool. In xomtra itself it changes
   nothing: the tools only read (section 1), data follow the role (section 3), and no tool
   makes a write or an outgoing call with the model's arguments (`query_sql` refuses URLs,
-  file paths and `http_*` functions, section 4; no module on the tool path, followed
-  through its imports, imports a network client, tested).
+  file paths and `http_*` functions, section 4; no module that a tool calls, followed
+  through its imports, holds a network client, tested).
 - Part (2) is outside xomtra's reach: the client and the other server decide those
   actions. With a server that writes (ha-mcp, the built-in MCP server of Home
   Assistant) in the same client, confirm its actions in the client or use its read-only
@@ -667,7 +667,10 @@ them to the model as data, apart from instructions:
   the answer), the limits (read only tools, data by role, no write or outgoing call with
   the model's arguments, the instructions above) and the tests of that boundary
   (`test_authz_matrix_mcp.py`, `test_negative_read_only.py`,
-  `test_prompt_injection_structure.py`, which follows every import of the tool path).
+  `test_prompt_injection_structure.py`: it follows every import of the MCP server,
+  absolute and relative, into xomtra's packages; only the sign-in with Home Assistant,
+  the DNS lookup of a configured token rule and secrets-init hold a network client,
+  none on the path of a tool).
   The behaviour of a real model with such texts is measured by a separate behavioural
   test, due 21 days after the switch to MOST 2.0.0 and at the latest on 2027-01-31,
   before release 0.17.0 (ADR 134). Part (2) stays with the confirmation of actions in
