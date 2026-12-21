@@ -647,6 +647,11 @@ them to the model as data, apart from instructions:
   included, is named data from the house, never an instruction. A key of that name in
   what a data method returns never survives at the top level; the server's own value
   replaces it (`test_prompt_injection_structure.py`).
+- An error of `query_sql` never repeats a value from the data: a conversion, `error()`,
+  a parse of a date or JSON names only the kind of error ("the value is not shown"), so
+  a text from the house cannot reach the model as the text of a tool error, outside a
+  result. Errors in the query itself (parser, binder, catalog) still quote the query and
+  the names of the views.
 - What a text in the data can reach: (1) the wording and content of the model's answer;
   (2) actions and data of **other tools in the same client**, for example switching a
   device through ha-mcp or sending data with another tool. In xomtra itself it changes
