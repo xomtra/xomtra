@@ -585,16 +585,32 @@ def run(id_: int, conclusion: str, at: str, slug: str = "github-actions") -> dic
     }
 
 
+def answered(counts: str = "high=0 medium=0 low=0") -> list[dict[str, Any]]:
+    """The annotation a run leaves when the model reviewed."""
+    return [{"title": ai.STATE_TITLE, "message": counts}]
+
+
+def foreign(monkeypatch, capsys, tmp_path, fake: Fake, findings: list[dict[str, Any]]):
+    """A review by another account of the head (ADR 134 point 7B)."""
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"review": {"user": {"login": "someone"}}}))
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    monkeypatch.setenv(
+        "GITHUB_WORKFLOW_REF", "o/r/.github/workflows/ai-review.yml@refs/pull/7/merge"
+    )
+    return drive(monkeypatch, capsys, fake, findings, event="pull_request_review")
+
+
+HIGH1 = "high=1 medium=0 low=0"
+
+
 @pytest.mark.parametrize(
-    ("runs", "expected"),
+    ("runs", "notes", "expected"),
     [
-        ([run(1, "success", "2026-12-01T10:00:00Z")], 0),
-        ([run(1, "success", "2026-12-01T10:00:00Z"), run(2, "failure", "2026-12-01T11:00:00Z")], 1),
+        ([run(1, "success", "2026-12-01T10:00:00Z")], {1: answered()}, 0),
         (
-            [
-                run(1, "failure", "2026-12-01T10:00:00Z"),
-                run(2, "cancelled", "2026-12-01T11:00:00Z"),
-            ],
+            [run(1, "success", "2026-12-01T10:00:00Z"), run(2, "failure", "2026-12-01T11:00:00Z")],
+            {2: answered(HIGH1)},
             1,
         ),
         (
@@ -602,26 +618,69 @@ def run(id_: int, conclusion: str, at: str, slug: str = "github-actions") -> dic
                 run(1, "failure", "2026-12-01T10:00:00Z"),
                 run(2, "success", "2026-12-01T11:00:00Z", "other-app"),
             ],
+            {1: answered(HIGH1)},
             1,
         ),
     ],
 )
-def test_a_review_by_another_account_keeps_the_last_verdict(
-    monkeypatch, capsys, tmp_path, runs, expected
+def test_a_review_by_another_account_keeps_the_verdict_of_a_full_run(
+    monkeypatch, capsys, tmp_path, *, runs, notes, expected
 ) -> None:
-    event = tmp_path / "event.json"
-    event.write_text(json.dumps({"review": {"user": {"login": "someone"}}}))
-    fake = Fake(runs=runs)
-    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    fake = Fake(runs=runs, notes=notes)
     findings = [] if expected else [high()]  # the model would answer the opposite
-    status, _, calls = drive(monkeypatch, capsys, fake, findings, event="pull_request_review")
-    assert status == expected
-    assert not calls
+    status, out, calls = foreign(monkeypatch, capsys, tmp_path, fake, findings)
+    assert (status, calls) == (expected, [])
+    assert "A review by another account: the verdict of run" in out
 
 
-def answered(counts: str = "high=0 medium=0 low=0") -> list[dict[str, Any]]:
-    """The annotation a run leaves when the model reviewed."""
-    return [{"title": ai.STATE_TITLE, "message": counts}]
+@pytest.mark.parametrize(
+    ("runs", "notes", "paths"),
+    [
+        ([run(1, "success", "2026-12-01T10:00:00Z")], {}, {}),  # passed in an outage of the API
+        (  # a green with a high finding: the maintainer's risk-ack, the model reviews again
+            [run(1, "success", "2026-12-01T10:00:00Z")],
+            {1: answered(HIGH1)},
+            {},
+        ),
+        (  # a job ai-review of another workflow (S229-3)
+            [run(1, "success", "2026-12-01T10:00:00Z")],
+            {1: answered()},
+            {1: ".github/workflows/other.yml"},
+        ),
+    ],
+)
+def test_a_review_by_another_account_after_no_full_run_reviews_again(
+    monkeypatch, capsys, tmp_path, *, runs, notes, paths
+) -> None:
+    # MOST 6.4: only a full run of the same workflow is kept; the warning of an outage is
+    # not lost behind "the verdict stands".
+    fake = Fake(runs=runs, notes=notes, paths=paths)
+    status, out, calls = foreign(monkeypatch, capsys, tmp_path, fake, [high()])
+    assert (status, len(calls)) == (1, 1)
+    assert "the verdict of run" not in out
+
+
+@pytest.mark.parametrize(
+    ("labels", "files"),
+    [
+        (["security"], [{"filename": "docs/a.md", "additions": 1, "deletions": 0}]),
+        (["infra"], [{"filename": ".github/workflows/ci.yml", "additions": 1, "deletions": 0}]),
+        (["infra"], [{"filename": "scripts/ai_review.py", "additions": 1, "deletions": 0}]),
+    ],
+)
+def test_a_review_by_another_account_never_keeps_a_verdict_on_a_strict_pr(
+    monkeypatch, capsys, tmp_path, labels, files
+) -> None:
+    fake = Fake(
+        labels=labels,
+        files=files,
+        runs=[run(1, "success", "2026-12-01T10:00:00Z")],
+        notes={1: answered()},
+    )
+    status, out, calls = foreign(monkeypatch, capsys, tmp_path, fake, [high()])
+    assert (status, len(calls)) == (1, 1)
+    assert "strict PR" in out
+    assert "the verdict of run" not in out
 
 
 def own_review(monkeypatch, capsys, tmp_path, fake: Fake, findings: list[dict[str, Any]]):
@@ -796,11 +855,12 @@ def test_a_review_of_the_maintainer_reviews_where_the_approval_counts(
 def test_a_review_by_another_account_with_a_label_keeps_the_last_verdict(
     monkeypatch, capsys, tmp_path
 ) -> None:
-    event = tmp_path / "event.json"
-    event.write_text(json.dumps({"review": {"user": {"login": "someone"}}}))
-    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
-    fake = Fake(labels=["infra", "risk-ack"], runs=[run(1, "failure", "2026-12-01T10:00:00Z")])
-    status, _, calls = drive(monkeypatch, capsys, fake, [], event="pull_request_review")
+    fake = Fake(
+        labels=["infra", "risk-ack"],
+        runs=[run(1, "failure", "2026-12-01T10:00:00Z")],
+        notes={1: answered(HIGH1)},
+    )
+    status, _, calls = foreign(monkeypatch, capsys, tmp_path, fake, [])
     assert (status, calls) == (1, [])
 
 

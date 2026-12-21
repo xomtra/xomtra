@@ -119,6 +119,8 @@ class Env:
         self.head: str = kw.get("head", HEAD)
         self.findings: list[Any] = kw.get("findings", [])
         self.check_runs: list[Any] = kw.get("check_runs", [])
+        # the counts each run of the model left, by check run id (ADR 134 point 7B)
+        self.notes: dict[int, str] = kw.get("notes", {})
         self.posted: list[str] = []
         self.model_calls = 0
 
@@ -134,6 +136,9 @@ def drive(
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     monkeypatch.setenv("PR_NUMBER", "7")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    monkeypatch.setenv(
+        "GITHUB_WORKFLOW_REF", "o/r/.github/workflows/ai-review.yml@refs/pull/7/merge"
+    )
     for name in (
         "GITHUB_STEP_SUMMARY",
         "XOMTRA_REVIEW_OFF",
@@ -177,7 +182,20 @@ def drive(
                 "body": env.body,
                 "labels": [{"name": n} for n in env.labels],
                 "head": {"sha": env.head},
+                "base": {"ref": "main"},
                 "user": {"login": BOT},
+            }
+        found = re.search(r"/check-runs/(\d+)/annotations", path)
+        if found:  # the counts of a run of the model (a full run, MOST 6.4)
+            counts = env.notes.get(int(found.group(1)))
+            return [{"title": ai.STATE_TITLE, "message": counts}] if counts else []
+        found = re.search(r"/actions/runs/(\d+)(/jobs)?", path)
+        if found:  # every run is one of this workflow for PR 7 into main
+            if found.group(2):
+                return {"jobs": [{"id": int(found.group(1)), "name": "ai-review"}]}
+            return {
+                "path": ".github/workflows/ai-review.yml",
+                "pull_requests": [{"number": 7, "base": {"ref": "main"}}],
             }
         raise AssertionError(f"unexpected call {method} {path}")
 
@@ -539,6 +557,7 @@ def run(n: int, conclusion: str | None, minute: int, status: str = "completed") 
         "started_at": at,
         "completed_at": at if status == "completed" else None,
         "app": {"slug": "github-actions"},
+        "details_url": f"https://github.com/o/r/actions/runs/{n}/job/{n}",
     }
 
 
@@ -547,9 +566,15 @@ def run(n: int, conclusion: str | None, minute: int, status: str = "completed") 
 def test_a_review_by_someone_else_keeps_the_last_verdict(
     monkeypatch, capsys, tmp_path, who, verdict
 ) -> None:
-    # Anyone may review a public PR: no new model call, no new verdict.
+    # Anyone may review a public PR: no new model call, no new verdict. Only the verdict
+    # of a full run of the model stands (ADR 134 point 7B).
     last, expected = verdict
-    env = Env(findings=[] if last == "failure" else [high()], check_runs=[run(1, last, 1)])
+    counts = "high=1 medium=0 low=0" if expected else "high=0 medium=0 low=0"
+    env = Env(
+        findings=[] if last == "failure" else [high()],
+        check_runs=[run(1, last, 1)],
+        notes={1: counts},
+    )
     status, _, _ = drive(monkeypatch, capsys, env, review_event(who, tmp_path))
     assert (status, env.model_calls) == (expected, 0)
 
@@ -577,7 +602,11 @@ def test_a_review_by_the_maintainer_reviews_again(monkeypatch, capsys, tmp_path)
     ],
 )
 def test_only_a_verdict_of_github_actions_stands(monkeypatch, capsys, tmp_path, other) -> None:
-    env = Env(findings=[high()], check_runs=[run(2, "failure", 1), other])
+    env = Env(
+        findings=[high()],
+        check_runs=[run(2, "failure", 1), other],
+        notes={2: "high=1 medium=0 low=0"},
+    )
     status, out, _ = drive(monkeypatch, capsys, env, review_event("outsider", tmp_path))
     assert status == 1
     assert "the verdict of run 2 stands" in out

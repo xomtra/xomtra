@@ -83,9 +83,9 @@ MUTATIONS = [
     ),
     (
         "a kept verdict is always green",
-        "maintainer's review: the verdict of run {last['id']} stands.\")\n"
+        "{who}: the verdict of run {last['id']} stands.\")\n"
         '    return 0 if last["conclusion"] == "success" else 1',
-        "maintainer's review: the verdict of run {last['id']} stands.\")\n    return 0",
+        "{who}: the verdict of run {last['id']} stands.\")\n    return 0",
     ),
     (
         "the oldest run decides",
