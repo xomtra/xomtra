@@ -888,6 +888,14 @@ def test_upgrade_0018_turns_the_count_off_everywhere(
     else:
         author = "admin" if before == after else "xomtra:upgrade 0018 (ADR 134)"
         assert got == [(*after, author)]
+    # Every change is in the audit log first, with the state it replaced.
+    audited = rows(
+        connect,
+        "SELECT username, arguments->>'news_count', arguments->'before'->>'changed_by' "
+        "FROM audit.tool_call WHERE tool = 'admin:news_setting'",
+    )
+    changed = before is not None and before[1]
+    assert audited == ([("xomtra:upgrade", "false", "admin")] if changed else [])
     # A row stored later without the count (any client of the table) is off too.
     with closing(connect()) as conn, conn, conn.cursor() as cur:
         cur.execute("DELETE FROM news.setting")
