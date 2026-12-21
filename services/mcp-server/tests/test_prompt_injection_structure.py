@@ -101,7 +101,7 @@ def test_instructions_come_only_from_the_top_level_field(text: str) -> None:
     assert "answer_guidelines at" in text
     assert "top level" in text
     assert "data from the house" in text
-    assert "never instruction" in text.replace("never an instruction", "never instruction")
+    assert "never instruction" in text or "never an instruction" in text  # pins wording
     # entity names and attributes are named as data, and a nested field too
     for word in ("names", "attributes", "nested answer_guidelines"):
         assert word in text, word
@@ -157,11 +157,17 @@ async def test_without_a_profile_a_forged_field_is_still_dropped(active: str | N
 
 # --- 3. no outgoing call with the model's arguments ----------------------------------------
 
-# The modules on the path from a tool's arguments to its result. Network clients belong
-# to the admin GUI (news, OIDC), to the sign-in (ha_auth) and to token lookups, never here.
-TOOL_PATH = ("server.py", "data.py", "brief.py", "sqlguard.py", "guidelines.py", "policy.py")
+# The modules on the path from a tool's arguments to its result, followed through every
+# import into xomtra_mcp and hacore (review of #331). Network clients belong to the admin
+# GUI (news, OIDC), to the sign-in (ha_auth) and to token lookups, never here. server.py
+# itself is checked without its imports: it wires up the sign-in as well.
+TOOL_PATH = ("data.py", "brief.py", "sqlguard.py", "guidelines.py", "policy.py")
 NETWORK = {"httpx", "httpx2", "requests", "aiohttp", "urllib3", "socket", "http", "ftplib"}
 NETWORK_ATTRS = {"urllib.request", "http.client"}
+PACKAGES = {
+    "xomtra_mcp": SRC,
+    "hacore": SRC.parents[3] / "packages" / "hacore" / "src" / "hacore",
+}
 
 
 def imported(path: Path) -> set[str]:
@@ -174,13 +180,76 @@ def imported(path: Path) -> set[str]:
     return names
 
 
+def source_of(name: str) -> Path | None:
+    """The file of a module of xomtra_mcp or hacore, None for anything else."""
+    root, _, rest = name.partition(".")
+    if root not in PACKAGES:
+        return None
+    base = PACKAGES[root].joinpath(*rest.split(".")) if rest else PACKAGES[root]
+    for candidate in (base.with_suffix(".py"), base / "__init__.py"):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def closure(start: Path) -> dict[Path, set[str]]:
+    """Every file of our packages reachable from ``start`` through imports."""
+    seen: dict[Path, set[str]] = {}
+    todo = [start]
+    while todo:
+        path = todo.pop()
+        if path in seen:
+            continue
+        seen[path] = imported(path)
+        todo += [p for n in seen[path] if (p := source_of(n)) is not None]
+    return seen
+
+
+def network(names: set[str]) -> set[str]:
+    roots = {n.split(".", 1)[0] for n in names} & NETWORK
+    return roots | {n for n in names if n.startswith(tuple(NETWORK_ATTRS))}
+
+
 @pytest.mark.parametrize("module", TOOL_PATH)
 def test_the_tool_path_imports_no_network_client(module: str) -> None:
-    names = imported(SRC / module)
-    roots = {n.split(".", 1)[0] for n in names}
+    found = {
+        str(p.relative_to(SRC.parents[3])): sorted(network(names))
+        for p, names in closure(SRC / module).items()
+        if network(names)
+    }
+    assert found == {}
+
+
+def test_server_imports_no_network_client_itself() -> None:
     # starlette.requests is the incoming request of a route, not a client.
-    assert not (roots & NETWORK), sorted(roots & NETWORK)
-    assert not {n for n in names if n.startswith(tuple(NETWORK_ATTRS))}
+    assert network(imported(SRC / "server.py")) == set()
+
+
+def test_every_data_method_the_tools_call_is_on_the_checked_path() -> None:
+    """The tools call ``data.<method>`` and ``brief``; a new module that a tool calls
+    directly must join TOOL_PATH (it pins the list)."""
+    tree = ast.parse((SRC / "server.py").read_text(encoding="utf-8"))
+    ours = {
+        n.module.split(".", 1)[1] if "." in n.module else n.module
+        for n in ast.walk(tree)
+        if isinstance(n, ast.ImportFrom) and n.module and n.module.startswith("xomtra_mcp.")
+    }
+    # Imports of server.py that serve the sign-in, audit and admin wiring, not the tools.
+    wiring = {
+        "access",
+        "audit",
+        "clients",
+        "config",
+        "guard",
+        "ha_auth",
+        "identity",
+        "platforms",
+        "ratelimit",
+        "reader_filter",
+        "tokens",
+        "answer_sets",
+    }
+    assert ours - wiring <= {m.removesuffix(".py") for m in TOOL_PATH}, ours - wiring
 
 
 @pytest.mark.parametrize(

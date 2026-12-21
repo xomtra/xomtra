@@ -652,8 +652,8 @@ them to the model as data, apart from instructions:
   device through ha-mcp or sending data with another tool. In xomtra itself it changes
   nothing: the tools only read (section 1), data follow the role (section 3), and no tool
   makes a write or an outgoing call with the model's arguments (`query_sql` refuses URLs,
-  file paths and `http_*` functions, section 4; the modules on the tool path import no
-  network client, tested).
+  file paths and `http_*` functions, section 4; no module on the tool path, followed
+  through its imports, imports a network client, tested).
 - Part (2) is outside xomtra's reach: the client and the other server decide those
   actions. With a server that writes (ha-mcp, the built-in MCP server of Home
   Assistant) in the same client, confirm its actions in the client or use its read-only
@@ -662,8 +662,16 @@ them to the model as data, apart from instructions:
   which could do more than read; only the worker and the admin GUI receive it, the
   allowlist in `HAClient` limits what xomtra sends with it, and the MCP server that
   faces the model never has it (section 1). A text in the data therefore cannot use it.
-- The behaviour of a real model with such texts is measured by a separate behavioural
-  test (ADR 134); until then the maintainer accepts the remaining risk of part (1).
+- Accepted risk, with its evidence (MOST 8): who can put text into the data (above),
+  by which path (a tool result in the client's context), what it can change (part (1),
+  the answer), the limits (read only tools, data by role, no write or outgoing call with
+  the model's arguments, the instructions above) and the tests of that boundary
+  (`test_authz_matrix_mcp.py`, `test_negative_read_only.py`,
+  `test_prompt_injection_structure.py`, which follows every import of the tool path).
+  The behaviour of a real model with such texts is measured by a separate behavioural
+  test, due 21 days after the switch to MOST 2.0.0 and at the latest on 2027-01-31,
+  before release 0.17.0 (ADR 134). Part (2) stays with the confirmation of actions in
+  the client.
 
 ### Without answer guidelines (ADR 131 7a, 7c, accepted risk)
 
