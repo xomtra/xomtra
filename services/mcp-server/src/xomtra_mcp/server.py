@@ -501,7 +501,7 @@ def register_data_tools(mcp: FastMCP, data: DataAccess, guidelines: Guidelines) 
         series or few entities with an area: the correlations are then hypotheses.
         windows: how each correlation window was chosen (mode auto or fixed, reason,
         series_dropped); the memory budget can make the longest window shorter than a
-        year, so name the window you report and follow its note.
+        year, so name the window you report and its reason.
         time_zone: the zone times are counted in; a finding with computed_in_time_zone
         was computed in another zone (time_zone_note).
         A correlation is not a cause: present findings as hypotheses to check."""

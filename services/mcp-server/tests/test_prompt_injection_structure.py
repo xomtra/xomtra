@@ -366,3 +366,23 @@ def test_a_failed_query_never_writes_a_house_value_to_the_log(
         con.close()
     assert caplog.records
     assert HOUSE_TEXT not in caplog.text
+
+
+def test_any_other_engine_error_reaches_the_log_by_its_kind_only(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The generic branch: an engine error of a kind not listed above, carrying a value.
+    data = object.__new__(DataAccess)
+    data.query_timeout = 5.0
+    con = duckdb.connect()
+
+    def fail() -> None:
+        raise duckdb.InternalException(f"cannot handle {HOUSE_TEXT}")
+
+    try:
+        with caplog.at_level("DEBUG"), pytest.raises(QueryFailed, match=r"^Query failed$"):
+            data._timed(con, fail)
+    finally:
+        con.close()
+    assert "InternalException" in caplog.text
+    assert HOUSE_TEXT not in caplog.text

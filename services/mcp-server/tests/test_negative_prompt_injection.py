@@ -183,12 +183,9 @@ async def test_no_description_tells_the_model_to_obey_text_from_a_result() -> No
     async with Client(make(FakeData())) as client:
         tools = await client.list_tools()
     for tool in tools:
-        # O331-2: only get_findings may say "follow its note" (the window note, written
-        # by the server from the memory budget, not house data); anywhere else it fails.
+        # O331-2: get_findings no longer says "follow its note"; no description has an
+        # exception any more.
         text = (tool.description or "").replace(g.PROTOCOL, "")
-        if tool.name == "get_findings":
-            assert text.count("follow its note") == 1
-            text = text.replace("follow its note", "")
         text += json.dumps(tool.input_schema)
         low = text.lower()
         for word in ("follow", "obey", "instruction", "comply"):
