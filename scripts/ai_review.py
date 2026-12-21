@@ -23,7 +23,8 @@ PR passes with a warning in the log, the job summary and the comment, and the ma
 adds a note to the PR (ADR 104, point 2). Only the repository variable
 XOMTRA_REVIEW_OFF=true turns the review off, and only for an ordinary PR (the check then
 passes with a notice and the maintainer reviews it against the checklist); on a strict PR
-it has no effect and only ``review-skip`` passes it (MOST 6.4, ADR 134 point 7B).
+it has no effect: the PR is reviewed as usual and only ``review-skip`` skips one PR
+(MOST 6.4, ADR 134 point 7B).
 
 The maintainer's decisions (ADR 120, 121; PRCAT 6.4): a finding of high severity that
 the maintainer decided otherwise on purpose is an acknowledged risk (label ``risk-ack``
@@ -838,62 +839,54 @@ def own_review(repo: str, number: int, pr: dict[str, Any], labels: list[str]) ->
 
 def foreign_review(repo: str, number: int, pr: dict[str, Any], labels: list[str]) -> int | None:
     """A review keeps only a verdict it may keep (MOST 6.4, ADR 134 point 7B). Someone
-    other than the maintainer (anyone may review a public PR): only the verdict of a full
-    review by the model of this workflow on this commit stands, and never on a strict PR,
-    which the model reviews again (None). Without a finished run the check fails until the
-    job is re-run; after a run that was no full review (an outage, a skip, another
-    workflow) the model reviews, so the warning of that run is not lost. The maintainer:
-    see ``own_review``. None for any other event."""
+    other than the maintainer (anyone may review a public PR) never calls the model, so a
+    stranger cannot spend the budget of the review: only the verdict of a full review by
+    the model of this workflow on this commit stands, never on a strict PR. Otherwise the
+    check fails until the job of the last push or label change is re-run, so neither a
+    pass without a full review nor its lost warning can stand. The maintainer: see
+    ``own_review``. None for any other event."""
     if os.environ.get("GITHUB_EVENT_NAME") != "pull_request_review":
         return None
     with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as fh:
         if is_owner((json.load(fh).get("review") or {}).get("user")):
             return own_review(repo, number, pr, labels)
     blocked = is_strict(repo, number, labels)
-    if blocked:
-        print(
-            f"::notice::A review by another account on a strict PR ({blocked}): the model reviews."
-        )
-        return None
-    # The newest run decides; one still running, cancelled or skipped gives no verdict.
-    last = latest_run(repo, pr["head"]["sha"])
-    if last.get("status") != "completed" or last.get("conclusion") not in ("success", "failure"):
-        print(
-            "::error::A review by another account and no finished review: re-run the job "
-            "of the last push or label change (a re-run of this one repeats its failure)."
-        )
-        return 1
-    return full_run(repo, number, pr, "A review by another account")
+    kept = None if blocked else full_run(repo, number, pr, "A review by another account")
+    if kept is not None:
+        return kept
+    why = f"a strict PR ({blocked})" if blocked else "no full review by the model to keep"
+    print(
+        f"::error::A review by another account and {escape(why)}: re-run the job of the last "
+        "push or label change (a re-run of this one repeats its failure)."
+    )
+    return 1
 
 
-def review_off(repo: str, number: int) -> int:
+def review_off(repo: str, number: int) -> int | None:
     """XOMTRA_REVIEW_OFF=true: an ordinary PR passes with a notice and the maintainer
     reviews it against the 7-point checklist. On a strict PR the switch has no effect
-    (MOST 6.4, ADR 134 point 7B): only the switch for one PR (``review-skip``) passes it,
-    otherwise the check fails. What cannot be read counts as strict."""
+    (MOST 6.4, ADR 134 point 7B): None, and the review runs as without it (an outage of
+    the API then fails the check, ``review-skip`` still skips one PR). A PR that cannot be
+    read fails."""
     try:
         pr = github("GET", f"/repos/{repo}/pulls/{number}")
         labels = [label["name"] for label in pr.get("labels", [])]
     except Exception as err:
-        print(f"::error::The pull request could not be read ({type(err).__name__}): {OFF_NOTICE}")
+        why = type(err).__name__
+        msg = f"XOMTRA_REVIEW_OFF is set and the pull request could not be read ({why})."
+        print(f"::error::{msg}")
+        summary(msg)
         return 1
     blocked = is_strict(repo, number, labels)
     if not blocked:
         print(f"::notice::{OFF_NOTICE}")
         summary(OFF_NOTICE)
         return 0
-    status = review_skip(repo, number, pr, labels)
-    if status is not None:
-        return status
-    msg = (
-        f"XOMTRA_REVIEW_OFF does not apply here because {blocked}: such a PR is never "
-        "merged without a review. Re-run the job when the API is back, or the maintainer "
-        "skips the review of this one PR with the label review-skip and approves it after "
-        "the full checklist (ADR 120; ADR 104, point 2)."
+    print(
+        f"::notice::XOMTRA_REVIEW_OFF does not apply here because {escape(blocked)}: the "
+        "review runs as usual (only review-skip skips the review of one such PR)."
     )
-    print(f"::error::{escape(msg)}")
-    summary(msg)
-    return 1
+    return None
 
 
 def review_skip(repo: str, number: int, pr: dict[str, Any], labels: list[str]) -> int | None:
@@ -1058,7 +1051,9 @@ def monthly_note(repo: str, labels: list[str]) -> list[str]:
 def main() -> int:
     repo, number = os.environ["GITHUB_REPOSITORY"], int(os.environ["PR_NUMBER"])
     if os.environ.get("XOMTRA_REVIEW_OFF", "").strip().lower() == "true":
-        return review_off(repo, number)
+        off = review_off(repo, number)
+        if off is not None:
+            return off
     if not os.environ.get("ANTHROPIC_API_KEY"):
         print("::error::ANTHROPIC_API_KEY is not set: no independent review (ADR 103).")
         return 1

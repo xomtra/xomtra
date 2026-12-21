@@ -9,7 +9,7 @@ name: AI review
 # fail and other PRs pass with a warning (ADR 105). Only the repository variable
 # XOMTRA_REVIEW_OFF=true turns it off, and only for ordinary PRs; the maintainer then
 # reviews them against the 7-point checklist (docs/development.md). On a strict PR the
-# switch has no effect: only `review-skip` for that one PR passes it (MOST 6.4, ADR 134).
+# switch has no effect: it is reviewed as usual; only `review-skip` skips one PR (ADR 134).
 #
 # Security:
 # - `pull_request`, never `pull_request_target`: a PR from a fork runs without secrets
@@ -29,7 +29,7 @@ name: AI review
 # passed check. A review by another account (anyone may review a public PR) keeps the
 # verdict of the latest run on the head only when it was a full review by the model of
 # this workflow and the PR is not strict (`checks: read`, `actions: read`); otherwise
-# the model reviews again (ADR 134). The maintainer's review keeps the model's verdict of the same commit
+# the check fails until the push job is re-run; it never calls the model (ADR 134). The maintainer's review keeps the model's verdict of the same commit
 # as well, unless the PR has `risk-ack` or `review-skip` (the approval can change the
 # result) or no run of this workflow (`actions: read`) reviewed the commit.
 

@@ -175,7 +175,7 @@ def test_the_switch_has_no_effect_on_a_strict_pr(
     files: list[str],
 ) -> None:
     """MOST 6.4, ADR 134 point 7B: on a security PR and a change of CI the global switch
-    has no effect; the check fails and names the switch for one PR (review-skip)."""
+    has no effect: the review runs as without it (here it fails on the missing key)."""
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     monkeypatch.setenv("PR_NUMBER", "1")
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
@@ -193,7 +193,7 @@ def test_the_switch_has_no_effect_on_a_strict_pr(
     assert ai.main() == 1
     out = capsys.readouterr().out
     assert "does not apply" in out
-    assert "review-skip" in out
+    assert "ANTHROPIC_API_KEY" in out
 
 
 def test_the_switch_on_a_pr_that_cannot_be_read_fails(

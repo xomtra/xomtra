@@ -86,8 +86,8 @@ MUTATIONS = [
     ("monthly limit off by one", "<= MONTHLY_LIMIT:", "<= MONTHLY_LIMIT + 1:"),
     (
         "a foreign review without a finished run passes",
-        'repeats its failure)."\n        )\n        return 1',
-        'repeats its failure)."\n        )\n        return 0',
+        'repeats its failure)."\n    )\n    return 1',
+        'repeats its failure)."\n    )\n    return 0',
     ),
     (
         "unclassified finding becomes other",
