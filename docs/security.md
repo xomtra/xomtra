@@ -715,8 +715,9 @@ decides whether such a file is trusted is in `hacore.news`.
   `https://news.xomtra.com/v1/feed.json` and its signature once a day, at a random time
   drawn anew each UTC day, the first time 1 to 24 hours after the first start. The MCP
   server and the ingest never connect there. The request carries only the version and
-  the edition (`addon` or `compose`) in the User-Agent and, at most once a day, the
-  anonymous count mark `X-Xomtra-Count: 1`; no identifier, no cookie, no data of the
+  the edition (`addon` or `compose`) in the User-Agent and, at most once a day and only
+  when an administrator turned it on, the anonymous count mark `X-Xomtra-Count: 1`; no
+  identifier, no cookie, no data of the
   installation. The server sees the source IP address, as with any request. No
   redirect is followed; the whole attempt has a deadline.
 - **On by default, a recorded exception.** A missing `XOMTRA_NEWS` means on (opt-out).
@@ -724,13 +725,21 @@ decides whether such a file is trusted is in `hacore.news`.
   decided by the maintainer in ADR 075 v2.1 §10 (confirmed 2026-11-30) so that security
   notices reach installations; it is reviewed before the first paid service and at
   Gate 1.0. The upgrade notes say so, and the overview shows the channel from the first
-  sign-in.
+  sign-in. The exception covers only the download from the publisher: the request
+  carries the version and the edition, the server keeps nothing without the count mark,
+  and nothing changes without an action of the user (ADR 134).
+- **The count is opt-in** (ADR 075 variant B, ADR 134 point 7A). The count mark is
+  off in a new installation and after the upgrade with migration 0018 in every
+  installation, also one whose card showed it ticked (it was ticked by default, so no
+  stored "on" was a choice). Only an administrator ticking it on the card turns it on;
+  `XOMTRA_NEWS_COUNT=true` (and the add-on's default option) only allows it.
 - **Off in the configuration.** `XOMTRA_NEWS=false` (add-on option `news`) turns the
   channel off: no job runs and nothing is sent. `XOMTRA_NEWS_COUNT=false` (option
-  `news_count`) only drops the count mark. `false` in the configuration cannot be
+  `news_count`) forbids the count mark. `false` in the configuration cannot be
   turned on again in the admin GUI.
 - **Off in the admin GUI.** The card News on the overview has the same two switches
-  (role Admin). They can only turn more off: effective is configuration AND admin.
+  (role Admin). Effective is configuration AND admin: the configuration can only forbid,
+  the card turns the count on.
   The job reads them before every attempt; with them unreadable nothing is attempted.
   A change is written to the audit (`admin:news_setting`) before it takes effect.
 - **Check now.** An admin can bring today's next attempt forward on the card. It goes

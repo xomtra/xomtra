@@ -19,11 +19,12 @@ configuration:
       wersję i edycję, bez identyfikatora i bez danych z Home Assistanta. Wyłączone: nic
       nie jest pobierane.
   news_count:
-    name: Licz tę instalację anonimowo
+    name: Zezwól na anonimowe liczenie
     description: >-
-      Raz dziennie żądanie nowości niesie znacznik, aby można było policzyć aktywne
-      instalacje według wersji bez żadnego identyfikatora. Wyłączone: nowości przychodzą
-      dalej, bez znacznika.
+      Zezwala na anonimowy dzienny znacznik w żądaniu nowości. Jest wysyłany tylko wtedy, gdy
+      administrator zaznaczy Anonimowe dzienne liczenie na karcie Aktualności strony
+      administracyjnej (domyślnie wyłączone). Wyłączone: nigdy nie jest wysyłany, nowości
+      przychodzą dalej.
   mcp_url:
     name: Adres MCP
     description: >-

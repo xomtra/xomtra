@@ -150,7 +150,8 @@ def job(store: Any, audit: Any, clock: Clock, *, count: bool = True) -> NewsJob:
         clock=clock,
         rng=random.Random(7),  # noqa: S311 - reproducible schedule
         sleep=clock.sleep,
-        switches=Switches,  # both on in the admin GUI
+        # both ticked by an administrator (the count is opt-in, ADR 134 point 7A)
+        switches=lambda: Switches(news=True, news_count=True),
     )
 
 

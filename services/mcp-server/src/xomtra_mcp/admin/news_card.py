@@ -10,6 +10,7 @@ in the GUI language when the file has it, else in English (§2); the GUI transla
 through ``hacore.news.store``; it never downloads (only the job does, ``admin/news.py``).
 ``false`` in the configuration wins: with ``XOMTRA_NEWS=false`` the card offers no switch,
 with ``XOMTRA_NEWS_COUNT=false`` the count box is disabled and keeps the stored choice.
+The count is opt-in: unticked until an administrator ticks it (ADR 134 point 7A).
 """
 
 from __future__ import annotations

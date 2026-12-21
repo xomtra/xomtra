@@ -18,10 +18,11 @@ configuration:
       news.xomtra.com and shows them in its admin page. It sends only the version and
       the edition, no ID and nothing from Home Assistant. Off: nothing is downloaded.
   news_count:
-    name: Count this installation anonymously
+    name: Allow the anonymous count
     description: >-
-      Once a day the news request carries a mark, so that xomtra can count active
-      installations per version without any ID. Off: the news still comes, without the mark.
+      Allows the anonymous daily count mark of the news request. It is sent only after an
+      administrator ticks Anonymous daily count on the card News of the admin page (off by
+      default). Off: never sent, the news still come.
   mcp_url:
     name: MCP address
     description: >-

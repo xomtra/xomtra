@@ -75,7 +75,9 @@ class AdminSettings(BaseSettings):
     # Explicit time zone (ADR 108); empty: stored choice, Home Assistant, OS, UTC.
     timezone: str = ""
     # News channel (ADR 075 §10): false turns it off for good (the admin GUI cannot
-    # turn it on again); news_count=false only stops the anonymous daily count mark.
+    # turn it on again); news_count=false forbids the anonymous daily count mark for good.
+    # true only allows it: the count is off until an administrator ticks it on the card
+    # News (opt-in, ADR 134 point 7A).
     news: bool = True
     news_count: bool = True
     # Edition (ADR 050), lite in the add-on; names the edition in the news request.

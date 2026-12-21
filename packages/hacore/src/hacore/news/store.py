@@ -1,4 +1,4 @@
-"""State of the news channel in the audit database, schema ``news`` (migrations 0004, 0008).
+"""State of the news channel in the audit database, schema ``news`` (migrations 0004, 0008, 0018).
 
 Takes a ``connect`` callable (DB-API, the admin role) so that hacore needs no driver.
 Accepting a file is one transaction: items, trust and the result of the attempt change
@@ -30,10 +30,11 @@ class StaleAttemptError(RuntimeError):
 
 @dataclass(frozen=True)
 class Switches:
-    """The switches of the admin GUI (ADR 075 §10); no stored row means both on."""
+    """The switches of the admin GUI (ADR 075 §10); no stored row means news on and the
+    count off: only the administrator's own choice turns the count on (ADR 134 point 7A)."""
 
     news: bool = True
-    news_count: bool = True
+    news_count: bool = False
 
 
 @dataclass(frozen=True)

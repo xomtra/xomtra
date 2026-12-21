@@ -312,7 +312,8 @@ def test_news_store_and_grants(pg: tuple[Any, str]) -> None:
 @pytest.mark.postgres
 @needs_pg
 def test_news_switches_and_what_the_card_shows(pg: tuple[Any, str]) -> None:
-    """Migration 0008 (ADR 075 part 2b): the switches of the admin GUI; no row = on.
+    """Migration 0008 (ADR 075 part 2b): the switches of the admin GUI; no row = news
+    on and, since 0018 (ADR 134 point 7A), the count off.
     Only the admin role has them; the MCP server and the worker still see nothing."""
     from datetime import UTC, datetime
 
@@ -330,8 +331,8 @@ def test_news_switches_and_what_the_card_shows(pg: tuple[Any, str]) -> None:
         return conn
 
     store = PostgresNewsStore(as_admin)
-    assert store.switches() == Switches(True, True)
-    assert store.shown() == Shown()  # no row: both switches on
+    assert store.switches() == Switches(True, False)
+    assert store.shown() == Shown()  # no row: news on, count off (opt-in, ADR 134 7A)
     store.set_switches(Switches(news=True, news_count=False), "ann")
     store.set_switches(Switches(news=False, news_count=False), "x" * 300)
     assert store.switches() == Switches(False, False)
@@ -716,7 +717,7 @@ def test_upgrade_across_0016_and_0017_shows_no_voice_notice(pg: tuple[Any, str])
             "INSERT INTO guidance.answer_set_version (set_id, name, body, changed_by) "
             "VALUES ('custom:own', 'Own', 'Be brief.', 'admin')"
         )
-    assert run(connect, db) == ["0016_answer_profiles", "0017_voice_answers"]
+    assert run(connect, db, _until(17)) == ["0016_answer_profiles", "0017_voice_answers"]
     bodies = _latest_bodies(connect)
     assert all(bodies[s][0].endswith(_VOICE) for s in _START)
     assert "Voice answers" not in bodies["custom:own"][0]  # own sets: by hand only
@@ -761,7 +762,7 @@ def test_upgrade_after_0016_extends_the_start_profiles_once(
             (texts["profile:default"],),
         )
     with caplog.at_level(logging.WARNING, logger=mig.__name__):
-        assert run(connect, db) == ["0017_voice_answers"]
+        assert run(connect, db, _until(17)) == ["0017_voice_answers"]
     # The NOTICE names only the profile this run marked, in the migration log.
     said = [r.getMessage() for r in caplog.records if "Voice answers" in r.getMessage()]
     assert len(said) == 1
@@ -849,3 +850,60 @@ def test_answer_profiles_doc_matches_the_migration() -> None:
     assert len(created) == 3
     assert len(added) == 1
     assert shown == created + added
+
+
+@pytest.mark.postgres
+@needs_pg
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (None, None),  # no row: the default is off now
+        ((True, True), (True, False)),  # the ticked default box was no choice
+        ((False, True), (False, False)),
+        ((True, False), (True, False)),  # off stays off and keeps its author
+    ],
+)
+def test_upgrade_0018_turns_the_count_off_everywhere(
+    pg: tuple[Any, str], before: tuple[bool, bool] | None, after: tuple[bool, bool] | None
+) -> None:
+    """ADR 134 point 7A: the count mark is opt-in; an installation without its own choice
+    (every stored on, since the box was ticked by default) goes to off with the upgrade,
+    the news switch stays, and the row names the upgrade as the author."""
+    from hacore.news.store import PostgresNewsStore, Switches
+
+    connect, db = pg
+    run(connect, db, _until(17))
+    if before is not None:
+        with closing(connect()) as conn, conn, conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO news.setting (id, news, news_count, changed_by) "
+                "VALUES (1, %s, %s, 'admin')",
+                before,
+            )
+    assert run(connect, db) == ["0018_news_count_opt_in"]
+    got = rows(connect, "SELECT news, news_count, changed_by FROM news.setting")
+    if after is None:
+        assert got == []
+        assert PostgresNewsStore(connect).switches() == Switches(True, False)
+    else:
+        author = "admin" if before == after else "xomtra:upgrade 0018 (ADR 134)"
+        assert got == [(*after, author)]
+    # A row stored later without the count (any client of the table) is off too.
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        cur.execute("DELETE FROM news.setting")
+        cur.execute("INSERT INTO news.setting (id, news) VALUES (1, true)")
+    assert rows(connect, "SELECT news_count FROM news.setting") == [(False,)]
+    assert run(connect, db) == []  # a second run changes nothing
+
+
+@pytest.mark.postgres
+@needs_pg
+def test_fresh_install_has_the_count_off(pg: tuple[Any, str]) -> None:
+    from hacore.news.store import PostgresNewsStore, Switches
+
+    connect, db = pg
+    run(connect, db)
+    assert PostgresNewsStore(connect).switches() == Switches(news=True, news_count=False)
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        cur.execute("INSERT INTO news.setting (id) VALUES (1)")
+    assert rows(connect, "SELECT news, news_count FROM news.setting") == [(True, False)]

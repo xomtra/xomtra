@@ -498,7 +498,11 @@ def marks(net_: Any) -> list[str]:
 @pytest.fixture
 def db(pg: tuple[Any, str]) -> tuple[Callable[[], Any], PostgresNewsStore]:
     connect, _ = pg
-    return connect, PostgresNewsStore(admin_connect(connect))
+    store = PostgresNewsStore(admin_connect(connect))
+    # An administrator ticked both boxes: the count is opt-in since ADR 134 point 7A, and
+    # these tests attack what happens to the mark once it is on.
+    store.set_switches(Switches(news=True, news_count=True), "u-admin")
+    return connect, store
 
 
 needs_pg = pytest.mark.postgres, nf.needs_pg
@@ -900,9 +904,13 @@ def test_no_code_outside_the_news_store_reads_the_news_tables() -> None:
     # the migrations of schema news, whatever their number after a renumbering
     news_migrations = {
         str(p.relative_to(REPO))
-        for p in (*migrations.glob("*_news.sql"), *migrations.glob("*_news_setting.sql"))
+        for p in (
+            *migrations.glob("*_news.sql"),
+            *migrations.glob("*_news_setting.sql"),
+            *migrations.glob("*_news_count_opt_in.sql"),  # ADR 134 point 7A
+        )
     }
-    assert len(news_migrations) == 2, news_migrations
+    assert len(news_migrations) == 3, news_migrations
     allowed = news_migrations | {
         "packages/hacore/src/hacore/news/store.py",
         "services/mcp-server/src/xomtra_mcp/admin/news.py",  # its docstring names the table
