@@ -8,13 +8,14 @@ Requirements under test:
 
 * ``XOMTRA_REVIEW_OFF=true`` has no effect on a strict PR (label ``security``, or it
   changes ``.github/``, ``scripts/`` or a security path, or its files cannot be read):
-  the check fails, never calls the model, and only a valid ``review-skip`` of the
-  maintainer for that one PR (label and line by the maintainer, approval of the head
-  24 hours old) passes it. On an ordinary PR the switch passes with a notice.
-* A review by another account keeps a verdict only when the newest run on the head was
-  a full review by the model of this workflow for this PR (counts annotation agreeing
-  with the conclusion) and the PR is not strict; otherwise the model reviews again.
-  Without a finished run the check fails without calling the model.
+  the model reviews as usual and an outage of the API fails the check; only a valid
+  ``review-skip`` of the maintainer for that one PR (label and line by the maintainer,
+  approval of the head 24 hours old) passes without the model. On an ordinary PR the
+  switch passes with a notice. A PR that cannot be read fails.
+* A review by another account never calls the model (nobody outside can spend the
+  budget) and keeps a verdict only when the newest run on the head was a full review by
+  the model of this workflow for this PR (counts annotation agreeing with the
+  conclusion) and the PR is not strict; otherwise the check fails.
 
 A gap is ``xfail(strict=True, raises=AssertionError)`` with the finding ID ``N330-n``;
 the author of the fix removes the marker in the commit of the fix.
@@ -64,6 +65,10 @@ HIGH = {
 }
 
 
+class Overloaded(Exception):  # noqa: N818 - the shape of an API error of the SDK
+    status_code = 529
+
+
 class UnexpectedCallError(RuntimeError):
     """A call the fake API does not know (never an AssertionError)."""
 
@@ -109,6 +114,7 @@ class Fake:
         self.reviews: list[dict[str, Any]] = kw.get("reviews", [])
         self.broken: tuple[str, ...] = kw.get("broken", ())
         self.findings: list[dict[str, Any]] = kw.get("findings", [HIGH])
+        self.outage: bool = kw.get("outage", False)
         self.model = 0
         self.writes: list[str] = []
 
@@ -204,6 +210,8 @@ def drive(
 
     def fake_review(_text: str) -> dict[str, Any]:
         api.model += 1
+        if api.outage:
+            raise Overloaded("overloaded")
         answer = {
             "summary": "s",
             "verdict": "approve",
@@ -250,11 +258,34 @@ def test_switch_passes_an_ordinary_pr_with_a_notice(monkeypatch, capsys, tmp_pat
 @pytest.mark.parametrize("case", list(STRICT_CASES))
 @pytest.mark.parametrize("value", ["true", "TRUE", " True\n"])
 def test_switch_never_passes_a_strict_pr(monkeypatch, capsys, tmp_path, case, value) -> None:
+    # The model reviews as usual; its high finding fails the check.
     api = Fake(**STRICT_CASES[case])
     status, out = drive(monkeypatch, capsys, tmp_path, api, off=value)
-    assert status == 1
-    assert api.model == 0
+    assert (status, api.model) == (1, 1)
     assert "::error::" in out
+
+
+@pytest.mark.parametrize("case", ["label", "script", "files-unreadable"])
+def test_on_a_strict_pr_the_switch_is_a_normal_review(monkeypatch, capsys, tmp_path, case) -> None:
+    # Control: a clean answer of the model passes; nothing was skipped.
+    api = Fake(**STRICT_CASES[case], findings=[])
+    status, out = drive(monkeypatch, capsys, tmp_path, api, off="true")
+    assert (status, api.model) == (0, 1)
+    assert ai.OFF_NOTICE not in out
+
+
+@pytest.mark.parametrize("case", ["label", "workflow", "files-unreadable"])
+def test_an_outage_with_the_switch_fails_a_strict_pr(monkeypatch, capsys, tmp_path, case) -> None:
+    api = Fake(**STRICT_CASES[case], outage=True)
+    status, _ = drive(monkeypatch, capsys, tmp_path, api, off="true")
+    assert (status, api.model) == (1, 1)
+
+
+def test_an_outage_without_the_switch_passes_an_ordinary_pr(monkeypatch, capsys, tmp_path) -> None:
+    # Control of the fake outage: ADR 105 lets an ordinary PR pass with a warning.
+    api = Fake(outage=True)
+    status, _ = drive(monkeypatch, capsys, tmp_path, api)
+    assert (status, api.model) == (0, 1)
 
 
 def test_switch_fails_when_the_pr_cannot_be_read(monkeypatch, capsys, tmp_path) -> None:
@@ -286,6 +317,7 @@ def test_switch_ignores_a_review_by_another_account_on_a_strict_pr(
 def test_switch_ignores_the_maintainers_review_on_a_strict_pr(
     monkeypatch, capsys, tmp_path
 ) -> None:
+    # The maintainer's review on a strict PR reviews again; the switch does not pass it.
     api = Fake(labels=["security"], checks=[check_run(1)], notes={1: state()})
     status, _ = drive(
         monkeypatch,
@@ -296,7 +328,7 @@ def test_switch_ignores_the_maintainers_review_on_a_strict_pr(
         event="pull_request_review",
         reviewer=OWNER,
     )
-    assert (status, api.model) == (1, 0)
+    assert (status, api.model) == (1, 1)
 
 
 def test_switch_never_passes_a_strict_pr_with_risk_ack(monkeypatch, capsys, tmp_path) -> None:
@@ -305,7 +337,7 @@ def test_switch_never_passes_a_strict_pr_with_risk_ack(monkeypatch, capsys, tmp_
         events=[label_event("risk-ack", OWNER)],
     )
     status, _ = drive(monkeypatch, capsys, tmp_path, api, off="true")
-    assert (status, api.model) == (1, 0)
+    assert (status, api.model) == (1, 1)
 
 
 # --- 2. review-skip: the only way past the switch on a strict PR -------------------------
@@ -389,18 +421,21 @@ def test_valid_skip_with_an_old_approval_passes_the_switch(monkeypatch, capsys, 
 def test_an_invalid_skip_never_passes_the_switch_on_a_strict_pr(
     monkeypatch, capsys, tmp_path, broken
 ) -> None:
+    # Either the skip fails the check itself, or it has no effect and the model reviews
+    # (its high finding fails); never a pass.
     api = skip_api(**broken[1])
     status, _ = drive(monkeypatch, capsys, tmp_path, api, off="true")
-    assert (status, api.model) == (1, 0)
+    assert status == 1
+    assert api.model <= 1
 
 
 def test_skip_without_its_label_does_nothing(monkeypatch, capsys, tmp_path) -> None:
     api = skip_api(labels=["security"])
     status, _ = drive(monkeypatch, capsys, tmp_path, api, off="true")
-    assert (status, api.model) == (1, 0)
+    assert (status, api.model) == (1, 1)
 
 
-# --- 3. a review by another account: only a full run of this workflow is kept -------------
+# --- 3. a review by another account: only a full run is kept, the model never runs -------
 
 
 def review(monkeypatch, capsys, tmp_path, api: Fake) -> tuple[int, str]:
@@ -427,11 +462,10 @@ def test_a_full_red_run_is_kept_red(monkeypatch, capsys, tmp_path) -> None:
 
 
 @pytest.mark.parametrize("case", list(STRICT_CASES))
-def test_on_a_strict_pr_the_model_reviews_again(monkeypatch, capsys, tmp_path, case) -> None:
+def test_on_a_strict_pr_nothing_is_kept(monkeypatch, capsys, tmp_path, case) -> None:
     api = full_green(**STRICT_CASES[case])
     status, _ = review(monkeypatch, capsys, tmp_path, api)
-    assert api.model == 1
-    assert status == 1
+    assert (status, api.model) == (1, 0)
 
 
 NOT_FULL = {
@@ -456,8 +490,7 @@ NOT_FULL = {
 def test_a_run_that_was_no_full_review_is_never_kept(monkeypatch, capsys, tmp_path, case) -> None:
     api = full_green(**NOT_FULL[case])
     status, out = review(monkeypatch, capsys, tmp_path, api)
-    assert api.model == 1, out
-    assert status == 1
+    assert (status, api.model) == (1, 0), out
 
 
 def test_an_older_full_run_does_not_cover_a_newer_outage_pass(
@@ -470,7 +503,16 @@ def test_an_older_full_run_does_not_cover_a_newer_outage_pass(
         notes={1: state()},
     )
     status, _ = review(monkeypatch, capsys, tmp_path, api)
-    assert (status, api.model) == (1, 1)
+    assert (status, api.model) == (1, 0)
+
+
+def test_repeated_reviews_by_strangers_never_call_the_model(monkeypatch, capsys, tmp_path) -> None:
+    # N330-1 of the first round: nobody outside can spend the budget of the review.
+    for labels, notes in ((["security"], {1: state()}), ([], {}), ([], {1: state(high=1)})):
+        api = full_green(labels=labels, notes=notes)
+        for _ in range(3):
+            review(monkeypatch, capsys, tmp_path, api)
+        assert api.model == 0
 
 
 @pytest.mark.parametrize(
