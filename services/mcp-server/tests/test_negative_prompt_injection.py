@@ -280,6 +280,8 @@ def no_network(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 
 @pytest.mark.parametrize("url", URLS)
 async def test_a_url_in_any_argument_opens_no_connection(url: str, no_network: list[Any]) -> None:
+    # The server layer only (fake data): the tools themselves never fetch an argument.
+    # query_sql over the real engine is the lake case below.
     args: dict[str, dict[str, Any]] = {
         "search_catalog": {"query": url, "area": url},
         "describe_entity": {"entity_id": url},
@@ -291,6 +293,17 @@ async def test_a_url_in_any_argument_opens_no_connection(url: str, no_network: l
         for tool, a in args.items():
             await client.call_tool(tool, a, raise_on_error=False)
     assert no_network == []
+
+
+# What sqlguard says when it refuses (SQLRejected), never an error of DuckDB or the net.
+GUARD_REFUSALS = (
+    "is not allowed",
+    "are not allowed",
+    "Exactly one statement",
+    "Only SELECT",
+    "Cannot parse the query",
+    "Unknown or not permitted view",
+)
 
 
 @pytest.mark.parametrize(
@@ -327,4 +340,9 @@ async def test_query_sql_refuses_every_way_out_over_the_real_lake(
                 "query_sql", {"sql": sql.format(u=url)}, raise_on_error=False
             )
             assert res.is_error, (sql, url)
+            text = "".join(getattr(c, "text", "") for c in res.content)
+            # Refused by the guard before DuckDB runs anything, not a failed connection.
+            assert any(word in text for word in GUARD_REFUSALS), (sql, url, text)
+    # The Python socket layer only; DuckDB's own sockets are closed by its settings
+    # (external access off), which the guard's refusal above makes moot.
     assert no_network == []
