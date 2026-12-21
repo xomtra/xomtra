@@ -79,7 +79,7 @@ listed in the [ADR index](adr/README.md).
     | No `ANTHROPIC_API_KEY`, a rejected key or request, an answer outside the schema, a refusal | fails | fails |
     | Spending limit or credit of the workspace reached, rate limit, error or overload of the API (after the SDK's retries) | **passes with a warning** | fails |
     | Timeout or no connection (a large diff could cause it on purpose) | fails | fails |
-    | `XOMTRA_REVIEW_OFF=true` | passes with a notice | passes with a notice |
+    | `XOMTRA_REVIEW_OFF=true` | passes with a notice | no effect: reviewed as usual (an outage fails); only `review-skip` for this one pull request (below) skips the review |
 
     The warning is in the log, the job summary and the review comment ("The AI review
     did not run"). The maintainer then adds a note to the pull request before merge, or
@@ -91,7 +91,11 @@ listed in the [ADR index](adr/README.md).
     those about four in five pull requests would be strict and an outage would stop
     nearly all of them.
   - Only the variable `XOMTRA_REVIEW_OFF=true` turns the review off, never a deleted
-    key; the maintainer then reviews every pull request against the checklist.
+    key, and only for ordinary pull requests; the maintainer then reviews them against
+    the checklist. On a strict pull request (`security`, `.github/`, `scripts/`, the
+    paths above) the global switch has no effect (MOST 6.4, ADR 134): the model reviews
+    it as usual, and an outage of the API fails it; only `review-skip` for that one pull
+    request, with the maintainer's approval after the full checklist, skips the review.
   - **The maintainer's decisions** (ADR 120, 121). Each finding has a class
     (confidentiality, integrity, authorization, secrets, availability, other). A high
     finding the maintainer decided otherwise on purpose stops failing the check with the
@@ -102,7 +106,11 @@ listed in the [ADR index](adr/README.md).
     the label and wrote the line, unedited, for the current head; anything else has no
     effect. Strict pull requests (below) also need the maintainer's approval of that
     commit after the checklist (part B), and a skip there passes 24 hours after it. A
-    review by another account keeps the latest verdict and never calls the model. The
+    review by another account keeps the verdict of the latest run only when it was a
+    full review by the model of this workflow on the head commit, never on a strict pull
+    request; otherwise (also without any finished run) the check fails until the job of
+    the last push or label change is re-run. Such a review never calls the model, so
+    nobody outside can spend the budget of the review. The
     maintainer's review keeps the verdict of the model on the same commit too (approval
     waits seconds, not minutes); it reviews again on a strict pull request, with
     `risk-ack` or `review-skip`, or when no finished review of the commit by the model

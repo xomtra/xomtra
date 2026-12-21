@@ -672,18 +672,24 @@ def test_other_events_always_call_the_model(monkeypatch, capsys, tmp_path, event
     assert reviewed_again(api, status, out)
 
 
-def test_the_maintainers_review_with_the_review_off_passes_as_before(
+def test_the_maintainers_review_with_the_review_off_passes_an_ordinary_pr(
     monkeypatch, capsys, tmp_path
 ) -> None:
-    # Turned off on purpose: nothing is read and nothing kept.
-    api = green(checks={HEAD: [check(1, "failure")]}, notes={1: counts(high=1)})
+    # Turned off on purpose on an ordinary PR: only the PR and its files are read (is it
+    # strict? ADR 134 point 7B), no verdict is kept and the model is not called.
+    api = green(
+        checks={HEAD: [check(1, "failure")]},
+        notes={1: counts(high=1)},
+        files=[{"filename": "docs/a.md"}],
+    )
     monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
     monkeypatch.setenv("PR_NUMBER", "7")
     monkeypatch.setenv("XOMTRA_REVIEW_OFF", "true")
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     monkeypatch.setattr(ai, "github", api)
     assert ai.main() == 0
-    assert api.calls == []
+    assert api.model_calls == 0
+    assert all(p.endswith("/pulls/7") or "/pulls/7/files?" in p for p in api.calls)
 
 
 # --- 9. the workflow gives the job what it reads, and nothing more ------------------------

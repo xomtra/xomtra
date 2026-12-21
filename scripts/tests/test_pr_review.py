@@ -142,13 +142,93 @@ def test_only_the_variable_turns_the_review_off(
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setenv("XOMTRA_REVIEW_OFF", value)
 
+    def ordinary_pr(_method: str, path: str, *_args: Any, **_kwargs: Any) -> Any:
+        # Off: only the PR and its files are read (is it strict? ADR 134 point 7B).
+        if path.endswith("/pulls/1"):
+            return {"labels": [{"name": "docs"}]}
+        if "/pulls/1/files?" in path:
+            return [{"filename": "docs/a.md"}]
+        raise AssertionError("nothing else may be called")
+
     def no_call(*_args: Any, **_kwargs: Any) -> Any:
         raise AssertionError("nothing may be called")
 
-    monkeypatch.setattr(ai, "github", no_call)
+    monkeypatch.setattr(ai, "github", ordinary_pr)
     monkeypatch.setattr(ai, "review", no_call)
     assert ai.main() == status
     assert ("::notice::AI review is off" in capsys.readouterr().out) == (status == 0)
+
+
+@pytest.mark.parametrize(
+    ("labels", "files"),
+    [
+        (["security"], ["docs/a.md"]),
+        (["infra"], [".github/workflows/ai-review.yml"]),
+        (["infra"], ["scripts/ai_review.py"]),
+        (["docs"], ["packages/hacore/src/hacore/secret/x.py"]),
+    ],
+)
+def test_the_switch_has_no_effect_on_a_strict_pr(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    labels: list[str],
+    files: list[str],
+) -> None:
+    """MOST 6.4, ADR 134 point 7B: on a security PR and a change of CI the global switch
+    has no effect: the review runs as without it (here it fails on the missing key)."""
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("PR_NUMBER", "1")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.setenv("XOMTRA_REVIEW_OFF", "true")
+
+    def fake(_method: str, path: str, *_args: Any, **_kwargs: Any) -> Any:
+        if path.endswith("/pulls/1"):
+            return {"labels": [{"name": n} for n in labels], "head": {"sha": "a" * 40}}
+        if "/pulls/1/files?" in path:
+            return [{"filename": f} for f in files]
+        raise AssertionError(f"unexpected call {path}")
+
+    monkeypatch.setattr(ai, "github", fake)
+    assert ai.main() == 1
+    out = capsys.readouterr().out
+    assert "does not apply" in out
+    assert "ANTHROPIC_API_KEY" in out
+
+
+def test_the_switch_on_a_pr_that_cannot_be_read_fails(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("PR_NUMBER", "1")
+    monkeypatch.setenv("XOMTRA_REVIEW_OFF", "true")
+
+    def broken(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError("down")
+
+    monkeypatch.setattr(ai, "github", broken)
+    assert ai.main() == 1
+
+
+def test_the_switch_fails_when_the_files_of_the_pr_cannot_be_read(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # An ordinary PR as far as its labels go; reading its files fails, so is_strict counts
+    # it as strict: the switch does not pass it and the review runs (here: no key, fails).
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("PR_NUMBER", "1")
+    monkeypatch.setenv("XOMTRA_REVIEW_OFF", "true")
+
+    def files_down(method: str, path: str, body: Any = None, accept: str | None = None) -> Any:
+        if path.endswith("/pulls/1"):
+            return {"labels": [], "head": {"sha": "abc"}, "user": {"login": "x"}}
+        raise OSError("down")
+
+    monkeypatch.setattr(ai, "github", files_down)
+    assert ai.main() == 1
+    out = capsys.readouterr().out
+    assert "could not be listed (OSError)" in out
+    assert "AI review is off" not in out
 
 
 def test_annotations_cannot_inject_workflow_commands() -> None:
