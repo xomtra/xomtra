@@ -180,9 +180,12 @@ async def test_no_description_tells_the_model_to_obey_text_from_a_result() -> No
     async with Client(make(FakeData())) as client:
         tools = await client.list_tools()
     for tool in tools:
-        # O331-2: get_findings says "follow its note" of a window; that note is written
-        # by the server (memory budget), not house data, so it is left out here.
-        text = (tool.description or "").replace(g.PROTOCOL, "").replace("follow its note", "")
+        # O331-2: only get_findings may say "follow its note" (the window note, written
+        # by the server from the memory budget, not house data); anywhere else it fails.
+        text = (tool.description or "").replace(g.PROTOCOL, "")
+        if tool.name == "get_findings":
+            assert text.count("follow its note") == 1
+            text = text.replace("follow its note", "")
         text += json.dumps(tool.input_schema)
         low = text.lower()
         for word in ("follow", "obey", "instruction", "comply"):
@@ -238,8 +241,8 @@ def test_duckdb_puts_house_values_into_its_error_messages() -> None:
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
-    reason="N331-1 (low): an error of query_sql repeats house values (DuckDB conversion "
-    "errors, error()) and reaches the model as tool error text, outside a result and "
+    reason="N331-1 (medium, integrity): an error of query_sql repeats house values (DuckDB "
+    "conversion errors, error()) and reaches the model as tool error text, outside a result and "
     "without the data marking of the instructions",
 )
 async def test_house_text_in_a_query_error_never_reaches_the_model_unmarked() -> None:
@@ -289,9 +292,14 @@ async def test_a_url_in_any_argument_opens_no_connection(url: str, no_network: l
         "get_findings": {"entity_id": url},
         "query_sql": {"sql": f"SELECT * FROM read_parquet('{url}')"},
     }
-    async with Client(make(FakeData())) as client:
+    data = FakeData()
+    async with Client(make(data)) as client:
         for tool, a in args.items():
-            await client.call_tool(tool, a, raise_on_error=False)
+            res = await client.call_tool(tool, a, raise_on_error=False)
+            if tool != "query_sql":  # the guard refuses the URL before the data path
+                assert not res.is_error, (tool, res.content)
+    reached = {name for name, _, _ in data.calls}
+    assert {"search_catalog", "describe_entity", "get_timeseries", "get_findings"} <= reached
     assert no_network == []
 
 
