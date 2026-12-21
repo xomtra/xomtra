@@ -27,7 +27,7 @@ from typing import Any
 import pytest
 
 from hacore import news as hacore_news
-from hacore.news.store import PostgresNewsStore
+from hacore.news.store import PostgresNewsStore, Switches
 from xomtra_mcp.admin import news as job_mod
 
 
@@ -161,7 +161,10 @@ class Recorder:
 @pytest.fixture
 def store(pg: tuple[Any, str]) -> tuple[Callable[[], Any], PostgresNewsStore]:
     connect, _ = pg
-    return connect, PostgresNewsStore(admin_connect(connect))
+    store = PostgresNewsStore(admin_connect(connect))
+    # An administrator ticked both boxes: the count is opt-in since ADR 134 point 7A.
+    store.set_switches(Switches(news=True, news_count=True), "u-admin")
+    return connect, store
 
 
 def restart_every(minutes: int, days: int, start: datetime = START) -> list[datetime]:

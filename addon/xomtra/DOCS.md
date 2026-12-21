@@ -47,11 +47,12 @@ texts are in [answer-profiles.md](https://github.com/xomtra/xomtra/blob/main/doc
 
 Once a day xomtra downloads signed news (security notices, new versions) from
 news.xomtra.com and shows them on the **Overview** of its admin page (card **News**).
-The request carries only the version and the edition (`addon`) and, once a day, an
-anonymous mark for counting active installations per version; no ID and nothing from
+The request carries only the version and the edition (`addon`); no ID and nothing from
 Home Assistant. Nothing is written to Home Assistant. Turn it off with the option
-**News from xomtra** (`news`), or only the count with **Count this installation
-anonymously** (`news_count`); the card shows the exact request. Details:
+**News from xomtra** (`news`). An anonymous mark for counting active installations per
+version is sent once a day only when an administrator ticks **Anonymous daily count** on
+the card (off by default); the option **Allow the anonymous count** (`news_count`) set
+to off forbids it. The card shows the exact request. Details:
 https://github.com/xomtra/xomtra/blob/main/docs/setup/news.md
 
 ## Requirements

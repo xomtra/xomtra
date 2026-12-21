@@ -171,9 +171,14 @@ def test_applies(kw: dict[str, Any], ok: bool) -> None:
 # --- the card and its switches -------------------------------------------------------
 
 
+# An administrator ticked both boxes (the count is opt-in since ADR 134 point 7A: the
+# default Switches() has it off); the configuration allows both unless a test says not.
+ON = Switches(news=True, news_count=True)
+
+
 class Store:
     def __init__(self, switches: Switches | None = None, shown: Shown | None = None) -> None:
-        self.stored = switches or Switches()
+        self.stored = switches or ON
         self.data = shown or Shown()
         self.writes: list[tuple[Switches, str]] = []
         self.down = False
@@ -219,8 +224,8 @@ def card(
         store,
         audit or Audit(),
         read_form,
-        news=(configured or Switches()).news,
-        news_count=(configured or Switches()).news_count,
+        news=(configured or ON).news,
+        news_count=(configured or ON).news_count,
         version="0.13.0",
         edition="addon",
         clock=lambda: NOW,
@@ -484,11 +489,14 @@ def test_off_in_the_admin_means_no_attempt(monkeypatch: pytest.MonkeyPatch) -> N
 def test_count_off_in_the_admin_or_the_configuration_drops_the_mark(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    for switches, configured in [(Switches(news_count=False), True), (Switches(), False)]:
+    # Off by the administrator, forbidden by the configuration, or never chosen (opt-in,
+    # ADR 134 point 7A): no mark.
+    cases = [(Switches(news_count=False), True), (ON, False), (Switches(), True)]
+    for switches, configured in cases:
         attempts, _ = run_job(lambda s=switches: s, monkeypatch, count_enabled=configured)
         assert attempts
         assert all(a["count_enabled"] is False for a in attempts)
-    attempts, _ = run_job(Switches, monkeypatch)
+    attempts, _ = run_job(lambda: ON, monkeypatch)
     assert attempts
     assert all(a["count_enabled"] is True for a in attempts)
 
@@ -701,7 +709,7 @@ def real_job(store: SavingStore, monkeypatch: pytest.MonkeyPatch) -> tuple[NewsJ
         count_enabled=True,
         clock=lambda: NOW,
         rng=random.Random(1),  # noqa: S311 - a test schedule
-        switches=Switches,
+        switches=lambda: ON,
     )
     return job, sent
 
@@ -850,3 +858,13 @@ A = 'target="_blank" rel="noopener noreferrer nofollow"'
 )
 def test_render_formats_a_fixed_subset_after_escaping(text: str, html: str) -> None:
     assert render_text(text) == html
+
+
+def test_without_the_administrators_choice_the_count_is_off() -> None:
+    """ADR 134 point 7A: no stored choice (or the stored default) leaves the box unticked
+    and the request without the mark, also when the configuration allows it."""
+    for stored in (Switches(), Switches(news=True)):
+        html = asyncio.run(card(Store(stored)).html())
+        assert "X-Xomtra-Count" not in html
+        assert "name=news_count value=1>" in html  # unticked, not disabled
+        assert "name=news value=1 checked" in html
