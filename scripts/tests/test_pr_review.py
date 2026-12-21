@@ -210,6 +210,27 @@ def test_the_switch_on_a_pr_that_cannot_be_read_fails(
     assert ai.main() == 1
 
 
+def test_the_switch_fails_when_the_files_of_the_pr_cannot_be_read(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # An ordinary PR as far as its labels go; reading its files fails, so is_strict counts
+    # it as strict: the switch does not pass it and the review runs (here: no key, fails).
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("PR_NUMBER", "1")
+    monkeypatch.setenv("XOMTRA_REVIEW_OFF", "true")
+
+    def files_down(method: str, path: str, body: Any = None, accept: str | None = None) -> Any:
+        if path.endswith("/pulls/1"):
+            return {"labels": [], "head": {"sha": "abc"}, "user": {"login": "x"}}
+        raise OSError("down")
+
+    monkeypatch.setattr(ai, "github", files_down)
+    assert ai.main() == 1
+    out = capsys.readouterr().out
+    assert "could not be listed (OSError)" in out
+    assert "AI review is off" not in out
+
+
 def test_annotations_cannot_inject_workflow_commands() -> None:
     assert ai.escape("x\n::stop-commands::t") == "x%0A::stop-commands::t"
     assert ai.escape("a,b:c\r", prop=True) == "a%2Cb%3Ac%0D"

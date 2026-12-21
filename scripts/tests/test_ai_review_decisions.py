@@ -637,7 +637,7 @@ def test_a_review_by_another_account_keeps_the_verdict_of_a_full_run(
     ("runs", "notes", "paths"),
     [
         ([run(1, "success", "2026-12-01T10:00:00Z")], {}, {}),  # passed in an outage of the API
-        (  # a green with a high finding: the maintainer's risk-ack, the model reviews again
+        (  # a green with a high finding: the maintainer's risk-ack, not a model verdict
             [run(1, "success", "2026-12-01T10:00:00Z")],
             {1: answered(HIGH1)},
             {},
