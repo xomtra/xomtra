@@ -351,7 +351,8 @@ class DataAccess:
                 next(text for kind, text in _VALUE_ERRORS if isinstance(err, kind))
             ) from err
         except duckdb.Error as err:
-            logger.warning("Query failed: %s", err)
+            # The text of an error may repeat a value from the house; the log names its kind.
+            logger.warning("Query failed: %s", type(err).__name__)
             raise QueryFailed("Query failed") from err
         finally:
             timer.cancel()

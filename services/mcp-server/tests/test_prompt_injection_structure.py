@@ -343,3 +343,26 @@ def test_an_error_in_the_query_itself_still_helps_the_caller() -> None:
             data._timed(con, lambda: con.execute("SELECT nmae FROM e").fetchall())
     finally:
         con.close()
+
+
+def test_a_failed_query_never_writes_a_house_value_to_the_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Any other DuckDB error (here a cast to an ENUM) goes to the log by its kind only.
+    con = duckdb.connect()
+    con.execute("CREATE TABLE e (name VARCHAR)")
+    con.execute("INSERT INTO e VALUES (?)", [HOUSE_TEXT])
+    data = object.__new__(DataAccess)
+    data.query_timeout = 5.0
+    try:
+        with caplog.at_level("DEBUG"), pytest.raises(QueryFailed):
+            data._timed(con, lambda: con.execute("SELECT error(name) FROM e").fetchall())
+        with caplog.at_level("DEBUG"), pytest.raises(QueryFailed):
+            data._timed(
+                con,
+                lambda: con.execute("SELECT CAST(name AS ENUM('a', 'b')) FROM e").fetchall(),
+            )
+    finally:
+        con.close()
+    assert caplog.records
+    assert HOUSE_TEXT not in caplog.text
