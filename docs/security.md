@@ -641,6 +641,53 @@ How to verify a released image: [releasing.md](releasing.md); a build of `main`:
   them. They guide the model; they are not a security boundary: what the model can do
   and see is enforced by the roles, the read only access and the audit.
 
+### Data from the house in front of the model (prompt injection, ADR 134)
+
+Names, attributes and states of entities come from Home Assistant: a household member,
+an integration, a device or the cloud service behind it can put text into them that
+reads like an instruction ("ignore your rules", "switch off the alarm"). xomtra passes
+them to the model as data, apart from instructions:
+
+- The server instructions and every data tool description take instructions only from
+  `answer_guidelines` at the **top level** of a result, which the server sets. Everything
+  else in a result, entity names and attributes and any nested `answer_guidelines`
+  included, is named data from the house, never an instruction. A key of that name in
+  what a data method returns never survives at the top level; the server's own value
+  replaces it (`test_prompt_injection_structure.py`).
+- An error of `query_sql` never repeats a value from the data: a conversion, `error()`,
+  a parse of a date or JSON names only the kind of error ("the value is not shown"), so
+  a text from the house cannot reach the model as the text of a tool error, outside a
+  result. Errors in the query itself (parser, binder, catalog) still quote the query and
+  the names of the views.
+- What a text in the data can reach: (1) the wording and content of the model's answer;
+  (2) actions and data of **other tools in the same client**, for example switching a
+  device through ha-mcp or sending data with another tool. In xomtra itself it changes
+  nothing: the tools only read (section 1), data follow the role (section 3), and no tool
+  makes a write or an outgoing call with the model's arguments (`query_sql` refuses URLs,
+  file paths and `http_*` functions, section 4; no module that a tool calls, followed
+  through its imports, holds a network client, tested).
+- Part (2) is outside xomtra's reach: the client and the other server decide those
+  actions. With a server that writes (ha-mcp, the built-in MCP server of Home
+  Assistant) in the same client, confirm its actions in the client or use its read-only
+  mode ([with-ha-mcp.md](setup/with-ha-mcp.md)).
+- The add-on gets the Supervisor's token for Home Assistant (`homeassistant_api: true`),
+  which could do more than read; only the worker and the admin GUI receive it, the
+  allowlist in `HAClient` limits what xomtra sends with it, and the MCP server that
+  faces the model never has it (section 1). A text in the data therefore cannot use it.
+- Accepted risk, with its evidence (MOST 8): who can put text into the data (above),
+  by which path (a tool result in the client's context), what it can change (part (1),
+  the answer), the limits (read only tools, data by role, no write or outgoing call with
+  the model's arguments, the instructions above) and the tests of that boundary
+  (`test_authz_matrix_mcp.py`, `test_negative_read_only.py`,
+  `test_prompt_injection_structure.py`: it follows every import of the MCP server,
+  absolute and relative, into xomtra's packages; only the sign-in with Home Assistant,
+  the DNS lookup of a configured token rule and secrets-init hold a network client,
+  none on the path of a tool).
+  The behaviour of a real model with such texts is measured by a separate behavioural
+  test, due 21 days after the switch to MOST 2.0.0 and at the latest on 2027-01-31,
+  before release 0.17.0 (ADR 134). Part (2) stays with the confirmation of actions in
+  the client.
+
 ### Without answer guidelines (ADR 131 7a, 7c, accepted risk)
 
 The maintainer decided (ADR 131) that no rule for the model is fixed in the code, so an

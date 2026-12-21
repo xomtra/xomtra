@@ -75,6 +75,14 @@ Both servers then appear in the client side by side:
 - **xomtra's answering guidelines** (for example no conclusions about a person's
   presence, sleep or health unless asked) come with xomtra's tool descriptions and
   results. They do not govern what the model does with ha-mcp.
+- **Text in the data can carry instructions.** Names, attributes and states of
+  entities come from Home Assistant, from its users, integrations and devices. xomtra
+  tells the model to take instructions only from its answer guidelines and to treat all
+  of this as data, but a model can still be talked into something by such a text, and in
+  the same conversation it could then switch devices through ha-mcp. xomtra cannot stop
+  that: confirm ha-mcp's actions in the client (do not allow them all at once), or use
+  ha-mcp's read-only mode, when both servers are on
+  ([security](../security.md#data-from-the-house-in-front-of-the-model-prompt-injection-adr-134)).
 - **Audit:** xomtra writes its own calls into its audit log. Calls to ha-mcp are not
   there.
 - **Data:** what either server returns goes to the AI provider under your account. A
