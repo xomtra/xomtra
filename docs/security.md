@@ -542,7 +542,12 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   warning that the maintainer answers with a note. The residual risk: other product code
   (admin pages, MCP tools, the add-on configuration) in a pull request that lacks the
   label `security` passes such an outage with the warning; the maintainer's approval
-  before merge is the gate then. Only that job gets
+  before merge is the gate then. The repository variable `XOMTRA_REVIEW_OFF=true` turns the
+  review off only for ordinary pull requests; on the strict ones above it has no effect,
+  and only `review-skip` for one pull request, with the maintainer's approval after the
+  full checklist, passes them. A review by another account keeps only the verdict of a
+  full review by the model of the same workflow, never on a strict pull request (MOST
+  6.4, ADR 134). Only that job gets
   the secret `ANTHROPIC_API_KEY` (masked in logs; the job prints neither the key nor the
   prompt and keeps no artifacts) and `pull-requests: write`, which it uses only for its
   comment; GitHub has no narrower permission for that. Its script comes from the base
