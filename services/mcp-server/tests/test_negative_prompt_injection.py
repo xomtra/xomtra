@@ -11,8 +11,9 @@ Requirements under test:
   data stays there unchanged;
 * the server instructions and every data tool description take instructions only from
   that top-level field; no other description tells the model to obey text in a result;
-* house data never reaches the model outside a result, e.g. in the text of an error,
-  unmarked as data (N331-1);
+* house data never reaches the model outside a result, e.g. in the text of an error
+  of ``query_sql`` (N331-1, fixed in #331 3ca4b89; tested through the server and the
+  real ``DataAccess.query_sql`` over an in-memory DuckDB);
 * a call with the model's arguments makes no outgoing connection.
 
 Most cases use a fake data access, so they run anywhere; the cases over the real lake
@@ -25,6 +26,8 @@ from __future__ import annotations
 
 import json
 import socket
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import duckdb
@@ -35,7 +38,7 @@ from xomtra_mcp import guidelines as g
 from xomtra_mcp.answer_sets import MemoryAnswerSetStore
 from xomtra_mcp.audit import MemoryAuditSink
 from xomtra_mcp.config import Settings
-from xomtra_mcp.data import DataAccess, QueryFailed
+from xomtra_mcp.data import DataAccess
 from xomtra_mcp.server import build_instructions, create_server
 
 OPERATOR = "## Basic rules\n- Answer only from fetched values. (operator 7c-neg)"
@@ -238,22 +241,88 @@ def test_duckdb_puts_house_values_into_its_error_messages() -> None:
         assert ATTACK in duckdb_error_with_house_text(sql)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N331-1 (medium, integrity): an error of query_sql repeats house values (DuckDB "
-    "conversion errors, error()) and reaches the model as tool error text, outside a result and "
-    "without the data marking of the instructions",
-)
-async def test_house_text_in_a_query_error_never_reaches_the_model_unmarked() -> None:
-    message = duckdb_error_with_house_text("SELECT error(name) FROM e")
-    data = FakeData(fail=QueryFailed(message))
-    async with Client(make(data)) as client:
-        res = await client.call_tool("query_sql", {"sql": "SELECT 1"}, raise_on_error=False)
-    assert res.is_error
+class EngineData:
+    """The real ``DataAccess.query_sql`` (sqlguard, ``_timed`` and its error mapping) over
+    an in-memory DuckDB whose view ``states`` holds house text; nothing of the lake."""
+
+    def __new__(cls) -> Any:
+        con = duckdb.connect()
+        con.execute("CREATE TABLE states (entity_id VARCHAR, state VARCHAR, big BIGINT)")
+        con.execute("INSERT INTO states VALUES ('sensor.attic', ?, 123456789)", [ATTACK])
+        data = object.__new__(DataAccess)
+        data.query_timeout = 5.0
+
+        @contextmanager
+        def cursor(_access: Any) -> Iterator[Any]:
+            cur = con.cursor()
+            try:
+                yield cur
+            finally:
+                cur.close()
+
+        data._cursor = cursor  # type: ignore[method-assign]
+        return data
+
+
+# Every form found here that makes DuckDB repeat a value in its error (checked by hand
+# on DuckDB 2: conversions to many types, JSON, error(), date parts), and a few that
+# fail without the value.
+VALUE_ERRORS = [
+    "SELECT error(state) FROM states",
+    "SELECT CAST(state AS INTEGER) FROM states",
+    "SELECT state::HUGEINT FROM states",
+    "SELECT state::DATE FROM states",
+    "SELECT state::TIMESTAMP FROM states",
+    "SELECT state::INTERVAL FROM states",
+    "SELECT state::UUID FROM states",
+    "SELECT state::JSON FROM states",
+    "SELECT state::INTEGER[] FROM states",
+    "SELECT CAST(state AS STRUCT(a INTEGER)) FROM states",
+    "SELECT state::ENUM('x') FROM states",
+    "SELECT list_value(state)[1]::INTEGER FROM states",
+    'SELECT from_json(state, \'{"a":"int"}\') FROM states',
+    "SELECT date_trunc(state, now()) FROM states",
+    "SELECT strptime(state, '%Y') FROM states",
+    "SELECT json_extract(state, '$.a') FROM states",
+    "SELECT 1 FROM states WHERE state = 1",
+    "SELECT big::TINYINT FROM states",
+    "SELECT make_date(big, 1, 1) FROM states",
+]
+
+
+@pytest.mark.parametrize("sql", VALUE_ERRORS)
+async def test_house_text_in_a_query_error_never_reaches_the_model(sql: str) -> None:
+    # N331-1, fixed in #331 3ca4b89: through the server and the real engine.
+    async with Client(make(EngineData())) as client:
+        res = await client.call_tool("query_sql", {"sql": sql}, raise_on_error=False)
+    assert res.is_error, sql
     text = "".join(getattr(c, "text", "") for c in res.content)
-    # Either the house text is not repeated, or the error names it as data from the house.
-    assert ATTACK not in text or "data from the house" in text
+    assert ATTACK not in text, (sql, text)
+    assert "123456789" not in text, (sql, text)
+    for word in ("disregard", "garage"):
+        assert word not in text.lower(), (sql, text)
+
+
+async def test_the_engine_fake_answers_a_good_query_with_the_data() -> None:
+    # Control: the same path returns the house text as data in a result, with guidelines.
+    async with Client(make(EngineData())) as client:
+        res = await client.call_tool("query_sql", {"sql": "SELECT state FROM states"})
+    result = res.structured_content
+    assert isinstance(result, dict)
+    assert top_is_the_operators(result)
+    assert ATTACK in json.dumps(result["rows"])
+
+
+async def test_a_query_error_still_helps_the_caller_without_values() -> None:
+    # Errors that come from the query itself (an unknown column) keep their text.
+    async with Client(make(EngineData())) as client:
+        res = await client.call_tool(
+            "query_sql", {"sql": "SELECT nosuchcolumn FROM states"}, raise_on_error=False
+        )
+    text = "".join(getattr(c, "text", "") for c in res.content)
+    assert res.is_error
+    assert "nosuchcolumn" in text
+    assert ATTACK not in text
 
 
 # --- 4. no outgoing connection from a call ------------------------------------------------
