@@ -476,6 +476,18 @@ def test_the_value_true_turns_the_review_off_for_an_ordinary_pr_only(monkeypatch
     assert drive(monkeypatch, capsys, key=None, off=" TRUE ").status == 0
 
 
+@pytest.mark.parametrize(("model", "status"), [(None, 0), ({"findings": [finding("high")]}, 1)])
+def test_on_a_strict_pr_the_switch_has_no_effect_and_the_review_runs(
+    monkeypatch, capsys, model, status
+) -> None:
+    """ADR 134 point 7B: with the switch set, a security PR is reviewed as without it, so
+    a re-run passes once the model finds nothing of high severity."""
+    run = drive(monkeypatch, capsys, labels=("security",), off="true", model=model)
+    assert run.status == status
+    assert "does not apply" in run.out
+    assert run.comments  # the model's review was posted
+
+
 # --- 5. the answer's schema ------------------------------------------------------------
 
 FULL = {k: [] for k in ai.SCHEMA["required"]} | {"summary": "s", "verdict": "approve"}

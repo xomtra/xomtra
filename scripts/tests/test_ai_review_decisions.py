@@ -649,15 +649,16 @@ def test_a_review_by_another_account_keeps_the_verdict_of_a_full_run(
         ),
     ],
 )
-def test_a_review_by_another_account_after_no_full_run_reviews_again(
+def test_a_review_by_another_account_after_no_full_run_fails_without_the_model(
     monkeypatch, capsys, tmp_path, *, runs, notes, paths
 ) -> None:
     # MOST 6.4: only a full run of the same workflow is kept; the warning of an outage is
-    # not lost behind "the verdict stands".
+    # not lost behind "the verdict stands". A stranger never calls the model (budget).
     fake = Fake(runs=runs, notes=notes, paths=paths)
-    status, out, calls = foreign(monkeypatch, capsys, tmp_path, fake, [high()])
-    assert (status, len(calls)) == (1, 1)
+    status, out, calls = foreign(monkeypatch, capsys, tmp_path, fake, [])
+    assert (status, calls) == (1, [])
     assert "the verdict of run" not in out
+    assert "re-run the job" in out
 
 
 @pytest.mark.parametrize(
@@ -677,8 +678,8 @@ def test_a_review_by_another_account_never_keeps_a_verdict_on_a_strict_pr(
         runs=[run(1, "success", "2026-12-01T10:00:00Z")],
         notes={1: answered()},
     )
-    status, out, calls = foreign(monkeypatch, capsys, tmp_path, fake, [high()])
-    assert (status, len(calls)) == (1, 1)
+    status, out, calls = foreign(monkeypatch, capsys, tmp_path, fake, [])
+    assert (status, calls) == (1, [])
     assert "strict PR" in out
     assert "the verdict of run" not in out
 
