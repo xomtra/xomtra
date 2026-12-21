@@ -78,9 +78,10 @@ described in [docs/releasing.md](docs/releasing.md), then follow the
 ## News and privacy
 
 Once a day the admin GUI downloads signed news (security notices, new versions) from
-`news.xomtra.com`. The request carries only the version and the edition and, once a
-day and only when an administrator turned it on, an anonymous count mark; no ID and nothing from Home Assistant. The server sees
-the IP address, as with any request, and does not store it. The news are on by default
+`news.xomtra.com`. The request carries only the version and the edition. Only when an
+administrator turned it on does it also carry an anonymous count mark, once a day. It
+carries no ID and nothing from Home Assistant. The server sees the IP address, as with
+any request, and does not store it. The news are on by default
 and can be turned off (`XOMTRA_NEWS=false` or the add-on option `news`); the count mark
 is off until an administrator turns it on in the admin GUI, and `XOMTRA_NEWS_COUNT=false`
 (`news_count`) forbids it; see [docs/setup/news.md](docs/setup/news.md).
