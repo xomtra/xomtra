@@ -1,0 +1,57 @@
+# Criteria of the check `evaluation` (scripts/evaluation.py) and the paths of the
+# calculation (scripts/pr_rules.py). Both read this file from the base branch: a change
+# here has no effect on the pull request that makes it and is merged before the one that
+# needs it (MOST 7). The owner approves it (.github/CODEOWNERS).
+
+# A pull request that changes one of these files carries the label `analyzy`. The check
+# itself runs on every pull request, whatever it changes.
+paths = [
+  "packages/hacore/src/hacore/actionability.py",
+  "packages/hacore/src/hacore/analysis_settings.py",
+  "packages/hacore/src/hacore/analysis_window.py",
+  "packages/hacore/src/hacore/anomalies.py",
+  "packages/hacore/src/hacore/areas.py",
+  "packages/hacore/src/hacore/catalog.py",
+  "packages/hacore/src/hacore/confidence.py",
+  "packages/hacore/src/hacore/context.py",
+  "packages/hacore/src/hacore/correlations.py",
+  "packages/hacore/src/hacore/exclusions.py",
+  "packages/hacore/src/hacore/findings.py",
+  "packages/hacore/src/hacore/rules/*",
+  "packages/hacore/src/hacore/significance.py",
+  "packages/hacore/src/hacore/usefulness.py",
+  "packages/hacore/src/hacore/weather.py",
+  "services/ingest/src/xomtra_ingest/settings.py",
+  "services/ingest/src/xomtra_ingest/sqlmesh_project/models/*",
+  "services/ingest/src/xomtra_ingest/tasks.py",
+]
+
+# Floating point only; texts, identifiers, flags, ranks and counts are exact. Two runs
+# on one machine are equal to the last digit; another processor type moves p and q by
+# at most 1.2e-6 of their value (measured 2026-12-23).
+[tolerance]
+relative = 1e-5
+absolute = 1e-12
+
+# Rows a run has at least, over all households: an empty output is not an equal one.
+[minimum]
+finding = 500
+anomaly = 10
+change_point = 5
+
+# The key of a row, and the columns that describe the release or the method in words.
+[tables.finding]
+key = ["finding_type", "window_days", "finding_id"]
+ignore = ["method", "pack_version"]
+[tables.finding_weekly]
+key = ["week_start", "finding_type", "window_days", "finding_id"]
+ignore = ["method", "pack_version"]
+[tables.analysis_run]
+key = ["finding_type", "window_days"]
+ignore = []
+[tables.entity]
+key = ["entity_id"]
+ignore = []
+[tables.report]
+key = ["path"]
+ignore = []

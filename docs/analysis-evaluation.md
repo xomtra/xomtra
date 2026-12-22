@@ -3,8 +3,8 @@
 The analyses are evaluated before any change reaches a release (ADR 062 point 8), in
 three layers:
 
-1. **Synthetic households** with known truth, on every pull request. They evaluate
-   the **correlations** only.
+1. **Synthetic households** with known truth: small ones in the tests of every pull
+   request (**correlations** only), and the comparison with the base branch below.
 2. **Public datasets** without known truth, nightly (`validation.yml`): the
    cross-household null for correlations, the false alarm rate and the recall of
    planted episodes for anomalies, and the benchmark.
@@ -15,6 +15,40 @@ The usefulness of findings (how they are ranked) is evaluated separately, by rat
 preregistered in [`evaluation/usefulness-prereg.md`](evaluation/usefulness-prereg.md)
 (see *Usefulness*). Every number on this page was measured, and the run that produced
 it is named in *Results*. Planned work is marked as planned.
+
+## Check of every pull request (`evaluation`)
+
+The check `evaluation` (ADR 134) runs the nightly job (catalog profile, correlations of
+every window, anomalies and change points, weekly snapshot) with its default settings on
+seven fixed synthetic households, once with the code of the base branch and once with the
+pull request, and compares every row of the result tables and the statistics the tasks
+report.
+
+- **Same results: green.** Identifiers, texts, flags, ranks and counts are exact, floating
+  point is compared within the tolerance of `scripts/evaluation_criteria.toml`. This is
+  the output-equivalence test of a refactoring or a faster calculation. A new column or a
+  new statistic is only a notice.
+- **Other results: red.** The change needs an evaluation against thresholds fixed before
+  it. That second part of the check is planned, not implemented: until then such a pull
+  request stays red, and the check is not a required one.
+- **From the base branch:** the inputs, the runner, the comparison and the criteria. A
+  pull request that changes them is judged by the old ones, so a new tolerance is merged
+  before the change that needs it. The base branch runs twice first; if it does not repeat
+  its own results, the check fails without judging the pull request.
+- **Label:** `pr-rules` fails when a file listed under `paths` in the criteria changes
+  without the label `analyzy`. The check itself does not depend on the list.
+
+What it does not see: the SQLMesh models that build silver from bronze (the inputs are
+silver tables; `services/ingest/tests/test_transform.py` tests the models), and an
+internal constant whose limit no household comes near, such as the cap of 2,000 series.
+Equal results on this set are evidence, not proof, that a change is harmless elsewhere.
+
+```sh
+uv run python scripts/evaluation_run.py build --out inputs
+uv run python scripts/evaluation_run.py run --inputs inputs --out base.json
+# switch to the other version, run again into head.json, then
+python3 scripts/evaluation.py base.json head.json
+```
 
 ## Synthetic households (`hacore.synthetic`)
 
