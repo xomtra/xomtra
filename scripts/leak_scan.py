@@ -73,7 +73,10 @@ NAME = re.compile(f"{HOST}(?:{ONLY_HOSTS}|{WORDS}{EXPORT})|{HOME}")
 URL_HOST = re.compile(r"://([^/\s\"]+)")
 NAME_IN_PATH = re.compile(f"{HOST}(?:{ONLY_HOSTS}|{WORDS}(?![a-z0-9]))")
 # Characters without a width, as copied from a web page or a document.
-INVISIBLE = re.compile("[\u00ad\u200b-\u200f\u2060\ufeff]")
+INVISIBLE = re.compile(
+    "[\u00ad\u034f\u061c\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff"
+    "\U000e0000-\U000e01ef]"
+)
 HUNK = re.compile(rb"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 

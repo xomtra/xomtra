@@ -110,6 +110,12 @@ def test_an_export_in_an_older_encoding_is_read(repo: Repo, encoding: str) -> No
     assert repo.scan(denied="n\u00e1kup-srv")[0] == 1
 
 
+@pytest.mark.parametrize("code", [0x34F, 0x180E, 0x202E, 0x2063, 0x2069, 0xFE0F, 0xE0041, 0xE0100])
+def test_no_invisible_character_hides_a_name(repo: Repo, code: int) -> None:
+    repo.commit({"a.txt": f"{SECRET[:4]}{chr(code)}{SECRET[4:]}\n"})
+    assert repo.scan()[0] == 1
+
+
 def test_a_short_local_address_is_found_and_code_is_not_a_host(repo: Repo) -> None:
     repo.commit(
         {"a.py": "x = self.local.y + self.local_z + a.internal.b + Path.home()\nt = 12:30:45\n"}
