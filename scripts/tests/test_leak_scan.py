@@ -101,11 +101,20 @@ def test_letters_outside_ascii_and_invisible_ones_are_read(
     assert repo.scan(denied="n\u00e1kup-srv")[0] == 1
 
 
+@pytest.mark.parametrize("encoding", ["cp1250", "iso-8859-2", "cp1252"])
+def test_an_export_in_an_older_encoding_is_read(repo: Repo, encoding: str) -> None:
+    (repo.path / "a.csv").write_bytes("id\r\nn\u00e1kup-srv\r\n".encode(encoding))
+    repo.commit({})
+    assert repo.scan(denied="n\u00e1kup-srv")[0] == 1
+
+
 def test_a_short_local_address_is_found_and_code_is_not_a_host(repo: Repo) -> None:
     repo.commit({"a.py": "x = self.local.y + self.local_z + a.internal.b\nt = 12:30:45\n"})
     assert repo.scan()[0] == 0
-    repo.commit({"b.txt": "fd00" + "::1\n"})
-    assert repo.scan()[0] == 1
+    for address in ("fd00" + "::1", "2a02" + "::5", "fd12:3456" + "::/32"):
+        repo.base = repo.commit({"b.txt": "x\n"})
+        repo.commit({"b.txt": f"{address}\n"})
+        assert repo.scan()[0] == 1
 
 
 def test_what_the_lock_file_and_the_allowlist_may_hold(repo: Repo) -> None:
@@ -114,8 +123,17 @@ def test_what_the_lock_file_and_the_allowlist_may_hold(repo: Repo) -> None:
     assert repo.scan()[0] == 0
     repo.commit({"uv.lock": f"url = https://{LOCAL}/simple\n"})
     assert "uv.lock:1: internal-name" in repo.scan()[1]
-    repo.commit({"docs/leak_scan_allow.txt": f"{PRIVATE}\n"})
+    repo.commit({"docs/leak_scan_allow.txt": f"{PRIVATE}\n", "docs/my.lock": PRIVATE})
+    assert "docs/my.lock:1: address" in repo.scan()[1]
     assert "docs/leak_scan_allow.txt:1: address" in repo.scan()[1]
+
+
+def test_the_first_commit_is_read_whatever_the_settings(repo: Repo) -> None:
+    repo.git("config", "log.showRoot", "false")
+    repo.git("checkout", "-q", "--orphan", "new")
+    head = repo.commit({"a.txt": f"{SECRET}\n"})
+    refs = f"refs/heads/new {head} refs/heads/new {'0' * 40}\n"
+    assert repo.scan("--pre-push", "origin", stdin=refs)[0] == 1
 
 
 def test_a_line_removed_by_a_later_commit_is_still_public(repo: Repo) -> None:

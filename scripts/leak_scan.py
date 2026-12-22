@@ -41,6 +41,7 @@ from typing import Any
 ALLOW = Path(__file__).resolve().with_name("leak_scan_allow.txt")
 # The allowlist holds addresses by its nature; only the denylist applies to it.
 ALLOW_PATH = "scripts/leak_scan_allow.txt"
+LOCK_FILES = ("uv.lock",)
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 SHORTEST = 4  # a shorter entry of the denylist would match nearly every file
 ALLOWED_NETS = [
@@ -57,10 +58,10 @@ ALLOWED_NETS = [
 # A letter or ``_`` may stand next to an address: ``\\n`` in a string, ``backup_<address>``.
 IPV4 = re.compile(r"(?<!\d)(?<!\d\.)\d{1,3}(?:\.\d{1,3}){3}(?!\.?\d)")
 # At least three groups, the first with four digits (not a time, a MAC or ``a::b``), or a
-# short address of a local network.
+# short address that starts like a public (2000::/3) or a local one.
 IPV6 = re.compile(
     r"(?<![0-9a-f:])(?:[0-9a-f]{4}(?::{1,2}[0-9a-f]{1,4}){2,7}(?:::)?"
-    r"|(?:f[cd][0-9a-f]{2}|fe80)(?::{1,2}[0-9a-f]{1,4}){1,7})(?![0-9a-f:])"
+    r"|(?:[23][0-9a-f]{3}|f[cd][0-9a-f]{2}|fe80)(?::{1,2}[0-9a-f]{1,4}){1,7}(?:::)?)(?![0-9a-f:])"
 )
 HOST = r"(?<![\w.-])(?:[a-z0-9_-]+\.)+"
 ONLY_HOSTS = r"(?:home\.arpa|lan|corp|intra|localdomain)(?![a-z0-9])"
@@ -149,19 +150,27 @@ class Scan:
         )
 
 
+SETTINGS = ("-c", "core.quotePath=false", "-c", "log.showRoot=true")
+
+
 def git(*args: str) -> bytes:
     # A local ``git replace`` would show another commit than the push sends.
-    command = ["git", "--no-replace-objects", "-c", "core.quotePath=false", *args]
+    command = ["git", "--no-replace-objects", *SETTINGS, *args]
     run = subprocess.run(command, capture_output=True, check=False)  # noqa: S603
     if run.returncode:
         raise NotVerifiedError(f"git {args[0]} failed")  # stderr can name a branch or file
     return run.stdout
 
 
+SINGLE_BYTE = ("cp1250", "iso-8859-2", "cp1252")
+
+
 def text_of(raw: bytes) -> str:
-    """The text, with every other reading when it may be UTF-16 (an export of Windows). A
-    line of it can start in the middle of a character, so both offsets are read."""
+    """The text, with every other reading when it is not UTF-8 (an export of Windows). A
+    line of UTF-16 can start in the middle of a character, so both offsets are read."""
     text = raw.decode("utf-8", "replace")
+    if "\ufffd" in text:
+        text = "\n".join((text, *(raw.decode(code, "replace") for code in SINGLE_BYTE)))
     if b"\0" not in raw:
         return text
     wide = (raw[i:].decode(code, "replace") for i in (0, 1) for code in ("utf-16-le", "utf-16-be"))
@@ -200,7 +209,7 @@ def scan_diff(scan: Scan, label: str, diff: bytes, names: bytes) -> None:
         skip: tuple[str, ...] = ()
         if path == ALLOW_PATH:
             skip = ("address", "internal-name")
-        elif path.endswith(".lock"):  # full of versions with four parts
+        elif path.rsplit("/", 1)[-1] in LOCK_FILES:  # full of versions with four parts
             skip = ("address",)
         scan.check(f"{label} {scan.shown(path)}:{number}", line, skip=skip)
 
