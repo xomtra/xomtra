@@ -211,11 +211,7 @@ def test_a_file_name_with_special_characters_is_reported_without_them(clone: Clo
     assert not [x for x in output.splitlines() if not x.startswith("leak-scan: ")]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N338-1 (high): a UTF-16 file (Windows export, PowerShell '>') passes all rules",
-)
+# N338-1 (high), fixed in 0b78acf.
 @pytest.mark.parametrize("encoding", ["utf-16", "utf-16-le", "utf-16-be"])
 @pytest.mark.parametrize("rule", SAMPLES)
 def test_a_utf_16_file_is_read(clone: Clone, rule: str, encoding: str) -> None:
@@ -223,11 +219,7 @@ def test_a_utf_16_file_is_read(clone: Clone, rule: str, encoding: str) -> None:
     assert scan(clone)[0] != CLEAN
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N338-2 (medium): an address right after an escape, a letter or '_' is not seen",
-)
+# N338-2 (medium), fixed in 0b78acf.
 @pytest.mark.parametrize(
     "form", [r'"hosts:\n{}"', r'"a\t{}"', "backup_{}.tar", "{}_old"], ids=["n", "t", "pre", "post"]
 )
@@ -237,22 +229,14 @@ def test_an_address_glued_to_a_word_is_found(clone: Clone, form: str, address: s
     assert scan(clone)[0] != CLEAN
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N338-2 (medium): a local host name before a file extension or '_' is not seen",
-)
+# N338-2 (medium), fixed in 0b78acf.
 @pytest.mark.parametrize("form", ["{}.log", "{}.csv", "{}_old"])
 def test_a_host_name_in_the_name_of_an_export_is_found(clone: Clone, form: str) -> None:
     clone.commit("c", {form.format(NAME): b"x\n"})
     assert scan(clone)[0] != CLEAN
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N338-3 (low): git skips the remerge diff of a merge with three or more parents",
-)
+# N338-3 (low), fixed in 0b78acf.
 def test_a_line_added_by_hand_in_an_octopus_merge_is_read(clone: Clone) -> None:
     for side in ("one", "two"):
         clone.git("checkout", "-q", "-b", side, clone.start)
@@ -290,11 +274,7 @@ def test_refs_that_cannot_be_read_are_not_verified(clone: Clone, lines: str) -> 
     assert scan(clone, "--pre-push", "origin", stdin=lines)[0] == NOT_VERIFIED
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N338-4 (low): a pushed blob, tree or inner tag is not read, the scan says clean",
-)
+# N338-4 (low), fixed in 0b78acf.
 @pytest.mark.parametrize("kind", ["blob", "tree", "tag of a blob", "tag of a tag"])
 def test_an_object_that_is_no_commit_does_not_pass(clone: Clone, kind: str) -> None:
     clone.commit("bad", {"b.txt": f"{DENIED}\n".encode()})
@@ -309,11 +289,7 @@ def test_an_object_that_is_no_commit_does_not_pass(clone: Clone, kind: str) -> N
     assert pushed(clone, sha, "refs/tags/outer")[0] != CLEAN
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N338-5 (low): a local 'git replace' shows the scan another commit than is pushed",
-)
+# N338-5 (low), fixed in 0b78acf.
 def test_a_replaced_commit_is_read_as_it_is_pushed(clone: Clone) -> None:
     bad = clone.commit("bad", {"b.txt": f"{DENIED}\n".encode()})
     clone.git("reset", "-q", "--hard", clone.start)
@@ -415,11 +391,7 @@ def test_the_allowlist_never_overrides_the_denylist(clone: Clone) -> None:
     assert scan(clone, XOMTRA_LEAK_DENYLIST=allowed)[0] == FOUND
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N338-6 (medium): an entry behind a BOM or before a comment is silently never found",
-)
+# N338-6 (medium), fixed in 0b78acf.
 @pytest.mark.parametrize("text", [f"\ufeff{DENIED}\nother-entry\n", f"{DENIED}  # the backup\n"])
 def test_an_entry_never_goes_out_of_use_silently(clone: Clone, tmp_path: Path, text: str) -> None:
     clone.commit("c", {"x.txt": DENIED.encode()})
@@ -455,11 +427,7 @@ def test_a_range_that_cannot_be_read_is_not_verified(clone: Clone, revisions: st
     assert scan(clone, "--range", revisions)[0] == NOT_VERIFIED
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N338-7 (low): an empty BASE or HEAD gives a range of 0 commits, reported as clean",
-)
+# N338-7 (low), fixed in 0b78acf.
 @pytest.mark.parametrize("revisions", ["..HEAD", "HEAD.."])
 def test_half_a_range_is_not_verified(clone: Clone, revisions: str) -> None:
     clone.commit("c", {"x.txt": DENIED.encode()})

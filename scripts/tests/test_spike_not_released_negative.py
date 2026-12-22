@@ -162,11 +162,7 @@ def plant_published_image(root: Path) -> None:
     replace(root, ".github/workflows/ci.yml", old, f"{entry}\n          {old}")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N338-8 (medium): the check does not see this way of the spike into the release",
-)
+# N338-8 (medium), fixed in 0b78acf.
 @pytest.mark.parametrize(
     "plant",
     [
