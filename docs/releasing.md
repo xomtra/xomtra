@@ -87,7 +87,8 @@ git push origin v0.2.0
   that run. The checks that run only on pull requests (`PR_ONLY_CHECKS` in
   `scripts/release.py`) passed before the merge; a new one has to be added there.
 
-When the API cannot be read, `prepare` stops too; there is no switch to skip the check.
+When the API cannot be read, redirects or lists fewer runs or jobs than it counts,
+`prepare` stops too; there is no switch to skip the check.
 If GitHub never started the run or cancelled it, re-run it, or release from the next
 commit of `main`. No token is needed; `GITHUB_TOKEN` or `GH_TOKEN` raises the rate limit.
 Name the printed run in the release pull request.

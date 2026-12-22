@@ -4,7 +4,7 @@
 Written by another session than the change, without the helpers of its tests. The command
 runs with its real `prepare` in a real git repository and talks HTTP to a local server in
 place of the GitHub API. A refusal is the intended message, exit status 1 and not one
-changed byte. Known gaps are strict xfails that name their finding.
+changed byte.
 
 `mutate_release_green_main.py` checks that these tests catch deliberate errors.
 """
@@ -486,11 +486,6 @@ def test_the_jobs_of_the_chosen_run_count(world: World) -> None:
     world.refused("test (skipped)")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N343-1 (low): a list shorter than its total_count is taken as complete",
-)
 @pytest.mark.parametrize("listed", ["jobs", "runs"])
 def test_an_incomplete_list_is_no_proof(world: World, listed: str) -> None:
     """The API names more jobs or runs than it lists: the missing one may be red."""
@@ -498,11 +493,6 @@ def test_an_incomplete_list_is_no_proof(world: World, listed: str) -> None:
     world.refused("not verified")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N343-2 (low): a run without any publish job passes, its images do not exist",
-)
 def test_a_run_without_publish(world: World) -> None:
     world.api.jobs[10] = [job(name) for name in REQUIRED]
     world.refused("publish")
@@ -631,11 +621,6 @@ def test_a_refused_token_is_not_printed(
     assert world.api.seen[0][2] == f"Bearer {TOKEN}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N343-3 (medium): a token with a line break at its end is printed in the error",
-)
 @pytest.mark.parametrize("end", ["\n", "\r", "\r\n"], ids=repr)
 def test_a_token_with_a_line_break_is_not_printed(
     world: World, monkeypatch: pytest.MonkeyPatch, end: str
@@ -646,11 +631,6 @@ def test_a_token_with_a_line_break_is_not_printed(
     assert TOKEN not in out + err
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N343-4 (low): a redirect takes the token to another host",
-)
 def test_a_redirect_does_not_take_the_token_to_another_host(
     world: World, elsewhere: Server, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -668,11 +648,6 @@ def test_a_redirect_does_not_take_the_token_to_another_host(
     assert not any(received)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N343-4 (low): the answer of another host is taken as the answer of GitHub",
-)
 def test_the_answer_of_another_host_is_no_proof(world: World, elsewhere: Server) -> None:
     world.api.tip = OTHER
     lie = Api(tip=world.head)

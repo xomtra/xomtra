@@ -85,6 +85,7 @@ MUTATIONS = [
         'for j in jobs if j["conclusion"] != "success" and "publish" not in j["name"]',
     ),
     ("only the first page of a list", "        items += found\n", "        return found\n"),
+    ("no publish job", 'if not any(name.startswith("publish (")', 'if any(name == "publish ("'),
     # path 4: the required checks
     ("a missing required check", "name not in green or app not in", "app not in"),
     ("the app of a check", " or app not in (None, GITHUB_ACTIONS_APP)", ""),
@@ -121,11 +122,18 @@ MUTATIONS = [
         "        items += found\n    raise ReleaseError(",
         "        items += found\n    return items\n    raise ReleaseError(",
     ),
+    (
+        "a list shorter than its count",
+        'if key and answer["total_count"]',
+        'if False and answer["total_count"]',
+    ),
+    ("a redirect is followed", "if source != request.full_url:", "if not source:"),
+    ("a redirect takes the token", "request.add_unredirected_header(", "request.add_header("),
     ("no time limit", "timeout=30", "timeout=None"),
     (
         "the token is in the message",
         "GitHub API {path}: {err} (nothing",
-        "GitHub API {path} {headers}: {err} (nothing",
+        "GitHub API {path} {request.unredirected_hdrs}: {err} (nothing",
     ),
 ]
 

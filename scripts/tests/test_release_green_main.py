@@ -40,6 +40,13 @@ def _load() -> ModuleType:
 release = _load()
 
 
+class Response(io.BytesIO):
+    url = ""
+
+    def geturl(self) -> str:
+        return self.url
+
+
 class GitHub:
     """The answers of the API; a test changes the one it is about."""
 
@@ -71,7 +78,12 @@ class GitHub:
         }
         return run | changes
 
-    def urlopen(self, request: urllib.request.Request, timeout: float) -> io.BytesIO:
+    def urlopen(self, request: urllib.request.Request, timeout: float) -> Response:
+        response = Response(self.answer(request))
+        response.url = request.full_url
+        return response
+
+    def answer(self, request: urllib.request.Request) -> bytes:
         self.requests.append(request)
         url = urlsplit(request.full_url)
         assert url.netloc == "api.github.com"
@@ -80,7 +92,7 @@ class GitHub:
         for part, failure in self.fail.items():
             if part in path:
                 if isinstance(failure, bytes):
-                    return io.BytesIO(failure)
+                    return failure
                 raise failure
         # One item per page: an item on a later page must not be missed.
         page = int(query.get("page", ["1"])[0])
@@ -88,9 +100,9 @@ class GitHub:
         if path == "git/ref/heads/main":
             answer = {"object": {"sha": self.tip}}
         elif path == "actions/runs":
-            answer = {"workflow_runs": self.runs[page - 1 : page]}
+            answer = {"total_count": len(self.runs), "workflow_runs": self.runs[page - 1 : page]}
         elif path == "actions/runs/7/jobs":
-            answer = {"jobs": self.jobs[page - 1 : page]}
+            answer = {"total_count": len(self.jobs), "jobs": self.jobs[page - 1 : page]}
         elif path == "rules/branches/main":
             rules = [
                 {"type": "deletion"},
@@ -105,7 +117,7 @@ class GitHub:
             answer = rules[page - 1 : page]
         else:
             raise AssertionError(path)
-        return io.BytesIO(json.dumps(answer).encode())
+        return json.dumps(answer).encode()
 
 
 @pytest.fixture
@@ -228,6 +240,21 @@ def test_a_token_is_used_when_set(
     monkeypatch.setenv(name, "t")
     assert release.main(["prepare", "0.2.0"]) == 0
     assert {r.get_header("Authorization") for r in github.requests} == {"Bearer t"}
+
+
+@pytest.mark.parametrize("token", ["secret\nX: y", "secret\x00", "secr\u00e9t", "secret\r\n y"])
+def test_a_malformed_token_is_refused_and_not_printed(
+    github: GitHub,
+    prepared: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    token: str,
+) -> None:
+    monkeypatch.setattr(release.os, "environ", {"GITHUB_TOKEN": token})
+    assert release.main(["prepare", "0.2.0"]) == 1
+    out, err = capsys.readouterr()
+    assert "secr" not in out + err
+    assert (prepared, github.requests) == ([], [])
 
 
 def test_the_other_commands_do_not_ask_github(github: GitHub) -> None:

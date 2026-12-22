@@ -498,17 +498,24 @@ def prepare(
 def _api(path: str) -> Any:
     """GET ``path`` of the repository from the GitHub API; any failure is a ReleaseError."""
     headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
-    if token := os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN"):
-        headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(f"{API_URL}/{path}", headers=headers)  # noqa: S310 - fixed https URL
+    if token := (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip():
+        # http.client would print a value that it refuses.
+        if not (token.isascii() and token.isprintable()):
+            raise ReleaseError("GITHUB_TOKEN or GH_TOKEN holds characters that no token has")
+        # Unredirected: a redirect never takes the token along.
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
     try:
         with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 - fixed https URL
-            return json.load(response)
+            source, answer = response.geturl(), json.load(response)
     except (OSError, http.client.HTTPException, ValueError) as err:
         raise ReleaseError(
             f"the CI of main is not verified, GitHub API {path}: {err} (nothing was changed; "
             "try again later, or set GITHUB_TOKEN when the rate limit is reached)"
         ) from err
+    if source != request.full_url:
+        raise ReleaseError(f"the CI of main is not verified, GitHub API {path}: redirected")
+    return answer
 
 
 def _api_pages(path: str, key: str | None = None) -> list[Any]:
@@ -520,6 +527,9 @@ def _api_pages(path: str, key: str | None = None) -> list[Any]:
         if not isinstance(found, list):
             raise TypeError(f"{path}: not a list")
         if not found:
+            # A list of runs or jobs says how many there are; a missing one may be red.
+            if key and answer["total_count"] != len(items):
+                raise ValueError(f"{path}: {len(items)} of {answer['total_count']} listed")
             return items
         items += found
     raise ReleaseError(f"the CI of main is not verified, GitHub API {path}: too many pages")
@@ -582,6 +592,8 @@ def _green_run(sha: str) -> str:
             f"required checks without a green job in the CI of main: {', '.join(missing)}: {url} "
             "(a check that runs only on pull requests belongs to PR_ONLY_CHECKS)"
         )
+    if not any(name.startswith("publish (") for name in green):
+        raise ReleaseError(f"the CI of main has no publish job, so no images: {url}")
     return url
 
 
