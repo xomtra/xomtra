@@ -212,11 +212,12 @@ def test_nothing_but_the_expected_requests_leaves_the_connector(
     assert pull == Pull(ROWS, [])
     lines = [request.split("\r\n")[0] for request in requests]
     query = "format=object&orderby=id&offset={}&limit=4"
+    look_up = ["GET /base/reports HTTP/1.1", f"GET /base/reports/{REPORT} HTTP/1.1"]
     assert lines == [
-        "GET /base/reports HTTP/1.1",
-        f"GET /base/reports/{REPORT} HTTP/1.1",
+        *look_up,
         f"GET /base/datasets/{DATA}/data?{query.format(0)} HTTP/1.1",
         f"GET /base/datasets/{DATA}/data?{query.format(4)} HTTP/1.1",
+        *look_up,  # still the same report
     ]
     for request in requests:
         head, body = request.split("\r\n\r\n")
@@ -309,7 +310,7 @@ def test_no_spelling_of_an_address_turns_tls_off(url: str) -> None:
 
 def test_the_connector_offers_no_option_about_tls() -> None:
     options = list(inspect.signature(ReportApi).parameters)
-    assert options == ["base_url", "token", "ca_file", "limits", "sleep"]
+    assert options == ["base_url", "token", "approved", "ca_file", "limits", "sleep"]
 
 
 @pytest.mark.parametrize("way", ["subclass", "instance"])
@@ -323,7 +324,7 @@ def test_the_connector_has_no_way_to_send_the_token_in_the_clear(way: str) -> No
         try:
             if way == "subclass":
                 kind = type("Plain", (ReportApi,), {"_scheme": "http"})
-                api = kind(f"http://127.0.0.1:{port}", TOKEN, limits=QUICK)
+                api = kind(f"http://127.0.0.1:{port}", TOKEN, APPROVED, limits=QUICK)
             else:
                 api = ReportApi(f"https://127.0.0.1:{port}", TOKEN, APPROVED, limits=QUICK)
                 vars(api)["_tls"] = None

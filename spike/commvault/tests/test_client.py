@@ -431,7 +431,14 @@ def test_the_environment_cannot_ask_for_the_keys_of_the_connection(
 
 @pytest.mark.parametrize(
     "sql",
-    ["", made_up_sql("clients") + " OR 1 = 1", made_up_sql("clients").replace("\n", " "), None, 5],
+    [
+        "",
+        made_up_sql("clients") + " OR 1 = 1",
+        made_up_sql("clients").replace("\n", " "),
+        "\ud800",
+        None,
+        5,
+    ],
 )
 def test_a_report_with_other_sql_is_not_read(api: FakeApi, sql: Any) -> None:
     api.reports["clients"].sql = sql
