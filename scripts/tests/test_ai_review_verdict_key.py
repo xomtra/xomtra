@@ -6,6 +6,7 @@ thing changes that the verdict depends on, and the verdict must not be kept. A m
 the base is no such thing (ADR 143): the model reads only the diff.
 """
 
+import ast
 import hashlib
 import importlib.util
 import json
@@ -367,6 +368,46 @@ def test_one_reader_is_no_review_of_a_strict_pr(world: World, answers: list[Any]
     status, out = world.run("pull_request")
     assert status == 1
     assert "xomtra-review-state" not in out
+
+
+def test_the_limit_of_two_readers_is_known(world: World) -> None:
+    """The accepted limit (ADR 143): what both readers miss, the approval does not find."""
+    world.pr["labels"] = SECURITY
+    world.push()  # afterwards the model would report a finding of high severity
+    assert world.findings == [HIGH]
+    status, out = world.review()
+    assert (status, world.model_calls) == (0, 0)
+    assert "the verdict of run 1 stands" in out
+
+
+def test_every_place_that_decides_on_a_kept_verdict_is_listed() -> None:
+    """A new place that keeps a verdict or asks whether a pull request is strict fails here
+    until it has its tests (MOST kap. 8, ADR 143)."""
+    watched = {"strict", "is_strict", "changes_github", "foreign_base", "full_run", "reviews"}
+    tree = ast.parse((SCRIPTS / "ai_review.py").read_text())
+    places = {
+        (node.id, function.name)
+        for function in tree.body
+        if isinstance(function, ast.FunctionDef)
+        for node in ast.walk(function)
+        if isinstance(node, ast.Name) and node.id in {*watched, "STRICT_READS"}
+    }
+    assert places == {
+        ("strict", "failed"),  # an outage fails a strict one
+        ("strict", "is_strict"),
+        ("is_strict", "acknowledge"),  # also needs the maintainer's approval
+        ("is_strict", "review_off"),  # the switch has no effect
+        ("is_strict", "review_skip"),  # approval and 24 hours
+        ("is_strict", "main"),  # two readers
+        ("STRICT_READS", "main"),
+        ("reviews", "main"),
+        ("changes_github", "own_review"),  # no verdict is kept
+        ("changes_github", "foreign_review"),
+        ("full_run", "own_review"),
+        ("full_run", "foreign_review"),
+        ("foreign_base", "full_run"),
+        ("foreign_base", "known_high"),
+    }
 
 
 def test_the_approval_of_a_strict_pr_calls_no_reader(world: World) -> None:
