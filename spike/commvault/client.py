@@ -81,6 +81,8 @@ class ReportApi:
         self._host, self._port, self._base = url.hostname, url.port or 443, url.path.rstrip("/")
         self._token, self._limits, self._sleep = token, limits or Limits(), sleep
         self._tls = ssl.create_default_context(cafile=ca_file)
+        # Or SSLKEYLOGFILE would write the keys to a file (typeshed does not know the None).
+        self._tls.keylog_filename = None  # type: ignore[assignment]
 
     def __repr__(self) -> str:
         return "ReportApi(...)"
@@ -115,6 +117,8 @@ class ReportApi:
             # not show that one row went and another came.
             if total is not None and (count, page.get("cacheId")) != (total, run):
                 raise SourceError(f"{dataset.name}: the report changed between the pages")
+            if total is not None and not run:
+                raise SourceError(f"{dataset.name}: nothing says that the pages are of one run")
             total, run = count, page.get("cacheId")
             if len(records) > limits.page_rows or len(pull.rows) + len(records) > total:
                 raise SourceError(f"{dataset.name}: more rows in an answer than asked for")

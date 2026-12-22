@@ -397,3 +397,31 @@ def test_a_slow_handshake_is_given_up() -> None:
         assert time.monotonic() - begin < 1.5
         done.set()
         thread.join()
+
+
+def test_pages_without_a_mark_of_their_run_are_refused(
+    api: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = api.data
+
+    def data(report: Any, query: dict[str, str]) -> tuple[int, Any]:
+        status, body = real(report, query)
+        del body["cacheId"]
+        return status, body
+
+    monkeypatch.setattr(api, "data", data)
+    assert client(api.url).pull(CLIENTS).rows == TABLES["clients"]  # one page needs none
+    with pytest.raises(SourceError, match="of one run"):
+        client(api.url, Limits(seconds=5, page_rows=30)).pull(CLIENTS)
+
+
+def test_the_environment_cannot_ask_for_the_keys_of_the_connection(
+    certificate: tuple[Path, ssl.SSLContext], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    cert, context = certificate
+    log = tmp_path / "keys"
+    monkeypatch.setenv("SSLKEYLOGFILE", str(log))
+    refused = pytest.raises(SourceError, match="0 reports")
+    with server(lambda h: send(h, b"[]"), context) as (url, _), refused:
+        client(url, ca_file=cert).pull(CLIENTS)
+    assert "SECRET" not in (log.read_text() if log.exists() else "")
