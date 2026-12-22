@@ -105,16 +105,13 @@ def approval(
     return {"user": {"login": who}, "commit_id": sha, "state": state, "submitted_at": ts(-age)}
 
 
-TIP = "b" * 40  # the tip of main
-
-
 def with_key(notes: Any, pull: dict[str, Any]) -> Any:
     """The counts of a run with the key of its verdict (ADR 134 point 2E), given for the
     pull request as it is: each test then breaks only what it names. The key itself:
     test_ai_review_verdict_key.py."""
     if not isinstance(notes, list):
         return notes
-    key = ai.verdict_key(pull, "+x\n", TIP)
+    key = ai.verdict_key(pull, "+x\n")
     return [
         {**n, "message": f"{n['message']} {key}"}
         if isinstance(n, dict) and isinstance(n.get("message"), str)
@@ -181,7 +178,7 @@ def drive(
         n = int(re.search(r"[?&]page=(\d+)", path).group(1)) if "page=" in path else 1
         return items[(n - 1) * 100 : n * 100]
 
-    def fake_github(  # noqa: PLR0911, PLR0912 - one branch per endpoint
+    def fake_github(  # noqa: PLR0911 - one branch per endpoint
         method: str, path: str, body: Any = None, accept: str | None = None
     ) -> Any:
         if accept and "diff" in accept:
@@ -206,8 +203,6 @@ def drive(
             return {"total_count": len(runs), "check_runs": runs}
         if path.endswith("/pulls/7"):
             return env.pull()
-        if path.endswith("/git/ref/heads/main"):
-            return {"object": {"sha": TIP}}
         found = re.search(r"/check-runs/(\d+)/annotations", path)
         if found:  # the counts of a run of the model (a full run, MOST 6.4)
             counts = env.notes.get(int(found.group(1)))
@@ -229,7 +224,8 @@ def drive(
         return {**answer, "model": "fake", "tokens": (1, 1)}
 
     monkeypatch.setattr(ai, "github", fake_github)
-    monkeypatch.setattr(ai, "review", fake_review)
+    # These tests count reviews, not their readers (ADR 143): test_ai_review_verdict_key.py.
+    monkeypatch.setattr(ai, "reviews", lambda pr, diff, _n: fake_review(ai.prompt(pr, diff)))
     if event:
         name, payload, where = event
         where.write_text(json.dumps(payload))

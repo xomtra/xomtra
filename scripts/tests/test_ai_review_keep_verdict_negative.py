@@ -121,16 +121,13 @@ class UnexpectedCallError(RuntimeError):
     xfail nor the mutation check can take a broken fake for the requirement."""
 
 
-TIP = "b" * 40  # the tip of main
-
-
 def with_key(notes: Any, pull: dict[str, Any]) -> Any:
     """The counts of a run with the key of its verdict (ADR 134 point 2E), given for the
     pull request as it is: each test then breaks only what it names. The key itself:
     test_ai_review_verdict_key.py."""
     if not isinstance(notes, list):
         return notes
-    key = ai.verdict_key(pull, "+x\n", TIP)
+    key = ai.verdict_key(pull, "+x\n")
     return [
         {**n, "message": f"{n['message']} {key}"}
         if isinstance(n, dict) and isinstance(n.get("message"), str)
@@ -157,7 +154,7 @@ class Api:
         self.calls: list[str] = []
         self.model_calls = 0
 
-    def __call__(  # noqa: PLR0911, PLR0912 - one branch per endpoint
+    def __call__(  # noqa: PLR0911 - one branch per endpoint
         self, method: str, path: str, body: Any = None, accept: str | None = None
     ) -> Any:
         self.calls.append(path)
@@ -185,8 +182,6 @@ class Api:
             return self.runs[run_id] if run_id in self.runs else actions_run()
         if path.endswith("/pulls/7"):
             return self.pull()
-        if path.endswith(f"/git/ref/heads/{self.base}"):
-            return {"object": {"sha": TIP}}
         if "/pulls/7/files?" in path:
             return self.files if "page=1" in path else []
         # comments, events, reviews, commits: nothing there
@@ -241,7 +236,8 @@ def drive(
         return {**answer, "model": "fake", "tokens": (1, 1)}
 
     monkeypatch.setattr(ai, "github", api)
-    monkeypatch.setattr(ai, "review", fake_review)
+    # These tests count reviews, not their readers (ADR 143): test_ai_review_verdict_key.py.
+    monkeypatch.setattr(ai, "reviews", lambda pr, diff, _n: fake_review(ai.prompt(pr, diff)))
     status = ai.main()
     return status, capsys.readouterr().out
 
@@ -577,21 +573,21 @@ def test_an_acknowledged_green_is_not_kept_without_the_label(monkeypatch, capsys
 @pytest.mark.parametrize(
     ("labels", "files"),
     [
-        (["security"], []),
-        (["Security"], []),
         ([], [{"filename": ".github/workflows/ai-review.yml"}]),
-        ([], [{"filename": "scripts/ai_review.py"}]),
+        (["security"], [{"filename": ".github/CODEOWNERS"}]),
         ([], [{"filename": "docs/x.md", "previous_filename": ".github/workflows/x.yml"}]),
     ],
 )
-def test_a_strict_pr_never_keeps_a_verdict(monkeypatch, capsys, tmp_path, labels, files) -> None:
-    # A strict PR may change ai-review.yml, whose copy of the PR wrote the counts.
+def test_a_pr_that_changes_github_never_keeps_a_verdict(
+    monkeypatch, capsys, tmp_path, labels, files
+) -> None:
+    # It may change ai-review.yml, whose copy of the PR wrote the counts (ADR 143).
     api = green(labels=labels, files=files)
     status, out = drive(monkeypatch, capsys, tmp_path, api)
     assert reviewed_again(api, status, out)
 
 
-def test_an_unreadable_list_of_files_counts_as_strict(monkeypatch, capsys, tmp_path) -> None:
+def test_an_unreadable_list_of_files_keeps_nothing(monkeypatch, capsys, tmp_path) -> None:
     api = green(broken={"/pulls/7/files?": RuntimeError("HTTP 502")})
     status, out = drive(monkeypatch, capsys, tmp_path, api)
     assert reviewed_again(api, status, out)

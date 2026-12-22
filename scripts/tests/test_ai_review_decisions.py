@@ -62,16 +62,13 @@ def approval(commit: str = HEAD, state: str = "APPROVED", hours_ago: float = 1) 
     return {"user": OWNER, "commit_id": commit, "state": state, "submitted_at": at}
 
 
-TIP = "b" * 40  # the tip of main
-
-
 def with_key(notes: Any, pull: dict[str, Any]) -> Any:
     """The counts of a run with the key of its verdict (ADR 134 point 2E), given for the
     pull request as it is: each test then breaks only what it names. The key itself:
     test_ai_review_verdict_key.py."""
     if not isinstance(notes, list):
         return notes
-    key = ai.verdict_key(pull, "+x\n", TIP)
+    key = ai.verdict_key(pull, "+x\n")
     return [
         {**n, "message": f"{n['message']} {key}"}
         if isinstance(n, dict) and isinstance(n.get("message"), str)
@@ -159,8 +156,6 @@ class Fake:
             return self.reviews if page == 1 else []
         if "/files" in path:
             return self.files if page == 1 else []
-        if path.endswith("/git/ref/heads/main"):
-            return {"object": {"sha": TIP}}
         return self.pull()
 
     def pull(self) -> dict[str, Any]:
@@ -205,7 +200,8 @@ def drive(
         return {**ai.parse(json.dumps(answer)), "model": "claude-haiku-5-5", "tokens": (1, 1)}
 
     monkeypatch.setattr(ai, "github", fake)
-    monkeypatch.setattr(ai, "review", fake_review)
+    # These tests count reviews, not their readers (ADR 143): test_ai_review_verdict_key.py.
+    monkeypatch.setattr(ai, "reviews", lambda pr, diff, _n: fake_review(ai.prompt(pr, diff)))
     status = ai.main()
     return status, capsys.readouterr().out, calls
 
@@ -536,7 +532,7 @@ def test_the_counts_have_one_reader() -> None:
     # keeps a verdict, only for a check run that is the job ai-review of a run of this
     # workflow (of_this_workflow, docs/security.md).
     assert code.count("/annotations") == 2
-    assert code.count("model_verdict(") == 2  # the definition and full_run()
+    assert code.count("model_verdict(") == 3  # the definition, full_run() and known_high()
     assert code.count("flagged(") == 2  # the definition and rounds()
     assert code.count("rounds(") == 2  # the definition and rounds_note()
     assert code.count("rounds_note(") == 2  # the definition and finish()
@@ -687,12 +683,11 @@ def test_a_review_by_another_account_after_no_full_run_fails_without_the_model(
 @pytest.mark.parametrize(
     ("labels", "files"),
     [
-        (["security"], [{"filename": "docs/a.md", "additions": 1, "deletions": 0}]),
         (["infra"], [{"filename": ".github/workflows/ci.yml", "additions": 1, "deletions": 0}]),
-        (["infra"], [{"filename": "scripts/ai_review.py", "additions": 1, "deletions": 0}]),
+        (["security"], [{"filename": ".github/a.yml", "additions": 1, "deletions": 0}]),
     ],
 )
-def test_a_review_by_another_account_never_keeps_a_verdict_on_a_strict_pr(
+def test_a_review_by_another_account_never_keeps_a_verdict_of_a_pr_that_changes_github(
     monkeypatch, capsys, tmp_path, labels, files
 ) -> None:
     fake = Fake(
@@ -703,7 +698,7 @@ def test_a_review_by_another_account_never_keeps_a_verdict_on_a_strict_pr(
     )
     status, out, calls = foreign(monkeypatch, capsys, tmp_path, fake, [])
     assert (status, calls) == (1, [])
-    assert "strict PR" in out
+    assert "no verdict to keep: it changes .github/" in out
     assert "the verdict of run" not in out
 
 
@@ -835,12 +830,13 @@ def test_a_review_of_the_maintainer_never_keeps_a_check_run_that_is_no_job_of_th
     ("labels", "files"),
     [
         (["infra"], [{"filename": ".github/workflows/ai-review.yml"}]),  # its own workflow
-        (["infra"], [{"filename": "scripts/ai_review.py"}]),
         (["infra"], [{"filename": "x.py", "previous_filename": ".github/workflows/a.yml"}]),
-        (["infra", "security"], [{"filename": "docs/a.md"}]),
+        (["infra", "security"], [{"filename": ".github/CODEOWNERS"}]),
     ],
 )
-def test_a_strict_pr_never_keeps_a_verdict(monkeypatch, capsys, tmp_path, labels, files) -> None:
+def test_a_pr_that_changes_github_never_keeps_a_verdict(
+    monkeypatch, capsys, tmp_path, labels, files
+) -> None:
     # A PR that may change ai-review.yml ran its own copy, which wrote the counts.
     fake = Fake(
         labels=labels,

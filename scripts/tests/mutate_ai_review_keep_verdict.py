@@ -25,13 +25,13 @@ TESTS = ("test_ai_review_keep_verdict_negative.py", "test_ai_review_verdict_key.
 MUTATIONS = [
     (
         "decision labels ignored",
-        "    if has(labels, ACK_LABEL) or has(labels, SKIP_LABEL) or is_strict(",
-        "    if is_strict(",
+        "    if has(labels, ACK_LABEL) or has(labels, SKIP_LABEL) or changes_github(",
+        "    if changes_github(",
     ),
     (
         "only risk-ack counts",
-        " or has(labels, SKIP_LABEL) or is_strict(",
-        " or is_strict(",
+        " or has(labels, SKIP_LABEL) or changes_github(",
+        " or changes_github(",
     ),
     ("an unfinished run is kept", 'done = last.get("status") == "completed"', "done = True"),
     # "any conclusion is kept" left out since the counts must agree with the conclusion
@@ -142,23 +142,49 @@ MUTATIONS = [
         " for j",
     ),
     (
-        "a strict PR keeps the verdict",
-        " or has(labels, SKIP_LABEL) or is_strict(repo, number, labels):",
+        "a PR that changes .github/ keeps the verdict",
+        " or has(labels, SKIP_LABEL) or changes_github(repo, number):",
         " or has(labels, SKIP_LABEL):",
     ),
-    # The key of the verdict (ADR 134 point 2E).
+    (
+        "a file moved out of .github/ is not seen",
+        'for name in (f["filename"], f.get("previous_filename") or ""):\n'
+        '                if name.startswith(".github/"):',
+        'for name in (f["filename"],):\n                if name.startswith(".github/"):',
+    ),
+    (
+        "an unreadable list of files keeps the verdict",
+        'return f"the list of its files could not be read ({type(err).__name__})"',
+        "return None",
+    ),
+    # Two readers of a strict pull request (ADR 143) and an outage (N344-1).
+    (
+        "a strict PR has one reader",
+        "reads = STRICT_READS if is_strict(repo, number, labels) else 1",
+        "reads = 1",
+    ),
+    (
+        "only the findings of the first reader count",
+        "**{name: [item for r in results for item in r[name]] for name in lists},",
+        "**{name: first[name] for name in lists},",
+    ),
+    (
+        "one line acknowledges any number of findings",
+        '                acks[f.get("read")].remove(m)\n',
+        "",
+    ),
+    (
+        "an outage passes a commit with a high finding",
+        "blocked = blocked or known_high(repo, number, pr)",
+        "blocked = blocked or None",
+    ),
+    # The key of the verdict (ADR 134 point 2E, ADR 143).
     ("the key is not compared", "        if changed:\n", "        if False:\n"),
     (
         "a missing or malformed key matches",
         '        return ["what it was given for is not known"]',
         "        return []",
     ),
-    (
-        "the base of the pull request instead of the tip",
-        'return str(github("GET", f"/repos/{repo}/git/ref/heads/{ref}")["object"]["sha"])',
-        'return str(pr["base"]["sha"])',
-    ),
-    ("the tip is not in the key", '"base": tip,', '"base": "0" * 40,'),
     ("the script is not in the key", '"script": digest(files),', '"script": digest(""),'),
     (
         "the lock file is not in the key",

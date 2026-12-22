@@ -343,7 +343,8 @@ def test_the_model_cannot_write_a_state_annotation(monkeypatch, capsys, where) -
         monkeypatch.setitem(ANSWER, where, payload)
     _, out, _ = drive(monkeypatch, capsys, api, [f])
     states = [a for a in annotations_of(out) if a["title"] == STATE]
-    assert [a["message"] for a in states] == ["high=0 medium=1 low=0"]
+    # The key of the verdict follows the counts (ADR 134 point 2E).
+    assert [a["message"].split(" head=")[0] for a in states] == ["high=0 medium=1 low=0"]
 
 
 def test_a_merge_from_the_base_branch_is_no_round(monkeypatch, capsys) -> None:
