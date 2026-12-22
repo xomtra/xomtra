@@ -118,9 +118,9 @@ listed in the [ADR index](adr/README.md).
     until the job of the last push or label change is re-run. Such a review never calls the
     model, so nobody outside can spend the budget of the review. The maintainer's review
     keeps the verdict of the model too (approval waits seconds, not minutes); it reviews
-    again when the pull request changes `.github/`, with `risk-ack` or `review-skip`, or
-    when no finished review of the commit by the model exists. Either keeps a verdict only
-    when nothing it depends on has changed: the head commit, the script, its brief and lock
+    again when the pull request changes `.github/` or its base branch ever changed, with
+    `risk-ack` or `review-skip`, or when no finished review of the commit by the model
+    exists. Either keeps a verdict only when nothing it depends on has changed: the head commit, the script, its brief and lock
     file, the model and effort, the title, description and labels, and the diff. A merge
     into `main` does not end it (ADR 143). Otherwise a red verdict
     stays red after the approval; a new commit or `risk-ack` changes it. A comment alone

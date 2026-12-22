@@ -70,6 +70,10 @@ class World:
         self.files: list[dict[str, Any]] = []
         self.comments: list[dict[str, Any]] = []
         self.posted = ""
+        self.events: list[dict[str, Any]] = []
+        self.actions: dict[str, Any] = {}
+        self.run_id = "9"
+        self.url = "https://github.com/o/r/actions/runs/1/job/1"
 
     def __call__(  # noqa: PLR0911 - one answer per endpoint
         self, method: str, path: str, body: Any = None, accept: str | None = None
@@ -85,25 +89,30 @@ class World:
             return self.comments
         if "page=1" in path and "/issues/7/events?" in path:
             label = {"event": "labeled", "id": 1, "label": {"name": "risk-ack"}}
-            return [{**label, "actor": {"login": MAINTAINER}}]
+            return [{**label, "actor": {"login": MAINTAINER}}, *self.events]
         if "page=1" in path and "/pulls/7/reviews?" in path:
             user = {"login": MAINTAINER}
             return [{"user": user, "commit_id": HEAD, "state": "APPROVED"}]
         if path == "/repos/o/r/pulls/7":
             return json.loads(json.dumps(self.pr))
         if path.startswith(f"/repos/o/r/commits/{HEAD}/check-runs?"):
-            url = "https://github.com/o/r/actions/runs/1/job/1"
             app = {"slug": "github-actions"}
             run = {"id": 1, "status": "completed", "conclusion": self.conclusion, "app": app}
-            return {"check_runs": [{**run, "details_url": url}]}
+            return {"check_runs": [{**run, "details_url": self.url}]}
         if "/check-runs/1/annotations" in path:
             title = "xomtra-review-state"
             return [] if self.note is None else [{"title": title, "message": self.note}]
         if "/actions/runs/1/jobs" in path:
-            return {"jobs": [{"id": 1, "name": "ai-review"}]}
+            # Without filter=all only the jobs of the latest attempt, here a later one.
+            jobs = [{"id": 1, "name": "ai-review"}] if "filter=all" in path else []
+            return {"jobs": jobs}
         if path.endswith("/actions/runs/1"):
             pulls = [{"number": 7, "base": {"ref": "main"}}]
-            return {"path": ".github/workflows/ai-review.yml", "pull_requests": pulls}
+            return {
+                "path": ".github/workflows/ai-review.yml",
+                "pull_requests": pulls,
+                **self.actions,
+            }
         return []
 
     def run(self, event: str, who: str = "") -> tuple[int, str]:
@@ -131,7 +140,7 @@ class World:
             "GITHUB_REPOSITORY": "o/r",
             "PR_NUMBER": "7",
             "ANTHROPIC_API_KEY": "k",
-            "GITHUB_RUN_ID": "9",
+            "GITHUB_RUN_ID": self.run_id,
             "GITHUB_EVENT_NAME": event,
             "GITHUB_EVENT_PATH": str(where),
             "GITHUB_WORKFLOW_REF": "o/r/.github/workflows/ai-review.yml@refs/pull/7/merge",
@@ -176,6 +185,43 @@ def test_the_same_key_keeps_the_verdict(world: World, who: str, before: list[Any
 def test_a_merge_into_the_base_keeps_the_verdict(world: World) -> None:
     world.push()
     world.pr["base"]["sha"] = "a" * 40
+    assert world.review()[0] == 0
+    assert world.model_calls == 0
+
+
+def other_base(world: World) -> None:
+    pulls = [{"number": 7, "base": {"ref": "main"}}, {"number": 8, "base": {"ref": "side"}}]
+    world.actions = {"pull_requests": pulls}
+
+
+def older_than_the_pr(world: World) -> None:
+    world.pr["created_at"] = "2026-12-22T11:00:00Z"
+    world.actions = {"created_at": "2026-12-22T10:59:59Z"}
+
+
+BASES: dict[str, Callable[[World], Any]] = {
+    "changed by hand": lambda w: w.events.append({"event": "base_ref_changed"}),
+    "changed by GitHub": lambda w: w.events.append({"event": "automatic_base_change_succeeded"}),
+    "a run older than the pull request": older_than_the_pr,
+    "a pull request of the branch into another base": other_base,
+}
+
+
+@pytest.mark.parametrize("case", BASES)
+@pytest.mark.parametrize("who", [MAINTAINER, STRANGER])
+def test_a_verdict_perhaps_given_for_another_base_is_not_kept(
+    world: World, case: str, who: str
+) -> None:
+    # N344-4: the workflow and the script of a run come from the base it was started for.
+    world.push()
+    BASES[case](world)
+    assert world.review(who)[0] == 1
+    assert world.model_calls == (who == MAINTAINER)
+
+
+def test_a_run_of_this_pull_request_is_kept(world: World) -> None:
+    world.push()
+    world.pr["created_at"] = world.actions["created_at"] = "2026-12-22T11:00:00Z"
     assert world.review()[0] == 0
     assert world.model_calls == 0
 
@@ -328,9 +374,12 @@ def test_the_approval_of_a_strict_pr_calls_no_reader(world: World) -> None:
         ([[HIGH], [HIGH]], 1, 0),  # the same finding of both readers
         ([[HIGH, HIGH], [HIGH]], 1, 1),  # a second one of one reader stays blocking
         ([[HIGH, HIGH], [HIGH]], 2, 0),
+        ([[HIGH], [{**HIGH, "line": 90}]], 1, 1),  # another line, another finding (N344-3)
+        ([[HIGH], [{**HIGH, "title": "u"}]], 1, 1),  # as is another title
+        ([[HIGH], [{**HIGH, "title": "u"}]], 2, 0),
     ],
 )
-def test_an_acknowledgement_counts_for_each_reader(
+def test_one_line_acknowledges_one_finding(
     world: World, answers: list[Any], lines: int, status: int
 ) -> None:
     world.pr["labels"] = [*SECURITY, {"name": "risk-ack"}]
@@ -342,10 +391,11 @@ def test_an_acknowledgement_counts_for_each_reader(
     assert world.run("pull_request")[0] == status
 
 
-def test_the_comment_prints_the_lines_one_reader_needs(world: World) -> None:
-    world.pr["labels"], world.answers = SECURITY, [[HIGH, HIGH], [HIGH]]
+def test_the_comment_prints_one_line_per_finding(world: World) -> None:
+    other = {**HIGH, "title": "u"}
+    world.pr["labels"], world.answers = SECURITY, [[HIGH, HIGH], [HIGH, other]]
     world.run("pull_request")
-    assert world.posted.count("/risk-ack ") == 2
+    assert world.posted.count("/risk-ack ") == 3  # one shared by both readers
     assert "Findings of 2 independent reads" in world.posted
 
 
@@ -377,6 +427,31 @@ def test_an_outage_after_a_review_without_a_high_finding_passes(world: World) ->
     world.pr["body"] = "Other"
     world.answers = [Overloaded("x")]
     assert world.review()[0] == 0
+
+
+def test_an_outage_at_a_repeated_run_knows_its_first_attempt(world: World) -> None:
+    world.findings = [HIGH]
+    world.push()
+    world.run_id = "1"  # a re-run keeps the id of its run (N344-2)
+    world.answers = [Overloaded("x")]
+    assert world.run("pull_request")[0] == 1
+
+
+NOT_THIS_PR: dict[str, Callable[[World], Any]] = {
+    "no run of Actions": lambda w: setattr(w, "url", "https://github.com/o/r/runs/1"),
+    "a run into another base": lambda w: w.actions.update(
+        pull_requests=[{"number": 7, "base": {"ref": "side"}}]
+    ),
+}
+
+
+@pytest.mark.parametrize("case", NOT_THIS_PR)
+def test_a_high_finding_elsewhere_does_not_block_in_an_outage(world: World, case: str) -> None:
+    world.findings = [HIGH]
+    world.push()
+    NOT_THIS_PR[case](world)
+    world.answers = [Overloaded("x")]
+    assert world.run("pull_request")[0] == 0
 
 
 def test_the_key_names_hashes_only(world: World) -> None:

@@ -38,8 +38,8 @@ MUTATIONS = [
     # (7dce6c6+): a cancelled run is then kept only as red, never as green (fail-closed).
     (
         "a run of any workflow is kept",
-        "        if not of_this_workflow(repo, last, number, base):\n            return None\n",
-        "",
+        "if not of_this_workflow(repo, last, number, base) or base_changed(",
+        "if base_changed(",
     ),
     (
         "a run without a model answer is kept",
@@ -95,12 +95,12 @@ MUTATIONS = [
     ),
     (
         "a run of any app is kept",
-        'if (r.get("app") or {}).get("slug") == "github-actions"\n        and own',
-        "if own",
+        'if (r.get("app") or {}).get("slug") == "github-actions"\n    ]\n',
+        "]\n",
     ),
     (
         "the job's own run counts",
-        'and own not in (r.get("details_url") or "")\n    ]\n',
+        ' if own not in (r.get("details_url") or "")]\n',
         "]\n",
     ),
     (
@@ -170,8 +170,41 @@ MUTATIONS = [
     ),
     (
         "one line acknowledges any number of findings",
-        '                acks[f.get("read")].remove(m)\n',
+        "                lines.remove(m)\n",
         "",
+    ),
+    (
+        "a line covers what another reader found elsewhere in the file",
+        'place = (f["file"], f.get("finding_class"), f["line"], f["title"])',
+        'place = (f["file"], f.get("finding_class"))',
+    ),
+    (
+        "an earlier attempt of this run is not known in an outage",
+        'runs = check_runs(repo, pr["head"]["sha"])\n        for',
+        "own = f\"/runs/{os.environ['GITHUB_RUN_ID']}/\"\n"
+        '        runs = [r for r in check_runs(repo, pr["head"]["sha"])'
+        ' if own not in r["details_url"]]\n        for',
+    ),
+    ("only the jobs of the latest attempt", "/jobs?filter=all&", "/jobs?"),
+    (
+        "a base changed by hand is not seen",
+        'changes = ("base_ref_changed", ',
+        "changes = (",
+    ),
+    (
+        "a base changed by GitHub is not seen",
+        '"automatic_base_change_succeeded")',
+        ")",
+    ),
+    (
+        "a run older than the pull request is kept",
+        '(actions.get("created_at") or "") < (pr.get("created_at") or "")',
+        "False",
+    ),
+    (
+        "a pull request of the branch into another base is not seen",
+        'return bases != {pr["base"]["ref"]}',
+        "return False",
     ),
     (
         "an outage passes a commit with a high finding",

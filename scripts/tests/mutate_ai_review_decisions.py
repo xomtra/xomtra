@@ -80,8 +80,8 @@ MUTATIONS = [
     ),
     (
         "verdict of any app stands",
-        'if (r.get("app") or {}).get("slug") == "github-actions"\n        and own',
-        "if own",
+        'if (r.get("app") or {}).get("slug") == "github-actions"\n    ]\n',
+        "]\n",
     ),
     ("monthly limit off by one", "<= MONTHLY_LIMIT:", "<= MONTHLY_LIMIT + 1:"),
     (

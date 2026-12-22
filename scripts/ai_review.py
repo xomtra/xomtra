@@ -517,11 +517,7 @@ def render(result: dict[str, Any], sha: str, notes: list[str] | None = None) -> 
         lines.append("")
         open_high = [f for f in findings if f["severity"] == "high" and not f.get("acknowledged")]
         if open_high:
-            # One line per finding of a reader: of two readers the longer list per file.
-            needed: Counter[str] = Counter()
-            for read in {f.get("read") for f in open_high}:
-                mine = (f for f in open_high if f.get("read") == read)
-                needed |= Counter(md(f["file"]).replace("`", "") for f in mine)
+            needed = [md(place[0]).replace("`", "") for place in dict.fromkeys(places(open_high))]
             lines += [
                 "Only when the maintainer decided otherwise on purpose (ADR 120, 121): label "
                 f"`{ACK_LABEL}` and a comment of the maintainer with one line per finding, "
@@ -531,7 +527,7 @@ def render(result: dict[str, Any], sha: str, notes: list[str] | None = None) -> 
                 *(
                     # The class is left for the maintainer to confirm, never pre-filled.
                     f"/risk-ack {sha} {file} <class> ADR-<number>"
-                    for file in needed.elements()
+                    for file in needed
                 ),
                 "```",
                 "",
@@ -794,6 +790,19 @@ def ack_matches(f: dict[str, Any], path: str, cls: str) -> bool:
     return cls in CLASSES and f.get("finding_class") == cls and f["file"] == path
 
 
+def places(findings: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
+    """What each finding is about. Two readers name one problem only when the file, the
+    class, the line and the title are the same; one reader's findings are never one."""
+    seen: Counter[Any] = Counter()
+    found = []
+    for f in findings:
+        place = (f["file"], f.get("finding_class"), f["line"], f["title"])
+        mine = (f.get("read"), place)
+        seen[mine] += 1
+        found.append((*place, seen[mine]))
+    return found
+
+
 def acknowledge(
     repo: str, number: int, sha: str, labels: list[str], high: list[dict[str, Any]]
 ) -> tuple[list[dict[str, Any]], str | None]:
@@ -808,16 +817,16 @@ def acknowledge(
         if not label_by_owner(repo, number, ACK_LABEL):
             return high, f"label {ACK_LABEL} was not added by the maintainer: no effect."
         lines = [m for m, _ in owner_lines(repo, number, ACK_LINE, sha)]
-        # Each reader is matched on its own: the same finding of both needs one line.
-        acks = {f.get("read"): list(lines) for f in high}
         matched: dict[int, str] = {}
-        for f in high:  # one line, one finding of a reader: a new one stays blocking
-            m = next(
-                (m for m in acks[f.get("read")] if ack_matches(f, m.group(2), m.group(3))), None
-            )
-            if m:
-                acks[f.get("read")].remove(m)
-                matched[id(f)] = m.group(4)
+        given: dict[tuple[Any, ...], str] = {}
+        for f, place in zip(high, places(high), strict=True):
+            if place not in given:  # one line, one finding: a new one stays blocking
+                m = next((m for m in lines if ack_matches(f, m.group(2), m.group(3))), None)
+                if not m:
+                    continue
+                lines.remove(m)
+                given[place] = m.group(4)
+            matched[id(f)] = given[place]
         blocked = is_strict(repo, number, labels) if matched else None
         if blocked and not owner_approval(repo, number, sha):
             return high, (
@@ -846,21 +855,20 @@ def moved(number: int, sha: str) -> bool:
     return False
 
 
-def other_runs(repo: str, sha: str) -> list[dict[str, Any]]:
-    """The runs of ai-review on this commit other than this one."""
+def check_runs(repo: str, sha: str) -> list[dict[str, Any]]:
+    """The runs of ai-review on this commit, every attempt of each."""
     path = f"/repos/{repo}/commits/{sha}/check-runs?check_name=ai-review&filter=all&per_page=100"
-    own = f"/actions/runs/{os.environ.get('GITHUB_RUN_ID', '-')}/"
     return [
         r
         for r in github("GET", path)["check_runs"]
         if (r.get("app") or {}).get("slug") == "github-actions"
-        and own not in (r.get("details_url") or "")
     ]
 
 
 def latest_run(repo: str, sha: str) -> dict[str, Any]:
-    """The newest of them ({} without one)."""
-    runs = other_runs(repo, sha)
+    """The newest of them other than this run ({} without one)."""
+    own = f"/actions/runs/{os.environ.get('GITHUB_RUN_ID', '-')}/"
+    runs = [r for r in check_runs(repo, sha) if own not in (r.get("details_url") or "")]
     # started_at is null while a run is queued: such a run is the newest (N306-2).
     return max(runs, key=lambda r: r.get("started_at") or "~", default={})
 
@@ -885,8 +893,28 @@ def of_this_workflow(repo: str, run: dict[str, Any], number: int, base: str) -> 
         for p in actions.get("pull_requests") or []
     ):
         return False
-    jobs = github("GET", f"/repos/{repo}/actions/runs/{found.group(1)}/jobs?per_page=100")
+    jobs = github(
+        "GET", f"/repos/{repo}/actions/runs/{found.group(1)}/jobs?filter=all&per_page=100"
+    )
     return any(j.get("id") == run.get("id") and j.get("name") == "ai-review" for j in jobs["jobs"])
+
+
+def base_changed(repo: str, number: int, pr: dict[str, Any], run: dict[str, Any]) -> bool:
+    """May this run have judged the PR into another base (N344-4)? A PR runs the workflow
+    and the script of its base, and GitHub names the current base of a PR also for runs
+    from before the change. So a PR whose base ever changed keeps no verdict (a time limit
+    would miss a run started just before the change), nor does a run older than the PR or
+    one shared with a PR of the same branch into another base."""
+    changes = ("base_ref_changed", "automatic_base_change_succeeded")
+    if any(e.get("event") in changes for e in listing(f"/repos/{repo}/issues/{number}/events")):
+        return True
+    run_id = run["details_url"].split("/actions/runs/")[1].split("/")[0]
+    actions = github("GET", f"/repos/{repo}/actions/runs/{run_id}")
+    # created_at stays the same when the run is repeated.
+    if (actions.get("created_at") or "") < (pr.get("created_at") or ""):
+        return True
+    bases = {(p.get("base") or {}).get("ref") for p in actions.get("pull_requests") or []}
+    return bases != {pr["base"]["ref"]}
 
 
 def digest(value: Any) -> str:
@@ -939,10 +967,11 @@ def model_verdict(repo: str, run: dict[str, Any]) -> tuple[int, str] | None:
 
 def known_high(repo: str, number: int, pr: dict[str, Any]) -> str | None:
     """Why an outage may not let this commit pass, or None: the last review by the model
-    reported a finding of high severity (N344-1). A changed key or a removed ``risk-ack``
+    reported a finding of high severity (N344-1). An earlier attempt of this run counts
+    too: a re-run keeps the id of its run (N344-2). A changed key or a removed ``risk-ack``
     sends the commit to the model again, and no answer is not a better answer."""
     try:
-        runs = other_runs(repo, pr["head"]["sha"])
+        runs = check_runs(repo, pr["head"]["sha"])
         for run in sorted(runs, key=lambda r: r.get("started_at") or "~", reverse=True):
             if not of_this_workflow(repo, run, number, pr["base"]["ref"]):
                 continue
@@ -966,7 +995,7 @@ def full_run(repo: str, number: int, pr: dict[str, Any], who: str, key: str) -> 
         if not done or last.get("conclusion") not in ("success", "failure"):
             return None
         base = (pr.get("base") or {}).get("ref") or ""
-        if not of_this_workflow(repo, last, number, base):
+        if not of_this_workflow(repo, last, number, base) or base_changed(repo, number, pr, last):
             return None
         found = model_verdict(repo, last)
         # Only the model's own verdict: green without a high finding, red with one. A green

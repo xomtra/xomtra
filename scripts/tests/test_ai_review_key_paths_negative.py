@@ -682,13 +682,6 @@ def test_an_outage_without_a_change_keeps_the_red_verdict(gh: GitHub) -> None:
 
 @DOWN
 @pytest.mark.parametrize("event", ["pull_request", "pull_request_review"])
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N344-2 (medium): a re-run keeps the id of its run, so the job skips its own first "
-    "attempt with the high finding as its own run; an outage at the re-run then turns the "
-    "same commit green (ADR 143 point 5)",
-)
 def test_a_rerun_in_an_outage_never_turns_its_red_verdict_green(
     gh: GitHub, event: str, down: Any
 ) -> None:
@@ -804,13 +797,6 @@ def test_enough_lines_acknowledge_both_readers(gh: GitHub, second: Any, lines: i
     assert gh.push().status == 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N344-3 (medium): each reader gets all lines, so one /risk-ack line acknowledges two "
-    "different high findings of the same file and class; one line is one finding and the next "
-    "one blocks (ADR 121, S212-2), which ADR 143 does not change",
-)
 def test_one_line_never_acknowledges_two_different_findings(gh: GitHub) -> None:
     acknowledged(gh, 1)
     gh.answers = [[HIGH], [OTHER_HIGH]]

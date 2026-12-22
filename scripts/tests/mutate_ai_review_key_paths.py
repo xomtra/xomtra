@@ -133,10 +133,10 @@ FAULTS = [
     (
         PARTIAL,
         "the newest full run instead of the newest run",
-        '        and own not in (r.get("details_url") or "")\n',
-        '        and own not in (r.get("details_url") or "")\n'
-        '        and r.get("conclusion") in ("success", "failure")\n'
-        "        and model_verdict(repo, r)\n",
+        ' if own not in (r.get("details_url") or "")]\n',
+        ' if own not in (r.get("details_url") or "")'
+        ' and r.get("conclusion") in ("success", "failure")'
+        " and model_verdict(repo, r)]\n",
     ),
     (
         PARTIAL,
@@ -230,7 +230,7 @@ FAULTS = [
     (
         READERS,
         "one line acknowledges any number of findings",
-        '                acks[f.get("read")].remove(m)\n',
+        "                lines.remove(m)\n",
         "",
     ),
     (

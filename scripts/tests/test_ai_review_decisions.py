@@ -781,15 +781,18 @@ def test_the_counts_annotation_on_a_later_page_is_found(monkeypatch, capsys, tmp
     assert (status, calls) == (0, [])
 
 
-def test_actions_read_serves_one_call() -> None:
-    """The job token has `actions: read` for one read: the workflow file of a run."""
+def test_actions_read_serves_only_the_runs_of_the_review() -> None:
+    """The job token has `actions: read` for the runs of the review: their
+    workflow file, jobs, pull requests and time."""
     code = (SCRIPTS / "ai_review.py").read_text()
     calls = re.findall(r'github\(\s*"(\w+)",\s*f?"([^"]*/actions/[^"]*)"', code)
     assert calls == [
         ("GET", "/repos/{repo}/actions/runs/{found.group(1)}"),
-        ("GET", "/repos/{repo}/actions/runs/{found.group(1)}/jobs?per_page=100"),
+        ("GET", "/repos/{repo}/actions/runs/{found.group(1)}/jobs?filter=all&per_page=100"),
+        ("GET", "/repos/{repo}/actions/runs/{run_id}"),
     ]
-    assert code.count("/actions/") == 4  # those calls, their pattern and the own run's url
+    # Those calls, two patterns and the url of the own run.
+    assert code.count("/actions/") == 6
 
 
 @pytest.mark.parametrize(
