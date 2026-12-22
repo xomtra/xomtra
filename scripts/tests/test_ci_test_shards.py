@@ -70,7 +70,10 @@ def test_ci_divides_by_the_size_of_the_matrix() -> None:
     steps = [step for step in job["steps"] if "--shard" in step.get("run", "")]
     assert len(steps) == 1
     assert steps[0]["env"]["SHARD"] == "${{ strategy.job-index }}/${{ strategy.job-total }}"
-    assert '--shard "$SHARD"' in steps[0]["run"]
+    # The whole command and no other key: a filter, a path, `|| true`, a step `if` or
+    # `continue-on-error` would end a part green without its tests.
+    assert steps[0]["run"] == 'uv run pytest --cov --cov-report=term-missing --shard "$SHARD"'
+    assert set(steps[0]) == {"run", "env"}
 
 
 @pytest.mark.parametrize(
@@ -81,6 +84,8 @@ def test_the_required_check_passes_only_with_every_part(result: str, passes: boo
     job = JOBS["test"]
     assert (job["name"], job["needs"], job["if"]) == ("test", ["pytest"], "always()")
     (step,) = job["steps"]
+    assert "continue-on-error" not in job
+    assert set(step) == {"name", "env", "run"}
     assert step["env"] == {"RESULT": "${{ needs.pytest.result }}"}
     run = subprocess.run(  # noqa: S603
         ["/bin/bash", "-e", "-c", step["run"]], env={"RESULT": result}, check=False
@@ -95,3 +100,7 @@ def test_publishing_waits_for_every_other_job() -> None:
     assert set(publish["needs"]) == set(JOBS) - {"publish", "pytest"}
     # Without a status function in `if:`, a job runs only when all its needs passed.
     assert publish["if"] == "github.event_name == 'push'"
+
+
+def test_this_file_runs_outside_the_parts_too() -> None:
+    assert {"run": "uv run pytest scripts/tests/test_ci_test_shards.py"} in JOBS["lint"]["steps"]

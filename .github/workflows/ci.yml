@@ -42,6 +42,8 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run mypy
       - run: uv run lint-imports
+      # Outside the suite too: a changed test step could keep its own guard from running.
+      - run: uv run pytest scripts/tests/test_ci_test_shards.py
 
   # The test suite in parallel parts, each with a Postgres of its own. The required check
   # is `test` below. Another part is one more number in `part`: the parts divide the test
