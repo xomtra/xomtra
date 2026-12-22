@@ -27,6 +27,7 @@ HOOK = ROOT / "scripts" / "hooks" / "pre-push"
 WORKFLOW = ROOT / ".github" / "workflows" / "leak-scan.yml"
 
 DENIED = "vault-one.placeholder.example"
+# Private on purpose: the scan accepts the documentation ranges. No real host.
 ADDRESS = ".".join(("10", "66", "7", "8"))
 ADDRESS6 = ":".join(("fd00", "aaaa", "bbbb", "", "7"))
 NAME = "printer7" + ".lan"
@@ -216,7 +217,7 @@ def test_a_file_name_with_special_characters_is_reported_without_them(clone: Clo
 @pytest.mark.parametrize("rule", SAMPLES)
 def test_a_utf_16_file_is_read(clone: Clone, rule: str, encoding: str) -> None:
     clone.commit("c", {"export.csv": f"id\r\n{SAMPLES[rule]}\r\nend\r\n".encode(encoding)})
-    assert scan(clone)[0] != CLEAN
+    assert scan(clone)[0] == FOUND
 
 
 # N338-2 (medium), fixed in 0b78acf.
@@ -226,14 +227,14 @@ def test_a_utf_16_file_is_read(clone: Clone, rule: str, encoding: str) -> None:
 @pytest.mark.parametrize("address", [ADDRESS, ADDRESS6], ids=["v4", "v6"])
 def test_an_address_glued_to_a_word_is_found(clone: Clone, form: str, address: str) -> None:
     clone.commit("c", {"x.json": form.format(address).encode()})
-    assert scan(clone)[0] != CLEAN
+    assert scan(clone)[0] == FOUND
 
 
 # N338-2 (medium), fixed in 0b78acf.
 @pytest.mark.parametrize("form", ["{}.log", "{}.csv", "{}_old"])
 def test_a_host_name_in_the_name_of_an_export_is_found(clone: Clone, form: str) -> None:
     clone.commit("c", {form.format(NAME): b"x\n"})
-    assert scan(clone)[0] != CLEAN
+    assert scan(clone)[0] == FOUND
 
 
 @pytest.mark.parametrize("form", ["{}.log", "{}.csv", "{}.txt"])
@@ -254,13 +255,24 @@ def test_a_name_that_is_never_code_is_found_before_anything(
     clone: Clone, name: str, form: str
 ) -> None:
     clone.commit("c", {"x.md": f"see {form.format(name)} there\n".encode()})
-    assert scan(clone)[0] != CLEAN
+    assert scan(clone)[0] == FOUND
 
 
 # N338-9 (medium), fixed in 35c19dc.
 def test_a_host_name_before_a_dash_in_a_file_name_is_found(clone: Clone) -> None:
     clone.commit("c", {f"{NAME}-2026-12.csv": b"x\n"})
-    assert scan(clone)[0] != CLEAN
+    assert scan(clone)[0] == FOUND
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="N338-11 (low): a short public IPv6 address and a short local prefix are not seen",
+)
+@pytest.mark.parametrize("address", ["2a02" + "::5", "fd12:3456" + "::/32"])
+def test_a_short_ipv6_address_is_found(clone: Clone, address: str) -> None:
+    clone.commit("c", {"x.md": f"route {address} there\n".encode()})
+    assert scan(clone)[0] == FOUND
 
 
 # N338-3 (low), fixed in 0b78acf.
@@ -273,7 +285,7 @@ def test_a_line_added_by_hand_in_an_octopus_merge_is_read(clone: Clone) -> None:
     clone.git("merge", "-q", "--no-commit", "one", "two")
     clone.commit("merge", {"m.txt": f"{DENIED}\n".encode()})
     assert len(clone.git("show", "-s", "--format=%P").split()) == 3
-    assert scan(clone)[0] != CLEAN
+    assert scan(clone)[0] == FOUND
 
 
 # --- 2. the push -------------------------------------------------------------------------
@@ -313,7 +325,9 @@ def test_an_object_that_is_no_commit_does_not_pass(clone: Clone, kind: str) -> N
     if target:
         clone.git("tag", "-a", "outer", "-m", "fine", target)
     sha = {"blob": blob, "tree": tree}.get(kind) or clone.git("rev-parse", "outer")
-    assert pushed(clone, sha, "refs/tags/outer")[0] != CLEAN
+    # The message of an inner tag can be read; content without a commit is not verified.
+    expected = FOUND if kind == "tag of a tag" else NOT_VERIFIED
+    assert pushed(clone, sha, "refs/tags/outer")[0] == expected
 
 
 # N338-5 (low), fixed in 0b78acf.
@@ -322,7 +336,7 @@ def test_a_replaced_commit_is_read_as_it_is_pushed(clone: Clone) -> None:
     clone.git("reset", "-q", "--hard", clone.start)
     good = clone.commit("good", {"b.txt": b"fine\n"})
     clone.git("replace", bad, good)
-    assert pushed(clone, bad, "refs/heads/main")[0] != CLEAN
+    assert pushed(clone, bad, "refs/heads/main")[0] == FOUND
 
 
 class TestHook:
@@ -361,7 +375,7 @@ class TestHook:
         self.refused(hooked, "origin", "main", XOMTRA_LEAK_DENYLIST=DENIED)
 
     @pytest.mark.parametrize("how", ["folder", "worktree", "url", "all", "tags"])
-    def test_every_way_to_push_is_stopped(self, hooked: Clone, how: str) -> None:
+    def test_every_way_to_push_through_the_hook_is_stopped(self, hooked: Clone, how: str) -> None:
         hooked.commit("bad", {"sub/b.txt": f"{DENIED}\n".encode()})
         env = {"XOMTRA_LEAK_DENYLIST": DENIED}
         url = hooked.git("remote", "get-url", "origin")
@@ -424,7 +438,7 @@ def test_an_entry_never_goes_out_of_use_silently(clone: Clone, tmp_path: Path, t
     clone.commit("c", {"x.txt": DENIED.encode()})
     file = tmp_path / "list"
     file.write_text(text, encoding="utf-8")
-    assert scan(clone, XOMTRA_LEAK_DENYLIST_FILE=str(file))[0] != CLEAN
+    assert scan(clone, XOMTRA_LEAK_DENYLIST_FILE=str(file))[0] == FOUND
 
 
 # --- 4. the check of the pull request ----------------------------------------------------
@@ -458,7 +472,7 @@ def test_a_range_that_cannot_be_read_is_not_verified(clone: Clone, revisions: st
 @pytest.mark.parametrize("revisions", ["..HEAD", "HEAD.."])
 def test_half_a_range_is_not_verified(clone: Clone, revisions: str) -> None:
     clone.commit("c", {"x.txt": DENIED.encode()})
-    assert scan(clone, "--range", revisions)[0] != CLEAN
+    assert scan(clone, "--range", revisions)[0] == NOT_VERIFIED
 
 
 def workflow() -> dict[Any, Any]:
@@ -492,12 +506,28 @@ def test_the_workflow_runs_nothing_of_the_head_and_gives_the_secret_to_one_step(
             assert step["with"]["persist-credentials"] is False
 
 
-def test_the_script_comes_from_the_base_and_the_whole_history_from_the_head() -> None:
-    first, fallback, head = [s for s in workflow()["jobs"]["leak-scan"]["steps"] if "uses" in s]
-    assert first["with"]["ref"] == "${{ github.event.pull_request.base.sha }}"
-    assert first["with"]["path"] == "base"
-    assert "if" not in first
-    assert fallback["if"] == "hashFiles('base/scripts/leak_scan.py') == ''"
-    assert head["with"]["ref"] == "${{ github.event.pull_request.head.sha }}"
-    assert head["with"]["path"] == "head"
-    assert head["with"]["fetch-depth"] == 0
+def test_the_script_comes_only_from_the_base_and_the_history_from_the_head() -> None:
+    """No third checkout: with a fallback to the PR its script would run with the secret."""
+    steps = workflow()["jobs"]["leak-scan"]["steps"]
+    assert ["uses" in s for s in steps] == [True, True, False]
+    base, head = (s["with"] for s in steps[:2])
+    assert not [s for s in steps if "if" in s]
+    assert base["ref"] == "${{ github.event.pull_request.base.sha }}"
+    assert base["path"] == "base"
+    assert head["ref"] == "${{ github.event.pull_request.head.sha }}"
+    assert head["path"] == "head"
+    assert head["fetch-depth"] == 0
+
+
+def test_a_base_without_the_script_fails_the_check(tmp_path: Path) -> None:
+    (tmp_path / "head").mkdir()
+    (tmp_path / "base").mkdir()
+    command = workflow()["jobs"]["leak-scan"]["steps"][-1]["run"]
+    run = subprocess.run(  # noqa: S603
+        ["bash", "-e", "-c", command],  # noqa: S607
+        cwd=tmp_path / "head",
+        env=clean_env() | {"XOMTRA_LEAK_DENYLIST": DENIED, "BASE": "a", "HEAD": "b"},
+        capture_output=True,
+        check=False,
+    )
+    assert run.returncode != 0
