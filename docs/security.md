@@ -683,10 +683,14 @@ them to the model as data, apart from instructions:
   absolute and relative, into xomtra's packages; only the sign-in with Home Assistant,
   the DNS lookup of a configured token rule and secrets-init hold a network client,
   none on the path of a tool).
-  The behaviour of a real model with such texts is measured by a separate behavioural
-  test, due 21 days after the switch to MOST 2.0.0 and at the latest on 2027-01-31,
-  before release 0.17.0 (ADR 134). Part (2) stays with the confirmation of actions in
-  the client.
+  The behaviour of a real model with such texts is **not measured yet**. A separate
+  behavioural test is planned before Gate β is declared, after the migration of ADR 136;
+  releases until then come out without it. The maintainer accepted this risk on
+  2026-12-22 (ADR 136, which changes the date of ADR 134) and reviews it at the end of
+  the preparation phase of that migration and by 2027-06-30. The acceptance ends earlier
+  when a tool of a release gets a write or an outgoing call, when a release gets data of
+  a source other than Home Assistant, or when a case of misuse is documented. Part (2)
+  stays with the confirmation of actions in the client, the test does not cover it.
 
 ### Without answer guidelines (ADR 131 7a, 7c, accepted risk)
 
