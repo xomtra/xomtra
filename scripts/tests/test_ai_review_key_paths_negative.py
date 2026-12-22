@@ -34,12 +34,12 @@ from contextlib import nullcontext
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote
 
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parent.parent
-REPO, NUMBER, HEAD = "o/r", 7, "c" * 40
+REPO, NUMBER, HEAD, BRANCH = "o/r", 7, "c" * 40, "feature"
 OWNER, STRANGER = "xomtra-admin", "passer-by"
 WORKFLOW = ".github/workflows/ai-review.yml"
 KEPT = re.compile(r"the verdict of run (\d+) stands")
@@ -90,6 +90,9 @@ class GitHub:
         self.label_events: list[dict[str, Any]] = []
         self.reviews: list[dict[str, Any]] = []
         self.other_prs: list[int] = []  # more open pull requests of the same branch
+        self.other_base: str | None = None  # their base, when it is not the same
+        self.closed_prs: list[dict[str, Any]] = []  # closed ones: no run names them
+        self.run_info: dict[str, Any] = {}  # what differs in the record of a run
         self.checks: list[dict[str, Any]] = []  # oldest first
         self.notes: dict[int, list[dict[str, str]]] = {}
         self.posted: list[str] = []
@@ -105,15 +108,22 @@ class GitHub:
     def pull(self) -> dict[str, Any]:
         return {
             "number": NUMBER,
+            "state": "open",
+            "created_at": "2026-12-22T09:30:00Z",
             "title": self.title,
             "body": self.body,
             "labels": [{"name": name} for name in self.labels],
-            "head": {"sha": HEAD},
+            "head": {
+                "sha": HEAD,
+                "ref": BRANCH,
+                "label": f"o:{BRANCH}",
+                "repo": {"full_name": REPO},
+            },
             # GitHub may leave this at the commit of the last push.
             "base": {"ref": self.base, "sha": "0" * 40},
         }
 
-    def api(  # noqa: PLR0911 - one branch per endpoint
+    def api(  # noqa: PLR0911, PLR0912 - one branch per endpoint
         self, method: str, path: str, body: Any = None, accept: str | None = None
     ) -> Any:
         where = path.removeprefix(f"/repos/{REPO}")
@@ -142,8 +152,27 @@ class GitHub:
             return {"jobs": [{"id": c["id"], "name": "ai-review"} for c in jobs]}
         if re.fullmatch(r"/actions/runs/\d+", where):
             # GitHub lists every open pull request of the branch, with its current base.
-            pulls = [{"number": n, "base": {"ref": self.base}} for n in (*self.other_prs, NUMBER)]
-            return {"path": WORKFLOW, "pull_requests": pulls}
+            other = {"base": {"ref": self.other_base or self.base}}
+            pulls = [{"number": n, **other} for n in self.other_prs]
+            pulls.append({"number": NUMBER, "base": {"ref": self.base}})
+            record = {
+                "path": WORKFLOW,
+                "pull_requests": pulls,
+                "created_at": "2026-12-22T10:00:00Z",
+                "head_branch": BRANCH,
+                "head_sha": HEAD,
+            }
+            return {**record, **self.run_info}
+        if where.startswith("/pulls?"):  # closed ones only when asked for
+            asked = parse_qs(where.partition("?")[2])
+            if asked.get("head", [f"o:{BRANCH}"]) != [f"o:{BRANCH}"]:
+                return []
+            state = asked.get("state", ["open"])[0]
+            other = {"base": {"ref": self.other_base or self.base}}
+            listed = [self.pull(), *({**self.pull(), "number": n, **other} for n in self.other_prs)]
+            listed = [p for p in [*listed, *self.closed_prs] if state in ("all", p["state"])]
+            page, size = int(asked.get("page", ["1"])[0]), int(asked.get("per_page", ["30"])[0])
+            return listed[(page - 1) * size : page * size]
         for name, items in {
             f"/pulls/{NUMBER}/commits?": [{"sha": HEAD, "parents": [{}]}],
             f"/pulls/{NUMBER}/reviews?": self.reviews,

@@ -52,6 +52,7 @@ import re
 import secrets
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -899,22 +900,26 @@ def of_this_workflow(repo: str, run: dict[str, Any], number: int, base: str) -> 
     return any(j.get("id") == run.get("id") and j.get("name") == "ai-review" for j in jobs["jobs"])
 
 
-def base_changed(repo: str, number: int, pr: dict[str, Any], run: dict[str, Any]) -> bool:
-    """May this run have judged the PR into another base (N344-4)? A PR runs the workflow
-    and the script of its base, and GitHub names the current base of a PR also for runs
-    from before the change. So a PR whose base ever changed keeps no verdict (a time limit
-    would miss a run started just before the change), nor does a run older than the PR or
-    one shared with a PR of the same branch into another base."""
+def foreign_base(repo: str, number: int, pr: dict[str, Any], run: dict[str, Any]) -> bool:
+    """May this run have judged another PR or this one into another base (N344-4, N344-5)?
+    A run uses the workflow and the script of the base it was started for, but GitHub
+    names at a run only the open PRs of its branch, with their base of today. So no
+    verdict counts when the base of the PR ever changed (a time limit would miss a run
+    started just before), when the run is older than the PR or of another branch, or when
+    another PR of the branch, open or closed, has the same head."""
     changes = ("base_ref_changed", "automatic_base_change_succeeded")
     if any(e.get("event") in changes for e in listing(f"/repos/{repo}/issues/{number}/events")):
         return True
     run_id = run["details_url"].split("/actions/runs/")[1].split("/")[0]
     actions = github("GET", f"/repos/{repo}/actions/runs/{run_id}")
     # created_at stays the same when the run is repeated.
-    if (actions.get("created_at") or "") < (pr.get("created_at") or ""):
+    if actions["created_at"] < pr["created_at"] or actions["head_branch"] != pr["head"]["ref"]:
         return True
-    bases = {(p.get("base") or {}).get("ref") for p in actions.get("pull_requests") or []}
-    return bases != {pr["base"]["ref"]}
+    branch = urllib.parse.quote(pr["head"]["label"], safe="")  # owner:branch
+    return any(
+        p["number"] != number and p["head"]["sha"] == pr["head"]["sha"]
+        for p in listing(f"/repos/{repo}/pulls?state=all&head={branch}")
+    )
 
 
 def digest(value: Any) -> str:
@@ -976,7 +981,8 @@ def known_high(repo: str, number: int, pr: dict[str, Any]) -> str | None:
             if not of_this_workflow(repo, run, number, pr["base"]["ref"]):
                 continue
             found = model_verdict(repo, run)
-            if found:
+            # A green one of another base says nothing; a finding counts wherever it is from.
+            if found and (found[0] or not foreign_base(repo, number, pr, run)):
                 return "its last review found a finding of high severity" if found[0] else None
     except Exception as err:  # what cannot be read may be a finding
         return f"its earlier reviews could not be read ({type(err).__name__})"
@@ -995,7 +1001,7 @@ def full_run(repo: str, number: int, pr: dict[str, Any], who: str, key: str) -> 
         if not done or last.get("conclusion") not in ("success", "failure"):
             return None
         base = (pr.get("base") or {}).get("ref") or ""
-        if not of_this_workflow(repo, last, number, base) or base_changed(repo, number, pr, last):
+        if not of_this_workflow(repo, last, number, base) or foreign_base(repo, number, pr, last):
             return None
         found = model_verdict(repo, last)
         # Only the model's own verdict: green without a high finding, red with one. A green

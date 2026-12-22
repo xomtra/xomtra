@@ -57,8 +57,9 @@ class World:
             "title": "Title",
             "body": "Text",
             "labels": [{"name": "analyzy"}, {"name": "docs"}],
-            "head": {"sha": HEAD},
+            "head": {"sha": HEAD, "ref": "a&b", "label": "o:a&b"},
             "base": {"ref": "main", "sha": "b" * 40},
+            "created_at": "2026-12-22T10:00:00Z",
         }
         self.diff = "+x\n"
         self.findings: list[dict[str, Any]] = []
@@ -72,10 +73,12 @@ class World:
         self.posted = ""
         self.events: list[dict[str, Any]] = []
         self.actions: dict[str, Any] = {}
+        self.siblings: list[dict[str, Any]] = []
+        self.old_note = ""  # of a run before run 1
         self.run_id = "9"
         self.url = "https://github.com/o/r/actions/runs/1/job/1"
 
-    def __call__(  # noqa: PLR0911 - one answer per endpoint
+    def __call__(  # noqa: PLR0911, PLR0912 - one answer per endpoint
         self, method: str, path: str, body: Any = None, accept: str | None = None
     ) -> Any:
         if accept and "diff" in accept:
@@ -98,21 +101,29 @@ class World:
         if path.startswith(f"/repos/o/r/commits/{HEAD}/check-runs?"):
             app = {"slug": "github-actions"}
             run = {"id": 1, "status": "completed", "conclusion": self.conclusion, "app": app}
-            return {"check_runs": [{**run, "details_url": self.url}]}
+            run["details_url"], run["started_at"] = self.url, "2026-12-22T10:05:00Z"
+            old = {**run, "id": 2, "started_at": "2026-12-22T10:01:00Z"}
+            return {"check_runs": [run, old] if self.old_note else [run]}
+        if "/check-runs/2/annotations" in path:
+            return [{"title": "xomtra-review-state", "message": self.old_note}]
         if "/check-runs/1/annotations" in path:
             title = "xomtra-review-state"
             return [] if self.note is None else [{"title": title, "message": self.note}]
         if "/actions/runs/1/jobs" in path:
             # Without filter=all only the jobs of the latest attempt, here a later one.
-            jobs = [{"id": 1, "name": "ai-review"}] if "filter=all" in path else []
+            jobs = [{"id": n, "name": "ai-review"} for n in (1, 2)] if "filter=all" in path else []
             return {"jobs": jobs}
         if path.endswith("/actions/runs/1"):
             pulls = [{"number": 7, "base": {"ref": "main"}}]
             return {
                 "path": ".github/workflows/ai-review.yml",
                 "pull_requests": pulls,
+                "created_at": "2026-12-22T10:00:00Z",
+                "head_branch": "a&b",
                 **self.actions,
             }
+        if path == "/repos/o/r/pulls?state=all&head=o%3Aa%26b&per_page=100&page=1":
+            return self.siblings
         return []
 
     def run(self, event: str, who: str = "") -> tuple[int, str]:
@@ -189,21 +200,18 @@ def test_a_merge_into_the_base_keeps_the_verdict(world: World) -> None:
     assert world.model_calls == 0
 
 
-def other_base(world: World) -> None:
-    pulls = [{"number": 7, "base": {"ref": "main"}}, {"number": 8, "base": {"ref": "side"}}]
-    world.actions = {"pull_requests": pulls}
-
-
-def older_than_the_pr(world: World) -> None:
-    world.pr["created_at"] = "2026-12-22T11:00:00Z"
-    world.actions = {"created_at": "2026-12-22T10:59:59Z"}
+def other_pr(**kw: Any) -> dict[str, Any]:
+    return {"number": 8, "state": "closed", "head": {"sha": HEAD}, "base": {"ref": "main"}, **kw}
 
 
 BASES: dict[str, Callable[[World], Any]] = {
     "changed by hand": lambda w: w.events.append({"event": "base_ref_changed"}),
     "changed by GitHub": lambda w: w.events.append({"event": "automatic_base_change_succeeded"}),
-    "a run older than the pull request": older_than_the_pr,
-    "a pull request of the branch into another base": other_base,
+    "a run older than the pull request": lambda w: w.actions.update(
+        created_at="2026-12-22T09:59:59Z"
+    ),
+    "a run of another branch": lambda w: w.actions.update(head_branch="other"),
+    "another pull request of the branch": lambda w: w.siblings.append(other_pr()),
 }
 
 
@@ -221,7 +229,7 @@ def test_a_verdict_perhaps_given_for_another_base_is_not_kept(
 
 def test_a_run_of_this_pull_request_is_kept(world: World) -> None:
     world.push()
-    world.pr["created_at"] = world.actions["created_at"] = "2026-12-22T11:00:00Z"
+    world.siblings = [other_pr(number=7), other_pr(head={"sha": "d" * 40})]
     assert world.review()[0] == 0
     assert world.model_calls == 0
 
@@ -435,6 +443,15 @@ def test_an_outage_at_a_repeated_run_knows_its_first_attempt(world: World) -> No
     world.run_id = "1"  # a re-run keeps the id of its run (N344-2)
     world.answers = [Overloaded("x")]
     assert world.run("pull_request")[0] == 1
+
+
+@pytest.mark.parametrize("case", BASES)
+def test_a_green_run_of_another_base_hides_no_high_finding(world: World, case: str) -> None:
+    world.push()
+    world.old_note = "high=1 medium=0 low=0"
+    BASES[case](world)  # N344-6
+    world.answers = [Overloaded("x")]
+    assert world.review()[0] == 1
 
 
 NOT_THIS_PR: dict[str, Callable[[World], Any]] = {

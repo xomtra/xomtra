@@ -130,6 +130,8 @@ class Fake:
         page = int(path.rsplit("page=", 1)[1].split("&", maxsplit=1)[0]) if "page=" in path else 1
         if accept and "diff" in accept:
             return "+x\n"
+        if "/pulls?" in path:  # no other pull request of the branch
+            return []
         if "/issues/events" in path:
             return self.events if page == 1 else []
         if path.endswith(("/events?per_page=100&page=1", "/events?per_page=100&page=2")):
@@ -147,6 +149,8 @@ class Fake:
             return {
                 "path": self.paths.get(run_id, ".github/workflows/ai-review.yml"),
                 "pull_requests": [{"number": 7, "base": {"ref": "main"}}],
+                "created_at": "2026-12-01T09:00:00Z",
+                "head_branch": "feature",
             }
         if "/check-runs?" in path or "/annotations" in path:  # one page, not listing()
             return self.state(path)
@@ -163,7 +167,8 @@ class Fake:
             "title": "t",
             "body": self.body,
             "labels": [{"name": n} for n in self.labels],
-            "head": {"sha": HEAD},
+            "head": {"sha": HEAD, "ref": "feature", "label": "o:feature"},
+            "created_at": "2026-12-01T09:00:00Z",
             "base": {"ref": "main"},
             "number": 7,
         }

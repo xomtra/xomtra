@@ -144,7 +144,8 @@ class Env:
             "title": "t",
             "body": self.body,
             "labels": [{"name": n} for n in self.labels],
-            "head": {"sha": self.head},
+            "head": {"sha": self.head, "ref": "feature", "label": "o:feature"},
+            "created_at": "2026-12-01T09:00:00Z",
             "base": {"ref": "main"},
             "user": {"login": BOT},
         }
@@ -178,7 +179,7 @@ def drive(
         n = int(re.search(r"[?&]page=(\d+)", path).group(1)) if "page=" in path else 1
         return items[(n - 1) * 100 : n * 100]
 
-    def fake_github(  # noqa: PLR0911 - one branch per endpoint
+    def fake_github(  # noqa: PLR0911, PLR0912 - one branch per endpoint
         method: str, path: str, body: Any = None, accept: str | None = None
     ) -> Any:
         if accept and "diff" in accept:
@@ -194,6 +195,8 @@ def drive(
             return page(env.comments, path)
         if "/pulls/7/reviews" in path:
             return page(env.reviews, path)
+        if "/pulls?" in path:  # no other pull request of the branch
+            return []
         if "/issues/events" in path:
             items = env.repo_events if env.repo_events is not None else env.events[::-1]
             return page(items, path)
@@ -215,6 +218,8 @@ def drive(
             return {
                 "path": ".github/workflows/ai-review.yml",
                 "pull_requests": [{"number": 7, "base": {"ref": "main"}}],
+                "created_at": "2026-12-01T09:00:00Z",
+                "head_branch": "feature",
             }
         raise AssertionError(f"unexpected call {method} {path}")
 

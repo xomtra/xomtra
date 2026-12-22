@@ -113,6 +113,8 @@ def actions_run(path: str = WORKFLOW, number: int = 7, base: str = "main") -> di
         "event": "pull_request",
         "head_sha": HEAD,
         "pull_requests": [{"number": number, "base": {"ref": base}, "head": {"sha": HEAD}}],
+        "created_at": "2026-12-01T09:00:00Z",
+        "head_branch": "feature",
     }
 
 
@@ -154,7 +156,7 @@ class Api:
         self.calls: list[str] = []
         self.model_calls = 0
 
-    def __call__(  # noqa: PLR0911 - one branch per endpoint
+    def __call__(  # noqa: PLR0911, PLR0912 - one branch per endpoint
         self, method: str, path: str, body: Any = None, accept: str | None = None
     ) -> Any:
         self.calls.append(path)
@@ -177,6 +179,8 @@ class Api:
         if "/actions/runs/" in path and "/jobs?" in path:  # a job's id is its check run's id
             run_id = int(path.split("/actions/runs/")[1].split("/", 1)[0])
             return {"jobs": self.jobs.get(run_id, [{"id": run_id, "name": "ai-review"}])}
+        if "/pulls?" in path:  # no other pull request of the branch
+            return []
         if "/actions/runs/" in path:
             run_id = int(path.rsplit("/", 1)[1])
             return self.runs[run_id] if run_id in self.runs else actions_run()
@@ -194,7 +198,8 @@ class Api:
             "title": "t",
             "body": "",
             "labels": [{"name": n} for n in self.labels],
-            "head": {"sha": self.head},
+            "head": {"sha": self.head, "ref": "feature", "label": "o:feature"},
+            "created_at": "2026-12-01T09:00:00Z",
             "base": {"ref": self.base},
             "user": {"login": "xomtra-bot"},
         }

@@ -193,7 +193,8 @@ FAULTS = [
     (
         OUTAGE,
         "the newest run decides, with or without a verdict",
-        "            if found:\n                return",
+        "            if found and (found[0] or not foreign_base(repo, number, pr, run)):\n"
+        "                return",
         "            if True:\n                found = found or (0, '')\n                return",
     ),
     (

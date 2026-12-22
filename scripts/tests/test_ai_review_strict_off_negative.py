@@ -161,6 +161,8 @@ class Fake:
         if "/actions/runs/" in path and "/jobs" in path:
             rid = int(path.split("/actions/runs/")[1].split("/", 1)[0])
             return {"jobs": self.jobs.get(rid, [{"id": rid, "name": "ai-review"}])}
+        if "/pulls?" in path:  # no other pull request of the branch
+            return []
         if "/actions/runs/" in path:
             rid = int(path.rsplit("/", 1)[1])
             return self.runs.get(rid, this_workflow())
@@ -179,7 +181,8 @@ class Fake:
             "title": "t",
             "body": "",
             "labels": [{"name": n} for n in self.labels],
-            "head": {"sha": HEAD},
+            "head": {"sha": HEAD, "ref": "feature", "label": "o:feature"},
+            "created_at": "2026-12-01T09:00:00Z",
             "base": {"ref": "main"},
             "user": {"login": "xomtra-bot"},
         }
@@ -191,6 +194,8 @@ def this_workflow(number: int = NUMBER, base: str = "main", path: str = WORKFLOW
         "event": "pull_request",
         "head_sha": HEAD,
         "pull_requests": [{"number": number, "base": {"ref": base}, "head": {"sha": HEAD}}],
+        "created_at": "2026-12-01T09:00:00Z",
+        "head_branch": "feature",
     }
 
 

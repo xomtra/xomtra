@@ -38,8 +38,8 @@ MUTATIONS = [
     # (7dce6c6+): a cancelled run is then kept only as red, never as green (fail-closed).
     (
         "a run of any workflow is kept",
-        "if not of_this_workflow(repo, last, number, base) or base_changed(",
-        "if base_changed(",
+        "if not of_this_workflow(repo, last, number, base) or foreign_base(",
+        "if foreign_base(",
     ),
     (
         "a run without a model answer is kept",
@@ -198,13 +198,28 @@ MUTATIONS = [
     ),
     (
         "a run older than the pull request is kept",
-        '(actions.get("created_at") or "") < (pr.get("created_at") or "")',
-        "False",
+        'actions["created_at"] < pr["created_at"] or ',
+        "",
     ),
     (
-        "a pull request of the branch into another base is not seen",
-        'return bases != {pr["base"]["ref"]}',
-        "return False",
+        "a run of another branch with the same head is kept",
+        ' or actions["head_branch"] != pr["head"]["ref"]',
+        "",
+    ),
+    (
+        "another pull request of the branch is not seen",
+        'p["number"] != number and p["head"]',
+        'False and p["head"]',
+    ),
+    (
+        "only open pull requests of the branch are seen",
+        "/pulls?state=all&",
+        "/pulls?",
+    ),
+    (
+        "a green run of another base hides a high finding in an outage",
+        "if found and (found[0] or not foreign_base(repo, number, pr, run)):",
+        "if found:",
     ),
     (
         "an outage passes a commit with a high finding",
