@@ -30,8 +30,15 @@ def api() -> Iterator[FakeApi]:
         yield running
 
 
+class PlainApi(ReportApi):
+    """The connector without TLS, for the servers of these tests; the real one has none."""
+
+    _scheme = "http"
+
+
 def client(url: str, limits: Limits = FAST, **more: Any) -> ReportApi:
-    return ReportApi(url, TOKEN, limits=limits, **more)
+    kind = PlainApi if url.startswith("http://127.0.0.1:") else ReportApi
+    return kind(url, TOKEN, limits=limits, **more)
 
 
 Reply = Callable[[http.server.BaseHTTPRequestHandler], None]
@@ -94,6 +101,8 @@ def test_an_unknown_column_is_dropped_and_reported(api: FakeApi) -> None:
         (Trouble(padding=9_000), Limits(seconds=5, page_bytes=100_000), "larger than allowed"),
         (Trouble(wrong_type=True), FAST, "clients.client_id: not integer"),
         (Trouble(), Limits(seconds=5, rows=39), "more rows than allowed"),
+        (Trouble(), Limits(seconds=5, page_rows=7, pull_seconds=0), "pull took too long"),
+        (Trouble(extra_column=True), Limits(seconds=5, unknown_columns=0), "too many unknown"),
         (Trouble(unavailable=3), FAST, "status 503"),
         (Trouble(delay=0.5), Limits(seconds=0.1, tries=1), "no answer from the server"),
     ],
@@ -117,7 +126,7 @@ def test_a_short_outage_is_waited_for_longer_each_time(api: FakeApi) -> None:
 
 def test_a_wrong_token_is_not_tried_again(api: FakeApi) -> None:
     with pytest.raises(SourceError, match="status 401"):
-        ReportApi(api.url, "wrong", limits=FAST).pull(JOBS)
+        PlainApi(api.url, "wrong", limits=FAST).pull(JOBS)
     assert len(api.requests) == 1
 
 
@@ -248,6 +257,8 @@ def test_only_a_certificate_that_was_given_is_trusted(
     [
         "http://backup.example.org/api",
         "http://localhost/api",
+        "http://127.0.0.1/api",
+        "http://[::1]/api",
         "http://127.0.0.1.example.org/api",
         "http://127.0.0.1@backup.example.org/api",
         "ftp://backup.example.org",
@@ -259,14 +270,14 @@ def test_only_a_certificate_that_was_given_is_trusted(
 )
 def test_an_address_that_would_leak_the_token_is_refused(url: str) -> None:
     with pytest.raises(ValueError, match="address of the backup server"):
-        client(url)
+        ReportApi(url, TOKEN)
 
 
-@pytest.mark.parametrize("token", ["", " ", "a b", "a\r\nX-Other: 1", "a\n", "ž"])
+@pytest.mark.parametrize("token", ["", " ", "a b", "a\r\nX-Other: 1", "a\r", "a\n", "ž"])
 def test_a_token_cannot_carry_another_header(token: str) -> None:
     with pytest.raises(ValueError, match="the token is empty") as err:
         ReportApi("https://backup.example.org", token)
-    assert not token.strip() or token not in str(err.value)
+    assert str(err.value) == "the token is empty or has characters that no token has"
 
 
 def test_the_token_is_not_in_the_text_of_the_client() -> None:

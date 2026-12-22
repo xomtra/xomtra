@@ -5,6 +5,7 @@ pull, a column that the contract does not know is dropped and reported by name. 
 name the dataset, the column and the kind of fault, never a value.
 """
 
+import math
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -30,7 +31,11 @@ class Type(StrEnum):
 
 
 class Sensitivity(StrEnum):
-    """Who may see a column (ADR 137, 140). A new column is UNCLASSIFIED: seen by nobody."""
+    """Who may see a column (ADR 137, 140).
+
+    This module only marks it. A new column is UNCLASSIFIED: it is loaded, and the server
+    must show it to nobody. SECRET_ADJACENT is not even loaded.
+    """
 
     NONE = "none"
     PII = "pii"
@@ -116,4 +121,6 @@ def fits(value: Any, kind: Type) -> bool:
         case Type.INTEGER:
             return type(value) is int and value in INT64
         case Type.NUMBER:
-            return type(value) is float or (type(value) is int and value in INT64)
+            return (type(value) is float and math.isfinite(value)) or (
+                type(value) is int and value in INT64
+            )

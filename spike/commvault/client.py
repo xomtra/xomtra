@@ -3,10 +3,9 @@
 - It can only send ``GET``, only to three paths, and follows no redirect: the token goes to
   the one host that was configured.
 - HTTPS with a verified certificate; a self-signed one is trusted by giving it as the CA
-  file. There is no switch to turn the check off. Plain HTTP works only on the loopback
-  address, for tests.
-- Answers are limited in size, time and rows, and checked against a contract. A pull is all
-  or nothing.
+  file. There is no switch to turn the check off, and no plain HTTP.
+- Answers are limited in size, time and rows, a pull in time and rows; all is checked
+  against a contract. A pull is all or nothing.
 - No error holds the token, an address or text of the server.
 """
 
@@ -40,11 +39,13 @@ class TemporaryError(SourceError):
 @dataclass(frozen=True)
 class Limits:
     seconds: float = 60.0  # one wait for the network, and one answer in total
+    pull_seconds: float = 3600.0  # no new page is asked for after it
     tries: int = 3
     wait: float = 2.0  # before the second try, doubled for each other
     page_rows: int = 1000
     rows: int = 2_000_000
     page_bytes: int = 50_000_000
+    unknown_columns: int = 100
 
 
 @dataclass
@@ -54,6 +55,8 @@ class Pull:
 
 
 class ReportApi:
+    _scheme = "https"
+
     def __init__(
         self,
         base_url: str,
@@ -63,8 +66,7 @@ class ReportApi:
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         url = urlsplit(base_url)
-        loopback = url.hostname in ("127.0.0.1", "::1")
-        if url.scheme != "https" and not (url.scheme == "http" and loopback):
+        if url.scheme != self._scheme:
             raise ValueError("the address of the backup server must start with https://")
         if not url.hostname or url.username or url.password or url.query or url.fragment:
             raise ValueError("the address of the backup server must be a host and a path only")
@@ -82,8 +84,11 @@ class ReportApi:
         path = f"/datasets/{self._dataset_guid(dataset.report)}/data"
         limits, pull = self._limits, Pull()
         seen: set[Any] = set()
+        end = time.monotonic() + limits.pull_seconds
         total: int | None = None
         while total is None or len(pull.rows) < total:
+            if time.monotonic() > end:
+                raise SourceError(f"{dataset.name}: the pull took too long")
             query = {
                 "format": "object",
                 "orderby": dataset.key,
@@ -112,6 +117,8 @@ class ReportApi:
             dataset.check_columns(names)
             offered = [*names, *(name for r in records if isinstance(r, dict) for name in r)]
             pull.unknown_columns = sorted({*pull.unknown_columns, *dataset.unknown(offered)})
+            if len(pull.unknown_columns) > limits.unknown_columns:
+                raise SourceError(f"{dataset.name}: too many unknown columns")
             for row in map(dataset.clean, records):
                 if row[dataset.key] in seen:
                     raise SourceError(f"{dataset.name}: a key is there twice")

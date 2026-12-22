@@ -14,11 +14,13 @@ def with_columns(*columns: Column) -> Dataset:
     return Dataset("things", "report", "id", (KEY, *columns))
 
 
-def test_a_column_nobody_confirmed_cannot_be_shown() -> None:
+def test_a_column_nobody_confirmed_stays_marked_as_unclassified() -> None:
     assert Column("a", Type.TEXT).sensitivity is Sensitivity.UNCLASSIFIED
     for who in (Sensitivity.NONE, Sensitivity.PII):
         with pytest.raises(ContractError, match="unclassified until"):
             Column("a", Type.TEXT, who)
+    # It is loaded: hiding it is the task of the server, which reads this mark.
+    assert with_columns(Column("a", Type.TEXT)).clean({"id": 1, "a": "x"}) == {"id": 1, "a": "x"}
 
 
 def test_a_column_next_to_a_secret_is_dropped_before_anything_else() -> None:
@@ -46,7 +48,7 @@ def test_a_dataset_needs_one_usable_key(columns: tuple[Column, ...]) -> None:
     ("kind", "good", "bad"),
     [
         (Type.INTEGER, [0, -(2**63), 2**63 - 1], [True, 1.0, "1", 2**63, [1]]),
-        (Type.NUMBER, [0, 1.5], [True, "1.5", 2**63, {}]),
+        (Type.NUMBER, [0, 1.5], [True, "1.5", 2**63, {}, float("inf"), float("nan")]),
         (Type.TEXT, ["", "x" * 10_000], [1, "x" * 10_001, ["x"], {"a": "b"}]),
         (Type.BOOLEAN, [True, False], [0, "true"]),
     ],
