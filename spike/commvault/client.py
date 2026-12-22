@@ -27,6 +27,8 @@ from spike.common.contract import Dataset, Row
 
 GUID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 TOKEN = re.compile(r"[\x21-\x7e]+")
+ID = GUID.pattern
+PATHS = re.compile(rf"/reports|/reports/{ID}|/datasets/{ID}/data")
 AGAIN = {429, 502, 503, 504}
 OK = 200
 
@@ -148,6 +150,8 @@ class ReportApi:
         return parse(self._fetch(path))
 
     def _fetch(self, path: str, query: dict[str, Any] | None = None) -> bytes:
+        if not PATHS.fullmatch(path):
+            raise ValueError("the connector does not read this path")
         target = self._base + path + (f"?{urlencode(query)}" if query else "")
         for attempt in range(1, self._limits.tries + 1):
             try:

@@ -365,3 +365,35 @@ def test_a_proxy_of_the_environment_gets_nothing(
             assert asked == ["/reports"]
         with pytest.raises(BlockingIOError):
             proxy.accept()
+
+
+@pytest.mark.parametrize(
+    "path", ["", "/", "/users", "/reports/", "/reports/x", "/reports/../users", "/reports?x=1"]
+)
+def test_no_other_path_is_asked_for(api: FakeApi, path: str) -> None:
+    with pytest.raises(ValueError, match="does not read this path"):
+        client(api.url)._fetch(path)
+    assert api.requests == []
+
+
+def test_a_slow_handshake_is_given_up() -> None:
+    """The start of a TLS record that announces 80 bytes, which then come one by one."""
+    done = threading.Event()
+
+    def drip(listener: socket.socket) -> None:
+        connected, _ = listener.accept()
+        with connected, contextlib.suppress(OSError):
+            connected.sendall(b"\x16\x03\x03\x00\x50")
+            while not done.wait(0.05):
+                connected.sendall(b"\x02")
+
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        thread = threading.Thread(target=drip, args=(listener,), daemon=True)
+        thread.start()
+        begin = time.monotonic()
+        url = f"https://127.0.0.1:{listener.getsockname()[1]}"
+        with pytest.raises(TemporaryError):
+            client(url, Limits(seconds=0.3, tries=1)).pull(CLIENTS)
+        assert time.monotonic() - begin < 1.5
+        done.set()
+        thread.join()
