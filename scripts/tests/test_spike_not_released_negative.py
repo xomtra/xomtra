@@ -216,11 +216,7 @@ def plant_workflow_quoted(root: Path) -> None:
     write(root, ".github/workflows/spike.yml", text)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N338-10 (medium): a path that ends in spike, or spike.yml that may publish, passes",
-)
+# N338-10 (medium), fixed in 35c19dc.
 @pytest.mark.parametrize(
     "plant",
     [

@@ -247,11 +247,7 @@ def test_control_code_that_looks_like_a_local_name_passes(clone: Clone) -> None:
     assert scan(clone)[0] == CLEAN
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N338-9 (medium): no code ends in .lan or .home.arpa, yet these names pass in a line",
-)
+# N338-9 (medium), fixed in 35c19dc.
 @pytest.mark.parametrize("form", ["{}.json", "{}.xml", "{}.conf", "{}.pem", "{}_old"])
 @pytest.mark.parametrize("name", [NAME, "printer7.home" + ".arpa"])
 def test_a_name_that_is_never_code_is_found_before_anything(
@@ -261,11 +257,7 @@ def test_a_name_that_is_never_code_is_found_before_anything(
     assert scan(clone)[0] != CLEAN
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N338-9 (medium): a dash after a host name hides it in a file name",
-)
+# N338-9 (medium), fixed in 35c19dc.
 def test_a_host_name_before_a_dash_in_a_file_name_is_found(clone: Clone) -> None:
     clone.commit("c", {f"{NAME}-2026-12.csv": b"x\n"})
     assert scan(clone)[0] != CLEAN
