@@ -1,19 +1,22 @@
-"""Independent negative tests: a kept verdict needs the whole key (PR #344, RM-049).
+"""Independent negative tests: the AI review once per commit (PR #344, ADR 143, RM-049).
 
 Written by a session other than the author of PR #344 (MOST 2.2.1, 14.1 and 17.11), without
-the author's tests or helpers, from the requirement: MOST 6.4 "Taking over a verdict" and
-the manual step of ADR 134 point 2E, which the script is to replace. The step has four
-paths, each with a section here and its own mutations in ``mutate_ai_review_key_paths.py``:
+the author's tests or helpers, from the requirement: ADR 143 and what it leaves of the
+manual step of ADR 134 point 2E. A submitted review keeps the verdict of the last full run
 
-* (a) ``main`` moved since the last full run,
-* (a) the text of the pull request changed since then,
-* (b) the model or the effort changed,
-* (c) the last run was not a full review (outage, limit, skip, switch, cancelled ...).
+* only while the text of the pull request, the model and effort, the script and the diff
+  are the same (a merge into ``main`` does not end it: the model never sees ``main``),
+* never of a run that was not full (outage, limit, skip, switch, cancelled ...),
+* never on a pull request that changes ``.github/``.
 
-A fifth section holds paths the step does not name. Every case drives ``main()`` in a small
-simulation of GitHub: each run leaves a check run whose annotations are parsed from its own
-log, and the next run reads them back. The real ``review()`` runs too, against a fake SDK
-that records the request, so no test can reach the API of the model.
+A strict pull request has two readers at once instead of a second review, and an outage
+never turns a high finding on the same commit green. The seeded faults for each of these
+are in ``mutate_ai_review_key_paths.py``.
+
+Every case drives ``main()`` in a small simulation of GitHub: each run leaves a check run
+whose annotations are parsed from its own log, and the next run reads them back. The real
+``review()`` runs too, against a fake SDK that records the request, so no test can reach
+the API of the model.
 
 Gaps are ``xfail(strict=True, raises=AssertionError)`` with the finding ID ``N344-n``: the
 author of the fix removes the marker in the commit of the fix and changes nothing else in
@@ -25,6 +28,7 @@ import json
 import re
 import shutil
 import sys
+import threading
 from collections.abc import Callable
 from contextlib import nullcontext
 from pathlib import Path
@@ -81,13 +85,17 @@ class GitHub:
         self.title, self.body, self.labels = "Fix x", "Why and how", ["docs", "infra"]
         self.diff = "diff --git a/app/x.py b/app/x.py\n+x = 1\n"
         self.files: list[dict[str, Any]] = [{"filename": "app/x.py"}]
+        self.broken: tuple[str, ...] = ()  # parts of paths GitHub answers with an error
         self.comments: list[dict[str, Any]] = []
         self.label_events: list[dict[str, Any]] = []
+        self.reviews: list[dict[str, Any]] = []
         self.other_prs: list[int] = []  # more open pull requests of the same branch
         self.checks: list[dict[str, Any]] = []  # oldest first
         self.notes: dict[int, list[dict[str, str]]] = {}
         self.posted: list[str] = []
         self.answer: list[dict[str, Any]] | Exception = []
+        self.answers: list[Any] = []  # one per reader, before ``answer``
+        self.lock = threading.Lock()
         self.answered_by: str | None = None
         self.during_model: Callable[[], Any] | None = None
         self.during_post: Callable[[], Any] | None = None
@@ -109,6 +117,8 @@ class GitHub:
         self, method: str, path: str, body: Any = None, accept: str | None = None
     ) -> Any:
         where = path.removeprefix(f"/repos/{REPO}")
+        if any(part in where for part in self.broken):
+            raise OSError("HTTP 502")
         if method in ("POST", "PATCH"):
             self.posted.append(body["body"])
             if self.during_post:
@@ -118,20 +128,25 @@ class GitHub:
             return self.diff if accept and "diff" in accept else json.loads(json.dumps(self.pull()))
         if where.startswith("/git/ref/heads/"):
             return {"object": {"sha": self.tips[unquote(where.removeprefix("/git/ref/heads/"))]}}
+        if found := re.fullmatch(rf"/pulls/{NUMBER}/files\?.*page=(\d+)", where):
+            page = int(found.group(1))
+            return self.files[(page - 1) * 100 : page * 100]
         if where.startswith(f"/commits/{HEAD}/check-runs?"):
             return {"check_runs": json.loads(json.dumps(self.checks[::-1]))}
         if found := re.fullmatch(r"/check-runs/(\d+)/annotations\?.*page=(\d+)", where):
             return self.notes[int(found.group(1))] if found.group(2) == "1" else []
         if found := re.fullmatch(r"/actions/runs/(\d+)/jobs\?.*", where):
-            return {"jobs": [{"id": int(found.group(1)) * 10, "name": "ai-review"}]}
+            # Without filter=all GitHub lists the jobs of the latest attempt only.
+            jobs = [c for c in self.checks if f"/runs/{found.group(1)}/" in c["details_url"]]
+            jobs = jobs if "filter=all" in where else jobs[-1:]
+            return {"jobs": [{"id": c["id"], "name": "ai-review"} for c in jobs]}
         if re.fullmatch(r"/actions/runs/\d+", where):
             # GitHub lists every open pull request of the branch, with its current base.
             pulls = [{"number": n, "base": {"ref": self.base}} for n in (*self.other_prs, NUMBER)]
             return {"path": WORKFLOW, "pull_requests": pulls}
         for name, items in {
-            f"/pulls/{NUMBER}/files?": self.files,
             f"/pulls/{NUMBER}/commits?": [{"sha": HEAD, "parents": [{}]}],
-            f"/pulls/{NUMBER}/reviews?": [],
+            f"/pulls/{NUMBER}/reviews?": self.reviews,
             f"/issues/{NUMBER}/comments?": self.comments,
             f"/issues/{NUMBER}/events?": self.label_events,
             "/issues/events?": [],
@@ -141,15 +156,17 @@ class GitHub:
         raise UnexpectedCallError(f"{method} {path}")
 
     def stream(self, **request: Any) -> Any:
-        self.requests.append(json.loads(json.dumps(request)))
+        with self.lock:
+            self.requests.append(json.loads(json.dumps(request)))
+            answer = self.answers.pop(0) if self.answers else self.answer
         if self.during_model:
             self.during_model()
-        if isinstance(self.answer, Exception):
-            raise self.answer
+        if isinstance(answer, Exception):
+            raise answer
         result = {
             "summary": "s",
             "verdict": "comment",
-            "findings": self.answer,
+            "findings": answer,
             "to_verify": [],
             "definition_of_done": [],
             "security_checklist": [],
@@ -170,10 +187,14 @@ class GitHub:
         spec.loader.exec_module(module)
         return module
 
-    def run(self, event: str, who: str = "", conclusion: str | None = None) -> "Run":
-        """One run of the job; ``conclusion`` when GitHub ends it otherwise (cancelled)."""
-        self.runs += 1
-        run_id, sent = self.runs, len(self.requests)
+    def run(
+        self, event: str, who: str = "", conclusion: str | None = None, again: int = 0
+    ) -> "Run":
+        """One run of the job; ``conclusion`` when GitHub ends it otherwise (cancelled).
+        ``again``: the run to re-run. It keeps its id, its new attempt is a new check run
+        and the check run of the attempt before stays (seen on real re-runs, 2026-12-22)."""
+        self.runs += not again
+        run_id, sent = again or self.runs, len(self.requests)
         ai = self.load()
         sdk = ModuleType("anthropic")
         client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(stream=self.stream)))
@@ -218,16 +239,20 @@ class GitHub:
                 continue
             title = re.search(r"(?:^|,)title=([^,]*)", props)
             notes.append({"title": unquote(title.group(1)) if title else "", "message": text})
-        self.notes[run_id * 10] = notes
+        # Ten times the id of the run, plus the attempts before this one.
+        check_id = run_id * 10 + sum(c["id"] // 10 == run_id for c in self.checks)
+        self.notes[check_id] = notes
         self.checks.append(
             {
-                "id": run_id * 10,
+                "id": check_id,
                 "name": "ai-review",
                 "status": status,
                 "conclusion": conclusion if status == "completed" else None,
-                "started_at": f"2026-12-22T10:{run_id:02}:00Z" if status != "queued" else None,
+                "started_at": f"2026-12-22T10:{len(self.checks):02}:00Z"
+                if status != "queued"
+                else None,
                 "app": {"slug": "github-actions"},
-                "details_url": f"https://github.com/{REPO}/actions/runs/{run_id}/job/{run_id * 10}",
+                "details_url": f"https://github.com/{REPO}/actions/runs/{run_id}/job/{check_id}",
             }
         )
 
@@ -260,17 +285,17 @@ def gh(monkeypatch, capsys, tmp_path) -> GitHub:
     return GitHub(monkeypatch, capsys, tmp_path)
 
 
-def assert_not_kept(gh: GitHub) -> None:
+def assert_not_kept(gh: GitHub, readers: int = 1, why: str = "no full review") -> None:
     """Both kinds of review refuse the verdict, each in its own deliberate way."""
     before = list(gh.checks)
     run = gh.review(STRANGER)
     assert run.crash is None
     assert (run.status, run.kept, run.sent) == (1, None, [])
-    assert "no full review by the model to keep: re-run the job" in run.out
+    assert f"::error::A review by another account and {why}" in run.out
     gh.checks = before  # each review sees the same history
     run = gh.review(OWNER)
     assert run.crash is None
-    assert (run.kept, len(run.sent)) == (None, 1)
+    assert (run.kept, len(run.sent)) == (None, readers)
     # The status is that of the new review, whose answer is the opposite.
     assert run.status == (1 if gh.answer else 0)
 
@@ -288,6 +313,7 @@ def test_nothing_changed_keeps_the_verdict(gh: GitHub, who: str, findings: list[
 
 SAME: dict[str, Callable[[GitHub], Any]] = {
     "labels in another order": lambda gh: gh.labels.reverse(),
+    "a merge into main": lambda gh: gh.tips.update(main="3" * 40),
     "another branch moved": lambda gh: gh.tips.update({"release/1.0": "9" * 40}),
     "the default effort written out": lambda gh: gh.patch.setenv("XOMTRA_REVIEW_EFFORT", "high"),
     "the variables set but empty": lambda gh: [
@@ -297,58 +323,45 @@ SAME: dict[str, Callable[[GitHub], Any]] = {
 
 
 @pytest.mark.parametrize("case", SAME)
-def test_what_the_verdict_does_not_depend_on_keeps_it(gh: GitHub, case: str) -> None:
-    gh.push()
-    SAME[case](gh)
-    assert gh.review().kept == 1
-
-
-# --- 1. path (a): a merge into main ------------------------------------------------------
-
-
 @pytest.mark.parametrize("findings", [[], [HIGH]])
-def test_a_merge_into_main_ends_the_verdict(gh: GitHub, findings: list[Any]) -> None:
+def test_what_the_verdict_does_not_depend_on_keeps_it(
+    gh: GitHub, case: str, findings: list[Any]
+) -> None:
     gh.push(findings)
-    gh.tips["main"] = "3" * 40  # base.sha of the pull request stays as it was
-    assert_not_kept(gh)
+    SAME[case](gh)
+    run = gh.review()
+    assert (run.status, run.kept, run.sent) == (len(findings), 1, [])
 
 
-def test_a_merge_into_main_while_the_model_answers_ends_the_verdict(gh: GitHub) -> None:
-    gh.during_model = lambda: gh.tips.update(main="3" * 40)
+# --- 1. a pull request that changes .github/ -----------------------------------------------
+
+GITHUB_FILES: dict[str, list[dict[str, Any]]] = {
+    "the review itself": [{"filename": WORKFLOW}],
+    "a new workflow": [{"filename": "app/x.py"}, {"filename": ".github/workflows/new.yml"}],
+    "no workflow": [{"filename": ".github/CODEOWNERS"}],
+    "moved out": [{"filename": "docs/x.yml", "previous_filename": WORKFLOW}],
+    "moved in": [{"filename": WORKFLOW, "previous_filename": "docs/x.yml"}],
+    "on the second page": [{"filename": f"app/{n}.py"} for n in range(100)]
+    + [{"filename": WORKFLOW}],
+    "more files than GitHub lists": [{"filename": f"app/{n}.py"} for n in range(3000)],
+}
+
+
+@pytest.mark.parametrize("case", GITHUB_FILES)
+@pytest.mark.parametrize("labels", [["infra"], ["security"]])
+def test_a_change_of_github_never_keeps_a_verdict(gh: GitHub, case: str, labels: list[str]) -> None:
+    gh.files, gh.labels = GITHUB_FILES[case], labels
     gh.push()
-    assert_not_kept(gh)
+    assert_not_kept(gh, readers=2, why="no verdict to keep: ")
 
 
-def test_the_tip_of_a_base_branch_with_a_slash_counts(gh: GitHub) -> None:
-    gh.base = "release/1.0"
+def test_an_unreadable_list_of_files_never_keeps_a_verdict(gh: GitHub) -> None:
     gh.push()
-    before = list(gh.checks)
-    assert gh.review().kept == 1
-    gh.checks = before
-    gh.tips["release/1.0"] = "3" * 40
-    assert_not_kept(gh)
+    gh.broken = ("/files?",)
+    assert_not_kept(gh, readers=2, why="no verdict to keep: ")
 
 
-def test_another_base_branch_ends_the_verdict(gh: GitHub) -> None:
-    # The run of the push lists the pull request with its new base: only the key differs.
-    gh.push()
-    gh.base = "release/1.0"
-    assert_not_kept(gh)
-
-
-def test_a_new_review_after_the_merge_is_kept_for_the_new_tip_only(gh: GitHub) -> None:
-    gh.push()
-    gh.tips["main"] = "3" * 40
-    gh.answer = []
-    assert gh.review().kept is None  # run 2, a full review for the new tip
-    assert gh.review().kept == 2
-    gh.checks = [c for c in gh.checks if c["id"] != 30]  # run 3 reviewed nothing itself
-    gh.tips["main"] = "4" * 40
-    gh.answer = [HIGH]
-    assert_not_kept(gh)
-
-
-# --- 2. path (a): the text of the pull request -------------------------------------------
+# --- 2. the text of the pull request -------------------------------------------
 
 TEXT: dict[str, Callable[[GitHub], Any]] = {
     "title": lambda gh: setattr(gh, "title", "Fix y"),
@@ -358,7 +371,6 @@ TEXT: dict[str, Callable[[GitHub], Any]] = {
     "description, a space at the end": lambda gh: setattr(gh, "body", gh.body + " "),
     "description, an invisible character": lambda gh: setattr(gh, "body", gh.body + "\u200b"),
     "description, an HTML comment": lambda gh: setattr(gh, "body", gh.body + "<!-- ok -->"),
-    "description, far behind": lambda gh: setattr(gh, "body", gh.body + "\n" * 60_000 + "ok"),
     "title and description swapped": lambda gh: gh.__dict__.update(title=gh.body, body=gh.title),
     "label added": lambda gh: gh.labels.append("analyzy"),
     "label removed": lambda gh: gh.labels.pop(),
@@ -383,7 +395,14 @@ def test_a_text_edited_while_the_model_answers_ends_the_verdict(gh: GitHub, case
     assert_not_kept(gh)
 
 
-# --- 3. path (b): the model or the effort ------------------------------------------------
+def test_the_end_of_a_long_description_counts(gh: GitHub) -> None:
+    gh.body = "x" * 65_000  # GitHub allows 65536 characters
+    gh.push()
+    gh.body += "ok"
+    assert_not_kept(gh)
+
+
+# --- 3. the model or the effort ------------------------------------------------
 
 SETTINGS = {
     "model": ("MODEL", "claude-haiku-4-5"),
@@ -422,7 +441,7 @@ def test_a_verdict_of_a_model_that_is_not_allowed_is_never_kept(gh: GitHub) -> N
     assert_not_kept(gh)
 
 
-# --- 4. path (c): the last run was not a full review --------------------------------------
+# --- 4. the last run was not a full review --------------------------------------
 
 
 def outage(gh: GitHub) -> None:
@@ -520,7 +539,13 @@ def test_a_full_run_before_an_incomplete_one_is_not_kept(gh: GitHub, case: str) 
     assert_not_kept(gh)
 
 
-# --- 5. paths the manual step does not name ------------------------------------------------
+@pytest.mark.parametrize("conclusion", ["cancelled", "timed_out", "neutral", "stale"])
+def test_an_ended_run_with_a_high_finding_is_no_verdict_either(gh: GitHub, conclusion: str) -> None:
+    gh.push([HIGH], conclusion=conclusion)
+    assert_not_kept(gh)
+
+
+# --- 5. the rest of the key ------------------------------------------------
 
 
 @pytest.mark.parametrize("name", ["ai_review.py", "ai_review.py.lock", "pr_rules.py"])
@@ -549,12 +574,12 @@ def test_another_diff_of_the_same_head_ends_the_verdict(gh: GitHub) -> None:
 
 def test_several_changes_at_once_end_the_verdict(gh: GitHub) -> None:
     gh.push()
-    gh.tips["main"], gh.title = "3" * 40, "Other"
+    gh.title = "Other"
     gh.patch.setenv("XOMTRA_REVIEW_EFFORT", "low")
     assert_not_kept(gh)
 
 
-@pytest.mark.parametrize("part", ["head", "base", "script", "model", "text", "diff"])
+@pytest.mark.parametrize("part", ["head", "script", "model", "text", "diff"])
 @pytest.mark.parametrize("how", ["missing", "zeros", "cut", "upper case"])
 def test_each_part_of_the_recorded_key_counts(gh: GitHub, part: str, how: str) -> None:
     gh.push()
@@ -591,43 +616,215 @@ def test_a_finding_cannot_write_the_key_of_a_later_run(gh: GitHub) -> None:
     assert_not_kept(gh)
 
 
+# --- 6. an outage after a high finding (ADR 143 point 5) -----------------------------------
+
 CHANGES: dict[str, Callable[[GitHub], Any]] = {
-    "main": lambda gh: gh.tips.update(main="3" * 40),
     "text": TEXT["description"],
     "effort": lambda gh: gh.patch.setenv("XOMTRA_REVIEW_EFFORT", "low"),
+    "script": lambda gh: (gh.scripts / "pr_rules.py").open("a").write("\n# newer\n"),
 }
+DOWN = pytest.mark.parametrize("down", [OVERLOADED, LIMIT], ids=["outage", "limit"])
 
 
+@DOWN
 @pytest.mark.parametrize("change", CHANGES)
-@pytest.mark.parametrize("down", [OVERLOADED, LIMIT], ids=["outage", "limit"])
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N344-1 (medium): a red verdict whose key changed is reviewed again, and when the "
-    "API cannot answer then, the check of the same head turns green although its high finding "
-    "stands (MOST 6.4: a high finding always blocks; ADR 134 point 2E)",
-)
 def test_an_outage_never_turns_a_red_verdict_green(gh: GitHub, change: str, down: Any) -> None:
-    """Before the key, the maintainer's review kept the red verdict. Now a merge into main,
-    or an edit by the author, lets the review run into the outage, and an outage passes."""
     assert gh.push([HIGH]).status == 1
     CHANGES[change](gh)
     gh.answer = down
     run = gh.review()
     assert run.crash is None
-    assert len(run.sent) == 1
-    assert run.status == 1
+    assert (run.status, len(run.sent)) == (1, 1)
+    assert "AI review did not run" in run.out
+
+
+@DOWN
+@pytest.mark.parametrize("between", ["cancelled", "a stranger's review", "outage", "push event"])
+def test_a_run_without_a_verdict_does_not_hide_the_red_one(
+    gh: GitHub, between: str, down: Any
+) -> None:
+    gh.push([HIGH])
+    CHANGES["text"](gh)
+    gh.answer = down
+    if between == "cancelled":
+        gh.record(gh.runs + 1, "cancelled", "")
+        gh.runs += 1
+    elif between == "a stranger's review":
+        assert gh.review(STRANGER).status == 1
+    elif between == "outage":
+        assert gh.review().status == 1
+    run = gh.run("pull_request") if between == "push event" else gh.review()
+    assert (run.status, len(run.sent)) == (1, 1)
+
+
+def test_an_outage_with_unreadable_earlier_runs_fails(gh: GitHub) -> None:
+    gh.push([HIGH])
+    gh.answer, gh.broken = OVERLOADED, ("/annotations",)
+    assert gh.run("pull_request").status == 1
+
+
+def test_an_outage_passes_only_a_commit_without_a_high_finding(gh: GitHub) -> None:
+    # The allowed case: the last full review found nothing high.
+    gh.push([HIGH])
+    CHANGES["text"](gh)
+    gh.push([])
+    gh.title, gh.answer = "Other", OVERLOADED
+    run = gh.review()
+    assert (run.status, run.kept, len(run.sent)) == (0, None, 1)
 
 
 def test_an_outage_without_a_change_keeps_the_red_verdict(gh: GitHub) -> None:
-    # The control of N344-1: with the same key the red verdict stands and nothing is sent.
     gh.push([HIGH])
     gh.answer = OVERLOADED
     run = gh.review()
     assert (run.status, run.kept, run.sent) == (1, 1, [])
 
 
-# --- 6. the requirement as one property ---------------------------------------------------
+@DOWN
+@pytest.mark.parametrize("event", ["pull_request", "pull_request_review"])
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="N344-2 (medium): a re-run keeps the id of its run, so the job skips its own first "
+    "attempt with the high finding as its own run; an outage at the re-run then turns the "
+    "same commit green (ADR 143 point 5)",
+)
+def test_a_rerun_in_an_outage_never_turns_its_red_verdict_green(
+    gh: GitHub, event: str, down: Any
+) -> None:
+    """The log and the docs tell people to re-run the job of the last push."""
+    if event == "pull_request":
+        first = gh.push([HIGH])
+    else:  # the approval reviewed again after an edit, and that review found it
+        gh.push()
+        CHANGES["text"](gh)
+        first = gh.review()
+    assert (first.status, len(first.sent)) == (1, 1)
+    gh.answer = down
+    run = gh.run(event, OWNER, again=gh.runs)
+    assert run.crash is None
+    assert len(run.sent) == 1
+    assert run.status == 1
+
+
+def test_the_latest_attempt_of_a_push_is_the_verdict(gh: GitHub) -> None:
+    # The control of N344-2: attempts are told apart where the job is another run.
+    gh.push([HIGH])
+    gh.answer = []
+    assert gh.run("pull_request", again=1).status == 0
+    gh.answer = [HIGH]
+    run = gh.review()
+    assert (run.status, run.kept, run.sent) == (0, 1, [])
+
+
+def test_an_outage_at_the_latest_attempt_is_no_verdict(gh: GitHub) -> None:
+    gh.push()
+    gh.answer = OVERLOADED
+    assert gh.run("pull_request", again=1).status == 0
+    gh.answer = [HIGH]
+    assert_not_kept(gh)
+
+
+# --- 7. two readers of a strict pull request (ADR 143 point 3) -----------------------------
+
+STRICT: dict[str, dict[str, Any]] = {
+    "label": {"labels": ["security"]},
+    "label in another case": {"labels": ["Security"]},
+    "scripts": {"files": [{"filename": "scripts/release.py"}]},
+    "moved out of scripts": {
+        "files": [{"filename": "docs/a.py", "previous_filename": "scripts/a.py"}]
+    },
+    "sign-in": {"files": [{"filename": "services/mcp-server/src/xomtra_mcp/tokens.py"}]},
+}
+
+
+@pytest.fixture(params=STRICT)
+def strict(gh: GitHub, request: pytest.FixtureRequest) -> GitHub:
+    gh.__dict__.update(STRICT[request.param])
+    return gh
+
+
+def test_a_strict_pr_is_read_twice_at_once_and_kept(strict: GitHub) -> None:
+    together = threading.Barrier(2, timeout=5)  # a reader waiting for the other's end breaks it
+    strict.during_model = together.wait
+    run = strict.push()
+    assert (run.status, len(run.sent)) == (0, 2)
+    assert run.sent[0] == run.sent[1]  # neither knows the other's answer
+    before = list(strict.checks)
+    for who in (OWNER, STRANGER):
+        strict.checks = list(before)
+        kept = strict.review(who)
+        assert (kept.status, kept.kept, kept.sent) == (0, 1, [])
+
+
+@pytest.mark.parametrize("answers", [[[HIGH], []], [[], [HIGH]], [[HIGH], [HIGH]]])
+def test_a_high_finding_of_either_reader_fails_and_stays(
+    strict: GitHub, answers: list[Any]
+) -> None:
+    strict.answers = list(answers)
+    assert strict.push().status == 1
+    assert "/risk-ack" in strict.posted[-1]
+    run = strict.review()
+    assert (run.status, run.kept, run.sent) == (1, 1, [])
+
+
+@pytest.mark.parametrize(
+    "error", [OVERLOADED, LIMIT, RuntimeError("cut off"), ValueError("outside the schema")]
+)
+@pytest.mark.parametrize("first", [True, False], ids=["first reader", "second reader"])
+def test_one_unfinished_reader_is_no_review(strict: GitHub, error: Any, first: bool) -> None:
+    strict.answers = [error, []] if first else [[], error]
+    assert strict.push().status == 1
+    assert "xomtra-review-state" not in str(strict.notes)
+    strict.answer = [HIGH]
+    assert_not_kept(strict, readers=2)
+
+
+def acknowledged(gh: GitHub, lines: int) -> None:
+    owner, when = {"login": OWNER}, "2026-12-22T09:00:00Z"
+    line = f"/risk-ack {HEAD} {HIGH['file']} {HIGH['finding_class']} ADR-143"
+    gh.labels = ["infra", "risk-ack"]
+    gh.files = [{"filename": "scripts/release.py"}]
+    gh.comments = [
+        {"user": owner, "created_at": when, "updated_at": when, "body": "\n".join([line] * lines)}
+    ]
+    gh.label_events = [{"id": 1, "event": "labeled", "label": {"name": "risk-ack"}, "actor": owner}]
+    gh.reviews = [{"user": owner, "commit_id": HEAD, "state": "APPROVED", "submitted_at": when}]
+
+
+OTHER_HIGH = {**HIGH, "line": 90, "title": "another problem", "detail": "elsewhere"}
+
+
+@pytest.mark.parametrize(
+    ("second", "lines"), [(HIGH, 1), (OTHER_HIGH, 2)], ids=["same finding", "a line for each"]
+)
+def test_enough_lines_acknowledge_both_readers(gh: GitHub, second: Any, lines: int) -> None:
+    acknowledged(gh, lines)
+    gh.answers = [[HIGH], [second]]
+    assert gh.push().status == 0
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="N344-3 (medium): each reader gets all lines, so one /risk-ack line acknowledges two "
+    "different high findings of the same file and class; one line is one finding and the next "
+    "one blocks (ADR 121, S212-2), which ADR 143 does not change",
+)
+def test_one_line_never_acknowledges_two_different_findings(gh: GitHub) -> None:
+    acknowledged(gh, 1)
+    gh.answers = [[HIGH], [OTHER_HIGH]]
+    assert gh.push().status == 1
+
+
+def test_one_line_never_acknowledges_two_findings_of_one_reader(gh: GitHub) -> None:
+    # The control of N344-3: the same pair from one reader blocks.
+    acknowledged(gh, 1)
+    gh.answers = [[HIGH, OTHER_HIGH], []]
+    assert gh.push().status == 1
+
+
+# --- 8. the requirement as one property ---------------------------------------------------
 
 EVERYTHING = {**SAME, **TEXT, **CHANGES, "nothing": lambda _gh: None}
 
