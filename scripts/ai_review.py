@@ -57,6 +57,9 @@ MARKER = "<!-- xomtra-ai-review -->"
 # A different model than the one that writes the code, and cheap enough to run on every
 # push; PRs labelled security are still reviewed by the maintainer (docs/development.md).
 DEFAULT_MODEL = "claude-haiku-5-5"
+# Only this family may review in CI (the maintainer, 2026-12-22): a wrong value of the
+# repository variable fails the check before a request is sent.
+ALLOWED_MODEL = re.compile(r"claude-haiku-[0-9]+(-[0-9]+)*")
 # A PR above this is not reviewed (ADR 103, point 10: aim for < 400 lines without tests).
 MAX_DIFF_CHARS = 1_200_000
 # The size and the "Review rounds" line as the PR rules count them (same base checkout).
@@ -96,6 +99,9 @@ SECURITY_PATHS = (
 )
 # Words of an API error about the spending limit of the workspace or the credit balance.
 LIMIT_WORDS = ("credit balance", "usage limit", "spend limit", "spending limit")
+# What the public log may say about an API error: only these words when they are in its
+# text, never the text (it can name the organization, the workspace or the request).
+CAUSE_WORDS = (*LIMIT_WORDS, "workspace", "organization", "monthly", "rate limit", "api key")
 OFF_NOTICE = (
     "AI review is off (XOMTRA_REVIEW_OFF): the maintainer reviews this pull request "
     "against the 7-point security checklist (docs/development.md)."
@@ -357,42 +363,41 @@ def parse(body: str) -> dict[str, Any]:
 def review(text: str) -> dict[str, Any]:
     import anthropic  # noqa: PLC0415 - only the CI run needs the SDK
 
+    model = os.environ.get("XOMTRA_REVIEW_MODEL") or DEFAULT_MODEL
+    if not ALLOWED_MODEL.fullmatch(model):
+        raise ValueError("XOMTRA_REVIEW_MODEL is not a Claude Haiku model: no review was run")
     # The SDK retries 429, 5xx and lost connections with a backoff before it gives up.
     client = anthropic.Anthropic(max_retries=3)
-    model = os.environ.get("XOMTRA_REVIEW_MODEL") or DEFAULT_MODEL
     effort = os.environ.get("XOMTRA_REVIEW_EFFORT") or "high"
-    extra: dict[str, Any] = {}
-    if not model.startswith("claude-haiku"):
-        # A policy decline is re-run on a fallback model chosen by the API (Haiku has no
-        # server-side fallback; a decline there fails the check).
-        extra = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
     with client.beta.messages.stream(
         model=model,
         max_tokens=64000,
         system=SYSTEM,
         messages=[{"role": "user", "content": text}],
         output_config={"effort": effort, "format": {"type": "json_schema", "schema": SCHEMA}},
-        **extra,
     ) as stream:
         message = stream.get_final_message()
+    # In the log of every run, also of one that fails below: the comment keeps the last only.
+    usage = message.usage
+    tokens = (usage.input_tokens, usage.output_tokens)
+    print(f"Review by {escape(message.model)}{cost({'model': message.model, 'tokens': tokens})}")
+    if not ALLOWED_MODEL.fullmatch(message.model):
+        raise RuntimeError("the API answered with a model other than Claude Haiku")
     if message.stop_reason == "refusal":
         raise RuntimeError("the model declined to review this pull request")
     if message.stop_reason == "max_tokens":
         raise RuntimeError("the review was cut off (max_tokens)")
     result = parse(next(b.text for b in message.content if b.type == "text"))
     result["model"] = message.model
-    usage = message.usage
-    result["tokens"] = (usage.input_tokens, usage.output_tokens)
+    result["tokens"] = tokens
     return result
 
 
-# USD per million tokens (input, output), to show what a review costs.
-PRICES = {
-    "claude-haiku-5-5": (0.10, 0.50),
-    "claude-sonnet-5-5": (2.0, 10.0),
-    "claude-opus-5-5": (4.0, 20.0),
-    "claude-fable-5-2": (8.0, 40.0),
-}
+# USD per million tokens (input, output), to show what a review costs. A prompt above
+# LONG_PROMPT tokens costs LONG_FACTOR times as much, input and output
+# (platform.claude.com/docs/en/about-claude/pricing, 2026-12-22).
+PRICES = {"claude-haiku-5-5": (0.10, 0.50)}
+LONG_PROMPT, LONG_FACTOR = 100_000, 5
 
 
 def cost(result: dict[str, Any]) -> str:
@@ -402,7 +407,9 @@ def cost(result: dict[str, Any]) -> str:
     text = f", {tokens[0]:,} input and {tokens[1]:,} output tokens"
     price = PRICES.get(result["model"])
     if price:
-        text += f" (about ${(tokens[0] * price[0] + tokens[1] * price[1]) / 1e6:.3f})"
+        factor = LONG_FACTOR if tokens[0] > LONG_PROMPT else 1
+        usd = factor * (tokens[0] * price[0] + tokens[1] * price[1]) / 1e6
+        text += f" (about ${usd:.3f})"
     return text
 
 
@@ -531,6 +538,19 @@ def summary(text: str) -> None:
             fh.write(text + "\n")
 
 
+def cause(err: BaseException) -> str:
+    """An API error for the public log: status, type and the known words of its text."""
+    body = getattr(err, "body", None)
+    error = body.get("error") if isinstance(body, dict) else None
+    kind = str(error.get("type")) if isinstance(error, dict) else ""
+    if not re.fullmatch(r"[a-z_]{1,40}", kind):
+        kind = "unknown type"
+    words = [word for word in CAUSE_WORDS if word in str(err).lower()]
+    status = getattr(err, "status_code", None)
+    code = f"HTTP {status}" if isinstance(status, int) else "no HTTP status"
+    return f"{code}, {kind}, text mentions: {', '.join(words) or 'nothing known'}"
+
+
 def unavailable(err: BaseException) -> str | None:
     """Why the review could not run, when the cause is the service and not the review.
 
@@ -614,8 +634,14 @@ def failed(repo: str, number: int, pr: dict[str, Any], err: Exception) -> int:
     """The review raised: an outage of the service is handled by ``skipped``, anything
     else fails the check (fail-closed)."""
     reason = unavailable(err)
+    # An error within the stream and a lost connection have no status, but text of the API.
+    from_sdk = type(err).__module__.partition(".")[0] == "anthropic"
+    api_error = from_sdk or isinstance(getattr(err, "status_code", None), int)
+    if api_error:
+        print(f"API error: {cause(err)}")
     if reason is None:
-        print(f"::error::AI review failed: {type(err).__name__}: {escape(str(err))}")
+        detail = "see the API error above" if api_error else escape(str(err))
+        print(f"::error::AI review failed: {type(err).__name__}: {detail}")
         return 1
     labels = [label["name"] for label in pr.get("labels", [])]
     try:

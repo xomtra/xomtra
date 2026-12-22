@@ -69,8 +69,10 @@ listed in the [ADR index](adr/README.md).
   - Settings (Settings → Secrets and variables → Actions): the secret
     `ANTHROPIC_API_KEY`; the variables `XOMTRA_REVIEW_MODEL` (default
     `claude-haiku-5-5`: a different model than the one that writes the code, cheap
-    enough for every push; other models may hand a declined review to a fallback model
-    of the API, which the comment names) and `XOMTRA_REVIEW_EFFORT` (default `high`).
+    enough for every push; only Claude Haiku models are allowed, any other value fails
+    the check without a request) and `XOMTRA_REVIEW_EFFORT` (default `high`). The log of
+    each run shows the model, its tokens and the price, and of an API error the status,
+    the type and known words such as "credit balance", never its text.
   - When the review cannot run (ADR 105):
 
     | Case | Ordinary pull request | Label `security`, changes to `.github/` or `scripts/`, or to sign-in, roles, tokens or secrets (below) |
@@ -136,8 +138,8 @@ listed in the [ADR index](adr/README.md).
   For every change under `.github/workflows/` (also without the label `security`), the
   maintainer also checks the job ids and names: no job outside its own workflow may
   carry the name of a required check (`lint`, `test`, `trivy`, `build`, `contract (...)`,
-  `authz-matrix`, `upgrade (compose)`, `upgrade (add-on)`, `pr-rules`, `ai-review`; the
-  ruleset of `main` is the list), that
+  `authz-matrix`, `upgrade (compose)`, `upgrade (add-on)`, `pr-rules`, `ai-review`,
+  `leak-scan`; the ruleset of `main` is the list), that
   `pr-rules.yml` and `ai-review.yml` still run on every pull request, and that every run
   of `pr-rules` is green. `pr-rules` checks the names too, but a fake job named
   `pr-rules`, or a disabled `pr-rules.yml`, could hide its result ([security.md](security.md#10-supply-chain)).
