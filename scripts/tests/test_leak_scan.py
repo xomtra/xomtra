@@ -1,15 +1,22 @@
 """The scan for internal data (ADR 139, H5) over real git repositories, no network."""
 
+import importlib.util
 import json
 import os
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "leak_scan.py"
+spec = importlib.util.spec_from_file_location("leak_scan_unit", SCRIPT)
+assert spec
+assert spec.loader
+leak_scan = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(leak_scan)
 SECRET = "backup-host.example.test"  # stands for a name of the maintainer's list
 # Built at run time, so this file passes the scan it tests.
 PRIVATE = ".".join(["10", "77", "3", "9"])
@@ -114,6 +121,18 @@ def test_an_export_in_an_older_encoding_is_read(repo: Repo, encoding: str) -> No
 def test_no_invisible_character_hides_a_name(repo: Repo, code: int) -> None:
     repo.commit({"a.txt": f"{SECRET[:4]}{chr(code)}{SECRET[4:]}\n"})
     assert repo.scan()[0] == 1
+
+
+def test_every_format_character_and_variation_selector_is_removed() -> None:
+    """All of them, so that a range lost from the list fails here."""
+    ignored = [0x34F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x3164, 0xFFA0]
+    ignored += [*range(0x180B, 0x1810), *range(0xFE00, 0xFE10), *range(0xE0000, 0xE1000)]
+    codes = range(sys.maxunicode + 1)
+    ignored += [c for c in codes if unicodedata.category(chr(c)) == "Cf"]
+    assert not [hex(c) for c in ignored if leak_scan.fold(f"na{chr(c)}me") != "name"]
+    # Nothing that can be seen is lost: letters, digits, marks, punctuation.
+    kept = [c for c in codes if unicodedata.category(chr(c))[0] in "LNPS" and c not in ignored]
+    assert not [hex(c) for c in kept if not leak_scan.fold(chr(c))]
 
 
 def test_a_short_local_address_is_found_and_code_is_not_a_host(repo: Repo) -> None:

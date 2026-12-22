@@ -72,11 +72,12 @@ HOME = r"(?:(?<=://)(?:[a-z0-9_-]+\.)+home(?![a-z0-9-])|" + HOST + r"home(?=:\d)
 NAME = re.compile(f"{HOST}(?:{ONLY_HOSTS}|{WORDS}{EXPORT})|{HOME}")
 URL_HOST = re.compile(r"://([^/\s\"]+)")
 NAME_IN_PATH = re.compile(f"{HOST}(?:{ONLY_HOSTS}|{WORDS}(?![a-z0-9]))")
-# Characters without a width, as copied from a web page or a document.
-INVISIBLE = re.compile(
-    "[\u00ad\u034f\u061c\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff"
-    "\U000e0000-\U000e01ef]"
-)
+# Characters without a width, as copied from a web page or a document: every format
+# character of Unicode (category Cf), and those that are ignored but have another category
+# (joiner, Hangul fillers, Khmer vowels, Mongolian and other variation selectors).
+IGNORED = "\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\ufe00-\ufe0f\U000e0000-\U000e0fff"
+FORMAT = "".join(c for c in map(chr, range(sys.maxunicode + 1)) if unicodedata.category(c) == "Cf")
+INVISIBLE = re.compile(f"[{IGNORED}{FORMAT}]")
 HUNK = re.compile(rb"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
