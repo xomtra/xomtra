@@ -708,6 +708,29 @@ def test_a_row_that_moves_between_the_pages_is_not_lost(
     assert pull.rows in (ROWS, after)
 
 
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="N350-11: without a cacheId nothing shows that a row was lost",
+)
+def test_pages_without_the_id_of_their_run_are_not_joined(
+    tls: tuple[Path, ssl.SSLContext],
+) -> None:
+    after = [*ROWS[1:], {"id": 7, "label": "thing 7", "size": 3.5}]
+
+    def script(connection: ssl.SSLSocket, target: str) -> None:
+        body = page(target, after if number(target, "offset") else ROWS)
+        del body["cacheId"]
+        connection.sendall(reply(body))
+
+    with serve(tls[1], data_only(script)) as (url, _):
+        try:
+            pull = client(url, tls, Limits(seconds=5, tries=1, page_rows=3)).pull(THINGS)
+        except SourceError:
+            return
+    assert pull.rows in (ROWS, after)
+
+
 def test_a_secret_next_to_the_data_is_nowhere_in_the_result(
     tls: tuple[Path, ssl.SSLContext],
 ) -> None:

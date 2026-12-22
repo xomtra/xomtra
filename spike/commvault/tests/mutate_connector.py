@@ -15,8 +15,8 @@ from pathlib import Path
 ROOT = Path(__file__).parents[3]
 CLIENT, CONTRACT = "spike/commvault/client.py", "spike/common/contract.py"
 TESTS = [
-    "spike/commvault/tests/test_client_negative.py",
     "spike/common/tests/test_contract_negative.py",
+    "spike/commvault/tests/test_client_negative.py",
 ]
 FAULTS = [
     (CLIENT, 'if url.scheme != "https":', "if False:"),
@@ -64,7 +64,18 @@ FAULTS = [
     (CLIENT, "guid(found[0], report)", "found[0]"),
     (CLIENT, 'or page.get("failures")', ""),
     (CLIENT, "type(count) is not int", "not isinstance(count, int)"),
-    (CLIENT, "if total is not None and count != total:", "if False:"),
+    (CLIENT, '(count, page.get("cacheId")) != (total, run)', "count != total"),
+    (CLIENT, '(count, page.get("cacheId")) != (total, run)', 'page.get("cacheId") != run'),
+    (CLIENT, "if not sendable(url.hostname, url.path):", "if False:"),
+    (
+        CLIENT,
+        "            connection.request(",
+        "            token = self._token\n            connection.request(",
+    ),
+    (CONTRACT, "not isinstance(self.sensitivity, Sensitivity)", "False"),
+    (CONTRACT, "not self.purpose.strip()", "not self.purpose"),
+    (CONTRACT, '"untrusted_text", self.type is Type.TEXT', '"untrusted_text", False'),
+    (CONTRACT, " and is_unicode(value)", ""),
     (CLIENT, "if not records and len(pull.rows) < total:", "if False:"),
     (CLIENT, "while total is None or len(pull.rows) < total:", "while total is None:"),
     (CLIENT, "dataset.check_columns(names)", ""),
