@@ -584,7 +584,17 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   reader (the maintainer's review, below) trusts them only on the job `ai-review` of a run
   of `ai-review.yml` (tests pin both readers). Counting stops above 60 commits or
   150 requests, at most about 15 % of the hourly quota of the job token (1000).
-- A review never sends the same commit to the model twice. Someone else's review keeps
+- A review does not send to the model again what it has already judged. A verdict is kept
+  only for the same key (MOST 6.4, ADR 134): the head commit, the tip of the base branch,
+  the script with its brief and lock file, the model and its effort, the title,
+  description and labels, and the diff. The run that judged leaves the key as hashes next
+  to its counts; a later run computes its own and compares. After a merge into `main` or
+  an edit of the description, the maintainer's review therefore calls the model again
+  and a review by another account fails the check. A run without a key (older, or the tip
+  could not be read) is never kept. The log of a run says which verdict it kept and for
+  which key, or what changed. Nothing starts a run when `main` moves after the last
+  review: the key is compared only when a review is submitted or dismissed.
+  Someone else's review keeps
   the verdict of the newest finished run on the head. The maintainer's review keeps it
   only when that check run is the job `ai-review` of a run of `ai-review.yml` (the
   workflow file and the jobs of the Actions run, read with `actions: read`; a check run

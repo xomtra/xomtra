@@ -40,6 +40,7 @@ PR_NUMBER, optional XOMTRA_REVIEW_MODEL, XOMTRA_REVIEW_EFFORT, GITHUB_STEP_SUMMA
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -47,6 +48,7 @@ import re
 import secrets
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -127,6 +129,21 @@ MONTHLY_LIMIT = 5
 # rounds (PRCAT 6.4). A workflow of the PR could write such a run too: the count only informs.
 STATE_TITLE = "xomtra-review-state"
 STATE = re.compile(r"high=(\d+) medium=(\d+) low=(\d+)")
+# What a verdict was given for (MOST 6.4, ADR 134 point 2E), written after the counts. A
+# later review keeps the verdict only when every part is the same; see verdict_key().
+KEY_PARTS = {
+    "head": "the head commit",
+    "base": "the tip of the base branch",
+    "script": "the script of the review, its brief or its lock file",
+    "model": "the model or its effort",
+    "text": "the title, description or labels",
+    "diff": "the diff",
+}
+KEY = re.compile(
+    " ".join(rf"{part}=(?P<{part}>[0-9a-f]{{40}}(?:[0-9a-f]{{24}})?)" for part in KEY_PARTS)
+)
+# The files that make the review what it is, as this run loaded them from the base branch.
+REVIEW_FILES = ("ai_review.py", "ai_review.py.lock", "pr_rules.py")
 SKIP_WAIT_HOURS = 24
 # Rounds of the review (PRCAT 6.4, ADR 121): a budget of 3, of 2 below 100 counted lines.
 ROUND_BUDGET, SMALL_BUDGET = 3, 2
@@ -360,15 +377,20 @@ def parse(body: str) -> dict[str, Any]:
     return result
 
 
+def settings() -> tuple[str, str]:
+    """The model and the effort this run asks for."""
+    model = os.environ.get("XOMTRA_REVIEW_MODEL") or DEFAULT_MODEL
+    return model, os.environ.get("XOMTRA_REVIEW_EFFORT") or "high"
+
+
 def review(text: str) -> dict[str, Any]:
     import anthropic  # noqa: PLC0415 - only the CI run needs the SDK
 
-    model = os.environ.get("XOMTRA_REVIEW_MODEL") or DEFAULT_MODEL
+    model, effort = settings()
     if not ALLOWED_MODEL.fullmatch(model):
         raise ValueError("XOMTRA_REVIEW_MODEL is not a Claude Haiku model: no review was run")
     # The SDK retries 429, 5xx and lost connections with a backoff before it gives up.
     client = anthropic.Anthropic(max_retries=3)
-    effort = os.environ.get("XOMTRA_REVIEW_EFFORT") or "high"
     with client.beta.messages.stream(
         model=model,
         max_tokens=64000,
@@ -811,25 +833,66 @@ def of_this_workflow(repo: str, run: dict[str, Any], number: int, base: str) -> 
     return any(j.get("id") == run.get("id") and j.get("name") == "ai-review" for j in jobs["jobs"])
 
 
-def model_highs(repo: str, run: dict[str, Any]) -> int | None:
-    """High findings the model reported in this run, from its counts (STATE_TITLE); None
-    when the model did not answer (a pass in an outage of the API, a skip)."""
+def base_tip(repo: str, pr: dict[str, Any]) -> str:
+    """The commit the base branch points at now. ``base.sha`` of the pull request will not
+    do: GitHub may leave it at an older commit after a merge into the base."""
+    ref = urllib.parse.quote(pr["base"]["ref"], safe="/")
+    return str(github("GET", f"/repos/{repo}/git/ref/heads/{ref}")["object"]["sha"])
+
+
+def digest(value: Any) -> str:
+    # JSON keeps the parts apart: moving text from the title to the description changes it.
+    return hashlib.sha256(json.dumps(value).encode()).hexdigest()
+
+
+def verdict_key(pr: dict[str, Any], diff: str, tip: str) -> str:
+    """Everything the verdict depends on, for a later run to compare (KEY_PARTS)."""
+    here = Path(__file__).parent
+    files = [hashlib.sha256((here / name).read_bytes()).hexdigest() for name in REVIEW_FILES]
+    labels = sorted(label["name"] for label in pr.get("labels", []))
+    parts = {
+        "head": pr["head"]["sha"],
+        "base": tip,
+        "script": digest(files),
+        "model": digest(settings()),
+        "text": digest([pr.get("title") or "", pr.get("body") or "", labels]),
+        "diff": digest(diff),
+    }
+    key = " ".join(f"{part}={parts[part]}" for part in KEY_PARTS)
+    if not KEY.fullmatch(key):
+        raise ValueError("a part of the key is not a hash")
+    return key
+
+
+def key_changes(old: str, new: str) -> list[str]:
+    """The parts that differ, in words; a key that is missing or malformed never matches."""
+    was, now = KEY.fullmatch(old), KEY.fullmatch(new)
+    if not was or not now:
+        return ["what it was given for is not known"]
+    return [text for part, text in KEY_PARTS.items() if was[part] != now[part]]
+
+
+def model_verdict(repo: str, run: dict[str, Any]) -> tuple[int, str] | None:
+    """The high findings the model reported in this run and the key of its verdict, from
+    its annotation (STATE_TITLE); None when the model did not answer (a pass in an outage
+    of the API, a skip). The key is empty for a run that left none."""
     # finish() writes the counts before the findings: almost always on the first page.
     notes = listing(f"/repos/{repo}/check-runs/{run['id']}/annotations", pages=3)
     for a in notes:
         if a.get("title") != STATE_TITLE:
             continue
-        m = STATE.search(a.get("message") or "")
+        m = STATE.match(a.get("message") or "")
         if m:
-            return int(m.group(1))
+            return int(m.group(1)), m.string[m.end() :].strip()
     return None
 
 
-def full_run(repo: str, number: int, pr: dict[str, Any], who: str) -> int | None:
+def full_run(repo: str, number: int, pr: dict[str, Any], who: str, key: str) -> int | None:
     """The exit status of the newest run on the head when it was a full review by the model
-    of this workflow (MOST 6.4: only a full run is kept), else None. A pass in an outage of
-    the API, a skip, a run of another workflow or of this PR into another base, and a run
-    that is not finished are never kept."""
+    of this workflow (MOST 6.4: only a full run is kept) for the same ``key``, else None. A
+    pass in an outage of the API, a skip, a run of another workflow or of this PR into
+    another base, a run that is not finished, and a verdict given before the base branch,
+    the script, the model or the text of the PR changed are never kept."""
     try:
         last = latest_run(repo, pr["head"]["sha"])
         done = last.get("status") == "completed"
@@ -838,36 +901,47 @@ def full_run(repo: str, number: int, pr: dict[str, Any], who: str) -> int | None
         base = (pr.get("base") or {}).get("ref") or ""
         if not of_this_workflow(repo, last, number, base):
             return None
-        highs = model_highs(repo, last)
+        found = model_verdict(repo, last)
         # Only the model's own verdict: green without a high finding, red with one. A green
         # with one was the maintainer's risk-ack (N306-3); a red without one failed after
         # the counts for another reason, and is reviewed again.
-        if highs is None or (last["conclusion"] == "success") != (highs == 0):
+        if found is None or (last["conclusion"] == "success") != (found[0] == 0):
+            return None
+        changed = key_changes(found[1], key)
+        if changed:
+            print(
+                f"::notice::{who}: run {last['id']} is not kept, changed since its "
+                f"verdict: {'; '.join(changed)}."
+            )
             return None
     except Exception as err:  # what cannot be read is reviewed again
         print(f"::warning::No verdict to keep ({type(err).__name__}): the model reviews.")
         return None
-    print(f"::notice::{who}: the verdict of run {last['id']} stands.")
+    print(f"::notice::{who}: the verdict of run {last['id']} stands. Same key: {key}")
     return 0 if last["conclusion"] == "success" else 1
 
 
-def own_review(repo: str, number: int, pr: dict[str, Any], labels: list[str]) -> int | None:
+def own_review(
+    repo: str, number: int, pr: dict[str, Any], labels: list[str], key: str
+) -> int | None:
     """The maintainer's review keeps the verdict of the model on this commit: the same diff
     is not sent again, so the approval waits seconds, not minutes. Only where the approval
     can change the result (`risk-ack`, `review-skip`: ADR 120, 121), or without a finished
-    review of this commit by the model, the job reviews (None)."""
+    review by the model for the same key (`full_run`), the job reviews (None)."""
     # A strict PR (security, or it changes .github/ or scripts/) may change ai-review.yml,
     # whose copy of the PR wrote the counts: its verdict is never kept, it reviews.
     if has(labels, ACK_LABEL) or has(labels, SKIP_LABEL) or is_strict(repo, number, labels):
         return None
-    return full_run(repo, number, pr, "The maintainer's review")
+    return full_run(repo, number, pr, "The maintainer's review", key)
 
 
-def foreign_review(repo: str, number: int, pr: dict[str, Any], labels: list[str]) -> int | None:
+def foreign_review(
+    repo: str, number: int, pr: dict[str, Any], labels: list[str], key: str
+) -> int | None:
     """A review keeps only a verdict it may keep (MOST 6.4, ADR 134 point 7B). Someone
     other than the maintainer (anyone may review a public PR) never calls the model, so a
     stranger cannot spend the budget of the review: only the verdict of a full review by
-    the model of this workflow on this commit stands, never on a strict PR. Otherwise the
+    the model of this workflow for the same key stands, never on a strict PR. Otherwise the
     check fails until the job of the last push or label change is re-run, so neither a
     pass without a full review nor its lost warning can stand. The maintainer: see
     ``own_review``. None for any other event."""
@@ -875,9 +949,9 @@ def foreign_review(repo: str, number: int, pr: dict[str, Any], labels: list[str]
         return None
     with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as fh:
         if is_owner((json.load(fh).get("review") or {}).get("user")):
-            return own_review(repo, number, pr, labels)
+            return own_review(repo, number, pr, labels, key)
     blocked = is_strict(repo, number, labels)
-    kept = None if blocked else full_run(repo, number, pr, "A review by another account")
+    kept = None if blocked else full_run(repo, number, pr, "A review by another account", key)
     if kept is not None:
         return kept
     why = f"a strict PR ({blocked})" if blocked else "no full review by the model to keep"
@@ -1084,10 +1158,21 @@ def main() -> int:
         print("::error::ANTHROPIC_API_KEY is not set: no independent review (ADR 103).")
         return 1
     pr = github("GET", f"/repos/{repo}/pulls/{number}")
+    # Before the diff: a merge into the base in between then only makes the key too old.
+    tip = ""
+    try:
+        tip = base_tip(repo, pr)
+    except Exception as err:  # the review runs, only its verdict is never kept
+        print(f"::warning::The tip of the base branch could not be read ({type(err).__name__}).")
     diff = github("GET", f"/repos/{repo}/pulls/{number}", accept="application/vnd.github.diff")
+    key = ""
+    try:
+        key = verdict_key(pr, diff, tip) if tip else ""
+    except Exception as err:
+        print(f"::warning::This verdict cannot be kept later ({type(err).__name__}).")
     labels = [label["name"] for label in pr.get("labels", [])]
     sha = pr["head"]["sha"]
-    status = 1 if moved(number, sha) else foreign_review(repo, number, pr, labels)
+    status = 1 if moved(number, sha) else foreign_review(repo, number, pr, labels, key)
     if status is None:
         status = review_skip(repo, number, pr, labels)
     if status is not None:
@@ -1101,15 +1186,22 @@ def main() -> int:
         result = review(prompt(pr, diff))
     except Exception as err:
         return failed(repo, number, pr, err)
-    return finish(repo, number, pr, labels, result)
+    return finish(repo, number, pr, labels, result, key=key)
 
 
 def finish(
-    repo: str, number: int, pr: dict[str, Any], labels: list[str], result: dict[str, Any]
+    repo: str,
+    number: int,
+    pr: dict[str, Any],
+    labels: list[str],
+    result: dict[str, Any],
+    *,
+    key: str,
 ) -> int:
     """Comment, annotations and the exit status of a review that ran."""
-    # The counts of this run, for the rounds of later runs (an annotation of the run).
-    print(f"::notice title={STATE_TITLE}::{counts(result['findings'])}")
+    # The counts of this run, for the rounds of later runs (an annotation of the run), and
+    # the key of its verdict, for a later review that may keep it.
+    print(f"::notice title={STATE_TITLE}::{counts(result['findings'])} {key}".rstrip())
     high = [f for f in result["findings"] if f["severity"] == "high"]
     high, ack_note = acknowledge(repo, number, pr["head"]["sha"], labels, high)
     notes: list[str] = []

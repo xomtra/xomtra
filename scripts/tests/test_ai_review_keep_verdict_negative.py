@@ -121,6 +121,24 @@ class UnexpectedCallError(RuntimeError):
     xfail nor the mutation check can take a broken fake for the requirement."""
 
 
+TIP = "b" * 40  # the tip of main
+
+
+def with_key(notes: Any, pull: dict[str, Any]) -> Any:
+    """The counts of a run with the key of its verdict (ADR 134 point 2E), given for the
+    pull request as it is: each test then breaks only what it names. The key itself:
+    test_ai_review_verdict_key.py."""
+    if not isinstance(notes, list):
+        return notes
+    key = ai.verdict_key(pull, "+x\n", TIP)
+    return [
+        {**n, "message": f"{n['message']} {key}"}
+        if isinstance(n, dict) and isinstance(n.get("message"), str)
+        else n
+        for n in notes
+    ]
+
+
 class Api:
     """A fake repository: PR 7 with ``head``; check runs per commit sha."""
 
@@ -139,7 +157,7 @@ class Api:
         self.calls: list[str] = []
         self.model_calls = 0
 
-    def __call__(  # noqa: PLR0911 - one branch per endpoint of the fake API
+    def __call__(  # noqa: PLR0911, PLR0912 - one branch per endpoint
         self, method: str, path: str, body: Any = None, accept: str | None = None
     ) -> Any:
         self.calls.append(path)
@@ -158,7 +176,7 @@ class Api:
             return {"total_count": len(runs), "check_runs": runs}
         if "/annotations" in path:
             run_id = int(path.split("/check-runs/")[1].split("/", 1)[0])
-            return self.notes.get(run_id, [])
+            return with_key(self.notes.get(run_id, []), self.pull())
         if "/actions/runs/" in path and "/jobs?" in path:  # a job's id is its check run's id
             run_id = int(path.split("/actions/runs/")[1].split("/", 1)[0])
             return {"jobs": self.jobs.get(run_id, [{"id": run_id, "name": "ai-review"}])}
@@ -166,20 +184,25 @@ class Api:
             run_id = int(path.rsplit("/", 1)[1])
             return self.runs[run_id] if run_id in self.runs else actions_run()
         if path.endswith("/pulls/7"):
-            return {
-                "title": "t",
-                "body": "",
-                "labels": [{"name": n} for n in self.labels],
-                "head": {"sha": self.head},
-                "base": {"ref": self.base},
-                "user": {"login": "xomtra-bot"},
-            }
+            return self.pull()
+        if path.endswith(f"/git/ref/heads/{self.base}"):
+            return {"object": {"sha": TIP}}
         if "/pulls/7/files?" in path:
             return self.files if "page=1" in path else []
         # comments, events, reviews, commits: nothing there
         if "page=" in path:
             return []
         raise UnexpectedCallError(f"unexpected call {method} {path}")
+
+    def pull(self) -> dict[str, Any]:
+        return {
+            "title": "t",
+            "body": "",
+            "labels": [{"name": n} for n in self.labels],
+            "head": {"sha": self.head},
+            "base": {"ref": self.base},
+            "user": {"login": "xomtra-bot"},
+        }
 
 
 def drive(

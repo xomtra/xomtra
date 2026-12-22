@@ -32,7 +32,9 @@ name: AI review
 # the check fails until the push job is re-run; it never calls the model (ADR 134).
 # The maintainer's review keeps the model's verdict of the same commit
 # as well, unless the PR has `risk-ack` or `review-skip` (the approval can change the
-# result) or no run of this workflow (`actions: read`) reviewed the commit.
+# result) or no run of this workflow (`actions: read`) reviewed the commit. Either keeps
+# a verdict only for the same key: head, tip of the base (`contents: read`), script and
+# lock file, model and effort, text of the PR and diff (ADR 134 point 2E).
 
 on:
   pull_request:

@@ -100,6 +100,24 @@ def state(high: int = 0) -> list[dict[str, Any]]:
     return [{"title": "xomtra-review-state", "message": f"high={high} medium=0 low=0"}]
 
 
+TIP = "b" * 40  # the tip of main
+
+
+def with_key(notes: Any, pull: dict[str, Any]) -> Any:
+    """The counts of a run with the key of its verdict (ADR 134 point 2E), given for the
+    pull request as it is: each test then breaks only what it names. The key itself:
+    test_ai_review_verdict_key.py."""
+    if not isinstance(notes, list):
+        return notes
+    key = ai.verdict_key(pull, "+x\n", TIP)
+    return [
+        {**n, "message": f"{n['message']} {key}"}
+        if isinstance(n, dict) and isinstance(n.get("message"), str)
+        else n
+        for n in notes
+    ]
+
+
 class Fake:
     def __init__(self, **kw: Any) -> None:
         self.labels: list[str] = kw.get("labels", [])
@@ -131,14 +149,9 @@ class Fake:
             return "+x\n"
         page = int(path.rsplit("page=", 1)[1]) if "page=" in path else 1
         if path == f"/repos/{REPO}/pulls/{NUMBER}":
-            return {
-                "title": "t",
-                "body": "",
-                "labels": [{"name": n} for n in self.labels],
-                "head": {"sha": HEAD},
-                "base": {"ref": "main"},
-                "user": {"login": "xomtra-bot"},
-            }
+            return self.pull()
+        if path == f"/repos/{REPO}/git/ref/heads/main":
+            return {"object": {"sha": TIP}}
         if f"/pulls/{NUMBER}/files?" in path:
             if self.many_files:
                 return [{"filename": f"app/f{page}_{i}.py"} for i in range(100)]
@@ -149,7 +162,7 @@ class Fake:
             return {"total_count": len(runs), "check_runs": runs}
         if "/annotations" in path:
             cid = int(path.split("/check-runs/")[1].split("/", 1)[0])
-            return self.notes.get(cid, []) if page == 1 else []
+            return with_key(self.notes.get(cid, []), self.pull()) if page == 1 else []
         if "/actions/runs/" in path and "/jobs" in path:
             rid = int(path.split("/actions/runs/")[1].split("/", 1)[0])
             return {"jobs": self.jobs.get(rid, [{"id": rid, "name": "ai-review"}])}
@@ -165,6 +178,16 @@ class Fake:
         if "page=" in path:  # monthly events, commits of the PR: nothing there
             return []
         raise UnexpectedCallError(f"{method} {path}")
+
+    def pull(self) -> dict[str, Any]:
+        return {
+            "title": "t",
+            "body": "",
+            "labels": [{"name": n} for n in self.labels],
+            "head": {"sha": HEAD},
+            "base": {"ref": "main"},
+            "user": {"login": "xomtra-bot"},
+        }
 
 
 def this_workflow(number: int = NUMBER, base: str = "main", path: str = WORKFLOW) -> dict:

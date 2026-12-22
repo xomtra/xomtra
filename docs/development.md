@@ -116,7 +116,11 @@ listed in the [ADR index](adr/README.md).
     maintainer's review keeps the verdict of the model on the same commit too (approval
     waits seconds, not minutes); it reviews again on a strict pull request, with
     `risk-ack` or `review-skip`, or when no finished review of the commit by the model
-    exists. A red verdict therefore
+    exists. Either keeps a verdict only when nothing it depends on has changed: the head
+    commit, the tip of the base branch, the script, its brief and lock file, the model and
+    effort, the title, description and labels, and the diff. So after any merge into
+    `main` or an edit of the description the maintainer's review calls the model again,
+    and a review by another account fails the check as above. Otherwise a red verdict
     stays red after the approval; a new commit or `risk-ack` changes it. A comment alone
     starts no run: write it first, then add the label or re-run the job. More than 5
     decisions in a calendar month: the brief or the reviewer changes.

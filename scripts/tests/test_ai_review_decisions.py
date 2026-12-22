@@ -62,6 +62,24 @@ def approval(commit: str = HEAD, state: str = "APPROVED", hours_ago: float = 1) 
     return {"user": OWNER, "commit_id": commit, "state": state, "submitted_at": at}
 
 
+TIP = "b" * 40  # the tip of main
+
+
+def with_key(notes: Any, pull: dict[str, Any]) -> Any:
+    """The counts of a run with the key of its verdict (ADR 134 point 2E), given for the
+    pull request as it is: each test then breaks only what it names. The key itself:
+    test_ai_review_verdict_key.py."""
+    if not isinstance(notes, list):
+        return notes
+    key = ai.verdict_key(pull, "+x\n", TIP)
+    return [
+        {**n, "message": f"{n['message']} {key}"}
+        if isinstance(n, dict) and isinstance(n.get("message"), str)
+        else n
+        for n in notes
+    ]
+
+
 class Fake:
     def __init__(self, **kw: Any) -> None:
         self.labels: list[str] = kw.get("labels", ["infra"])
@@ -91,7 +109,7 @@ class Fake:
             else ""
         )
         if run_id.isdigit():
-            return self.notes.get(int(run_id), [])
+            return with_key(self.notes.get(int(run_id), []), self.pull())
         if "/annotations" in path:
             sha, i = path.split("/check-runs/")[1].split("/", maxsplit=1)[0].split("-")
             counts = next(c for s, _, c in self.commits if s == sha)[int(i)]
@@ -141,6 +159,11 @@ class Fake:
             return self.reviews if page == 1 else []
         if "/files" in path:
             return self.files if page == 1 else []
+        if path.endswith("/git/ref/heads/main"):
+            return {"object": {"sha": TIP}}
+        return self.pull()
+
+    def pull(self) -> dict[str, Any]:
         return {
             "title": "t",
             "body": self.body,
@@ -509,11 +532,11 @@ def test_the_counts_have_one_reader() -> None:
     """Evidence for the accepted risk: only flagged() reads annotations, and only
     rounds_note() uses what it returns. A new reader fails here and needs its own case."""
     code = (SCRIPTS / "ai_review.py").read_text()
-    # flagged() and model_highs(); the latter decides whether the maintainer's review
+    # flagged() and model_verdict(); the latter decides whether the maintainer's review
     # keeps a verdict, only for a check run that is the job ai-review of a run of this
     # workflow (of_this_workflow, docs/security.md).
     assert code.count("/annotations") == 2
-    assert code.count("model_highs(") == 2  # the definition and own_review()
+    assert code.count("model_verdict(") == 2  # the definition and full_run()
     assert code.count("flagged(") == 2  # the definition and rounds()
     assert code.count("rounds(") == 2  # the definition and rounds_note()
     assert code.count("rounds_note(") == 2  # the definition and finish()
@@ -749,7 +772,7 @@ def test_a_review_of_the_maintainer_reviews_when_a_lookup_fails(
 def test_the_counts_annotation_on_a_later_page_is_found(monkeypatch, capsys, tmp_path) -> None:
     other = [{"title": "x", "message": "y"}] * 100
     fake = Fake(runs=[run(1, "success", "2026-12-01T10:00:00Z")], notes={1: other + answered()})
-    pages = fake.notes[1]
+    pages = with_key(fake.notes[1], fake.pull())
 
     class Paged(Fake):
         def __call__(self, method: str, path: str, body: Any = None, accept: Any = None) -> Any:
