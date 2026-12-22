@@ -347,7 +347,11 @@ def test_a_connection_that_is_hung_up_never_goes_on_in_the_clear(
     assert Watched.dropped == []
 
 
-FINDING_6 = pytest.mark.xfail(reason="N350-6: a local variable of a frame of the error holds it")
+FINDING_6 = pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="N350-6: a local variable of a frame of the error holds it",
+)
 
 
 @pytest.mark.parametrize("what", [pytest.param("token", marks=FINDING_6), "text"])
@@ -369,7 +373,9 @@ def test_an_error_carries_nothing_for_a_verbose_log(
         assert SERVER_TEXT not in str(vars(err.value.__context__ or err.value))
 
 
-@pytest.mark.xfail(reason="N350-7: a raw UnicodeError at the first pull")
+@pytest.mark.xfail(
+    strict=True, raises=AssertionError, reason="N350-7: a raw UnicodeError at the first pull"
+)
 @pytest.mark.parametrize("where", ["path", "host"])
 def test_an_address_that_cannot_be_sent_is_a_clear_error(
     tls: tuple[Path, ssl.SSLContext], where: str
@@ -693,7 +699,11 @@ def test_a_report_that_grows_between_the_pages_is_refused(
         client(url, tls, Limits(seconds=5, tries=1, page_rows=3)).pull(THINGS)
 
 
-@pytest.mark.xfail(reason="N350-2: a row is lost without an error, cacheId is not looked at")
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="N350-2: a row is lost without an error, cacheId is not looked at",
+)
 def test_a_row_that_moves_between_the_pages_is_not_lost(
     tls: tuple[Path, ssl.SSLContext],
 ) -> None:
