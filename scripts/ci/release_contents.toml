@@ -7,8 +7,6 @@
 packages = ["hacore", "xomtra-mcp"]
 loose = [
   "/app/.venv/bin/activate_this.py",
-  "/app/.venv/lib/python3.13/site-packages/_virtualenv.pth",
-  "/app/.venv/lib/python3.13/site-packages/_virtualenv.py",
   "/usr/local/lib/python3.13/site-packages/README.txt",
 ]
 
@@ -16,8 +14,6 @@ loose = [
 packages = ["hacore", "xomtra-ingest"]
 loose = [
   "/app/.venv/bin/activate_this.py",
-  "/app/.venv/lib/python3.13/site-packages/_virtualenv.pth",
-  "/app/.venv/lib/python3.13/site-packages/_virtualenv.py",
   "/usr/local/lib/python3.13/site-packages/README.txt",
   "/app/.venv/lib/python3.13/site-packages/xomtra_secrets.pth",
 ]
@@ -26,8 +22,6 @@ loose = [
 packages = ["hacore", "xomtra-ingest", "xomtra-mcp"]
 loose = [
   "/app/.venv/bin/activate_this.py",
-  "/app/.venv/lib/python3.13/site-packages/_virtualenv.pth",
-  "/app/.venv/lib/python3.13/site-packages/_virtualenv.py",
   "/usr/local/lib/python3.13/site-packages/README.txt",
 ]
 
