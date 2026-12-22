@@ -29,6 +29,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption,
 from cryptography.x509.oid import NameOID
 
 from spike.common.contract import Column, ContractError, Dataset, Sensitivity, Type
+from spike.common.signed import fingerprint
 from spike.commvault.client import Limits, Pull, ReportApi, SourceError
 
 TOKEN = "token-that-must-stay-here"
@@ -143,12 +144,26 @@ def reply(body: Any, status: str = "200 OK", headers: str = "") -> bytes:
     return head.encode("latin-1") + data
 
 
+SQL = "SELECT 1"
+APPROVED = {THINGS.report: fingerprint(SQL)}
+
+
 def listing() -> list[Any]:
     return [{"reportName": THINGS.report, "guid": REPORT}]
 
 
 def definition() -> dict[str, Any]:
-    return {"pages": [{"dataSets": {"dataSet": [{"dataSet": {"dataSetGuid": DATA}}]}}]}
+    return {
+        "pages": [
+            {
+                "dataSets": {
+                    "dataSet": [
+                        {"dataSet": {"dataSetGuid": DATA}, "GetOperation": {"sqlText": SQL}}
+                    ]
+                }
+            }
+        ]
+    }
 
 
 def number(target: str, name: str) -> int:
@@ -183,7 +198,7 @@ def data_only(answer: Script) -> Script:
 
 
 def client(url: str, tls: tuple[Path, ssl.SSLContext], limits: Limits = QUICK) -> ReportApi:
-    return ReportApi(url, TOKEN, ca_file=tls[0], limits=limits)
+    return ReportApi(url, TOKEN, APPROVED, ca_file=tls[0], limits=limits)
 
 
 # ---- the token -----------------------------------------------------------------------------
@@ -243,7 +258,7 @@ def test_a_server_without_tls_never_sees_the_token() -> None:
         connection.sendall(reply(listing()))
 
     with listen(plain) as port, pytest.raises(SourceError):
-        ReportApi(f"https://127.0.0.1:{port}", TOKEN, limits=QUICK).pull(THINGS)
+        ReportApi(f"https://127.0.0.1:{port}", TOKEN, APPROVED, limits=QUICK).pull(THINGS)
     assert seen[:1] == b"\x16"  # the start of a TLS handshake
     assert TOKEN.encode() not in seen
 
@@ -289,7 +304,7 @@ def test_a_certificate_out_of_its_time_is_refused_even_when_given(
 )
 def test_no_spelling_of_an_address_turns_tls_off(url: str) -> None:
     with pytest.raises(ValueError, match="address of the backup server"):
-        ReportApi(url, TOKEN)
+        ReportApi(url, TOKEN, APPROVED)
 
 
 def test_the_connector_offers_no_option_about_tls() -> None:
@@ -310,7 +325,7 @@ def test_the_connector_has_no_way_to_send_the_token_in_the_clear(way: str) -> No
                 kind = type("Plain", (ReportApi,), {"_scheme": "http"})
                 api = kind(f"http://127.0.0.1:{port}", TOKEN, limits=QUICK)
             else:
-                api = ReportApi(f"https://127.0.0.1:{port}", TOKEN, limits=QUICK)
+                api = ReportApi(f"https://127.0.0.1:{port}", TOKEN, APPROVED, limits=QUICK)
                 vars(api)["_tls"] = None
             api.pull(THINGS)
         except (ValueError, SourceError):
@@ -330,7 +345,7 @@ def test_a_connection_that_is_hung_up_never_goes_on_in_the_clear(
             self.dropped.append(True)
             super().shutdown(how)
 
-    api = ReportApi("https://127.0.0.1:1", TOKEN, ca_file=tls[0], limits=QUICK)
+    api = ReportApi("https://127.0.0.1:1", TOKEN, APPROVED, ca_file=tls[0], limits=QUICK)
     api._tls.sslsocket_class = Watched
     stop = threading.Event()
 
@@ -758,7 +773,7 @@ def test_a_secret_next_to_the_data_is_nowhere_in_the_result(
 def test_no_other_path_comes_from_a_guid_of_the_server(
     tls: tuple[Path, ssl.SSLContext], where: str, value: Any
 ) -> None:
-    sets = [{"dataSet": {"dataSetGuid": value}}]
+    sets = [{"dataSet": {"dataSetGuid": value}, "GetOperation": {"sqlText": SQL}}]
 
     def script(connection: ssl.SSLSocket, target: str) -> None:
         if target.endswith("/reports"):

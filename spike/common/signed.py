@@ -22,7 +22,7 @@ class ApprovalError(Exception):
 
 def fingerprint(sql: str) -> str:
     """Of the exact text; only the kind of the line ends does not count."""
-    return hashlib.sha256(sql.replace("\r\n", "\n").encode()).hexdigest()
+    return hashlib.sha256(sql.replace("\r\n", "\n").encode(errors="surrogatepass")).hexdigest()
 
 
 def approved_reports(content: bytes, signature: bytes, key: str) -> dict[str, str]:
