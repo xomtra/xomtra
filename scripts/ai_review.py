@@ -394,7 +394,8 @@ def review(text: str) -> dict[str, Any]:
 
 
 # USD per million tokens (input, output), to show what a review costs. A prompt above
-# LONG_PROMPT tokens costs LONG_FACTOR times as much.
+# LONG_PROMPT tokens costs LONG_FACTOR times as much, input and output
+# (platform.claude.com/docs/en/about-claude/pricing, 2026-12-22).
 PRICES = {"claude-haiku-5-5": (0.10, 0.50)}
 LONG_PROMPT, LONG_FACTOR = 100_000, 5
 
@@ -546,7 +547,8 @@ def cause(err: BaseException) -> str:
         kind = "unknown type"
     words = [word for word in CAUSE_WORDS if word in str(err).lower()]
     status = getattr(err, "status_code", None)
-    return f"HTTP {status}, {kind}, text mentions: {', '.join(words) or 'nothing known'}"
+    code = f"HTTP {status}" if isinstance(status, int) else "no HTTP status"
+    return f"{code}, {kind}, text mentions: {', '.join(words) or 'nothing known'}"
 
 
 def unavailable(err: BaseException) -> str | None:
@@ -632,7 +634,9 @@ def failed(repo: str, number: int, pr: dict[str, Any], err: Exception) -> int:
     """The review raised: an outage of the service is handled by ``skipped``, anything
     else fails the check (fail-closed)."""
     reason = unavailable(err)
-    api_error = isinstance(getattr(err, "status_code", None), int)
+    # An error within the stream and a lost connection have no status, but text of the API.
+    from_sdk = type(err).__module__.partition(".")[0] == "anthropic"
+    api_error = from_sdk or isinstance(getattr(err, "status_code", None), int)
     if api_error:
         print(f"API error: {cause(err)}")
     if reason is None:

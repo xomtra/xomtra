@@ -172,3 +172,32 @@ def test_an_unknown_body_of_an_error_is_not_shown(body: Any) -> None:
     err = ApiError(500, "")
     err.body = body
     assert ai.cause(err) == "HTTP 500, unknown type, text mentions: nothing known"
+
+
+def test_an_error_of_the_sdk_without_a_status_is_not_shown(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An error within the stream or a lost connection: fails, and its text stays out."""
+    monkeypatch.setattr(ai, "post", lambda *_a: pytest.fail("not an outage"))
+    sdk_error = type("APIError", (Exception,), {"__module__": "anthropic._exceptions"})
+    pr = {"head": {"sha": "a" * 40}, "labels": []}
+    assert ai.failed("o/r", 1, pr, sdk_error(f"usage limit of organization {ORG} ({NAME})")) == 1
+    out = capsys.readouterr().out
+    assert "no HTTP status, unknown type, text mentions: usage limit, organization\n" in out
+    assert not [s for s in SECRETS if s in out]
+
+
+def test_an_error_of_the_script_keeps_its_text(capsys: pytest.CaptureFixture[str]) -> None:
+    pr = {"head": {"sha": "a" * 40}, "labels": []}
+    assert ai.failed("o/r", 1, pr, RuntimeError("the review was cut off (max_tokens)")) == 1
+    assert "cut off (max_tokens)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("status", "text"), [(400, "usage limit"), (429, "slow"), (529, "busy")])
+def test_an_outage_still_passes_an_ordinary_pr(
+    monkeypatch: pytest.MonkeyPatch, status: int, text: str
+) -> None:
+    monkeypatch.setattr(ai, "strict", lambda *_a: None)
+    monkeypatch.setattr(ai, "post", lambda *_a: None)
+    pr = {"head": {"sha": "a" * 40}, "labels": []}
+    assert ai.failed("o/r", 1, pr, ApiError(status, text)) == 0
