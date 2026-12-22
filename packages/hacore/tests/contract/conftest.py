@@ -19,8 +19,11 @@ TOKEN_CACHE = os.environ.get("XOMTRA_CONTRACT_TOKEN_CACHE")
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    # pytest passes the items of the whole run, not only of this directory. Only the path
+    # decides: the word "contract" in the name of a test elsewhere must not skip it.
+    here = Path(__file__).resolve().parent
     for item in items:
-        if "contract" in item.nodeid:
+        if here in item.path.resolve().parents:
             item.add_marker(pytest.mark.contract)
             if not HA_URL:
                 item.add_marker(pytest.mark.skip(reason="XOMTRA_CONTRACT_HA_URL not set"))
