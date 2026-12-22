@@ -4,6 +4,8 @@ import contextlib
 import http.client
 import http.server
 import json
+import re
+import socket
 import ssl
 import subprocess
 import threading
@@ -198,16 +200,6 @@ def test_the_token_does_not_follow_a_redirect(status: int) -> None:
         assert stolen == []
 
 
-def test_the_http_library_ignores_a_proxy_of_the_environment(
-    api: FakeApi, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    with server(lambda h: send(h, b"[]")) as (proxy, asked):
-        for name in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY"):
-            monkeypatch.setenv(name, proxy)
-        assert client(api.url).pull(CLIENTS).rows
-        assert asked == []
-
-
 def test_an_answer_that_drips_or_ends_early_is_given_up() -> None:
     def drip(handler: http.server.BaseHTTPRequestHandler) -> None:
         handler.send_response(200)
@@ -350,6 +342,26 @@ def test_nothing_reads_the_rows_yet() -> None:
     readers = [
         str(file.relative_to(root))
         for file in root.rglob("*.py")
-        if "tests" not in file.parts and "commvault.client" in file.read_text()
+        if "tests" not in file.parts
+        and file.parent != root / "commvault"
+        and re.search(r"import.*commvault|commvault.*import|import_module", file.read_text())
     ]
     assert readers == []
+
+
+def test_a_proxy_of_the_environment_gets_nothing(
+    certificate: tuple[Path, ssl.SSLContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the real connection: a proxy would be asked by CONNECT, so listen below HTTP."""
+    cert, context = certificate
+    with socket.create_server(("127.0.0.1", 0)) as proxy:
+        proxy.setblocking(False)
+        address = f"http://127.0.0.1:{proxy.getsockname()[1]}"
+        for name in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY"):
+            monkeypatch.setenv(name, address)
+        with server(lambda h: send(h, b"[]"), context) as (url, asked):
+            with pytest.raises(SourceError, match="0 reports"):
+                ReportApi(url, TOKEN, ca_file=cert, limits=FAST).pull(CLIENTS)
+            assert asked == ["/reports"]
+        with pytest.raises(BlockingIOError):
+            proxy.accept()
