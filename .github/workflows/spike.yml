@@ -1,0 +1,37 @@
+name: Spike
+
+# Tests of spike/ (ADR 137): apart from the tests of the product, never publishes anything.
+# ruff runs over spike/ in the job lint of CI.
+
+on:
+  pull_request:
+    paths: ["spike/**", "packages/hacore/**", "uv.lock", ".github/workflows/spike.yml"]
+  push:
+    branches: [main]
+    paths: ["spike/**", "packages/hacore/**", "uv.lock", ".github/workflows/spike.yml"]
+
+permissions: {}
+
+concurrency:
+  group: spike-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  spike-tests:
+    name: spike-tests
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.13"
+          python-version: "3.13"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run mypy spike
+      - run: uv run pytest -o pythonpath=. spike

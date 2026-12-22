@@ -1,0 +1,17 @@
+# Spike: a second and a third data domain
+
+An experiment (ADR 137): backup data (Commvault) and a CMDB as sources next to Home
+Assistant, to learn what a general core needs. It is **not part of any release**: no
+image, add-on or archive contains it and nothing of the product imports it
+(`scripts/tests/test_spike_not_released.py`). It may change or go at any time.
+
+- `synth/` makes a synthetic backup environment and CMDB with known faults.
+
+Nothing here comes from a real installation: names are under `example.org`, addresses are
+documentation ranges. Report definitions and the mapping to the tables of a vendor are not
+kept in this repository. The threat model is in [SECURITY.md](SECURITY.md).
+
+```bash
+uv run python -m spike.synth --out /tmp/synth            # 200 clients, 35 days
+uv run pytest -o pythonpath=. spike
+```
