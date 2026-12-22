@@ -14,7 +14,12 @@ TESTS = Path(__file__).resolve().parent
 
 
 @pytest.mark.parametrize(
-    "script", ["mutate_ai_review_decisions.py", "mutate_ai_review_keep_verdict.py"]
+    "script",
+    [
+        "mutate_ai_review_decisions.py",
+        "mutate_ai_review_keep_verdict.py",
+        "mutate_ai_review_key_paths.py",
+    ],
 )
 def test_every_mutation_still_applies(script: str) -> None:
     spec = importlib.util.spec_from_file_location(
