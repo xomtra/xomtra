@@ -114,27 +114,30 @@ class Scan:
         self.allowed = {fold(a) for a in allowed}
         self.found: list[str] = []
 
-    def rules(self, text: str, *, generic: bool = True, path: bool = False) -> list[str]:
+    def rules(self, text: str, *, skip: tuple[str, ...] = (), path: bool = False) -> list[str]:
         folded = fold(text)
         hits = ["denylist"] if any(d in folded for d in self.denied) else []
-        if generic:
-            candidates = [*IPV4.findall(folded), *IPV6.findall(folded)]
-            if any(self.outside(c) for c in candidates):
-                hits.append("address")
-            names = (NAME_IN_PATH if path else NAME).findall(folded)
-            if any(n not in self.allowed for n in names):
-                hits.append("internal-name")
-        return hits
+        candidates = [*IPV4.findall(folded), *IPV6.findall(folded)]
+        if any(self.outside(c) for c in candidates):
+            hits.append("address")
+        names = (NAME_IN_PATH if path else NAME).findall(folded)
+        if any(n not in self.allowed for n in names):
+            hits.append("internal-name")
+        return [hit for hit in hits if hit not in skip]
 
     def outside(self, candidate: str) -> bool:
+        if ":" not in candidate:  # 192.000.002.001 is an address too, not for ipaddress
+            candidate = ".".join(str(int(octet)) for octet in candidate.split("."))
         try:
             ip = ipaddress.ip_address(candidate)
         except ValueError:
             return False
         return candidate not in self.allowed and not any(ip in net for net in ALLOWED_NETS)
 
-    def check(self, where: str, text: str, *, generic: bool = True, path: bool = False) -> None:
-        rules = self.rules(text, generic=generic, path=path)
+    def check(
+        self, where: str, text: str, *, skip: tuple[str, ...] = (), path: bool = False
+    ) -> None:
+        rules = self.rules(text, skip=skip, path=path)
         self.found += [f"{where}: {rule}" for rule in rules]
 
     def shown(self, path: str) -> str:
@@ -194,9 +197,12 @@ def scan_diff(scan: Scan, label: str, diff: bytes, names: bytes) -> None:
     for name in filter(None, names.split(b"\0")):
         scan.check(f"{label} file name", text_of(name), path=True)
     for path, number, line in added(diff):
-        # Lock files are full of versions with four parts.
-        generic = path != ALLOW_PATH and not path.endswith(".lock")
-        scan.check(f"{label} {scan.shown(path)}:{number}", line, generic=generic)
+        skip: tuple[str, ...] = ()
+        if path == ALLOW_PATH:
+            skip = ("address", "internal-name")
+        elif path.endswith(".lock"):  # full of versions with four parts
+            skip = ("address",)
+        scan.check(f"{label} {scan.shown(path)}:{number}", line, skip=skip)
 
 
 def scan_commits(scan: Scan, *revisions: str) -> int:

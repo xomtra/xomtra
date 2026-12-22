@@ -75,6 +75,7 @@ def test_a_clean_change_passes(repo: Repo) -> None:
         (f"ip = {PRIVATE}", "address"),
         (f"url = http://{PRIVATE}:8123/x", "address"),
         ("ip = " + "fd12:3456" + ":789a::1", "address"),
+        ("ip = " + ".".join(["010", "077", "003", "009"]), "address"),
         (f"ping {LOCAL}", "internal-name"),
         (f"++ b/{SECRET}", "denylist"),  # looks like a header of the diff
     ],
@@ -86,7 +87,7 @@ def test_a_finding_stops_and_its_text_stays_out_of_the_log(
     code, out = repo.scan()
     assert code == 1
     assert f"{head[:10]} docs/a.md:2: {rule}" in out
-    for text in (SECRET, PRIVATE, LOCAL, "3456"):
+    for text in (SECRET, PRIVATE, LOCAL, "fd12:3456"):
         assert text not in out.lower()
 
 
@@ -105,6 +106,16 @@ def test_a_short_local_address_is_found_and_code_is_not_a_host(repo: Repo) -> No
     assert repo.scan()[0] == 0
     repo.commit({"b.txt": "fd00" + "::1\n"})
     assert repo.scan()[0] == 1
+
+
+def test_what_the_lock_file_and_the_allowlist_may_hold(repo: Repo) -> None:
+    allow = "scripts/leak_scan_allow.txt"
+    repo.commit({"uv.lock": f"version = {PRIVATE}\n", allow: f"{PRIVATE}\n{LOCAL}\n"})
+    assert repo.scan()[0] == 0
+    repo.commit({"uv.lock": f"url = https://{LOCAL}/simple\n"})
+    assert "uv.lock:1: internal-name" in repo.scan()[1]
+    repo.commit({"docs/leak_scan_allow.txt": f"{PRIVATE}\n"})
+    assert "docs/leak_scan_allow.txt:1: address" in repo.scan()[1]
 
 
 def test_a_line_removed_by_a_later_commit_is_still_public(repo: Repo) -> None:

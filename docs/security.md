@@ -531,6 +531,18 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   Release tags are signed. Secret scanning with push protection and CodeQL run on the
   repository.
 
+- Internal data stays out of the public repository (ADR 139): `scripts/leak_scan.py`
+  looks for the maintainer's denylist, IP addresses and local host names in every new
+  commit, before the push (a hook, once turned on in the clone) and in the check
+  `leak-scan` of each pull request. Without the denylist (the secret
+  `XOMTRA_LEAK_DENYLIST`, not given to forks) the check fails; its script comes from the
+  base branch, nothing of the pull request runs, and the log never shows the text found.
+  The residual risk: a branch pushed from a clone without the hook is public at once and
+  is checked only when it becomes a pull request; whoever may push to the repository can
+  change the workflow in a branch and so reach the secret, as with every secret of the
+  repository; and real names that are not on the denylist, text in pictures or archives,
+  and new entries of the allowlist (`scripts/leak_scan_allow.txt`) are left to the
+  review of the pull request.
 - Pull requests (ADR 103, [development.md](development.md)): the check `authz-matrix`
   tests every admin route and MCP tool against every role and against missing or forged
   headers, cookies and tokens. The check `ai-review` sends only the title, description

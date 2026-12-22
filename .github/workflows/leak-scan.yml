@@ -27,16 +27,10 @@ jobs:
     steps:
       # The script and its allowlist come from the base branch: a PR cannot change the
       # check that checks it or read the denylist through it.
+      # A base branch without the script fails the check, never falls back to the PR.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
-          path: base
-          persist-credentials: false
-          sparse-checkout: scripts
-      # Only the PR that adds the scan finds none on the base branch.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: hashFiles('base/scripts/leak_scan.py') == ''
-        with:
           path: base
           persist-credentials: false
           sparse-checkout: scripts
