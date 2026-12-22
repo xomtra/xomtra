@@ -18,14 +18,16 @@ they protect and must be tested before real data is read.
 | Internal data in the public repository | scan before the push and in CI; only synthetic data here | in place |
 | Code of the spike in a release | test on images, workflows and imports | in place |
 | Writing to a source | the connector of the backup server only sends `GET` to a fixed list of paths | in place |
-| Writing to a source with its account | read only accounts, checked in a lab before real data | planned |
+| Writing to the database of a source | a read only session, and an account with any right to write is refused before the first row | in place |
+| Writing to the backup server with its account | a read only account, checked in a lab before real data | planned |
 | The token reaches another host or a log | HTTPS with a verified certificate and no switch to turn it off, no redirect, no proxy, no token in an error | in place |
 | A stolen token starts operations | an account that may only read the chosen reports, checked in a lab before real data | planned |
 | Forged or damaged answers of a source | checked against a contract: a missing column or a wrong type refuses the whole pull, an unknown column is dropped and reported; size, time and rows are limited | in place |
 | A report changed on the server | its definition is compared with a signed list before it is read | planned |
 | Text of a source steers a model (prompt injection) | texts are data in marked fields, instructions come only from the server; no tool acts on them | planned |
 | Access across the sources | a joined result needs access to both sources | planned |
-| Secrets among the data | a column next to a secret is dropped when a report is read | in place |
+| The password of a database reaches another host | TLS with a verified certificate and name, only SCRAM, no setting from the environment weakens it | in place |
+| Secrets among the data | a column next to a secret is dropped when a report is read, and never asked of a database | in place |
 | A column nobody understands is shown | a column without a confirmed meaning is shown to nobody; the contract marks it, the server has to follow | planned |
 | Data kept too long | raw 30 days, cleaned 365 days, from the tables and the files (ADR 140) | in place, the daily run is planned |
 | Data left after the spike | the whole lake is deleted within 30 days of the decision (ADR 140) | planned |

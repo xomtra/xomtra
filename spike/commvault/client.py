@@ -18,12 +18,13 @@ import ssl
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Never
 from urllib.parse import urlencode, urlsplit
 
-from spike.common.contract import Dataset, Row
+from spike.common.contract import Dataset
+from spike.common.source import Pull, SourceError
 
 GUID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 TOKEN = re.compile(r"[\x21-\x7e]+")
@@ -31,10 +32,6 @@ ID = GUID.pattern
 PATHS = re.compile(rf"/reports|/reports/{ID}|/datasets/{ID}/data")
 AGAIN = {429, 502, 503, 504}
 OK = 200
-
-
-class SourceError(Exception):
-    """The source gave no usable answer."""
 
 
 class TemporaryError(SourceError):
@@ -52,12 +49,6 @@ class Limits:
     page_bytes: int = 50_000_000
     pull_bytes: int = 1_000_000_000
     unknown_columns: int = 100
-
-
-@dataclass
-class Pull:
-    rows: list[Row] = field(default_factory=list)
-    unknown_columns: list[str] = field(default_factory=list)
 
 
 class ReportApi:
