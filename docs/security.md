@@ -540,9 +540,8 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   The residual risk: a branch pushed from a clone without the hook is public at once and
   is checked only when it becomes a pull request; whoever may push to the repository can
   change the workflow in a branch and so reach the secret, as with every secret of the
-  repository; and real names that are not on the denylist, text in pictures or archives,
-  and new entries of the allowlist (`scripts/leak_scan_allow.txt`) are left to the
-  review of the pull request.
+  repository; and real names that are not on the denylist and text in pictures or
+  archives are left to the review of the pull request.
 - Pull requests (ADR 103, [development.md](development.md)): the check `authz-matrix`
   tests every admin route and MCP tool against every role and against missing or forged
   headers, cookies and tokens. The check `ai-review` sends only the title, description

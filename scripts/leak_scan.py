@@ -17,7 +17,8 @@ only the final diff: a line removed by a later commit stays public. Three rules:
 
 ``leak_scan_allow.txt`` next to this script lists the example addresses and names the
 other two rules accept; it never overrides the denylist. In CI it comes from the base
-branch, so a new example is added there first, in a pull request of its own.
+branch and its own new lines are checked like any other, so a pull request that adds an
+entry fails: use a documentation range instead, an exception is the maintainer's decision.
 
 The output names the commit, file, line and rule, **never the text found**: the log is
 public too. Exit code 0 = clean, 1 = something found, 2 = not verified (no denylist, a
@@ -39,9 +40,6 @@ from pathlib import Path
 from typing import Any
 
 ALLOW = Path(__file__).resolve().with_name("leak_scan_allow.txt")
-# The allowlist holds addresses by its nature; only the denylist applies to it.
-ALLOW_PATH = "scripts/leak_scan_allow.txt"
-LOCK_FILES = ("uv.lock",)
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 SHORTEST = 4  # a shorter entry of the denylist would match nearly every file
 ALLOWED_NETS = [
@@ -69,7 +67,10 @@ ONLY_HOSTS = r"(?:home\.arpa|lan|corp|intra|localdomain)(?![a-z0-9])"
 # of an export, ``self.local.x`` and ``self.local_x`` pass. In a path anything may follow.
 WORDS = r"(?:local|internal)"
 EXPORT = r"(?=\.(?:log|csv|tsv|txt|bak|sql|xlsx?|zip|gz|tar|tgz)\b|(?![\w-]|\.\w))"
-NAME = re.compile(f"{HOST}(?:{ONLY_HOSTS}|{WORDS}{EXPORT})")
+# ``weather.home`` is an entity and ``Path.home`` code: a host only in a URL or with a port.
+HOME = r"(?:(?<=://)(?:[a-z0-9_-]+\.)+home(?![a-z0-9-])|" + HOST + r"home(?=:\d))"
+NAME = re.compile(f"{HOST}(?:{ONLY_HOSTS}|{WORDS}{EXPORT})|{HOME}")
+URL_HOST = re.compile(r"://([^/\s\"]+)")
 NAME_IN_PATH = re.compile(f"{HOST}(?:{ONLY_HOSTS}|{WORDS}(?![a-z0-9]))")
 # Characters without a width, as copied from a web page or a document.
 INVISIBLE = re.compile("[\u00ad\u200b-\u200f\u2060\ufeff]")
@@ -206,12 +207,12 @@ def scan_diff(scan: Scan, label: str, diff: bytes, names: bytes) -> None:
     for name in filter(None, names.split(b"\0")):
         scan.check(f"{label} file name", text_of(name), path=True)
     for path, number, line in added(diff):
-        skip: tuple[str, ...] = ()
-        if path == ALLOW_PATH:
-            skip = ("address", "internal-name")
-        elif path.rsplit("/", 1)[-1] in LOCK_FILES:  # full of versions with four parts
-            skip = ("address",)
-        scan.check(f"{label} {scan.shown(path)}:{number}", line, skip=skip)
+        where = f"{label} {scan.shown(path)}:{number}"
+        if path == "uv.lock":  # full of versions with four parts: addresses only as hosts
+            scan.check(where, " ".join(URL_HOST.findall(line)), skip=("denylist", "internal-name"))
+            scan.check(where, line, skip=("address",))
+        else:
+            scan.check(where, line)
 
 
 def scan_commits(scan: Scan, *revisions: str) -> int:
