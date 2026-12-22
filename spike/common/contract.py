@@ -1,0 +1,119 @@
+"""What a dataset of a source looks like, and the check of what the source sent.
+
+A source is not trusted (ADR 139): a wrong type or a missing column refuses the whole
+pull, a column that the contract does not know is dropped and reported by name. Errors
+name the dataset, the column and the kind of fault, never a value.
+"""
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any
+
+Row = dict[str, Any]
+
+NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+INT64 = range(-(2**63), 2**63)
+TEXT_LIMIT = 10_000  # characters of one value
+
+
+class ContractError(Exception):
+    """The contract itself is wrong, or the data does not follow it."""
+
+
+class Type(StrEnum):
+    INTEGER = "integer"
+    NUMBER = "number"
+    TEXT = "text"
+    BOOLEAN = "boolean"
+
+
+class Sensitivity(StrEnum):
+    """Who may see a column (ADR 137, 140). A new column is UNCLASSIFIED: seen by nobody."""
+
+    NONE = "none"
+    PII = "pii"
+    UNCLASSIFIED = "unclassified"
+    SECRET_ADJACENT = "secret_adjacent"  # noqa: S105 (a class of columns, no secret)
+
+
+@dataclass(frozen=True)
+class Column:
+    name: str
+    type: Type
+    sensitivity: Sensitivity = Sensitivity.UNCLASSIFIED
+    required: bool = False
+    untrusted_text: bool = False  # written by people or machines of the source
+    confirmed: bool = False  # by the maintainer; until then the meaning is only inferred
+    purpose: str = ""  # the module or question that needs it (ADR 140)
+
+    def __post_init__(self) -> None:
+        if not NAME.fullmatch(self.name):
+            raise ContractError("a column has an invalid name")
+        if self.sensitivity in (Sensitivity.NONE, Sensitivity.PII) and not self.confirmed:
+            raise ContractError(f"{self.name}: unclassified until its meaning is confirmed")
+        if self.untrusted_text and self.type is not Type.TEXT:
+            raise ContractError(f"{self.name}: only a text can be untrusted text")
+
+    @property
+    def loaded(self) -> bool:
+        return self.sensitivity is not Sensitivity.SECRET_ADJACENT
+
+
+@dataclass(frozen=True)
+class Dataset:
+    name: str
+    report: str  # the name of the report in the source
+    key: str  # unique, and the order of the pages
+    columns: tuple[Column, ...]
+
+    def __post_init__(self) -> None:
+        names = [c.name for c in self.columns]
+        if len(set(names)) != len(names):
+            raise ContractError(f"{self.name}: a column is there twice")
+        key = next((c for c in self.columns if c.name == self.key), None)
+        if key is None or not key.required or not key.loaded:
+            raise ContractError(f"{self.name}: the key must be a required column that is loaded")
+
+    def unknown(self, offered: Iterable[Any]) -> list[str]:
+        """Columns to report, by name; a name that is none is not repeated."""
+        known = {c.name for c in self.columns}
+        extra = {n if isinstance(n, str) and NAME.fullmatch(n) else "(invalid)" for n in offered}
+        return sorted(extra - known)
+
+    def check_columns(self, offered: Iterable[Any]) -> None:
+        there = {n for n in offered if isinstance(n, str)}
+        missing = [c.name for c in self.columns if c.loaded and c.name not in there]
+        if missing:
+            raise ContractError(f"{self.name}: missing columns: {', '.join(missing)}")
+
+    def clean(self, record: Any) -> Row:
+        """The columns to load of one record, each with the type of the contract."""
+        if not isinstance(record, dict):
+            raise ContractError(f"{self.name}: a record is not an object")
+        row = {}
+        for column in self.columns:
+            if not column.loaded:
+                continue
+            value = record.get(column.name)
+            if value is None:
+                if column.required:
+                    raise ContractError(f"{self.name}.{column.name}: a value is missing")
+                continue
+            if not fits(value, column.type):
+                raise ContractError(f"{self.name}.{column.name}: not {column.type} or too large")
+            row[column.name] = value
+        return row
+
+
+def fits(value: Any, kind: Type) -> bool:
+    match kind:
+        case Type.BOOLEAN:
+            return isinstance(value, bool)
+        case Type.TEXT:
+            return isinstance(value, str) and len(value) <= TEXT_LIMIT
+        case Type.INTEGER:
+            return type(value) is int and value in INT64
+        case Type.NUMBER:
+            return type(value) is float or (type(value) is int and value in INT64)

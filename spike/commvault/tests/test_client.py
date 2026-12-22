@@ -1,0 +1,274 @@
+"""The connector against the fake API, and against servers that misbehave."""
+
+import http.server
+import json
+import ssl
+import subprocess
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from spike.common.contract import ContractError
+from spike.commvault.client import Limits, ReportApi, SourceError, TemporaryError
+from spike.synth import Shape, make_commcell
+from spike.synth.api import BASE, FakeApi, Trouble, serve
+from spike.synth.contracts import ALL, CLIENTS, JOBS
+
+TOKEN = "synthetic-token-never-in-an-error"
+TABLES = make_commcell(Shape(clients=40, days=21))[0]
+FAST = Limits(seconds=5, wait=0.0)
+
+
+@pytest.fixture
+def api() -> Iterator[FakeApi]:
+    with serve(FakeApi(TABLES, TOKEN)) as running:
+        yield running
+
+
+def client(url: str, limits: Limits = FAST, **more: Any) -> ReportApi:
+    return ReportApi(url, TOKEN, limits=limits, **more)
+
+
+Reply = Callable[[http.server.BaseHTTPRequestHandler], None]
+
+
+@contextmanager
+def server(reply: Reply, tls: ssl.SSLContext | None = None) -> Iterator[tuple[str, list[str]]]:
+    """A server that answers every GET with ``reply``: (its address, the paths asked)."""
+    asked: list[str] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            asked.append(self.path)
+            reply(self)
+
+        def log_message(self, *_args: Any) -> None:
+            pass
+
+    running = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    if tls:
+        running.socket = tls.wrap_socket(running.socket, server_side=True)
+    threading.Thread(target=running.serve_forever, args=(0.01,), daemon=True).start()
+    try:
+        yield f"{'https' if tls else 'http'}://127.0.0.1:{running.server_port}", asked
+    finally:
+        running.shutdown()
+        running.server_close()
+
+
+def send(handler: http.server.BaseHTTPRequestHandler, body: bytes, status: int = 200) -> None:
+    handler.send_response(status)
+    handler.send_header("Content-Length", str(len(body)))
+    handler.end_headers()
+    handler.wfile.write(body)
+
+
+def test_every_report_arrives_whole_and_as_it_was(api: FakeApi) -> None:
+    for dataset in ALL:
+        pull = client(api.url, Limits(seconds=5, page_rows=37)).pull(dataset)
+        assert pull.rows == TABLES[dataset.name]
+        assert pull.unknown_columns == []
+    assert {method for method, _ in api.requests} == {"GET"}
+    paths = {path.split("?")[0].removeprefix(BASE).split("/")[1] for _, path in api.requests}
+    assert paths == {"reports", "datasets"}
+
+
+def test_an_unknown_column_is_dropped_and_reported(api: FakeApi) -> None:
+    api.reports["clients"].trouble = Trouble(extra_column=True)
+    pull = client(api.url).pull(CLIENTS)
+    assert pull.unknown_columns == ["surprise"]
+    assert pull.rows == TABLES["clients"]
+
+
+@pytest.mark.parametrize(
+    ("trouble", "limits", "error"),
+    [
+        (Trouble(sql_error=True), FAST, "failed on the server"),
+        (Trouble(ignore_limit=True), Limits(seconds=5, page_rows=7), "than asked for"),
+        (Trouble(padding=20_000), FAST, "too large"),
+        (Trouble(padding=9_000), Limits(seconds=5, page_bytes=100_000), "larger than allowed"),
+        (Trouble(wrong_type=True), FAST, "clients.client_id: not integer"),
+        (Trouble(), Limits(seconds=5, rows=39), "more rows than allowed"),
+        (Trouble(unavailable=3), FAST, "status 503"),
+        (Trouble(delay=0.5), Limits(seconds=0.1, tries=1), "no answer from the server"),
+    ],
+)
+def test_a_bad_answer_gives_an_error_and_no_row(
+    api: FakeApi, trouble: Trouble, limits: Limits, error: str
+) -> None:
+    api.reports["clients"].trouble = trouble
+    with pytest.raises((SourceError, ContractError), match=error) as err:
+        client(api.url, limits).pull(CLIENTS)
+    assert TOKEN not in repr(err.value)
+
+
+def test_a_short_outage_is_waited_for_longer_each_time(api: FakeApi) -> None:
+    api.reports["jobs"].trouble = Trouble(unavailable=2)
+    waits: list[float] = []
+    pull = client(api.url, Limits(seconds=5, wait=3), sleep=waits.append).pull(JOBS)
+    assert len(pull.rows) == len(TABLES["jobs"])
+    assert waits == [3, 6]
+
+
+def test_a_wrong_token_is_not_tried_again(api: FakeApi) -> None:
+    with pytest.raises(SourceError, match="status 401"):
+        ReportApi(api.url, "wrong", limits=FAST).pull(JOBS)
+    assert len(api.requests) == 1
+
+
+def test_a_report_that_is_missing_or_there_twice_is_refused(api: FakeApi) -> None:
+    api.reports["plans"].name = api.reports["jobs"].name
+    with pytest.raises(SourceError, match="2 reports"):
+        client(api.url).pull(JOBS)
+    api.reports["plans"].name = api.reports["jobs"].name = "other"
+    with pytest.raises(SourceError, match="0 reports"):
+        client(api.url).pull(JOBS)
+
+
+@pytest.mark.parametrize("change", ["twice", "gone", "grown"])
+def test_rows_that_change_between_pages_are_refused(
+    api: FakeApi, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    real = api.data
+
+    def data(report: Any, query: dict[str, str]) -> tuple[int, Any]:
+        status, body = real(report, query)
+        if query["offset"] != "0":
+            if change == "twice":
+                body["records"][0] = dict(TABLES["clients"][0])
+            if change == "gone":
+                body["records"] = []
+            if change == "grown":
+                body["totalRecordCount"] += 1
+        return status, body
+
+    monkeypatch.setattr(api, "data", data)
+    with pytest.raises(SourceError, match=r"there twice|rows are missing|changed between"):
+        client(api.url, Limits(seconds=5, page_rows=30)).pull(CLIENTS)
+
+
+@pytest.mark.parametrize("value", ["../../users", "x", "", None, 5, "a" * 36, ["a"]])
+def test_only_a_guid_of_the_server_gets_into_a_path(value: Any) -> None:
+    body = json.dumps([{"reportName": CLIENTS.report, "guid": value}]).encode()
+    with server(lambda h: send(h, body)) as (url, asked):
+        with pytest.raises(SourceError, match="other than a GUID"):
+            client(url).pull(CLIENTS)
+        assert asked == ["/reports"]
+
+
+@pytest.mark.parametrize("body", [b"", b"<html>", b"[NaN]", b"[" * 100_000, b"\xff", b"{}", b"[1]"])
+def test_nonsense_instead_of_json_is_refused(body: bytes) -> None:
+    with server(lambda h: send(h, body)) as (url, _), pytest.raises(SourceError):
+        client(url).pull(CLIENTS)
+
+
+@pytest.mark.parametrize("status", [301, 302, 307, 308])
+def test_the_token_does_not_follow_a_redirect(status: int) -> None:
+    with server(lambda h: send(h, b"[]")) as (other, stolen):
+
+        def redirect(handler: http.server.BaseHTTPRequestHandler) -> None:
+            handler.send_response(status)
+            handler.send_header("Location", other + "/reports")
+            handler.send_header("Content-Length", "0")
+            handler.end_headers()
+
+        with server(redirect) as (url, _), pytest.raises(SourceError, match=str(status)):
+            client(url).pull(CLIENTS)
+        assert stolen == []
+
+
+def test_a_proxy_of_the_environment_gets_nothing(
+    api: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with server(lambda h: send(h, b"[]")) as (proxy, asked):
+        for name in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY"):
+            monkeypatch.setenv(name, proxy)
+        assert client(api.url).pull(CLIENTS).rows
+        assert asked == []
+
+
+def test_an_answer_that_drips_or_ends_early_is_given_up() -> None:
+    def drip(handler: http.server.BaseHTTPRequestHandler) -> None:
+        handler.send_response(200)
+        handler.end_headers()
+        for _ in range(40):
+            handler.wfile.write(b" ")
+            handler.wfile.flush()
+            time.sleep(0.05)
+
+    def cut(handler: http.server.BaseHTTPRequestHandler) -> None:
+        handler.send_response(200)
+        handler.send_header("Content-Length", "100")
+        handler.end_headers()
+        handler.wfile.write(b"[]")
+
+    with server(drip) as (url, _), pytest.raises(TemporaryError, match="too long"):
+        client(url, Limits(seconds=0.3, tries=1)).pull(CLIENTS)
+    with server(cut) as (url, _), pytest.raises(TemporaryError):
+        client(url, Limits(seconds=5, tries=1)).pull(CLIENTS)
+
+
+@pytest.fixture(scope="module")
+def certificate(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, ssl.SSLContext]:
+    """A self-signed certificate for 127.0.0.1 and a server that uses it."""
+    folder = tmp_path_factory.mktemp("tls")
+    cert, key = folder / "cert.pem", folder / "key.pem"
+    command = ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2"]
+    command += ["-subj", "/CN=backup.example.org", "-addext", "subjectAltName=IP:127.0.0.1"]
+    command += ["-keyout", str(key), "-out", str(cert)]
+    subprocess.run(command, check=True, capture_output=True)  # noqa: S603
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    return cert, context
+
+
+def test_only_a_certificate_that_was_given_is_trusted(
+    certificate: tuple[Path, ssl.SSLContext],
+) -> None:
+    cert, context = certificate
+    with server(lambda h: send(h, b"[]"), context) as (url, asked):
+        with pytest.raises(SourceError, match="not trusted"):
+            client(url).pull(CLIENTS)
+        assert asked == []
+        with pytest.raises(SourceError, match="0 reports"):
+            client(url, ca_file=cert).pull(CLIENTS)
+        # The right certificate under another name is not enough.
+        with pytest.raises(SourceError, match="not trusted"):
+            client(url.replace("127.0.0.1", "localhost"), ca_file=cert).pull(CLIENTS)
+        assert len(asked) == 1
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://backup.example.org/api",
+        "http://localhost/api",
+        "http://127.0.0.1.example.org/api",
+        "http://127.0.0.1@backup.example.org/api",
+        "ftp://backup.example.org",
+        "backup.example.org",
+        "https:///api",
+        "https://user:word@backup.example.org",
+        "https://backup.example.org/api?x=1",
+    ],
+)
+def test_an_address_that_would_leak_the_token_is_refused(url: str) -> None:
+    with pytest.raises(ValueError, match="address of the backup server"):
+        client(url)
+
+
+@pytest.mark.parametrize("token", ["", " ", "a b", "a\r\nX-Other: 1", "a\n", "ž"])
+def test_a_token_cannot_carry_another_header(token: str) -> None:
+    with pytest.raises(ValueError, match="the token is empty") as err:
+        ReportApi("https://backup.example.org", token)
+    assert not token.strip() or token not in str(err.value)
+
+
+def test_the_token_is_not_in_the_text_of_the_client() -> None:
+    api = client("https://backup.example.org/api")
+    assert TOKEN not in f"{api!r} {api}"
