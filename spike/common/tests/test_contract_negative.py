@@ -69,7 +69,6 @@ def test_a_column_of_another_case_is_another_column() -> None:
         dataset.check_columns(["ID"])
 
 
-@pytest.mark.xfail(reason="N350-3: a class that is not of the enum is loaded")
 @pytest.mark.parametrize("who", ["secret_adjacent", "secret", "", None])
 def test_a_class_given_as_text_does_not_load_a_secret(who: Any) -> None:
     """A contract that comes from a file has texts, no members of the enum."""
@@ -80,14 +79,12 @@ def test_a_class_given_as_text_does_not_load_a_secret(who: Any) -> None:
     assert dataset.clean({"id": 1, "password": SECRET}) == {"id": 1}
 
 
-@pytest.mark.xfail(reason="N350-4: ADR 140 A3 loads personal data only with a purpose")
 @pytest.mark.parametrize("purpose", ["", " "])
 def test_personal_data_needs_a_purpose(purpose: str) -> None:
     with pytest.raises(ContractError):
         Column("owner", Type.TEXT, Sensitivity.PII, confirmed=True, purpose=purpose)
 
 
-@pytest.mark.xfail(reason="N350-5: a text counts as trusted when the contract says nothing")
 def test_a_text_nobody_confirmed_is_untrusted() -> None:
     try:
         column = Column("description", Type.TEXT)
@@ -96,7 +93,6 @@ def test_a_text_nobody_confirmed_is_untrusted() -> None:
     assert column.untrusted_text
 
 
-@pytest.mark.xfail(reason="N350-8: half of a surrogate pair passes and cannot be stored")
 def test_a_text_that_is_no_unicode_is_refused() -> None:
     with pytest.raises(ContractError):
         with_columns(Column("a", Type.TEXT)).clean({"id": 1, "a": "x\ud800"})

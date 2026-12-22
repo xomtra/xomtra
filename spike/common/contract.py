@@ -5,6 +5,7 @@ pull, a column that the contract does not know is dropped and reported by name. 
 name the dataset, the column and the kind of fault, never a value.
 """
 
+import contextlib
 import math
 import re
 from collections.abc import Iterable
@@ -49,15 +50,22 @@ class Column:
     type: Type
     sensitivity: Sensitivity = Sensitivity.UNCLASSIFIED
     required: bool = False
-    untrusted_text: bool = False  # written by people or machines of the source
+    # Written by people or machines of the source. Said for no text: it is.
+    untrusted_text: bool | None = None
     confirmed: bool = False  # by the maintainer; until then the meaning is only inferred
     purpose: str = ""  # the module or question that needs it (ADR 140)
 
     def __post_init__(self) -> None:
         if not NAME.fullmatch(self.name):
             raise ContractError("a column has an invalid name")
+        if not isinstance(self.type, Type) or not isinstance(self.sensitivity, Sensitivity):
+            raise ContractError(f"{self.name}: an unknown type or class")
         if self.sensitivity in (Sensitivity.NONE, Sensitivity.PII) and not self.confirmed:
             raise ContractError(f"{self.name}: unclassified until its meaning is confirmed")
+        if self.sensitivity is Sensitivity.PII and not self.purpose.strip():
+            raise ContractError(f"{self.name}: personal data are loaded only for a purpose")
+        if self.untrusted_text is None:
+            object.__setattr__(self, "untrusted_text", self.type is Type.TEXT)
         if self.untrusted_text and self.type is not Type.TEXT:
             raise ContractError(f"{self.name}: only a text can be untrusted text")
 
@@ -112,12 +120,19 @@ class Dataset:
         return row
 
 
+def is_unicode(text: str) -> bool:
+    """Half of a surrogate pair is legal in JSON and can be stored nowhere."""
+    with contextlib.suppress(UnicodeEncodeError):
+        return text.isascii() or bool(text.encode())
+    return False
+
+
 def fits(value: Any, kind: Type) -> bool:
     match kind:
         case Type.BOOLEAN:
             return isinstance(value, bool)
         case Type.TEXT:
-            return isinstance(value, str) and len(value) <= TEXT_LIMIT
+            return isinstance(value, str) and len(value) <= TEXT_LIMIT and is_unicode(value)
         case Type.INTEGER:
             return type(value) is int and value in INT64
         case Type.NUMBER:

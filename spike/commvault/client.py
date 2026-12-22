@@ -74,6 +74,8 @@ class ReportApi:
             raise ValueError("the address of the backup server must start with https://")
         if not url.hostname or url.username or url.password or url.query or url.fragment:
             raise ValueError("the address of the backup server must be a host and a path only")
+        if not sendable(url.hostname, url.path):
+            raise ValueError("the address of the backup server has characters it cannot have")
         if not TOKEN.fullmatch(token):
             raise ValueError("the token is empty or has characters that no token has")
         self._host, self._port, self._base = url.hostname, url.port or 443, url.path.rstrip("/")
@@ -90,6 +92,7 @@ class ReportApi:
         seen: set[Any] = set()
         end = time.monotonic() + limits.pull_seconds
         total: int | None = None
+        run: Any = None
         size = 0
         while total is None or len(pull.rows) < total:
             if time.monotonic() > end:
@@ -104,12 +107,15 @@ class ReportApi:
             size += len(data)
             if size > limits.pull_bytes:
                 raise SourceError(f"{dataset.name}: the pull is larger than allowed")
-            count, names, records = envelope(parse(data), dataset.name)
+            page = parse(data)
+            count, names, records = envelope(page, dataset.name)
             if count > limits.rows:
                 raise SourceError(f"{dataset.name}: more rows than allowed")
-            if total is not None and count != total:
+            # A run of the report on the server has one cacheId. The number of rows alone does
+            # not show that one row went and another came.
+            if total is not None and (count, page.get("cacheId")) != (total, run):
                 raise SourceError(f"{dataset.name}: the report changed between the pages")
-            total = count
+            total, run = count, page.get("cacheId")
             if len(records) > limits.page_rows or len(pull.rows) + len(records) > total:
                 raise SourceError(f"{dataset.name}: more rows in an answer than asked for")
             if not records and len(pull.rows) < total:
@@ -190,8 +196,10 @@ class ReportApi:
             watch.start()
             if time.monotonic() >= end:
                 raise TemporaryError("the connection took too long")
-            headers = {"Authtoken": self._token, "Accept": "application/json"}
-            connection.request("GET", target, headers=headers)
+            # Not in a variable: a log of an error can show those.
+            connection.request(
+                "GET", target, headers={"Authtoken": self._token, "Accept": "application/json"}
+            )
             answer = connection.getresponse()
             if answer.status in AGAIN:
                 raise TemporaryError(f"the server answered with status {answer.status}")
@@ -230,6 +238,13 @@ def envelope(page: Any, name: str) -> tuple[int, list[Any], list[Any]]:
     if not isinstance(columns, list) or not all(isinstance(c, dict) for c in columns):
         raise SourceError(f"{name}: the answer has no columns")
     return count, [c.get("name") for c in columns], records
+
+
+def sendable(host: str, path: str) -> bool:
+    with contextlib.suppress(UnicodeError):
+        host.encode("idna")
+        return path.isascii() and path.isprintable() and " " not in path
+    return False
 
 
 def guid(value: Any, report: str) -> str:
