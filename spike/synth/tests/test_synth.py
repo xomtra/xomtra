@@ -85,19 +85,29 @@ def test_rows_look_like_those_of_an_api(made: dict[str, Tables]) -> None:
     assert free[-1] > 0
 
 
+def runs(failed: dict[int, bool]) -> list[tuple[int, int]]:
+    """(first, last) of each run of failures; a night without a job ends a run."""
+    found: list[tuple[int, int]] = []
+    for night in sorted(n for n, bad in failed.items() if bad):
+        if found and found[-1][1] == night - 1:
+            found[-1] = (found[-1][0], night)
+        else:
+            found.append((night, night))
+    return found
+
+
+def test_a_night_without_a_job_or_with_a_good_one_ends_a_run() -> None:
+    assert runs({1: True, 2: True, 4: True, 5: False, 6: True}) == [(1, 2), (4, 4), (6, 6)]
+
+
 def test_exactly_the_planted_streaks_are_in_the_jobs(made: dict[str, Tables]) -> None:
     found = set()
     for client, by_night in nights(made).items():
-        run: list[int] = []
-        for night in [*sorted(by_night), None]:
-            failed = night is not None and by_night[night]["status"] == "failed"
-            if night is not None and failed and (not run or night == run[-1] + 1):
-                run.append(night)
-                continue
-            if len(run) >= STREAK:
-                found.add((client, run[0], run[-1]))
-            assert len(run) in (0, 1) or len(run) >= STREAK  # nothing doubtful
-            run = [night] if night is not None and failed else []
+        for first, last in runs({n: j["status"] == "failed" for n, j in by_night.items()}):
+            length = last - first + 1
+            assert length == 1 or length >= STREAK  # nothing doubtful
+            if length >= STREAK:
+                found.add((client, first, last))
     planted = [f for f in made["truth"]["faults"] if f["kind"] == "failure_streak"]
     assert found == {
         (f["client_id"], f["first_night_utc"] // DAY, f["last_night_utc"] // DAY) for f in planted

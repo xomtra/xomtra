@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from spike.synth import Shape, make_commcell
-from spike.synth.api import FakeApi, Trouble, serve
+from spike.synth.api import BASE, FakeApi, Trouble, serve
 
 TOKEN = "synthetic-token"
 TABLES = make_commcell(Shape(clients=40, days=21))[0]
@@ -56,12 +56,14 @@ def test_only_reading_works_and_every_request_is_kept(api: FakeApi, method: str)
 
 def test_pages_give_every_row_once(api: FakeApi) -> None:
     rows: list[Any] = []
-    while True:
+    for _ in range(20):
         status, body = data(api, "jobs", f"&orderby=job_id&limit=250&offset={len(rows)}")
         assert (status, "failures" in body) == (200, False)
         rows += body["records"]
         if len(rows) >= body["totalRecordCount"]:
             break
+    else:
+        pytest.fail("no end of the pages")
     assert rows == TABLES["jobs"]
     assert len(rows) > 500
     assert data(api, "jobs", f"&offset={len(rows)}")[1]["records"] == []
@@ -95,6 +97,11 @@ def test_an_error_of_the_query_is_a_200_with_failures(api: FakeApi, query: str) 
 def test_an_unknown_path_or_guid_is_not_found(api: FakeApi) -> None:
     for path in ("/", "/reports/x", "/datasets/x/data", "/reports/x/deploy", "/other"):
         assert call(api, path)[0] == 404
+    # A connector with a wrong base must not work here and fail on a real server.
+    root = api.url.removesuffix(BASE)
+    for base in (root, root + "/api", root + BASE + "x", root + "/x" + BASE):
+        api.url = base
+        assert call(api, "/reports")[0] == 404
 
 
 def test_troubles(api: FakeApi) -> None:

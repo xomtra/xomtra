@@ -77,6 +77,8 @@ class FakeApi:
         """(status, body) of a GET with a valid token"""
         url = urlsplit(target)
         query = {k: v[-1] for k, v in parse_qs(url.query).items()}
+        if not url.path.startswith(BASE + "/"):
+            return 404, {"errorMessage": "not found"}
         match url.path.removeprefix(BASE).strip("/").split("/"):
             case ["reports"]:
                 return 200, [
@@ -134,13 +136,15 @@ def envelope(
 
 def spoil(record: Row, trouble: Trouble) -> Row:
     if trouble.wrong_type:
-        name = next(k for k, v in record.items() if type(v) is int)
-        record[name] = "not a number"
+        name = next((k for k, v in record.items() if type(v) is int), None)
+        if name:
+            record[name] = "not a number"
     if trouble.extra_column:
         record["surprise"] = "a value nobody asked for"
     if trouble.padding:
-        text = next(k for k, v in record.items() if type(v) is str)
-        record[text] += "x" * trouble.padding
+        text = next((k for k, v in record.items() if type(v) is str), None)
+        if text:
+            record[text] += "x" * trouble.padding
     return record
 
 
