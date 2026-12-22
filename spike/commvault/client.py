@@ -184,6 +184,8 @@ class ReportApi:
             watch = threading.Timer(end - time.monotonic(), hang_up, [connection.sock])
             watch.daemon = True
             watch.start()
+            if time.monotonic() >= end:
+                raise TemporaryError("the connection took too long")
             headers = {"Authtoken": self._token, "Accept": "application/json"}
             connection.request("GET", target, headers=headers)
             answer = connection.getresponse()
@@ -209,7 +211,8 @@ class ReportApi:
 
 def hang_up(connected: socket.socket) -> None:
     with contextlib.suppress(OSError):
-        connected.shutdown(socket.SHUT_RDWR)
+        # Of the socket below, so that the TLS layer stays as it is until it is closed.
+        socket.socket.shutdown(connected, socket.SHUT_RDWR)
 
 
 def envelope(page: Any, name: str) -> tuple[int, list[Any], list[Any]]:
