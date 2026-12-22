@@ -26,6 +26,7 @@ REQUIRED = {
     "authz-matrix",
     "pr-rules",
     "ai-review",
+    "leak-scan",
 }
 BASE = {
     f".github/workflows/{p.name}": p.read_text(encoding="utf-8")
@@ -64,6 +65,7 @@ def test_the_home_of_each_required_check_is_pinned() -> None:
         "authz-matrix": ci,
         "build": ci,
         "contract (HA current)": ci,
+        "leak-scan": [".github/workflows/leak-scan.yml"],
         "lint": ci,
         "pr-rules": [".github/workflows/pr-rules.yml"],
         "test": ci,

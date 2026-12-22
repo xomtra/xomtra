@@ -10,8 +10,8 @@ listed in the [ADR index](adr/README.md).
   ADR status, CHANGELOG, tests (negative tests for security), upgrade note on schema
   changes, docs, size. The check `pr-rules` fails without the template's sections.
 - **One work label:** `analyzy` (analyses and their usefulness), `gate-beta` (what the
-  beta needs), `security`, `infra` (CI, packaging, docs). Until Gate β at least 3 of 5
-  pull requests are `analyzy`. Renovate's `dependencies` updates (opened by Renovate) are exempt.
+  beta needs), `security`, `infra` (CI, packaging, docs), `spike` (code of a spike, below). Until Gate β at least 3 of 5
+  pull requests are `analyzy`; `spike` is not counted. Renovate's `dependencies` updates (opened by Renovate) are exempt.
 - **Small.** Aim for fewer than 400 added and changed lines without tests and lock files
   (deleted lines do not count). Above that, `pr-rules` fails unless the section *Size exception* of
   the description says why the change cannot be split; a given reason only warns.
@@ -141,6 +141,37 @@ listed in the [ADR index](adr/README.md).
   `pr-rules.yml` and `ai-review.yml` still run on every pull request, and that every run
   of `pr-rules` is green. `pr-rules` checks the names too, but a fake job named
   `pr-rules`, or a disabled `pr-rules.yml`, could hide its result ([security.md](security.md#10-supply-chain)).
+
+## Nothing internal in the repository
+
+The repository is public, and so is a branch from the moment it is pushed. Addresses,
+host names and data of a real installation never go in, only placeholders: the
+documentation ranges `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` and
+`2001:db8::/32`, and names under `example.org`. `scripts/leak_scan.py` checks it twice
+(ADR 139): before the push, once turned on in the clone, and again as the check
+`leak-scan` of the pull request.
+
+```bash
+git config core.hooksPath scripts/hooks
+export XOMTRA_LEAK_DENYLIST_FILE=~/.config/xomtra/leak-denylist.txt
+```
+
+- The denylist, one string per line (`#` starts a comment), stays outside the repository; in CI it is the
+  secret `XOMTRA_LEAK_DENYLIST`. Without it nothing passes: the scan ends as "not
+  verified". A pull request from a fork gets no secret, so the maintainer checks it.
+- It reads every new commit (lines, file names, message, author) and the title and text
+  of the pull request. It names the commit, file, line and rule, never the text it found.
+- A finding is fixed by rewriting the commit before the push. Once pushed, treat the
+  value as public: change what can be changed and tell the maintainer.
+- It finds what the list and the patterns describe. It does not see text in pictures or
+  archives, and it does not recognise a real name that is not on the list.
+
+## Code of a spike
+
+`spike/` (ADR 137) is for experiments outside the releases: no image, add-on or release
+archive contains it and nothing of the product imports it
+(`scripts/tests/test_spike_not_released.py`). It may import `hacore` as a library, never
+change it for its own needs.
 
 ## Pull requests labelled `security`
 
