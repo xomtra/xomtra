@@ -17,7 +17,8 @@ only the final diff: a line removed by a later commit stays public. Three rules:
 
 ``leak_scan_allow.txt`` next to this script lists the example addresses and names the
 other two rules accept; it never overrides the denylist. In CI it comes from the base
-branch, so a new example is added there first, in a pull request of its own.
+branch and its own new lines are checked like any other, so a pull request that adds an
+entry fails: use a documentation range instead, an exception is the maintainer's decision.
 
 The output names the commit, file, line and rule, **never the text found**: the log is
 public too. Exit code 0 = clean, 1 = something found, 2 = not verified (no denylist, a
@@ -39,8 +40,6 @@ from pathlib import Path
 from typing import Any
 
 ALLOW = Path(__file__).resolve().with_name("leak_scan_allow.txt")
-# The allowlist holds addresses by its nature; only the denylist applies to it.
-ALLOW_PATH = "scripts/leak_scan_allow.txt"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 SHORTEST = 4  # a shorter entry of the denylist would match nearly every file
 ALLOWED_NETS = [
@@ -57,10 +56,10 @@ ALLOWED_NETS = [
 # A letter or ``_`` may stand next to an address: ``\\n`` in a string, ``backup_<address>``.
 IPV4 = re.compile(r"(?<!\d)(?<!\d\.)\d{1,3}(?:\.\d{1,3}){3}(?!\.?\d)")
 # At least three groups, the first with four digits (not a time, a MAC or ``a::b``), or a
-# short address of a local network.
+# short address that starts like a public (2000::/3) or a local one.
 IPV6 = re.compile(
     r"(?<![0-9a-f:])(?:[0-9a-f]{4}(?::{1,2}[0-9a-f]{1,4}){2,7}(?:::)?"
-    r"|(?:f[cd][0-9a-f]{2}|fe80)(?::{1,2}[0-9a-f]{1,4}){1,7})(?![0-9a-f:])"
+    r"|(?:[23][0-9a-f]{3}|f[cd][0-9a-f]{2}|fe80)(?::{1,2}[0-9a-f]{1,4}){1,7}(?:::)?)(?![0-9a-f:])"
 )
 HOST = r"(?<![\w.-])(?:[a-z0-9_-]+\.)+"
 ONLY_HOSTS = r"(?:home\.arpa|lan|corp|intra|localdomain)(?![a-z0-9])"
@@ -68,7 +67,10 @@ ONLY_HOSTS = r"(?:home\.arpa|lan|corp|intra|localdomain)(?![a-z0-9])"
 # of an export, ``self.local.x`` and ``self.local_x`` pass. In a path anything may follow.
 WORDS = r"(?:local|internal)"
 EXPORT = r"(?=\.(?:log|csv|tsv|txt|bak|sql|xlsx?|zip|gz|tar|tgz)\b|(?![\w-]|\.\w))"
-NAME = re.compile(f"{HOST}(?:{ONLY_HOSTS}|{WORDS}{EXPORT})")
+# ``weather.home`` is an entity and ``Path.home`` code: a host only in a URL or with a port.
+HOME = r"(?:(?<=://)(?:[a-z0-9_-]+\.)+home(?![a-z0-9-])|" + HOST + r"home(?=:\d))"
+NAME = re.compile(f"{HOST}(?:{ONLY_HOSTS}|{WORDS}{EXPORT})|{HOME}")
+URL_HOST = re.compile(r"://([^/\s\"]+)")
 NAME_IN_PATH = re.compile(f"{HOST}(?:{ONLY_HOSTS}|{WORDS}(?![a-z0-9]))")
 # Characters without a width, as copied from a web page or a document.
 INVISIBLE = re.compile("[\u00ad\u200b-\u200f\u2060\ufeff]")
@@ -149,19 +151,27 @@ class Scan:
         )
 
 
+SETTINGS = ("-c", "core.quotePath=false", "-c", "log.showRoot=true")
+
+
 def git(*args: str) -> bytes:
     # A local ``git replace`` would show another commit than the push sends.
-    command = ["git", "--no-replace-objects", "-c", "core.quotePath=false", *args]
+    command = ["git", "--no-replace-objects", *SETTINGS, *args]
     run = subprocess.run(command, capture_output=True, check=False)  # noqa: S603
     if run.returncode:
         raise NotVerifiedError(f"git {args[0]} failed")  # stderr can name a branch or file
     return run.stdout
 
 
+SINGLE_BYTE = ("cp1250", "iso-8859-2", "cp1252")
+
+
 def text_of(raw: bytes) -> str:
-    """The text, with every other reading when it may be UTF-16 (an export of Windows). A
-    line of it can start in the middle of a character, so both offsets are read."""
+    """The text, with every other reading when it is not UTF-8 (an export of Windows). A
+    line of UTF-16 can start in the middle of a character, so both offsets are read."""
     text = raw.decode("utf-8", "replace")
+    if "\ufffd" in text:
+        text = "\n".join((text, *(raw.decode(code, "replace") for code in SINGLE_BYTE)))
     if b"\0" not in raw:
         return text
     wide = (raw[i:].decode(code, "replace") for i in (0, 1) for code in ("utf-16-le", "utf-16-be"))
@@ -197,12 +207,12 @@ def scan_diff(scan: Scan, label: str, diff: bytes, names: bytes) -> None:
     for name in filter(None, names.split(b"\0")):
         scan.check(f"{label} file name", text_of(name), path=True)
     for path, number, line in added(diff):
-        skip: tuple[str, ...] = ()
-        if path == ALLOW_PATH:
-            skip = ("address", "internal-name")
-        elif path.endswith(".lock"):  # full of versions with four parts
-            skip = ("address",)
-        scan.check(f"{label} {scan.shown(path)}:{number}", line, skip=skip)
+        where = f"{label} {scan.shown(path)}:{number}"
+        if path == "uv.lock":  # full of versions with four parts: addresses only as hosts
+            scan.check(where, " ".join(URL_HOST.findall(line)), skip=("denylist", "internal-name"))
+            scan.check(where, line, skip=("address",))
+        else:
+            scan.check(where, line)
 
 
 def scan_commits(scan: Scan, *revisions: str) -> int:

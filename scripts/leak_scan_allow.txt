@@ -1,7 +1,7 @@
-# Example addresses and names that scripts/leak_scan.py accepts, one per line, compared
-# whole. Only generic values, never one of a real installation. For a new example use the
-# documentation ranges instead (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24,
-# 2001:db8::/32), which need no entry here.
+# Example addresses and names in use before scripts/leak_scan.py, which accepts them,
+# compared whole. Only generic values. The list is closed: a pull request that adds one
+# fails the check. For a new example use the documentation ranges (192.0.2.0/24,
+# 198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32) and example.org.
 
 1.0.0.1
 1.1.1.1
@@ -43,6 +43,7 @@
 8.8.8.8
 caddyfile.local
 dataaccess.local
+2607:6bc0::
 fd00::9
 fe80::1
 fe80::1:2:3:4

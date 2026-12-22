@@ -77,6 +77,8 @@ def test_a_clean_change_passes(repo: Repo) -> None:
         ("ip = " + "fd12:3456" + ":789a::1", "address"),
         ("ip = " + ".".join(["010", "077", "003", "009"]), "address"),
         (f"ping {LOCAL}", "internal-name"),
+        ("http://nas01" + ".home/x", "internal-name"),
+        ("nas01" + ".home:8123", "internal-name"),
         (f"++ b/{SECRET}", "denylist"),  # looks like a header of the diff
     ],
 )
@@ -101,21 +103,55 @@ def test_letters_outside_ascii_and_invisible_ones_are_read(
     assert repo.scan(denied="n\u00e1kup-srv")[0] == 1
 
 
+@pytest.mark.parametrize("encoding", ["cp1250", "iso-8859-2", "cp1252"])
+def test_an_export_in_an_older_encoding_is_read(repo: Repo, encoding: str) -> None:
+    (repo.path / "a.csv").write_bytes("id\r\nn\u00e1kup-srv\r\n".encode(encoding))
+    repo.commit({})
+    assert repo.scan(denied="n\u00e1kup-srv")[0] == 1
+
+
 def test_a_short_local_address_is_found_and_code_is_not_a_host(repo: Repo) -> None:
-    repo.commit({"a.py": "x = self.local.y + self.local_z + a.internal.b\nt = 12:30:45\n"})
+    repo.commit(
+        {"a.py": "x = self.local.y + self.local_z + a.internal.b + Path.home()\nt = 12:30:45\n"}
+    )
     assert repo.scan()[0] == 0
-    repo.commit({"b.txt": "fd00" + "::1\n"})
+    for address in ("fd00" + "::1", "2a02" + "::5", "fd12:3456" + "::/32"):
+        repo.base = repo.commit({"b.txt": "x\n"})
+        repo.commit({"b.txt": f"{address}\n"})
+        assert repo.scan()[0] == 1
+
+
+def test_the_lock_file_may_hold_versions_but_no_hosts(repo: Repo) -> None:
+    repo.commit({"uv.lock": f'version = "{PRIVATE}"\nurl = "https://example.org/{PRIVATE}.whl"\n'})
+    assert repo.scan()[0] == 0
+    for name, line, rule in (
+        ("uv.lock", f"https://{LOCAL}/simple", "internal-name"),
+        ("uv.lock", f'"http://{PRIVATE}:8080/x"', "address"),
+        ("docs/uv.lock", PRIVATE, "address"),
+        ("my.lock", PRIVATE, "address"),
+    ):
+        repo.base = repo.commit({"uv.lock": "", "docs/uv.lock": "", "my.lock": ""})
+        repo.commit({name: f"{line}\n"})
+        code, out = repo.scan()
+        assert code == 1
+        assert f" {name}:1: {rule}" in out
+
+
+@pytest.mark.parametrize("entry", [PRIVATE, LOCAL])
+def test_the_allowlist_takes_no_new_entry(repo: Repo, entry: str) -> None:
+    listed = (ROOT / "scripts/leak_scan_allow.txt").read_text(encoding="utf-8")
+    repo.commit({"scripts/leak_scan_allow.txt": listed})
+    assert repo.scan()[0] == 0
+    repo.commit({"scripts/leak_scan_allow.txt": f"{listed}{entry}\n"})
     assert repo.scan()[0] == 1
 
 
-def test_what_the_lock_file_and_the_allowlist_may_hold(repo: Repo) -> None:
-    allow = "scripts/leak_scan_allow.txt"
-    repo.commit({"uv.lock": f"version = {PRIVATE}\n", allow: f"{PRIVATE}\n{LOCAL}\n"})
-    assert repo.scan()[0] == 0
-    repo.commit({"uv.lock": f"url = https://{LOCAL}/simple\n"})
-    assert "uv.lock:1: internal-name" in repo.scan()[1]
-    repo.commit({"docs/leak_scan_allow.txt": f"{PRIVATE}\n"})
-    assert "docs/leak_scan_allow.txt:1: address" in repo.scan()[1]
+def test_the_first_commit_is_read_whatever_the_settings(repo: Repo) -> None:
+    repo.git("config", "log.showRoot", "false")
+    repo.git("checkout", "-q", "--orphan", "new")
+    head = repo.commit({"a.txt": f"{SECRET}\n"})
+    refs = f"refs/heads/new {head} refs/heads/new {'0' * 40}\n"
+    assert repo.scan("--pre-push", "origin", stdin=refs)[0] == 1
 
 
 def test_a_line_removed_by_a_later_commit_is_still_public(repo: Repo) -> None:
