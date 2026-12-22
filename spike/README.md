@@ -7,6 +7,8 @@ image, add-on or archive contains it and nothing of the product imports it
 
 - `synth/` makes a synthetic backup environment and CMDB with known faults, and gives the
   backup tables through a fake of the REST API of the backup server (`synth/api.py`).
+- `modules/` calculates over the tables of a source, in DuckDB: runs of a bad state
+  (`episodes.py`), success and RPO of backup jobs (`jobs.py`).
 
 Nothing here comes from a real installation: names are under `example.org`, addresses are
 documentation ranges. Report definitions and the mapping to the tables of a vendor are not
