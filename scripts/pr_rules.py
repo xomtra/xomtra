@@ -38,7 +38,8 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import xfail_rules
 
-LABELS = ("analyzy", "gate-beta", "security", "infra")
+# ``spike``: code outside the releases (ADR 137), not counted among the others (ADR 136).
+LABELS = ("analyzy", "gate-beta", "security", "infra", "spike")
 # Renovate's dependency updates carry their own label and no template.
 EXEMPT_LABELS = ("dependencies",)
 # ... and only when Renovate opened them: anyone with triage rights can add a label.

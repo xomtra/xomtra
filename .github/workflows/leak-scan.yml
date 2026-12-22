@@ -1,0 +1,55 @@
+name: Leak scan
+
+# ADR 139 (H5): the second look for internal data in what a pull request publishes; the
+# first is the pre-push hook (scripts/hooks/pre-push), because a pushed branch is already
+# public. Fail-closed: without the secret XOMTRA_LEAK_DENYLIST the check fails, so a pull
+# request from a fork (no secrets) stays "not verified" until the maintainer checks it.
+# The log names commit, file, line and rule, never the text found.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+permissions: {}
+
+concurrency:
+  group: leak-scan-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  leak-scan:
+    name: leak-scan
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      # The script and its allowlist come from the base branch: a PR cannot change the
+      # check that checks it or read the denylist through it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+          sparse-checkout: scripts
+      # Only the PR that adds the scan finds none on the base branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: hashFiles('base/scripts/leak_scan.py') == ''
+        with:
+          path: base
+          persist-credentials: false
+          sparse-checkout: scripts
+      # The commits of the PR, only read by git; nothing of them runs.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Search the commits and the text of the pull request
+        working-directory: head
+        env:
+          XOMTRA_LEAK_DENYLIST: ${{ secrets.XOMTRA_LEAK_DENYLIST }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 -I ../base/scripts/leak_scan.py --range "$BASE..$HEAD" --event "$GITHUB_EVENT_PATH"
