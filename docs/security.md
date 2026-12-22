@@ -565,9 +565,10 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   prompt and keeps no artifacts) and `pull-requests: write`, which it uses only for its
   comment; GitHub has no narrower permission for that. Its script comes from the base
   branch and forks get no secret. The key belongs to a separate workspace of the
-  Anthropic Console with a spending limit and is revoked there when needed. With a model
-  other than the default Haiku, a review the model declines may be re-run on a fallback
-  model of the same API (the comment names the model used). Its result only advises:
+  Anthropic Console with a spending limit and is revoked there when needed. Only
+  Claude Haiku models review: another value of `XOMTRA_REVIEW_MODEL` fails the check
+  before a request is sent. The public log never shows the text of an API error, which can
+  name the organization or the workspace. Its result only advises:
   pull requests labelled `security` and changes to `.github/` are reviewed by the
   maintainer. Pull requests from Claude sessions come from the account `xomtra-bot`, so
   the maintainer's approval as code owner is required by the ruleset of `main`.
