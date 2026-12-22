@@ -562,8 +562,8 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   they are reviewed as usual, and only `review-skip` for one pull request, with the
   maintainer's approval after the full checklist, skips the review. A review by another
   account never calls the model and keeps only the verdict of a full review by the model
-  of the same workflow, never on a strict pull request; otherwise the check fails until
-  the job of the last push is re-run (MOST 6.4, ADR 134). Only that job gets
+  of the same workflow, never on a pull request that changes `.github/`; otherwise the
+  check fails until the job of the last push is re-run (ADR 134, 143). Only that job gets
   the secret `ANTHROPIC_API_KEY` (masked in logs; the job prints neither the key nor the
   prompt and keeps no artifacts) and `pull-requests: write`, which it uses only for its
   comment; GitHub has no narrower permission for that. Its script comes from the base
@@ -587,21 +587,39 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   reader (the maintainer's review, below) trusts them only on the job `ai-review` of a run
   of `ai-review.yml` (tests pin both readers). Counting stops above 60 commits or
   150 requests, at most about 15 % of the hourly quota of the job token (1000).
-- A review never sends the same commit to the model twice. Someone else's review keeps
-  the verdict of the newest finished run on the head. The maintainer's review keeps it
-  only when that check run is the job `ai-review` of a run of `ai-review.yml` (the
-  workflow file and the jobs of the Actions run, read with `actions: read`; a check run
-  made through the API is no job), belongs to this pull request into its current base
-  (the same head in another pull request is another diff), and left the counts of a model
-  answer without a high finding (a green with one was a `risk-ack`). A strict pull request
-  (`security`, or changes under `.github/` or `scripts/`) may change `ai-review.yml`, whose
-  copy wrote those counts: the maintainer's review of it always reviews. A workflow of
-  the pull request with `checks: write` could still change that job's check run, as it
-  could the required check itself: such a workflow is a change under `.github/`, a strict
-  pull request the maintainer reviews (CODEOWNERS). A run that passed in
-  an outage of the API, a cancelled or running one, and a run of another workflow are
-  reviewed again. With `risk-ack` or `review-skip` the approval can change the result,
-  so the maintainer's review always reviews. Anything that cannot be read reviews.
+- A review does not send to the model again what it has already judged. A verdict is kept
+  only for the same key (ADR 134, 143): the head commit, the script with its brief and
+  lock file, the model and its effort, the title, description and labels, and the diff.
+  The run that judged leaves the key as hashes next to its counts; a later run computes
+  its own and compares. After an edit of the description, the maintainer's review
+  therefore calls the model again and a review by another account fails the check. A merge
+  into `main` changes nothing the model reads, so it does not end a verdict; the tests on
+  `main` catch what two pull requests break together. A run without a key is never kept,
+  nor any verdict of a pull request whose base branch ever changed or whose run may belong
+  to another pull request (older than this one, of another branch, or with another pull
+  request of the branch, open or closed, on the same head): such a run may have used the
+  workflow of another base. The log of a run says which verdict it kept and for which key,
+  or what changed. The key is compared only when a review is submitted or dismissed.
+  Someone else's review keeps the verdict of the newest finished run on the head. The
+  maintainer's review keeps it only when that check run is the job `ai-review` of a run of
+  `ai-review.yml` (the workflow file and the jobs of the Actions run, read with `actions:
+  read`; a check run made through the API is no job), belongs to this pull request into
+  its current base (the same head in another pull request is another diff), and left the
+  counts of a model answer without a high finding (a green with one was a `risk-ack`). A
+  pull request that changes `.github/` may change `ai-review.yml`, whose copy wrote those
+  counts and the key: no verdict of it is ever kept. The script comes from the base
+  branch, so other strict pull requests (`security`, `scripts/`, the code above) keep
+  theirs; instead they have two independent readers at once, before the approval (ADR
+  143). A high finding of either fails the check and one reader alone is no review. An
+  outage never turns a commit green whose last review reported a high finding, also when
+  the same run is repeated. One `/risk-ack` line covers one finding; two readers share a
+  line only for the same file, class, line and title. A workflow of the pull request with
+  `checks: write` could still change that job's check run, as it could the required check
+  itself: such a workflow is a change under `.github/`, a strict pull request the
+  maintainer reviews (CODEOWNERS). A run that passed in an outage of the API, a cancelled
+  or running one, and a run of another workflow are reviewed again. With `risk-ack` or
+  `review-skip` the approval can change the result, so the maintainer's review always
+  reviews. Anything that cannot be read reviews.
 - The ruleset of `main` requires checks by name and by the app GitHub Actions; it cannot
   name the workflow file. A job with the name of a required check in another workflow of
   the pull request could therefore report it (or the review rounds). `pr-rules`, from the
