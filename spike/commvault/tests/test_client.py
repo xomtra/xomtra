@@ -18,13 +18,15 @@ from typing import Any
 import pytest
 
 from spike.common.contract import ContractError
+from spike.common.signed import fingerprint
 from spike.commvault.client import Limits, ReportApi, SourceError, TemporaryError
 from spike.synth import Shape, make_commcell
-from spike.synth.api import BASE, FakeApi, Trouble, serve
+from spike.synth.api import BASE, FakeApi, Trouble, made_up_sql, serve
 from spike.synth.tests.contracts import ALL, CLIENTS, JOBS
 
 TOKEN = "synthetic-token-never-in-an-error"
 TABLES = make_commcell(Shape(clients=40, days=21))[0]
+APPROVED = {d.report: fingerprint(made_up_sql(d.name)) for d in ALL}
 FAST = Limits(seconds=5, wait=0.0)
 
 
@@ -46,7 +48,7 @@ class PlainApi(ReportApi):
 
 def client(url: str, limits: Limits = FAST, **more: Any) -> ReportApi:
     kind = PlainApi if url.startswith("http://127.0.0.1:") else ReportApi
-    return kind(url, TOKEN, limits=limits, **more)
+    return kind(url, TOKEN, APPROVED, limits=limits, **more)
 
 
 Reply = Callable[[http.server.BaseHTTPRequestHandler], None]
@@ -135,7 +137,7 @@ def test_a_short_outage_is_waited_for_longer_each_time(api: FakeApi) -> None:
 
 def test_a_wrong_token_is_not_tried_again(api: FakeApi) -> None:
     with pytest.raises(SourceError, match="status 401"):
-        PlainApi(api.url, "wrong", limits=FAST).pull(JOBS)
+        PlainApi(api.url, "wrong", APPROVED, limits=FAST).pull(JOBS)
     assert len(api.requests) == 1
 
 
@@ -280,13 +282,13 @@ def test_only_a_certificate_that_was_given_is_trusted(
 )
 def test_an_address_that_would_leak_the_token_is_refused(url: str) -> None:
     with pytest.raises(ValueError, match="address of the backup server"):
-        ReportApi(url, TOKEN)
+        ReportApi(url, TOKEN, APPROVED)
 
 
 @pytest.mark.parametrize("token", ["", " ", "a b", "a\r\nX-Other: 1", "a\r", "a\n", "ž"])
 def test_a_token_cannot_carry_another_header(token: str) -> None:
     with pytest.raises(ValueError, match="the token is empty") as err:
-        ReportApi("https://backup.example.org", token)
+        ReportApi("https://backup.example.org", token, APPROVED)
     assert str(err.value) == "the token is empty or has characters that no token has"
 
 
@@ -361,7 +363,7 @@ def test_a_proxy_of_the_environment_gets_nothing(
             monkeypatch.setenv(name, address)
         with server(lambda h: send(h, b"[]"), context) as (url, asked):
             with pytest.raises(SourceError, match="0 reports"):
-                ReportApi(url, TOKEN, ca_file=cert, limits=FAST).pull(CLIENTS)
+                ReportApi(url, TOKEN, APPROVED, ca_file=cert, limits=FAST).pull(CLIENTS)
             assert asked == ["/reports"]
         with pytest.raises(BlockingIOError):
             proxy.accept()
@@ -425,3 +427,34 @@ def test_the_environment_cannot_ask_for_the_keys_of_the_connection(
     with server(lambda h: send(h, b"[]"), context) as (url, _), refused:
         client(url, ca_file=cert).pull(CLIENTS)
     assert "SECRET" not in (log.read_text() if log.exists() else "")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    ["", made_up_sql("clients") + " OR 1 = 1", made_up_sql("clients").replace("\n", " "), None, 5],
+)
+def test_a_report_with_other_sql_is_not_read(api: FakeApi, sql: Any) -> None:
+    api.reports["clients"].sql = sql
+    with pytest.raises(SourceError, match="not the approved one"):
+        client(api.url).pull(CLIENTS)
+    assert not any("/datasets/" in path for _, path in api.requests)
+
+
+def test_a_report_that_nobody_approved_is_not_even_looked_for(api: FakeApi) -> None:
+    with pytest.raises(SourceError, match="not on the list"):
+        PlainApi(api.url, TOKEN, {}, limits=FAST).pull(CLIENTS)
+    assert api.requests == []
+
+
+def test_a_report_changed_during_the_pull_gives_no_row(
+    api: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = api.data
+
+    def data(report: Any, query: dict[str, str]) -> tuple[int, Any]:
+        report.sql = "SELECT 1"
+        return real(report, query)
+
+    monkeypatch.setattr(api, "data", data)
+    with pytest.raises(SourceError, match="not the approved one"):
+        client(api.url).pull(CLIENTS)

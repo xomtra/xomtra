@@ -22,7 +22,7 @@ they protect and must be tested before real data is read.
 | The token reaches another host or a log | HTTPS with a verified certificate and no switch to turn it off, no redirect, no proxy, no token in an error | in place |
 | A stolen token starts operations | an account that may only read the chosen reports, checked in a lab before real data | planned |
 | Forged or damaged answers of a source | checked against a contract: a missing column or a wrong type refuses the whole pull, an unknown column is dropped and reported; size, time and rows are limited | in place |
-| A report changed on the server | its definition is compared with a signed list before it is read | planned |
+| A report changed on the server | the fingerprint of its SQL is compared with a list signed by the maintainer, before and after it is read | in place |
 | Text of a source steers a model (prompt injection) | texts are data in marked fields, instructions come only from the server; no tool acts on them | planned |
 | Access across the sources | a joined result needs access to both sources | planned |
 | Secrets among the data | a column next to a secret is dropped when a report is read | in place |

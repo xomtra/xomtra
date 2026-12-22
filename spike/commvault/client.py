@@ -6,6 +6,8 @@
   file. There is no switch to turn the check off, and no plain HTTP.
 - Answers are limited in size, time and rows, and so is a whole pull; all is checked
   against a contract. A pull is all or nothing.
+- Only a report whose SQL has the fingerprint of the signed list is read (``signed.py``), and
+  it must be the same report after the last page.
 - No error holds the token, an address or text of the server.
 """
 
@@ -17,13 +19,14 @@ import socket
 import ssl
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Never
 from urllib.parse import urlencode, urlsplit
 
 from spike.common.contract import Dataset, Row
+from spike.common.signed import fingerprint
 
 GUID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 TOKEN = re.compile(r"[\x21-\x7e]+")
@@ -65,6 +68,8 @@ class ReportApi:
         self,
         base_url: str,
         token: str,
+        approved: Mapping[str, str],
+        *,
         ca_file: Path | None = None,
         limits: Limits | None = None,
         sleep: Callable[[float], None] = time.sleep,
@@ -80,6 +85,7 @@ class ReportApi:
             raise ValueError("the token is empty or has characters that no token has")
         self._host, self._port, self._base = url.hostname, url.port or 443, url.path.rstrip("/")
         self._token, self._limits, self._sleep = token, limits or Limits(), sleep
+        self._approved = dict(approved)
         self._tls = ssl.create_default_context(cafile=ca_file)
         # Or SSLKEYLOGFILE would write the keys to a file (typeshed does not know the None).
         self._tls.keylog_filename = None  # type: ignore[assignment]
@@ -89,7 +95,8 @@ class ReportApi:
 
     def pull(self, dataset: Dataset) -> Pull:
         """Every row of the report, checked, or an error and no row."""
-        path = f"/datasets/{self._dataset_guid(dataset.report)}/data"
+        source = self._dataset_guid(dataset.report)
+        path = f"/datasets/{source}/data"
         limits, pull = self._limits, Pull()
         seen: set[Any] = set()
         end = time.monotonic() + limits.pull_seconds
@@ -134,10 +141,14 @@ class ReportApi:
                     raise SourceError(f"{dataset.name}: a key is there twice")
                 seen.add(row[dataset.key])
                 pull.rows.append(row)
+        if self._dataset_guid(dataset.report) != source:
+            raise SourceError(f"{dataset.name}: the report was replaced during the pull")
         return pull
 
     def _dataset_guid(self, report: str) -> str:
-        """GUIDs differ on every server: from the name of the report to its only dataset."""
+        """GUIDs differ on every server: from the name of an approved report to its only dataset."""
+        if report not in self._approved:
+            raise SourceError(f"{report}: not on the list of approved reports")
         listed = self._get("/reports")
         found = [
             r.get("guid")
@@ -149,12 +160,15 @@ class ReportApi:
         definition = self._get(f"/reports/{guid(found[0], report)}")
         try:
             sets = [d for page in definition["pages"] for d in page["dataSets"]["dataSet"]]
-            guids = [d["dataSet"]["dataSetGuid"] for d in sets]
+            datasets = [(d["dataSet"]["dataSetGuid"], d["GetOperation"]["sqlText"]) for d in sets]
         except (KeyError, TypeError):
-            guids = []
-        if len(guids) != 1:
-            raise SourceError(f"{report}: {len(guids)} datasets in the report, expected one")
-        return guid(guids[0], report)
+            datasets = []
+        if len(datasets) != 1:
+            raise SourceError(f"{report}: {len(datasets)} datasets with SQL, expected one")
+        dataset, sql = datasets[0]
+        if not isinstance(sql, str) or fingerprint(sql) != self._approved[report]:
+            raise SourceError(f"{report}: its SQL is not the approved one")
+        return guid(dataset, report)
 
     def _get(self, path: str) -> Any:
         return parse(self._fetch(path))
