@@ -708,11 +708,6 @@ def test_a_row_that_moves_between_the_pages_is_not_lost(
     assert pull.rows in (ROWS, after)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N350-11: without a cacheId nothing shows that a row was lost",
-)
 def test_pages_without_the_id_of_their_run_are_not_joined(
     tls: tuple[Path, ssl.SSLContext],
 ) -> None:
