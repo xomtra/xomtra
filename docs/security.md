@@ -510,7 +510,10 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   are updated by Renovate.
 - Images are built only in CI, scanned with Trivy and signed with cosign (keyless,
   Sigstore). Releases promote the tested images without rebuilding and sign them again
-  with the release tag's identity ([releasing.md](releasing.md)).
+  with the release tag's identity ([releasing.md](releasing.md)). A release is prepared
+  only from a commit of `main` whose CI is green: the maintainer tool `release.py prepare`
+  reads that from `api.github.com` (an optional GitHub token goes to no other host and is
+  never printed) and stops when it cannot.
 - Stable channel (ADR 103): `latest` moves only through the manual workflow `promote.yml`
   in the protected environment `release`, after the release ran 24 h on the canary and
   its staging run (release installed from its assets next to a replayed synthetic

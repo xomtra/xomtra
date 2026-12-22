@@ -86,12 +86,19 @@ git push origin v0.2.0
 - every required check of the ruleset of `main`, read at that moment, is a green job of
   that run. The checks that run only on pull requests (`PR_ONLY_CHECKS` in
   `scripts/release.py`) passed before the merge; a new one has to be added there.
+  `prepare` does not read their results: a commit that the maintainer merged past the
+  ruleset is not noticed here.
 
 When the API cannot be read, redirects or lists fewer runs or jobs than it counts,
 `prepare` stops too; there is no switch to skip the check.
 If GitHub never started the run or cancelled it, re-run it, or release from the next
 commit of `main`. No token is needed; `GITHUB_TOKEN` or `GH_TOKEN` raises the rate limit.
 Name the printed run in the release pull request.
+
+`prepare` runs once, before the first commit of the release branch. To repeat it, start the
+branch again from `origin/main`; a correction of the CHANGELOG is an ordinary commit. After
+a change of this check run `uv run python scripts/tests/mutate_release_green_main.py` by
+hand (about 6 minutes): the negative tests must catch every deliberate error in it.
 
 ### Canary and the stable channel (ADR 103)
 

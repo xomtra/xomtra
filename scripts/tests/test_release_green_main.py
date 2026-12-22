@@ -162,7 +162,7 @@ def _http(code: int) -> urllib.error.HTTPError:
 
 
 REFUSED: dict[str, tuple[Callable[[GitHub], None], str]] = {
-    "HEAD is not the tip": (_set(tip=OTHER), "tip of main on GitHub is b+"),
+    "HEAD is not the tip": (_set(tip=OTHER), f"tip of main on GitHub is {OTHER}:"),
     "no run": (_set(runs=[]), "no CI run"),
     "run of another commit": (_set(runs=[GitHub.run(head_sha=OTHER)]), "no CI run"),
     "run of a branch": (_set(runs=[GitHub.run(head_branch="x")]), "no CI run"),
