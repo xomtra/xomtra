@@ -34,11 +34,14 @@ jobs:
           persist-credentials: false
       - name: Base branch next to it
         run: git -C head worktree add --detach ../base HEAD^1
-      # Only the pull request that adds the check finds no script on the base branch.
+      # Only the pull request that adds the check (#355) may use its own scripts; on any
+      # other one a base branch without them fails here.
       - name: Scripts of the base branch
+        env:
+          PR: ${{ github.event.pull_request.number }}
         run: |
           mkdir scripts
-          from=base; [ -f base/scripts/evaluation_run.py ] || from=head
+          from=base; [ "$PR" != 355 ] || from=head
           echo "scripts of: $from"
           cp "$from/scripts/evaluation_run.py" "$from"/scripts/evaluation*.toml "$from/scripts/evaluation.py" scripts/
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -94,7 +97,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: hashFiles('base/scripts/evaluation.py') == ''
+        if: github.event.pull_request.number == 355
         with:
           path: base
           persist-credentials: false

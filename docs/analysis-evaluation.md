@@ -25,9 +25,10 @@ pull request, and compares every row of the result tables and the statistics the
 report.
 
 - **Same results: green.** Identifiers, texts, flags, ranks and counts are exact (except
-  `method` and `pack_version`, which describe the release), floating point is compared within the tolerance of `scripts/evaluation_criteria.toml`. This is
-  the output-equivalence test of a refactoring or a faster calculation. A new column or a
-  new statistic is only a notice.
+  `method` and `pack_version`, which describe the release), floating point is compared
+  within the tolerance of `scripts/evaluation_criteria.toml`. This is the
+  output-equivalence test of a refactoring or a faster calculation. A new column or a new
+  statistic is only a notice.
 - **Other results: red.** The change needs an evaluation against thresholds fixed before
   it. That second part of the check is planned, not implemented: until then such a pull
   request stays red, and the check is not a required one.
