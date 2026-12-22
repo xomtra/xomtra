@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from spike.synth import Row, Shape, Tables, make
+from spike.synth import Row, Shape, Tables, make, make_cmdb
 from spike.synth.commcell import STREAK, address
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -186,3 +186,26 @@ def test_the_command_writes_the_tables(tmp_path: Path) -> None:
     lines = (tmp_path / "commcell/clients.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 40
     assert re.fullmatch(r"[a-z]+-00001\.example\.org", json.loads(lines[0])["host_name"])
+
+
+def test_no_address_repeats_with_as_many_clients_as_a_large_site() -> None:
+    """Only a client and its own CI share one, or a match by address would be wrong."""
+    clients = [
+        {
+            "client_id": n,
+            "display_name": f"app-{n:05d}",
+            "host_name": f"app-{n:05d}.example.org",
+            "ip": address(n),
+            "os": "Linux A 9",
+            "owner": "team-01@example.org",
+        }
+        for n in range(1, 15001)
+    ]
+    items = make_cmdb(Shape(clients=15000), clients)[0]["items"]
+    known = {address(n) for n in range(15001)}
+    foreign = [i["ip"] for i in items if i["ip"] not in known]
+    assert len(foreign) == len(set(foreign))
+    own = [i["ip"] for i in items if i["ip"] in known]
+    assert len(own) == len(set(own))
+    with pytest.raises(ValueError, match="fewer than a million"):
+        Shape(clients=1_000_000)

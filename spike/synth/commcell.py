@@ -4,6 +4,7 @@ As from the API of a backup server: times are unix seconds in UTC, sizes are byt
 field without a value is missing from the row, not ``null``.
 """
 
+import ipaddress
 import random
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -33,6 +34,8 @@ class Shape:
     def __post_init__(self) -> None:
         if self.clients < 40 or self.days < 21:
             raise ValueError("at least 40 clients and 21 days, or the faults do not fit")
+        if self.clients >= 1_000_000:
+            raise ValueError("fewer than a million clients, or addresses repeat")
 
     def night(self, day: int) -> datetime:
         return self.end - timedelta(days=self.days - day)
@@ -42,7 +45,9 @@ def address(number: int) -> str:
     """A different documentation address for each number (RFC 5737, then RFC 3849)."""
     block, host = divmod(number, 254)
     nets = ("192.0.2", "198.51.100", "203.0.113")
-    return f"{nets[block]}.{host + 1}" if block < len(nets) else f"2001:db8::{number:x}"
+    if block < len(nets):
+        return f"{nets[block]}.{host + 1}"
+    return str(ipaddress.IPv6Address("2001:db8::") + number)
 
 
 def make_client(rng: random.Random, number: int) -> Row:
