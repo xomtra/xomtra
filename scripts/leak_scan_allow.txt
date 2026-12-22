@@ -43,6 +43,8 @@
 8.8.8.8
 caddyfile.local
 dataaccess.local
+fd00::9
+fe80::1
 fe80::1:2:3:4
 ha.home.arpa
 ha.lan

@@ -90,6 +90,23 @@ def test_a_finding_stops_and_its_text_stays_out_of_the_log(
         assert text not in out.lower()
 
 
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16", "utf-16-be"])
+@pytest.mark.parametrize("text", ["n\u00e1kup-srv", "n\u00e1kup\u00ad-\u200bsrv"])
+def test_letters_outside_ascii_and_invisible_ones_are_read(
+    repo: Repo, encoding: str, text: str
+) -> None:
+    (repo.path / "a.csv").write_bytes(f"id\r\n{text}\r\n".encode(encoding))
+    repo.commit({})
+    assert repo.scan(denied="n\u00e1kup-srv")[0] == 1
+
+
+def test_a_short_local_address_is_found_and_code_is_not_a_host(repo: Repo) -> None:
+    repo.commit({"a.py": "x = self.local.y + self.local_z + a.internal.b\nt = 12:30:45\n"})
+    assert repo.scan()[0] == 0
+    repo.commit({"b.txt": "fd00" + "::1\n"})
+    assert repo.scan()[0] == 1
+
+
 def test_a_line_removed_by_a_later_commit_is_still_public(repo: Repo) -> None:
     repo.commit({"a.txt": f"{SECRET}\n"})
     repo.commit({"a.txt": "clean\n"})

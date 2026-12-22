@@ -156,7 +156,7 @@ git config core.hooksPath scripts/hooks
 export XOMTRA_LEAK_DENYLIST_FILE=~/.config/xomtra/leak-denylist.txt
 ```
 
-- The denylist, one string per line, stays outside the repository; in CI it is the
+- The denylist, one string per line (`#` starts a comment), stays outside the repository; in CI it is the
   secret `XOMTRA_LEAK_DENYLIST`. Without it nothing passes: the scan ends as "not
   verified". A pull request from a fork gets no secret, so the maintainer checks it.
 - It reads every new commit (lines, file names, message, author) and the title and text
