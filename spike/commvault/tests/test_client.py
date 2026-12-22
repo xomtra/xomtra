@@ -1,5 +1,7 @@
 """The connector against the fake API, and against servers that misbehave."""
 
+import contextlib
+import http.client
 import http.server
 import json
 import ssl
@@ -17,7 +19,7 @@ from spike.common.contract import ContractError
 from spike.commvault.client import Limits, ReportApi, SourceError, TemporaryError
 from spike.synth import Shape, make_commcell
 from spike.synth.api import BASE, FakeApi, Trouble, serve
-from spike.synth.contracts import ALL, CLIENTS, JOBS
+from spike.synth.tests.contracts import ALL, CLIENTS, JOBS
 
 TOKEN = "synthetic-token-never-in-an-error"
 TABLES = make_commcell(Shape(clients=40, days=21))[0]
@@ -31,9 +33,13 @@ def api() -> Iterator[FakeApi]:
 
 
 class PlainApi(ReportApi):
-    """The connector without TLS, for the servers of these tests; the real one has none."""
+    """The connector without TLS, for the servers of these tests: it has no such way itself."""
 
-    _scheme = "http"
+    def __init__(self, url: str, *args: Any, **more: Any) -> None:
+        super().__init__(url.replace("http://127.0.0.1:", "https://127.0.0.1:"), *args, **more)
+
+    def _connection(self) -> http.client.HTTPConnection:
+        return http.client.HTTPConnection(self._host, self._port, timeout=self._limits.seconds)
 
 
 def client(url: str, limits: Limits = FAST, **more: Any) -> ReportApi:
@@ -102,6 +108,7 @@ def test_an_unknown_column_is_dropped_and_reported(api: FakeApi) -> None:
         (Trouble(wrong_type=True), FAST, "clients.client_id: not integer"),
         (Trouble(), Limits(seconds=5, rows=39), "more rows than allowed"),
         (Trouble(), Limits(seconds=5, page_rows=7, pull_seconds=0), "pull took too long"),
+        (Trouble(), Limits(seconds=5, page_rows=7, pull_bytes=3000), "pull is larger"),
         (Trouble(extra_column=True), Limits(seconds=5, unknown_columns=0), "too many unknown"),
         (Trouble(unavailable=3), FAST, "status 503"),
         (Trouble(delay=0.5), Limits(seconds=0.1, tries=1), "no answer from the server"),
@@ -205,10 +212,10 @@ def test_an_answer_that_drips_or_ends_early_is_given_up() -> None:
     def drip(handler: http.server.BaseHTTPRequestHandler) -> None:
         handler.send_response(200)
         handler.end_headers()
-        for _ in range(40):
-            handler.wfile.write(b" ")
-            handler.wfile.flush()
-            time.sleep(0.05)
+        with contextlib.suppress(OSError):
+            for _ in range(40):
+                handler.wfile.write(b" ")
+                time.sleep(0.05)
 
     def cut(handler: http.server.BaseHTTPRequestHandler) -> None:
         handler.send_response(200)
@@ -218,6 +225,17 @@ def test_an_answer_that_drips_or_ends_early_is_given_up() -> None:
 
     with server(drip) as (url, _), pytest.raises(TemporaryError, match="too long"):
         client(url, Limits(seconds=0.3, tries=1)).pull(CLIENTS)
+
+    def drip_header(handler: http.server.BaseHTTPRequestHandler) -> None:
+        with contextlib.suppress(OSError):
+            for byte in b"HTTP/1.1 200 OK\r\nX-Slow: " + b"x" * 40:
+                handler.wfile.write(bytes([byte]))
+                time.sleep(0.05)
+
+    begin = time.monotonic()
+    with server(drip_header) as (url, _), pytest.raises(TemporaryError):
+        client(url, Limits(seconds=0.3, tries=1)).pull(CLIENTS)
+    assert time.monotonic() - begin < 1.5
     with server(cut) as (url, _), pytest.raises(TemporaryError):
         client(url, Limits(seconds=5, tries=1)).pull(CLIENTS)
 
@@ -283,3 +301,25 @@ def test_a_token_cannot_carry_another_header(token: str) -> None:
 def test_the_token_is_not_in_the_text_of_the_client() -> None:
     api = client("https://backup.example.org/api")
     assert TOKEN not in f"{api!r} {api}"
+
+
+def test_a_slow_answer_over_tls_is_given_up_too(certificate: tuple[Path, ssl.SSLContext]) -> None:
+    cert, context = certificate
+
+    def drip(handler: http.server.BaseHTTPRequestHandler) -> None:
+        with contextlib.suppress(OSError):
+            for byte in b"HTTP/1.1 200 OK\r\nX-Slow: " + b"x" * 40:
+                handler.wfile.write(bytes([byte]))
+                time.sleep(0.05)
+
+    begin = time.monotonic()
+    with server(drip, context) as (url, _), pytest.raises(TemporaryError):
+        client(url, Limits(seconds=0.3, tries=1), ca_file=cert).pull(CLIENTS)
+    assert time.monotonic() - begin < 1.5
+
+
+def test_the_classes_of_the_synthetic_columns() -> None:
+    """The data is ours, so all is confirmed; a column added later has to be listed here."""
+    personal = [(d.name, c.name) for d in ALL for c in d.columns if c.sensitivity == "pii"]
+    assert personal == [("clients", "owner")]
+    assert [len(d.columns) for d in ALL] == [7, 4, 10, 4]

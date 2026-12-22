@@ -4,15 +4,18 @@
   the one host that was configured.
 - HTTPS with a verified certificate; a self-signed one is trusted by giving it as the CA
   file. There is no switch to turn the check off, and no plain HTTP.
-- Answers are limited in size, time and rows, a pull in time and rows; all is checked
+- Answers are limited in size, time and rows, and so is a whole pull; all is checked
   against a contract. A pull is all or nothing.
 - No error holds the token, an address or text of the server.
 """
 
+import contextlib
 import http.client
 import json
 import re
+import socket
 import ssl
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -38,13 +41,14 @@ class TemporaryError(SourceError):
 
 @dataclass(frozen=True)
 class Limits:
-    seconds: float = 60.0  # one wait for the network, and one answer in total
+    seconds: float = 60.0  # to connect, and then for one whole answer
     pull_seconds: float = 3600.0  # no new page is asked for after it
     tries: int = 3
     wait: float = 2.0  # before the second try, doubled for each other
     page_rows: int = 1000
     rows: int = 2_000_000
     page_bytes: int = 50_000_000
+    pull_bytes: int = 1_000_000_000
     unknown_columns: int = 100
 
 
@@ -55,8 +59,6 @@ class Pull:
 
 
 class ReportApi:
-    _scheme = "https"
-
     def __init__(
         self,
         base_url: str,
@@ -66,7 +68,7 @@ class ReportApi:
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         url = urlsplit(base_url)
-        if url.scheme != self._scheme:
+        if url.scheme != "https":
             raise ValueError("the address of the backup server must start with https://")
         if not url.hostname or url.username or url.password or url.query or url.fragment:
             raise ValueError("the address of the backup server must be a host and a path only")
@@ -74,7 +76,7 @@ class ReportApi:
             raise ValueError("the token is empty or has characters that no token has")
         self._host, self._port, self._base = url.hostname, url.port, url.path.rstrip("/")
         self._token, self._limits, self._sleep = token, limits or Limits(), sleep
-        self._tls = ssl.create_default_context(cafile=ca_file) if url.scheme == "https" else None
+        self._tls = ssl.create_default_context(cafile=ca_file)
 
     def __repr__(self) -> str:
         return "ReportApi(...)"
@@ -86,6 +88,7 @@ class ReportApi:
         seen: set[Any] = set()
         end = time.monotonic() + limits.pull_seconds
         total: int | None = None
+        size = 0
         while total is None or len(pull.rows) < total:
             if time.monotonic() > end:
                 raise SourceError(f"{dataset.name}: the pull took too long")
@@ -95,15 +98,11 @@ class ReportApi:
                 "offset": len(pull.rows),
                 "limit": limits.page_rows,
             }
-            page = self._get(path, query)
-            if not isinstance(page, dict) or page.get("failures"):
-                raise SourceError(f"{dataset.name}: the report failed on the server")
-            count, records = page.get("totalRecordCount"), page.get("records")
-            columns = page.get("columns")
-            if type(count) is not int or not isinstance(records, list) or count < 0:
-                raise SourceError(f"{dataset.name}: the answer has no rows or no count")
-            if not isinstance(columns, list) or not all(isinstance(c, dict) for c in columns):
-                raise SourceError(f"{dataset.name}: the answer has no columns")
+            data = self._fetch(path, query)
+            size += len(data)
+            if size > limits.pull_bytes:
+                raise SourceError(f"{dataset.name}: the pull is larger than allowed")
+            count, names, records = envelope(parse(data), dataset.name)
             if count > limits.rows:
                 raise SourceError(f"{dataset.name}: more rows than allowed")
             if total is not None and count != total:
@@ -113,7 +112,6 @@ class ReportApi:
                 raise SourceError(f"{dataset.name}: more rows in an answer than asked for")
             if not records and len(pull.rows) < total:
                 raise SourceError(f"{dataset.name}: rows are missing")
-            names = [c.get("name") for c in columns]
             dataset.check_columns(names)
             offered = [*names, *(name for r in records if isinstance(r, dict) for name in r)]
             pull.unknown_columns = sorted({*pull.unknown_columns, *dataset.unknown(offered)})
@@ -146,27 +144,35 @@ class ReportApi:
             raise SourceError(f"{report}: {len(guids)} datasets in the report, expected one")
         return guid(guids[0], report)
 
-    def _get(self, path: str, query: dict[str, Any] | None = None) -> Any:
+    def _get(self, path: str) -> Any:
+        return parse(self._fetch(path))
+
+    def _fetch(self, path: str, query: dict[str, Any] | None = None) -> bytes:
         target = self._base + path + (f"?{urlencode(query)}" if query else "")
         for attempt in range(1, self._limits.tries + 1):
             try:
-                return parse(self._read(target))
+                return self._read(target)
             except TemporaryError:
                 if attempt == self._limits.tries:
                     raise
             self._sleep(self._limits.wait * 2 ** (attempt - 1))
         raise SourceError("no try is allowed")
 
+    def _connection(self) -> http.client.HTTPConnection:
+        return http.client.HTTPSConnection(
+            self._host, self._port, timeout=self._limits.seconds, context=self._tls
+        )
+
     def _read(self, target: str) -> bytes:
         end = time.monotonic() + self._limits.seconds
-        connection = (
-            http.client.HTTPSConnection(
-                self._host, self._port, timeout=self._limits.seconds, context=self._tls
-            )
-            if self._tls
-            else http.client.HTTPConnection(self._host, self._port, timeout=self._limits.seconds)
-        )
+        connection = self._connection()
+        watch: threading.Timer | None = None
         try:
+            connection.connect()
+            # The timeout of a socket starts again with each byte, this one does not.
+            watch = threading.Timer(end - time.monotonic(), hang_up, [connection.sock])
+            watch.daemon = True
+            watch.start()
             headers = {"Authtoken": self._token, "Accept": "application/json"}
             connection.request("GET", target, headers=headers)
             answer = connection.getresponse()
@@ -179,8 +185,8 @@ class ReportApi:
                 data += chunk
                 if len(data) > self._limits.page_bytes:
                     raise SourceError("the answer is larger than allowed")
-                if time.monotonic() > end:
-                    raise TemporaryError("the answer took too long")
+            if time.monotonic() >= end:
+                raise TemporaryError("the answer took too long")
             if answer.length:
                 raise TemporaryError("the answer ended too early")
             return bytes(data)
@@ -189,7 +195,27 @@ class ReportApi:
         except (OSError, http.client.HTTPException) as err:
             raise TemporaryError(f"no answer from the server ({type(err).__name__})") from None
         finally:
+            if watch:
+                watch.cancel()
             connection.close()
+
+
+def hang_up(connected: socket.socket) -> None:
+    with contextlib.suppress(OSError):
+        connected.shutdown(socket.SHUT_RDWR)
+
+
+def envelope(page: Any, name: str) -> tuple[int, list[Any], list[Any]]:
+    """The number of rows of the report, the names of its columns and the rows of the page."""
+    if not isinstance(page, dict) or page.get("failures"):
+        raise SourceError(f"{name}: the report failed on the server")
+    count, records = page.get("totalRecordCount"), page.get("records")
+    if type(count) is not int or not isinstance(records, list) or count < 0:
+        raise SourceError(f"{name}: the answer has no rows or no count")
+    columns = page.get("columns")
+    if not isinstance(columns, list) or not all(isinstance(c, dict) for c in columns):
+        raise SourceError(f"{name}: the answer has no columns")
+    return count, [c.get("name") for c in columns], records
 
 
 def guid(value: Any, report: str) -> str:
