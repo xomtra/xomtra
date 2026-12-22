@@ -262,11 +262,7 @@ def test_a_host_name_before_a_dash_in_a_file_name_is_found(clone: Clone) -> None
     assert scan(clone)[0] == FOUND
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N338-11 (low): a short public IPv6 address and a short local prefix are not seen",
-)
+# N338-11 (low), fixed in 8c31412.
 @pytest.mark.parametrize("address", ["2a02" + "::5", "fd12:3456" + "::/32"])
 def test_a_short_ipv6_address_is_found(clone: Clone, address: str) -> None:
     clone.commit("c", {"x.md": f"route {address} there\n".encode()})
