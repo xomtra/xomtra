@@ -45,6 +45,12 @@ def test_the_parts_are_the_whole_suite_without_overlap(suite: Path, total: int) 
     assert sorted(test for _, tests, _ in parts for test in tests) == sorted(whole)
 
 
+def test_the_slow_files_exist(pytestconfig: pytest.Config) -> None:
+    """A renamed file would only unbalance the parts; its line goes along."""
+    conftest = pytestconfig.pluginmanager.get_plugin(str(ROOT / "conftest.py"))
+    assert [file for file in conftest.SLOW_FILES if not (ROOT / file).is_file()] == []
+
+
 def test_a_part_without_tests_fails(suite: Path) -> None:
     code, tests, _ = collect(suite, "--shard", "5/6")
     assert (code, tests) == (pytest.ExitCode.NO_TESTS_COLLECTED, [])

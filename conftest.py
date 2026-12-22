@@ -15,10 +15,34 @@ def _data_account_warning_not_rate_limited(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(data_account, "_last_warning", None)
 
 
+# Seconds of the slowest test files in CI (2026-12); every other file counts as 4. Only
+# the balance of the parts depends on them: a missing or old number loses no test.
+SLOW_FILES = {
+    "packages/hacore/tests/test_anomaly_eval.py": 104,
+    "scripts/tests/test_spike_not_released_negative.py": 75,
+    "services/ingest/tests/test_transform.py": 52,
+    "services/mcp-server/tests/test_admin_news_negative_restarts.py": 45,
+    "packages/hacore/tests/test_negative_ducklake_reader.py": 43,
+    "packages/hacore/tests/test_negative_session_confirm_db.py": 39,
+    "services/ingest/tests/test_isolated.py": 31,
+    "services/mcp-server/tests/test_negative_admin_connectors.py": 26,
+    "packages/hacore/tests/test_negative_lake_cleanup.py": 26,
+    "packages/hacore/tests/test_anomalies.py": 26,
+    "packages/hacore/tests/test_negative_timezone_choice_db.py": 23,
+    "packages/hacore/tests/test_negative_timezone_db.py": 23,
+}
+
+
 def shard_files(files: Collection[str], index: int, total: int) -> set[str]:
-    """The test files of part ``index`` (from 0) of ``total``: every ``total``-th file in
-    order of name, so each file belongs to exactly one part."""
-    return set(sorted(set(files))[index::total])
+    """The test files of part ``index`` (from 0) of ``total``: the slowest first, each to
+    the part with the least time so far, so each file belongs to exactly one part."""
+    parts: list[set[str]] = [set() for _ in range(total)]
+    seconds = [0] * total
+    for file in sorted(set(files), key=lambda f: (-SLOW_FILES.get(f, 4), f)):
+        least = seconds.index(min(seconds))
+        parts[least].add(file)
+        seconds[least] += SLOW_FILES.get(file, 4)
+    return parts[index]
 
 
 def _shard(value: str) -> tuple[int, int]:
