@@ -1,0 +1,153 @@
+# What the published images may contain until Gate β (ADR 144 point 3). The maintainer owns
+# this file (CODEOWNERS): a new line lets a new data source, library or MCP tool into the
+# releases. scripts/ci/release_contents.py compares it with every image and fails on any
+# difference in either direction. `commvault` is refused whatever this file says.
+
+[images.xomtra-mcp]
+packages = ["hacore", "xomtra-mcp"]
+loose = [
+  "/app/.venv/bin/activate_this.py",
+  "/app/.venv/lib/python3.13/site-packages/_virtualenv.pth",
+  "/app/.venv/lib/python3.13/site-packages/_virtualenv.py",
+  "/usr/local/lib/python3.13/site-packages/README.txt",
+]
+
+[images.xomtra-ingest]
+packages = ["hacore", "xomtra-ingest"]
+loose = [
+  "/app/.venv/bin/activate_this.py",
+  "/app/.venv/lib/python3.13/site-packages/_virtualenv.pth",
+  "/app/.venv/lib/python3.13/site-packages/_virtualenv.py",
+  "/usr/local/lib/python3.13/site-packages/README.txt",
+  "/app/.venv/lib/python3.13/site-packages/xomtra_secrets.pth",
+]
+
+[images.xomtra-addon]
+packages = ["hacore", "xomtra-ingest", "xomtra-mcp"]
+loose = [
+  "/app/.venv/bin/activate_this.py",
+  "/app/.venv/lib/python3.13/site-packages/_virtualenv.pth",
+  "/app/.venv/lib/python3.13/site-packages/_virtualenv.py",
+  "/usr/local/lib/python3.13/site-packages/README.txt",
+]
+
+[images.xomtra-caddy]
+packages = []
+loose = []
+
+# Our own packages. libraries: what they import from outside the standard library;
+# clients: modules that can read from a network, a database or another program;
+# tables: what they create in the lake (`{...}`: a name computed in the code).
+[packages.hacore]
+libraries = [
+  "cryptography",
+  "duckdb",
+  "numpy",
+  "psycopg2",
+  "tzdata",
+  "websockets",
+]
+clients = [
+  "hacore.client: websockets",
+  "hacore.ha_connection: psycopg2",
+  "hacore.ha_instance: psycopg2",
+  "hacore.migrations.__main__: psycopg2",
+  "hacore.news.fetch: http.client",
+  "hacore.news.fetch: urllib.request",
+  "hacore.news: urllib.request",
+  "hacore.public.fetch: urllib.request",
+  "hacore.secretstore: socket",
+  "hacore.synthetic.memory: subprocess",
+  "hacore.timezone: psycopg2",
+  "hacore.weather: urllib.request",
+]
+tables = [
+  "analysis_run",
+  "drift",
+  "entities",
+  "entity",
+  "ext_outside_temperature",
+  "finding",
+  "finding_weekly",
+  "ha_registry",
+  "ha_states",
+  "ha_statistics",
+  "healthcheck",
+  "ingest_gaps",
+  "states",
+  "statistics",
+  "xomtra_schema",
+  "{_table}",
+]
+
+[packages.xomtra-ingest]
+libraries = [
+  "dagster",
+  "duckdb",
+  "psycopg2",
+  "pydantic",
+  "pydantic_settings",
+  "sqlmesh",
+]
+clients = [
+  "xomtra_ingest.analysis_store: psycopg2",
+  "xomtra_ingest.worker: psycopg2",
+]
+tables = []
+
+[packages.xomtra-mcp]
+libraries = [
+  "duckdb",
+  "fastmcp",
+  "httpx2",
+  "joserfc",
+  "key_value",
+  "mcp",
+  "psycopg2",
+  "pydantic",
+  "pydantic_settings",
+  "sqlglot",
+  "starlette",
+  "uvicorn",
+  "websockets",
+  "yaml",
+]
+clients = [
+  "xomtra_mcp.access: psycopg2",
+  "xomtra_mcp.admin.analysis: psycopg2",
+  "xomtra_mcp.admin.app: httpx2",
+  "xomtra_mcp.admin.app: psycopg2",
+  "xomtra_mcp.admin.bootstrap: psycopg2",
+  "xomtra_mcp.admin.instance: psycopg2",
+  "xomtra_mcp.admin.news: psycopg2",
+  "xomtra_mcp.admin.oidc: httpx2",
+  "xomtra_mcp.admin.status: socket",
+  "xomtra_mcp.admin.status: websockets",
+  "xomtra_mcp.answer_sets: psycopg2",
+  "xomtra_mcp.audit: psycopg2",
+  "xomtra_mcp.ha_auth: httpx2",
+  "xomtra_mcp.reader_filter: psycopg2",
+  "xomtra_mcp.server: psycopg2",
+  "xomtra_mcp.tokens: psycopg2",
+  "xomtra_mcp.tokens: socket",
+]
+tables = []
+
+# What the MCP server offers. A tool also counts when it is turned off.
+[mcp]
+tools = [
+  "describe_entity",
+  "get_brief",
+  "get_findings",
+  "get_timeseries",
+  "get_weekly_summary",
+  "ha_overview",
+  "list_views",
+  "query_sql",
+  "search_catalog",
+  "server_info",
+  "whoami",
+]
+resources = []
+resource_templates = []
+prompts = []

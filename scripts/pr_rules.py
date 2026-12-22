@@ -16,7 +16,8 @@ gives no reason (ADR 121). Warns (does not fail) when product code changes witho
 fragment, when a removed xfail marker comes with other changes of its test file, when a
 size exception is used and when the reported rounds exceed the review budget. Fails when
 a changed workflow outside a required check's own workflow has a job that could report
-that check (S229-3).
+that check (S229-3). Fails when a release pull request gives no evidence for the accepted
+risk of prompt injection (ADR 144 point 8).
 
 Reads only the event payload, the PR's file list, the base branch's list of migrations,
 the PR's changed test files, and for a change under .github/workflows/ the base branch's
@@ -59,6 +60,19 @@ NO_REASON = {"", "none", "no", "n/a", "na", "-", "\u2013"}
 # (branch release-X.Y.Z, docs/releasing.md) writes the changelogs themselves.
 CHANGELOGS = ("CHANGELOG.md", "addon/xomtra/CHANGELOG.md")
 RELEASE_BRANCH = re.compile(r"^release-\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?$")
+# ADR 144 point 8: a release with code of the migration phases M3, M4, M5 or M7 renews the
+# evidence for the accepted risk of prompt injection.
+RISK = re.compile(r"^[ \t]*Risk evidence:[ \t]*(\S.*)$", re.I | re.M)
+RISK_NONE = re.compile(
+    r"^no code of phases M3, M4, M5 or M7 since v\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?\.?\s*$",
+    re.I,
+)
+_REPO = r"https://github\.com/xomtra/xomtra/"
+RISK_PARTS = {
+    "the full SHA of the commit": re.compile(r"(?<![0-9a-f/])[0-9a-f]{40}\b"),
+    "the link to the CI run of the boundary tests": re.compile(_REPO + r"actions/runs/\d+"),
+    "the link to the pull request with the negative tests": re.compile(_REPO + r"pull/\d+"),
+}
 FRAGMENTS = "changelog.d/"
 FRAGMENT = re.compile(
     r"^changelog\.d/(?:([1-9]\d*)\.(?:upgrade|added|changed|deprecated|removed|fixed|security)\.md"
@@ -144,6 +158,22 @@ def review_rules(body: str, lines: int) -> tuple[list[str], list[str]]:
                 f"{LINE_GOAL}: size exception given ({reason.splitlines()[0][:120]})."
             )
     return errors, warnings
+
+
+def risk_rules(pr: dict[str, Any], body: str) -> list[str]:
+    """Errors when a release pull request lacks the evidence of ADR 144 point 8. Whether the
+    evidence is true, or the release has no such code, is for the maintainer to judge."""
+    if not RELEASE_BRANCH.match((pr.get("head") or {}).get("ref") or ""):
+        return []
+    found = RISK.findall(COMMENT.sub("", body))
+    if len(found) != 1:
+        return [
+            "A release needs exactly one line 'Risk evidence: ...' of the PR template (ADR 144)."
+        ]
+    if RISK_NONE.match(found[0]):
+        return []
+    missing = [name for name, pattern in RISK_PARTS.items() if not pattern.search(found[0])]
+    return [f"The line 'Risk evidence:' lacks {name} (ADR 144)." for name in missing]
 
 
 def changelog_rules(pr: dict[str, Any], files: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
@@ -251,6 +281,7 @@ def check(pr: dict[str, Any], files: list[dict[str, Any]]) -> tuple[list[str], l
             "Unticked boxes in the description: the maintainer reviews PRs with the label "
             "`security` against the checklist before merge."
         )
+    errors += risk_rules(pr, body)
     more_errors, more_warnings = changelog_rules(pr, files)
     errors += more_errors
     warnings += more_warnings

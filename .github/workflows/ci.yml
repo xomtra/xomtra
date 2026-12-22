@@ -256,6 +256,11 @@ jobs:
           tags: xomtra-caddy:ci
           cache-from: type=gha,scope=xomtra-caddy
           cache-to: type=gha,mode=max,scope=xomtra-caddy
+      - name: Contents of the images (ADR 144)
+        run: |
+          for image in xomtra-mcp xomtra-ingest xomtra-caddy; do
+            python3 scripts/ci/release_contents.py "$image" "$image:ci"
+          done
       - name: Scan images
         run: |
           for image in xomtra-mcp:ci xomtra-ingest:ci xomtra-caddy:ci; do
@@ -678,6 +683,9 @@ jobs:
           push: false
           tags: xomtra-addon:ci
           cache-from: type=gha,scope=xomtra-addon-amd64
+      # Here and not in `addon`: this check is a required one.
+      - name: Contents of the image (ADR 144)
+        run: python3 scripts/ci/release_contents.py xomtra-addon xomtra-addon:ci
       - name: Upgrade from the previous release
         run: scripts/ci/upgrade-addon.sh xomtra-addon:ci
 
@@ -758,6 +766,12 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.image }}
           sbom: true
           provenance: mode=max
+      # The published digest itself, on both architectures. Without a signature release.yml
+      # refuses the image.
+      - name: Contents of the image (ADR 144)
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: python3 scripts/ci/release_contents.py "${{ matrix.image }}" "${IMAGE}@${DIGEST}"
       - name: Sign image (cosign keyless)
         env:
           DIGEST: ${{ steps.push.outputs.digest }}

@@ -1,0 +1,179 @@
+"""The check of the published images (ADR 144 point 3): the list matches the code, and an
+item that is not on it fails. The file system of an image is given as a dict; the finished
+images themselves are examined in ci.yml."""
+
+import importlib.util
+import re
+import tomllib
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+SITE = "app/.venv/lib/python3.13/site-packages"
+_spec = importlib.util.spec_from_file_location(
+    "release_contents", ROOT / "scripts/ci/release_contents.py"
+)
+assert _spec
+assert _spec.loader
+contents = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(contents)
+
+LOCK = (ROOT / "uv.lock").read_text(encoding="utf-8")
+LISTED = tomllib.loads(contents.LIST.read_text(encoding="utf-8"))
+SOURCES = {
+    "hacore": "packages/hacore/src",
+    "xomtra-mcp": "services/mcp-server/src",
+    "xomtra-ingest": "services/ingest/src",
+}
+type Image = dict[str, bytes]
+
+
+def install(image: Image, name: str, files: dict[str, bytes]) -> None:
+    info = f"{name.replace('-', '_')}-1.0.dist-info"
+    image |= {f"{SITE}/{path}": data for path, data in files.items()}
+    image[f"{SITE}/{info}/METADATA"] = f"Metadata-Version: 2.4\nName: {name}\n".encode()
+    rows = [*files, f"{info}/METADATA", f"{info}/RECORD"]
+    image[f"{SITE}/{info}/RECORD"] = "".join(f"{r},,\n" for r in rows).encode()
+
+
+@pytest.fixture
+def image() -> Image:
+    """The add-on: the three packages as they are in the repository, and a library."""
+    built: Image = {p.removeprefix("/"): b"" for p in LISTED["images"]["xomtra-addon"]["loose"]}
+    for name, folder in SOURCES.items():
+        top = ROOT / folder
+        files = (p for p in top.rglob("*") if p.is_file() and "__pycache__" not in p.parts)
+        install(built, name, {p.relative_to(top).as_posix(): p.read_bytes() for p in files})
+    install(built, "numpy", {"numpy/__init__.py": b"import subprocess\n"})
+    return built
+
+
+def served() -> dict[str, list[str]]:
+    return {kind: list(names) for kind, names in LISTED["mcp"].items()}
+
+
+def differences(image: Image, answer: dict[str, list[str]] | None = None) -> list[str]:
+    wrong, found = contents.scan(image, image.__getitem__, LOCK)
+    return [*wrong, *contents.check("xomtra-addon", found, answer or served(), LISTED)]
+
+
+def test_the_list_matches_the_code(image: Image) -> None:
+    assert differences(image) == []
+
+
+def add(path: str, text: str) -> Callable[[Image], None]:
+    """A new module of a listed package, in its RECORD like after an installation."""
+
+    def plant(image: Image) -> None:
+        image[f"{SITE}/{path}"] = text.encode()
+        record = f"{SITE}/{path.split('/', maxsplit=1)[0]}-1.0.dist-info/RECORD"
+        image[record] += f"{path},,\n".encode()
+
+    return plant
+
+
+def package(name: str, text: str = "") -> Callable[[Image], None]:
+    return lambda image: install(image, name, {f"{name}/__init__.py": text.encode()})
+
+
+def loose(path: str, text: str = "") -> Callable[[Image], None]:
+    return lambda image: image.update({path: text.encode()})
+
+
+TOOL = """
+def register(mcp):
+    if False:
+        @mcp.tool(annotations=1)
+        def restore(): ...
+"""
+
+
+@pytest.mark.parametrize(
+    ("plant", "message"),
+    [
+        (package("commvault"), "forbidden until Gate β"),
+        (package("cvpysdk"), "forbidden until Gate β"),
+        (add("hacore/sources/commvault.py", "ENABLED = False\n"), "forbidden until Gate β"),
+        (add("hacore/backup.py", "NAME = 'CommVault'\n"), "names what is forbidden"),
+        (loose("etc/s6-overlay/run", "python -m x --source commvault\n"), "names what is"),
+        (loose("opt/commvault/client.js"), "forbidden until Gate β"),
+        (package("backups"), "package: backups is not on the list"),
+        (add("hacore/cmdb.py", "import pyodbc\n"), "libraries: pyodbc is not"),
+        (add("hacore/cmdb.py", "from urllib import request\n"), "hacore.cmdb: urllib.request"),
+        (add("hacore/cmdb.py", "def f():\n    import httpx\n"), "hacore.cmdb: httpx is not"),
+        (add("hacore/cmdb.py", "import importlib as i\ni.import_module(x)"), "<computed>"),
+        (add("hacore/cmdb.py", 'T = "jobs"\ns = f"CREATE TABLE {a}.{T} (x INT)"'), "jobs is not"),
+        (add("hacore/cmdb.py", 's = f"CREATE TABLE {a}.{T} (x INT)"'), "tables: {T} is not"),
+        (add("hacore/cmdb.py", 's = "create table if not exists l.b.assets(x INT)"'), "assets is"),
+        (add("xomtra_mcp/more.py", TOOL), "tool in the code: restore is not"),
+        (add("xomtra_mcp/more.py", "mcp.add_tool(f)\n"), "add_tool() in xomtra_mcp.more"),
+        (add("xomtra_mcp/more.py", "mcp.mount(other)\n"), "mount() in xomtra_mcp.more"),
+        (add("xomtra_mcp/more.py", "@mcp.prompt\ndef p(): ..."), "prompt p in xomtra_mcp.more"),
+        (add("hacore/more.py", TOOL), "hacore, MCP tool in the code: restore is not"),
+        (loose(f"{SITE}/backups/__init__.py"), "loose code: /app"),
+        (loose(f"{SITE}/x.pth", "import x"), "x.pth is not on the list"),
+        (loose("opt/x/run.py"), "loose code: /opt/x/run.py is not"),
+        (loose("opt/x/__pycache__/run.cpython-313.pyc"), "loose code: /opt/x/__pycache__"),
+    ],
+)
+def test_an_unknown_item_fails(image: Image, plant: Callable[[Image], None], message: str) -> None:
+    plant(image)
+    assert [line for line in differences(image) if message in line]
+
+
+@pytest.mark.parametrize("kind", ["tools", "resources", "resource_templates", "prompts"])
+def test_an_unknown_item_of_the_running_server_fails(image: Image, kind: str) -> None:
+    answer = served()
+    answer[kind].append("restore")
+    assert differences(image, answer) == [f"MCP server, {kind}: restore is not on the list"]
+
+
+def test_an_item_that_is_only_on_the_list_fails(image: Image) -> None:
+    answer = served()
+    answer["tools"].remove("get_brief")
+    assert differences(image, answer) == [
+        "MCP server, tools: get_brief is on the list and not in the image"
+    ]
+    for path in [p for p in image if "xomtra_ingest" in p]:
+        del image[path]
+    assert "package: xomtra-ingest is on the list and not in the image" in differences(image)
+
+
+def test_what_cannot_be_read_fails(image: Image) -> None:
+    _, found = contents.scan(image, image.__getitem__, LOCK)
+    assert contents.check("xomtra-new", found, served(), LISTED)  # an image without a list
+    assert contents.check("xomtra-addon", found, None, LISTED)  # the server was not asked
+    add("hacore/broken.py", "def (\n")(image)
+    with pytest.raises(SyntaxError):
+        differences(image)
+    del image[f"{SITE}/hacore-1.0.dist-info/RECORD"]
+    with pytest.raises(contents.UnreadableError):
+        differences(image)
+
+
+def test_ci_examines_every_published_image() -> None:
+    """Before the merge in jobs of required checks, and each digest before it is signed."""
+    ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    runs: dict[str, list[str]] = {}
+    for job in ("build", "upgrade-addon", "publish"):
+        steps = ci["jobs"][job]["steps"]
+        runs[job] = [s.get("run", "") for s in steps]
+        mine = [s for s in steps if "release_contents.py" in s.get("run", "")]
+        assert len(mine) == 1
+        assert not {"if", "continue-on-error"} & set(mine[0])
+        assert "||" not in mine[0]["run"]
+    published = {i["image"] for i in ci["jobs"]["publish"]["strategy"]["matrix"]["include"]}
+    assert {re.sub(r"-(amd64|aarch64)$", "", i) for i in published} == set(LISTED["images"])
+    before = "".join(runs["build"] + runs["upgrade-addon"])
+    for image in LISTED["images"]:
+        assert re.search(rf"(for image in|release_contents\.py)[^\n]* {image}\b", before)
+    order = [next(i for i, r in enumerate(runs["publish"]) if w in r) for w in ("contents", "sign")]
+    assert order == sorted(order)
+
+
+def test_the_list_belongs_to_the_maintainer() -> None:
+    owners = (ROOT / ".github/CODEOWNERS").read_text(encoding="utf-8").splitlines()
+    assert "/scripts/ci/release_contents.toml @xomtra-admin" in owners
