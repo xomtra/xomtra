@@ -52,15 +52,24 @@ def test_only_placeholders(made: dict[str, Tables]) -> None:
     for row in servers:
         assert any(ipaddress.ip_address(row["ip"]) in net for net in allowed)
         assert row["owner"].endswith("@example.org")
-        assert (row.get("host_name") or row.get("fqdn", "x.example.org")).endswith(".example.org")
+        names = [row[k] for k in ("host_name", "fqdn") if k in row]
+        assert all(name.endswith(".example.org") for name in names)
+        short = row.get("display_name") or row["name"]
+        assert re.fullmatch(r"(app|db|file|web|new|renamed)-[0-9]{5}", short.lower())
     assert len({address(n) for n in range(60000)}) == 60000
 
 
-def test_the_sources_hold_no_hint_of_the_truth(made: dict[str, Tables]) -> None:
+def test_the_sources_do_not_name_the_planted_kinds(made: dict[str, Tables]) -> None:
     text = json.dumps({k: v for k, v in made.items() if k != "truth"})
     kinds = {r["kind"] for t in ("faults", "findings") for r in made["truth"][t]}
     assert len(kinds) == 6
     assert not [k for k in kinds if k in text]
+    assert not {"kind", "key", "open", "attribute"} & {
+        field
+        for t in (*made["commcell"].values(), *made["cmdb"].values())
+        for r in t
+        for field in r
+    }
 
 
 def test_rows_look_like_those_of_an_api(made: dict[str, Tables]) -> None:
