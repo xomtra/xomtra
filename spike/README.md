@@ -5,7 +5,8 @@ Assistant, to learn what a general core needs. It is **not part of any release**
 image, add-on or archive contains it and nothing of the product imports it
 (`scripts/tests/test_spike_not_released.py`). It may change or go at any time.
 
-- `synth/` makes a synthetic backup environment and CMDB with known faults.
+- `synth/` makes a synthetic backup environment and CMDB with known faults, and gives the
+  backup tables through a fake of the REST API of the backup server (`synth/api.py`).
 
 Nothing here comes from a real installation: names are under `example.org`, addresses are
 documentation ranges. Report definitions and the mapping to the tables of a vendor are not
