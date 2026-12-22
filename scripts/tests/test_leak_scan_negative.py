@@ -140,8 +140,6 @@ def test_each_rule_reads_each_place(clone: Clone, rule: str, place: str) -> None
     else:
         sha = clone.start
         ref = f"refs/{'heads' if place == 'branch' else 'tags'}/x-{text}"
-        if rule == "address":  # glued to a letter or dash it is still an address
-            ref = ref.replace("x-", "x/")
     assert pushed(clone, sha, ref)[0] == FOUND
 
 
@@ -382,10 +380,11 @@ class TestHook:
         if how == "folder":
             self.refused(hooked, "origin", "main", **env)
             run = hooked.try_git("-C", "sub", "push", "origin", "main", **env)
-            assert run.returncode != 0
+            assert "denylist" in run.stdout + run.stderr
         elif how == "worktree":
             hooked.git("worktree", "add", "-q", "-b", "wt", "../wt")
-            assert hooked.try_git("-C", "../wt", "push", "origin", "wt", **env).returncode != 0
+            run = hooked.try_git("-C", "../wt", "push", "origin", "wt", **env)
+            assert "denylist" in run.stdout + run.stderr
         elif how == "tags":
             hooked.git("tag", "light")
             self.refused(hooked, "origin", "--tags", **env)
@@ -422,7 +421,12 @@ def test_a_file_without_a_usable_entry_is_not_verified(
         file.mkdir()
     else:
         file.write_bytes(data)
-    assert scan(clone, XOMTRA_LEAK_DENYLIST_FILE=str(file))[0] == NOT_VERIFIED
+    code, output = scan(clone, XOMTRA_LEAK_DENYLIST_FILE=str(file))
+    assert code == NOT_VERIFIED
+    assert "denylist" in output
+    file = tmp_path / "usable"  # the same range passes with a usable list
+    file.write_text("other-entry", encoding="utf-8")
+    assert scan(clone, XOMTRA_LEAK_DENYLIST_FILE=str(file))[0] == CLEAN
 
 
 def test_the_allowlist_never_overrides_the_denylist(clone: Clone) -> None:
@@ -459,8 +463,10 @@ def test_the_pull_request_is_read_by_every_rule(
 @pytest.mark.parametrize("payload", ["", "[]", "{}", '{"pull_request": {"title": "t"}}'])
 def test_a_broken_event_is_not_verified(clone: Clone, tmp_path: Path, payload: str) -> None:
     event = tmp_path / "event.json"
-    event.write_text(payload, encoding="utf-8")
-    assert scan(clone, "--range", "HEAD..HEAD", "--event", str(event))[0] == NOT_VERIFIED
+    pull = {"title": "t", "body": None, "head": {"ref": "b"}}
+    for text, expected in ((json.dumps({"pull_request": pull}), CLEAN), (payload, NOT_VERIFIED)):
+        event.write_text(text, encoding="utf-8")
+        assert scan(clone, "--range", "HEAD..HEAD", "--event", str(event))[0] == expected
 
 
 @pytest.mark.parametrize("revisions", ["", "nowhere..HEAD", f"{'1' * 40}..HEAD"])
@@ -520,14 +526,20 @@ def test_the_script_comes_only_from_the_base_and_the_history_from_the_head() -> 
 
 
 def test_a_base_without_the_script_fails_the_check(tmp_path: Path) -> None:
-    (tmp_path / "head").mkdir()
+    """Also when the PR brings a script that would pass."""
     (tmp_path / "base").mkdir()
+    for folder in ("head/scripts", "head/base/scripts"):
+        (tmp_path / folder).mkdir(parents=True)
+        (tmp_path / folder / "leak_scan.py").write_text("print('ran')\n", encoding="utf-8")
     command = workflow()["jobs"]["leak-scan"]["steps"][-1]["run"]
     run = subprocess.run(  # noqa: S603
         ["bash", "-e", "-c", command],  # noqa: S607
         cwd=tmp_path / "head",
         env=clean_env() | {"XOMTRA_LEAK_DENYLIST": DENIED, "BASE": "a", "HEAD": "b"},
         capture_output=True,
+        text=True,
         check=False,
     )
     assert run.returncode != 0
+    assert "ran" not in run.stdout
+    assert "base/scripts/leak_scan.py" in run.stderr
