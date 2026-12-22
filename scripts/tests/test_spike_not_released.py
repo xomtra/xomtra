@@ -8,6 +8,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 PRODUCT = ("packages", "services", "addon", "deploy", "testing", "scripts")
@@ -19,7 +20,7 @@ DOCKERFILES = sorted(
 )
 SPIKE = re.compile(r"(?<![\w-])\.?/?spike(?:/|\b)")
 # The word alone also names a kind of anomaly in the product.
-SPIKE_PATH = re.compile(r"(?<![\w-])spike(?:/|:/|\.[a-z])")
+SPIKE_PATH = re.compile(r"(?<![\w-])spike(?:/|:/|\.[a-z])|(?:/|-m\s+)spike(?![\w-])")
 
 
 def spike_packages() -> set[str]:
@@ -76,8 +77,15 @@ def test_no_workflow_but_its_own_touches_the_spike() -> None:
     for path in (ROOT / ".github/workflows").glob("*.y*ml"):
         text = path.read_text(encoding="utf-8")
         if path.name == "spike.yml":  # may test it, never publish it
-            assert "packages: write" not in text
-            assert "contents: write" not in text
+            flow = yaml.safe_load(text)
+            scopes = [
+                flow.get("permissions"),
+                *(j.get("permissions") for j in flow["jobs"].values()),
+            ]
+            assert scopes[0] is not None, "without permissions the default of the repository counts"
+            for scope in filter(None, scopes):
+                assert isinstance(scope, dict)
+                assert set(scope.values()) <= {"read", "none"}
         else:
             assert not SPIKE.search(text), path.name
         for paths in archives(text):
