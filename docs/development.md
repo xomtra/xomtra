@@ -205,6 +205,13 @@ change it for its own needs.
 - A destructive change of a database schema (dropping or renaming) takes two steps over
   two minor releases: first stop using it, then remove it ([releasing](releasing.md)).
 
+## The test suite in CI
+
+CI runs the suite in parallel parts, the jobs `pytest (1)` to `pytest (4)`; the required
+check `test` passes only when every part passed. `uv run pytest --shard 0/4` runs the first
+part here, without `--shard` the whole suite runs. The image builds and upgrade tests start at
+once, not after the tests; only the publishing of images on `main` waits for all of them.
+
 ## Authorization matrix
 
 `authz-matrix` (CI) checks every route of the admin GUI and every MCP tool against every

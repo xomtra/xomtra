@@ -43,11 +43,18 @@ jobs:
       - run: uv run mypy
       - run: uv run lint-imports
 
-  test:
-    name: test
+  # The test suite in parallel parts, each with a Postgres of its own. The required check
+  # is `test` below. Another part is one more number in `part`: the parts divide the test
+  # files by the size of the matrix (`--shard`, conftest.py).
+  pytest:
+    name: pytest (${{ matrix.part }})
     runs-on: ubuntu-26.04
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     # Postgres of the migration tests (ADR 101), the same image as compose.
     services:
       postgres:
@@ -72,7 +79,26 @@ jobs:
           python-version: "3.13"
           enable-cache: true
       - run: uv sync --locked
-      - run: uv run pytest --cov --cov-report=term-missing
+      - run: uv run pytest --cov --cov-report=term-missing --shard "$SHARD"
+        env:
+          SHARD: ${{ strategy.job-index }}/${{ strategy.job-total }}
+
+  # The required check of the whole suite. `always()`: a skipped job would count as a
+  # passed check, so it runs after a failed, cancelled or skipped part too and fails.
+  test:
+    name: test
+    needs: [pytest]
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every part passed
+        env:
+          RESULT: ${{ needs.pytest.result }}
+        run: |
+          echo "pytest: $RESULT"
+          [ "$RESULT" = success ]
 
   authz-matrix:
     # ADR 103 (3a): every admin route and MCP tool x role x missing or forged headers.
@@ -158,7 +184,6 @@ jobs:
 
   build:
     name: build
-    needs: [lint, test]
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -570,7 +595,6 @@ jobs:
   # the Supervisor would. Publishing (amd64 + aarch64, signed) comes with the releases.
   addon:
     name: addon
-    needs: [lint, test]
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -599,7 +623,6 @@ jobs:
   # Upgrade test N-1 -> N (ADR 101): the previous release with data, then this commit.
   upgrade-compose:
     name: upgrade (compose)
-    needs: [lint, test]
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -636,7 +659,6 @@ jobs:
 
   upgrade-addon:
     name: upgrade (add-on)
-    needs: [lint, test]
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -661,7 +683,9 @@ jobs:
   # rebuild: release.yml promotes these images to the version tags (ADR 045).
   publish:
     name: publish (${{ matrix.image }})
-    needs: [build, trivy, contract, addon, upgrade-compose, upgrade-addon]
+    # Every other job by name: none of them waits for another, so nothing is implied.
+    needs:
+      [lint, test, authz-matrix, build, trivy, contract, addon, upgrade-compose, upgrade-addon]
     if: github.event_name == 'push'
     runs-on: ${{ matrix.runner }}
     strategy:
