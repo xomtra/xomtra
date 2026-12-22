@@ -24,8 +24,8 @@ seven fixed synthetic households, once with the code of the base branch and once
 pull request, and compares every row of the result tables and the statistics the tasks
 report.
 
-- **Same results: green.** Identifiers, texts, flags, ranks and counts are exact, floating
-  point is compared within the tolerance of `scripts/evaluation_criteria.toml`. This is
+- **Same results: green.** Identifiers, texts, flags, ranks and counts are exact (except
+  `method` and `pack_version`, which describe the release), floating point is compared within the tolerance of `scripts/evaluation_criteria.toml`. This is
   the output-equivalence test of a refactoring or a faster calculation. A new column or a
   new statistic is only a notice.
 - **Other results: red.** The change needs an evaluation against thresholds fixed before
@@ -41,7 +41,12 @@ report.
 What it does not see: the SQLMesh models that build silver from bronze (the inputs are
 silver tables; `services/ingest/tests/test_transform.py` tests the models), and an
 internal constant whose limit no household comes near, such as the cap of 2,000 series.
-Equal results on this set are evidence, not proof, that a change is harmless elsewhere.
+It runs the defaults of the full edition only, not those of the lite one. Equal results
+on this set are evidence, not proof, that a change is harmless elsewhere.
+
+It guards against mistakes, not against a hostile pull request: the code of the pull
+request writes its own output, and a pull request can change the workflow. Those changes
+are for the maintainer's review (`.github/CODEOWNERS`).
 
 ```sh
 uv run python scripts/evaluation_run.py build --out inputs

@@ -50,9 +50,8 @@ HOUSEHOLDS: dict[str, tuple[str, int, int, datetime, int, bool]] = {
     "short_history": ("minimalist", 30, 45, WINTER, 305, False),
 }
 TABLES = ("finding", "analysis_run", "finding_weekly", "entity")
-# The window depends on the memory of the host (ADR 078): a fixed budget and host size
-# keep the result the same on every machine, and the choice itself stays under test.
-BUDGET = "2GiB"
+# The window depends on the memory of the host (ADR 078): a fixed host size keeps the
+# result the same on every machine; the budget stays at its default, which is under test.
 HOST_MIB = 16384
 PARALLEL = 3  # households at a time
 
@@ -227,7 +226,6 @@ def _nightly(path: Path, meta: dict[str, str]) -> dict[str, list[dict[str, Any]]
         del os.environ[key]
     os.environ["XOMTRA_CORRELATION_OUTSIDE_TEMP"] = meta["outside_temp"]
     os.environ["XOMTRA_TIMEZONE"] = meta["timezone"]
-    os.environ["XOMTRA_ANALYSIS_MEMORY_BUDGET"] = BUDGET
 
     # Any: the module of the pull request, not of the base branch
     tasks: Any = importlib.import_module("xomtra_ingest.tasks")
