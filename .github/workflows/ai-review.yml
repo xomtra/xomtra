@@ -28,13 +28,13 @@ name: AI review
 # check again. The job never has an `if:` on who reviewed: a skipped job would count as a
 # passed check. A review by another account (anyone may review a public PR) keeps the
 # verdict of the latest run on the head only when it was a full review by the model of
-# this workflow and the PR is not strict (`checks: read`, `actions: read`); otherwise
-# the check fails until the push job is re-run; it never calls the model (ADR 134).
-# The maintainer's review keeps the model's verdict of the same commit
-# as well, unless the PR has `risk-ack` or `review-skip` (the approval can change the
-# result) or no run of this workflow (`actions: read`) reviewed the commit. Either keeps
-# a verdict only for the same key: head, tip of the base (`contents: read`), script and
-# lock file, model and effort, text of the PR and diff (ADR 134 point 2E).
+# this workflow and the PR does not change `.github/` (`checks: read`, `actions: read`);
+# otherwise the check fails until the push job is re-run; it never calls the model
+# (ADR 134). The maintainer's review keeps the model's verdict as well, unless the PR
+# changes `.github/` or has `risk-ack` or `review-skip` (the approval can change the
+# result). Either keeps a verdict only for the same key: head, script and lock file, model
+# and effort, text of the PR and diff. Strict PRs have two readers before the approval
+# instead of a second review after it (ADR 143).
 
 on:
   pull_request:

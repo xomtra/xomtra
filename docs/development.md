@@ -92,6 +92,10 @@ listed in the [ADR index](adr/README.md).
     secrets, the SQL guard and the proxy, not the whole admin GUI or MCP server: with
     those about four in five pull requests would be strict and an outage would stop
     nearly all of them.
+  - A strict pull request has two independent readers at the same time (ADR 143): the
+    answers of the model vary, and a second one found high findings the first had missed.
+    A high finding of either fails the check; when one does not answer, the review did not
+    run. An outage never passes a commit whose last review reported a high finding.
   - Only the variable `XOMTRA_REVIEW_OFF=true` turns the review off, never a deleted
     key, and only for ordinary pull requests; the maintainer then reviews them against
     the checklist. On a strict pull request (`security`, `.github/`, `scripts/`, the
@@ -109,18 +113,16 @@ listed in the [ADR index](adr/README.md).
     effect. Strict pull requests (below) also need the maintainer's approval of that
     commit after the checklist (part B), and a skip there passes 24 hours after it. A
     review by another account keeps the verdict of the latest run only when it was a
-    full review by the model of this workflow on the head commit, never on a strict pull
-    request; otherwise (also without any finished run) the check fails until the job of
-    the last push or label change is re-run. Such a review never calls the model, so
-    nobody outside can spend the budget of the review. The
-    maintainer's review keeps the verdict of the model on the same commit too (approval
-    waits seconds, not minutes); it reviews again on a strict pull request, with
-    `risk-ack` or `review-skip`, or when no finished review of the commit by the model
-    exists. Either keeps a verdict only when nothing it depends on has changed: the head
-    commit, the tip of the base branch, the script, its brief and lock file, the model and
-    effort, the title, description and labels, and the diff. So after any merge into
-    `main` or an edit of the description the maintainer's review calls the model again,
-    and a review by another account fails the check as above. Otherwise a red verdict
+    full review by the model of this workflow on the head commit, never on a pull request
+    that changes `.github/`; otherwise (also without any finished run) the check fails
+    until the job of the last push or label change is re-run. Such a review never calls the
+    model, so nobody outside can spend the budget of the review. The maintainer's review
+    keeps the verdict of the model too (approval waits seconds, not minutes); it reviews
+    again when the pull request changes `.github/`, with `risk-ack` or `review-skip`, or
+    when no finished review of the commit by the model exists. Either keeps a verdict only
+    when nothing it depends on has changed: the head commit, the script, its brief and lock
+    file, the model and effort, the title, description and labels, and the diff. A merge
+    into `main` does not end it (ADR 143). Otherwise a red verdict
     stays red after the approval; a new commit or `risk-ack` changes it. A comment alone
     starts no run: write it first, then add the label or re-run the job. More than 5
     decisions in a calendar month: the brief or the reviewer changes.
@@ -142,8 +144,8 @@ listed in the [ADR index](adr/README.md).
   For every change under `.github/workflows/` (also without the label `security`), the
   maintainer also checks the job ids and names: no job outside its own workflow may
   carry the name of a required check (`lint`, `test`, `trivy`, `build`, `contract (...)`,
-  `authz-matrix`, `upgrade (compose)`, `upgrade (add-on)`, `pr-rules`, `ai-review`; the
-  ruleset of `main` is the list), that
+  `authz-matrix`, `upgrade (compose)`, `upgrade (add-on)`, `pr-rules`, `ai-review`,
+  `leak-scan`; the ruleset of `main` is the list), that
   `pr-rules.yml` and `ai-review.yml` still run on every pull request, and that every run
   of `pr-rules` is green. `pr-rules` checks the names too, but a fake job named
   `pr-rules`, or a disabled `pr-rules.yml`, could hide its result ([security.md](security.md#10-supply-chain)).

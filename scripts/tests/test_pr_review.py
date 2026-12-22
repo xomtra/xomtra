@@ -256,7 +256,9 @@ def test_a_failed_review_fails_the_check(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setenv("PR_NUMBER", "1")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
 
-    def fake_github(_method: str, _path: str, body: Any = None, accept: str | None = None) -> Any:
+    def fake_github(_method: str, path: str, body: Any = None, accept: str | None = None) -> Any:
+        if "/files" in path:
+            return []
         return "+x" if accept else {"title": "t", "body": "", "labels": [], "head": {"sha": "s"}}
 
     def broken(_text: str) -> dict[str, Any]:
@@ -351,6 +353,8 @@ def outage_run(
             page = int(path.rsplit("page=", 1)[1])
             items = [f if isinstance(f, dict) else {"filename": f} for f in changed]
             return items[(page - 1) * 100 : page * 100]
+        if "/check-runs?" in path:  # no earlier review of this commit
+            return {"check_runs": []}
         return {**pr_data, "head": {"sha": "0123456789abcdef"}}
 
     def down(_text: str) -> dict[str, Any]:

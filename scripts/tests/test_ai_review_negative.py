@@ -127,7 +127,9 @@ def drive(
     listing = ["docs/readme.md"] if files is None else files
     comments: list[str] = []
 
-    def fake_github(method: str, path: str, body: Any = None, accept: str | None = None) -> Any:
+    def fake_github(  # noqa: PLR0911 - one branch per endpoint of the fake API
+        method: str, path: str, body: Any = None, accept: str | None = None
+    ) -> Any:
         if accept and "diff" in accept:
             return diff
         if "/files" in path:
@@ -145,6 +147,8 @@ def drive(
                 raise post_error
             comments.append(body["body"])
             return None
+        if "/check-runs?" in path:  # no earlier review of this commit
+            return {"check_runs": []}
         return {
             "title": "t",
             "body": "",

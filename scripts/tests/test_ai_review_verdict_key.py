@@ -1,8 +1,9 @@
-"""A kept verdict needs the whole key (MOST 6.4, ADR 134 point 2E).
+"""A kept verdict needs the whole key (ADR 134 point 2E, ADR 143).
 
 Every case runs ``main()`` twice: first the run of a push, whose log leaves the counts and
 the key, then a review of the same head that reads that annotation back. In between one
-thing changes that the verdict depends on, and the verdict must not be kept.
+thing changes that the verdict depends on, and the verdict must not be kept. A merge into
+the base is no such thing (ADR 143): the model reads only the diff.
 """
 
 import hashlib
@@ -19,9 +20,9 @@ import pytest
 
 SCRIPTS = Path(__file__).resolve().parent.parent
 FILES = ("ai_review.py", "ai_review.py.lock", "pr_rules.py", "xfail_rules.py")
-HEAD, TIP, NEW_TIP, STALE = "c" * 40, "b" * 40, "a" * 40, "e" * 40
+HEAD = "c" * 40
+SECURITY = [{"name": "security"}]
 MAINTAINER, STRANGER = "xomtra-admin", "someone"
-REF = "/repos/o/r/git/ref/heads/main"
 HIGH = {
     "severity": "high",
     "category": "bug",
@@ -51,21 +52,24 @@ class World:
         self.folder.mkdir()
         for name in FILES:
             shutil.copy(SCRIPTS / name, self.folder / name)
-        self.tip: Any = TIP
         self.pr: dict[str, Any] = {
             "number": 7,
             "title": "Title",
             "body": "Text",
             "labels": [{"name": "analyzy"}, {"name": "docs"}],
             "head": {"sha": HEAD},
-            # GitHub keeps this at an older commit after a merge into main.
-            "base": {"ref": "main", "sha": STALE},
+            "base": {"ref": "main", "sha": "b" * 40},
         }
         self.diff = "+x\n"
         self.findings: list[dict[str, Any]] = []
         self.note: str | None = None
         self.conclusion = "success"
         self.model_calls = 0
+        self.answers: list[Any] = []  # of the next reads; then self.findings
+        self.prompts: list[str] = []
+        self.files: list[dict[str, Any]] = []
+        self.comments: list[dict[str, Any]] = []
+        self.posted = ""
 
     def __call__(  # noqa: PLR0911 - one answer per endpoint
         self, method: str, path: str, body: Any = None, accept: str | None = None
@@ -73,11 +77,18 @@ class World:
         if accept and "diff" in accept:
             return self.diff
         if method in ("POST", "PATCH"):
+            self.posted = body["body"]
             return None
-        if path == REF:
-            if isinstance(self.tip, Exception):
-                raise self.tip
-            return {"object": {"sha": self.tip}}
+        if "page=1" in path and "/pulls/7/files?" in path:
+            return self.files
+        if "page=1" in path and "/issues/7/comments?" in path:
+            return self.comments
+        if "page=1" in path and "/issues/7/events?" in path:
+            label = {"event": "labeled", "id": 1, "label": {"name": "risk-ack"}}
+            return [{**label, "actor": {"login": MAINTAINER}}]
+        if "page=1" in path and "/pulls/7/reviews?" in path:
+            user = {"login": MAINTAINER}
+            return [{"user": user, "commit_id": HEAD, "state": "APPROVED"}]
         if path == "/repos/o/r/pulls/7":
             return json.loads(json.dumps(self.pr))
         if path.startswith(f"/repos/o/r/commits/{HEAD}/check-runs?"):
@@ -98,10 +109,14 @@ class World:
     def run(self, event: str, who: str = "") -> tuple[int, str]:
         ai = load(self.folder)
 
-        def answer(_text: str) -> dict[str, Any]:
+        def answer(text: str) -> dict[str, Any]:
             self.model_calls += 1
+            self.prompts.append(text)
+            findings = self.answers.pop() if self.answers else self.findings
+            if isinstance(findings, Exception):
+                raise findings
             keys = ("to_verify", "definition_of_done", "security_checklist")
-            result = {"summary": "s", "verdict": "comment", "findings": self.findings}
+            result = {"summary": "s", "verdict": "comment", "findings": [dict(f) for f in findings]}
             return {**result, **{k: [] for k in keys}, "model": "fake", "tokens": (1, 1)}
 
         self.patch.setattr(ai, "github", self)
@@ -155,7 +170,14 @@ def test_the_same_key_keeps_the_verdict(world: World, who: str, before: list[Any
     status, out = world.review(who)
     assert (status, world.model_calls) == (int(bool(before)), 0)
     assert "the verdict of run 1 stands" in out
-    assert f"base={TIP}" in out  # what was compared is in the log (MOST 6.4)
+    assert f"head={HEAD}" in out  # what was compared is in the log (MOST 6.4)
+
+
+def test_a_merge_into_the_base_keeps_the_verdict(world: World) -> None:
+    world.push()
+    world.pr["base"]["sha"] = "a" * 40
+    assert world.review()[0] == 0
+    assert world.model_calls == 0
 
 
 def test_the_order_of_the_labels_does_not_matter(world: World) -> None:
@@ -174,7 +196,6 @@ def edit(name: str) -> Callable[[World], None]:
 
 
 CHANGES: dict[str, tuple[Callable[[World], Any], str]] = {
-    "a merge into main": (lambda w: setattr(w, "tip", NEW_TIP), "the tip of the base branch"),
     "the title": (lambda w: w.pr.update(title="Other"), "the title, description or labels"),
     "the description": (lambda w: w.pr.update(body="Other"), "the title, description or labels"),
     "the description removed": (lambda w: w.pr.update(body=None), "the title, description"),
@@ -224,7 +245,7 @@ def test_a_changed_part_fails_a_strangers_review_without_the_model(world: World,
 def test_a_red_verdict_is_reviewed_again_too(world: World) -> None:
     world.findings = [HIGH]
     world.push()
-    world.tip = NEW_TIP
+    world.pr["body"] = "Other"
     assert world.review()[0] == 0
     assert world.model_calls == 1
 
@@ -235,8 +256,8 @@ def test_a_red_verdict_is_reviewed_again_too(world: World) -> None:
         lambda note: note.split(" head=")[0],  # a run of the script before this key
         lambda note: note[:-1],
         lambda note: note + "0",
-        lambda note: note.replace(" base=", " bass="),
-        lambda note: re.sub(r" base=\S+", "", note),
+        lambda note: note.replace(" model=", " modem="),
+        lambda note: re.sub(r" model=\S+", "", note),
         lambda note: note + " x",
     ],
 )
@@ -248,44 +269,114 @@ def test_a_missing_or_malformed_key_never_matches(world: World, broken) -> None:
     assert "what it was given for is not known" in out
 
 
-@pytest.mark.parametrize("tip", [OSError("down"), None, "main", ""])
-def test_without_the_tip_of_the_base_the_review_runs_and_is_never_kept(
-    world: World, tip: Any
-) -> None:
-    # At the push: the review runs as usual, but leaves no key.
-    world.tip = tip
-    world.push()
-    assert world.note == "high=0 medium=0 low=0"
-    status, _ = world.review()  # and an unknown tip on both sides is no match
-    assert (status, world.model_calls) == (1, 1)
-
-
-def test_the_tip_unreadable_only_at_the_review_is_no_match(world: World) -> None:
-    world.push()
-    world.tip = OSError("down")
-    assert world.review()[0] == 1
-    assert world.model_calls == 1
-
-
 def test_a_missing_file_of_the_reviewer_leaves_no_key(world: World) -> None:
     (world.folder / "ai_review.py.lock").unlink()
     world.push()
     assert world.note == "high=0 medium=0 low=0"
 
 
-def test_the_tip_is_read_before_the_diff(world: World) -> None:
-    """A merge into main between the two makes the key too old, never too new."""
-    real, world_calls = World.__call__, []
+class Overloaded(Exception):  # noqa: N818 - the shape of an API error of the SDK
+    status_code = 529
 
-    class Watched(World):
-        def __call__(self, method, path, body=None, accept=None):
-            world_calls.append("diff" if accept and "diff" in accept else path)
-            return real(self, method, path, body, accept)
 
-    world.__class__ = Watched
+# --- two readers of a strict pull request (ADR 143) ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("labels", "files", "reads"),
+    [
+        ([], [{"filename": "app/x.py"}], 1),
+        (SECURITY, [], 2),
+        ([], [{"filename": "scripts/x.py"}], 2),
+        ([], [{"filename": "deploy/caddy/Caddyfile"}], 2),
+        ([], [{"filename": ".github/workflows/x.yml"}], 2),
+    ],
+)
+def test_a_strict_pr_has_two_readers(world: World, labels, files, reads: int) -> None:
+    world.pr["labels"], world.files = labels, files
+    assert world.run("pull_request")[0] == 0
+    assert world.model_calls == reads
+    assert len(set(world.prompts)) == reads  # each has its own fence
+
+
+@pytest.mark.parametrize("answers", [[[HIGH], []], [[], [HIGH]]])
+def test_a_high_finding_of_either_reader_fails(world: World, answers: list[Any]) -> None:
+    world.pr["labels"], world.answers = SECURITY, answers
+    status, out = world.run("pull_request")
+    assert status == 1
+    assert "::high=1 medium=0 low=0 head=" in out
+
+
+@pytest.mark.parametrize("answers", [[Overloaded("x"), []], [[], Overloaded("x")]])
+def test_one_reader_is_no_review_of_a_strict_pr(world: World, answers: list[Any]) -> None:
+    world.pr["labels"], world.answers = SECURITY, answers
+    status, out = world.run("pull_request")
+    assert status == 1
+    assert "xomtra-review-state" not in out
+
+
+def test_the_approval_of_a_strict_pr_calls_no_reader(world: World) -> None:
+    world.pr["labels"] = SECURITY
     world.push()
-    assert REF in world_calls
-    assert world_calls.index(REF) < world_calls.index("diff")
+    assert world.review()[0] == 0
+    assert world.model_calls == 0
+
+
+@pytest.mark.parametrize(
+    ("answers", "lines", "status"),
+    [
+        ([[HIGH], [HIGH]], 1, 0),  # the same finding of both readers
+        ([[HIGH, HIGH], [HIGH]], 1, 1),  # a second one of one reader stays blocking
+        ([[HIGH, HIGH], [HIGH]], 2, 0),
+    ],
+)
+def test_an_acknowledgement_counts_for_each_reader(
+    world: World, answers: list[Any], lines: int, status: int
+) -> None:
+    world.pr["labels"] = [*SECURITY, {"name": "risk-ack"}]
+    line = f"/risk-ack {HEAD} app/x.py integrity ADR-143"
+    at = "2026-12-22T10:00:00Z"
+    comment = {"user": {"login": MAINTAINER}, "created_at": at, "updated_at": at}
+    world.comments = [{**comment, "body": "\n".join([line] * lines)}]
+    world.answers = answers
+    assert world.run("pull_request")[0] == status
+
+
+def test_the_comment_prints_the_lines_one_reader_needs(world: World) -> None:
+    world.pr["labels"], world.answers = SECURITY, [[HIGH, HIGH], [HIGH]]
+    world.run("pull_request")
+    assert world.posted.count("/risk-ack ") == 2
+    assert "Findings of 2 independent reads" in world.posted
+
+
+def test_the_cost_is_the_sum_of_the_reads() -> None:
+    ai = load(SCRIPTS)
+    model = {"model": "claude-haiku-5-5"}
+    # Together above the limit for long prompts, each of them below it.
+    text = ai.cost({**model, "reads": [(60_000, 1000), (60_000, 1000)]})
+    assert "120,000 input and 2,000 output" in text
+    assert "$0.013" in text
+
+
+# --- an outage after a high finding (N344-1) ----------------------------------------------
+
+
+@pytest.mark.parametrize("name", CHANGES)
+def test_an_outage_never_turns_a_high_finding_green(world: World, name: str) -> None:
+    world.findings = [HIGH]
+    world.push()
+    CHANGES[name][0](world)
+    world.answers = [Overloaded("x")]
+    status, out = world.review()
+    assert (status, world.model_calls) == (1, 1)
+    assert "its last review found a finding of high severity" in out
+
+
+def test_an_outage_after_a_review_without_a_high_finding_passes(world: World) -> None:
+    world.push()
+    world.pr["body"] = "Other"
+    world.answers = [Overloaded("x")]
+    assert world.review()[0] == 0
 
 
 def test_the_key_names_hashes_only(world: World) -> None:
@@ -293,5 +384,5 @@ def test_the_key_names_hashes_only(world: World) -> None:
     world.push()
     assert world.note
     key = world.note.removeprefix("high=0 medium=0 low=0 ")
-    assert re.fullmatch(r"(?:[a-z]+=[0-9a-f]{40,64} ?){6}", key)
+    assert re.fullmatch(r"(?:[a-z]+=[0-9a-f]{40,64} ?){5}", key)
     assert f"diff={hashlib.sha256(json.dumps(world.diff).encode()).hexdigest()}" in key
