@@ -4,13 +4,16 @@ Works on three tables of the source, named as in ``spike/synth/commcell.py``: ``
 ``clients`` and ``plans``. All times are unix seconds in UTC.
 
 - **Success rate:** completed / (completed + failed) of the jobs that ended in the window.
-  Any other status counts to ``other`` and not to the rate.
+  Any other status counts to ``other`` and not to the rate, and neither makes nor ends a
+  streak of failures.
 - **Recovery point:** the start of a completed job, usable from the end of that job. What
   changed on the client after the start is not in the backup.
 - **RPO:** broken while the newest usable recovery point is older than ``rpo_hours`` of the
   plan plus ``grace_hours``. Nightly jobs do not start on the second, so a plan of 24 hours
   without a grace would be broken every night.
-- What was before the first completed job of the window is unknown, not broken.
+- What was before the first completed job of the window is unknown, not broken, and a client
+  whose last one was before the window is ``no_backup``: choose a window longer than the
+  longest RPO.
 """
 
 import duckdb
@@ -65,15 +68,25 @@ WITH points AS (
         PARTITION BY client_id ORDER BY end_utc, start_utc DESC
         ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), -1)
 ), spans AS (
+    -- A job can run longer than the RPO: its point is then too old when it becomes usable.
     SELECT client_id,
-        start_utc + (p.rpo_hours + $grace_hours) * 3600 AS broken_from_utc,
-        lead(end_utc) OVER (PARTITION BY client_id ORDER BY end_utc) AS next_utc
+        greatest(start_utc + (p.rpo_hours + $grace_hours) * 3600, end_utc) AS from_utc,
+        lead(end_utc, 1, $until) OVER w AS to_utc,
+        lead(end_utc) OVER w IS NULL AS last_one
     FROM newest JOIN clients USING (client_id) JOIN plans p USING (plan_id)
+    WINDOW w AS (PARTITION BY client_id ORDER BY end_utc)
+), numbered AS (
+    -- Such a point does not end a break, so spans that touch are one.
+    SELECT *, count(*) FILTER (WHERE starts) OVER (PARTITION BY client_id ORDER BY from_utc) AS n
+    FROM (
+        SELECT *, from_utc > lag(to_utc, 1, -1) OVER (PARTITION BY client_id ORDER BY from_utc)
+            AS starts
+        FROM spans WHERE from_utc < to_utc
+    )
 )
-SELECT client_id, broken_from_utc, coalesce(next_utc, $until) AS broken_to_utc,
-    next_utc IS NULL AS open,
-    (broken_to_utc - broken_from_utc) / 3600 AS hours
-FROM spans WHERE broken_from_utc < broken_to_utc
+SELECT client_id, min(from_utc) AS broken_from_utc, max(to_utc) AS broken_to_utc,
+    bool_or(last_one) AS open, (broken_to_utc - broken_from_utc) / 3600 AS hours
+FROM numbered GROUP BY client_id, n
 ORDER BY client_id, broken_from_utc
 """
 
