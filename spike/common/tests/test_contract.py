@@ -23,6 +23,13 @@ def test_a_column_nobody_confirmed_stays_marked_as_unclassified() -> None:
     assert with_columns(Column("a", Type.TEXT)).clean({"id": 1, "a": "x"}) == {"id": 1, "a": "x"}
 
 
+def test_only_a_text_can_be_marked_as_untrusted_text() -> None:
+    assert Column("a", Type.TEXT, untrusted_text=True).untrusted_text
+    for kind in (Type.INTEGER, Type.NUMBER, Type.BOOLEAN):
+        with pytest.raises(ContractError, match="untrusted text"):
+            Column("a", kind, untrusted_text=True)
+
+
 def test_a_column_next_to_a_secret_is_dropped_before_anything_else() -> None:
     dataset = with_columns(Column("secret_hash", Type.TEXT, Sensitivity.SECRET_ADJACENT))
     assert dataset.clean({"id": 1, "secret_hash": VALUE}) == {"id": 1}

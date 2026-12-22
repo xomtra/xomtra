@@ -198,7 +198,7 @@ def test_the_token_does_not_follow_a_redirect(status: int) -> None:
         assert stolen == []
 
 
-def test_a_proxy_of_the_environment_gets_nothing(
+def test_the_http_library_ignores_a_proxy_of_the_environment(
     api: FakeApi, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with server(lambda h: send(h, b"[]")) as (proxy, asked):
@@ -323,3 +323,33 @@ def test_the_classes_of_the_synthetic_columns() -> None:
     personal = [(d.name, c.name) for d in ALL for c in d.columns if c.sensitivity == "pii"]
     assert personal == [("clients", "owner")]
     assert [len(d.columns) for d in ALL] == [7, 4, 10, 4]
+
+
+def test_no_text_of_the_server_stays_behind_an_error() -> None:
+    text = b"words-of-the-server"
+
+    def odd_status(handler: http.server.BaseHTTPRequestHandler) -> None:
+        handler.wfile.write(text + b"\r\n\r\n")
+
+    for reply in (odd_status, lambda h: send(h, text)):
+        with server(reply) as (url, _), pytest.raises(SourceError) as err:
+            client(url, Limits(seconds=5, tries=1)).pull(CLIENTS)
+        assert err.value.__context__ is None
+        assert err.value.__cause__ is None
+
+
+def test_an_ipv6_address_keeps_its_last_part() -> None:
+    connection = client("https://[2001:db8::1]/api")._connection()
+    assert (connection.host, connection.port) == ("2001:db8::1", 443)
+
+
+def test_nothing_reads_the_rows_yet() -> None:
+    """They hold personal and unclassified columns. Who adds a reader adds its check of
+    access (ADR 137, 140) and the reader to this list."""
+    root = Path(__file__).parents[2]
+    readers = [
+        str(file.relative_to(root))
+        for file in root.rglob("*.py")
+        if "tests" not in file.parts and "commvault.client" in file.read_text()
+    ]
+    assert readers == []

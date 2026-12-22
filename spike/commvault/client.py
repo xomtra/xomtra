@@ -74,7 +74,7 @@ class ReportApi:
             raise ValueError("the address of the backup server must be a host and a path only")
         if not TOKEN.fullmatch(token):
             raise ValueError("the token is empty or has characters that no token has")
-        self._host, self._port, self._base = url.hostname, url.port, url.path.rstrip("/")
+        self._host, self._port, self._base = url.hostname, url.port or 443, url.path.rstrip("/")
         self._token, self._limits, self._sleep = token, limits or Limits(), sleep
         self._tls = ssl.create_default_context(cafile=ca_file)
 
@@ -164,6 +164,17 @@ class ReportApi:
         )
 
     def _read(self, target: str) -> bytes:
+        problem: SourceError
+        try:
+            return self._answer(target)
+        except ssl.SSLCertVerificationError:
+            problem = SourceError("the certificate of the server is not trusted")
+        except (OSError, http.client.HTTPException) as err:
+            problem = TemporaryError(f"no answer from the server ({type(err).__name__})")
+        # Raised here and not above: the first error can hold text of the server.
+        raise problem
+
+    def _answer(self, target: str) -> bytes:
         end = time.monotonic() + self._limits.seconds
         connection = self._connection()
         watch: threading.Timer | None = None
@@ -190,10 +201,6 @@ class ReportApi:
             if answer.length:
                 raise TemporaryError("the answer ended too early")
             return bytes(data)
-        except ssl.SSLCertVerificationError:
-            raise SourceError("the certificate of the server is not trusted") from None
-        except (OSError, http.client.HTTPException) as err:
-            raise TemporaryError(f"no answer from the server ({type(err).__name__})") from None
         finally:
             if watch:
                 watch.cancel()
@@ -229,7 +236,6 @@ def no_number(_text: str) -> Never:
 
 
 def parse(data: bytes) -> Any:
-    try:
+    with contextlib.suppress(ValueError, RecursionError):
         return json.loads(data, parse_constant=no_number)
-    except (ValueError, RecursionError):
-        raise SourceError("the answer is not valid JSON") from None
+    raise SourceError("the answer is not valid JSON")
