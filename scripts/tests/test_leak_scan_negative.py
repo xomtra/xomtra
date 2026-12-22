@@ -236,6 +236,41 @@ def test_a_host_name_in_the_name_of_an_export_is_found(clone: Clone, form: str) 
     assert scan(clone)[0] != CLEAN
 
 
+@pytest.mark.parametrize("form", ["{}.log", "{}.csv", "{}.txt"])
+def test_a_host_name_before_an_extension_in_a_line_is_found(clone: Clone, form: str) -> None:
+    clone.commit("c", {"x.md": f"see {form.format(NAME)} there\n".encode()})
+    assert scan(clone)[0] == FOUND
+
+
+def test_control_code_that_looks_like_a_local_name_passes(clone: Clone) -> None:
+    clone.commit("c", {"x.py": b"a = self.local.y + self.local_z + cfg.internal.b\n"})
+    assert scan(clone)[0] == CLEAN
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="N338-9 (medium): no code ends in .lan or .home.arpa, yet these names pass in a line",
+)
+@pytest.mark.parametrize("form", ["{}.json", "{}.xml", "{}.conf", "{}.pem", "{}_old"])
+@pytest.mark.parametrize("name", [NAME, "printer7.home" + ".arpa"])
+def test_a_name_that_is_never_code_is_found_before_anything(
+    clone: Clone, name: str, form: str
+) -> None:
+    clone.commit("c", {"x.md": f"see {form.format(name)} there\n".encode()})
+    assert scan(clone)[0] != CLEAN
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="N338-9 (medium): a dash after a host name hides it in a file name",
+)
+def test_a_host_name_before_a_dash_in_a_file_name_is_found(clone: Clone) -> None:
+    clone.commit("c", {f"{NAME}-2026-12.csv": b"x\n"})
+    assert scan(clone)[0] != CLEAN
+
+
 # N338-3 (low), fixed in 0b78acf.
 def test_a_line_added_by_hand_in_an_octopus_merge_is_read(clone: Clone) -> None:
     for side in ("one", "two"):

@@ -4,7 +4,7 @@ Written by another session than that file (ADR 104 point 3). ADR 137: CI has a t
 fails once code of ``spike/`` gets into an image or the product imports it. Here a copy of
 the repository gets such a change and the checks must fail on it.
 
-Gaps are ``xfail(strict=True)`` with the finding ID ``N338-8`` (ADR 120 point 4).
+Gaps are ``xfail(strict=True)`` with the finding ID ``N338-n`` (ADR 120 point 4).
 """
 
 import importlib.util
@@ -183,3 +183,65 @@ def test_an_indirect_way_into_the_release_is_caught(
 ) -> None:
     plant(copy)
     assert failed(copy)
+
+
+def plant_long_mount(root: Path) -> None:
+    mount = "- ./postgres/ensure-databases.sh:/ensure-databases.sh:ro"
+    long = "- type: bind\n        source: ../../spike\n        target: /x"
+    replace(root, "deploy/compose/compose.yaml", mount, f"{mount}\n      {long}")
+
+
+def plant_compose_build(root: Path) -> None:
+    service = "services:\n  planted:\n    build: ../../spike\n"
+    replace(root, "deploy/compose/compose.yaml", "services:\n", service)
+
+
+def plant_forced_folder(root: Path) -> None:
+    path = "packages/hacore/pyproject.toml"
+    table = '\n[tool.hatch.build.targets.wheel.force-include]\n"../../spike" = "extra"\n'
+    write(root, path, (root / path).read_text(encoding="utf-8") + table)
+
+
+def plant_module_run(root: Path) -> None:
+    run = "addon/xomtra/rootfs/etc/s6-overlay/s6-rc.d/worker/run"
+    write(root, run, (root / run).read_text(encoding="utf-8") + "python -m spike\n")
+
+
+def plant_workflow_write_all(root: Path) -> None:
+    write(root, ".github/workflows/spike.yml", "on: push\npermissions: write-all\njobs: {}\n")
+
+
+def plant_workflow_quoted(root: Path) -> None:
+    text = 'on: push\npermissions: {"packages": "write"}\njobs: {}\n'
+    write(root, ".github/workflows/spike.yml", text)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="N338-10 (medium): a path that ends in spike, or spike.yml that may publish, passes",
+)
+@pytest.mark.parametrize(
+    "plant",
+    [
+        plant_long_mount,
+        plant_compose_build,
+        plant_forced_folder,
+        plant_module_run,
+        plant_workflow_write_all,
+        plant_workflow_quoted,
+    ],
+    ids=lambda f: f.__name__.removeprefix("plant_"),
+)
+def test_the_whole_folder_and_a_publishing_workflow_are_caught(
+    copy: Path, plant: Callable[[Path], None]
+) -> None:
+    plant(copy)
+    assert failed(copy)
+
+
+def test_control_a_local_image_and_a_reading_workflow_of_the_spike_pass(copy: Path) -> None:
+    write(copy, "spike/Dockerfile", "FROM scratch\nCOPY spike /spike\n")
+    text = "on: push\npermissions:\n  contents: read\njobs: {}\n"
+    write(copy, ".github/workflows/spike.yml", text)
+    assert failed(copy) == []
