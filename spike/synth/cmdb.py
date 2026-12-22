@@ -9,6 +9,9 @@ import random
 
 from spike.synth.commcell import SYSTEMS, Row, Shape, Tables, address
 
+# First numbers of the addresses that belong to no client, apart for any size of a shape.
+MOVED, TWINS, NEW = 1_000_000, 2_000_000, 3_000_000
+
 # How a client is found in the CMDB, from sure to unsure: (key, weight).
 KEYS = [("fqdn", 70), ("short_name", 15), ("ip", 10), ("ambiguous", 5)]
 
@@ -48,7 +51,7 @@ def make_cmdb(shape: Shape, clients: list[Row]) -> tuple[Tables, Tables]:
             ci[attribute] = {
                 "os": rng.choice([s for s in SYSTEMS if s != client["os"]]),
                 "owner": "team-99@example.org",
-                "ip": address(5000 + client["client_id"]),
+                "ip": address(MOVED + client["client_id"]),
             }[attribute]
             findings.append(
                 {
@@ -69,16 +72,15 @@ def make_cmdb(shape: Shape, clients: list[Row]) -> tuple[Tables, Tables]:
             ci["fqdn"] = f"{ci['name']}.example.org"
         if key == "ambiguous":  # a retired namesake: only the address tells them apart
             twin = ci | {"ci_id": f"CI{len(items) + 1:06d}", "status": "retired"}
-            twin["ip"] = address(20000 + client["client_id"])
+            twin["ip"] = address(TWINS + client["client_id"])
             items.append(twin)
     for index in range(3 * share):
-        number = 40000 + index
-        host = f"new-{number}"
+        host = f"new-{index:05d}"
         ci = make_ci(
             {
                 "display_name": host,
                 "host_name": f"{host}.example.org",
-                "ip": address(number),
+                "ip": address(NEW + index),
                 "os": rng.choice(SYSTEMS),
                 "owner": f"team-{rng.randint(1, 12):02d}@example.org",
             },

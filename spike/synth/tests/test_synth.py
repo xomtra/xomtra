@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from spike.synth import Row, Shape, Tables, make
+from spike.synth import Row, Shape, Tables, make, make_cmdb
 from spike.synth.commcell import STREAK, address
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -85,18 +85,29 @@ def test_rows_look_like_those_of_an_api(made: dict[str, Tables]) -> None:
     assert free[-1] > 0
 
 
+def runs(failed: dict[int, bool]) -> list[tuple[int, int]]:
+    """(first, last) of each run of failures; a night without a job ends a run."""
+    found: list[tuple[int, int]] = []
+    for night in sorted(n for n, bad in failed.items() if bad):
+        if found and found[-1][1] == night - 1:
+            found[-1] = (found[-1][0], night)
+        else:
+            found.append((night, night))
+    return found
+
+
+def test_a_night_without_a_job_or_with_a_good_one_ends_a_run() -> None:
+    assert runs({1: True, 2: True, 4: True, 5: False, 6: True}) == [(1, 2), (4, 4), (6, 6)]
+
+
 def test_exactly_the_planted_streaks_are_in_the_jobs(made: dict[str, Tables]) -> None:
     found = set()
     for client, by_night in nights(made).items():
-        run: list[int] = []
-        for night in [*sorted(by_night), None]:
-            if night is not None and by_night[night]["status"] == "failed":
-                run.append(night)
-                continue
-            if len(run) >= STREAK:
-                found.add((client, run[0], run[-1]))
-            assert len(run) in (0, 1) or len(run) >= STREAK  # nothing doubtful
-            run = []
+        for first, last in runs({n: j["status"] == "failed" for n, j in by_night.items()}):
+            length = last - first + 1
+            assert length == 1 or length >= STREAK  # nothing doubtful
+            if length >= STREAK:
+                found.add((client, first, last))
     planted = [f for f in made["truth"]["faults"] if f["kind"] == "failure_streak"]
     assert found == {
         (f["client_id"], f["first_night_utc"] // DAY, f["last_night_utc"] // DAY) for f in planted
@@ -186,3 +197,26 @@ def test_the_command_writes_the_tables(tmp_path: Path) -> None:
     lines = (tmp_path / "commcell/clients.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 40
     assert re.fullmatch(r"[a-z]+-00001\.example\.org", json.loads(lines[0])["host_name"])
+
+
+def test_no_address_repeats_with_as_many_clients_as_a_large_site() -> None:
+    """Only a client and its own CI share one, or a match by address would be wrong."""
+    clients = [
+        {
+            "client_id": n,
+            "display_name": f"app-{n:05d}",
+            "host_name": f"app-{n:05d}.example.org",
+            "ip": address(n),
+            "os": "Linux A 9",
+            "owner": "team-01@example.org",
+        }
+        for n in range(1, 15001)
+    ]
+    items = make_cmdb(Shape(clients=15000), clients)[0]["items"]
+    known = {address(n) for n in range(15001)}
+    foreign = [i["ip"] for i in items if i["ip"] not in known]
+    assert len(foreign) == len(set(foreign))
+    own = [i["ip"] for i in items if i["ip"] in known]
+    assert len(own) == len(set(own))
+    with pytest.raises(ValueError, match="fewer than a million"):
+        Shape(clients=1_000_000)
