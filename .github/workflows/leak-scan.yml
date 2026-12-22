@@ -12,8 +12,9 @@ on:
 
 permissions: {}
 
+# Per commit: a fixed push does not stop the scan of the one before, which is public too.
 concurrency:
-  group: leak-scan-${{ github.event.pull_request.number }}
+  group: leak-scan-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
   cancel-in-progress: true
 
 jobs:

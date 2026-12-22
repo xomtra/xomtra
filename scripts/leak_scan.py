@@ -54,14 +54,23 @@ ALLOWED_NETS = [
         "0.0.0.0/32",
     )
 ]
-IPV4 = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?!\w|\.\d)")
-# At least three groups, the first with four digits: not a time, a MAC or ``a::b``.
-IPV6 = re.compile(r"(?<![\w:])[0-9a-f]{4}(?::{1,2}[0-9a-f]{1,4}){2,7}(?:::)?(?![\w:])", re.I)
-NAME = re.compile(
-    r"(?<![\w.-])(?:[a-z0-9_-]+\.)+(?:home\.arpa|lan|local|internal|corp|intra|localdomain)"
-    r"(?![\w-]|\.\w)",
-    re.I,
+# A letter or ``_`` may stand next to an address: ``\\n`` in a string, ``backup_<address>``.
+IPV4 = re.compile(r"(?<!\d)(?<!\d\.)\d{1,3}(?:\.\d{1,3}){3}(?!\.?\d)")
+# At least three groups, the first with four digits (not a time, a MAC or ``a::b``), or a
+# short address of a local network.
+IPV6 = re.compile(
+    r"(?<![0-9a-f:])(?:[0-9a-f]{4}(?::{1,2}[0-9a-f]{1,4}){2,7}(?:::)?"
+    r"|(?:f[cd][0-9a-f]{2}|fe80)(?::{1,2}[0-9a-f]{1,4}){1,7})(?![0-9a-f:])"
 )
+LOCAL = r"(?<![\w.-])(?:[a-z0-9_-]+\.)+(?:home\.arpa|lan|local|internal|corp|intra|localdomain)"
+# In a line the name ends there or before the extension of an export: ``self.local.x`` and
+# ``self.local_x`` are code. In the name of a file or branch anything may follow.
+NAME = re.compile(
+    LOCAL + r"(?=\.(?:log|csv|tsv|txt|bak|sql|xlsx?|zip|gz|tar|tgz)\b|(?![\w-]|\.\w))"
+)
+NAME_IN_PATH = re.compile(LOCAL + r"(?![a-z0-9-])")
+# Characters without a width, as copied from a web page or a document.
+INVISIBLE = re.compile("[\u00ad\u200b-\u200f\u2060\ufeff]")
 HUNK = re.compile(rb"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -70,12 +79,13 @@ class NotVerifiedError(Exception):
 
 
 def fold(text: str) -> str:
-    return unicodedata.normalize("NFKC", text).casefold()
+    return INVISIBLE.sub("", unicodedata.normalize("NFKC", text)).casefold()
 
 
 def entries(text: str) -> list[str]:
-    lines = (line.strip() for line in text.splitlines())
-    return [line for line in lines if line and not line.startswith("#")]
+    """The lines without comments (``#`` at the start or after a space) and a BOM."""
+    lines = (re.split(r"(?:^|\s)#", line)[0] for line in text.replace("\ufeff", "").splitlines())
+    return [line.strip() for line in lines if line.strip()]
 
 
 def denylist() -> list[str]:
@@ -103,14 +113,15 @@ class Scan:
         self.allowed = {fold(a) for a in allowed}
         self.found: list[str] = []
 
-    def rules(self, text: str, *, generic: bool = True) -> list[str]:
+    def rules(self, text: str, *, generic: bool = True, path: bool = False) -> list[str]:
         folded = fold(text)
         hits = ["denylist"] if any(d in folded for d in self.denied) else []
-        if generic and "\0" not in text:
+        if generic:
             candidates = [*IPV4.findall(folded), *IPV6.findall(folded)]
             if any(self.outside(c) for c in candidates):
                 hits.append("address")
-            if any(n not in self.allowed for n in NAME.findall(folded)):
+            names = (NAME_IN_PATH if path else NAME).findall(folded)
+            if any(n not in self.allowed for n in names):
                 hits.append("internal-name")
         return hits
 
@@ -121,16 +132,22 @@ class Scan:
             return False
         return candidate not in self.allowed and not any(ip in net for net in ALLOWED_NETS)
 
-    def check(self, where: str, text: str, *, generic: bool = True) -> None:
-        self.found += [f"{where}: {rule}" for rule in self.rules(text, generic=generic)]
+    def check(self, where: str, text: str, *, generic: bool = True, path: bool = False) -> None:
+        rules = self.rules(text, generic=generic, path=path)
+        self.found += [f"{where}: {rule}" for rule in rules]
 
     def shown(self, path: str) -> str:
         """The path for the log: hidden when it is a finding, without control characters."""
-        return "<file name hidden>" if self.rules(path) else re.sub(r"[^\w./+@ -]", "?", path)
+        return (
+            "<file name hidden>"
+            if self.rules(path, path=True)
+            else re.sub(r"[^\w./+@ -]", "?", path)
+        )
 
 
 def git(*args: str) -> bytes:
-    command = ["git", "-c", "core.quotePath=false", *args]
+    # A local ``git replace`` would show another commit than the push sends.
+    command = ["git", "--no-replace-objects", "-c", "core.quotePath=false", *args]
     run = subprocess.run(command, capture_output=True, check=False)  # noqa: S603
     if run.returncode:
         raise NotVerifiedError(f"git {args[0]} failed")  # stderr can name a branch or file
@@ -138,7 +155,13 @@ def git(*args: str) -> bytes:
 
 
 def text_of(raw: bytes) -> str:
-    return raw.decode("utf-8", "replace")
+    """The text, with every other reading when it may be UTF-16 (an export of Windows). A
+    line of it can start in the middle of a character, so both offsets are read."""
+    text = raw.decode("utf-8", "replace")
+    if b"\0" not in raw:
+        return text
+    wide = (raw[i:].decode(code, "replace") for i in (0, 1) for code in ("utf-16-le", "utf-16-be"))
+    return "\n".join((text, text.replace("\0", ""), *wide))
 
 
 def added(diff: bytes) -> Iterator[tuple[str, int, str]]:
@@ -168,7 +191,7 @@ NAMES = (*PLAIN, "--name-only", "-z")
 
 def scan_diff(scan: Scan, label: str, diff: bytes, names: bytes) -> None:
     for name in filter(None, names.split(b"\0")):
-        scan.check(f"{label} file name", text_of(name))
+        scan.check(f"{label} file name", text_of(name), path=True)
     for path, number, line in added(diff):
         # Lock files are full of versions with four parts.
         generic = path != ALLOW_PATH and not path.endswith(".lock")
@@ -176,15 +199,17 @@ def scan_diff(scan: Scan, label: str, diff: bytes, names: bytes) -> None:
 
 
 def scan_commits(scan: Scan, *revisions: str) -> int:
-    commits = git("rev-list", *revisions).decode().split()
-    for commit in commits:
+    commits = git("rev-list", "--parents", *revisions).decode().splitlines()
+    for commit, *parents in map(str.split, commits):
         label = commit[:10]
         scan.check(
             f"{label} message or author",
             text_of(git("show", "-s", "--format=%an%n%ae%n%cn%n%ce%n%B", commit)),
         )
-        # remerge: of a merge commit only what a person changed by hand.
-        show = ("show", "--format=", "--diff-merges=remerge")
+        # remerge: of a merge only what a person changed by hand. git has none for more than
+        # two parents, there the difference from each of them is read.
+        merges = "remerge" if len(parents) < 3 else "separate"
+        show = ("show", "--format=", f"--diff-merges={merges}")
         scan_diff(scan, label, git(*show, *LINES, commit), git(*show, *NAMES, commit))
     return len(commits)
 
@@ -195,9 +220,13 @@ def scan_pushed(scan: Scan, remote: str, refs: str) -> int:
         _, local, target, _ = line.split()
         if not local.strip("0"):
             continue  # a deleted branch
-        scan.check("name of the branch or tag", target)
-        if git("cat-file", "-t", local).strip() == b"tag":
-            scan.check("message of the tag", text_of(git("cat-file", "tag", local)))
+        scan.check("name of the branch or tag", target, path=True)
+        while (kind := git("cat-file", "-t", local).strip()) == b"tag":
+            tag = git("cat-file", "tag", local)
+            scan.check("message of the tag", text_of(tag))
+            local = tag.split(maxsplit=2)[1].decode()  # "object <id>", maybe another tag
+        if kind != b"commit":
+            raise NotVerifiedError("a pushed branch or tag does not lead to a commit")
         count += scan_commits(scan, local, "--not", f"--remotes={remote}")
     return count
 
@@ -205,7 +234,7 @@ def scan_pushed(scan: Scan, remote: str, refs: str) -> int:
 def scan_event(scan: Scan, payload: dict[str, Any]) -> None:
     pr = payload["pull_request"]
     scan.check("title of the pull request", pr["title"])
-    scan.check("name of the branch", pr["head"]["ref"])
+    scan.check("name of the branch", pr["head"]["ref"], path=True)
     for number, line in enumerate((pr["body"] or "").splitlines(), 1):
         scan.check(f"text of the pull request:{number}", line)
 
@@ -221,7 +250,9 @@ def run(argv: list[str]) -> int:
     scan = Scan(denylist(), entries(ALLOW.read_text(encoding="utf-8")))
     if args.pre_push:
         what = f"{scan_pushed(scan, args.pre_push, sys.stdin.read())} commits"
-    elif args.range:
+    elif args.range is not None:
+        if not all(args.range.partition("..")):
+            raise NotVerifiedError("the range needs both sides")
         what = f"{scan_commits(scan, args.range)} commits"
     else:
         ends = (EMPTY_TREE, args.tree)
