@@ -62,13 +62,14 @@ IPV6 = re.compile(
     r"(?<![0-9a-f:])(?:[0-9a-f]{4}(?::{1,2}[0-9a-f]{1,4}){2,7}(?:::)?"
     r"|(?:f[cd][0-9a-f]{2}|fe80)(?::{1,2}[0-9a-f]{1,4}){1,7})(?![0-9a-f:])"
 )
-LOCAL = r"(?<![\w.-])(?:[a-z0-9_-]+\.)+(?:home\.arpa|lan|local|internal|corp|intra|localdomain)"
-# In a line the name ends there or before the extension of an export: ``self.local.x`` and
-# ``self.local_x`` are code. In the name of a file or branch anything may follow.
-NAME = re.compile(
-    LOCAL + r"(?=\.(?:log|csv|tsv|txt|bak|sql|xlsx?|zip|gz|tar|tgz)\b|(?![\w-]|\.\w))"
-)
-NAME_IN_PATH = re.compile(LOCAL + r"(?![a-z0-9-])")
+HOST = r"(?<![\w.-])(?:[a-z0-9_-]+\.)+"
+ONLY_HOSTS = r"(?:home\.arpa|lan|corp|intra|localdomain)(?![a-z0-9])"
+# These two are also words of code: in a line such a name ends there or before the extension
+# of an export, ``self.local.x`` and ``self.local_x`` pass. In a path anything may follow.
+WORDS = r"(?:local|internal)"
+EXPORT = r"(?=\.(?:log|csv|tsv|txt|bak|sql|xlsx?|zip|gz|tar|tgz)\b|(?![\w-]|\.\w))"
+NAME = re.compile(f"{HOST}(?:{ONLY_HOSTS}|{WORDS}{EXPORT})")
+NAME_IN_PATH = re.compile(f"{HOST}(?:{ONLY_HOSTS}|{WORDS}(?![a-z0-9]))")
 # Characters without a width, as copied from a web page or a document.
 INVISIBLE = re.compile("[\u00ad\u200b-\u200f\u2060\ufeff]")
 HUNK = re.compile(rb"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
