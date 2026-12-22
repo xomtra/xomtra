@@ -7,6 +7,8 @@ image, add-on or archive contains it and nothing of the product imports it
 
 - `synth/` makes a synthetic backup environment and CMDB with known faults, and gives the
   backup tables through a fake of the REST API of the backup server (`synth/api.py`).
+- `common/contract.py` says what a dataset looks like and checks what a source sent.
+- `commvault/client.py` reads the reports of a backup server, only with `GET`.
 
 Nothing here comes from a real installation: names are under `example.org`, addresses are
 documentation ranges. Report definitions and the mapping to the tables of a vendor are not

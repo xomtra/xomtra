@@ -1,0 +1,267 @@
+"""Reads reports of the backup server over its REST API, and nothing else (ADR 137, 139).
+
+- It can only send ``GET``, only to three paths, and follows no redirect: the token goes to
+  the one host that was configured.
+- HTTPS with a verified certificate; a self-signed one is trusted by giving it as the CA
+  file. There is no switch to turn the check off, and no plain HTTP.
+- Answers are limited in size, time and rows, and so is a whole pull; all is checked
+  against a contract. A pull is all or nothing.
+- No error holds the token, an address or text of the server.
+"""
+
+import contextlib
+import http.client
+import json
+import re
+import socket
+import ssl
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Never
+from urllib.parse import urlencode, urlsplit
+
+from spike.common.contract import Dataset, Row
+
+GUID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+TOKEN = re.compile(r"[\x21-\x7e]+")
+ID = GUID.pattern
+PATHS = re.compile(rf"/reports|/reports/{ID}|/datasets/{ID}/data")
+AGAIN = {429, 502, 503, 504}
+OK = 200
+
+
+class SourceError(Exception):
+    """The source gave no usable answer."""
+
+
+class TemporaryError(SourceError):
+    """Worth another try."""
+
+
+@dataclass(frozen=True)
+class Limits:
+    seconds: float = 60.0  # to connect, and then for one whole answer
+    pull_seconds: float = 3600.0  # no new page is asked for after it
+    tries: int = 3
+    wait: float = 2.0  # before the second try, doubled for each other
+    page_rows: int = 1000
+    rows: int = 2_000_000
+    page_bytes: int = 50_000_000
+    pull_bytes: int = 1_000_000_000
+    unknown_columns: int = 100
+
+
+@dataclass
+class Pull:
+    rows: list[Row] = field(default_factory=list)
+    unknown_columns: list[str] = field(default_factory=list)
+
+
+class ReportApi:
+    def __init__(
+        self,
+        base_url: str,
+        token: str,
+        ca_file: Path | None = None,
+        limits: Limits | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        url = urlsplit(base_url)
+        if url.scheme != "https":
+            raise ValueError("the address of the backup server must start with https://")
+        if not url.hostname or url.username or url.password or url.query or url.fragment:
+            raise ValueError("the address of the backup server must be a host and a path only")
+        if not sendable(url.hostname, url.path):
+            raise ValueError("the address of the backup server has characters it cannot have")
+        if not TOKEN.fullmatch(token):
+            raise ValueError("the token is empty or has characters that no token has")
+        self._host, self._port, self._base = url.hostname, url.port or 443, url.path.rstrip("/")
+        self._token, self._limits, self._sleep = token, limits or Limits(), sleep
+        self._tls = ssl.create_default_context(cafile=ca_file)
+        # Or SSLKEYLOGFILE would write the keys to a file (typeshed does not know the None).
+        self._tls.keylog_filename = None  # type: ignore[assignment]
+
+    def __repr__(self) -> str:
+        return "ReportApi(...)"
+
+    def pull(self, dataset: Dataset) -> Pull:
+        """Every row of the report, checked, or an error and no row."""
+        path = f"/datasets/{self._dataset_guid(dataset.report)}/data"
+        limits, pull = self._limits, Pull()
+        seen: set[Any] = set()
+        end = time.monotonic() + limits.pull_seconds
+        total: int | None = None
+        run: Any = None
+        size = 0
+        while total is None or len(pull.rows) < total:
+            if time.monotonic() > end:
+                raise SourceError(f"{dataset.name}: the pull took too long")
+            query = {
+                "format": "object",
+                "orderby": dataset.key,
+                "offset": len(pull.rows),
+                "limit": limits.page_rows,
+            }
+            data = self._fetch(path, query)
+            size += len(data)
+            if size > limits.pull_bytes:
+                raise SourceError(f"{dataset.name}: the pull is larger than allowed")
+            page = parse(data)
+            count, names, records = envelope(page, dataset.name)
+            if count > limits.rows:
+                raise SourceError(f"{dataset.name}: more rows than allowed")
+            # A run of the report on the server has one cacheId. The number of rows alone does
+            # not show that one row went and another came.
+            if total is not None and (count, page.get("cacheId")) != (total, run):
+                raise SourceError(f"{dataset.name}: the report changed between the pages")
+            if total is not None and not run:
+                raise SourceError(f"{dataset.name}: nothing says that the pages are of one run")
+            total, run = count, page.get("cacheId")
+            if len(records) > limits.page_rows or len(pull.rows) + len(records) > total:
+                raise SourceError(f"{dataset.name}: more rows in an answer than asked for")
+            if not records and len(pull.rows) < total:
+                raise SourceError(f"{dataset.name}: rows are missing")
+            dataset.check_columns(names)
+            offered = [*names, *(name for r in records if isinstance(r, dict) for name in r)]
+            pull.unknown_columns = sorted({*pull.unknown_columns, *dataset.unknown(offered)})
+            if len(pull.unknown_columns) > limits.unknown_columns:
+                raise SourceError(f"{dataset.name}: too many unknown columns")
+            for row in map(dataset.clean, records):
+                if row[dataset.key] in seen:
+                    raise SourceError(f"{dataset.name}: a key is there twice")
+                seen.add(row[dataset.key])
+                pull.rows.append(row)
+        return pull
+
+    def _dataset_guid(self, report: str) -> str:
+        """GUIDs differ on every server: from the name of the report to its only dataset."""
+        listed = self._get("/reports")
+        found = [
+            r.get("guid")
+            for r in (listed if isinstance(listed, list) else [])
+            if isinstance(r, dict) and r.get("reportName") == report
+        ]
+        if len(found) != 1:
+            raise SourceError(f"{report}: {len(found)} reports with this name, expected one")
+        definition = self._get(f"/reports/{guid(found[0], report)}")
+        try:
+            sets = [d for page in definition["pages"] for d in page["dataSets"]["dataSet"]]
+            guids = [d["dataSet"]["dataSetGuid"] for d in sets]
+        except (KeyError, TypeError):
+            guids = []
+        if len(guids) != 1:
+            raise SourceError(f"{report}: {len(guids)} datasets in the report, expected one")
+        return guid(guids[0], report)
+
+    def _get(self, path: str) -> Any:
+        return parse(self._fetch(path))
+
+    def _fetch(self, path: str, query: dict[str, Any] | None = None) -> bytes:
+        if not PATHS.fullmatch(path):
+            raise ValueError("the connector does not read this path")
+        target = self._base + path + (f"?{urlencode(query)}" if query else "")
+        for attempt in range(1, self._limits.tries + 1):
+            try:
+                return self._read(target)
+            except TemporaryError:
+                if attempt == self._limits.tries:
+                    raise
+            self._sleep(self._limits.wait * 2 ** (attempt - 1))
+        raise SourceError("no try is allowed")
+
+    def _connection(self) -> http.client.HTTPConnection:
+        return http.client.HTTPSConnection(
+            self._host, self._port, timeout=self._limits.seconds, context=self._tls
+        )
+
+    def _read(self, target: str) -> bytes:
+        problem: SourceError
+        try:
+            return self._answer(target)
+        except ssl.SSLCertVerificationError:
+            problem = SourceError("the certificate of the server is not trusted")
+        except (OSError, http.client.HTTPException) as err:
+            problem = TemporaryError(f"no answer from the server ({type(err).__name__})")
+        # Raised here and not above: the first error can hold text of the server.
+        raise problem
+
+    def _answer(self, target: str) -> bytes:
+        end = time.monotonic() + self._limits.seconds
+        connection = self._connection()
+        watch: threading.Timer | None = None
+        try:
+            connection.connect()
+            # The timeout of a socket starts again with each byte, this one does not.
+            watch = threading.Timer(end - time.monotonic(), hang_up, [connection.sock])
+            watch.daemon = True
+            watch.start()
+            if time.monotonic() >= end:
+                raise TemporaryError("the connection took too long")
+            # Not in a variable: a log of an error can show those.
+            connection.request(
+                "GET", target, headers={"Authtoken": self._token, "Accept": "application/json"}
+            )
+            answer = connection.getresponse()
+            if answer.status in AGAIN:
+                raise TemporaryError(f"the server answered with status {answer.status}")
+            if answer.status != OK:
+                raise SourceError(f"the server answered with status {answer.status}")
+            data = bytearray()
+            while chunk := answer.read1(65536):
+                data += chunk
+                if len(data) > self._limits.page_bytes:
+                    raise SourceError("the answer is larger than allowed")
+            if time.monotonic() >= end:
+                raise TemporaryError("the answer took too long")
+            if answer.length:
+                raise TemporaryError("the answer ended too early")
+            return bytes(data)
+        finally:
+            if watch:
+                watch.cancel()
+            connection.close()
+
+
+def hang_up(connected: socket.socket) -> None:
+    with contextlib.suppress(OSError):
+        # Of the socket below, so that the TLS layer stays as it is until it is closed.
+        socket.socket.shutdown(connected, socket.SHUT_RDWR)
+
+
+def envelope(page: Any, name: str) -> tuple[int, list[Any], list[Any]]:
+    """The number of rows of the report, the names of its columns and the rows of the page."""
+    if not isinstance(page, dict) or page.get("failures"):
+        raise SourceError(f"{name}: the report failed on the server")
+    count, records = page.get("totalRecordCount"), page.get("records")
+    if type(count) is not int or not isinstance(records, list) or count < 0:
+        raise SourceError(f"{name}: the answer has no rows or no count")
+    columns = page.get("columns")
+    if not isinstance(columns, list) or not all(isinstance(c, dict) for c in columns):
+        raise SourceError(f"{name}: the answer has no columns")
+    return count, [c.get("name") for c in columns], records
+
+
+def sendable(host: str, path: str) -> bool:
+    with contextlib.suppress(UnicodeError):
+        host.encode("idna")
+        return path.isascii() and path.isprintable() and " " not in path
+    return False
+
+
+def guid(value: Any, report: str) -> str:
+    if not isinstance(value, str) or not GUID.fullmatch(value):
+        raise SourceError(f"{report}: the server gave something other than a GUID")
+    return value
+
+
+def no_number(_text: str) -> Never:
+    raise ValueError
+
+
+def parse(data: bytes) -> Any:
+    with contextlib.suppress(ValueError, RecursionError):
+        return json.loads(data, parse_constant=no_number)
+    raise SourceError("the answer is not valid JSON")
