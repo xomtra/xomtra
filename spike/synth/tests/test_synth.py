@@ -90,13 +90,14 @@ def test_exactly_the_planted_streaks_are_in_the_jobs(made: dict[str, Tables]) ->
     for client, by_night in nights(made).items():
         run: list[int] = []
         for night in [*sorted(by_night), None]:
-            if night is not None and by_night[night]["status"] == "failed":
+            failed = night is not None and by_night[night]["status"] == "failed"
+            if night is not None and failed and (not run or night == run[-1] + 1):
                 run.append(night)
                 continue
             if len(run) >= STREAK:
                 found.add((client, run[0], run[-1]))
             assert len(run) in (0, 1) or len(run) >= STREAK  # nothing doubtful
-            run = []
+            run = [night] if night is not None and failed else []
     planted = [f for f in made["truth"]["faults"] if f["kind"] == "failure_streak"]
     assert found == {
         (f["client_id"], f["first_night_utc"] // DAY, f["last_night_utc"] // DAY) for f in planted
