@@ -29,10 +29,11 @@ An installation runs **either** local **or** public access, never both:
 
 The mode is set **only in `.env`** and applied with
 `docker compose up -d --force-recreate`; the admin GUI cannot switch it. The MCP server
-starts with one way of checking callers (personal tokens or OAuth) and Caddy with one
-configuration (`Caddyfile.local` or `Caddyfile`, chosen in `deploy/caddy/start.sh`).
-Accepting personal tokens on a public address would let anyone who obtains a token use
-it from the internet, so the two are not mixed.
+starts with one way of checking callers (local: personal tokens; public: OAuth, with the
+Home Assistant sign-in also personal tokens) and Caddy with one configuration
+(`Caddyfile.local` or `Caddyfile`, chosen in `deploy/caddy/start.sh`). In the public mode
+with the Home Assistant sign-in, whoever obtains a personal token can use it from the
+internet: revoke the tokens you do not need.
 
 `XOMTRA_AUTH_MODE` is independent of the access mode and sets who signs in where:
 
@@ -78,7 +79,7 @@ All of these are required; the details and the reasons are in
 3. **Port forward** on the router: TCP 443 from the WAN to the machine. No port 80.
 4. Home Assistant users who will connect have **two-factor authentication**
    ([HA sign-in](ha-login.md#who-gets-in-adr-081)).
-5. A Claude plan with **custom connectors**.
+5. An assistant whose plan allows **custom connectors** (Claude, Grok or another platform).
 
 ## 1. Publish the server over HTTPS
 
@@ -364,8 +365,9 @@ xomtra needs.)
 ### Other platforms
 
 Any platform that supports remote MCP servers with OAuth and dynamic client
-registration works the same way (ChatGPT, for example). Its callback host must be on
-**AI assistants → Allowed platforms** before you can confirm it; an admin adds it there.
+registration should work the same way (ChatGPT, for example; not tested yet). Its callback
+host must be on **AI assistants → Allowed platforms** before you can confirm it; an admin
+adds it there.
 Clients without OAuth use a personal token from **AI assistants**.
 
 ### Confirm the connector
@@ -375,8 +377,8 @@ without a role (ADR 126): in a new chat ask Claude to call `whoami`; it answers 
 a six-digit **pairing code** (in Grok ask it the same way). Within an hour open the admin GUI from `ADMIN_CIDR`,
 **AI assistants**, find the pending connector and enter the code; as an admin you also choose
 the connector's role there (`xomtra.Reader` by default). Only connectors whose callback
-host is on **AI assistants → Allowed platforms** can be confirmed (`claude.ai` and
-`claude.com` are there by default). The fifth wrong code disconnects the connector; an
+host is on **AI assistants → Allowed platforms** can be confirmed (`claude.ai`,
+`claude.com`, `grok.com`, `chatgpt.com` and `deepseek.com` are switched on by default). The fifth wrong code disconnects the connector; an
 unconfirmed one ends after an hour and you connect again. Never give the code to anyone:
 whoever confirms it gives that connector access.
 
@@ -398,6 +400,30 @@ In a new chat with the connector enabled, ask Claude to call `whoami` and
 - with Entra ID the Caddy access log shows `/mcp` requests only from `CLAUDE_IP_RANGES`;
   with the Home Assistant sign-in **AI assistants** shows the connector as confirmed, with
   its platform and last use.
+
+## Change the public name
+
+The name in `XOMTRA_PUBLIC_HOST` is also part of the sign-in addresses of the admin GUI and
+the MCP server, and both read it only when they start. `docker compose up -d` (also with
+`caddy` at the end) recreates Caddy, but not these two: the page opens under the new name
+and the sign-in still returns to the old one. So:
+
+1. Point the A record of the new name to your public IP address, and the local DNS record
+   to the machine. If the name is in another Cloudflare zone, save a token for that zone
+   first ([token block](#cloudflare-api-token)).
+2. With Entra ID add the redirect URIs of the new name
+   ([Entra ID app registration](entra-app-registration.md#local-access-or-access-from-the-internet)).
+3. Change `XOMTRA_PUBLIC_HOST` in `.env` (and `XOMTRA_BASE_URL`, if you set it), then
+   recreate everything:
+
+   ```bash
+   docker compose up -d --force-recreate
+   ```
+
+   If you use the `ddns` service, add its profile:
+   `docker compose --profile ddns up -d --force-recreate`.
+4. Add the connectors again with the new URL and confirm them, and change the URL in the
+   clients that use a personal token.
 
 ## Rotate the Cloudflare token
 

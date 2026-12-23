@@ -5,6 +5,8 @@ rules: [docs/evaluation/llm-answers.md](../../docs/evaluation/llm-answers.md).
 
 - `criteria.py` reads the criteria, refuses a damaged file and applies the thresholds.
 - `questions.py`: questions with a verified answer, how a reply is graded, fingerprints of a set.
+- `development.py`: 14 questions for the backup server and 14 for the CMDB with its
+  applications, over the synthetic data; only for debugging and for the price of an answer.
 - `intervals.py`: the intervals of the results; `coverage.py` simulates how often they are right.
 - `harness.py`: asks a model one question with the tools of one branch; `branches.yaml` holds
   the branches as roles of the server, `prompt.txt` the instructions for the model.

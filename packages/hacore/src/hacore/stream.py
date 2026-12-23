@@ -39,7 +39,11 @@ import duckdb
 
 from hacore import bronze
 from hacore.client import HAClient
-from hacore.data_account import CHECK_SECONDS, check_data_account
+from hacore.data_account import (
+    CHECK_SECONDS,
+    DataAccountAdminError,
+    data_connection,
+)
 from hacore.errors import HAAuthError, HAError
 from hacore.exclusions import DEFAULT_LABELS, ExclusionLabels, fetch_no_ingest
 from hacore.ha_instance import (
@@ -140,7 +144,12 @@ class StateStream:
             except DiskLowError:
                 logger.warning("Stream paused: the lake's disk is too full")
                 continue
-            except (InstanceMismatchError, DataResetError, InstanceStoreError) as err:
+            except (
+                InstanceMismatchError,
+                DataResetError,
+                InstanceStoreError,
+                DataAccountAdminError,
+            ) as err:
                 # Nothing is written until the connection is fixed or the data reset.
                 logger.warning("Stream paused: %s", err)
                 self._buffer.clear()
@@ -186,15 +195,21 @@ class StateStream:
         self._caught_up = False
         if self._resolve is not None:
             self._url, self._token = await asyncio.to_thread(self._resolve)
-        async with HAClient(self._url, self._token) as ha:
+        async with data_connection(
+            self._url, self._token, check_every=self._settings.account_check
+        ) as ha:
             if self._gate is not None:
                 await verify_connection(self._gate, ha, self._url)
-            await check_data_account(ha, self._url)
             unsubscribe = await ha.subscribe_events(self._on_event, "state_changed")
             try:
                 await self._refresh_exclusions(ha)
                 await self._catch_up(ha)
                 await self._pump(ha)
+            except DataAccountAdminError:
+                # Nothing more of a refused account is stored; what it received since the
+                # last flush comes from the history once the account is a plain one.
+                self._buffer.clear()
+                raise
             finally:
                 with contextlib.suppress(HAError, OSError, TimeoutError):
                     await unsubscribe()
@@ -297,12 +312,13 @@ class StateStream:
 
     async def _pump(self, ha: HAClient) -> None:
         s = self._settings
-        last_flush = last_ping = last_refresh = last_account = time.monotonic()
+        last_flush = last_ping = last_refresh = time.monotonic()
         while not self._stop.is_set():
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._stop.wait(), timeout=1.0)
             if not ha.connected:
                 raise HAError("Connection to Home Assistant lost")
+            await ha.check()  # the data account, once an hour (ADR 126 D)
             now = time.monotonic()
             if now - last_ping >= s.ping_interval:
                 await ha.ping()
@@ -310,9 +326,6 @@ class StateStream:
             if now - last_refresh >= s.exclusions_refresh:
                 await self._refresh_exclusions(ha)
                 last_refresh = now
-            if now - last_account >= s.account_check:
-                await check_data_account(ha, self._url)
-                last_account = now
             if len(self._buffer) >= s.max_buffer or now - last_flush >= s.flush_interval:
                 await self._flush()
                 last_flush = now

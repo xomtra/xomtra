@@ -13,9 +13,9 @@ design: it never calls Home Assistant services. Website: [xomtra.com](https://xo
 > [CHANGELOG.md](CHANGELOG.md) with upgrade notes.
 
 Tested AI assistants: Claude Desktop and Claude Code in your network (every
-installation), Claude.ai when the Docker installation is reachable from the internet.
-Other MCP clients with Streamable HTTP and a token header should work but are not tested
-yet; ChatGPT is not supported. See [choosing an installation](docs/setup/choose-edition.md),
+installation), Claude.ai and Grok when the Docker installation is reachable from the
+internet with the Home Assistant sign-in. ChatGPT and other MCP clients (OAuth, or
+Streamable HTTP with a token header) should work but are not tested yet. See [choosing an installation](docs/setup/choose-edition.md),
 [known limitations](docs/known-limitations.md) and how to run it
 [together with ha-mcp](docs/setup/with-ha-mcp.md).
 

@@ -37,17 +37,24 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
     rights** ([docker.md](setup/docker.md)); the contract tests check that such a token
     cannot change the configuration of Home Assistant
     (`test_admin_only_commands_are_refused`), and xomtra's own allowlist prevents
-    service calls. xomtra checks this account with `auth/current_user` when the token
-    is saved, whenever the ingest connects with it, on the admin GUI's Overview and
-    Home Assistant > Connection pages, and every hour on the live stream
-    (`hacore/data_account.py`, ADR 126 D). An administrator or owner is warned about
-    in the admin GUI, the diagnostics and the logs, and a later release refuses the
-    connection; a check that could not run is shown as unknown. HA's user list
-    (`config/auth/list`, an administrator's right) then comes from the sign-ins of HA
+    service calls. xomtra **refuses the token of an administrator or owner**: every
+    connection with the data token, of the ingest and of the admin GUI, first asks
+    `auth/current_user` who it belongs to and reads nothing else until the answer is a
+    user without administrator rights. An hour later the connection asks again before
+    its next command, also in the middle of a catch-up or a long backfill, and is closed
+    if the account was promoted meanwhile (`hacore/data_account.py`, ADR 126 D).
+    A check without a clear answer refuses the connection too and is retried. A refused
+    token is not saved (audited as `admin:setup`, denied); a token stored before, or set
+    in `.env`, stays unused, and the admin GUI, the diagnostics and the logs say why.
+    Every place that connects without this check is pinned by
+    `test_unchecked_connections_are_pinned`. The token still carries the rights of its
+    user: one that leaked could control devices outside xomtra. HA's user list
+    (`config/auth/list`, an administrator's right) comes from the sign-ins of HA
     administrators to the admin GUI, with their own token right before it is revoked.
     The refresh, a failed refresh and a token that could not be revoked are audited.
-  - the add-on uses the token the Supervisor gives it (`homeassistant_api: true`); that
-    token could do more; the allowlist in `HAClient` limits what xomtra sends with it.
+  - the add-on uses the token the Supervisor gives it (`homeassistant_api: true`), which
+    is not checked this way (the exception needs the add-on's edition and the address of
+    the Supervisor); that token could do more; the allowlist in `HAClient` limits what xomtra sends with it.
 - The AI client never talks to Home Assistant. It gets MCP tools that read xomtra's own
   copy of the data (the lake); there is no tool that writes or controls anything.
 - The **MCP server holds no Home Assistant token** (ADR 098). It is the service that
@@ -140,11 +147,20 @@ are checked on staging (ADR 126).
 Entra ID only Claude's callbacks; with the Home Assistant sign-in any `https` or loopback
 callback that the registration rules accept, and the connector is confirmed only from a
 host on **Allowed platforms** (ADR 126 E, O14). `XOMTRA_ALLOWED_CLIENT_REDIRECT_URIS`, when
-set, limits both to its list. The consent screen
+set, limits both to its list: an entry without a wildcard has to match the callback exactly,
+its query and root path included (`https://app.example/` is not the whole host), and a
+callback with a fragment is refused. The consent screen
 before the sign-in is always on (ADR 098): it names the client, against links that would
 connect someone else's Claude account. With the Home Assistant sign-in an access token
 lives `XOMTRA_ACCESS_TOKEN_MINUTES` (60 by default, 15–60); Claude renews it with its
-refresh token, which xomtra checks against the session only (section 12).
+refresh token, which xomtra checks against the session only (section 12). Each
+refresh token works once: one that is used again more than a minute later counts as
+stolen and ends the whole grant, so the newer tokens stop working too and the user signs
+in again, also before `XOMTRA_SESSION_DAYS` have passed. With the Home Assistant sign-in
+that is a new connector, which has to be confirmed with its pairing code again; the end is
+audited as `connector:refresh_reused`, and the page AI assistants lists the old connector
+until its session expires or an administrator disconnects it. With Entra ID the end is only in
+the log of the MCP server.
 
 ## 3. Roles and what each may see
 
@@ -196,8 +212,8 @@ call `whoami` (`test_roles_are_never_merged`).
 (admin only) keeps the exact callback hosts whose OAuth connectors may be confirmed
 (`access.platform`; prefilled claude.ai, claude.com, grok.com, chatgpt.com and
 deepseek.com, local apps on 127.0.0.1 and [::1] off). No subdomains or wildcards;
-removing a host stops new confirmations, existing access stays. The list takes effect
-once connectors are confirmed (a later release). Every change is audited as
+removing a host stops new confirmations, existing access stays. The list is checked when
+a connector is confirmed (below). Every change is audited as
 `admin:platform_attempt` before it is made (with the audit down nothing changes) and as
 `admin:platform` with its result (if only that record fails, the attempt stays and the
 page answers 503); a refused form (not a host or action) as
@@ -321,6 +337,14 @@ A time zone chosen in the admin GUI is written only through
 `setup.time_zone_choose(tz, by)` (SECURITY DEFINER, executable by the admin GUI's role
 only), which accepts a zone name or NULL (follow Home Assistant again) and nothing else;
 the choice is appended to `setup.time_zone_change` and written to the audit log.
+
+How current the data are (ADR 135) is read the same way: the newest state change,
+hourly statistic, catalog profile and weekly snapshot come from the caller's own
+temporary views, so a role learns nothing about entities it may not see, and a time
+whose view the role may not read is left out. The time of the last analysis run is a
+schedule, not activity of entities, and only accompanies a role that may read
+`catalog_finding`. The field `data_freshness` holds rounded ages and a fixed sentence,
+never data of the house.
 
 ## 4. `query_sql` in three layers (ADR 039)
 
@@ -570,7 +594,11 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
 - The MCP server refuses to start when it can read a secrets file next to its own
   (`XOMTRA_SECRETS_FILE`), for example after a wrong `user:` override; it checks every
   known name, also where it cannot list the directory (the add-on's is 0711). Without `XOMTRA_SECRETS_FILE` (development, the VM) there is nothing to check.
-- Dagster's web UI is bound to `127.0.0.1` by default and sits behind the admin sign-in.
+- Dagster's web UI has no sign-in of its own. Through Caddy (`/admin/dagster/`) it is
+  reachable only from `ADMIN_CIDR` and only with an admin's session in the admin GUI
+  (`forward_auth`, ADR 041). Compose also publishes its port 3000 directly, as a fallback
+  over an SSH tunnel: this way **nobody is asked to sign in**, and the UI can launch jobs.
+  The port is bound to `127.0.0.1` (`XOMTRA_DAGSTER_BIND`); never set another address.
 
 ## 10. Supply chain
 
@@ -583,8 +611,9 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   reads that from `api.github.com` (an optional GitHub token goes to no other host and is
   never printed) and stops when it cannot.
 - Until Gate β the images hold only the data sources and MCP tools on the maintainer's list
-  and no package `commvault` (ADR 144): CI examines each finished image and signs none that
-  differs ([releasing.md](releasing.md#contents-of-the-images-adr-144)).
+  (ADR 144), and never a package `commvault` or `rdbms` (ADR 156; the word `rdbms` may stand
+  in the text of libraries and of the files of the distribution on that list): CI examines
+  each finished image and signs none that differs ([releasing.md](releasing.md#contents-of-the-images-adr-144)).
 - Stable channel (ADR 103): `latest` moves only through the manual workflow `promote.yml`
   in the protected environment `release`, after the release ran 24 h on the canary and
   its staging run (release installed from its assets next to a replayed synthetic

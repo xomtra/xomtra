@@ -184,4 +184,6 @@ Every page view, sign-in and refused sign-in lands in the audit table
    `https://<public-host>/admin/` from the admin machine.
 
 Fallback without Caddy: `ssh -L 3000:127.0.0.1:3000 <admin>@<vm>` and
-`http://127.0.0.1:3000/admin/dagster/` (Dagster only, no sign-in, loopback of the VM).
+`http://127.0.0.1:3000/admin/dagster/` (Dagster only, bound to the loopback of the VM).
+This port asks for **no sign-in** and the UI can launch jobs: keep
+`XOMTRA_DAGSTER_BIND=127.0.0.1`, another address opens it to the network.

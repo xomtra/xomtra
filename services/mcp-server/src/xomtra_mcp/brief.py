@@ -37,6 +37,9 @@ def compose(
     period: str,
     last_run: datetime | None,
     now: datetime,
+    states_age: timedelta | None = None,
+    states_beyond: bool = False,
+    states_unknown: bool = False,
 ) -> list[str]:
     """Sentences of the briefing. ``findings`` is None when the role may not read the
     findings or the analysis has not written any yet."""
@@ -52,14 +55,27 @@ def compose(
         sentences = [f"In {label} the analysis found {_join(parts)}."]
         ranked = sorted(findings, key=lambda r: ORDER.get(str(r.get("finding_type")), 9))
         sentences += [s for r in ranked[:MAX_FINDINGS] if (s := _finding(r))]
+    # Warnings always fit (ADR 135 point 6): the voice assistant reads speech out whole.
+    warnings: list[str] = []
     if last_run is not None and now - last_run > STALE_AFTER:
         days = max(1, round((now - last_run) / timedelta(days=1)))
-        sentences.append(
+        warnings.append(
             f"The last analysis ran {_count(days, 'day', 'days')} ago, so this may be out of date."
         )
-    elif findings and sum(counts.values()) > len(sentences) - 1:
+    if states_age is not None:
+        hours = max(1, round(states_age / timedelta(hours=1)))
+        span = (
+            _count(hours, "hour", "hours")
+            if hours <= 48
+            else _count(round(states_age / timedelta(days=1)), "day", "days")
+        )
+        more = "more than " if states_beyond else ""
+        warnings.append(f"Home data may be out of date: nothing new was stored for {more}{span}.")
+    if states_unknown:
+        warnings.append("It could not be checked how current the home data are.")
+    if not warnings and findings and sum(counts.values()) > len(sentences) - 1:
         sentences.append("Ask for details to hear the rest.")
-    return sentences[:MAX_SENTENCES]
+    return sentences[: MAX_SENTENCES - len(warnings)] + warnings
 
 
 def _finding(row: Row) -> str | None:

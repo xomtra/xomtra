@@ -45,6 +45,9 @@ ROLE_CURSOR = {
     "list_views",
     "query_sql",
     "search_catalog",
+    # Fixed statements of the data freshness only (ADR 135); who takes it is pinned in
+    # test_negative_sqlguard_places.py.
+    "role_cursor",
 }
 # Who imports the guard, and what.
 GUARD_IMPORTS = {"data.py": {"sqlguard"}, "guard.py": {"SQLRejected"}}
@@ -213,6 +216,8 @@ def test_the_database_of_the_lake_has_no_port_outside() -> None:
     assert "postgres" in compose
     published = {name for name, service in compose.items() if service.get("ports")}
     assert published == {"caddy", "dagster-webserver"}
+    # No sign-in on this port (docs/security.md, section 9): loopback unless .env says else.
+    assert compose["dagster-webserver"]["ports"] == ["${XOMTRA_DAGSTER_BIND:-127.0.0.1}:3000:3000"]
     assert compose["postgres"]["networks"] == ["backend"]
     assert "network_mode" not in compose["postgres"]
     addon = yaml.safe_load((ROOT / "addon/xomtra/config.yaml").read_text("utf-8"))
@@ -300,7 +305,8 @@ def _sent(
 
 
 def test_every_data_tool_has_a_call_above() -> None:
-    assert {tool for tool, _, _ in CALLS} == ROLE_CURSOR - {"query_sql"}
+    """role_cursor takes no text of the caller (pinned in test_negative_sqlguard_places.py)."""
+    assert {tool for tool, _, _ in CALLS} == ROLE_CURSOR - {"query_sql", "role_cursor"}
 
 
 # The functions of the admin GUI that read the lake and take text of the signed-in admin.
