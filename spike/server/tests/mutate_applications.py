@@ -60,6 +60,7 @@ FAULTS = [
         "",
     ),
     (STATES, "WHERE state <> 'met' ORDER", "WHERE state = 'broken' ORDER"),
+    (STATES, "state IN ('broken', 'no_backup', 'no_link') DESC, ", ""),
     (STATES, "grace_hours: float = 12", "grace_hours: float = 12.001"),
     (STATES, "grace_hours: float = 12", "grace_hours: float = 11.999"),
     (

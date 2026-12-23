@@ -124,7 +124,8 @@ def build(
         """Which applications of the CMDB have no valid backup, as of the last pull of the jobs.
         invalid: a server that needs a backup has none fresh enough for its plan. unknown: for
         a server, or for the application itself, it is not known; do not call it valid or invalid.
-        because: at most 20 of the servers that are not met. last_pulls: how old each table is.
+        because: at most 20 of the servers not met, the worst first. last_pulls: how
+        old each table is.
         not_concerned: retired, or no server needs a backup."""
         return await asyncio.to_thread(sources.get_application_backup, current_access(), state)
 

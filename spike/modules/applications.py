@@ -66,7 +66,7 @@ GROUP BY a.app_id, a.status ORDER BY a.app_id
 
 REASONS = """
 SELECT app_id, ci_id, client_id, state FROM application_servers
-WHERE state <> 'met' ORDER BY app_id, ci_id
+WHERE state <> 'met' ORDER BY app_id, state IN ('broken', 'no_backup', 'no_link') DESC, ci_id
 """
 
 
@@ -82,5 +82,6 @@ def application_states(
 
 
 def application_reasons(db: duckdb.DuckDBPyConnection) -> list[Row]:
-    """The servers behind it that are not ``met``, after ``application_states``."""
+    """The servers behind it that are not ``met``, those without a valid backup first; after
+    ``application_states``."""
     return rows(db.execute(REASONS))

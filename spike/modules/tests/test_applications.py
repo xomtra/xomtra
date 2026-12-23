@@ -14,6 +14,7 @@ from spike.synth import Shape, make
 
 HOUR = 3600
 NOW = 1000 * HOUR
+BAD = ("broken", "no_backup", "no_link")  # named first: a cut list must not hide them
 
 
 @pytest.fixture
@@ -93,6 +94,7 @@ def small(db: duckdb.DuckDBPyConnection) -> None:
         (["good", "no word"], "unknown", {"no word": "unclear"}),
         (["good", "not said"], "unknown", {"not said": "unclear"}),
         (["old", "word"], "invalid", {"old": "broken", "word": "unclear"}),
+        (["never", "gone"], "invalid", {"gone": "no_ci", "never": "no_backup"}),
         ([], "unknown", {}),
     ],
 )
@@ -107,7 +109,7 @@ def test_one_server_decides(
     found: dict[str, Any] = {r["app_id"]: r["state"] for r in application_states(db, NOW)}
     assert found == {"a": state, "b": "not_concerned", "c": "unknown", "d": "unknown"}
     assert [(r["app_id"], r["ci_id"], r["state"]) for r in application_reasons(db)] == [
-        ("a", ci, why) for ci, why in sorted(reasons.items())
+        ("a", ci, why) for ci, why in sorted(reasons.items(), key=lambda r: (r[1] not in BAD, r[0]))
     ]
 
 
