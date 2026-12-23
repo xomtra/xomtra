@@ -3,16 +3,20 @@
 Counted in nano USD, whole numbers: a token of Claude Haiku 5.5 costs 10 to 2500 of them.
 """
 
+import fcntl
 import json
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, Self, TextIO
 
 from spike.evaluation.criteria import Budget
 
 type Phase = Literal["pilot", "test_runs"]
 NANO = 1_000_000_000
+HEADER = {"ledger": "ADR-138", "version": 1}
 
 
 class BudgetExceeded(RuntimeError):  # noqa: N818 - reads better at the call site
@@ -29,6 +33,12 @@ class Usage:
     @property
     def prompt(self) -> int:
         return self.input + self.cache_read + self.cache_write
+
+    @property
+    def possible(self) -> bool:
+        """A request has a prompt and an output, and no count is negative."""
+        counts = (self.input, self.output, self.cache_read, self.cache_write)
+        return min(counts) >= 0 and self.prompt > 0 and self.output > 0
 
 
 # Nano USD a token: input, output, cache read, cache write (5 minutes). A prompt over
@@ -48,7 +58,9 @@ class Ledger:
     """Every request on disk: its highest price before it is sent, the real one after.
 
     A request that was sent but never settled (a crash, a timeout) stays at its highest
-    price. One file for all runs, because the limit is for all of them together.
+    price. One file for all runs, because the limit is for all of them together: it is
+    locked and read again for every booking, so that runs at the same time share the limit.
+    A missing, empty or damaged file stops the run. It is never a new budget.
     """
 
     def __init__(self, path: Path, budget: Budget) -> None:
@@ -58,37 +70,75 @@ class Ledger:
             "test_runs": round(budget.test_runs * NANO),
         }
         self._total = round((budget.total - budget.reserve) * NANO)
-        self._entries: list[tuple[str, int]] = []
-        if path.exists():
-            for line in path.read_text(encoding="utf-8").splitlines():
-                entry = json.loads(line)  # a damaged ledger stops the run
-                self._apply(int(entry["id"]), str(entry["phase"]), int(entry["nano_usd"]))
+        self._entries: list[tuple[str, int, bool]] = []  # phase, price, settled
+        with self._open():
+            pass
+
+    @classmethod
+    def create(cls, path: Path, budget: Budget) -> Self:
+        """Once for all runs, by a person. An existing file is refused."""
+        with path.open("x", encoding="utf-8") as file:
+            _append(file, HEADER)
+        return cls(path, budget)
+
+    @contextmanager
+    def _open(self) -> Iterator[TextIO]:
+        """The file for this ledger alone, read from its start."""
+        with self._path.open("r+", encoding="utf-8") as file:
+            fcntl.flock(file, fcntl.LOCK_EX)
+            header, *lines = file.read().splitlines() or [""]
+            if header != json.dumps(HEADER):
+                raise ValueError("not a ledger")
+            self._entries = []
+            for line in lines:
+                entry = json.loads(line)
+                self._apply(entry["id"], entry["phase"], entry["nano_usd"])
+            yield file
 
     def _apply(self, number: int, phase: str, amount: int) -> None:
-        if amount < 0 or phase not in self._limits or number > len(self._entries):
+        """A new number, or the price of a request that has none yet."""
+        whole = type(number) is int and type(amount) is int  # a bool is none
+        if not whole or amount < 0 or phase not in self._limits:
             raise ValueError("damaged ledger")
-        self._entries[number : number + 1] = [(phase, amount)]
+        if number == len(self._entries):
+            self._entries.append((phase, amount, False))
+        elif 0 <= number < len(self._entries) and self._entries[number][::2] == (phase, False):
+            self._entries[number] = (phase, amount, True)
+        else:
+            raise ValueError("damaged ledger")
 
-    def _write(self, number: int, phase: str, amount: int) -> None:
+    def _write(self, file: TextIO, number: int, phase: str, amount: int) -> None:
         self._apply(number, phase, amount)
-        with self._path.open("a", encoding="utf-8") as file:
-            file.write(json.dumps({"id": number, "phase": phase, "nano_usd": amount}) + "\n")
-            file.flush()
-            os.fsync(file.fileno())
+        _append(file, {"id": number, "phase": phase, "nano_usd": amount})
 
-    def spent(self, phase: Phase | None = None) -> int:
-        return sum(amount for name, amount in self._entries if phase in (None, name))
+    def _passed(self, phase: str, more: int = 0) -> bool:
+        return self.spent(phase) + more > self._limits[phase] or self.spent() + more > self._total
+
+    def spent(self, phase: str | None = None) -> int:
+        """As of the last booking or price of this ledger."""
+        return sum(amount for name, amount, _ in self._entries if phase in (None, name))
 
     def reserve(self, phase: Phase, highest: int) -> int:
         """Books the highest price of a request, or refuses it; gives its number."""
-        if (
-            self.spent(phase) + highest > self._limits[phase]
-            or self.spent() + highest > self._total
-        ):
-            raise BudgetExceeded(f"the next request could pass the limit of {phase}")
-        number = len(self._entries)
-        self._write(number, phase, highest)
-        return number
+        with self._open() as file:
+            if self._passed(phase, highest):
+                raise BudgetExceeded(f"the next request could pass the limit of {phase}")
+            number = len(self._entries)
+            self._write(file, number, phase, highest)
+            return number
 
     def settle(self, number: int, amount: int) -> None:
-        self._write(number, self._entries[number][0], amount)
+        """The real price, once. One above the booked price can pass the limit: the run stops."""
+        with self._open() as file:
+            if not 0 <= number < len(self._entries):
+                raise ValueError("no such request")
+            phase = self._entries[number][0]
+            self._write(file, number, phase, amount)
+            if self._passed(phase):
+                raise BudgetExceeded(f"a request cost more than booked, over the limit of {phase}")
+
+
+def _append(file: TextIO, entry: dict[str, Any]) -> None:
+    file.write(json.dumps(entry) + "\n")
+    file.flush()
+    os.fsync(file.fileno())
