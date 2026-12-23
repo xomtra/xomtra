@@ -16,7 +16,7 @@ from fastmcp.exceptions import ToolError
 from xomtra_mcp.audit import MemoryAuditSink
 from xomtra_mcp.config import Settings
 from xomtra_mcp.data import KNOWN_VIEWS
-from xomtra_mcp.guard import PolicyMiddleware
+from xomtra_mcp.guard import NO_ROLE_INSTRUCTIONS, PolicyMiddleware
 from xomtra_mcp.identity import Identity, identity_from_claims
 from xomtra_mcp.policy import Access, Policy
 from xomtra_mcp.reader_filter import CachedReaderFilter, ReaderFilter
@@ -166,3 +166,13 @@ async def test_two_roles_reach_no_data_through_the_server(roles: list[str]) -> N
         for name, args in (("query_sql", {"sql": "SELECT 1"}), ("list_views", {})):
             with pytest.raises(ToolError, match="Access denied"):
                 await client.call_tool(name, args)
+
+
+@pytest.mark.parametrize("mode", ["legacy", "auto"])
+async def test_two_roles_are_told_that_they_have_no_access(mode: Any) -> None:
+    """N379-4: not the instructions of a caller with access, in both protocol eras."""
+    settings = Settings(auth_mode="none", host="127.0.0.1", dev_roles=[READER, ADMIN])
+    async with Client(create_server(settings, audit=MemoryAuditSink()), mode=mode) as client:
+        shown: Any = client
+        text = (shown.initialize_result if mode == "legacy" else shown).instructions
+    assert text == NO_ROLE_INSTRUCTIONS
