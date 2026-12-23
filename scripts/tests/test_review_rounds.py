@@ -106,14 +106,15 @@ def test_within_the_goal_no_reason_is_needed() -> None:
 
 def test_a_release_pr_needs_the_rounds_line_too() -> None:
     # The release PR is written by hand (docs/releasing.md); ai-review runs on it too.
-    release = {**pr(BASE), "head": {"ref": "release-0.14.0"}}
+    base = BASE + "\nRisk evidence: no code of phases M3, M4, M5 or M7 since v0.13.1\n"
+    release = {**pr(base), "head": {"ref": "release-0.14.0"}}
     changelog = [{"filename": "CHANGELOG.md", "additions": 900, "deletions": 0}]
     errors, _ = rules.check(release, changelog)
     assert errors == [
         "The description lacks the line 'Review rounds: <n>' of the PR template "
         "(ADR 121): a number after it, at the start of a line, outside a comment."
     ]
-    release["body"] = BASE + "\nReview rounds: 1\n"
+    release["body"] = base + "\nReview rounds: 1\n"
     assert rules.check(release, changelog) == ([], [])
 
 

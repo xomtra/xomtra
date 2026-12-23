@@ -93,10 +93,18 @@ MUTATIONS = [
      "sha=$(git rev-parse HEAD)"),
     ("the base is the branch of the pull request", FLOW, "sha=$(git rev-parse HEAD^1)",
      "sha=$(git rev-parse HEAD^2)"),
-    ("the scripts are those of the head", FLOW, "scripts=$sha\n", "scripts=$merge\n"),
-    ("every pull request may bring the scripts", FLOW, "355 | main)", "*)"),
-    ("scripts of the head when the base has none", FLOW, 'case "$PR" in',
-     'git cat-file -e "$sha:scripts/evaluation.py" || scripts=$merge\n          case "$PR" in'),
+    ("the base runs with the scripts of the head", FLOW, 'git show "$sha:', 'git show "HEAD:'),
+    ("the scripts are those of the head", FLOW, 'echo "sha=$sha"',
+     'echo "sha=$(git rev-parse "HEAD@{1}")"'),
+    ("pull request 355 brings its scripts", FLOW, "sha=$(git rev-parse HEAD^1)\n",
+     "sha=$(git rev-parse HEAD^1) merge=$(git rev-parse HEAD)\n"
+     '          if [ "${{ github.event.pull_request.number }}" = 355 ]; then sha=$merge; fi\n'),
+    ("a commit of main brings the scripts", FLOW, "sha=$(git rev-parse HEAD^1)\n",
+     "sha=$(git rev-parse HEAD^1) merge=$(git rev-parse HEAD)\n"
+     '          if [ -z "${{ github.event.pull_request.number }}" ]; then sha=$merge; fi\n'),
+    ("the head's scripts when the base has none", FLOW, "sha=$(git rev-parse HEAD^1)\n",
+     "sha=$(git rev-parse HEAD^1) merge=$(git rev-parse HEAD)\n"
+     '          git cat-file -e "$sha:scripts/evaluation.py" || sha=$merge\n'),
     ("the base is not repeated", FLOW, "evaluation.py base.json again.json",
      "evaluation.py base.json base.json"),
     ("the head is not repeated", FLOW, "evaluation.py head.json again.json",

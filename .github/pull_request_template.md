@@ -77,6 +77,19 @@ None.
 lines, why splitting would leave a broken or unsafe intermediate state, and which parts
 the review must read together. Otherwise leave "None." (ADR 121). -->
 
+## Risk evidence
+
+Risk evidence: not a release
+
+<!-- Only for the pull request of a release (ADR 144 point 8), one line. With code of the
+migration phases M3, M4, M5 or M7 since the previous release:
+"Risk evidence: <full commit SHA> · <link to its CI run> · <link to the pull request with
+the negative tests of another session over the changed part>". The run holds the boundary
+tests: test_authz_matrix_mcp.py, test_negative_read_only.py,
+test_prompt_injection_structure.py, test_negative_prompt_injection.py. Otherwise:
+"Risk evidence: no code of phases M3, M4, M5 or M7 since v<previous release>".
+`pr-rules` fails a release without the line; the maintainer judges what it says. -->
+
 ## Tests
 
 <!-- What ran, and what could not run here. -->

@@ -18,7 +18,8 @@ from typing import Any
 import pytest
 
 from spike.common.contract import ContractError
-from spike.commvault.client import Limits, ReportApi, SourceError, TemporaryError
+from spike.common.source import SourceError
+from spike.commvault.client import Limits, ReportApi, TemporaryError
 from spike.synth import Shape, make_commcell
 from spike.synth.api import BASE, FakeApi, Trouble, made_up_sql, serve
 from spike.synth.tests.contracts import ALL, CLIENTS, JOBS

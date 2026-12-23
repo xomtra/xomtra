@@ -34,7 +34,8 @@ or of computed results for the new sources, and a result holds only for the meas
 - Test questions come from the maintainer, never from a query an AI wrote. They are not in
   this repository and no AI session has them. Before the first run their fingerprints are
   published here: SHA-256 over a secret salt and the canonical form (UTF-8 JSON, sorted
-  keys, LF), one for the set and one for each verified answer.
+  keys, LF), one for the set and one for each verified answer. The salt
+  comes from a random generator (`openssl rand -hex 32`), never from a phrase.
 - A machine grades: a number with unit and tolerance, a category, a set of identifiers,
   yes or no, a cause (what, which event, when), or "cannot". Free text is not graded, so
   the quality of an explanation is not measured.
@@ -47,10 +48,40 @@ A result comes with a 95 % interval, and a threshold on the "lower bound" is abo
 interval. Repetitions of a question are averaged first. Questions about the same client or
 event are one cluster, because they go right or wrong together; the clusters are the unit.
 
-The interval is a percentile bootstrap over the clusters (10 000 resamples, fixed seed). ADR
-138 asks for a paired Bayesian method instead if a simulation shows that the bootstrap does
-not hold its 95 %. That simulation and the grading follow in the next pull request; the
-method is settled before the criteria are frozen.
+ADR 138 asks for a percentile bootstrap over the clusters, and for a paired Bayesian method
+if a simulation shows that the bootstrap does not hold its 95 %. It does not. With four
+questions for each client it holds the truth in about 90 % of the cases, and a source whose
+accuracy is exactly the threshold of 60 % would pass in about 6 % of the cases instead of
+2.5 %. `cluster_posterior` is therefore the method: the credible interval of the mean under
+a normal model of the clusters with the reference prior; its numbers are those of the t
+interval. For two branches it works on the differences on the same questions. The bootstrap
+is reported next to it.
+
+35 questions, 20 000 simulated evaluations a row, assumed spread of the difficulty 1.5 on the
+logit scale, half of it shared inside a cluster (`python -m spike.evaluation.coverage --runs
+20000`; the bootstrap there takes 1000 resamples instead of 10 000). "Too high" is
+the share whose lower bound lies above the truth; 2.5 % is meant.
+
+| Accuracy | Cluster | Repetitions | Posterior | too high | Bootstrap | too high |
+|---|---|---|---|---|---|---|
+| 60% | 1 | 1 | 96.0% | 2.7% | 95.8% | 2.7% |
+| 60% | 1 | 3 | 95.1% | 3.1% | 94.6% | 3.2% |
+| 60% | 4 | 1 | 94.4% | 3.7% | 90.6% | 5.7% |
+| 60% | 4 | 3 | 94.7% | 3.5% | 90.2% | 5.7% |
+| 75% | 1 | 1 | 94.1% | 4.4% | 93.2% | 4.3% |
+| 75% | 1 | 3 | 94.3% | 4.4% | 93.0% | 5.1% |
+| 75% | 4 | 1 | 93.9% | 4.9% | 89.9% | 7.6% |
+| 75% | 4 | 3 | 93.4% | 5.5% | 89.1% | 8.1% |
+| 90% | 1 | 1 | 87.3% | 12.1% | 86.7% | 12.1% |
+| 90% | 1 | 3 | 92.4% | 6.9% | 91.4% | 7.0% |
+| 90% | 4 | 1 | 84.9% | 14.6% | 83.6% | 14.6% |
+| 90% | 4 | 3 | 90.6% | 9.0% | 86.3% | 11.6% |
+
+Both methods are too optimistic near 100 %: at a true accuracy of 90 % the lower bound is
+too high in 7 to 15 % of the cases. The threshold of these results is 60 %, where the method
+holds 94 to 96 %; an interval near 100 % must be read with care. The spread is an assumption: the simulation runs again with
+the values of the pilot before the criteria are frozen. Precision and recall of links between
+sources are shares of independent cases and get the exact (Clopper-Pearson) interval.
 
 ## Order of the steps
 
