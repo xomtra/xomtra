@@ -17,12 +17,14 @@ HOME = "spike/evaluation/home.py"
 CLIENT = "spike/evaluation/anthropic_api.py"
 BUDGET, HARNESS = "spike/evaluation/budget.py", "spike/evaluation/harness.py"
 RUNNER = "spike/evaluation/runner.py"
+PILOT = "spike/evaluation/pilot.py"
 TESTS = {
     HOME: "spike/evaluation/tests/test_home_negative.py",
     CLIENT: "spike/evaluation/tests/test_anthropic_api_negative.py",
     BUDGET: "spike/evaluation/tests/test_budget_negative.py",
     HARNESS: "spike/evaluation/tests/test_harness_negative.py",
     RUNNER: "spike/evaluation/tests/test_runner_negative.py",
+    PILOT: "spike/evaluation/tests/test_pilot_negative.py",
 }
 FOUND = [
     "spike/evaluation/tests/test_findings_362.py",
@@ -42,6 +44,37 @@ START = 'self._bytes[: mark["bytes"]]'
 NEW_PRICE = "self._entries[number][::2] == (phase, False)"
 TABLES = "FROM duckdb_tables() \"\n        \"WHERE database_name = 'lake'"
 FAULTS = [
+    (PILOT, 'if git("status", "--porcelain"):', "if False:"),
+    (PILOT, '"status", "--porcelain"', '"status", "--porcelain", "--untracked-files=no"'),
+    (PILOT, '"status", "--porcelain"', '"diff", "--name-only"'),
+    (PILOT, "            cwd=ROOT,\n", ""),
+    (PILOT, "path.expanduser().resolve()", "path.expanduser().absolute()"),
+    (PILOT, "path.expanduser().resolve()", "path.resolve()"),
+    (PILOT, "found.is_relative_to(ROOT)", "found.parent == ROOT"),
+    (PILOT, "found.is_relative_to(ROOT)", "str(found).startswith(str(ROOT))"),
+    (PILOT, "found.is_relative_to(ROOT)", "found != ROOT and ROOT in found.parents[:1]"),
+    (PILOT, "ledger.parent == mark.parent", "False"),
+    (PILOT, "outside(given.key), outside(given.record)", "given.key, outside(given.record)"),
+    (PILOT, "outside(given.key), outside(given.record)", "outside(given.key), given.record"),
+    (PILOT, "outside(given.ledger), outside(given.mark)", "given.ledger, outside(given.mark)"),
+    (PILOT, "outside(given.ledger), outside(given.mark)", "outside(given.ledger), given.mark"),
+    (PILOT, "Haiku(read_key(key))", "Haiku(key.read_text().strip())"),
+    (PILOT, "if not given.pay:", "if False:"),
+    (
+        PILOT,
+        "        if not given.pay:",
+        "        os.close(os.open(record_file, os.O_CREAT))\n        if not given.pay:",
+    ),
+    (PILOT, "| os.O_EXCL", "| os.O_TRUNC"),
+    (PILOT, "0o600)", "0o666)"),
+    (PILOT, "                record_file.unlink()\n", ""),
+    (PILOT, "file.write(dumps(record))", 'file.write(dumps(record | {"key": read_key(key)}))'),
+    (PILOT, 'print("nothing was sent;', 'print(key.read_text(), "nothing was sent;'),
+    (PILOT, 'return bool(record["valid"])', "return True"),
+    (PILOT, "given.repetitions)", "1)"),
+    (PILOT, "criteria.budget_usd, given.mark)\n    async", "criteria.budget_usd)\n    async"),
+    (PILOT, "BudgetExceeded, OSError, ValueError)", "BudgetExceeded, ValueError)"),
+    (PILOT, "BudgetExceeded, OSError, ValueError)", "OSError, ValueError)"),
     (HOME, "sum(md5_number_lower(r::VARCHAR)::HUGEINT)::VARCHAR", "0"),
     (HOME, "sum(md5_number_lower(r::VARCHAR)::HUGEINT)", "first(md5_number_lower(r::VARCHAR))"),
     (HOME, "md5_number_lower(r::VARCHAR)", "md5_number_lower(lower(r::VARCHAR))"),
