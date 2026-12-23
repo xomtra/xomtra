@@ -10,12 +10,21 @@ from b0lib import CTL, WORK, WRITER, Stand, catalogs_of, load_stand, new_stand, 
 
 TEMPLATE = "b0_template"
 
-# Readable by everybody by default and dependent on foreign data (sizes, activity).
+# Open to everybody by default and either dependent on foreign data (sizes, activity,
+# counters of the whole server) or able to write in spite of a role without rights
+# (large objects, messages in the WAL). Functions and views belong to one database, so the
+# template is hardened before the databases are made from it.
 HARDEN = r"""
 DO $$ DECLARE f record; v record; BEGIN
   FOR f IN SELECT p.oid::regprocedure AS sig FROM pg_proc p
            WHERE pronamespace = 'pg_catalog'::regnamespace AND prokind = 'f'
-             AND (proname LIKE 'pg\_stat\_%' OR proname LIKE 'pg\_current\_wal\_%'
+             AND (proname LIKE 'lo\_%' OR proname IN ('loread', 'lowrite', 'age', 'mxid_age',
+                              'pg_logical_emit_message', 'pg_lock_status', 'pg_prepared_xact',
+                              'pg_notification_queue_usage', 'pg_xact_commit_timestamp',
+                              'pg_xact_commit_timestamp_origin', 'pg_last_committed_xact',
+                              'pg_get_multixact_members', 'pg_current_snapshot', 'pg_xact_status')
+               OR proname LIKE 'txid\_%' OR proname LIKE 'pg\_current\_xact\_id%'
+               OR proname LIKE 'pg\_stat\_%' OR proname LIKE 'pg\_current\_wal\_%'
                OR proname LIKE 'pg\_last\_wal\_%' OR proname LIKE 'pg\_control\_%'
                OR proname IN ('pg_relation_size','pg_total_relation_size','pg_table_size',
                               'pg_indexes_size','pg_database_size','pg_tablespace_size'))
@@ -23,6 +32,19 @@ DO $$ DECLARE f record; v record; BEGIN
   FOR v IN SELECT c.relname FROM pg_class c WHERE relnamespace = 'pg_catalog'::regnamespace
              AND relkind = 'v' AND relname LIKE 'pg\_stat%' AND relname NOT LIKE 'pg\_stats%'
   LOOP EXECUTE format('REVOKE SELECT ON pg_catalog.%I FROM PUBLIC', v.relname); END LOOP;
+END $$;
+REVOKE SELECT ON pg_catalog.pg_locks, pg_catalog.pg_prepared_xacts FROM PUBLIC;
+-- Transaction numbers count the writes of the whole server. A right to a whole table includes
+-- its hidden column xmin, so PUBLIC gets the system tables by columns, without these numbers.
+DO $$ DECLARE t record; BEGIN
+  FOR t IN SELECT c.oid::regclass AS name, string_agg(quote_ident(a.attname), ', ') AS cols
+           FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+           WHERE c.relnamespace = 'pg_catalog'::regnamespace AND c.relkind = 'r'
+             AND EXISTS (SELECT FROM aclexplode(c.relacl) x WHERE x.grantee = 0 AND x.privilege_type = 'SELECT')
+             AND a.attname NOT IN ('relfrozenxid', 'relminmxid', 'reltuples', 'datfrozenxid', 'datminmxid')
+           GROUP BY c.oid
+  LOOP EXECUTE format('REVOKE SELECT ON %s FROM PUBLIC', t.name);
+       EXECUTE format('GRANT SELECT (%s) ON %s TO PUBLIC', t.cols, t.name); END LOOP;
 END $$;
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 """
@@ -52,12 +74,24 @@ def roles(stand: Stand) -> None:
                     f"ALTER ROLE {name} SET default_transaction_read_only = on;")
     psql(stand, f"CREATE DATABASE {TEMPLATE};")
     psql(stand, HARDEN, db=TEMPLATE)
-    psql(stand, "REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;")
-    psql(stand, "REVOKE CONNECT ON DATABASE template1 FROM PUBLIC;")
+    for db in (TEMPLATE, "postgres", "template1"):
+        psql(stand, f"REVOKE ALL ON DATABASE {db} FROM PUBLIC;")
     for db in [CTL, *(s["database"] for s in stand["sets"].values())]:
         psql(stand, f"CREATE DATABASE {db} TEMPLATE {TEMPLATE} OWNER {WRITER};")
         psql(stand, f"REVOKE ALL ON DATABASE {db} FROM PUBLIC;")
         psql(stand, f"CREATE SCHEMA lake AUTHORIZATION {WRITER};", db=db)
+
+
+# By columns for the same reason: xmin of a row is a number of the whole server. The postgres
+# extension names its columns and reads tables in ranges of ctid.
+GRANT_COLUMNS = """
+DO $$ DECLARE t record; BEGIN
+  FOR t IN SELECT c.oid::regclass AS name, string_agg(quote_ident(a.attname), ', ') AS cols
+           FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+           WHERE c.relnamespace = '%s'::regnamespace AND c.relkind = 'r' GROUP BY c.oid
+  LOOP EXECUTE format('GRANT SELECT (%%s, ctid) ON %%s TO %s', t.cols, t.name); END LOOP;
+END $$;
+"""
 
 
 def grants(stand: Stand) -> None:
@@ -66,8 +100,8 @@ def grants(stand: Stand) -> None:
         for c in catalogs_of(stand, name):
             s = stand["sets"][c]
             psql(stand, f"GRANT CONNECT ON DATABASE {s['database']} TO {name};")
-            psql(stand, f"GRANT USAGE ON SCHEMA {s['schema']} TO {name};"
-                        f"GRANT SELECT ON ALL TABLES IN SCHEMA {s['schema']} TO {name};", db=s["database"])
+            psql(stand, f"GRANT USAGE ON SCHEMA {s['schema']} TO {name};" + GRANT_COLUMNS % (s["schema"], name),
+                 db=s["database"])
 
 
 if __name__ == "__main__":
