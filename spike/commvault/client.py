@@ -19,14 +19,14 @@ import socket
 import ssl
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Never
 from urllib.parse import urlencode, urlsplit
 
 from spike.common.contract import Dataset, Row
-from spike.common.signed import fingerprint
+from spike.common.signed import Approved
 
 GUID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 TOKEN = re.compile(r"[\x21-\x7e]+")
@@ -68,7 +68,7 @@ class ReportApi:
         self,
         base_url: str,
         token: str,
-        approved: Mapping[str, str],
+        approved: Approved,
         *,
         ca_file: Path | None = None,
         limits: Limits | None = None,
@@ -85,7 +85,9 @@ class ReportApi:
             raise ValueError("the token is empty or has characters that no token has")
         self._host, self._port, self._base = url.hostname, url.port or 443, url.path.rstrip("/")
         self._token, self._limits, self._sleep = token, limits or Limits(), sleep
-        self._approved = dict(approved)
+        if not isinstance(approved, Approved):
+            raise TypeError("the approved reports must come from a signed list")
+        self._approved = approved
         self._tls = ssl.create_default_context(cafile=ca_file)
         # Or SSLKEYLOGFILE would write the keys to a file (typeshed does not know the None).
         self._tls.keylog_filename = None  # type: ignore[assignment]
@@ -166,7 +168,7 @@ class ReportApi:
         if len(datasets) != 1:
             raise SourceError(f"{report}: {len(datasets)} datasets with SQL, expected one")
         dataset, sql = datasets[0]
-        if not isinstance(sql, str) or fingerprint(sql) != self._approved[report]:
+        if not self._approved.allows(report, sql):
             raise SourceError(f"{report}: its SQL is not the approved one")
         return guid(dataset, report)
 

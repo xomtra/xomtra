@@ -29,8 +29,8 @@ from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption,
 from cryptography.x509.oid import NameOID
 
 from spike.common.contract import Column, ContractError, Dataset, Sensitivity, Type
-from spike.common.signed import fingerprint
 from spike.commvault.client import Limits, Pull, ReportApi, SourceError
+from spike.synth.tests.signing import approve
 
 TOKEN = "token-that-must-stay-here"
 SERVER_TEXT = "text-of-the-server"
@@ -145,7 +145,7 @@ def reply(body: Any, status: str = "200 OK", headers: str = "") -> bytes:
 
 
 SQL = "SELECT 1"
-APPROVED = {THINGS.report: fingerprint(SQL)}
+APPROVED = approve({THINGS.report: SQL})
 
 
 def listing() -> list[Any]:

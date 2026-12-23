@@ -18,15 +18,15 @@ from typing import Any
 import pytest
 
 from spike.common.contract import ContractError
-from spike.common.signed import fingerprint
 from spike.commvault.client import Limits, ReportApi, SourceError, TemporaryError
 from spike.synth import Shape, make_commcell
 from spike.synth.api import BASE, FakeApi, Trouble, made_up_sql, serve
 from spike.synth.tests.contracts import ALL, CLIENTS, JOBS
+from spike.synth.tests.signing import approve
 
 TOKEN = "synthetic-token-never-in-an-error"
 TABLES = make_commcell(Shape(clients=40, days=21))[0]
-APPROVED = {d.report: fingerprint(made_up_sql(d.name)) for d in ALL}
+APPROVED = approve({d.report: made_up_sql(d.name) for d in ALL})
 FAST = Limits(seconds=5, wait=0.0)
 
 
@@ -449,7 +449,7 @@ def test_a_report_with_other_sql_is_not_read(api: FakeApi, sql: Any) -> None:
 
 def test_a_report_that_nobody_approved_is_not_even_looked_for(api: FakeApi) -> None:
     with pytest.raises(SourceError, match="not on the list"):
-        PlainApi(api.url, TOKEN, {}, limits=FAST).pull(CLIENTS)
+        PlainApi(api.url, TOKEN, approve({}), limits=FAST).pull(CLIENTS)
     assert api.requests == []
 
 
@@ -465,3 +465,29 @@ def test_a_report_changed_during_the_pull_gives_no_row(
     monkeypatch.setattr(api, "data", data)
     with pytest.raises(SourceError, match="not the approved one"):
         client(api.url).pull(CLIENTS)
+
+
+def test_a_list_that_nobody_signed_is_not_taken() -> None:
+    unsigned: Any = {CLIENTS.report: "0" * 64}
+    with pytest.raises(TypeError, match="signed list"):
+        ReportApi("https://backup.example.org", TOKEN, unsigned)
+
+
+def test_a_change_undone_before_the_end_is_not_seen(
+    api: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A known limit, in SECURITY.md: only the start and the end of a pull are compared. Who
+    can do this can change reports, and the account of the connector must not be able to."""
+    real, report = api.data, api.reports["clients"]
+    approved, asked = report.sql, []
+
+    def data(report: Any, query: dict[str, str]) -> tuple[int, Any]:
+        report.sql = "SELECT 1"
+        answer = real(report, query)
+        report.sql = approved
+        asked.append(query)
+        return answer
+
+    monkeypatch.setattr(api, "data", data)
+    assert client(api.url).pull(CLIENTS).rows
+    assert asked
