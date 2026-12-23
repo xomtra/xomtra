@@ -880,7 +880,7 @@ def test_a_report_is_found_only_by_its_exact_name_and_only_once(
     assert asked == 0
 
 
-@pytest.mark.parametrize("names", [[], ["things"], ["things_report "], ["Things_report"]])
+@pytest.mark.parametrize("names", [[], ["things"], ["things_report_2"], ["Things_report"]])
 def test_a_report_that_is_not_on_the_list_causes_no_request(
     tls: tuple[Path, ssl.SSLContext], names: list[str]
 ) -> None:
@@ -975,3 +975,103 @@ def test_a_report_that_cannot_be_compared_again_gives_no_row(
 def test_the_connector_takes_nothing_but_a_signed_list(approved: Any) -> None:
     with pytest.raises(TypeError, match="signed list"):
         ReportApi("https://127.0.0.1", TOKEN, approved)
+
+
+def whole() -> dict[str, Any]:
+    """A definition with the fields that decide what the SQL reads."""
+    found = pages([item()])
+    found["pages"][0]["dataSets"]["dataSet"][0] |= {
+        "guid": DATA,
+        "endpoint": "DATABASE",
+        "databaseName": "synthetic",
+        "dataSources": [{"connectionType": "LOCAL"}],
+        "queryPlan": {"offline": False, "versions": []},
+    }
+    return found | {"guid": REPORT, "report": {"customReportName": THINGS.report}}
+
+
+def changed(*path: str, to: Any) -> dict[str, Any]:
+    """The whole definition with one other field in its dataset."""
+    found = whole()
+    place = found["pages"][0]["dataSets"]["dataSet"][0]
+    for name in path[:-1]:
+        place = place[name]
+    place[path[-1]] = to
+    return found
+
+
+def test_a_whole_definition_is_read(tls: tuple[Path, ssl.SSLContext]) -> None:
+    """So that what is refused below is refused for its change."""
+
+    def script(connection: ssl.SSLSocket, target: str) -> None:
+        connection.sendall(reply(whole() if target.endswith(REPORT) else good(target)))
+
+    with serve(tls[1], script) as (url, _):
+        assert client(url, tls).pull(THINGS) == Pull(ROWS, [])
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        changed("databaseName", to="another"),
+        changed("dataSources", to=[{"connectionType": "REMOTE"}]),
+        changed("endpoint", to="HTTP"),
+        changed("GetOperation", "parameters", to=[{"name": "x", "defaultValue": "1"}]),
+        changed("queryPlan", "versions", to=[{"sqlText": OTHER_SQL}]),
+        changed("something new", to=1),
+        pages([item()]),
+    ],
+)
+def test_no_other_part_of_the_dataset_changes_while_it_is_read(
+    tls: tuple[Path, ssl.SSLContext], after: Any
+) -> None:
+    read: list[str] = []
+
+    def answer(target: str) -> Any:
+        if "/data?" in target:
+            read.append(target)
+        if target.endswith("/reports") or "/data?" in target:
+            return good(target)
+        return after if read else whole()
+
+    text, asked = refused(tls, answer)
+    assert text == "things: the report was replaced during the pull"
+    assert asked == 2
+
+
+def test_another_report_with_the_same_dataset_is_another_report(
+    tls: tuple[Path, ssl.SSLContext],
+) -> None:
+    read: list[str] = []
+
+    def answer(target: str) -> Any:
+        if "/data?" in target:
+            read.append(target)
+        if target.endswith("/reports") and read:
+            return [{"reportName": THINGS.report, "guid": OTHER_REPORT}]
+        return good(target)
+
+    text, asked = refused(tls, answer)
+    assert text == "things: the report was replaced during the pull"
+    assert asked == 2
+
+
+@pytest.mark.parametrize(
+    ("found", "problem"),
+    [
+        (whole() | {"guid": OTHER_REPORT}, "definition of another report"),
+        (whole() | {"guid": None}, "definition of another report"),
+        (whole() | {"report": {"customReportName": "another"}}, "definition of another report"),
+        (whole() | {"report": {"customReportName": None}}, "definition of another report"),
+        (whole() | {"report": None}, "0 datasets with SQL"),
+        (whole() | {"report": [THINGS.report]}, "0 datasets with SQL"),
+        (changed("guid", to=OTHER_DATA), "two different ids"),
+        (changed("guid", to=None), "two different ids"),
+    ],
+)
+def test_a_definition_that_contradicts_itself_is_refused(
+    tls: tuple[Path, ssl.SSLContext], found: Any, problem: str
+) -> None:
+    text, asked = refused(tls, lambda t: found if t.endswith(REPORT) else good(t))
+    assert problem in text
+    assert asked == 0

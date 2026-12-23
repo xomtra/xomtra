@@ -302,3 +302,16 @@ def test_no_other_sql_has_the_fingerprint(sql: object) -> None:
 def test_the_fingerprint_is_what_sha256sum_gives() -> None:
     """So that the maintainer can check a line of the list without this code."""
     assert fingerprint("SELECT 'ž'\r\n") == hashlib.sha256("SELECT 'ž'\n".encode()).hexdigest()
+
+
+@pytest.mark.parametrize("extra", [" ", *"\x7f\x85\x9b\xa0\xad\u200b\u202e\u2028\u0455\uff53"])
+@pytest.mark.parametrize("where", ["{0}other", "oth{0}er", "other{0}"])
+def test_a_name_has_nothing_that_a_reader_would_not_see(extra: str, where: str) -> None:
+    """Two names that look the same could have two fingerprints."""
+    name = where.format(extra)
+    content = LIST + f"{HASH}  {name}\n".encode()
+    if name == "oth er":
+        assert name in read(content)
+        return
+    with pytest.raises(ApprovalError, match="line 2"):
+        read(content)
