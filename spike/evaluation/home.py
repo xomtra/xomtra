@@ -6,6 +6,7 @@ differ by the findings, so those are not planted: the real analyses make them.
 
 import hashlib
 import json
+import os
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -19,11 +20,13 @@ from fastmcp import FastMCP
 
 from hacore import anomalies, catalog, correlations, findings
 from hacore.synthetic.generator import Household, HouseholdSpec, generate
-from spike.evaluation.harness import BRANCHES, sha
+from spike.evaluation.harness import BRANCHES, RunInvalid, sha
 from xomtra_mcp.audit import MemoryAuditSink
 from xomtra_mcp.config import Settings
-from xomtra_mcp.data import VIEWS, DataAccess
+from xomtra_mcp.data import VIEWS, DataAccess, lockdown
+from xomtra_mcp.guidelines import Guidelines
 from xomtra_mcp.policy import Policy
+from xomtra_mcp.reader_filter import CachedReaderFilter
 from xomtra_mcp.server import create_server
 
 START = datetime(2025, 1, 6, tzinfo=UTC)
@@ -140,7 +143,8 @@ def write(con: duckdb.DuckDBPyConnection, home: Household) -> None:
 
 def fingerprint(con: duckdb.DuckDBPyConnection) -> str:
     """Of every row of every table and view of the lake, in any order: also of the findings."""
-    con.execute("SET TimeZone = 'UTC'")
+    if con.execute("SELECT current_setting('TimeZone')").fetchone() != ("UTC",):
+        con.execute("SET TimeZone = 'UTC'")  # refused by a locked connection, which has UTC
     tables = con.execute(
         "SELECT schema_name || '.' || table_name FROM duckdb_tables() "
         "WHERE database_name = 'lake' UNION ALL "
@@ -186,8 +190,15 @@ class Place:
 
 @contextmanager
 def place(names: Sequence[str]) -> Iterator[Place]:
-    """The home, made anew in memory. Nobody else has the connection to write to it."""
+    """The home, made anew in memory. Nobody else has the connection to write to it.
+
+    Refused in the environment of an installation: the server would read its settings, and
+    with them the texts and filters in its database.
+    """
+    if found := sorted(name for name in os.environ if name.upper().startswith("XOMTRA_")):
+        raise RunInvalid(f"the environment has settings of an installation: {found}")
     with lake(household()) as con:
+        lockdown(con, [])
         yield served(con, names)
 
 
@@ -200,6 +211,8 @@ def served(con: duckdb.DuckDBPyConnection, names: Sequence[str]) -> Place:
             data=data,
             audit=MemoryAuditSink(),
             policy=policy,
+            guidelines=Guidelines(None),
+            reader_filter=CachedReaderFilter(None),
         )
         for name in names
     }

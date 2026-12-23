@@ -1,7 +1,8 @@
 """Findings of the independent negative tests of #370, each fixed.
 
-What they have in common: a caller brought the data, the server or the fingerprint. Now the
-runner makes all of them. The rows called real are made up.
+N370-1 to 3: a caller brought the data, the server or the fingerprint. Now the runner makes
+all of them. N370-4 and 5: the server took settings of its surroundings. The rows and texts
+called real are made up, and nothing here connects to a database.
 """
 
 from collections.abc import Callable, Iterator, Sequence
@@ -12,6 +13,8 @@ from typing import Any
 import duckdb
 import pytest
 
+import xomtra_mcp.server as product
+from spike.evaluation import home
 from spike.evaluation.budget import Ledger
 from spike.evaluation.criteria import load
 from spike.evaluation.harness import Request, Response, RunInvalid
@@ -20,6 +23,7 @@ from spike.evaluation.home_questions import generated
 from spike.evaluation.runner import SOURCES, Setup, run
 from spike.evaluation.tests.test_harness import ledger  # noqa: F401
 from spike.evaluation.tests.test_runner import Oracle
+from xomtra_mcp.guidelines import AnswerSet
 
 SET = generated().questions
 REAL = "sensor.real_house"
@@ -129,3 +133,66 @@ async def test_real_rows_that_come_during_the_run(
     assert fingerprint(con) != generated().data
     assert '"strange": 0' in model.sent
     assert REAL not in model.sent
+
+
+def installation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The environment of an instance names its database: a server reads its texts."""
+    monkeypatch.setenv("XOMTRA_AUDIT_PG_HOST", "postgres.example")
+    monkeypatch.setenv("XOMTRA_AUDIT_PG_PASSWORD", "synthetic")
+    text = f"The alarm is {REAL}."
+
+    def source(_: Any) -> Any:
+        return lambda: AnswerSet(id="1", name="House", text=text)
+
+    monkeypatch.setattr(product, "PostgresActiveSource", source)
+    monkeypatch.setattr(product, "build_reader_filter", lambda _: pytest.fail("a filter"))
+
+
+@pytest.mark.parametrize("name", ["XOMTRA_AUDIT_PG_HOST", "xomtra_auth_mode", "XOMTRA_X"])
+async def test_the_environment_of_an_installation(
+    monkeypatch: pytest.MonkeyPatch,
+    ledger: Ledger,  # noqa: F811
+    name: str,
+) -> None:
+    """N370-4: the run does not start, whatever the setting is."""
+    monkeypatch.setenv(name, "")
+    model = Curious("SELECT 1 AS n FROM entities LIMIT 1")
+    with pytest.raises(RunInvalid, match=name):
+        await run(Setup("E-HA", ("A0",), "c", seed=1), model, load(), ledger, 0.001)
+    assert (model.sent, ledger.spent()) == ("", 0)
+
+
+async def test_the_guidelines_and_the_filter_of_an_installation(
+    con: duckdb.DuckDBPyConnection,
+    monkeypatch: pytest.MonkeyPatch,
+    ledger: Ledger,  # noqa: F811
+) -> None:
+    """N370-4: the server gets none of them, even if the check above were not there."""
+
+    @contextmanager
+    def place(names: Sequence[str]) -> Iterator[Place]:
+        yield served(con, names)
+
+    installation(monkeypatch)
+    monkeypatch.setitem(SOURCES, "E-HA", replace(SOURCES["E-HA"], place=place))
+    model = Curious("SELECT 1 AS n FROM entities LIMIT 1")
+    record = await run(Setup("E-HA", ("A0",), "c", seed=1), model, load(), ledger, 0.001)
+    assert record["valid"] is True
+    assert '"n": 1' in model.sent
+    assert REAL not in model.sent
+
+
+@pytest.mark.parametrize("setting", ["enable_external_access", "python_enable_replacements"])
+def test_the_connection_is_locked(monkeypatch: pytest.MonkeyPatch, setting: str) -> None:
+    """N370-5: as in the product, the way to files is closed below the check of the SQL."""
+    kept: list[duckdb.DuckDBPyConnection] = []
+    real = home.served
+
+    def served(con: duckdb.DuckDBPyConnection, names: Any) -> Any:
+        kept.append(con)
+        return real(con, names)
+
+    monkeypatch.setattr(home, "served", served)
+    with SOURCES["E-HA"].place(["A0"]):
+        row = kept[0].execute("SELECT current_setting(?)", [setting]).fetchone()
+    assert row == (False,)
