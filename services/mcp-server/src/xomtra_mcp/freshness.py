@@ -194,8 +194,13 @@ class Freshness:
                 for k in [k for k, (until, _) in self._cache.items() if until <= now]:
                     del self._cache[k]
             flight = threading.Event()
+            try:
+                threading.Thread(target=self._run, args=(key, access, flight), daemon=True).start()
+            except RuntimeError as err:  # no thread left: unknown now, try again next call
+                logger.info("Data freshness not read: %s", type(err).__name__)
+                flight.set()
+                return flight
             self._flights[key] = flight
-            threading.Thread(target=self._run, args=(key, access, flight), daemon=True).start()
         return flight
 
     def _run(self, key: tuple[Any, ...], access: Access, flight: threading.Event) -> None:

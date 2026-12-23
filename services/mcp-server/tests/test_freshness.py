@@ -424,7 +424,9 @@ async def test_tools_stamp_only_the_parts_they_rely_on(data: DataAccess) -> None
     past = await call(srv, "get_timeseries", entity_id="sensor.temp", start="3d", end=closed)
     assert "data_freshness" not in past
     open_ = await call(srv, "get_timeseries", entity_id="sensor.temp", start="1d")
-    assert set(open_["data_freshness"]["parts"]) == {"states", "statistics"}
+    # Only the source the values came from (ADR 135 point 5).
+    source = "statistics" if open_["source"].startswith("statistics") else "states"
+    assert set(open_["data_freshness"]["parts"]) == {source}
     brief = await call(srv, "get_brief")
     assert "data_freshness" not in brief
     assert brief["sentences"][-1].startswith("Home data may be out of date")
@@ -437,3 +439,19 @@ def test_brief_states_age_units(hours: int) -> None:
     )
     unit = "1 hour" if hours == 1 else "2 days"
     assert sentences[-1].endswith(f"for {unit}.")
+
+
+def test_no_thread_left_reads_unknown_and_tries_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    cursor = _Cursor({"states": NOW, "statistics": NOW})
+    fresh = Freshness(_Fake(cursor), clock=_at(timedelta(0)))
+
+    def refuse(self: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as m:
+        m.setattr(threading.Thread, "start", refuse)
+        started = time.monotonic()
+        assert {p.status for p in fresh.parts(_access()).values()} == {"unknown"}
+        assert time.monotonic() - started < 1
+    # Nothing was left behind: the next call reads again.
+    assert fresh.parts(_access())["states"].status == "ok"
