@@ -3,11 +3,13 @@ repository with a fake API."""
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import io
 import json
 import subprocess
 import sys
+import tomllib
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -422,3 +424,94 @@ def test_the_workflow_keeps_the_code_of_a_pull_request_in_the_container() -> Non
             assert step["with"]["persist-credentials"] is False
         if "setup-uv" in step.get("uses", ""):
             assert step["with"]["enable-cache"] is False
+
+
+@pytest.mark.parametrize(
+    ("same", "cover", "verify", "conclusion", "called"),
+    [
+        (0, 1, 0, 0, ["same", "optional"]),
+        (0, 0, 1, 1, ["same", "optional"]),  # equal results need nothing
+        (1, 0, 0, 0, ["same", "sync", "cover", "verify"]),
+        (1, 0, 1, 1, ["same", "sync", "cover", "verify"]),
+        (1, 1, 0, 1, ["same", "sync", "cover"]),
+        (1, 2, 0, 2, ["same", "sync", "cover"]),
+        (2, 0, 0, 1, ["same"]),  # nothing covers outputs that cannot be compared
+        (137, 0, 0, 1, ["same"]),
+    ],
+)
+@pytest.mark.parametrize("pr", ["5", ""])
+def test_the_check_is_green_only_with_equal_results_or_all_three_answers(  # noqa: PLR0917
+    repo: Repo, tmp_path: Path, same: int, cover: int, verify: int, conclusion: int,
+    called: list[str], pr: str,
+) -> None:  # fmt: skip
+    root = Path(__file__).parents[2]
+    flow = yaml.safe_load((root / ".github/workflows/evaluation.yml").read_text("utf-8"))
+    script = flow["jobs"]["evaluation"]["steps"][-1]["run"]
+    repo.merge()
+    (tmp_path / "change").symlink_to(tmp_path)
+    (tmp_path / "bin").mkdir()
+    number = " --pr 5" if pr else ""
+    stand_in = f"""#!/bin/bash
+    case "$*" in
+      *evaluation.py*) echo same >> {tmp_path}/called; exit {same} ;;
+      sync*) echo sync >> {tmp_path}/called ;;
+      *evaluation_cover.py*) echo cover >> {tmp_path}/called; exit {cover} ;;
+      *"verify --optional{number}") echo optional >> {tmp_path}/called; exit {verify} ;;
+      *"verify{number}") echo verify >> {tmp_path}/called; exit {verify} ;;
+      *) echo "unknown $*" >> {tmp_path}/called; exit 99 ;;
+    esac"""
+    for name in ("python3", "uv"):
+        (tmp_path / "bin" / name).write_text(stand_in, encoding="utf-8")
+        (tmp_path / "bin" / name).chmod(0o755)
+    done = subprocess.run(  # noqa: S603 - the step of this repository's workflow
+        ["bash", "-e", "-c", script],  # noqa: S607
+        cwd=tmp_path,
+        env={"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "PR": pr, "BASE": repo.base},
+        check=False,
+    )
+    assert (tmp_path / "called").read_text(encoding="utf-8").split() == called
+    assert done.returncode == conclusion
+
+
+# What the nightly job imports besides the calculation: connections, collection, storage.
+OTHER = {
+    "packages/hacore/src/hacore": [
+        "__init__", "bronze", "client", "data_account", "errors", "ha_connection",
+        "ha_instance", "history", "ingest", "lake", "maintenance", "reach", "registry",
+        "secretstore",
+    ],
+    "services/ingest/src/xomtra_ingest": ["__init__", "transform"],
+}  # fmt: skip
+
+
+def test_every_module_of_the_nightly_job_is_in_the_paths_or_named_here() -> None:
+    root = Path(__file__).parents[2]
+    seen: set[str] = set()
+
+    def follow(module: str) -> None:
+        for source in OTHER:
+            package, *rest = module.split(".")
+            if not source.endswith("/" + package):
+                continue
+            path = root.joinpath(source, *rest)
+            path = path / "__init__.py" if path.is_dir() else path.with_suffix(".py")
+            name = str(path.relative_to(root))
+            if name in seen or not path.is_file():
+                continue
+            seen.add(name)
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        follow(alias.name)
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    assert not node.level
+                    follow(node.module)
+                    for alias in node.names:
+                        follow(f"{node.module}.{alias.name}")
+
+    follow("xomtra_ingest.tasks")
+    criteria = tomllib.loads(record.CRITERIA.read_text(encoding="utf-8"))
+    other = {f"{source}/{name}.py" for source, names in OTHER.items() for name in names}
+    assert "packages/hacore/src/hacore/correlations.py" in seen
+    criteria["measure"]["repeat_after"] = []  # all source, `paths` alone is the question
+    assert seen - set(record.calculation(seen, criteria)) == other

@@ -123,6 +123,21 @@ def differences(base: Household, head: Household, criteria: Mapping[str, Any]) -
     return out
 
 
+def public_data(base: Household, head: Household) -> list[str]:
+    """Another default of the correlations or another method: ADR 145 point 16 asks for
+    public data too, which no measurement has yet. Until then such a change stays red."""
+    before, after = _report(base), _report(head)
+    names = [p for p in before if p.startswith("settings.correlation_")]
+    out = [f"{p}: {before[p]} -> {after.get(p)}" for p in names if before[p] != after.get(p)]
+    methods = [
+        {r["method"] for r in side["finding"] if r["finding_type"] == CORRELATION}
+        for side in (base, head)
+    ]
+    if new := methods[1] - methods[0]:
+        out.append(f"method {', '.join(sorted(map(str, new)))}")
+    return out
+
+
 def facts(path: Path) -> tuple[Scorer, Context]:
     """What the formulas know about the entities of a household, read by the base branch."""
     con = duckdb.connect()
@@ -240,6 +255,7 @@ def check(
             raise ev.OutputError(f"{name}: the base branch does not follow itself: {own[0]}")
         lines = [
             *(f"covered by nothing: {t}" for t in differences(own_rows, head[name], criteria)),
+            *(f"needs public data: {t}" for t in public_data(own_rows, head[name])),
             *(f"another formula: {t}" for t in derived(head[name], *known, criteria)),
             *(f"does not add up: {t}" for t in books(head[name])),
         ]

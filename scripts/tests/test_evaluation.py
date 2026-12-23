@@ -256,7 +256,9 @@ def test_workflow_keeps_the_code_of_the_pull_request_apart() -> None:
     workflow = yaml.safe_load(text)
     jobs = workflow["jobs"]
     assert workflow["permissions"] == {}
-    assert all(j["permissions"] == {"contents": "read"} for j in jobs.values())
+    for name, job in jobs.items():
+        more = {"actions": "read", "pull-requests": "read"} if name == "evaluation" else {}
+        assert job["permissions"] == {"contents": "read"} | more
     assert "secrets." not in text
     assert "enable-cache: true" not in text
 
@@ -266,7 +268,11 @@ def test_workflow_keeps_the_code_of_the_pull_request_apart() -> None:
         "BASE": "${{ needs.base.result }}",
         "HEAD": "${{ needs.head.result }}",
     }
-    assert not any("uv" in s.get("run", "").split() for s in job["steps"])
+    # it runs the scripts and the packages of the base branch, on the files of the change
+    decide = job["steps"][-1]["run"]
+    assert "change/" not in str(job["steps"])
+    assert decide.split("cd change")[1].count("../base/scripts/") == 1
+    assert decide.count("uv ") == decide.count("--project base")
 
     # Only `head` runs the pull request, and of the artifacts it gets the inputs alone.
     assert "--project head" not in str(jobs["base"]) + str(job)
@@ -283,7 +289,7 @@ def test_workflow_keeps_the_code_of_the_pull_request_apart() -> None:
         s["with"]["ref"]
         for j in (jobs["head"], job)
         for s in j["steps"]
-        if s.get("with", {}).get("sparse-checkout") == "scripts"
+        if s.get("with", {}).get("path") == "base"
     ]
     assert refs == ["${{ needs.base.outputs.sha }}"] * 2
 

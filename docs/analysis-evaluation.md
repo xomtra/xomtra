@@ -29,9 +29,9 @@ compares every row of the result tables and the statistics the tasks report.
   within the tolerance of `scripts/evaluation_criteria.toml`. This is the
   output-equivalence test of a refactoring or a faster calculation. A new column or a new
   statistic is only a notice.
-- **Other results: red.** The change needs an evaluation against thresholds fixed before
-  it. That second part of the check is planned, not implemented: until then such a pull
-  request stays red, and the check is not a required one.
+- **Other results: red**, unless the pull request carries the record of a measurement that
+  covers every difference (*Changing the results on purpose*). The check is not a required
+  one yet.
 - **From the base branch:** the inputs, the runner, the comparison and the criteria. A
   pull request that changes them is judged by the old ones, so a new tolerance is merged
   before the change that needs it.
@@ -63,6 +63,65 @@ uv run python scripts/evaluation_run.py run --inputs inputs --out base.json
 # switch to the other version, run again into head.json, then
 python3 scripts/evaluation.py base.json head.json
 ```
+
+### Changing the results on purpose
+
+ADR 145 and ADR 157. The limits were fixed before any change was measured. They are in
+`scripts/evaluation_criteria.toml`, and another limit is a pull request of its own, merged
+first, with its own ADR.
+
+1. Finish the pull request, changelog included, and merge `main` into it if the
+   calculation changed there. After the measurement only the record may change.
+2. Run the workflow *Evaluation measurement* from `main` with the number of the pull
+   request and its full commit. A trial (other households) proves nothing and does not
+   count. A commit is measured once, a pull request at most three times, and a failed
+   measurement counts; then the change goes back to its design. A new pull request of the
+   same branch goes on counting, unless the one before was merged. A run that broke down
+   can be started again with *Re-run failed jobs*; *Re-run all jobs* starts with the plan,
+   which refuses a commit that has shown a result. One whose result failed cannot become a
+   record, and a successful run is not started again: its record would lose its validity.
+3. Save `result.json` of the artifact `evaluation-result`, unchanged, as
+   `docs/evaluation/results/<run>.json`, and name the run, all attempts by the number of
+   their run and the outcome in *Results of changes* below.
+
+The measurement runs the nightly job of the base branch, of the pull request and of the
+reference commit (the first one with this check) on synthetic households with known truth:
+
+| What | Households | Condition |
+|---|---|---|
+| correlations, each default window (365 and 30 days) on its own | 200 (5 archetypes × 40, 100 series, 90 days) | `fdr_strict` at most 1.5 %; against the base branch, upper bound of the 95 % interval of the worsening: `fdr_gate` 0.5 points, `recall_strong` 1, `recall` 2, `direct_overflagged` 1, `lag_error` 1, `score_error` 0.005; against the reference commit the same, but `fdr_gate` 1 and `recall` 4 |
+| anomalies and change points | 400 (5 archetypes × 4 seasons × 20), without and with planted events | false anomalies per 100 series-weeks: at most 1.5, upper bound 2.0, every archetype and season 2; recall of events of at least 6 deviations at most 5 points lower |
+
+`score_error` is the mean distance of the score from the planted strength, `lag_error` the
+share of planted relations reported more than an hour off. The interval resamples whole
+households.
+
+The check then asks three things, with the code of the base branch:
+
+- **Is every difference covered?** (`evaluation_cover.py`) Measured columns by the metrics
+  above; derived ones (usefulness, rank, triviality, `same_area`, …) by computing them again
+  from the measured ones with the formulas of the base branch; counts, snapshot and stored
+  times by comparing them with the rows. Anything else, a changed formula too, stays red.
+- **Is the record genuine?** (`evaluation_record.py`) The file equals the artifact of a
+  successful run of that workflow on `main`, for this pull request and these criteria.
+- **Is it about this code?** Since the measured commit nothing changed but the record and
+  what `main` changed outside the calculation (`paths` and `repeat_after` in the criteria,
+  with all source of `hacore` and `xomtra_ingest`). Otherwise it is measured again, so a
+  measured pull request is merged before others that change this source. Two of them are
+  merged one after the other, the second one measured after the first is in `main`.
+
+A record next to equal results is checked, too. A revert of a measured change is a change
+to measure: it keeps the old record and adds its own.
+
+The run on `main` after the merge accepts the same record. The artifact is kept for 90
+days, so the pull request is merged within that time.
+
+Not covered yet, so always red: another default setting of the correlations and another
+correlation method, which also need public data (ADR 145 point 16).
+
+### Results of changes
+
+None yet.
 
 ## Synthetic households (`hacore.synthetic`)
 

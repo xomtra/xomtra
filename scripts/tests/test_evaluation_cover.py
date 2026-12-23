@@ -104,7 +104,7 @@ def test_equal_outputs_need_nothing(lines: Callable[[Change], list[str]]) -> Non
     [
         lambda h: both(h, anything, p_value=1e-9, n_eff=77),
         lambda h: both(h, anything, explained_by=["sensor.other_1"]),
-        lambda h: report(h, "settings.correlation_min_r", 0.28),
+        lambda h: report(h, "settings.anomaly_z", 9.0),
         lambda h: report(h, "correlations.0.significance.null_size", 5),
     ],
 )
@@ -185,6 +185,9 @@ def test_a_finding_less_is_covered(lines: Callable[[Change], list[str]]) -> None
         (lambda h: ran(h, "anomaly").update(findings=0), "does not add up"),
         (lambda h: ran(h, "anomaly").update(series=5), "covered by nothing: analysis_run"),
         (lambda h: h["analysis_run"].remove(ran(h, "anomaly")), "a row on one side only"),
+        # ADR 145 point 16, until the measurement has public data
+        (lambda h: report(h, "settings.correlation_min_r", 0.28), "needs public data"),
+        (lambda h: both(h, anything, method="another"), "needs public data: method another"),
         (lambda h: report(h, "snapshot.findings", 1), "does not add up"),
         (lambda h: report(h, "correlations.0.findings", 1), "does not add up"),
         (lambda h: report(h, "correlations.0.significance.p_histogram.0", 99999), "sum"),

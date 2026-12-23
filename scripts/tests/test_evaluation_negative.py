@@ -115,7 +115,7 @@ class Workflow:
         self.git("config", "user.email", "test@example.com")
         self.write("README", "x")
         self.before = self.commit("before the check")
-        for name in ("evaluation.py", "evaluation_criteria.toml"):
+        for name in ("evaluation.py", "evaluation_criteria.toml", "evaluation_record.py"):
             self.write(f"scripts/{name}", (SCRIPTS / name).read_text(encoding="utf-8"))
         self.write("scripts/evaluation_run.py", RUNNER)
         self.results(result())
@@ -171,6 +171,7 @@ class Workflow:
         # GitHub's record from the opening of the pull request, not the main of the merge
         context["github.event.pull_request.base.sha"] = self.opened
         context["github.sha"] = self.git("rev-parse", "HEAD")
+        context["github.token"] = "none"
         done: dict[str, str] = {}
         for name, job in workflow["jobs"].items():
             needs = job.get("needs", [])
@@ -270,6 +271,15 @@ def test_workflow_same_results_are_green(flow: Workflow) -> None:
     flow.write("other.py", "refactoring")
     flow.commit("pr")
     assert flow.check() == "success", flow.log
+
+
+def test_workflow_a_false_record_next_to_same_results_is_red(flow: Workflow) -> None:
+    flow.write("docs/README", "x")
+    flow.write("docs/evaluation/README", "x")
+    flow.write("docs/evaluation/results/README.json", '{"passed": true}')
+    flow.commit("pr")
+    assert flow.check() == "failure"
+    assert "exactly one new file" in flow.log
 
 
 def test_workflow_other_results_are_red(flow: Workflow) -> None:
