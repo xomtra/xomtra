@@ -59,3 +59,39 @@ def test_a_damaged_ledger_stops_the_run(tmp_path: Path, line: str) -> None:
     path.write_text(json.dumps(HEADER) + "\n" + line + "\n", encoding="utf-8")
     with pytest.raises((ValueError, KeyError)):
         Ledger(path, BUDGET)
+
+
+@pytest.mark.parametrize("kept", [1, 2])
+def test_a_ledger_that_lost_a_booking_stops_for_good(tmp_path: Path, kept: int) -> None:
+    path = tmp_path / "ledger.jsonl"
+    ledger = Ledger.create(path, BUDGET)
+    ledger.reserve("pilot", 5)
+    ledger.reserve("pilot", 7)
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    path.write_text("".join(lines[:kept]), encoding="utf-8")
+    for _ in range(2):
+        with pytest.raises(ValueError, match="lost"):
+            ledger.reserve("pilot", 1)
+    assert ledger.spent() == 12
+
+
+def test_a_ledger_with_another_history_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "ledger.jsonl"
+    ledger = Ledger.create(path, BUDGET)
+    ledger.settle(ledger.reserve("pilot", 7), 5)
+    path.unlink()
+    other = Ledger.create(path, BUDGET)
+    other.settle(other.reserve("pilot", 7), 1)
+    with pytest.raises(ValueError, match="lost"):
+        ledger.reserve("pilot", 1)
+
+
+def test_a_damaged_ledger_is_still_compared_afterwards(tmp_path: Path) -> None:
+    path = tmp_path / "ledger.jsonl"
+    ledger = Ledger.create(path, BUDGET)
+    ledger.reserve("pilot", 5)
+    header = path.read_text(encoding="utf-8").splitlines()[0]
+    for text in (f"{header}\ndamaged\n", f"{header}\n"):
+        path.write_text(text, encoding="utf-8")
+        with pytest.raises(ValueError, match=r"."):
+            ledger.reserve("pilot", 1)

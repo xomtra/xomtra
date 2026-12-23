@@ -6,13 +6,15 @@ from what it inserted, never from a finding of the analyses: those are what is m
 
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from functools import cache
 from math import isnan
 
+import duckdb
 import numpy as np
 
 from hacore.synthetic.generator import Household, InsertedEvent
-from spike.evaluation.development import DAY, QuestionSet, at, compare
-from spike.evaluation.home import DAYS, START, household
+from spike.evaluation.development import DAY, Generated, QuestionSet, at, compare
+from spike.evaluation.home import DAYS, START, fingerprint, household, write
 from spike.evaluation.questions import Cause, Question
 
 ROLE = "xomtra.Reader"
@@ -82,6 +84,16 @@ def unusual(new: QuestionSet, data: _Home) -> None:
     began = int((START + timedelta(hours=drop.start)).timestamp())
     cause = Cause(entity=drop.key, event="zero", time_utc=began)
     new.add(6, drop.key, text, cause=cause, seconds=2 * 3600)
+
+
+@cache
+def generated() -> Generated:
+    """The set and the fingerprint of the rows of its home, written once more for it."""
+    home = household()
+    with duckdb.connect() as con:
+        con.execute("ATTACH ':memory:' AS lake")
+        write(con, home)
+        return Generated(home_questions(home), fingerprint(con))
 
 
 def home_questions(home: Household | None = None) -> list[Question]:

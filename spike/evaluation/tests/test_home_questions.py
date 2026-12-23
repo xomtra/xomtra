@@ -5,13 +5,14 @@ from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime
 from typing import Any
 
+import duckdb
 import pytest
 from fastmcp import Client
 
 from spike.evaluation.budget import Ledger
 from spike.evaluation.criteria import load
-from spike.evaluation.harness import Branch, branches
-from spike.evaluation.home import household, lake
+from spike.evaluation.harness import Branch, RunInvalid, branches
+from spike.evaluation.home import fingerprint, household, lake
 from spike.evaluation.home_questions import home_questions
 from spike.evaluation.questions import Question, Reply, check_set, grade
 from spike.evaluation.runner import Setup, run
@@ -66,10 +67,15 @@ SQL = {
 
 
 @pytest.fixture(scope="module")
-def access() -> Iterator[DataAccess]:
+def con() -> Iterator[duckdb.DuckDBPyConnection]:
     con = lake(HOME)
-    yield DataAccess(con)
+    yield con
     con.close()
+
+
+@pytest.fixture(scope="module")
+def access(con: duckdb.DuckDBPyConnection) -> DataAccess:
+    return DataAccess(con)
 
 
 @pytest.fixture
@@ -150,14 +156,28 @@ async def test_nobody_sees_the_person(raw: Client[Any]) -> None:
     assert result.structured_content["rows"] == [{"n": 0}]
 
 
-async def test_a_run_over_the_home(access: DataAccess, ledger: Ledger) -> None:  # noqa: F811
+async def test_a_run_over_the_home(
+    con: duckdb.DuckDBPyConnection,
+    access: DataAccess,
+    ledger: Ledger,  # noqa: F811
+) -> None:
     """The three branches of the pilot, against the server with real findings."""
     names = ("A0", "A2", "A3")
     clients = {n: Client(server(access, f"evaluation.{n}")) for n in names}
     async with clients["A0"], clients["A2"], clients["A3"]:
         opened = {n: await Branch.open(c, branches()[n], KNOWN_VIEWS) for n, c in clients.items()}
-        setup = Setup(SET, opened, KNOWN_VIEWS, dict, "abc", seed=1)
+        instance = {"version": "1", "data": fingerprint(con), "policy": "p"}
+        setup = Setup(SET, opened, KNOWN_VIEWS, lambda: instance, "abc", seed=1)
         record = await run(setup, Oracle(SET), load(), ledger, 0.001)
+        # One row that the generator did not make, and nothing is asked.
+        con.execute("BEGIN")
+        con.execute("INSERT INTO lake.silver.entities (entity_id) VALUES ('sensor.real')")
+        instance["data"] = fingerprint(con)
+        con.execute("ROLLBACK")
+        model = Oracle(SET)
+        with pytest.raises(RunInvalid, match="not those of the generator"):
+            await run(setup, model, load(), ledger, 0.001)
+        assert model.asked == []
     assert record["valid"] is True
     assert record["planned"] == 3 * len(SET)
     assert record["results"]["A2-A0"]["cluster_posterior"]["estimate"] == 0

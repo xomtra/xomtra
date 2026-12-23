@@ -4,6 +4,7 @@ The home comes from the generator the analyses of xomtra are tested with. The br
 differ by the findings, so those are not planted: the real analyses make them.
 """
 
+import hashlib
 import json
 from datetime import UTC, datetime, timedelta
 
@@ -124,6 +125,18 @@ def write(con: duckdb.DuckDBPyConnection, home: Household) -> None:
             "if($mean, NULL, value) FROM rows",
             {"id": entity, "mean": measured},
         )
+
+
+def fingerprint(con: duckdb.DuckDBPyConnection) -> str:
+    """Of every row in the silver tables, in any order; the findings come from these rows."""
+    con.execute("SET TimeZone = 'UTC'")
+    tables = con.execute(
+        "SELECT table_name FROM duckdb_tables() WHERE database_name = 'lake' "
+        "AND schema_name = 'silver' ORDER BY 1"
+    ).fetchall()
+    count = "SELECT count(*), sum(md5_number_lower(r::VARCHAR)::HUGEINT)::VARCHAR FROM lake.silver."
+    found = [(name, con.execute(f"{count}{name} AS r").fetchall()) for (name,) in tables]
+    return hashlib.sha256(repr(found).encode()).hexdigest()
 
 
 def analyse(con: duckdb.DuckDBPyConnection, home: Household) -> None:

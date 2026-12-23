@@ -80,6 +80,7 @@ class Fake:
         self.reported: list[str] | None = None  # the views query_sql says it read
         self.seen: list[tuple[str, Any]] = []
         self.calls = Calls()
+        self.failing = ""  # a view whose queries fail for another reason
         self.wait = 0.0
         self.instructions = "Ask me."
 
@@ -90,6 +91,8 @@ class Fake:
         self.seen.append(("query_sql", sql))
         await asyncio.sleep(self.wait)
         words = set(sql.split())
+        if self.failing in words:
+            raise ToolError("Too many requests")
         for view in words & KNOWN_VIEWS:
             if view not in self.readable:
                 raise ToolError(f"Unknown or not permitted view {view!r}")
@@ -174,6 +177,13 @@ async def test_the_tool_every_server_lists_is_not_given_to_the_model(fake: Fake)
 async def test_a_view_the_server_reads_but_does_not_list(fake: Fake, view: str) -> None:
     fake.readable.add(view)
     with pytest.raises(RunInvalid, match=view):
+        async with fake.branch():
+            pass
+
+
+async def test_a_disturbance_at_one_foreign_view_is_no_refusal(fake: Fake) -> None:
+    fake.failing = "catalog_finding"
+    with pytest.raises(RunInvalid, match="catalog_finding"):
         async with fake.branch():
             pass
 
@@ -409,6 +419,47 @@ async def test_the_edge_of_the_context(fake: Fake, ledger: Ledger) -> None:
     model = Counted(edge + 1, [[YES]])
     assert (await answer(fake, model, ledger)).end == "context"
     assert model.requests == []
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [Usage(output=5), Usage(input=2000, output=5, cache_read=-1000), Usage(input=9, output=-1)],
+)
+async def test_a_usage_that_cannot_be_stops_the_run(
+    fake: Fake, ledger: Ledger, usage: Usage
+) -> None:
+    class Odd(Counted):
+        async def respond(self, request: Request) -> Response:
+            return Response([YES], usage, "end_turn")
+
+    with pytest.raises(RunInvalid, match="usage"):
+        await answer(fake, Odd(1000, []), ledger)
+    assert ledger.spent() == cost(FakeModel.name, Usage(output=MAX_OUTPUT, cache_write=1000))
+
+
+@pytest.mark.parametrize("stop", ["max_tokens", "refusal", "pause_turn", "", None])
+async def test_nothing_of_a_response_that_was_cut_is_used(
+    fake: Fake, ledger: Ledger, stop: Any
+) -> None:
+    class Cut(Counted):
+        async def respond(self, request: Request) -> Response:
+            content = [YES, call("query_sql", sql="x")]
+            return Response(content, Usage(input=1000, output=10), stop)
+
+    found = await answer(fake, Cut(1000, []), ledger)
+    assert (found.end, found.reply, fake.calls.names) == ("model_error", None, [])
+    assert found.nano_usd == ledger.spent() == cost(FakeModel.name, Usage(input=1000, output=10))
+
+
+async def test_a_view_that_appears_in_the_list_during_the_run_stops_it(
+    fake: Fake, ledger: Ledger
+) -> None:
+    model = FakeModel([[call("list_views")], [YES]])
+    async with fake.branch() as branch:
+        fake.views.append("catalog_finding")
+        with pytest.raises(RunInvalid, match="view"):
+            await ask("?", branch, model, limits=LIMITS, ledger=ledger)
+    assert len(model.requests) == 1
 
 
 # ---- what an answer costs ----------------------------------------------------------
