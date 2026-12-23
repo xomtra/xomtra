@@ -113,6 +113,19 @@ def test_one_server_decides(
     ]
 
 
+def test_what_the_tables_do_not_have_is_unknown(db: duckdb.DuckDBPyConnection) -> None:
+    small(db)
+    db.execute("INSERT INTO links VALUES (99, 'no client', 'linked')")
+    db.execute("INSERT INTO items VALUES ('no client', 'active', true)")
+    db.execute("INSERT INTO applications VALUES ('a', 'active')")
+    db.execute(
+        "INSERT INTO application_items VALUES ('a', 'no client'), ('b', 'good'), ('b', 'old')"
+    )
+    states = application_states(db, NOW)
+    assert [(r["app_id"], r["state"]) for r in states] == [("a", "unknown"), ("b", "unknown")]
+    assert [(r["ci_id"], r["state"]) for r in application_reasons(db)] == [("no client", "unclear")]
+
+
 def test_an_old_moment_does_not_know_what_came_later(db: duckdb.DuckDBPyConnection) -> None:
     small(db)
     db.execute("INSERT INTO applications VALUES ('a', 'active')")

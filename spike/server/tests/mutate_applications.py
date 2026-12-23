@@ -59,6 +59,8 @@ FAULTS = [
         "        WHEN a.app_id NOT IN (SELECT app_id FROM application_items) THEN 'unknown'\n",
         "",
     ),
+    (STATES, "coalesce(s.rpo, 'unclear')", "s.rpo"),
+    (STATES, "WHERE app_id NOT IN (SELECT app_id FROM applications)", "WHERE false"),
     (STATES, "WHERE state <> 'met' ORDER", "WHERE state = 'broken' ORDER"),
     (STATES, "state IN ('broken', 'no_backup', 'no_link') DESC, ", ""),
     (STATES, "grace_hours: float = 12", "grace_hours: float = 12.001"),

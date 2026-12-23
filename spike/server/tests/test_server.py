@@ -36,7 +36,7 @@ from spike.synth.tests.contracts import (
 from xomtra_mcp.audit import AuditError, AuditRecord, MemoryAuditSink
 from xomtra_mcp.data import QueryFailed, lockdown
 from xomtra_mcp.identity import Identity
-from xomtra_mcp.policy import Access, Policy
+from xomtra_mcp.policy import Access, AccessDenied, Policy
 
 NOW = datetime(2026, 1, 5, 3, tzinfo=UTC)
 DATASETS = [
@@ -227,6 +227,14 @@ async def test_the_reconciliation_finds_what_was_planted(client: Ask) -> None:
         await call(client("Reader-both"), "get_reconciliation", kind="x")
 
 
+@pytest.mark.parametrize("role", ["Reader-CMDB", "Reader-both", "Admin"])
+async def test_nobody_reads_the_owner_of_an_application(client: Ask, role: str) -> None:
+    found = await call(client(role), "describe_dataset", view="cmdb_applications")
+    assert [c["name"] for c in found["columns"]] == ["app_id", "name", "status"]
+    with pytest.raises(ToolError, match="owner"):
+        await call(client(role), "query_sql", sql="SELECT owner FROM cmdb_applications")
+
+
 async def test_applications_without_a_valid_backup(client: Ask) -> None:
     answer = await call(client("Reader-both"), "get_application_backup")
     planted = {r["app_id"]: r["state"] for r in DATA["truth"]["applications"]}
@@ -251,7 +259,7 @@ def test_the_state_of_applications_asks_for_each_view(
     sources = Sources(lake, DATASETS)
     views = frozenset(APPLICATION_VIEWS) - {missing}
     access = Access(views=views, max_rows=10, known_views=frozenset(sources.views))
-    with pytest.raises(Exception, match=missing):
+    with pytest.raises(AccessDenied, match=missing):
         sources.get_application_backup(access)
 
 
