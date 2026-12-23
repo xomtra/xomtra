@@ -44,7 +44,8 @@ def install(image: Image, name: str, files: dict[str, bytes], requires: Iterable
 def image() -> Image:
     """The add-on: the three packages as they are in the repository, and a library."""
     paths = LISTED["images"]["xomtra-addon"]["loose"]
-    built: Image = {p.removeprefix("/").replace("*", "x"): b"" for p in paths}
+    named = (p.removeprefix("/").replace("[0-9]", "1").replace("*", "x") for p in paths)
+    built: Image = dict.fromkeys(named, b"")
     for name, folder in SOURCES.items():
         top = ROOT / folder
         project = tomllib.loads((top.parent / "pyproject.toml").read_text(encoding="utf-8"))
@@ -132,6 +133,14 @@ def register(mcp):
         (loose("usr/share/x", "comm-vault"), "/usr/share/x: names what is"),
         (loose(f"{SITE}/backups/__init__.py"), "loose file: /app"),
         (loose(f"{SITE}/x.pth", "import x"), "x.pth is not on the list"),
+        (loose("usr/local/lib/python3.13/sitecustomize.py"), "sitecustomize.py is not"),
+        (loose("usr/local/lib/python3.13/lib-dynload/sync.cpython-313.so"), "sync.cpython"),
+        (loose("usr/local/bin/python-sync"), "python-sync is not"),
+        (loose("etc/sync", "#!/bin/sh"), "/etc/sync is not"),
+        (loose("var/cache/x/sync.pyc"), "sync.pyc is not"),
+        (loose("usr/share/man/man1/sync", "\x7fELF"), "man1/sync is not"),
+        (add("hacore/cmdb.py", "s = \"attach 'gcs://x/a' as a\""), "SQL attach is not"),
+        (add("hacore/cmdb.py", "import os\nos.execvp(x, y)"), "execvp is not"),
         (loose("opt/x/run.py"), "loose file: /opt/x/run.py is not"),
         (loose("opt/x/__pycache__/run.cpython-313.pyc"), "loose file: /opt/x/__pycache__"),
     ],
@@ -146,6 +155,20 @@ def test_files_of_the_distribution_are_no_loose_files(image: Image) -> None:
     assert len(differences(image)) == 3
     image["var/lib/dpkg/info/tar.list"] = b"/.\n/bin\n/bin/tar\n/usr/lib/apt/x\n"
     image["lib/apk/db/installed"] = b"P:apk\nF:sbin\nR:apk\n"
+    assert differences(image) == []
+
+
+def test_what_python_and_the_system_bring_is_no_loose_file(image: Image) -> None:
+    lib = "usr/local/lib/python3.13"
+    for path in (
+        f"{lib}/json/__init__.py",
+        f"{lib}/__pycache__/ast.cpython-313.pyc",
+        f"{lib}/lib-dynload/_ssl.cpython-313-x86_64-linux-gnu.so",
+        "usr/local/bin/python3.13",
+        "var/lib/dpkg/info/tar.postinst",
+    ):
+        image[path] = b"#!"
+    image["etc/hostname"] = b"x"
     assert differences(image) == []
 
 

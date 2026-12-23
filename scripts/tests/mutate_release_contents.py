@@ -223,8 +223,8 @@ FAULTS = [
     (
         SCRIPT,
         "the system is not left to its own files",
-        "and (match or not (SYSTEM.match(path) or merged(path) in system))",
-        'and (match or not (SYSTEM.match(path) or path.startswith("usr/")))',
+        "and (match or not (merged(path) in system or brought(source, read(path))))",
+        'and (match or not (path.startswith("usr/") or brought(source, read(path))))',
     ),
     (
         SCRIPT,
@@ -236,8 +236,8 @@ FAULTS = [
     (
         SCRIPT,
         "a file next to the packages is free",
-        "and (match or not (SYSTEM",
-        "and not (match or (SYSTEM",
+        "and (match or not (merged",
+        "and not (match or (merged",
     ),
     (
         SCRIPT,
@@ -355,8 +355,13 @@ FAULTS = [
         "for match in SQL_CLIENT.finditer(text):",
         "for match in ():",
     ),
-    (SCRIPT, "other databases are not seen", "\\b(ATTACH|INSTALL|LOAD)", "\\b(INSTALL|LOAD)"),
-    (SCRIPT, "http without TLS is not seen", "(https?|s3)", "(https|s3)"),
+    (
+        SCRIPT,
+        "other databases are not seen",
+        "\\b(ATTACH|INSTALL|LOAD)\\s+['\"{\\w]|(?i:\\b(attach)\\s+['\"])",
+        "\\b(INSTALL|LOAD)\\s+['\"{\\w]",
+    ),
+    (SCRIPT, "http without TLS is not seen", "(https?|s3|", "(https|s3|"),
     (
         SCRIPT,
         "calls that reach out are not seen",
