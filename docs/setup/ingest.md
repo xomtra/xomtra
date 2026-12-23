@@ -21,7 +21,8 @@ recorder still holds is not imported (no import from backups, ADR 033).
 Layers in the lake (DuckLake, schema per layer):
 
 * `bronze.ha_states`, `bronze.ha_statistics`, `bronze.ha_registry` – raw data with
-  `source` (`ha_live`, `ha_history`, `ha_api`) and ingest time.
+  `source` (`ha_live`, `ha_history`, `ha_api`; `ha_catchup` for states received live
+  while an unfinished catch-up broke off) and ingest time.
 * `silver.states`, `silver.statistics` – deduplicated, typed (`state_value`,
   `is_missing`), incremental per hour; `silver.entities`, `silver.statistics_meta`,
   `silver.registry_current` – current catalog (device, effective area, floor, labels,
@@ -180,6 +181,8 @@ Notes:
   retention of HA). Data of longer outages is not recovered. When a catch-up reaches
   further back than the silver lookback (2 hours), the stream records the range and the
   sensor `restate_after_catchup` starts `silver_restate` for it within 5 minutes.
+  A catch-up that breaks off (Home Assistant restarts, the container stops) goes on after
+  the next connection: the gap counts as filled only when all of it was read.
 * **Attributes.** Live events carry all attributes; the HA recorder drops some
   ("unrecorded" attributes such as `min`/`max` of `input_number`). Rows that came from
   the history API (backfill, catch-up) can therefore have fewer attributes than live rows.
