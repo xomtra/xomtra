@@ -191,6 +191,11 @@ class StateStream:
                 await self._catch_up(ha)
                 caught_up = True
                 await self._pump(ha)
+            except DataAccountAdminError:
+                # Nothing more of a refused account is stored; what it received since the
+                # last flush comes from the history once the account is a plain one.
+                self._buffer.clear()
+                raise
             finally:
                 with contextlib.suppress(HAError, OSError, TimeoutError):
                     await unsubscribe()

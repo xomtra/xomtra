@@ -279,6 +279,26 @@ async def test_an_interrupted_catch_up_stores_no_live_states(
     assert "get_states" not in kinds(fake)
 
 
+async def test_states_received_before_the_refusal_are_not_stored(
+    fake_ha: tuple[FakeHA, str], tmp_path: Path
+) -> None:
+    """A state that arrived between the promotion and the next check is still in the
+    buffer when the stream is refused; the lake is not opened for it."""
+    fake, url = fake_ha
+    stream = stream_for(url, tmp_path)
+    task = asyncio.create_task(stream.run_once())
+    await until(lambda: fake.subscriptions)
+    fake.results["auth/current_user"] = ADMIN
+    at = "2026-12-01T00:00:00+00:00"
+    new = {"entity_id": "sensor.a", "state": "1", "attributes": {}}
+    await fake.fire("state_changed", {"new_state": {**new, "last_changed": at, "last_updated": at}})
+    await until(lambda: stream._buffer or task.done())
+    assert not task.done()
+    with pytest.raises(DataAccountAdminError):
+        await asyncio.wait_for(task, 5)
+    assert stream._buffer == []
+
+
 async def test_stream_retries_after_a_failed_check(
     fake_ha: tuple[FakeHA, str], tmp_path: Path
 ) -> None:
