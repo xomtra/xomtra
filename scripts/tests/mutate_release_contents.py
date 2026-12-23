@@ -622,6 +622,84 @@ FAULTS = [
         "      - name: Tag the examined digest\n",
         "      - name: Tag the examined digest\n        if: always()\n",
     ),
+    (
+        SCRIPT,
+        "compiled files are not compared",
+        "if pairs := compiled(files, found):",
+        "if pairs := []:",
+    ),
+    (
+        SCRIPT,
+        "the difference of compiled files is dropped",
+        'wrong += [f"{path}: compiled from another source" for path in different]',
+        "different.clear()",
+    ),
+    (
+        SCRIPT,
+        "compiled files of loose sources are free",
+        'listed = "/" + source in found[""]["loose"] or bool(match and match[2] in modules)',
+        "listed = bool(match and match[2] in modules)",
+    ),
+    (
+        SCRIPT,
+        "compiled files of modules are free",
+        'listed = "/" + source in found[""]["loose"] or bool(match and match[2] in modules)',
+        'listed = "/" + source in found[""]["loose"]',
+    ),
+    (
+        SCRIPT,
+        "only the first compiled file is compared",
+        "        if source != path and source in files and listed:",
+        "        if source != path and source in files and listed and not pairs:",
+    ),
+    (
+        SCRIPT,
+        "the level of a compiled file is ignored",
+        "optimize=int(level[1]) if level else 0",
+        "optimize=0",
+    ),
+    (
+        SCRIPT,
+        "the marker of Python in a compiled file is ignored",
+        "if data[:4] != importlib.util.MAGIC_NUMBER or marshal",
+        "if marshal",
+    ),
+    (
+        SCRIPT,
+        "only the marker of Python is compared",
+        " or marshal.loads(data[16:]) != code:",
+        ":",
+    ),
+    (
+        SCRIPT,
+        "only the instructions are compared",
+        "marshal.loads(data[16:]) != code:",
+        "marshal.loads(data[16:]).co_code != code.co_code:",
+    ),
+    (
+        SCRIPT,
+        "the program loads what the image starts Python with",
+        'python = ("-I", "-S", "-c", BYTECODE)',
+        'python = ("-c", BYTECODE)',
+    ),
+    (
+        SCRIPT,
+        "the program gets no list",
+        '*(["--interactive"] if kwargs else [])',
+        "*[]",
+    ),
+    (
+        SCRIPT,
+        "any end of a compiled name",
+        '\\.cpython-\\d+(\\.opt-\\d)?\\.pyc$", r"\\1.py", path)',
+        '\\.cpython-\\d+(\\.opt-\\d+)?\\.pyc$", r"\\1.py", path)',
+    ),
+    (
+        SCRIPT,
+        "two answers count as one",
+        "if len(lines) != 1:",
+        "if not lines:",
+    ),
 ]
 
 

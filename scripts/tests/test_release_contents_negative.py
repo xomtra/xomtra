@@ -11,6 +11,8 @@ deliberate errors in the script and the workflow; every one has to fail here.
 import importlib.util
 import io
 import json
+import marshal
+import py_compile
 import re
 import subprocess
 import sys
@@ -126,6 +128,8 @@ class Docker:
         self.answer: str | None = "CONTENTS " + json.dumps(ANSWER) + "\n"
         self.fail = ""
         self.calls: list[tuple[str, ...]] = []
+        self.folder = Path()
+        self.bytecode: str | None = None  # an answer in place of the real one
 
     def with_core(self) -> None:
         install(self.image, "hacore", {"hacore/lake.py": CORE})
@@ -158,6 +162,8 @@ class Docker:
         if verb == "export":
             data = self.packed() if self.archive is None else self.archive
             Path(command[command.index("--output") + 1]).write_bytes(data)
+        if verb == "run" and contents.BYTECODE in command:
+            return subprocess.CompletedProcess(command, 0, stdout=self.compare(command, options))
         out = {
             "create": "container1\n",
             "run": self.answer or "",
@@ -165,10 +171,28 @@ class Docker:
         }.get(verb, "")
         return subprocess.CompletedProcess(command, 0, stdout=out)
 
+    def compare(self, command: list[str], options: dict[str, Any]) -> str:
+        """The program really runs, over the files of the image under a folder."""
+        if self.bytecode is not None:
+            return self.bytecode
+        pairs = json.loads(options["input"])
+        for path in {p for pair in pairs for p in pair}:
+            target = self.folder / path[1:]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(self.image[path[1:]])
+        moved = json.dumps([[f"{self.folder}{p}" for p in pair] for pair in pairs])
+        python = command[command.index(REFERENCE) + 1 :]
+        done = REAL_RUN([sys.executable, *python], input=moved, text=True, stdout=-1, check=True)
+        return done.stdout.replace(str(self.folder), "")
+
+
+REAL_RUN = subprocess.run
+
 
 @pytest.fixture
 def docker(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Docker:
     fake = Docker()
+    fake.folder = tmp_path / "image"
     (tmp_path / "uv.lock").write_text(LOCK, encoding="utf-8")
     (tmp_path / "list.toml").write_text(LIST, encoding="utf-8")
     monkeypatch.setattr(contents, "ROOT", tmp_path)
@@ -200,6 +224,158 @@ def refused(
             assert [line for line in lines if message in line], lines
 
     return assert_refused
+
+
+# --- compiled files ----------------------------------------------------------------------
+
+SOURCE = b"def f(x):\n    assert x\n    return (1, 'a', x.name)\n"
+MORE = f"{SITE}/xomtra_mcp/more.py"
+OTHER = {
+    "a call": SOURCE + b"f(0)\n",
+    "a number": SOURCE.replace(b"1", b"2"),
+    "a type": SOURCE.replace(b"1", b"True"),
+    "a type of number": SOURCE.replace(b"1", b"1.0"),
+    "a text": SOURCE.replace(b"'a'", b"'b'"),
+    "a kind of text": SOURCE.replace(b"'a'", b"b'a'"),
+    "an attribute": SOURCE.replace(b"name", b"kind"),
+    "an argument": SOURCE.replace(b"f(x)", b"f(x, y=0)"),
+    "nothing at all": b"",
+}
+
+
+def cached(source: str, level: str = "") -> str:
+    folder, _, name = source.rpartition("/")
+    return f"{folder}/__pycache__/{name.removesuffix('.py')}.cpython-313{level}.pyc"
+
+
+def pyc(folder: Path, source: bytes, level: int = 0, mode: str = "CHECKED_HASH") -> bytes:
+    text = folder / "compiled.py"
+    text.write_bytes(source)
+    py_compile.compile(
+        str(text),
+        cfile=str(folder / "compiled.pyc"),
+        doraise=True,
+        optimize=level,
+        invalidation_mode=py_compile.PycInvalidationMode[mode],
+    )
+    return (folder / "compiled.pyc").read_bytes()
+
+
+LEVELS = [("", 0), (".opt-1", 1), (".opt-2", 2)]
+
+
+@pytest.mark.parametrize("mode", ["CHECKED_HASH", "UNCHECKED_HASH", "TIMESTAMP"])
+def test_compiled_files_of_their_source_pass(
+    docker: Docker, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: str
+) -> None:
+    """The baseline: every level, for a module and for a listed loose file."""
+    for path in (MORE, "app/start.py"):
+        docker.image[path] = SOURCE
+        for name, level in LEVELS:
+            docker.image[cached(path, name)] = pyc(tmp_path, SOURCE, level, mode)
+    assert verdict(monkeypatch, "xomtra-mcp", REFERENCE) == 0
+    asked = [call for call in docker.calls if contents.BYTECODE in call]
+    assert len(asked) == 1
+    options = asked[0][: asked[0].index(REFERENCE)]
+    assert "--interactive" in options  # without it the program gets no list
+    assert options[options.index("--network") + 1] == "none"
+    # Nothing of the image is loaded before the program: no .pth, no variables.
+    assert asked[0][asked[0].index(REFERENCE) + 1 :][:3] == ("-I", "-S", "-c")
+
+
+@pytest.mark.parametrize("path", [MORE, "app/start.py"])
+@pytest.mark.parametrize("other", OTHER)
+def test_a_compiled_file_of_another_source_is_refused(
+    docker: Docker, refused: Any, tmp_path: Path, other: str, path: str
+) -> None:
+    docker.image[path] = SOURCE
+    for name, level in LEVELS:
+        # Python loads this kind without a look at the source.
+        docker.image[cached(path, name)] = pyc(tmp_path, OTHER[other], level, "UNCHECKED_HASH")
+    refused(*(f"/{cached(path, name)}: compiled from another source" for name, _ in LEVELS))
+
+
+def test_a_compiled_file_of_another_level_is_refused(
+    docker: Docker, refused: Any, tmp_path: Path
+) -> None:
+    """Without the assert the module does less than its source says."""
+    docker.image[MORE] = SOURCE
+    docker.image[cached(MORE)] = pyc(tmp_path, SOURCE, 1)
+    docker.image[cached(MORE, ".opt-1")] = pyc(tmp_path, SOURCE, 0)
+    refused(
+        f"/{cached(MORE)}: compiled from another source",
+        f"/{cached(MORE, '.opt-1')}: compiled from another source",
+    )
+
+
+def test_one_wrong_compiled_file_of_several_is_refused(
+    docker: Docker, refused: Any, tmp_path: Path
+) -> None:
+    server_file = f"{SITE}/xomtra_mcp/server.py"
+    docker.image[MORE] = SOURCE
+    docker.image[cached(MORE)] = pyc(tmp_path, OTHER["a call"])
+    docker.image[cached(server_file)] = pyc(tmp_path, docker.image[server_file])
+    refused(f"/{cached(MORE)}: compiled from another source")
+
+
+def test_a_compiled_file_for_another_python_is_refused(
+    docker: Docker, refused: Any, tmp_path: Path
+) -> None:
+    docker.image[MORE] = SOURCE
+    docker.image[cached(MORE)] = b"\0\0\r\n" + pyc(tmp_path, SOURCE)[4:]
+    docker.image[cached(MORE, ".opt-1")] = b""
+    refused(
+        f"/{cached(MORE)}: compiled from another source",
+        f"/{cached(MORE, '.opt-1')}: compiled from another source",
+    )
+
+
+@pytest.mark.parametrize("cut", [16, 40])
+def test_a_damaged_compiled_file_is_no_pass(
+    docker: Docker, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cut: int
+) -> None:
+    docker.image[MORE] = SOURCE
+    docker.image[cached(MORE)] = pyc(tmp_path, SOURCE)[:cut]
+    with pytest.raises(subprocess.CalledProcessError):
+        verdict(monkeypatch, "xomtra-mcp", REFERENCE)
+
+
+def test_a_compiled_file_that_holds_no_code_is_refused(
+    docker: Docker, refused: Any, tmp_path: Path
+) -> None:
+    docker.image[MORE] = SOURCE
+    docker.image[cached(MORE)] = pyc(tmp_path, SOURCE)[:16] + marshal.dumps("text")
+    refused(f"/{cached(MORE)}: compiled from another source")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        cached(f"{SITE}/xomtra_mcp/gone.py"),  # its source is not there
+        cached(MORE, ".opt-12"),
+        cached(MORE).replace("cpython", "pypy"),
+        f"{SITE}/xomtra_mcp/more.pyc",  # Python loads this one without a source
+        cached("app/other.py"),
+    ],
+)
+def test_a_compiled_file_without_its_source_is_refused(
+    docker: Docker, refused: Any, tmp_path: Path, path: str
+) -> None:
+    docker.image[path] = pyc(tmp_path, SOURCE)
+    refused(f"loose file: /{path} is not on the list")
+
+
+@pytest.mark.parametrize(
+    "answer", ["", "BYTECODE []\nBYTECODE []\n", "CONTENTS {}\n", " BYTECODE []\n"]
+)
+def test_no_single_answer_about_compiled_files_is_no_pass(
+    docker: Docker, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, answer: str
+) -> None:
+    docker.image[MORE] = SOURCE
+    docker.image[cached(MORE)] = pyc(tmp_path, SOURCE)
+    docker.bytecode = answer
+    with pytest.raises(contents.UnreadableError):
+        verdict(monkeypatch, "xomtra-mcp", REFERENCE)
 
 
 # --- the image and its archive ---------------------------------------------------------
