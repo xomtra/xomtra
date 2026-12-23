@@ -5,7 +5,7 @@ name: B0 network rule
 on:
   push:
     branches: [claude/project-thread-kozy80]
-    paths: ["b0/net_check.sh", "b0/netguard.py", ".github/workflows/b0-net.yml"]
+    paths: ["b0/net_check.sh", "b0/netguard.py", "b0/forward.py", ".github/workflows/b0-net.yml"]
 
 permissions: {}
 

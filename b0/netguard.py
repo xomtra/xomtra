@@ -32,7 +32,8 @@ def reaches(host: str, port: int, timeout: float = 1.0) -> bool:
 def open_ways(canary: tuple[str, int]) -> list[str]:
     routes = [line.split() for line in Path("/proc/net/route").read_text().splitlines()[1:]]
     found = [f"default route on {r[0]}" for r in routes if r[1] == "00000000"]
-    v6 = [line.split() for line in Path("/proc/net/ipv6_route").read_text().splitlines()]
+    six = Path("/proc/net/ipv6_route")  # missing where the kernel has no IPv6
+    v6 = [line.split() for line in six.read_text().splitlines()] if six.exists() else []
     found += [f"default route on {r[9]} (IPv6)" for r in v6 if r[0] == "0" * 32 and r[1] == "00" and r[9] != "lo"]
     if len(cards := set(os.listdir("/sys/class/net")) - {"lo"}) > 1:
         found.append(f"{len(cards)} networks")
@@ -67,10 +68,11 @@ def main() -> int:
         redirected = True
     except duckdb.Error as e:
         redirected = "404" in str(e)
-    s3 = stand["s3"]["endpoint"].rsplit(":", 1)[0]
+    allowed = [stand["s3"]["endpoint"].rsplit(":", 1), [stand["postgres"]["host"], str(stand["postgres"]["port"])]]
     print(json.dumps({
         "started": True, "own_rows": rows, "redirected": redirected, "outside_name_resolved": resolves("example.com"),
-        "other_ports_of_the_store": [p for p in range(1, 65536) if p != 8333 and reaches(s3, p, 0.2)],
+        "other_ports": [f"{h}:{p}" for h, own in allowed for p in range(1, 65536)
+                        if str(p) != own and reaches(h, p, 0.2)],
     }), flush=True)
     while not (found := open_ways(canary)):
         time.sleep(1)

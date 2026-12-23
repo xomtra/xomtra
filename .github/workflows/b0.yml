@@ -5,7 +5,7 @@ name: B0 trial
 on:
   push:
     branches: [claude/project-thread-kozy80]
-    paths: ["b0/**", ".github/workflows/b0.yml", "!b0/net_check.sh", "!b0/netguard.py"]
+    paths: ["b0/**", ".github/workflows/b0.yml", "!b0/net_check.sh", "!b0/netguard.py", "!b0/forward.py", "!b0/README.md"]
 
 permissions: {}
 
