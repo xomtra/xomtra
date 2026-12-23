@@ -20,7 +20,10 @@ TESTS = {
     BUDGET: "spike/evaluation/tests/test_budget_negative.py",
     HARNESS: "spike/evaluation/tests/test_harness_negative.py",
 }
-FOUND = "spike/evaluation/tests/test_findings_362.py"
+FOUND = [
+    "spike/evaluation/tests/test_findings_362.py",
+    "spike/evaluation/tests/test_findings_374.py",
+]
 LIMIT = "self.spent(phase) + more > self._limits[phase]"
 TOTAL = " or self.spent() + more > self._total"
 WHOLE = "whole = type(number) is int and type(amount) is int"
@@ -76,15 +79,22 @@ FAULTS = [
     (CLIENT, '{"type": "ephemeral"}', '{"type": "ephemeral", "ttl": "1h"}'),
     (
         CLIENT,
-        '{None, "standard"},\n        "another speed"',
-        '{None, "standard", "batch"},\n        "another speed"',
+        '(None, "standard"),\n        "another speed"',
+        '(None, "standard", "batch"),\n        "another speed"',
     ),
-    (CLIENT, '{None, "global", "not_available"}', '{None, "global", "not_available", "eu"}'),
+    (CLIENT, '(None, "global", "not_available")', '(None, "global", "not_available", "eu")'),
     (
         CLIENT,
-        'any((usage.get("server_tool_use") or {}).values())',
-        '(usage.get("server_tool_use") or {}).get("web_search_requests")',
+        "any(tools.values()))",
+        'tools.get("web_search_requests"))',
     ),
+    (CLIENT, "not isinstance(tools, dict) or", ""),
+    (CLIENT, "not isinstance(parts, dict)", "False"),
+    (CLIENT, "if count != 0} != minutes", "if count != 0} == {'ephemeral_1h_input_tokens': 50}"),
+    (CLIENT, "sk-ant-api\\d{2}-", "sk-ant-(?!admin)"),
+    (CLIENT, 'usage.get("cache_read_input_tokens")', 'usage.get("cache_read_input_tokens", 0)'),
+    (CLIENT, 'getattr(counted, "input_tokens", None)', "counted.input_tokens"),
+    (CLIENT, ", TypeError, RecursionError) as err", ", TypeError) as err"),
     (CLIENT, "if any(type(count) is not int for count in counts.values()):", "if False:"),
     (
         CLIENT,
@@ -97,7 +107,7 @@ FAULTS = [
     (CLIENT, "SERVER_ERROR = {408, 429}, 500", "SERVER_ERROR = {408, 429}, 501"),
     (CLIENT, "SERVER_ERROR = {408, 429}, 500", "SERVER_ERROR = {408, 429}, 400"),
     (CLIENT, "\\w{1,64}", ".{1,64}"),
-    (CLIENT, ", ValueError, TypeError) as err", ", TypeError) as err"),
+    (CLIENT, ", ValueError, TypeError, Rec", ", TypeError, Rec"),
     (BUDGET, LIMIT, "self.spent(phase) + more > self._total"),
     (BUDGET, LIMIT, "self.spent(phase) + more >= self._limits[phase]"),
     (BUDGET, LIMIT, "self.spent(phase) > self._limits[phase]"),
@@ -193,7 +203,7 @@ def survives(fault: tuple[str, str, str]) -> str | None:
             "-p",
             "no:cacheprovider",
             TESTS[name],
-            FOUND,
+            *FOUND,
         ]
         done = subprocess.run(test, cwd=folder, capture_output=True, text=True, check=False)  # noqa: S603
     # 1: a test failed. Anything else (0 passed, 2 to 5 broken) says nothing about the fault.

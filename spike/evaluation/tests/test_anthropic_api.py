@@ -17,7 +17,7 @@ from spike.evaluation.harness import MAX_OUTPUT, ModelError, Request, RunInvalid
 from spike.evaluation.tests.test_harness import data, ledger, opened, say, use  # noqa: F401
 from xomtra_mcp.data import DataAccess
 
-KEY = "sk-ant-" + "synthetic-" * 4
+KEY = "sk-ant-api03-" + "synthetic-" * 4
 CRITERIA = load()
 REQUEST = Request("Be brief.", [], [{"role": "user", "content": "How many?"}])
 USAGE = {
@@ -237,7 +237,7 @@ def test_the_file_of_the_key(tmp_path: Path) -> None:
     with pytest.raises(RunInvalid, match="0600"):
         read_key(path)
     path.chmod(0o600)
-    for text in ("", "sk-ant-short", f"{KEY}\n{KEY}", KEY.replace("ant-", "ant-admin01-")):
+    for text in ("", "sk-ant-short", f"{KEY}\n{KEY}", KEY.replace("api03", "admin01")):
         path.write_text(text, encoding="utf-8")
         with pytest.raises(RunInvalid) as caught:
             read_key(path)

@@ -21,7 +21,8 @@ from spike.evaluation.harness import ANSWER_SECONDS, ModelError, Request, Respon
 MODEL = "claude-haiku-5-5"  # the only one the maintainer allowed
 EFFORT = "medium"
 ADDRESS = "https://api.anthropic.com"
-KEY = re.compile(r"sk-ant-(?!admin)[A-Za-z0-9_-]{20,200}")
+# Of a workspace. The token of a person who signed in works as well, but without its limit.
+KEY = re.compile(r"sk-ant-api\d{2}-[A-Za-z0-9_-]{20,200}")
 HEADERS = "ANTHROPIC_CUSTOM_HEADERS"  # the SDK adds them whatever it is given, also a key
 PASSING, SERVER_ERROR = {408, 429}, 500  # too slow, too many requests
 
@@ -43,14 +44,15 @@ class Haiku:
 
     name = MODEL
 
-    def __init__(self, key: str, **http: Any) -> None:
+    def __init__(self, key: str, transport: Any = None) -> None:
         if not KEY.fullmatch(key):
             raise RunInvalid("not a key of the Messages API")
         if HEADERS in os.environ:
             raise RunInvalid(f"unset {HEADERS} for this run")
         logging.getLogger("anthropic").setLevel(logging.WARNING)  # below are the texts sent
         # No proxy and no redirect: the key and the texts go to one address.
-        direct = anthropic.DefaultAsyncHttpxClient(trust_env=False, follow_redirects=False, **http)
+        given = {} if transport is None else {"transport": transport}
+        direct = anthropic.DefaultAsyncHttpxClient(trust_env=False, follow_redirects=False, **given)
         self._client = anthropic.AsyncAnthropic(
             api_key=key,
             base_url=ADDRESS,
@@ -68,7 +70,7 @@ class Haiku:
 
     async def count(self, request: Request) -> int:
         counted = await _sent(self._client.messages.count_tokens(**_prompt(request)))
-        tokens = counted.input_tokens
+        tokens = getattr(counted, "input_tokens", None)
         if type(tokens) is not int or tokens < 1:
             raise RunInvalid("the API did not count the prompt")
         return tokens
@@ -113,22 +115,29 @@ def _usage(usage: Any) -> Usage:
     counts: dict[str, Any] = {
         "input": usage.get("input_tokens"),
         "output": usage.get("output_tokens"),
-        "cache_read": usage.get("cache_read_input_tokens") or 0,
-        "cache_write": usage.get("cache_creation_input_tokens") or 0,
+        "cache_read": usage.get("cache_read_input_tokens"),
+        "cache_write": usage.get("cache_creation_input_tokens"),
     }
     if any(type(count) is not int for count in counts.values()):
-        raise RunInvalid("a usage that is not in whole tokens")
-    hour = (usage.get("cache_creation") or {}).get("ephemeral_1h_input_tokens")
+        raise RunInvalid("a usage that is not complete, in whole tokens")
+    # Without its parts it is not known how long the stored prompt is kept, and at what price.
+    parts = usage.get("cache_creation") or {}
+    minutes = {"ephemeral_5m_input_tokens": counts["cache_write"]} if counts["cache_write"] else {}
     wrong = {
-        "a cache of one hour": hour,
-        "a tool of the provider": any((usage.get("server_tool_use") or {}).values()),
-        "another tier": usage.get("service_tier") not in {None, "standard"},
-        "another speed": usage.get("speed") not in {None, "standard"},
-        "another place": usage.get("inference_geo") not in {None, "global", "not_available"},
+        "a cache that is not of 5 minutes": not isinstance(parts, dict)
+        or {name: count for name, count in parts.items() if count != 0} != minutes,
+        "a tool of the provider": _used(usage.get("server_tool_use")),
+        "another tier": usage.get("service_tier") not in (None, "standard"),
+        "another speed": usage.get("speed") not in (None, "standard"),
+        "another place": usage.get("inference_geo") not in (None, "global", "not_available"),
     }
     if found := [name for name, is_so in wrong.items() if is_so]:
         raise RunInvalid(f"a request with another price: {', '.join(found)}")
     return Usage(**counts)
+
+
+def _used(tools: Any) -> bool:
+    return tools is not None and (not isinstance(tools, dict) or any(tools.values()))
 
 
 async def _sent[T](call: Awaitable[T]) -> T:
@@ -148,7 +157,7 @@ async def _sent[T](call: Awaitable[T]) -> T:
         text = f"the API answered {err.status_code}, request {_word(err.request_id)}"
         failed = err.status_code in PASSING or err.status_code >= SERVER_ERROR
         error = ModelError(text) if failed else RunInvalid(f"{text}, {_word(err.type)}")
-    except (anthropic.AnthropicError, ValueError, TypeError) as err:
+    except (anthropic.AnthropicError, ValueError, TypeError, RecursionError) as err:
         error = RunInvalid(f"no response of the API: {type(err).__name__}")
     raise error
 
