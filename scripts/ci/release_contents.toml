@@ -12,6 +12,8 @@
 [rdbms]
 files = [
   "/etc/init.d/postgresql",
+  "/usr/lib/systemd/system/postgresql.service",
+  "/usr/share/doc/libldap2/copyright",
   "/var/lib/dpkg/status",
   "/var/lib/dpkg/status-old",
 ]

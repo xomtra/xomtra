@@ -722,7 +722,8 @@ FAULTS = [
     (
         SCRIPT,
         "a library speaks for every path",
-        "    if package not in known or not match:\n        return False\n",
+        '    if package not in known or not match or path.endswith(".pth"):\n'
+        "        return False\n",
         "    if not match:\n        return package in known\n    if package not in known:\n"
         "        return False\n",
     ),
@@ -732,6 +733,7 @@ FAULTS = [
         "    return not any(p.startswith(folder) and owner[p] not in known for p in owner)\n",
         "    return bool(folder)\n",
     ),
+    (SCRIPT, "a library may start the connector", ' or path.endswith(".pth"):', ":"),
     (SCRIPT, "a separator hides the connector", "|(?<![a-z0-9])r[\\W_]{1,3}dbms", ""),
     (SCRIPT, "every r before dbms is the connector", "(?<![a-z0-9])r[", "r["),
     (SCRIPT, "the settings may name the connector", " or CONNECTOR.search(settings)", ""),

@@ -527,6 +527,13 @@ def test_a_library_does_not_speak_for_a_folder_of_ours(docker: Docker, refused: 
     refused(f"/{SITE}/xomtra_mcp/extra.py: names what is forbidden")
 
 
+def test_a_library_does_not_start_the_connector(docker: Docker, refused: Any) -> None:
+    """Python runs a .pth at its start."""
+    docker.image[f"{SITE}/some_library-1.0.dist-info/RECORD"] += b"zz.pth,,\n"
+    docker.image[f"{SITE}/zz.pth"] = b"import rdbms\n"
+    refused(f"/{SITE}/zz.pth: names what is forbidden")
+
+
 @pytest.mark.parametrize("name", ["r_dbms", "R-DBMS", "r dbms", "xomtra.r.dbms"])
 def test_the_connector_fails_with_a_separator(docker: Docker, refused: Any, name: str) -> None:
     docker.image["app/start.py"] = f"SOURCE = '{name}'\n".encode()

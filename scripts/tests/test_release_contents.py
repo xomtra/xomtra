@@ -227,7 +227,7 @@ def test_only_files_of_the_distribution_are_listed_for_the_word() -> None:
     loose = {path for image in LISTED["images"].values() for path in image["loose"]}
     assert set(LISTED) == {"images", "mcp", "packages", "rdbms"}
     for path in LISTED["rdbms"]["files"]:
-        assert re.match(r"/(etc/init\.d|usr/share|var/lib/dpkg)/", path)
+        assert re.match(r"/(etc/init\.d|usr/lib/systemd/system|usr/share/doc|var/lib/dpkg)/", path)
         assert not any(contents.matches(path, pattern) for pattern in loose)
 
 

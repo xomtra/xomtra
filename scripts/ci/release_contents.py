@@ -367,7 +367,8 @@ def library(path: str, files: Mapping[str, Any], owner: dict[str, str], known: s
     source = source_of(path)
     package = owner.get(path) or (owner.get(source) if source in files else None)
     match = PACKAGES_DIR.match(path)
-    if package not in known or not match:
+    # Python runs a .pth at its start.
+    if package not in known or not match or path.endswith(".pth"):
         return False
     folder = f"{match[1]}/{match[2].split('/')[0]}/"
     return not any(p.startswith(folder) and owner[p] not in known for p in owner)
