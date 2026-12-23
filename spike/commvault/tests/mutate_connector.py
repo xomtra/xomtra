@@ -1,4 +1,4 @@
-"""Seeded faults of the connector and the contract: does an independent test see each one?
+"""Seeded faults of the connector, the contract and the signed list: does a test see each?
 
     uv run python spike/commvault/tests/mutate_connector.py
 
@@ -13,9 +13,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).parents[3]
+Fault = tuple[str, str, str]  # the file, its text and what stands there instead
 CLIENT, CONTRACT = "spike/commvault/client.py", "spike/common/contract.py"
+SIGNED = "spike/common/signed.py"
 TESTS = [
     "spike/common/tests/test_contract_negative.py",
+    "spike/common/tests/test_signed_negative.py",
     "spike/commvault/tests/test_client_negative.py",
 ]
 FAULTS = [
@@ -60,7 +63,7 @@ FAULTS = [
     (CLIENT, "parse_constant=no_number", "parse_constant=None"),
     (CLIENT, "suppress(ValueError, RecursionError)", "suppress(ValueError)"),
     (CLIENT, "GUID.fullmatch(value)", "GUID.match(value)"),
-    (CLIENT, "return guid(guids[0], report)", "return guids[0]"),
+    (CLIENT, "guid(dataset, report), sets[0])", "dataset, sets[0])"),
     (CLIENT, "guid(found[0], report)", "found[0]"),
     (CLIENT, 'or page.get("failures")', ""),
     (CLIENT, "type(count) is not int", "not isinstance(count, int)"),
@@ -94,10 +97,75 @@ FAULTS = [
     (CONTRACT, "return type(value) is int and value in INT64", "return isinstance(value, int)"),
     (CONTRACT, "return isinstance(value, str) and len(value)", "return len(str(value))"),
     (CONTRACT, 'raise ContractError(f"{self.name}: a record is not an object")', "return {}"),
+    (CLIENT, "if report not in self._approved:", "if False:"),
+    (CLIENT, "if not isinstance(approved, Approved):", "if False:"),
+    (CLIENT, "if not self._approved.allows(report, sql):", "if False:"),
+    (CLIENT, "if self._approved_source(dataset.report) != source:", "if False:"),
+    (
+        CLIENT,
+        "if self._approved_source(dataset.report) != source:",
+        "if not self._approved_source(dataset.report):",
+    ),
+    (
+        CLIENT,
+        "if self._approved_source(dataset.report) != source:",
+        "if total and self._approved_source(dataset.report) != source:",
+    ),
+    (CLIENT, "if len(datasets) != 1:", "if not datasets:"),
+    (CLIENT, "if len(found) != 1:", "if not found:"),
+    (CLIENT, 'for page in definition["pages"]', 'for page in definition["pages"][:1]'),
+    (CLIENT, 'r.get("reportName") == report', 'str(r.get("reportName")).strip().lower() == report'),
+    (CLIENT, "its SQL is not the approved one", "its SQL is {sql}"),
+    (SIGNED, "if len(content) > LIST_LIMIT:", "if False:"),
+    (SIGNED, "len(content) > LIST_LIMIT", "len(content) >= LIST_LIMIT"),
+    (SIGNED, "verify(content, signature,", 'verify(content.rstrip(b"\\n") + b"\\n", signature,'),
+    (SIGNED, "except (SignatureError, UnicodeDecodeError)", "except SignatureError"),
+    (SIGNED, "COMMENT.fullmatch(", "COMMENT.match("),
+    (SIGNED, "COMMENT.fullmatch(", "COMMENT.search("),
+    (SIGNED, "([1-9][0-9]{0,8})", "([0-9]+)"),
+    (SIGNED, '([1-9][0-9]{0,8})", re.ASCII)', '([1-9]\\d*)")'),
+    (SIGNED, "if int(comment[1]) < oldest:", "if False:"),
+    (SIGNED, "if int(comment[1]) < oldest:", "if int(comment[1]) <= oldest:"),
+    (SIGNED, "if int(comment[1]) < oldest:", "if comment[1] < str(oldest):"),
+    (SIGNED, '.split("\\n")', ".splitlines()"),
+    (SIGNED, "if not line and number == len(lines):", "if not line:"),
+    (SIGNED, "if not line and number == len(lines):", "if not line.strip():"),
+    (SIGNED, "LINE.fullmatch(line)", "LINE.match(line)"),
+    (SIGNED, "LINE.fullmatch(line)", "LINE.fullmatch(line.strip())"),
+    (SIGNED, "or match[2] in found", ""),
+    (SIGNED, "or match[2] in found", "or found.get(match[2], match[1]) != match[1]"),
+    (SIGNED, "[0-9a-f]{64})  (", "[0-9a-f]{64})\\s+("),
+    (SIGNED, "{0,198}", "*"),
+    (
+        SIGNED,
+        "self._reports.get(report) == fingerprint(sql)",
+        "fingerprint(sql) in self._reports.values()",
+    ),
+    (SIGNED, "isinstance(sql, str) and", ""),
+    (SIGNED, "sql.encode(errors", '"\\n".join(sql.splitlines()).encode(errors'),
+    (SIGNED, "sql.encode(errors", 'sql.replace("\\r\\n", "\\n").encode(errors'),
+    (SIGNED, "sql.encode(errors", "sql.strip().encode(errors"),
+    (CLIENT, "return Source(own, ", 'return Source("", '),
+    (CLIENT, "report), sets[0])", "report), {})"),
+    (CLIENT, "report), sets[0])", 'report), sets[0]["GetOperation"])'),
+    (CLIENT, '(definition["guid"], ', "(own, "),
+    (CLIENT, 'definition["guid"], ', 'definition.get("guid", own), '),
+    (CLIENT, 'definition["report"]["customReportName"])', "report)"),
+    (CLIENT, '["report"]["customReportName"])', '["report"].get("customReportName", report))'),
+    (CLIENT, "if ids[0] != dataset:", "if False:"),
+    (
+        CLIENT,
+        'ids = [d["guid"] for d in sets]',
+        'ids = [d.get("guid", datasets[0][0]) for d in sets]',
+    ),
+    (CLIENT, "except (KeyError, TypeError)", "except KeyError"),
+    (CLIENT, "except (KeyError, TypeError)", "except TypeError"),
+    (SIGNED, "([!-~](?:[ -~]{0,198}[!-~])?)", "([!-~][ -~]{0,199})"),
+    (SIGNED, "([!-~](?:[ -~]{0,198}[!-~])?)", "(\\S(?:[^\\x00-\\x1f]{0,198}\\S)?)"),
 ]
 
 
-def run(fault: tuple[str, str, str] | None) -> str:
+def run(fault: Fault | None, tests: list[str]) -> str:
     """'' when the tests saw the fault (or passed without one), else what went wrong."""
     with tempfile.TemporaryDirectory() as folder:
         copy = Path(folder)
@@ -109,7 +177,9 @@ def run(fault: tuple[str, str, str] | None) -> str:
             if old not in text:
                 return "does not apply"
             (copy / name).write_text(text.replace(old, new, 1))
-        command = [sys.executable, "-m", "pytest", "-x", "-q", "-o", "pythonpath=.", *TESTS]
+        # A folder of its own: runs at once change the rights of the one they would share.
+        own = f"--basetemp={copy / 'tmp'}"
+        command = [sys.executable, "-m", "pytest", "-x", "-q", own, "-o", "pythonpath=.", *tests]
         result = subprocess.run(command, cwd=copy, capture_output=True, text=True, check=False)  # noqa: S603
         if fault is None:
             return "" if result.returncode == 0 else result.stdout
@@ -118,18 +188,18 @@ def run(fault: tuple[str, str, str] | None) -> str:
         return "" if result.returncode == 1 else "survives"
 
 
-def main() -> int:
-    if broken := run(None):
+def main(faults: list[Fault], tests: list[str]) -> int:
+    if broken := run(None, tests):
         print(broken)
         return 1
     with ThreadPoolExecutor(4) as pool:
-        results = list(pool.map(run, FAULTS))
-    for (name, old, new), result in zip(FAULTS, results, strict=True):
+        results = list(pool.map(lambda fault: run(fault, tests), faults))
+    for (name, old, new), result in zip(faults, results, strict=True):
         if result:
             print(f"{result}: {name}: {old!r} -> {new!r}")
-    print(f"{results.count('')} of {len(FAULTS)} faults seen")
+    print(f"{results.count('')} of {len(faults)} faults seen")
     return 0 if not any(results) else 1
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(FAULTS, TESTS))

@@ -221,5 +221,8 @@ alternative once it exists.
 `secrets.tgz` contains every internal password and key, `globals.sql` the password
 hashes of the database roles, and `.env` may contain the Home Assistant token. The lake
 and the databases hold the history of your home. Keep the backup like a password: not
-in a shared folder, encrypted if it leaves the machine. Afterwards
+in a shared folder, encrypted if it leaves the machine. Each cold backup also holds the
+whole lake: on the server's own disk, keep only the latest one, or the lake may run out
+of space ([Disk space](docker.md#disk-space)); but keep the backup from before the last
+upgrade, even if it is older, until the new version works. Afterwards
 `docker image rm "$RCLONE"` removes the helper image.
