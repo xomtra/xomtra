@@ -6,5 +6,8 @@ rules: [docs/evaluation/llm-answers.md](../../docs/evaluation/llm-answers.md).
 - `criteria.py` reads the criteria, refuses a damaged file and applies the thresholds.
 - `questions.py`: questions with a verified answer, how a reply is graded, fingerprints of a set.
 - `intervals.py`: the intervals of the results; `coverage.py` simulates how often they are right.
+- `harness.py`: asks a model one question with the tools of one branch; `branches.yaml` holds
+  the branches as roles of the server, `prompt.txt` the instructions for the model.
+- `budget.py`: the price of every request, booked before it is sent, and the stop at the limit.
 
 Everything here runs on synthetic data and calls no paid API.
