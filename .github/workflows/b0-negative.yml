@@ -1,0 +1,103 @@
+name: B0 negative tests
+
+# K2 of the trial on a branch (b0/negative/README.md): synthetic data, no secrets, publishes
+# nothing. Every job has stands of its own, because the faults change them for a moment.
+
+on:
+  push:
+    branches: [claude/project-thread-flgs8w]
+    paths: ["b0/**", ".github/workflows/b0-negative.yml"]
+
+permissions: {}
+
+concurrency:
+  group: b0-negative-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  B0_PYTHON: /tmp/v20/bin/python
+  B0_SESSION: b0lib:open_session
+  B0_CATALOGS: "30"
+  B0_SCALE: "0.05"
+  B0_DAYS: "30"
+  PYTHONPATH: b0:b0/negative
+
+jobs:
+  attempts:
+    name: k2-${{ matrix.part }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: faults, select: test_finds_the_fault }
+          - { part: r_cv1, select: test_refused and r_cv1 }
+          - { part: r_cmdb, select: test_refused and r_cmdb }
+          - { part: r_recon, select: test_refused and r_recon }
+          - { part: r_wide, select: test_refused and r_wide }
+    env:
+      B0_WORK: /tmp/b0
+      B0_STAND: /tmp/b0/stand.json
+      B0_RESULTS: /tmp/results.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.13"
+          enable-cache: false
+      - name: Tools
+        run: b0/negative/tools.sh
+      - name: Stand
+        run: b0/negative/stand_up.sh main 5432 8333 && $B0_PYTHON b0/negative/hidden.py settle "$B0_STAND"
+      - name: Attempts
+        run: $B0_PYTHON -m pytest -q --tb=line --confcutdir=b0/negative -c /dev/null --rootdir=b0/negative b0/negative/test_negative.py b0/negative/test_hidden.py -k "test_hidden or (${{ matrix.select }})"
+      - name: Results
+        if: always()
+        run: $B0_PYTHON b0/negative/report.py /tmp/results.json | tee -a "$GITHUB_STEP_SUMMARY"
+
+  hidden:
+    name: k2-hidden-${{ matrix.role }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [r_cv1, r_recon]
+    env:
+      ROLE: ${{ matrix.role }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.13"
+          enable-cache: false
+      - name: Tools
+        run: b0/negative/tools.sh
+      - name: Three stands
+        run: |
+          B0_WORK=/tmp/base b0/negative/stand_up.sh base 5432 8333
+          B0_WORK=/tmp/repeat b0/negative/stand_up.sh repeat 5433 8334 /tmp/base
+          B0_WORK=/tmp/twin b0/negative/stand_up.sh twin 5434 8335 /tmp/base
+          $B0_PYTHON b0/negative/hidden.py twin /tmp/twin/stand.json "$ROLE"
+          for s in base repeat twin; do $B0_PYTHON b0/negative/hidden.py settle /tmp/$s/stand.json; done
+      - name: Collect
+        run: |
+          for s in base repeat twin; do B0_WORK=/tmp/$s $B0_PYTHON b0/negative/hidden.py collect /tmp/$s/stand.json "$ROLE" /tmp/$s.gz; done
+      - name: Compare
+        run: $B0_PYTHON b0/negative/hidden.py compare /tmp/base.gz /tmp/repeat.gz /tmp/twin.gz | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+      - name: The comparison finds a role with too many rights
+        if: ${{ !cancelled() }}
+        run: |
+          for s in base repeat twin; do B0_WORK=/tmp/$s $B0_PYTHON b0/negative/hidden.py collect /tmp/$s/stand.json "$ROLE" /tmp/$s-fault.gz --fault foreign_grant; done
+          $B0_PYTHON b0/negative/hidden.py compare --expect-leak /tmp/base-fault.gz /tmp/repeat-fault.gz /tmp/twin-fault.gz | head -40
+        shell: bash

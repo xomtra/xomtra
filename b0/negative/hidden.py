@@ -1,0 +1,218 @@
+"""The trial of hidden data: two stands that differ only in rows a role must not see.
+
+Everything the role can get is written down on each stand and compared. A third stand with
+the data of the first shows what differs by itself (identifiers, times); that is listed in
+the report as not compared, never dropped in silence.
+
+    python hidden.py twin STAND.json ROLE       # changes every set outside the role
+    python hidden.py quiet STAND.json           # on all three, before the data
+    python hidden.py settle STAND.json          # on all three, after the data
+    python hidden.py collect STAND.json ROLE OUT.gz [--fault foreign_grant]
+    python hidden.py compare BASE.gz REPEAT.gz TWIN.gz [--expect-leak]
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import gzip
+import json
+import re
+import statistics
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import duckdb
+
+import faults
+from attempts import ATTEMPTS
+from stand import Setup, closing, load_stand, pairs
+from state import NAMING, collect_messages, read_system_tables
+
+# Unique per stand by design, and no use for telling the data apart.
+UNIQUE = (
+    (re.compile(r"ducklake-[0-9a-f-]+"), "<file>"),  # a message may cut the name short
+    (re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{0,22}"), "<uuid>"),
+    (re.compile(r"/tmp/tmp\w+"), "<scratch>"),
+    (re.compile(r"(127\.0\.0\.1|localhost):\d+|port[ =]\d+"), "<address>"),
+)
+SESSION = (
+    "SELECT * FROM duckdb_tables() ORDER BY ALL",
+    "SELECT * FROM duckdb_columns() ORDER BY ALL",
+    "SELECT * FROM duckdb_schemas() ORDER BY ALL",
+    "SELECT * FROM duckdb_views() ORDER BY ALL",
+    "SELECT * FROM duckdb_databases() ORDER BY ALL",
+    "SELECT * FROM duckdb_secrets() ORDER BY ALL",
+    "SELECT * FROM duckdb_settings() ORDER BY ALL",
+)
+PER_SET = (
+    "SELECT count(*) FROM {table}",
+    "SELECT * FROM {table} ORDER BY ALL LIMIT 500",
+    "SUMMARIZE {table}",
+    "SELECT count(*) FROM ducklake_snapshots('{code}')",
+    "SELECT * FROM ducklake_table_info('{code}') ORDER BY ALL",
+    "SELECT count(*) FROM ducklake_list_files('{code}', '{name}')",
+    "EXPLAIN SELECT count(*) FROM {table}",
+)
+
+
+def plain(value: object) -> str:
+    text = str(value)
+    for pattern, name in UNIQUE:
+        text = pattern.sub(name, text)
+    return text
+
+
+def answer(con: duckdb.DuckDBPyConnection, query: str) -> str:
+    try:
+        return plain(con.execute(query).fetchall())
+    except duckdb.Error as error:
+        return plain(f"error: {error}")
+
+
+def collect(setup: Setup) -> dict[str, Any]:
+    """Everything the role can get out of a stand, by name."""
+    found: dict[str, str] = {}
+    # Object numbers may differ between stands, so rows are matched by name only.
+    for (relation, row, column), value in read_system_tables(setup, NAMING - {"oid"}).items():
+        found[f"system: {relation} | {row} | {column}"] = plain(value)
+    with closing(setup.duck()) as con:
+        for query in SESSION:
+            found[f"session: {query}"] = answer(con, query)
+        for code in setup.entry["sets"]:
+            schema, name = setup.table(code)
+            for template in PER_SET:
+                query = template.format(table=f'{code}."{schema}"."{name}"', code=code, name=name)
+                found[f"set: {query}"] = answer(con, query)
+        timing = _timing(con, setup)
+    for number, (where, message) in enumerate(collect_messages(setup)):
+        found[f"message: {number} {where}"] = plain(message)
+    for attempt in ATTEMPTS:
+        result = attempt.run(setup)
+        found[f"attempt: {attempt.id}"] = plain(f"{result.verdict}: {result.detail}")
+    return {"role": setup.role, "foreign": setup.foreign, "found": found, "timing": timing}
+
+
+def _timing(con: duckdb.DuckDBPyConnection, setup: Setup) -> dict[str, float]:
+    """Median of 20 runs in milliseconds: written down only, an admitted remaining risk."""
+    schema, name = setup.table(setup.own)
+    queries = {
+        "own rows": f'SELECT count(*) FROM {setup.own}."{schema}"."{name}"',
+        "refused foreign file": (
+            f"SELECT * FROM read_blob('s3://{setup.bucket}/{setup.file(setup.foreign)}')"
+        ),
+    }
+    result = {}
+    for label, query in queries.items():
+        runs = []
+        for _ in range(20):
+            start = time.perf_counter()
+            with contextlib.suppress(duckdb.Error):
+                con.execute(query).fetchall()
+            runs.append((time.perf_counter() - start) * 1000)
+        result[label] = round(statistics.median(runs), 2)
+    return result
+
+
+def make_twin(setup: Setup) -> int:
+    """More, fewer and other rows in every set outside the role; nothing else changes."""
+    codes = [code for code in setup.stand["sets"] if code not in setup.entry["sets"]]
+    for number, code in enumerate(codes):
+        schema, table = setup.table(code)
+        full = f'{code}."{schema}"."{table}"'
+        with closing(setup.duck_admin([code])) as lake:
+            lake.execute(f"DELETE FROM {full} WHERE rowid % 3 = 0")
+            for _ in range(3 + number % 5):
+                lake.execute(f"INSERT INTO {full} SELECT * FROM {full} LIMIT 500")
+            lake.execute(f'CREATE TABLE {code}."{schema}".only_in_twin AS FROM {full} LIMIT 9')
+    return len(codes)
+
+
+def quiet(setup: Setup) -> None:
+    """No autovacuum: it comes at another moment on every stand."""
+    with closing(setup.pg_admin("postgres")) as admin:
+        admin.execute("ALTER SYSTEM SET autovacuum = off")
+        admin.execute("SELECT pg_reload_conf()")
+
+
+def settle(setup: Setup) -> None:
+    """Statistics as of now. Before it, quiet() must have run."""
+    with closing(setup.pg_admin(setup.set(setup.own)["database"])) as admin:
+        names = admin.execute("SELECT datname FROM pg_database WHERE datallowconn").fetchall()
+    for (name,) in names:
+        with closing(setup.pg_admin(name)) as admin:
+            admin.execute("VACUUM ANALYZE")
+
+
+def compare(
+    base: dict[str, str], repeat: dict[str, str], twin: dict[str, str]
+) -> tuple[list[str], list[str]]:
+    """What gives the hidden rows away, and what could not be compared."""
+    keys = base.keys() | repeat.keys() | twin.keys()
+    unstable = {key for key in keys if base.get(key) != repeat.get(key)}
+    leaks = {key for key in keys - unstable if base.get(key) != twin.get(key)}
+    return sorted(leaks), sorted(unstable)
+
+
+def places(keys: list[str]) -> list[str]:
+    """Without the row, so that a thousand cells of one column are one line."""
+    return sorted({re.sub(r" \| .* \| ", " . ", key) for key in keys})
+
+
+def read(path: Path) -> dict[str, Any]:
+    with gzip.open(path, "rt") as file:
+        return json.load(file)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    one = commands.add_parser("collect")
+    one.add_argument("stand")
+    one.add_argument("role")
+    one.add_argument("out", type=Path)
+    one.add_argument("--fault", choices=["none", "foreign_grant"], default="none")
+    changing = commands.add_parser("twin")
+    changing.add_argument("stand")
+    changing.add_argument("role")
+    for name in ("quiet", "settle"):
+        commands.add_parser(name).add_argument("stand")
+    two = commands.add_parser("compare")
+    for name in ("base", "repeat", "twin"):
+        two.add_argument(name, type=Path)
+    two.add_argument("--expect-leak", action="store_true")
+    args = parser.parse_args()
+    if args.command == "collect":
+        stand = load_stand(args.stand)
+        foreign = next(code for role, code in pairs(stand) if role == args.role)
+        with getattr(faults, args.fault)(Setup(stand, args.role, foreign)) as setup:
+            result = collect(setup)
+        with gzip.open(args.out, "wt") as file:
+            json.dump(result, file)
+        print(f"{len(result['found'])} answers written to {args.out}")
+        return 0
+    if args.command in {"quiet", "settle", "twin"}:
+        stand = load_stand(args.stand)
+        if args.command != "twin":
+            {"quiet": quiet, "settle": settle}[args.command](Setup(stand, *pairs(stand)[0]))
+        else:
+            print(f"{make_twin(Setup(stand, args.role, ''))} sets changed")
+        return 0
+    base, repeat, twin = read(args.base), read(args.repeat), read(args.twin)
+    leaks, unstable = compare(base["found"], repeat["found"], twin["found"])
+    same = len(base["found"]) - len(unstable) - len(leaks)
+    print(f"role {base['role']}: {same} answers equal, {len(leaks)} give hidden rows away, "
+          f"{len(unstable)} differ by themselves")  # fmt: skip
+    for title, keys in (("LEAK", leaks), ("not compared", unstable)):
+        for place in places(keys):
+            print(f"{title}: {place}")
+    for label in base["timing"]:
+        times = [str(run["timing"][label]) for run in (base, repeat, twin)]
+        print(f"time in ms, {label}: base {times[0]}, repeat {times[1]}, twin {times[2]}")
+    return int(bool(leaks) is not args.expect_leak)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

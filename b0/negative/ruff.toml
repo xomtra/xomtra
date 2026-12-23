@@ -1,0 +1,5 @@
+# SQL here is built from the description of a synthetic stand, and breaking in is the job.
+extend = "../../pyproject.toml"
+
+[lint]
+extend-ignore = ["S101", "S105", "S106", "S108", "S310", "S603", "S608", "PLC0415", "PLW0603"]
