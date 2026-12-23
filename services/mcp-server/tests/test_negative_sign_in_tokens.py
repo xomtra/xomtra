@@ -21,6 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.padding import PKCS1v15
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastmcp.server.auth.redirect_validation import validate_redirect_uri
+from fastmcp.server.middleware.usage import UsageMiddleware
 from joserfc import jwe, jwt
 from joserfc.jwk import ECKey, RSAKey
 from pydantic import SecretStr, ValidationError
@@ -29,7 +30,9 @@ from xomtra_mcp.access import MemoryAccessStore
 from xomtra_mcp.admin.oidc import EntraOIDC, LoginError
 from xomtra_mcp.audit import MemoryAuditSink
 from xomtra_mcp.config import CLAUDE_REDIRECT_URIS, Settings
-from xomtra_mcp.server import build_auth
+from xomtra_mcp.guard import PolicyMiddleware
+from xomtra_mcp.reader_filter import CachedReaderFilter
+from xomtra_mcp.server import build_auth, create_server
 from xomtra_mcp.tokens import MemoryTokenStore
 
 TENANT = "00000000-0000-0000-0000-000000000001"
@@ -236,7 +239,7 @@ async def test_an_id_token_with_a_wrong_claim_is_refused(changed: dict[str, Any]
 # ---- settings of both sign-ins ------------------------------------------------------------------
 
 
-def auth(mode: str, **extra: Any) -> Any:
+def public(mode: str, **extra: Any) -> Settings:
     values: dict[str, Any] = {
         "auth_mode": mode,
         "access_mode": "public",
@@ -253,8 +256,12 @@ def auth(mode: str, **extra: Any) -> Any:
             "entra_client_id": CLIENT,
             "entra_client_secret": SecretStr("secret"),
         }
+    return Settings(**(values | extra))
+
+
+def auth(mode: str, **extra: Any) -> Any:
     return build_auth(
-        Settings(**(values | extra)),
+        public(mode, **extra),
         tokens=MemoryTokenStore(),
         access=MemoryAccessStore(),
         audit=MemoryAuditSink(),
@@ -279,19 +286,30 @@ def test_the_new_grants_stay_off_and_no_route_is_added(mode: str) -> None:
     }
 
 
-@pytest.mark.parametrize("name", ["common", "organizations", "consumers"])
-@pytest.mark.parametrize("spelled", [str, str.upper, str.title, " {} ".format, "{}/".format])
-def test_a_shared_tenant_never_turns_the_issuer_check_off(
+SHARED = ["common", "organizations", "consumers"]
+NOT_ALLOWED = "multi-tenant sign-in is not allowed"
+
+
+@pytest.mark.parametrize("name", SHARED)
+def test_a_shared_tenant_is_refused_by_the_settings(name: str) -> None:
+    """For these names FastMCP no longer checks the issuer: xomtra must not start."""
+    with pytest.raises(ValidationError, match=NOT_ALLOWED):
+        auth("entra", entra_tenant_id=name)
+
+
+@pytest.mark.parametrize("name", SHARED)
+@pytest.mark.parametrize("spelled", [str.upper, str.title, " {} ".format, "{}/".format])
+def test_another_spelling_of_a_shared_tenant_keeps_one_fixed_issuer(
     name: str, spelled: Callable[[str], str]
 ) -> None:
-    """FastMCP skips the issuer for these names. Either the settings refuse the spelling or
-    the issuer is still one fixed value."""
+    """The settings may refuse these too (test_negative_auth.py); while they do not, the
+    issuer is this very text, which no tenant's token carries."""
+    tenant = spelled(name)
     try:
-        provider = auth("entra", entra_tenant_id=spelled(name))
-    except (ValidationError, ValueError):
-        return
-    assert spelled is not str
-    assert isinstance(provider._token_validator.issuer, str)
+        outcome = auth("entra", entra_tenant_id=tenant)._token_validator.issuer
+    except ValidationError as err:
+        outcome = str(err)
+    assert outcome == issuer(tenant) or NOT_ALLOWED in outcome
 
 
 def test_the_issuer_of_the_one_tenant_is_checked() -> None:
@@ -332,3 +350,21 @@ def test_a_root_entry_of_the_operator_is_no_longer_the_whole_host() -> None:
     assert allowed("https://app.example/", patterns._allowed_client_redirect_uris)
     for uri in ("https://app.example/any", "https://app.example/?a=1", "https://x.app.example/"):
         assert not allowed(uri, patterns._allowed_client_redirect_uris), uri
+
+
+@pytest.mark.parametrize("mode", ["ha", "entra", "none"])
+def test_no_usage_metrics_are_recorded(mode: str) -> None:
+    """FastMCP's new UsageMiddleware counts who calls what; nothing of it is added, neither
+    to the server nor to what it serves."""
+    settings = Settings(auth_mode="none", host="127.0.0.1") if mode == "none" else public(mode)
+    server = create_server(
+        settings,
+        audit=MemoryAuditSink(),
+        tokens=MemoryTokenStore(),
+        access=MemoryAccessStore(),
+        reader_filter=CachedReaderFilter(dict),
+    )
+    served = [server, *server.providers]
+    used = [m for part_ in served for m in getattr(part_, "middleware", [])]
+    assert any(isinstance(m, PolicyMiddleware) for m in used)  # the list is the real one
+    assert not [m for m in used if isinstance(m, UsageMiddleware)]
