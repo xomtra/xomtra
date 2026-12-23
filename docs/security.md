@@ -374,8 +374,11 @@ The places in the MCP server that read the lake for a caller. Three tests fail w
 one appears: `test_the_places_that_run_sql_for_a_caller_are_pinned` (the cursor with the
 views of a role), `test_pin_who_opens_the_trusted_cursor` (the cursor without them) and
 `test_the_connection_to_the_lake_is_pinned` (the connection under both, and who opens one).
-They read the code, so they catch a new place added in good faith; one hidden on purpose is
-for the review:
+A change inside a place that is already in the list fails in
+`test_negative_sqlguard_places.py`: a second statement, an argument of the caller that is new
+or read in a new way, a text built from another part, or other views asked of the guard.
+All of them read the code, so they catch a change made in good faith; one hidden on purpose
+is for the review:
 
 | Place | What it runs | Test |
 |---|---|---|
