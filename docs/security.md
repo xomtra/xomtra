@@ -147,7 +147,11 @@ lives `XOMTRA_ACCESS_TOKEN_MINUTES` (60 by default, 15–60); Claude renews it w
 refresh token, which xomtra checks against the session only (section 12). Each
 refresh token works once: one that is used again more than a minute later counts as
 stolen and ends the whole grant, so the newer tokens stop working too and the user signs
-in again.
+in again, also before `XOMTRA_SESSION_DAYS` have passed. With the Home Assistant sign-in
+that is a new connector, which has to be confirmed with its pairing code again; the end is
+audited as `connector:refresh_reused`, and the page AI assistants lists the old connector
+until its session expires or an administrator disconnects it. With Entra ID the end is only in
+the log of the MCP server.
 
 ## 3. Roles and what each may see
 

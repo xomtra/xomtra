@@ -14,7 +14,7 @@ from mcp.server.auth.provider import TokenError
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 
 from xomtra_mcp.access import MemoryAccessStore
-from xomtra_mcp.audit import MemoryAuditSink
+from xomtra_mcp.audit import AuditError, AuditRecord, MemoryAuditSink
 from xomtra_mcp.ha_auth import HomeAssistantProvider, RoleMap
 
 BASE = "https://xomtra.example.com"
@@ -97,6 +97,28 @@ async def test_a_refresh_token_replayed_later_ends_the_grant(
     # Whoever holds the newer tokens, the thief or the client, has to sign in again.
     assert await provider.load_access_token(second.access_token) is None
     assert await _refresh(provider, second.refresh_token) is None
+    assert isinstance(provider._audit, MemoryAuditSink)
+    # One record, also when the old token comes back once more.
+    assert await _refresh(provider, first.refresh_token) is None
+    [record] = provider._audit.records
+    assert (record.tool, record.decision) == ("connector:refresh_reused", "denied")
+    assert record.client_id == CLIENT.client_id
+    assert str(first.refresh_token) not in str(record)
+
+
+async def test_the_grant_ends_without_the_audit(
+    provider: HomeAssistantProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def write(_record: AuditRecord) -> None:
+        raise AuditError("Audit database unavailable")
+
+    first = await _sign_in(provider)
+    second = await _refresh(provider, first.refresh_token)
+    assert second is not None
+    monkeypatch.setattr(provider._audit, "write", write)
+    monkeypatch.setattr(fastmcp_proxy, "_REFRESH_REUSE_GRACE_SECONDS", -1.0)
+    assert await _refresh(provider, first.refresh_token) is None
+    assert await provider.load_access_token(second.access_token) is None
 
 
 async def test_a_retried_refresh_does_not_end_the_grant(provider: HomeAssistantProvider) -> None:
@@ -107,3 +129,5 @@ async def test_a_retried_refresh_does_not_end_the_grant(provider: HomeAssistantP
     assert await _refresh(provider, first.refresh_token) is None
     assert await provider.load_access_token(second.access_token) is not None
     assert await _refresh(provider, second.refresh_token) is not None
+    assert isinstance(provider._audit, MemoryAuditSink)
+    assert provider._audit.records == []

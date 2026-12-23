@@ -664,6 +664,50 @@ class HomeAssistantProvider(ClientRules, OAuthProxy):
         finally:
             _REFRESHING.reset(reset)
 
+    async def _end_grant_on_refresh_reuse(
+        self, client: OAuthClientInformationFull, token_hash: str
+    ) -> None:
+        # FastMCP only logs it when a refresh token used twice ends the sign-in. Read the
+        # stored tokens first: they name the session and are deleted with the grant.
+        rotated = await self._rotated_refresh_store.get(key=token_hash)
+        tokens = None
+        if rotated is not None and rotated.client_id == client.client_id:
+            tokens = await self._upstream_token_store.get(key=rotated.upstream_token_id)
+        await super()._end_grant_on_refresh_reuse(client, token_hash)
+        if rotated is None or tokens is None:
+            return  # another client's token, or the grant had ended before
+        try:
+            if await self._ended_grant_store.get(key=rotated.upstream_token_id) is not None:
+                await self._audit_refresh_reuse(client, tokens.access_token)
+        except Exception:  # the grant has ended; a lost record must not turn it into an error
+            logger.warning("The end of a sign-in after a reused refresh token is not audited")
+
+    async def _audit_refresh_reuse(
+        self, client: OAuthClientInformationFull, access_token: str
+    ) -> None:
+        if self._audit is None:
+            return
+        sid, row = session_id(access_token), None
+        if sid is not None and self._revoke_after_sign_in:
+            try:
+                state = await asyncio.to_thread(self._verifier._check, sid)
+                row = state.session if state is not None else None
+            except AccessStoreError:
+                logger.warning("The user of a reused refresh token could not be read")
+        await self._audit.write(
+            AuditRecord(
+                tool="connector:refresh_reused",
+                decision="denied",
+                outcome="denied",
+                arguments={"session": sid},
+                subject=row.subject if row is not None else None,
+                username=row.name if row is not None else None,
+                client_id=client.client_id,
+                idp=IDP,
+                error="A refresh token was used again, possibly stolen: the sign-in has ended",
+            )
+        )
+
     async def _stored_ha_access_token(self, refresh_token: str) -> str | None:
         """The HA access token stored with a FastMCP refresh token, or None."""
         try:
