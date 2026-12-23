@@ -1,4 +1,4 @@
-"""Seeded faults of the ledger, the harness and the runner: does an independent test see each one?
+"""Seeded faults of the evaluation: does an independent test see each one?
 
     uv run python spike/evaluation/tests/mutate_harness.py
 
@@ -14,10 +14,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).parents[3]
 HOME = "spike/evaluation/home.py"
+CLIENT = "spike/evaluation/anthropic_api.py"
 BUDGET, HARNESS = "spike/evaluation/budget.py", "spike/evaluation/harness.py"
 RUNNER = "spike/evaluation/runner.py"
 TESTS = {
     HOME: "spike/evaluation/tests/test_home_negative.py",
+    CLIENT: "spike/evaluation/tests/test_anthropic_api_negative.py",
     BUDGET: "spike/evaluation/tests/test_budget_negative.py",
     HARNESS: "spike/evaluation/tests/test_harness_negative.py",
     RUNNER: "spike/evaluation/tests/test_runner_negative.py",
@@ -27,10 +29,16 @@ FOUND = [
     "spike/evaluation/tests/test_findings_368.py",
     "spike/evaluation/tests/test_findings_370.py",
     "spike/evaluation/tests/test_runner.py",
+    "spike/evaluation/tests/test_findings_374.py",
 ]
 LIMIT = "self.spent(phase) + more > self._limits[phase]"
 TOTAL = " or self.spent() + more > self._total"
 WHOLE = "whole = type(number) is int and type(amount) is int"
+MARKED = "        _replace(self._mark, self._bytes)"
+BOOKED = "        _append(file, line)\n"
+KEPT = "        self._bytes += line\n"
+LOST = 'if short or _mark(self._bytes[: mark["bytes"]]) != mark:'
+START = 'self._bytes[: mark["bytes"]]'
 NEW_PRICE = "self._entries[number][::2] == (phase, False)"
 TABLES = "FROM duckdb_tables() \"\n        \"WHERE database_name = 'lake'"
 FAULTS = [
@@ -52,6 +60,85 @@ FAULTS = [
     (HOME, "        lockdown(con, [])\n", ""),
     (HOME, "with lake(household()) as con:", "with lake(household(30)) as con:"),
     (HOME, "con.execute(\"SET TimeZone = 'UTC'\")  # refused", "pass  # refused"),
+    (CLIENT, "mode & 0o077", "mode & 0o044"),
+    (CLIENT, "mode & 0o077", "mode & 0o066"),
+    (CLIENT, "os.fstat(file.fileno())", "os.lstat(path)"),
+    (
+        CLIENT,
+        '    if not KEY.fullmatch(key):\n        raise RunInvalid("the file does',
+        '    if not KEY.match(key):\n        raise RunInvalid("the file does',
+    ),
+    (
+        CLIENT,
+        '        if not KEY.fullmatch(key):\n            raise RunInvalid("not a',
+        '        if not KEY.search(key):\n            raise RunInvalid("not a',
+    ),
+    (
+        CLIENT,
+        '"the file does not hold a key of the Messages API"',
+        'f"the file does not hold a key: {key}"',
+    ),
+    (CLIENT, "if HEADERS in os.environ:", "if os.environ.get(HEADERS):"),
+    (CLIENT, "setLevel(logging.WARNING)", "setLevel(logging.DEBUG)"),
+    (CLIENT, "trust_env=False", "trust_env=True"),
+    (CLIENT, "follow_redirects=False", "follow_redirects=True"),
+    (CLIENT, "base_url=ADDRESS", "base_url=None"),
+    (CLIENT, "max_retries=0", "max_retries=1"),
+    (CLIENT, "            api_key=key,\n", "            api_key=None,\n"),
+    (
+        CLIENT,
+        "        self._client = anthropic",
+        "        self.key = key\n        self._client = anthropic",
+    ),
+    (
+        CLIENT,
+        "self._client.messages.count_tokens(**_prompt(request))",
+        "self._client.messages.count_tokens(**_prompt(request) | {'system': ''})",
+    ),
+    (CLIENT, "max_tokens=request.max_output", "max_tokens=request.max_output * 2"),
+    (CLIENT, '            service_tier="standard_only",\n', ""),
+    (CLIENT, '            inference_geo="global",  # another place has another price\n', ""),
+    (CLIENT, "if not isinstance(message, anthropic.types.Message):", "if False:"),
+    (CLIENT, 'answer.get("model") != MODEL', 'answer.get("model") == "claude-opus-5-6"'),
+    (
+        CLIENT,
+        'answer.get("model") != MODEL',
+        'not str(answer.get("model")).startswith("claude-haiku")',
+    ),
+    (CLIENT, 'answer.get("model") != MODEL', 'str(answer.get("model")).lower() != MODEL'),
+    (CLIENT, '"model": MODEL,', '"model": os.environ.get("ANTHROPIC_MODEL", MODEL),'),
+    (CLIENT, '{"type": "ephemeral"}', '{"type": "ephemeral", "ttl": "1h"}'),
+    (
+        CLIENT,
+        '(None, "standard"),\n        "another speed"',
+        '(None, "standard", "batch"),\n        "another speed"',
+    ),
+    (CLIENT, '(None, "global", "not_available")', '(None, "global", "not_available", "eu")'),
+    (
+        CLIENT,
+        "any(tools.values()))",
+        'tools.get("web_search_requests"))',
+    ),
+    (CLIENT, "not isinstance(tools, dict) or", ""),
+    (CLIENT, "not isinstance(parts, dict)", "False"),
+    (CLIENT, "if count != 0} != minutes", "if count != 0} == {'ephemeral_1h_input_tokens': 50}"),
+    (CLIENT, "sk-ant-api[0-9]{2}-", "sk-ant-(?!admin)"),
+    (CLIENT, 'usage.get("cache_read_input_tokens")', 'usage.get("cache_read_input_tokens", 0)'),
+    (CLIENT, 'getattr(counted, "input_tokens", None)', "counted.input_tokens"),
+    (CLIENT, ", TypeError, RecursionError) as err", ", TypeError) as err"),
+    (CLIENT, "if any(type(count) is not int for count in counts.values()):", "if False:"),
+    (
+        CLIENT,
+        'error = ConnectionError("no connection to the API")',
+        'error = RunInvalid("no connection to the API")',
+    ),
+    (CLIENT, "_word(err.request_id)", "err.request_id"),
+    (CLIENT, "_word(err.type)", "err.type"),
+    (CLIENT, "{408, 429}", "{408}"),
+    (CLIENT, "SERVER_ERROR = {408, 429}, 500", "SERVER_ERROR = {408, 429}, 501"),
+    (CLIENT, "SERVER_ERROR = {408, 429}, 500", "SERVER_ERROR = {408, 429}, 400"),
+    (CLIENT, "\\w{1,64}", ".{1,64}"),
+    (CLIENT, ", ValueError, TypeError, Rec", ", TypeError, Rec"),
     (BUDGET, LIMIT, "self.spent(phase) + more > self._total"),
     (BUDGET, LIMIT, "self.spent(phase) + more >= self._limits[phase]"),
     (BUDGET, LIMIT, "self.spent(phase) > self._limits[phase]"),
@@ -73,8 +160,8 @@ FAULTS = [
     (BUDGET, "            fcntl.flock(file, fcntl.LOCK_EX)\n", ""),
     (BUDGET, "fcntl.LOCK_EX", "fcntl.LOCK_SH"),
     (BUDGET, "if header != json.dumps(HEADER):", "if header and header != json.dumps(HEADER):"),
-    (BUDGET, 'self._path.open("r+"', 'self._path.open("a+"'),
-    (BUDGET, 'path.open("x"', 'path.open("w"'),
+    (BUDGET, 'self._path.open("r+b"', 'self._path.open("a+b"'),
+    (BUDGET, 'path.open("xb"', 'path.open("wb"'),
     (BUDGET, "            if self._passed(phase):\n", "            if False:\n"),
     (BUDGET, "min(counts) >= 0 and", ""),
     (BUDGET, "self.prompt > 0 and", ""),
@@ -82,6 +169,41 @@ FAULTS = [
     (BUDGET, "usage.prompt > LONG_PROMPT", "False"),
     (BUDGET, "self.input + self.cache_read + self.cache_write", "self.input"),
     (BUDGET, "(100, 500, 10, 125)", "(100, 500, 10, 0)"),
+    (BUDGET, "if not _follows(self._entries, known):", "if False:"),
+    (BUDGET, "                self._entries = known  # the next", "                # the next"),
+    (BUDGET, "            self._check_mark()\n", ""),
+    (
+        BUDGET,
+        "            self._check_mark()\n",
+        "            self._entries or self._check_mark()\n",
+    ),
+    (BUDGET, LOST, f'if short or len({START}) != mark["bytes"]:'),
+    (BUDGET, LOST, f'if short or _mark({START})["sha256"] != mark["sha256"]:'),
+    (BUDGET, LOST, "if short:"),
+    (BUDGET, LOST, LOST.replace("short or ", "")),
+    (BUDGET, LOST, LOST.replace('[: mark["bytes"]]', "")),
+    (BUDGET, 'if not self._bytes.endswith(b"\\n"):', "if False:"),
+    (
+        BUDGET,
+        "        mark = json.loads(self",
+        "        if not self._mark.exists():\n            return\n        mark = json.loads(self",
+    ),
+    (BUDGET, MARKED, "        pass"),
+    (BUDGET, BOOKED + KEPT + MARKED, KEPT + MARKED + "\n" + BOOKED),
+    (BUDGET, MARKED, "        if not self._entries[number][2]:\n    " + MARKED),
+    (BUDGET, KEPT, ""),
+    (BUDGET, MARKED, MARKED.replace("_bytes", "_path.read_bytes()")),
+    (BUDGET, "self._mark = mark or path", "self._mark = path"),
+    (BUDGET, "return cls(path, budget, mark)", "return cls(path, budget)"),
+    (BUDGET, "        if mark.exists():\n", "        if False:\n"),
+    (BUDGET, "        _replace(mark, _line(HEADER))\n", '        _replace(mark, b"")\n'),
+    (BUDGET, 'new = path.with_name(f"{path.name}.new")', "new = path"),
+    (
+        BUDGET,
+        "        _append(file, _line(_mark(ledger)))\n",
+        "        file.write(_line(_mark(ledger)))\n",
+    ),
+    (BUDGET, "    new.replace(path)", "    path.write_bytes(new.read_bytes())"),
     (HARNESS, "if not grant.tools <= set(listed) <=", "if not set(listed) <="),
     (HARNESS, "set(listed) <= grant.tools | {ALWAYS_LISTED}:", "set(listed):"),
     (HARNESS, "for name in sorted(grant.tools)", "for name in sorted(listed)"),

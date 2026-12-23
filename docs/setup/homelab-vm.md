@@ -14,7 +14,7 @@ traffic of connections opened from internal networks is allowed. Add or check:
 | --- | --- | --- | --- | --- |
 | 1 | DMZ `<vm-ip>` | internal `<ha-ip>` | TCP 8123 | Home Assistant WebSocket API |
 | 2 | admin network `<admin-cidr>` | DMZ `<vm-ip>` | TCP 22 | SSH |
-| 3 | WAN | `<vm-ip>` | TCP 443 (port forward) | Caddy: Claude's servers and your browser during sign-in |
+| 3 | WAN | `<vm-ip>` | TCP 443 (port forward) | Caddy: the AI platforms' servers, clients with a personal token and your browser during sign-in |
 | 4 | DMZ `<vm-ip>` | Internet | TCP 443, UDP/TCP 53, UDP 123 | Entra ID, Let's Encrypt, Cloudflare API, GHCR, DNS, NTP |
 
 Rule 1 must sit above the DMZ → internal block rule. Do **not** create a reverse
@@ -23,8 +23,11 @@ return-traffic rule, and a reverse rule would let the VM open connections into t
 internal network on its own.
 
 Port forward: only TCP 443, no port 80 (certificates use the DNS-01 challenge). It has
-to accept any source address because the OAuth sign-in steps run in your browser; Caddy
-restricts everything else to Claude's IP ranges (see the [connector guide](claude-connector.md)).
+to accept any source address because the OAuth sign-in steps run in your browser. With the
+Home Assistant sign-in `/mcp` and the OAuth endpoints answer any address too, and a
+connector gets data only after you confirm it; with Entra ID Caddy restricts them to
+Claude's IP ranges. The admin GUI stays limited to `ADMIN_CIDR` (see the
+[connector guide](claude-connector.md#2-switch-to-the-public-reach)).
 Enable IPS / geo filtering for the forward if your router supports it.
 
 ## 2. Create the VM in Proxmox
