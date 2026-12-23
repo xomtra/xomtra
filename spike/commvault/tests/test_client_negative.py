@@ -787,3 +787,191 @@ def test_no_other_path_comes_from_a_guid_of_the_server(
         with pytest.raises(SourceError, match="other than a GUID"):
             client(url, tls).pull(THINGS)
         assert len(requests) == (1 if where == "report" else 2)
+
+
+# ---- only approved reports (#359) ----------------------------------------------------------
+
+
+OTHER_SQL = "SELECT text_of_the_server"
+OTHER_REPORT, OTHER_DATA = REPORT.replace("1", "9"), DATA.replace("a", "9")
+
+
+def item(sql: Any = SQL, dataset: str = DATA) -> dict[str, Any]:
+    return {"dataSet": {"dataSetGuid": dataset}, "GetOperation": {"sqlText": sql}}
+
+
+def pages(*items: list[Any]) -> dict[str, Any]:
+    """A definition with one page for each list of datasets."""
+    return {"pages": [{"dataSets": {"dataSet": sets}} for sets in items]}
+
+
+def refused(tls: tuple[Path, ssl.SSLContext], answer: Callable[[str], Any]) -> tuple[str, int]:
+    """No row came: the error and how many times the server was asked for data."""
+    with serve(tls[1], lambda c, t: c.sendall(reply(answer(t)))) as (url, requests):
+        with pytest.raises(SourceError) as err:
+            client(url, tls, Limits(seconds=5, tries=1, page_rows=3)).pull(THINGS)
+        asked = sum("/data?" in request for request in requests)
+    text = "".join(traceback.format_exception(err.value))
+    for secret in (OTHER_SQL, DATA, OTHER_DATA, REPORT, TOKEN, url):
+        assert secret not in text
+    return str(err.value), asked
+
+
+@pytest.mark.parametrize(
+    "found",
+    [
+        pages([item(OTHER_SQL)]),
+        pages([item(), item(OTHER_SQL, OTHER_DATA)]),
+        pages([item(OTHER_SQL, OTHER_DATA), item()]),
+        pages([item(), item()]),
+        pages([item()], [item(OTHER_SQL, OTHER_DATA)]),
+        pages([item(), {"dataSet": {"dataSetGuid": OTHER_DATA}}]),
+        pages([item(), None]),
+        pages([{"dataSet": {"dataSetGuid": DATA}}]),
+        pages([{"dataSet": {"dataSetGuid": DATA}, "sqlText": SQL}]),
+        pages([{"dataSet": {"dataSetGuid": DATA}, "GetOperation": None}]),
+        pages([{"dataSet": {"dataSetGuid": DATA}, "GetOperation": [{"sqlText": SQL}]}]),
+        pages([{"dataSet": {"dataSetGuid": DATA}, "GetOperation": {"SqlText": SQL}}]),
+        pages([{"GetOperation": {"sqlText": SQL}}]),
+        pages([item([SQL])]),
+        pages([item({"text": SQL})]),
+        pages([item(None)]),
+        pages([]),
+        pages(),
+        {"pages": [*pages([item()])["pages"], None]},
+        {"pages": pages([item()])},
+        {"pages": None},
+        {"sqlText": SQL},
+        [pages([item()])],
+        None,
+        SQL,
+    ],
+)
+def test_no_data_is_asked_for_without_exactly_the_approved_sql(
+    tls: tuple[Path, ssl.SSLContext], found: Any
+) -> None:
+    text, asked = refused(tls, lambda t: listing() if t.endswith("/reports") else found)
+    assert re.fullmatch(
+        r"things_report: (its SQL is not the approved one|\d datasets with SQL, expected one)", text
+    )
+    assert asked == 0
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        [],
+        ["things_report "],
+        ["Things_report"],
+        ["things_report\u200b"],
+        ["\uff54hings_report"],
+        [["things_report"]],
+        [None],
+        ["things_report", "things_report"],
+    ],
+)
+def test_a_report_is_found_only_by_its_exact_name_and_only_once(
+    tls: tuple[Path, ssl.SSLContext], names: list[Any]
+) -> None:
+    listed = [{"reportName": n, "guid": g} for n, g in zip(names, (REPORT, OTHER_REPORT))]  # noqa: B905
+    text, asked = refused(tls, lambda t: listed if t.endswith("/reports") else good(t))
+    count = 2 if len(names) == 2 else 0
+    assert text == f"things_report: {count} reports with this name, expected one"
+    assert asked == 0
+
+
+@pytest.mark.parametrize("names", [[], ["things"], ["things_report "], ["Things_report"]])
+def test_a_report_that_is_not_on_the_list_causes_no_request(
+    tls: tuple[Path, ssl.SSLContext], names: list[str]
+) -> None:
+    approved = approve(dict.fromkeys(names, SQL))
+    with serve(tls[1], lambda c, t: c.sendall(reply(good(t)))) as (url, requests):
+        with pytest.raises(SourceError, match="not on the list of approved reports"):
+            ReportApi(url, TOKEN, approved, ca_file=tls[0], limits=QUICK).pull(THINGS)
+        assert requests == []
+
+
+def test_the_approved_sql_of_another_report_is_refused(tls: tuple[Path, ssl.SSLContext]) -> None:
+    """Both are approved, the server gives one under the name of the other."""
+    approved = approve({THINGS.report: SQL, "other_report": OTHER_SQL})
+
+    def script(connection: ssl.SSLSocket, target: str) -> None:
+        body = good(target) if target.endswith("/reports") else pages([item(OTHER_SQL)])
+        connection.sendall(reply(body))
+
+    with serve(tls[1], script) as (url, requests):
+        with pytest.raises(SourceError, match="not the approved one"):
+            ReportApi(url, TOKEN, approved, ca_file=tls[0], limits=QUICK).pull(THINGS)
+        assert len(requests) == 2
+
+
+CHANGED: dict[str, tuple[Any, Any]] = {
+    "other sql": (listing(), pages([item(OTHER_SQL)])),
+    "other dataset": (listing(), pages([item(dataset=OTHER_DATA)])),
+    "one more dataset": (listing(), pages([item(), item(OTHER_SQL, OTHER_DATA)])),
+    "no sql": (listing(), pages([{"dataSet": {"dataSetGuid": DATA}}])),
+    "gone": ([], pages([item()])),
+    "one more report": ([*listing(), *listing()], pages([item()])),
+    "no list": ({"errorMessage": SERVER_TEXT}, pages([item()])),
+    "no definition": (listing(), {"errorMessage": SERVER_TEXT}),
+}
+
+
+@pytest.mark.parametrize("change", CHANGED)
+@pytest.mark.parametrize("after", [1, 2])
+def test_a_report_that_changes_while_it_is_read_gives_no_row(
+    tls: tuple[Path, ssl.SSLContext], change: str, after: int
+) -> None:
+    """All pages are good; the change comes after the first or after the last one."""
+    read: list[str] = []
+
+    def answer(target: str) -> Any:
+        if "/data?" in target:
+            read.append(target)
+        elif len(read) >= after:
+            return CHANGED[change][0 if target.endswith("/reports") else 1]
+        return good(target)
+
+    _, asked = refused(tls, answer)
+    assert asked == 2
+
+
+def test_a_report_without_rows_is_compared_again_too(tls: tuple[Path, ssl.SSLContext]) -> None:
+    """Or "nothing there" could be what another SQL says."""
+    read: list[str] = []
+
+    def answer(target: str) -> Any:
+        if "/data?" in target:
+            read.append(target)
+            return page(target, [])
+        return (
+            pages([item(OTHER_SQL)]) if read and not target.endswith("/reports") else good(target)
+        )
+
+    text, asked = refused(tls, answer)
+    assert text == "things_report: its SQL is not the approved one"
+    assert asked == 1
+
+
+@pytest.mark.parametrize("status", ["401 No", "404 No", "500 No", "503 No"])
+def test_a_report_that_cannot_be_compared_again_gives_no_row(
+    tls: tuple[Path, ssl.SSLContext], status: str
+) -> None:
+    read: list[str] = []
+
+    def script(connection: ssl.SSLSocket, target: str) -> None:
+        if "/data?" in target:
+            read.append(target)
+            connection.sendall(reply(good(target)))
+        else:
+            connection.sendall(reply({}, status) if read else reply(good(target)))
+
+    with serve(tls[1], script) as (url, _), pytest.raises(SourceError, match=status[:3]):
+        client(url, tls).pull(THINGS)
+    assert len(read) == 1
+
+
+@pytest.mark.parametrize("approved", [None, {}, {THINGS.report: SQL}, [THINGS.report], True])
+def test_the_connector_takes_nothing_but_a_signed_list(approved: Any) -> None:
+    with pytest.raises(TypeError, match="signed list"):
+        ReportApi("https://127.0.0.1", TOKEN, approved)
