@@ -540,9 +540,12 @@ async def test_a_refresh_takes_a_lowered_role_and_never_a_higher_one(site: Site)
     renewed = await site.refresh(client, tokens.refresh)
     assert (await site.whoami(renewed.access))["roles"] == [READER]
     site.store.set_ha_user_role("u2", None, "test")
-    # The older token follows the user's role of now, not the copy it was issued with.
+    # Without a role the sign-in is refused as a whole, for the older token too: the role
+    # of now decides, not the copy a token was issued with.
     for token in (tokens.access, renewed.access):
-        assert not await site.works(token) or not (await site.whoami(token)).get("roles")
+        assert not await site.works(token)
+    last = site.audit.records[-1]
+    assert (last.tool, last.subject) == ("connector:session_refused", "u2")
     refused(await site.ask(client, renewed.refresh))
 
 
