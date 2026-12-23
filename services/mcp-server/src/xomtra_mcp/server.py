@@ -31,7 +31,7 @@ from xomtra_mcp.answer_sets import PostgresActiveSource
 from xomtra_mcp.audit import AuditSink, LogAuditSink, PostgresAuditSink
 from xomtra_mcp.config import CLAUDE_REDIRECT_URIS, Settings
 from xomtra_mcp.data import DataAccess, parse_time
-from xomtra_mcp.freshness import Freshness
+from xomtra_mcp.freshness import Freshness, for_brief
 from xomtra_mcp.guard import PolicyMiddleware
 from xomtra_mcp.guidelines import (
     PROTOCOL,
@@ -576,16 +576,14 @@ def register_data_tools(
         add numbers or names that are not in it; for details call get_findings or
         get_weekly_summary."""
         # ADR 135 point 6: the warning goes into speech, no extra field.
-        states = (await asyncio.to_thread(fresh.parts, current_access())).get("states")
-        age, beyond = None, False
-        if states is not None and states.status == "stale" and states.last is not None:
-            age, beyond = fresh.now() - states.last, states.beyond
+        parts = await asyncio.to_thread(fresh.parts, current_access())
+        age, beyond, unchecked = for_brief(parts, fresh.now())
         result: dict[str, Any] = await run(
             data.get_brief,
             period=period,
             states_age=age,
             states_beyond=beyond,
-            states_unknown=states is not None and states.status == "unknown",
+            states_unknown=unchecked,
         )
         # The guidelines travel with the briefing: their voice section shapes how it is said.
         return await with_guidelines(result)

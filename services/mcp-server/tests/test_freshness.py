@@ -22,6 +22,7 @@ from xomtra_mcp.freshness import (
     Freshness,
     Part,
     describe,
+    for_brief,
     judge,
 )
 from xomtra_mcp.policy import Access, Policy
@@ -77,9 +78,12 @@ def test_states_stale_after_two_hours_when_statistics_lag() -> None:
     assert parts["states"].status == "stale"
 
 
-def test_unreadable_statistics_keep_the_two_hour_limit_of_states() -> None:
+def test_unreadable_statistics_do_not_tighten_the_limit_of_states() -> None:
+    """ADR 135 point 2: a failed read is no evidence that the statistics lag."""
     raw = {"states": Part("ok", NOW - timedelta(hours=3)), "statistics": Part("unknown")}
-    assert judge(raw, NOW)["states"].status == "stale"
+    parts = judge(raw, NOW)
+    assert parts["states"].status == "ok"
+    assert parts["statistics"].status == "unknown"
 
 
 def test_a_role_without_statistics_warns_after_twelve_quiet_hours() -> None:
@@ -514,6 +518,41 @@ async def test_tools_stamp_only_the_parts_they_rely_on(data: DataAccess) -> None
     brief = await call(srv, "get_brief")
     assert "data_freshness" not in brief
     assert brief["sentences"][-1].startswith("Home data may be out of date")
+
+
+class _Parts(Freshness):
+    def __init__(self, data: Any, parts: dict[str, Part]) -> None:
+        super().__init__(data, clock=_at(timedelta(0)))
+        self._fixed = parts
+
+    def parts(self, access: Access) -> dict[str, Part]:
+        return dict(self._fixed)
+
+
+async def test_brief_says_unchecked_when_the_statistics_cannot_be_read(
+    data: DataAccess,
+) -> None:
+    """ADR 135 point 2: whether 2 h or 12 h applies depends on the statistics."""
+    settings = Settings(auth_mode="none", host="127.0.0.1", dev_roles=READER)  # type: ignore[arg-type]
+    unchecked = "It could not be checked how current the home data are."
+    for stats, said in (("unknown", True), ("ok", False)):
+        fresh = _Parts(
+            data,
+            {"states": Part("ok", NOW - timedelta(hours=3)), "statistics": Part(stats, NOW)},
+        )
+        srv = create_server(settings, data=data, audit=MemoryAuditSink(), freshness=fresh)
+        brief = await call(srv, "get_brief")
+        assert (unchecked in brief["sentences"]) is said
+
+
+def test_for_brief() -> None:
+    old = NOW - timedelta(hours=3)
+    stale = {"states": Part("stale", old), "statistics": Part("unknown")}
+    assert for_brief(stale, NOW) == (timedelta(hours=3), False, False)
+    assert for_brief({"states": Part("ok", old), "statistics": Part("unknown")}, NOW)[2]
+    assert for_brief({"states": Part("unknown")}, NOW)[2]
+    assert not for_brief({"states": Part("ok", old), "statistics": Part("ok", NOW)}, NOW)[2]
+    assert for_brief({"statistics": Part("unknown")}, NOW) == (None, False, False)
 
 
 @pytest.mark.parametrize("hours", [1, 49])

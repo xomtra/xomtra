@@ -90,12 +90,9 @@ def judge(raw: dict[str, Part], now: datetime) -> dict[str, Part]:
         out["statistics"] = older(stats, STATISTICS_AFTER)
     states = raw.get("states")
     if states is not None:
-        # Statistics that could not be read are no evidence that they keep up: the
-        # stricter limit applies, so a failed read never silences the warning.
-        lagging = out.get("statistics") is not None and out["statistics"].status in {
-            "stale",
-            "unknown",
-        }
+        # ADR 135 point 2: 2 h only while the statistics are known to lag; statistics
+        # that cannot be read show as unknown themselves (get_brief says so).
+        lagging = out.get("statistics") is not None and out["statistics"].status == "stale"
         out["states"] = older(states, STATES_AFTER if lagging else STATES_QUIET_AFTER)
     for name, limit in (
         ("analysis", ANALYSIS_AFTER),
@@ -153,6 +150,19 @@ def describe(parts: dict[str, Part], now: datetime) -> dict[str, Any]:
     elif unknown:
         out["note"] = "How current the data are could not be checked."
     return out
+
+
+def for_brief(parts: dict[str, Part], now: datetime) -> tuple[timedelta | None, bool, bool]:
+    """(age of stale states, beyond the window, not checked) for get_brief (ADR 135
+    point 6). Unreadable statistics decide whether the 2 h limit of the states applies
+    (point 2), so without them the age of the states is not checked either."""
+    states, stats = parts.get("states"), parts.get("statistics")
+    if states is None:
+        return None, False, False
+    if states.status == "stale" and states.last is not None:
+        return now - states.last, states.beyond, False
+    unknown = states.status == "unknown" or (stats is not None and stats.status == "unknown")
+    return None, False, unknown
 
 
 class Freshness:

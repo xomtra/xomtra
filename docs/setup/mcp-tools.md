@@ -72,8 +72,9 @@ in the future (a wrong clock) read `unknown` too. `get_brief` says when the age 
 states could not be checked. `weekly` is the newest weekly snapshot of the findings the
 role sees: a role with no finding in the last snapshot reads it as older. In the same
 way, a role that sees only entities that rarely change, and no statistics, reads its
-states as out of date after 12 quiet hours although the rest of the house is current;
-statistics that cannot be read keep the 2 h limit of the states.
+states as out of date after 12 quiet hours although the rest of the house is current.
+Statistics that cannot be read show as `unknown`; `get_brief` then says that it could
+not check how current the data are.
 
 Limit: once data flow again, the field disappears, although the hours of the outage
 may be missing. The stream catches up from Home Assistant's history only as far as its
