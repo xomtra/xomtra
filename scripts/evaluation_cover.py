@@ -84,11 +84,17 @@ def _covered_columns(table: str, row: Row, cover: Mapping[str, Any], paths: re.P
 
 def differences(base: Household, head: Household, criteria: Mapping[str, Any]) -> list[str]:
     """Differences that nothing covers."""
-    cover, out = criteria["cover"], []
+    cover = criteria["cover"]
+    out = [f"table {t} on one side only" for t in sorted(base.keys() ^ head.keys())]
     flags = {*cover["measured_flags"], *cover["derived_flags"]}
+    # a finding on one side only is a measured difference, with any flag the base knows
     known_flags = flags | {f for row in base["finding"] for f in row["flags"]}
     paths = re.compile(rf"(?:(?:week|hour)_before\.)?(?:{'|'.join(cover['report'])})")
     for table, rule in criteria["tables"].items():
+        columns = [{c for row in side[table] for c in row} for side in (base, head)]
+        if all(columns):  # an empty table has none
+            alone = sorted(columns[0] ^ columns[1])
+            out += [f"{table}: column {c} on one side only" for c in alone]
         if table == "known":
             continue  # it follows from the runs before; ``books`` compares it
         before = ev.rows_by_key(base[table], rule["key"], f"base {table}")

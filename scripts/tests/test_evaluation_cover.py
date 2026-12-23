@@ -161,6 +161,13 @@ def test_a_finding_less_is_covered(lines: Callable[[Change], list[str]]) -> None
         (lambda h: both(h, anything, flags=["brand_new"], hidden=True), "flag brand_new"),
         (lambda h: both(h, anything, period_end="2020-01-01T00:00:00+00:00"), "period_end"),
         (lambda h: both(h, anything, analyzer="other"), "analyzer"),
+        (lambda h: both(h, anything, brand_new=1), "finding: column brand_new"),
+        (lambda h: h["finding"].append(h["finding"][0] | {"finding_id": "new", "brand_new": 1}),
+         "finding: column brand_new"),
+        (lambda h: h.update(brand_new=[]), "table brand_new"),
+        (lambda h: h["finding"].append(h["finding"][0] | {"finding_id": "new",
+                                                          "flags": ["brand_new"]}),
+         '"new"]: flag brand_new'),
         (lambda h: h["entity"][0].update(kind="other"), "covered by nothing: entity"),
         (lambda h: h["entity"].pop(), "covered by nothing: entity"),
         (lambda h: h["analysis_run"][0].update(confidence="high!"), "confidence"),
@@ -200,3 +207,26 @@ def test_a_base_that_does_not_follow_itself_is_an_error(
     del wrong["short_history"]["finding"][0]["score"]
     (inputs / "wrong.json").write_text(json.dumps(wrong), encoding="utf-8")
     assert cover.main([*argv, str(inputs / "base.json"), str(inputs / "wrong.json")]) == 2
+
+
+def test_what_a_measurement_may_cover_is_the_table_of_the_decision() -> None:
+    """ADR 157 point 1. A new entry needs an ADR, not only this line."""
+    assert CRITERIA["cover"] == {
+        "measured": [
+            "score", "q_value", "p_value", "n_eff", "lag_hours", "entity_group", "related_group",
+            "explained_by", "observed", "expected",
+        ],
+        "measured_flags": ["indirect", "common_factor", "weather"],
+        "derived": [
+            "strength", "evidence", "nontriviality", "usefulness", "trivial_rule",
+            "action_category", "hidden", "rank",
+        ],
+        "derived_flags": ["same_area", "house_context", "trivial"],
+        "measured_of_events": ["period_start", "period_end"],
+        "report": [
+            r"correlations\.\d+\.(findings|significance\..+)",
+            r"anomalies\.(anomalies|change_points|significance\..+)",
+            r"snapshot\.(findings|by_type\..+)",
+            r"settings\.(correlation|anomal|changepoint)(?!.*window)\w+",
+        ],
+    }  # fmt: skip
