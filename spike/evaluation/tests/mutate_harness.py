@@ -27,6 +27,8 @@ FOUND = [
 LIMIT = "self.spent(phase) + more > self._limits[phase]"
 TOTAL = " or self.spent() + more > self._total"
 WHOLE = "whole = type(number) is int and type(amount) is int"
+MARKED = "        _replace(self._mark, self._path.read_bytes())\n"
+BOOKED = '        _append(file, {"id": number, "phase": phase, "nano_usd": amount})\n'
 NEW_PRICE = "self._entries[number][::2] == (phase, False)"
 FAULTS = [
     (CLIENT, "mode & 0o077", "mode & 0o044"),
@@ -138,6 +140,38 @@ FAULTS = [
     (BUDGET, "usage.prompt > LONG_PROMPT", "False"),
     (BUDGET, "self.input + self.cache_read + self.cache_write", "self.input"),
     (BUDGET, "(100, 500, 10, 125)", "(100, 500, 10, 0)"),
+    (BUDGET, "if not _follows(self._entries, known):", "if False:"),
+    (BUDGET, "                self._entries = known  # the next", "                # the next"),
+    (BUDGET, "            self._check_mark()\n", ""),
+    (
+        BUDGET,
+        "            self._check_mark()\n",
+        "            self._entries or self._check_mark()\n",
+    ),
+    (BUDGET, "if _mark(start) != mark:", 'if len(start) != mark["bytes"]:'),
+    (BUDGET, "if _mark(start) != mark:", 'if _mark(start)["sha256"] != mark["sha256"]:'),
+    (BUDGET, "if _mark(start) != mark:", "if len(start) < len(_mark(start)):"),
+    (BUDGET, '.read_bytes()[: mark["bytes"]]', ".read_bytes()"),
+    (
+        BUDGET,
+        "        mark = json.loads(self",
+        "        if not self._mark.exists():\n            return\n        mark = json.loads(self",
+    ),
+    (BUDGET, BOOKED + MARKED, BOOKED),
+    (BUDGET, BOOKED + MARKED, MARKED + BOOKED),
+    (BUDGET, MARKED, "        if not self._entries[number][2]:\n    " + MARKED),
+    (BUDGET, MARKED, MARKED.replace("()", "().rpartition(b'{')[0]")),
+    (BUDGET, "self._mark = mark or path", "self._mark = path"),
+    (BUDGET, "return cls(path, budget, mark)", "return cls(path, budget)"),
+    (BUDGET, "        if mark.exists():\n", "        if False:\n"),
+    (BUDGET, "        _replace(mark, path.read_bytes())\n", '        _replace(mark, b"")\n'),
+    (BUDGET, 'new = path.with_name(f"{path.name}.new")', "new = path"),
+    (
+        BUDGET,
+        "        _append(file, _mark(ledger))\n",
+        "        file.write(json.dumps(_mark(ledger)))\n",
+    ),
+    (BUDGET, "    new.replace(path)", "    path.write_bytes(new.read_bytes())"),
     (HARNESS, "if not grant.tools <= set(listed) <=", "if not set(listed) <="),
     (HARNESS, "set(listed) <= grant.tools | {ALWAYS_LISTED}:", "set(listed):"),
     (HARNESS, "for name in sorted(grant.tools)", "for name in sorted(listed)"),
