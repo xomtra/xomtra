@@ -5,7 +5,8 @@ set -euo pipefail
 name=${1:-main}
 value="zzzz-PLAIN-ERASE-$RANDOM$RANDOM"
 here=$(cd "$(dirname "$0")" && pwd)
-count() { docker exec "b0-s3-$name" sh -c "grep -c -a -r '$value' /data | grep -v ':0' | wc -l"; }
+# grep of the image has no -a, so the volume files are read from outside the container
+count() { docker cp "b0-s3-$name:/data" - | { grep -c -a -F "$value" || true; }; }
 s3() {
   "${B0_PYTHON:-python}" -c "
 import sys; sys.path.insert(0, '$here')
@@ -24,5 +25,5 @@ after=$(count)
 "${B0_PYTHON:-python}" -c "
 import sys; sys.path.insert(0, '$here')
 from b0lib import result
-result('K6 volumes', passed=$before > 0 and $after == 0, files_before=$before, files_after_delete=$deleted, files_after_vacuum=$after)"
+result('K6 volumes', passed=$before > 0 and $after == 0, matches_before=$before, matches_after_delete=$deleted, matches_after_vacuum=$after)"
 [ "$before" -gt 0 ] && [ "$after" -eq 0 ]
