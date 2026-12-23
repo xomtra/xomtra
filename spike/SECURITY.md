@@ -17,12 +17,18 @@ they protect and must be tested before real data is read.
 |---|---|---|
 | Internal data in the public repository | scan before the push and in CI; only synthetic data here | in place |
 | Code of the spike in a release | test on images, workflows and imports | in place |
-| Writing to a source | read only accounts; the connector only sends `GET` to a fixed list of paths | planned |
+| Writing to a source | the connector of the backup server only sends `GET` to a fixed list of paths | in place |
+| Writing to a source with its account | read only accounts, checked in a lab before real data | planned |
+| The token reaches another host or a log | HTTPS with a verified certificate and no switch to turn it off, no redirect, no proxy, no token in an error | in place |
 | A stolen token starts operations | an account that may only read the chosen reports, checked in a lab before real data | planned |
-| Forged or damaged answers of a source | checked against a contract: an unknown column or a wrong type is refused, size and rows are limited | planned |
+| Forged or damaged answers of a source | checked against a contract: a missing column or a wrong type refuses the whole pull, an unknown column is dropped and reported; size, time and rows are limited | in place |
+| A report changed on the server | the connector takes only a signed list and compares the fingerprint of the SQL with it, before and after the pull; an older list is refused by its number; no other part of the dataset may change during the pull. Not seen: a change undone before the end, a result the server kept from an earlier run | partly |
+| A report approved for its SQL reads something else | the database, the parameters, the plan of the query and the inputs of the page join the fingerprint before real data, when the lab has shown what a server returns; until then only a change during the pull is seen | planned |
+| The account of the connector changes reports | an account without that right, checked in a lab before real data | planned |
 | Text of a source steers a model (prompt injection) | texts are data in marked fields, instructions come only from the server; no tool acts on them | planned |
 | Access across the sources | a joined result needs access to both sources | planned |
-| Secrets among the data | columns next to secrets are never read; a column without a confirmed meaning is shown to nobody | planned |
+| Secrets among the data | a column next to a secret is dropped when a report is read | in place |
+| A column nobody understands is shown | a column without a confirmed meaning is shown to nobody; the contract marks it, the server has to follow | planned |
 | Data kept too long | raw 30 days, cleaned 365 days, deleted after the spike (ADR 140) | planned |
 | Mixing with a home installation | an installation of its own with its own lake, secrets and tokens, no public access | planned |
 

@@ -118,3 +118,6 @@ Assistant, see [xomtra with ha-mcp](setup/with-ha-mcp.md).
 - Role *Reader* hides people, locations, cameras, locks and alarms only inside xomtra.
   Another MCP server in the same AI client can still show them
   ([with-ha-mcp.md](setup/with-ha-mcp.md)).
+- In `query_sql` one layer, the check of the query, keeps a role to its own views, and only
+  those views hide rows and columns. A role without this tool does not depend on it
+  ([security.md](security.md#one-layer-between-roles-accepted-risk)).
