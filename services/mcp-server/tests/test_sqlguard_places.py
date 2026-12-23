@@ -9,6 +9,7 @@ and needs a review and a row in docs/security.md. The trusted cursor has its own
 from __future__ import annotations
 
 import ast
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
@@ -28,7 +29,8 @@ from xomtra_mcp.reader_filter import CachedReaderFilter
 from xomtra_mcp.server import create_server
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "xomtra_mcp"
-DOC = Path(__file__).resolve().parents[3] / "docs" / "security.md"
+ROOT = Path(__file__).resolve().parents[3]
+DOC = ROOT / "docs" / "security.md"
 
 # Every method that opens the cursor with the policy views of a role.
 ROLE_CURSOR = {
@@ -75,22 +77,6 @@ OPEN = {"connect", "connect_local"}
 # The same name for the settings database (Postgres), not the lake.
 POSTGRES = {"psycopg2.connect"}
 LOOKUPS = {"getattr", "attrgetter", "methodcaller"}
-TESTS = (
-    "test_guard_refuses",
-    "test_reader_never_reaches_the_lake_tables",
-    "test_reader_answers_never_name_a_hidden_entity",
-    "test_pin_who_opens_the_trusted_cursor",
-    "test_pin_analysis_run_reads_of_mcp_code",
-    "test_the_connection_to_the_lake_is_pinned",
-    "test_who_reads_the_settings_and_calls_query_sql_is_pinned",
-    "test_core_functions_with_risky_names_are_denied_or_reviewed",
-    "test_lake_connection_functions_are_denied_or_reviewed",
-    "test_every_table_function_is_refused_in_from",
-    "test_locked_engine_refuses",
-    "test_lake_is_attached_read_only",
-    "test_values_of_the_caller_are_parameters",
-    "test_a_role_without_query_sql_is_refused",
-)
 
 
 def _modules() -> Iterator[tuple[str, ast.Module]]:
@@ -229,6 +215,18 @@ CALLS: list[tuple[str, dict[str, Any], int]] = [
 def test_values_of_the_caller_are_parameters(
     monkeypatch: pytest.MonkeyPatch, tool: str, arguments: dict[str, Any], marked: int, found: int
 ) -> None:
+    ran = _run(monkeypatch, tool, arguments, found)
+    assert ran
+    # The value reaches the engine, as a parameter, and the SQL is the same for any value.
+    assert any(MARK in str(params) for _, params in ran) == bool(marked)
+    other = {k: "x" if v == MARK else v for k, v in arguments.items()}
+    assert [sql for sql, _ in ran] == [s for s, _ in _run(monkeypatch, tool, other, found)]
+
+
+def _run(
+    monkeypatch: pytest.MonkeyPatch, tool: str, arguments: dict[str, Any], found: int
+) -> list[tuple[str, Any]]:
+    """What the tool sends to the engine: each statement with its parameters."""
     ran: list[tuple[str, Any]] = []
 
     class Cursor(MagicMock):
@@ -256,10 +254,7 @@ def test_values_of_the_caller_are_parameters(
         monkeypatch.setattr(data, "_rows", lambda _cur: [{}])
     access = Access(tools=frozenset({"*"}), views=VIEW_NAMES, known_views=VIEW_NAMES, max_rows=10)
     getattr(data, tool)(access, **arguments)
-    assert ran
-    assert not [sql for sql, _ in ran if "caller" in sql]
-    # The value did reach the engine, as a parameter.
-    assert any(MARK in str(params) for _, params in ran) == bool(marked)
+    return ran
 
 
 def test_every_data_tool_has_a_call_above() -> None:
@@ -287,9 +282,33 @@ async def test_a_role_without_query_sql_is_refused(tmp_path: Path) -> None:
     assert [(r.tool, r.decision) for r in audit.records] == [("query_sql", "denied")]
 
 
+def _asserts(fn: ast.AST) -> bool:
+    return any(
+        isinstance(n, ast.Assert)
+        or (
+            isinstance(n, ast.Attribute) and n.attr == "raises" and ast.unparse(n.value) == "pytest"
+        )
+        for n in ast.walk(fn)
+    )
+
+
 def test_the_places_and_their_tests_are_in_the_docs() -> None:
-    doc = DOC.read_text("utf-8")
-    tests = "\n".join(p.read_text("utf-8") for p in Path(__file__).parent.glob("test_*.py"))
-    for name in (*TESTS, "test_the_places_that_run_sql_for_a_caller_are_pinned"):
-        assert f"`{name}`" in doc, name
-        assert f"def {name}(" in tests, name
+    """Every test the section names exists once and asserts something; every place has one."""
+    section = DOC.read_text("utf-8").split("### One layer between roles")[1].split("\n## ")[0]
+    found: dict[str, list[ast.AST]] = {}
+    for path in [
+        *ROOT.glob("services/*/tests/test_*.py"),
+        *ROOT.glob("packages/*/tests/test_*.py"),
+    ]:
+        for node in ast.walk(ast.parse(path.read_text("utf-8"))):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                found.setdefault(node.name, []).append(node)
+    named = set(re.findall(r"`(test_\w+)`", section))
+    assert named
+    for name in named:
+        assert len(found.get(name, [])) == 1, name
+        assert _asserts(found[name][0]), name
+    rows = [r for r in section.splitlines() if r.startswith("|") and not r.startswith("|---")]
+    places = [r for r in rows if not r.startswith("| Place")]
+    assert len(places) == 5
+    assert all("`test_" in r for r in places), places
