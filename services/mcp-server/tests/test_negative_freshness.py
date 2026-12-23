@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import re
 import threading
+import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -33,7 +34,7 @@ from hacore.lake import connect_local, install_extensions
 from xomtra_mcp.audit import MemoryAuditSink
 from xomtra_mcp.config import Settings
 from xomtra_mcp.data import KNOWN_VIEWS, DataAccess
-from xomtra_mcp.freshness import Freshness
+from xomtra_mcp.freshness import TIMEOUT, Freshness
 from xomtra_mcp.identity import Identity
 from xomtra_mcp.policy import Access, Policy
 from xomtra_mcp.reader_filter import CachedReaderFilter, ReaderFilter
@@ -512,6 +513,10 @@ class FailingAges:
         duckdb.BinderException,
         duckdb.ConnectionException,
         duckdb.Error,
+        RuntimeError,
+        OSError,
+        MemoryError,
+        ValueError,
     ],
 )
 async def test_an_unreadable_age_neither_fails_a_tool_nor_is_silent(
@@ -524,6 +529,7 @@ async def test_an_unreadable_age_neither_fails_a_tool_nor_is_silent(
         for tool, args in ALL_TOOLS:
             result = await call(srv, tool, **args)
             if tool == "get_brief":
+                assert "could not be checked how current" in result["speech"]
                 continue
             assert result["data_freshness"]["status"] == "unknown", tool
             assert_fixed(result["data_freshness"])
@@ -575,3 +581,202 @@ async def test_a_closed_period_carries_no_warning(houses: dict[str, House]) -> N
             assert "data_freshness" not in result
         week = datetime.now(UTC).date() - 7 * D
         assert "data_freshness" not in await call(srv, "get_weekly_summary", week=str(week))
+
+
+# ---- regression tests of the findings N389 --------------------------------------------
+
+HIDES_TIME = Policy.parse(
+    {
+        "roles": {
+            "full": {"tools": ["*"], "views": ["*"]},
+            "hides": {
+                "tools": ["*"],
+                "views": ["*"],
+                "hide_columns": {"states": ["last_updated"], "catalog_entity": ["profiled_at"]},
+            },
+        }
+    }
+)
+
+
+@pytest.mark.parametrize("order", [("full", "hides"), ("hides", "full")])
+def test_a_hidden_time_column_is_left_out_also_from_the_cache(
+    houses: dict[str, House], order: tuple[str, str]
+) -> None:
+    """N389-1: roles that differ only in hidden columns never share an entry, and the
+    parts that remain are still read."""
+    with houses["active"].open() as data:
+        fresh = Freshness(data)
+        seen = {role: fresh.summary(access(HIDES_TIME, role))["parts"] for role in order * 2}
+    assert set(seen["full"]) == set(PART_VIEW)
+    assert set(seen["hides"]) == {"statistics", "analysis", "weekly"}
+    assert seen["hides"]["statistics"]["status"] == "ok"
+
+
+async def test_a_hidden_time_column_shows_in_no_tool(houses: dict[str, House]) -> None:
+    with houses["idle"].open() as data:
+        srv = server(data, "hides", policy=HIDES_TIME)
+        for tool in ("server_info", "search_catalog", "get_brief"):
+            said = str(told(tool, await call(srv, tool)))
+            assert "state change" not in said
+            assert "entity catalog" not in said
+            assert "ome data" not in said
+
+
+class Wrapped(FailingAges):
+    """The lake with a cursor whose statements are seen first by ``before``."""
+
+    def __init__(self, data: DataAccess, before: Any, *, opening: Any = None) -> None:
+        super().__init__(data, Exception())
+        self._before, self._opening = before, opening
+
+    @contextmanager
+    def role_cursor(self, access: Access) -> Iterator[Any]:
+        if self._opening is not None:
+            self._opening()
+        before = self._before
+        with self._data.role_cursor(access) as cur:
+
+            class Cursor:
+                def execute(self, sql: str, *args: Any) -> Any:
+                    before(sql)
+                    return cur.execute(sql, *args)
+
+                def interrupt(self) -> None:
+                    cur.interrupt()
+
+            yield Cursor()
+
+
+@pytest.mark.parametrize("where", ["opening", "statement"])
+def test_a_blocked_lake_delays_no_caller_beyond_the_limit(
+    houses: dict[str, House], where: str
+) -> None:
+    """N389-2: neither the first caller nor those that wait for its read; and the read
+    that ends late fills the cache."""
+    release = threading.Event()
+
+    def block(*_: Any) -> None:
+        release.wait(30)
+
+    with houses["active"].open() as data:
+        lake: Any = Wrapped(
+            data,
+            block if where == "statement" else lambda _: None,
+            opening=block if where == "opening" else None,
+        )
+        fresh = Freshness(lake)
+        who = access(Policy.load(), READER)
+        try:
+            started = time.monotonic()
+            with ThreadPoolExecutor(4) as pool:
+                fields = list(pool.map(lambda _: fresh.summary(who), range(4)))
+            assert time.monotonic() - started < TIMEOUT + 1.5
+            assert {f["status"] for f in fields} == {"unknown"}
+        finally:
+            release.set()
+        deadline = time.monotonic() + 10
+        while (field := fresh.summary(who))["status"] == "unknown":
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+    assert field["parts"]["states"]["age"] == "30 hours"
+
+
+@pytest.mark.parametrize("error", [duckdb.IOException, duckdb.InterruptException, OSError])
+async def test_one_unreadable_part_keeps_the_known_warning_of_others(
+    houses: dict[str, House], error: type[Exception]
+) -> None:
+    """N389-4."""
+
+    def fail(sql: str) -> None:
+        if "FROM catalog_entity" in sql:
+            raise error(INJECTION)
+
+    with houses["idle"].open() as data:
+        srv = server(Wrapped(data, fail), READER)  # type: ignore[arg-type]
+        parts = (await call(srv, "server_info"))["data_freshness"]["parts"]
+        speech = (await call(srv, "get_brief"))["speech"]
+    assert parts.pop("catalog") == {"status": "unknown"}
+    assert {p["status"] for p in parts.values()} == {"stale"}
+    assert "Home data may be out of date" in speech
+
+
+async def test_a_period_after_data_older_than_the_window_warns(tmp_path: Path) -> None:
+    """N389-6: the last data are 20 days old, the read window holds 14."""
+    old = {**OLD, "states": 20 * D, "statistics": 20 * D}
+    with build(tmp_path, "h", ages(old, old)).open() as data:
+        srv = server(data, READER)
+        for resolution in ("raw", "hour"):
+            result = await call(
+                srv,
+                "get_timeseries",
+                entity_id=VISIBLE,
+                start="19d",
+                end="15d",
+                resolution=resolution,
+            )
+            assert result["points"] == []
+            assert result["data_freshness"]["parts"]["states"]["age"] == "more than 14 days"
+        assert "for more than 14 days" in (await call(srv, "get_brief"))["speech"]
+
+
+@pytest.mark.parametrize("lagging", ["states", "statistics"])
+async def test_a_series_warns_only_about_its_own_source(tmp_path: Path, lagging: str) -> None:
+    """N389-7."""
+    now = {**OLD, "states": 1 * M, "statistics": 1 * H, lagging: 30 * H + 10 * M}
+    with build(tmp_path, "h", ages(now, now)).open() as data:
+        srv = server(data, READER)
+        for resolution, source in (("raw", "states"), ("hour", "statistics")):
+            result = await call(
+                srv, "get_timeseries", entity_id=VISIBLE, start="3d", resolution=resolution
+            )
+            assert result["source"].startswith(source)
+            field = result.get("data_freshness")
+            assert (set(field["parts"]) if field else set()) == {source} & {lagging}
+
+
+async def test_only_future_times_are_unknown_not_an_invented_age(tmp_path: Path) -> None:
+    """N389-8."""
+    ahead = dict.fromkeys(OLD, -10 * D)
+    with build(tmp_path, "h", ages(ahead, ahead)).open() as data:
+        field = (await call(server(data, READER), "server_info"))["data_freshness"]
+    assert field["status"] == "unknown"
+    assert set(map(str, field["parts"].values())) == {"{'status': 'unknown'}"}
+
+
+@pytest.mark.parametrize(
+    ("table", "column", "part", "status"),
+    [
+        ("silver.states", "last_updated", "states", "unknown"),
+        ("silver.statistics", "period_start", "statistics", "unknown"),
+        ("catalog.analysis_run", "finding_type", "analysis", "not_yet"),
+    ],
+)
+async def test_a_missing_column_is_silent_only_for_the_run_record(
+    tmp_path: Path, table: str, column: str, part: str, status: str
+) -> None:
+    """N389-10: a renamed time column must not end the watch without a word."""
+    house = build(tmp_path, "h", ages(OLD, OLD))
+    con = connect_local(*house.paths, extension_dir=EXT)
+    con.execute(f"ALTER TABLE lake.{table} RENAME COLUMN {column} TO renamed")
+    con.close()
+    with house.open() as data:
+        parts = (await call(server(data, READER), "server_info"))["data_freshness"]["parts"]
+    assert parts.pop(part) == {"status": status}
+    assert {p["status"] for p in parts.values()} == {"stale"}
+
+
+def test_only_the_run_record_is_read_outside_the_views(houses: dict[str, House]) -> None:
+    """What is really sent: the lake itself is named only for the time of the last run."""
+    sent: list[str] = []
+    for name in ("idle", "ancient"):
+        with houses[name].open() as data:
+            fresh = Freshness(Wrapped(data, sent.append))
+            fresh.summary(access(Policy.load(), READER))
+            fresh.summary(access(policy_with(["states"]), "some"))
+    outside = {s for s in sent if "lake." in s}
+    assert outside == {
+        "SELECT max(run_at) FROM lake.catalog.analysis_run WHERE run_at >= $since "
+        "AND run_at <= $until AND finding_type = 'correlation'"
+    }
+    assert any("FROM states" in s for s in sent)
