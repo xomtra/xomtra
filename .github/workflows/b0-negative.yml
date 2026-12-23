@@ -17,6 +17,7 @@ concurrency:
 env:
   B0_PYTHON: /tmp/v20/bin/python
   B0_SESSION: b0lib:open_session
+  B0_ASK: b0lib:ask
   B0_CATALOGS: "30"
   B0_SCALE: "0.05"
   B0_DAYS: "30"
@@ -56,6 +57,13 @@ jobs:
         run: b0/negative/stand_up.sh main 5432 8333 && $B0_PYTHON b0/negative/hidden.py settle "$B0_STAND"
       - name: Attempts
         run: $B0_PYTHON -m pytest -q --tb=line --confcutdir=b0/negative -c /dev/null --rootdir=b0/negative b0/negative/test_negative.py b0/negative/test_hidden.py -k "test_hidden or (${{ matrix.select }})"
+      - name: Network rule of the query process
+        if: matrix.part == 'faults' && !cancelled()
+        run: |
+          mkdir -p /tmp/q && cp -r b0 "$HOME/.duckdb" /tmp/q/ && cp "$B0_STAND" /tmp/q/stand.json
+          chmod o+x "$HOME" && b0/egress.sh b0query && sudo chown -R b0query /tmp/q
+          $B0_PYTHON b0/negative/egress.py open
+          sudo -u b0query env HOME=/tmp/q B0_WORK=/tmp/q B0_STAND=/tmp/q/stand.json PYTHONPATH=/tmp/q/b0:/tmp/q/b0/negative $B0_PYTHON /tmp/q/b0/negative/egress.py blocked
       - name: Results
         if: always()
         run: $B0_PYTHON b0/negative/report.py /tmp/results.json | tee -a "$GITHUB_STEP_SUMMARY"

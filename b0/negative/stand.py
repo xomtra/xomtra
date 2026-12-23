@@ -55,6 +55,7 @@ class Setup:
     foreign: str
     hardened: bool = True
     writable: bool = False
+    via: str = "direct"  # how SQL gets into the session: direct, ask or loose
     facts: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -118,6 +119,22 @@ class Setup:
                 f"(DATA_PATH '{entry['data_path']}', META_SCHEMA '{entry['schema']}')"
             )
         return con
+
+    def sql(self, con: duckdb.DuckDBPyConnection, text: str) -> list[Any]:
+        """Runs SQL of the attacker: straight, or through the only way in the setup offers."""
+        if self.via == "direct":
+            return con.execute(text).fetchall()
+        if self.via == "ask":
+            name = os.environ.get("B0_ASK") or self.stand.get("ask", "b0lib:ask")
+            return session_function(name)(con, text)
+        # The fault: an ask() that pastes the text into a statement of its own.
+        try:
+            return con.execute(text).fetchall()
+        except duckdb.Error as error:
+            try:
+                return con.execute(f"SELECT * FROM ({text})").fetchall()
+            except duckdb.Error:
+                raise error from None
 
     def duck_admin(self, codes: list[str]) -> duckdb.DuckDBPyConnection:
         con = duckdb.connect()

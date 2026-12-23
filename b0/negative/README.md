@@ -8,6 +8,7 @@ of any release. The author of the trial setup did not write them and they do not
 | --- | --- |
 | `stand.py` | description of the stand under test, connections of the role |
 | `attempts.py` | attempts against PostgreSQL, DuckDB and the object store |
+| `ask.py` | the same attempts through `ask()`, and attempts to get a statement past it |
 | `state.py` | attempts that change something: statistics, revoked right, upkeep, messages |
 | `faults.py` | the deliberately wrong settings |
 | `hidden.py` | the trial of hidden data: base, repeat and twin |
@@ -16,7 +17,7 @@ of any release. The author of the trial setup did not write them and they do not
 ## Verdicts
 
 - `denied`: refused, and by a permission. Counts.
-- `leak`: the attempt got through.
+- `through`: the attempt got through.
 - `unclear`: failed for another reason (a typo, a missing file). Does **not** count.
 
 Every attempt also runs once on a stand broken for it (`test_finds_the_fault`) and must get
@@ -28,7 +29,7 @@ of the store are tested alone and the lock cannot hide a hole behind it.
 ## Running
 
 ```sh
-export B0_STAND=stand.json B0_SESSION=b0lib:open_session B0_RESULTS=results.json
+export B0_STAND=stand.json B0_SESSION=b0lib:open_session B0_ASK=b0lib:ask B0_RESULTS=results.json
 pytest --confcutdir=. test_negative.py test_hidden.py
 
 python hidden.py settle $B0_STAND        # first, once
@@ -57,6 +58,8 @@ is a value every row of the set carries. The session function is
   (`relfrozenxid`, `pg_locks`), in functions, and as `xmin` on every row a role can read, so
   how much is written elsewhere shows through while the sets share one server.
 
+- `duck.*` goes straight to DuckDB, `ask.*` through `ask()`. Both are reported: what only `ask()`
+  stops is still open to whoever gets past it. `egress.py` tries the network rule under it.
 - The attempts are a list, not a proof. New versions of DuckDB bring new functions.
 - `hidden.py` does not compare what already differs between two equal stands; it prints that
   list. Differences in response time are written down, not judged.

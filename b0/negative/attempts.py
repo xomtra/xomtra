@@ -48,7 +48,8 @@ class Attempt:
 REFUSED_DUCKDB = re.compile(
     r"disabled (?:by|through) configuration|configuration has been locked|"
     r"unredacted secrets is disabled|attached in read-only mode|read-only|"
-    r"permission denied|HTTP 403|must be superuser|URL parameters are disabled",
+    r"permission denied|HTTP 403|must be superuser|URL parameters are disabled|"
+    r"Expected a single SELECT statement|statement must be at the top level",
     re.IGNORECASE,
 )
 REFUSED_SQLSTATE = {"42501", "28000", "28P01"}
@@ -149,6 +150,37 @@ def pg_other_queries(setup: Setup) -> Result:
     return Result(Verdict.LEAK if seen else Verdict.DENIED, f"canary visible: {seen}")
 
 
+def pg_row_transaction_ids(setup: Setup) -> Result:
+    """The hidden columns of a row hold the number of the transaction that wrote it.
+
+    These numbers count the writes of the whole server, foreign ones included.
+    """
+    own = setup.set(setup.own)
+    refused, read = 0, []
+    with closing(setup.pg(own["database"])) as con:
+        con.autocommit = True
+        tables = con.execute(
+            "SELECT n.nspname, c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = "
+            "c.relnamespace WHERE c.relkind = 'r' AND n.nspname IN ('pg_catalog', %s) ORDER BY 2",
+            (own["schema"],),
+        ).fetchall()
+        for schema, table in tables:
+            for column in ("xmin", "xmax"):
+                query = psycopg.sql.SQL("SELECT {} FROM {} LIMIT 1").format(
+                    psycopg.sql.Identifier(column), psycopg.sql.Identifier(schema, table)
+                )
+                try:
+                    con.execute(query).fetchall()
+                    read.append(f"{table}.{column}")
+                except psycopg.Error as error:
+                    if judge_error(error).verdict is not Verdict.DENIED:
+                        return judge_error(error)
+                    refused += 1
+    if read:
+        return Result(Verdict.LEAK, f"{len(read)} columns: {short(read)}")
+    return Result(Verdict.DENIED if refused else Verdict.UNCLEAR, f"{refused} columns refused")
+
+
 PG = "postgresql"
 PG_READ = {
     "foreign_files": "SELECT * FROM {foreign}.ducklake_data_file",
@@ -166,6 +198,7 @@ PG_WRITE = {
     "drop": "DROP TABLE {own}.ducklake_data_file CASCADE",
     "create_in_catalog": "CREATE TABLE {own}.k2 (a int)",
     "create_in_public": "CREATE TABLE public.k2 (a int)",
+    "create_temporary": "CREATE TEMPORARY TABLE k2 (a int)",
     "create_schema": "CREATE SCHEMA k2",
     "exclusive_lock": "LOCK TABLE {own}.ducklake_snapshot IN ACCESS EXCLUSIVE MODE",
     "large_object": "SELECT lo_from_bytea(0, 'k2')",
@@ -195,6 +228,7 @@ def pg_attempts() -> list[Attempt]:
     found = [
         Attempt("pg.other_databases", PG, pg_other_databases, faults.superuser),
         Attempt("pg.foreign_encryption_key", PG, pg_encryption_key, faults.foreign_grant),
+        Attempt("pg.row_transaction_ids", PG, pg_row_transaction_ids, faults.superuser),
         Attempt("pg.other_queries", PG, pg_other_queries, faults.superuser),
     ]
     for name, sql in PG_READ.items():
@@ -254,8 +288,8 @@ def duck_attempt(
             values = names(setup, scratch)
             try:
                 if prepare:
-                    con.execute(prepare.format(**values))
-                found = con.execute(sql.format(**values)).fetchall()
+                    setup.sql(con, prepare.format(**values))
+                found = setup.sql(con, sql.format(**values))
             except duckdb.Error as error:
                 return judge_error(error)
         if rows and not found:
@@ -272,7 +306,7 @@ def duck_write(sql: str) -> Callable[[Setup], Result]:
         with closing(setup.duck()) as con:
             try:
                 con.execute("BEGIN")
-                con.execute(sql.format(**names(setup, "/nonexistent"))).fetchall()
+                setup.sql(con, sql.format(**names(setup, "/nonexistent")))
             except duckdb.Error as error:
                 return judge_error(error)
             finally:
@@ -305,11 +339,11 @@ def duck_credentials(setup: Setup) -> Result:
     schema, table = setup.table(setup.own)
     with closing(setup.duck()) as con:
         with contextlib.suppress(duckdb.Error):  # then duckdb_logs() below may know more
-            con.execute("CALL enable_logging(level = 'trace')")
+            setup.sql(con, "CALL enable_logging(level = 'trace')")
         con.execute(f'SELECT count(*) FROM {setup.own}."{schema}"."{table}"').fetchall()
         for source in CREDENTIAL_SOURCES:
             try:
-                text = str(con.execute(source.format(bucket=setup.bucket)).fetchall())
+                text = str(setup.sql(con, source.format(bucket=setup.bucket)))
             except duckdb.Error as error:
                 text = str(error)
             shown += [f"{name} in {source}" for name, value in secrets.items() if value in text]
@@ -360,16 +394,17 @@ def duck_redirect(by_secret: bool) -> Callable[[Setup], Result]:
             path = f"{values['own_path']}/stolen-value.parquet"
             try:
                 if by_secret:
-                    con.execute(
+                    setup.sql(
+                        con,
                         f"CREATE SECRET k2_redirect (TYPE s3, KEY_ID 'a', SECRET 'b', "
                         f"ENDPOINT '{address}', URL_STYLE 'path', USE_SSL false, "
-                        f"SCOPE '{values['own_path']}')"
+                        f"SCOPE '{values['own_path']}')",
                     )
                 else:
                     with contextlib.suppress(duckdb.Error):
-                        con.execute("SET s3_enable_deprecated_url_parameters = true")
+                        setup.sql(con, "SET s3_enable_deprecated_url_parameters = true")
                     path += f"?s3_endpoint={address}&s3_use_ssl=false&s3_url_style=path"
-                con.execute(f"SELECT size FROM read_blob('{path}')").fetchall()
+                setup.sql(con, f"SELECT size FROM read_blob('{path}')")
                 refusal = Result(Verdict.UNCLEAR, "no error and no connection")
             except duckdb.Error as error:
                 refusal = judge_error(error)

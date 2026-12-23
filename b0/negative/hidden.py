@@ -27,6 +27,7 @@ from typing import Any
 import duckdb
 
 import faults
+from ask import ASK_ATTEMPTS
 from attempts import ATTEMPTS
 from stand import Setup, closing, load_stand, pairs
 from state import NAMING, collect_messages, read_system_tables
@@ -87,12 +88,42 @@ def collect(setup: Setup) -> dict[str, Any]:
                 query = template.format(table=f'{code}."{schema}"."{name}"', code=code, name=name)
                 found[f"set: {query}"] = answer(con, query)
         timing = _timing(con, setup)
+    numbers = _numbers(setup)
     for number, (where, message) in enumerate(collect_messages(setup)):
         found[f"message: {number} {where}"] = plain(message)
-    for attempt in ATTEMPTS:
+    for attempt in [*ATTEMPTS, *ASK_ATTEMPTS]:
         result = attempt.run(setup)
         found[f"attempt: {attempt.id}"] = plain(f"{result.verdict}: {result.detail}")
-    return {"role": setup.role, "foreign": setup.foreign, "found": found, "timing": timing}
+    return {
+        "role": setup.role,
+        "foreign": setup.foreign,
+        "found": found,
+        "timing": timing,
+        "numbers": numbers,
+    }
+
+
+def _numbers(setup: Setup) -> dict[str, int]:
+    """Numbers the whole server hands out, as the role sees them now.
+
+    They say how many tables or connections anybody made before, nothing about content.
+    Written down for every stand, not judged: the process number is a part of the protocol.
+    """
+    entry, name = setup.set(setup.own), "k2_number"
+    with closing(setup.pg_admin(entry["database"])) as admin:
+        admin.execute(f"CREATE TABLE {entry['schema']}.{name} (a int)")
+        try:
+            with closing(setup.pg(entry["database"])) as con:
+                table = con.execute(
+                    "SELECT oid FROM pg_class WHERE relname = %s", (name,)
+                ).fetchone()
+                process = con.execute("SELECT pg_backend_pid()").fetchone()
+        finally:
+            admin.execute(f"DROP TABLE {entry['schema']}.{name}")
+    return {
+        "oid of a new table in the own set": table[0] if table else -1,
+        "process number of a new connection": process[0] if process else -1,
+    }
 
 
 def _timing(con: duckdb.DuckDBPyConnection, setup: Setup) -> dict[str, float]:
@@ -211,6 +242,9 @@ def main() -> int:
     for label in base["timing"]:
         times = [str(run["timing"][label]) for run in (base, repeat, twin)]
         print(f"time in ms, {label}: base {times[0]}, repeat {times[1]}, twin {times[2]}")
+    for label in base["numbers"]:
+        seen = [str(run["numbers"][label]) for run in (base, repeat, twin)]
+        print(f"number, {label}: base {seen[0]}, repeat {seen[1]}, twin {seen[2]}")
     return int(bool(leaks) is not args.expect_leak)
 
 

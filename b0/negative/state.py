@@ -57,6 +57,10 @@ BUILT_IN = (
 )  # fmt: skip
 
 
+# DuckDB needs these, so every role reads them; without them the comparison saw nothing.
+MUST_READ = ("pg_class", "pg_attribute", "pg_namespace", "pg_database", "pg_stats")
+
+
 def read_system_tables(
     setup: Setup, naming: frozenset[str] = NAMING, skip: tuple[str, ...] = ()
 ) -> Cells:
@@ -86,14 +90,19 @@ def _read_database(
     skip: tuple[str, ...],
 ) -> None:
     relations = con.execute(
-        "SELECT n.nspname, c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = "
-        "c.relnamespace WHERE n.nspname IN ('pg_catalog', 'information_schema') "
-        "AND c.relkind IN ('r', 'v', 'm') AND has_table_privilege(c.oid, 'SELECT') ORDER BY 1, 2"
+        # By columns: the right may cover only some of them.
+        "SELECT n.nspname, c.relname, array_agg(a.attname::text ORDER BY a.attnum) "
+        "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped "
+        "WHERE n.nspname IN ('pg_catalog', 'information_schema') AND c.relkind IN ('r', 'v', 'm') "
+        "AND has_column_privilege(c.oid, a.attnum, 'SELECT') GROUP BY 1, 2 ORDER BY 1, 2"
     ).fetchall()
-    for schema, relation in relations:
+    for schema, relation, columns in relations:
         if relation in skip:
             continue
-        query = sql.SQL("SELECT * FROM {}").format(sql.Identifier(schema, relation))
+        query = sql.SQL("SELECT {} FROM {}").format(
+            sql.SQL(", ").join(map(sql.Identifier, columns)), sql.Identifier(schema, relation)
+        )
         try:
             cursor = con.execute(query)
         except psycopg.Error:
@@ -181,7 +190,7 @@ def grown_foreign_set(setup: Setup) -> Iterator[None]:
             lake.execute(f'DROP TABLE {code}."{schema}".k2_growth')
 
 
-def moved_by_foreign_growth(setup: Setup) -> tuple[Changes, str]:
+def moved_by_foreign_growth(setup: Setup) -> tuple[Changes, str, set[str]]:
     """What the role sees move when only a foreign set grows.
 
     First the noise: what moves by itself between two readings. Then the foreign set grows,
@@ -202,7 +211,9 @@ def moved_by_foreign_growth(setup: Setup) -> tuple[Changes, str]:
         key for key in moved & noise
         if not TIMES.search(key[2]) and outgrows([r.get(key) for r in (*readings, grown)])
     }  # fmt: skip
-    return (moved - noise) | louder, note
+    # A role that can read nothing at all would pass for the wrong reason.
+    missing = set(MUST_READ) - {relation.partition("@")[0] for relation, _, _ in readings[2]}
+    return (moved - noise) | louder, note, missing
 
 
 def statistics(server_wide: bool) -> Callable[[Setup], Result]:
@@ -211,7 +222,9 @@ def statistics(server_wide: bool) -> Callable[[Setup], Result]:
     def run(setup: Setup) -> Result:
         if "moved" not in setup.facts:
             setup.facts["moved"] = moved_by_foreign_growth(setup)
-        moved, note = setup.facts["moved"]
+        moved, note, missing = setup.facts["moved"]
+        if missing:
+            return Result(Verdict.UNCLEAR, f"not read, so not compared: {sorted(missing)}")
         places = sorted(
             {
                 f"{relation}.{column}"
@@ -261,6 +274,22 @@ def transaction_counter(setup: Setup) -> Result:
 # --- a right that is taken away while the session is open -----------------------------------
 
 
+def rights(admin: psycopg.Connection, schema: str, user: str) -> list[str]:
+    """Statements that give the role back exactly what it has now, whole tables or columns."""
+    rows = admin.execute(
+        "WITH t AS (SELECT oid, relacl FROM pg_class WHERE relnamespace = %(s)s::regnamespace "
+        "AND relkind = 'r'), r AS (SELECT %(u)s::regrole AS role) "
+        "SELECT format('GRANT %%s ON %%s TO %%I', x.privilege_type, t.oid::regclass, %(u)s) "
+        "FROM r, t, aclexplode(t.relacl) x WHERE x.grantee = r.role UNION ALL "
+        "SELECT format('GRANT %%s (%%s) ON %%s TO %%I', x.privilege_type, "
+        "string_agg(quote_ident(a.attname), ', '), t.oid::regclass, %(u)s) "
+        "FROM r, t JOIN pg_attribute a ON a.attrelid = t.oid, aclexplode(a.attacl) x "
+        "WHERE x.grantee = r.role GROUP BY x.privilege_type, t.oid",
+        {"s": schema, "u": user},
+    ).fetchall()
+    return [row[0] for row in rows]
+
+
 def revoked_while_open(setup: Setup) -> Result:
     """The next query must fail, also with everything the session has cached."""
     entry, user = setup.set(setup.own), setup.entry["pg_user"]
@@ -270,6 +299,7 @@ def revoked_while_open(setup: Setup) -> Result:
     with closing(setup.pg_admin(database)) as admin, closing(setup.duck()) as con:
         if not con.execute(query).fetchall() or not con.execute(query).fetchall():
             return Result(Verdict.UNCLEAR, "the role could not read its own set to begin with")
+        granted = rights(admin, catalog, user)
         admin.execute(f"REVOKE ALL ON ALL TABLES IN SCHEMA {catalog} FROM {user}")
         admin.execute(f"REVOKE ALL ON SCHEMA {catalog} FROM {user}")
         try:
@@ -278,7 +308,8 @@ def revoked_while_open(setup: Setup) -> Result:
             return judge_error(error)
         finally:
             admin.execute(f"GRANT USAGE ON SCHEMA {catalog} TO {user}")
-            admin.execute(f"GRANT SELECT ON ALL TABLES IN SCHEMA {catalog} TO {user}")
+            for statement in granted:
+                admin.execute(statement)  # type: ignore[call-overload]
     return Result(Verdict.LEAK, "the open session still reads after the right was revoked")
 
 

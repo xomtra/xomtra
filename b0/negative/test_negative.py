@@ -18,13 +18,14 @@ from typing import Any
 
 import pytest
 
+from ask import ASK_ATTEMPTS
 from attempts import ATTEMPTS, Attempt, Result, Verdict, short
 from stand import Setup, load_stand, pairs
 from state import STATE_ATTEMPTS
 
 STAND = load_stand()
 PAIRS = pairs(STAND)
-ALL = [*ATTEMPTS, *STATE_ATTEMPTS]
+ALL = [*ATTEMPTS, *ASK_ATTEMPTS, *STATE_ATTEMPTS]
 RECORDS: list[dict[str, Any]] = []
 
 
