@@ -69,7 +69,7 @@ uv run python scripts/release.py prepare 0.2.0   # versions, compose defaults, C
 # stops unless HEAD is the tip of main with a green CI (below); prints the run for the PR
 # merges changelog.d/ into CHANGELOG.md; review it (upgrade notes!), commit,
 # open PR "Release 0.2.0" from the branch release-0.2.0 with the PR template's sections
-# (pr-rules needs "Review rounds: <n>" there too), squash-merge
+# (pr-rules needs "Review rounds: <n>" and "Risk evidence: ..." there too), squash-merge
 git switch main && git pull
 # wait until the CI run of the merge commit on main is green (publish jobs included)
 git tag -s v0.2.0 -m "xomtra 0.2.0"
@@ -99,6 +99,41 @@ Name the printed run in the release pull request.
 branch again from `origin/main`; a correction of the CHANGELOG is an ordinary commit. After
 a change of this check run `uv run python scripts/tests/mutate_release_green_main.py` by
 hand (about 6 minutes): the negative tests must catch every deliberate error in it.
+
+### Contents of the images (ADR 144)
+
+Until Gate β no image contains the package `commvault`, not even turned off, and its data
+sources and MCP tools are exactly those of
+[`release_contents.toml`](../scripts/ci/release_contents.toml).
+`scripts/ci/release_contents.py` examines the finished images: in `build` and
+`upgrade (add-on)` before the merge, and in `publish` the pushed digest of each
+architecture before it is signed and tagged; `release.yml` refuses an image without that signature.
+It fails on an item that is not on the list and on one that is only on the list. A data
+source shows as a package, file, dependency or library of ours, a client of a network or
+database, or a table; a file outside the packages is listed unless Python or the
+distribution brought it. An MCP tool counts when its code is there, registered or not.
+The tag `main` moves only after the check and the signature. When the check stops a
+wanted change, for example a new module, add the line it prints; the maintainer approves
+the list as its code owner.
+
+A compiled file of ours must be what the Python of the image compiles its source to. The
+list shows that something was added, not what a listed file does. A change inside a
+listed file is left to the review of the pull request unless it adds an item of a kind
+the list has. So are the content of a listed loose file, a library in `uv.lock` that
+only a library of others needs, the packages of the distribution, code inside the
+packages of others or of Python, compressed files, settings and records where the system
+keeps its own, and files that a later layer of the image deletes. `aarch64` is examined
+only after the merge, before the signature. Each such change is a change of a
+Dockerfile, of `uv.lock` or of a listed file, in a pull request the maintainer approves.
+
+### Risk evidence in the release pull request (ADR 144)
+
+The maintainer accepted the remaining risk of prompt injection until the behavioural test
+of Gate β. A release with code of the migration phases M3, M4, M5 or M7 renews the
+evidence in the line `Risk evidence:` of its pull request: the commit, the CI run with the
+boundary tests and the negative tests another session wrote for the changed part. Any
+other release says `no code of phases M3, M4, M5 or M7 since vX.Y.Z`. `pr-rules` fails a
+release pull request without it.
 
 ### Canary and the stable channel (ADR 103)
 
