@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 TTL = 60.0
 TIMEOUT = 2.0
+MAX_KEYS = 64  # accesses kept before expired entries are dropped
 # Values from the future (a wrong clock in Home Assistant) are ignored.
 FUTURE_TOLERANCE = timedelta(minutes=5)
 
@@ -174,18 +175,32 @@ class Freshness:
             tuple(sorted(access.allow_entities)),
         )
 
+    def now(self) -> datetime:
+        return self._clock()
+
     def parts(self, access: Access) -> dict[str, Part]:
-        """The judged parts the role may see; read at most once per TTL per access."""
+        """The judged parts the role may see; read at most once per TTL per access. A
+        caller waits for a read in progress at most the read's own limit; then its parts
+        read ``unknown`` (a read stuck where the interrupt does not reach)."""
         key = self._key(access)
         with self._lock:
+            now = time.monotonic()
+            if len(self._cache) > MAX_KEYS:  # drop expired entries of other accesses
+                for k in [k for k, (until, _) in self._cache.items() if until <= now]:
+                    del self._cache[k]
+                    self._locks.pop(k, None)
             lock = self._locks.setdefault(key, threading.Lock())
-        with lock:
+        if not lock.acquire(timeout=self._timeout):
+            return {n: Part("unknown") for n in self._names(access)}
+        try:
             hit = self._cache.get(key)
             if hit is not None and hit[0] > time.monotonic():
                 raw = hit[1]
             else:
                 raw = self._read(access)
                 self._cache[key] = (time.monotonic() + self._ttl, raw)
+        finally:
+            lock.release()
         return judge(raw, self._clock())
 
     def field(self, access: Access, names: Iterable[str]) -> dict[str, Any] | None:
@@ -201,8 +216,12 @@ class Freshness:
         """``data_freshness`` for server_info: every part the role may see, always."""
         return describe(self.parts(access), self._clock())
 
+    @staticmethod
+    def _names(access: Access) -> list[str]:
+        return [n for n in PARTS if access.can_view(_SQL[n][0])]
+
     def _read(self, access: Access) -> dict[str, Part]:
-        names = [n for n in PARTS if access.can_view(_SQL[n][0])]
+        names = self._names(access)
         if not names:
             return {}
         now = self._clock()
@@ -214,7 +233,7 @@ class Freshness:
                     return {n: self._one(cur, n, now) for n in names}
                 finally:
                     timer.cancel()
-        except duckdb.Error as err:
+        except Exception as err:
             logger.info("Data freshness not read: %s", type(err).__name__)
             return {n: Part("unknown") for n in names}
 
@@ -242,7 +261,7 @@ class Freshness:
                 if anything is None:
                     return Part("not_yet")
                 return Part("stale", now - timedelta(days=days), beyond=True)
-        except duckdb.CatalogException:
+        except (duckdb.CatalogException, duckdb.BinderException):
             # A run record or column that an older lake does not have yet.
             return Part("not_yet")
         if last.tzinfo is None:

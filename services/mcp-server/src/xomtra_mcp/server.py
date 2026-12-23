@@ -14,7 +14,7 @@ import inspect
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 from fastmcp import FastMCP
@@ -287,6 +287,7 @@ def create_server(
     guidelines: Guidelines | None = None,
     access: AccessStore | None = None,
     reader_filter: CachedReaderFilter | None = None,
+    freshness: Freshness | None = None,
 ) -> FastMCP:
     guidelines = guidelines or build_guidelines(settings)
     with_guidelines = guidelines_attacher(guidelines)
@@ -311,7 +312,8 @@ def create_server(
     )
 
     ha_status = HAStatusSource(settings)
-    freshness = Freshness(data) if data is not None else None
+    if freshness is None and data is not None:
+        freshness = Freshness(data)
 
     @mcp.custom_route("/healthz", methods=["GET"], include_in_schema=False)
     async def healthz(_: Request) -> JSONResponse:
@@ -573,10 +575,12 @@ def register_data_tools(
         get_weekly_summary."""
         # ADR 135 point 6: the warning goes into speech, no extra field.
         states = (await asyncio.to_thread(fresh.parts, current_access())).get("states")
-        age = None
+        age, beyond = None, False
         if states is not None and states.status == "stale" and states.last is not None:
-            age = datetime.now(UTC) - states.last
-        result: dict[str, Any] = await run(data.get_brief, period=period, states_age=age)
+            age, beyond = fresh.now() - states.last, states.beyond
+        result: dict[str, Any] = await run(
+            data.get_brief, period=period, states_age=age, states_beyond=beyond
+        )
         # The guidelines travel with the briefing: their voice section shapes how it is said.
         return await with_guidelines(result)
 

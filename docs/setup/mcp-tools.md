@@ -35,7 +35,41 @@ them by entity name and area, and a note when the last analysis is older than
 mentions no finding, entities hidden by the role never appear, and the findings it
 names are read under the role's row limit (the counts cover all visible findings).
 Values are spoken only for measurements. Remove the tool
-from a role in the policy file to turn it off for that role.
+from a role in the policy file to turn it off for that role. When the stored state
+changes are older than their threshold (below), it adds a sentence on that too; the
+warnings always fit into the five sentences.
+
+## How current the data are
+
+xomtra tells the assistant when the data an answer rests on may be out of date (ADR 135).
+It reads five times, each only through the caller's own views, so a role learns nothing
+about entities or views it may not see:
+
+| Part | Time | Out of date after | Needs the view |
+| --- | --- | --- | --- |
+| `statistics` | newest hourly statistic | 3 h 30 min | `statistics` |
+| `states` | newest state change | 2 h while the statistics lag too, otherwise 12 h (a quiet home) | `states` |
+| `analysis` | last run of the correlations | 36 h | `catalog_finding` |
+| `catalog` | newest catalog profile | 36 h | `catalog_entity` |
+| `weekly` | newest weekly snapshot | 8 days | `catalog_finding_weekly` |
+
+A result carries a top-level field `data_freshness` with `status` (`stale` or
+`unknown`), the parts with their status and age (hours, over 48 hours days) and a
+fixed sentence in `note`. `server_info` always carries it (also `ok`); a data tool only
+when a part it relies on lags: `query_sql` states, statistics and analysis;
+`get_timeseries` states and statistics, only when the period asked for ends after the
+last stored data; `get_findings` analysis; `get_weekly_summary` weekly, only for the
+latest week; `search_catalog` and `describe_entity` catalog and states. `ha_overview`,
+`whoami` and `list_views` carry none. A part with nothing yet (a new installation) reads
+`not_yet` and gives no warning; a read that fails or takes over 2 seconds reads
+`unknown` and never fails the tool. The times are cached for 60 seconds per role. The
+field is a fact; a rule in the start profiles that tells the assistant to mention it
+follows with an upgrade of the audit database (ADR 135, part 2).
+
+Limit: once data flow again, the field disappears, although the hours of the outage
+may be missing. The stream catches up from Home Assistant's history only as far as its
+recorder still keeps it (10 days by default); beyond that, load the gap with
+`xomtra-ingest backfill`.
 
 ## Catalog
 

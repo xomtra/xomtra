@@ -1,5 +1,7 @@
 """How old the data are that a role reads (ADR 135)."""
 
+import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import timedelta
@@ -10,7 +12,9 @@ import duckdb
 import pytest
 
 from hacore.lake import connect_local
+from xomtra_mcp.audit import MemoryAuditSink
 from xomtra_mcp.brief import MAX_SENTENCES, compose
+from xomtra_mcp.config import Settings
 from xomtra_mcp.data import DataAccess
 from xomtra_mcp.freshness import (
     STATES_QUIET_AFTER,
@@ -20,7 +24,8 @@ from xomtra_mcp.freshness import (
     describe,
     judge,
 )
-from xomtra_mcp.policy import Access
+from xomtra_mcp.policy import Access, Policy
+from xomtra_mcp.server import create_server
 
 from .conftest import EXT, NOW
 from .test_data_tools import READER, call, server
@@ -145,10 +150,13 @@ def test_lagging_lake_fills_the_field(data: DataAccess) -> None:
 
 
 def test_values_from_the_future_are_ignored(data: DataAccess) -> None:
+    # Seen from a day earlier, every row of the last day lies in the future.
     clock = _at(timedelta(days=-1))
     states = Freshness(data, clock=clock).parts(_access())["states"]
+    assert states.status == "ok"
     assert states.last is not None
     assert states.last <= clock() + timedelta(minutes=5)
+    assert states.last < NOW - timedelta(hours=23)
 
 
 def test_empty_lake_is_not_yet(tmp_path: Path) -> None:
@@ -164,17 +172,74 @@ def test_empty_lake_is_not_yet(tmp_path: Path) -> None:
 
 
 class _Broken:
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+        self.reads = 0
+
     @contextmanager
     def role_cursor(self, access: Access) -> Iterator[Any]:
-        raise duckdb.IOException("storage down")
+        self.reads += 1
+        raise self.error
         yield  # pragma: no cover
 
 
-def test_read_failure_is_unknown_and_cached() -> None:
-    fresh = Freshness(_Broken())
-    field = fresh.field(_access(), ("states",))
-    assert field is not None
-    assert field["status"] == "unknown"
+@pytest.mark.parametrize("error", [duckdb.IOException("down"), OSError("gone"), KeyError("x")])
+def test_any_read_failure_is_unknown_and_cached(error: Exception) -> None:
+    source = _Broken(error)
+    fresh = Freshness(source)
+    for _ in range(2):
+        field = fresh.field(_access(), ("states",))
+        assert field is not None
+        assert field["status"] == "unknown"
+    assert source.reads == 1  # the second call comes from the cache
+
+
+class _Stuck:
+    def __init__(self) -> None:
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    @contextmanager
+    def role_cursor(self, access: Access) -> Iterator[Any]:
+        self.entered.set()
+        self.release.wait(10)  # stuck where the interrupt does not reach
+        raise duckdb.IOException("late")
+        yield  # pragma: no cover
+
+
+def test_waiting_for_a_stuck_read_is_bounded() -> None:
+    source = _Stuck()
+    fresh = Freshness(source, timeout=0.2)
+    first = threading.Thread(target=fresh.parts, args=(_access(),))
+    first.start()
+    assert source.entered.wait(5)
+    started = time.monotonic()
+    parts = fresh.parts(_access())
+    assert time.monotonic() - started < 2
+    assert {p.status for p in parts.values()} == {"unknown"}
+    source.release.set()
+    first.join(5)
+
+
+def test_older_run_record_without_the_column_is_not_yet(tmp_path: Path) -> None:
+    catalog, path = str(tmp_path / "c.ducklake"), str(tmp_path / "data") + "/"
+    con = connect_local(catalog, path, extension_dir=EXT)
+    try:
+        con.execute("CREATE SCHEMA lake.catalog")
+        con.execute(
+            "CREATE TABLE lake.catalog.finding (entity_id VARCHAR, related_entity_id VARCHAR)"
+        )
+        con.execute(
+            "CREATE TABLE lake.catalog.analysis_run (window_days INTEGER, run_at TIMESTAMPTZ)"
+        )
+    finally:
+        con.close()
+    lake = DataAccess.local(catalog, path, extension_dir=EXT)
+    try:
+        parts = Freshness(lake).parts(_access())
+    finally:
+        lake.close()
+    assert parts["analysis"].status == "not_yet"
 
 
 # ---- MCP (point 5) and get_brief (point 6) ---------------------------------------
@@ -209,6 +274,62 @@ def test_brief_warnings_always_fit() -> None:
 def test_brief_without_warnings_unchanged() -> None:
     sentences = compose([], {}, period="day", last_run=NOW, now=NOW)
     assert sentences == ["Nothing new or unusual in the last day."]
+
+
+def test_brief_says_more_than_beyond_the_window() -> None:
+    sentences = compose(
+        None,
+        {},
+        period="day",
+        last_run=None,
+        now=NOW,
+        states_age=timedelta(days=14),
+        states_beyond=True,
+    )
+    assert sentences[-1].endswith("nothing new was stored for more than 14 days.")
+
+
+def _policy_server(data: DataAccess, grant: dict[str, Any], shift: timedelta) -> Any:
+    settings = Settings(auth_mode="none", host="127.0.0.1", dev_roles=["custom"])  # type: ignore[arg-type]
+    return create_server(
+        settings,
+        data=data,
+        audit=MemoryAuditSink(),
+        policy=Policy.parse({"roles": {"custom": grant}}),
+        freshness=Freshness(data, clock=_at(shift)),
+    )
+
+
+async def test_restricted_role_gets_only_the_times_of_its_views(data: DataAccess) -> None:
+    grant = {"tools": ["server_info", "query_sql"], "views": ["states"], "max_rows": 10}
+    srv = _policy_server(data, grant, timedelta(hours=40))
+    info = await call(srv, "server_info")
+    assert set(info["data_freshness"]["parts"]) == {"states"}
+    result = await call(srv, "query_sql", sql="SELECT count(*) AS n FROM states")
+    # The analysis is stale too (40 h), but the role may not read the findings.
+    assert set(result["data_freshness"]["parts"]) == {"states"}
+    assert "analysis" not in result["data_freshness"]["note"]
+
+
+async def test_tools_stamp_only_the_parts_they_rely_on(data: DataAccess) -> None:
+    grant = {
+        "tools": ["query_sql", "get_findings", "get_timeseries", "get_brief"],
+        "views": sorted(ALL_VIEWS | {"entities", "statistics_meta"}),
+        "max_rows": 100,
+    }
+    srv = _policy_server(data, grant, timedelta(hours=40))
+    sql = await call(srv, "query_sql", sql="SELECT 1 AS x")
+    assert set(sql["data_freshness"]["parts"]) == {"states", "statistics", "analysis"}
+    findings = await call(srv, "get_findings")
+    assert set(findings["data_freshness"]["parts"]) == {"analysis"}
+    closed = (NOW - timedelta(hours=30)).isoformat()
+    past = await call(srv, "get_timeseries", entity_id="sensor.temp", start="3d", end=closed)
+    assert "data_freshness" not in past
+    open_ = await call(srv, "get_timeseries", entity_id="sensor.temp", start="1d")
+    assert set(open_["data_freshness"]["parts"]) == {"states", "statistics"}
+    brief = await call(srv, "get_brief")
+    assert "data_freshness" not in brief
+    assert brief["sentences"][-1].startswith("Home data may be out of date")
 
 
 @pytest.mark.parametrize("hours", [1, 49])
