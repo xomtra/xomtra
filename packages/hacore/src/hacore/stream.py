@@ -281,7 +281,7 @@ class StateStream:
         self.written += written
         logger.info("Catch-up from %s: %d states written", start.isoformat(), written)
         # An earlier attempt, also one before a restart, may have written the rows.
-        filled = written > 0 or live is None or newest > live
+        filled = written > 0 or newest > (live or oldest)
         if filled and now - gap_start > self._settings.restate_threshold:
             async with self._lake_lock:
                 await asyncio.to_thread(

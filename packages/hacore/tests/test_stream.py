@@ -487,14 +487,16 @@ async def test_live_states_are_stored_right_after_the_catch_up(
     assert ("sensor.a", "live", "ha_live") in stored(lake)
 
 
+@pytest.mark.parametrize("since", [timedelta(hours=5), timedelta(days=20)])
 async def test_a_quiet_house_is_not_restated(
     fake_ha: tuple[FakeHA, str],
     lake: duckdb.DuckDBPyConnection,
     monkeypatch: pytest.MonkeyPatch,
+    since: timedelta,
 ) -> None:
-    """Nothing changed for hours: every restart reads the time again, silver stays."""
+    """Nothing changed for long: every restart reads the time again, silver stays."""
     fake, url = fake_ha
-    store(lake, "before", datetime.now(UTC) - timedelta(hours=5), "ha_live")
+    store(lake, "before", datetime.now(UTC) - since, "ha_live")
     Recorder(fake, monkeypatch, {"sensor.a": []})
     stream = StateStream(url, VALID_TOKEN, lake.cursor, FAST)
     task = asyncio.create_task(stream.run())
