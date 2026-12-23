@@ -700,6 +700,81 @@ FAULTS = [
         "if len(lines) != 1:",
         "if not lines:",
     ),
+    (SCRIPT, "the connector is allowed in a path", "if CONNECTOR.search(p.encode())]", "if False]"),
+    (SCRIPT, "the connector in one case only", 'rb"rdbms", re.IGNORECASE)', 'rb"rdbms")'),
+    (
+        SCRIPT,
+        "compiled libraries may not use the word",
+        "(owner.get(source) if source in files else None)\n    return",
+        "None\n    return",
+    ),
+    (
+        SCRIPT,
+        "a library speaks for every path",
+        "return package in known and bool(PACKAGES_DIR.match(path))",
+        "return package in known",
+    ),
+    (
+        SCRIPT,
+        "our packages may use the word",
+        "return package in known and bool(",
+        "return bool(package) and bool(",
+    ),
+    (SCRIPT, "the settings may name the connector", " or CONNECTOR.search(settings)", ""),
+    (
+        SCRIPT,
+        "the connector is allowed in a file",
+        "for path in files if forbidden(read(path), CONNECTOR)]",
+        "for path in ()]",
+    ),
+    (
+        SCRIPT,
+        "libraries may not use the word",
+        "            library(path, files, owner, known)\n            or path in debian",
+        "            path in debian",
+    ),
+    (
+        SCRIPT,
+        "the distribution may not use the word",
+        "            or path in debian\n",
+        "",
+    ),
+    (
+        SCRIPT,
+        "every file of the distribution may use the word",
+        "            or path in debian\n",
+        "            or merged(path) in system\n",
+    ),
+    (
+        SCRIPT,
+        "the list of the distribution may not use the word",
+        '            or re.fullmatch(r"var/lib/dpkg/(?:status|available)(?:-old)?", path)\n',
+        "",
+    ),
+    (
+        SCRIPT,
+        "every file beside the list may use the word",
+        're.fullmatch(r"var/lib/dpkg/(?:status|available)(?:-old)?", path)',
+        'path.startswith("var/lib/dpkg/")',
+    ),
+    (
+        SCRIPT,
+        "a checksum counts for every file",
+        "    known = {(checksum, merged(name)) for checksum, name in sums}",
+        "    known = {(checksum, merged(name)) for checksum, _ in sums for name in files}",
+    ),
+    (
+        SCRIPT,
+        "settings of the distribution have no checksum",
+        '        elif path == "var/lib/dpkg/status":',
+        '        elif path == "":',
+    ),
+    (
+        SCRIPT,
+        "/bin and /usr/bin are two in the checksums",
+        "(checksum, merged(name)) for checksum, name in sums",
+        "(checksum, name) for checksum, name in sums",
+    ),
 ]
 
 
