@@ -9,12 +9,11 @@ from datetime import datetime, timedelta
 from functools import cache
 from math import isnan
 
-import duckdb
 import numpy as np
 
 from hacore.synthetic.generator import Household, InsertedEvent
 from spike.evaluation.development import DAY, Generated, QuestionSet, at, compare
-from spike.evaluation.home import DAYS, START, fingerprint, household, write
+from spike.evaluation.home import DAYS, START, fingerprint, household, lake
 from spike.evaluation.questions import Cause, Question
 
 ROLE = "xomtra.Reader"
@@ -88,11 +87,9 @@ def unusual(new: QuestionSet, data: _Home) -> None:
 
 @cache
 def generated() -> Generated:
-    """The set and the fingerprint of the rows of its home, written once more for it."""
+    """The set and the fingerprint of its home, made once more for it."""
     home = household()
-    with duckdb.connect() as con:
-        con.execute("ATTACH ':memory:' AS lake")
-        write(con, home)
+    with lake(home) as con:
         return Generated(home_questions(home), fingerprint(con))
 
 

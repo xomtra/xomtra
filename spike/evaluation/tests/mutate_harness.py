@@ -13,9 +13,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).parents[3]
+HOME = "spike/evaluation/home.py"
 BUDGET, HARNESS = "spike/evaluation/budget.py", "spike/evaluation/harness.py"
 RUNNER = "spike/evaluation/runner.py"
 TESTS = {
+    HOME: "spike/evaluation/tests/test_home_negative.py",
     BUDGET: "spike/evaluation/tests/test_budget_negative.py",
     HARNESS: "spike/evaluation/tests/test_harness_negative.py",
     RUNNER: "spike/evaluation/tests/test_runner_negative.py",
@@ -23,12 +25,28 @@ TESTS = {
 FOUND = [
     "spike/evaluation/tests/test_findings_362.py",
     "spike/evaluation/tests/test_findings_368.py",
+    "spike/evaluation/tests/test_findings_370.py",
+    "spike/evaluation/tests/test_runner.py",
 ]
 LIMIT = "self.spent(phase) + more > self._limits[phase]"
 TOTAL = " or self.spent() + more > self._total"
 WHOLE = "whole = type(number) is int and type(amount) is int"
 NEW_PRICE = "self._entries[number][::2] == (phase, False)"
+TABLES = "FROM duckdb_tables() \"\n        \"WHERE database_name = 'lake'"
 FAULTS = [
+    (HOME, "sum(md5_number_lower(r::VARCHAR)::HUGEINT)::VARCHAR", "0"),
+    (HOME, "sum(md5_number_lower(r::VARCHAR)::HUGEINT)", "first(md5_number_lower(r::VARCHAR))"),
+    (HOME, "md5_number_lower(r::VARCHAR)", "md5_number_lower(lower(r::VARCHAR))"),
+    (HOME, TABLES, f"{TABLES} AND estimated_size > 0"),
+    (HOME, TABLES, f"{TABLES} AND schema_name = 'silver'"),
+    (HOME, TABLES, f"{TABLES} AND schema_name <> 'other'"),
+    (HOME, TABLES, f"{TABLES} AND table_name <> 'states'"),
+    (HOME, TABLES, f"{TABLES} AND table_name <> 'finding_weekly'"),
+    (HOME, TABLES, f"{TABLES} AND table_name <> 'registry_current'"),
+    (HOME, TABLES, f"{TABLES} AND table_name <> 'statistics_meta'"),
+    (HOME, "\"WHERE database_name = 'lake' AND NOT internal", '"WHERE internal'),
+    (HOME, "with lake(household()) as con:", "with lake(household(30)) as con:"),
+    (HOME, "TimeZone = 'UTC'\")\n    tables", 'threads = 2")\n    tables'),
     (BUDGET, LIMIT, "self.spent(phase) + more > self._total"),
     (BUDGET, LIMIT, "self.spent(phase) + more >= self._limits[phase]"),
     (BUDGET, LIMIT, "self.spent(phase) > self._limits[phase]"),
@@ -102,12 +120,9 @@ FAULTS = [
     (HARNESS, 'end, reply = "timeout", None', "raise"),
     (HARNESS, "Request(PROMPT,", "Request(PROMPT + str(run.messages[-1]),"),
     (RUNNER, "criteria, test=False)", "criteria, test=True)"),
-    (RUNNER, "if not all(q in known.questions", "if not any(q in known.questions"),
-    (RUNNER, "if not all(q in known.questions for q", "if not all(q.origin for q"),
-    (RUNNER, "if not all(instance.get(key) for key in INSTANCE):", "if False:"),
-    (RUNNER, 'if instance.get("data") != known.data:', "if False:"),
-    (RUNNER, "if not all(isinstance(b.client.transport, FastMCPTransport)", "if not all(True"),
-    (RUNNER, "if branch.grant != roles.get(name)", "if False"),
+    (RUNNER, "if {q.source for q in known.questions} != {setup.source}:", "if False:"),
+    (RUNNER, 'if start["instance"].get("data") != known.data:', "if False:"),
+    (RUNNER, "if record is None:", "if True:"),
     (RUNNER, "in COUNTED}) == 1:", "in COUNTED}) == 0:"),
     (RUNNER, "if not price_usd > 0:", "if price_usd <= 0:"),
     (RUNNER, "if not price_usd > 0:", "if price_usd != price_usd:"),
@@ -115,22 +130,23 @@ FAULTS = [
     (RUNNER, "    ledger.refresh()\n", ""),
     (RUNNER, "OUTAGE = (OSError, MCPError)", "OUTAGE = (OSError, MCPError, RuntimeError)"),
     (RUNNER, "asdict(now) if now else None", "None"),
-    (RUNNER, "<= allowed:", "& allowed == set():"),
-    (RUNNER, "*PILOT.get(source, set())", "*PILOT['E-HA'], 'A0'"),
+    (RUNNER, "<= allowed or", "& allowed == set() or"),
+    (RUNNER, " or len(set(names)) != len(names)", ""),
+    (RUNNER, "*PILOT.get(setup.source, set())", "*PILOT['E-HA'], 'A0'"),
     (RUNNER, "if model.name != criteria.model.id:", "if False:"),
     (RUNNER, "if setup.repetitions < 1:", "if setup.repetitions < 0:"),
     (RUNNER, "    if wrong:\n", "    if len(wrong) > 1:\n"),
-    (RUNNER, 'ledger.spent("pilot") + len(order)', "len(order)"),
-    (RUNNER, "len(order) * price_usd", "len(setup.questions) * price_usd"),
+    (RUNNER, 'ledger.spent("pilot") + planned', "planned"),
+    (RUNNER, "planned * price_usd", "len(known.questions) * price_usd"),
     (RUNNER, "async with branch.client.new() as client:", "async with branch.client as client:"),
-    (RUNNER, "branch.grant, setup.known_views)", "branch.grant, branch.grant.views)"),
-    (RUNNER, '{"instance": dict(setup.instance())}', "{}"),
+    (RUNNER, "branch.grant, KNOWN_VIEWS)", "branch.grant, branch.grant.views)"),
+    (RUNNER, '{"instance": dict(opened.place.instance())}', '{"instance": {"data": "made"}}'),
     (
         RUNNER,
-        "    start = await fingerprints(setup)\n",
-        "    start = {n: b.fingerprint for n, b in setup.branches.items()}\n",
+        "    start = await fingerprints(opened)\n",
+        "    start = {'instance': place.instance()}\n",
     ),
-    (RUNNER, "if await fingerprints(setup) != start:", "if False:"),
+    (RUNNER, "if await fingerprints(opened) != start:", "if False:"),
     (RUNNER, "range(1, setup.repetitions + 1)", "range(1, 2)"),
     (RUNNER, ".shuffle(order)", ".random()"),
     (RUNNER, "random.Random(setup.seed)", "random.Random()"),
@@ -166,8 +182,8 @@ FAULTS = [
     (RUNNER, 'if {"A0", "A2"} <= set(names)', "if len(names) == 2"),
     (
         RUNNER,
-        'sha([q.model_dump(mode="json") for q in setup.questions])',
-        "sha([q.id for q in setup.questions])",
+        'sha([q.model_dump(mode="json") for q in opened.questions])',
+        "sha([q.id for q in opened.questions])",
     ),
 ]
 

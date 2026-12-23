@@ -5,15 +5,13 @@ the answers are counted here from its tables, so they change with the shape. The
 debug the harness and the prompt; the result of the gate never counts them.
 """
 
-import hashlib
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from functools import cache
 from typing import Any
 
-from spike.evaluation.questions import Cause, Expected, Question, Reply, canonical
+from spike.evaluation.questions import Cause, Expected, Question, Reply
 from spike.synth import Row, Shape, Tables, make
 from spike.synth.commcell import GIB
 
@@ -295,13 +293,6 @@ class Generated:
 
     questions: list[Question]
     data: str
-
-
-@cache
-def generated(source: str) -> Generated:
-    shape = Shape()
-    data = hashlib.sha256(canonical(make(shape))).hexdigest()
-    return Generated(development(shape)[source], data)
 
 
 def development(shape: Shape | None = None) -> dict[str, list[Question]]:

@@ -6,14 +6,25 @@ differ by the findings, so those are not planted: the real analyses make them.
 
 import hashlib
 import json
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from importlib.metadata import version
 
 import duckdb
 import numpy as np
+import yaml
+from fastmcp import FastMCP
 
 from hacore import anomalies, catalog, correlations, findings
 from hacore.synthetic.generator import Household, HouseholdSpec, generate
-from xomtra_mcp.data import VIEWS
+from spike.evaluation.harness import BRANCHES, sha
+from xomtra_mcp.audit import MemoryAuditSink
+from xomtra_mcp.config import Settings
+from xomtra_mcp.data import VIEWS, DataAccess
+from xomtra_mcp.policy import Policy
+from xomtra_mcp.server import create_server
 
 START = datetime(2025, 1, 6, tzinfo=UTC)
 DAYS = 60
@@ -128,13 +139,15 @@ def write(con: duckdb.DuckDBPyConnection, home: Household) -> None:
 
 
 def fingerprint(con: duckdb.DuckDBPyConnection) -> str:
-    """Of every row in the silver tables, in any order; the findings come from these rows."""
+    """Of every row of every table and view of the lake, in any order: also of the findings."""
     con.execute("SET TimeZone = 'UTC'")
     tables = con.execute(
-        "SELECT table_name FROM duckdb_tables() WHERE database_name = 'lake' "
-        "AND schema_name = 'silver' ORDER BY 1"
+        "SELECT schema_name || '.' || table_name FROM duckdb_tables() "
+        "WHERE database_name = 'lake' UNION ALL "
+        "SELECT schema_name || '.' || view_name FROM duckdb_views() "
+        "WHERE database_name = 'lake' AND NOT internal ORDER BY 1"
     ).fetchall()
-    count = "SELECT count(*), sum(md5_number_lower(r::VARCHAR)::HUGEINT)::VARCHAR FROM lake.silver."
+    count = "SELECT count(*), sum(md5_number_lower(r::VARCHAR)::HUGEINT)::VARCHAR FROM lake."
     found = [(name, con.execute(f"{count}{name} AS r").fetchall()) for (name,) in tables]
     return hashlib.sha256(repr(found).encode()).hexdigest()
 
@@ -161,3 +174,34 @@ def lake(home: Household) -> duckdb.DuckDBPyConnection:
     for view in VIEWS.values():
         con.execute(f"SELECT 1 FROM lake.{view.source} LIMIT 0")  # noqa: S608 (fixed names)
     return con
+
+
+@dataclass(frozen=True)
+class Place:
+    """An instance in this process: the server of every branch, and what it runs on."""
+
+    servers: dict[str, FastMCP]
+    instance: Callable[[], dict[str, str]]
+
+
+@contextmanager
+def place(names: Sequence[str]) -> Iterator[Place]:
+    """The home, made anew in memory. Nobody else has the connection to write to it."""
+    with lake(household()) as con:
+        yield served(con, names)
+
+
+def served(con: duckdb.DuckDBPyConnection, names: Sequence[str]) -> Place:
+    policy = Policy.parse(yaml.safe_load(BRANCHES))
+    data = DataAccess(con)
+    servers = {
+        name: create_server(
+            Settings(auth_mode="none", host="127.0.0.1", dev_roles=[f"evaluation.{name}"]),
+            data=data,
+            audit=MemoryAuditSink(),
+            policy=policy,
+        )
+        for name in names
+    }
+    about = {"version": version("xomtra-mcp"), "policy": sha(BRANCHES)}
+    return Place(servers, lambda: {**about, "data": fingerprint(con)})

@@ -1,24 +1,26 @@
 """Asks a whole development set and makes the record of the run (ADR 138, parts D and E).
 
 A test run needs frozen criteria and the consent of the maintainer for the source. That is
-not written yet, so only the questions of the generator pass, over the data it made.
+not written yet, so a caller only names a source and its branches: the questions, the data
+and the server of every branch are made here, and nothing real can take their place.
 """
 
 import json
 import random
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager, AsyncExitStack
 from dataclasses import asdict, dataclass
 from itertools import product
 from statistics import fmean, median, quantiles
 from typing import Any
 
-from fastmcp.client.transports import FastMCPTransport
+from fastmcp import Client
 from mcp.shared.exceptions import MCPError
 
-from spike.evaluation import home_questions
+from spike.evaluation import home, home_questions
 from spike.evaluation.budget import NANO, BudgetExceeded, Ledger
 from spike.evaluation.criteria import Criteria
-from spike.evaluation.development import Generated, generated
+from spike.evaluation.development import Generated
 from spike.evaluation.harness import (
     ANSWER_SECONDS,
     Branch,
@@ -31,16 +33,22 @@ from spike.evaluation.harness import (
 )
 from spike.evaluation.intervals import cluster_bootstrap, cluster_posterior
 from spike.evaluation.questions import CANNOT, COUNTED, Question, check_set, grade
+from xomtra_mcp.data import KNOWN_VIEWS
 
 # The pilot also runs A3 on the synthetic home, to measure the price of its answers.
 PILOT = {"E-HA": {"A3"}}
-# What the generator gives for each source. Nothing else may run.
-KNOWN: dict[str, Callable[[], Generated]] = {
-    "E-HA": home_questions.generated,
-    "E-CV": lambda: generated("E-CV"),
-    "E-CMDB": lambda: generated("E-CMDB"),
-}
-INSTANCE = {"version", "data", "policy"}
+
+
+@dataclass(frozen=True)
+class Source:
+    """What the generator has for a source: a set, and the instance it is asked at."""
+
+    generated: Callable[[], Generated]
+    place: Callable[[Sequence[str]], AbstractContextManager[home.Place]]
+
+
+# Nothing else may run. The backup server and the CMDB have questions but no instance yet.
+SOURCES = {"E-HA": Source(home_questions.generated, home.place)}
 # The connection or the instance, not the model: OSError has timeouts and lost connections.
 OUTAGE = (OSError, MCPError)
 
@@ -65,70 +73,69 @@ class _Try:
 
 @dataclass(frozen=True)
 class Setup:
-    """What one run is made of."""
+    """What a caller chooses. No question, no data and no server: see ``SOURCES``."""
 
-    questions: Sequence[Question]
-    branches: Mapping[str, Branch]
-    known_views: frozenset[str]
-    # ``INSTANCE``, read at both ends of a run. "data" is the fingerprint of what is in the
-    # lake, made from the lake itself: it has to be that of the generator.
-    instance: Callable[[], Mapping[str, str]]
+    source: str
+    branches: Sequence[str]
     commit: str  # of the harness
     seed: int
     repetitions: int = 1
     seconds: float = ANSWER_SECONDS
 
 
-def check(setup: Setup, model: Model, criteria: Criteria) -> str:
-    """The source of the questions, or ``RunInvalid`` with everything that is wrong."""
-    wrong = check_set(setup.questions, criteria, test=False)
-    source = setup.questions[0].source if setup.questions else ""
-    wrong += _not_synthetic(setup, KNOWN[source]() if source in KNOWN else Generated([], ""))
-    if len({q.cluster for q in setup.questions if q.type in COUNTED}) == 1:
+@dataclass(frozen=True)
+class _Opened:
+    questions: list[Question]
+    place: home.Place
+    branches: Mapping[str, Branch]
+
+
+def check(setup: Setup, model: Model, criteria: Criteria) -> Generated:
+    """The set of the source, or ``RunInvalid`` with everything that is wrong."""
+    if setup.source not in SOURCES:
+        raise RunInvalid(f"there is no synthetic instance for {setup.source!r}")
+    known = SOURCES[setup.source].generated()
+    wrong = check_set(known.questions, criteria, test=False)
+    if {q.source for q in known.questions} != {setup.source}:
+        wrong.append("the set is of another source")
+    if len({q.cluster for q in known.questions if q.type in COUNTED}) == 1:
         wrong.append("one cluster gives no interval")
-    if source:
-        allowed = {*criteria.sets[source].branches, *PILOT.get(source, set())}
-        if not setup.branches or not set(setup.branches) <= allowed:
-            wrong.append(f"the branches of {source} are {sorted(allowed)}")
-        roles = branches()
-        wrong += [
-            f"{name} does not have the role of {name}"
-            for name, branch in setup.branches.items()
-            if branch.grant != roles.get(name)
-        ]
+    allowed = {*criteria.sets[setup.source].branches, *PILOT.get(setup.source, set())}
+    names = list(setup.branches)
+    if not names or not set(names) <= allowed or len(set(names)) != len(names):
+        wrong.append(f"the branches of {setup.source} are {sorted(allowed)}, each once")
     if model.name != criteria.model.id:
         wrong.append(f"the model is {criteria.model.id}")
     if setup.repetitions < 1:
         wrong.append("at least one repetition")
     if wrong:
         raise RunInvalid("; ".join(wrong))
-    return source
+    return known
 
 
-def _not_synthetic(setup: Setup, known: Generated) -> list[str]:
-    """A synthetic question over real data sends real data to the provider all the same."""
-    wrong = []
-    if not all(q in known.questions for q in setup.questions):
-        wrong.append("only synthetic questions may run, a test run is not possible yet")
-    instance = setup.instance()
-    if not all(instance.get(key) for key in INSTANCE):
-        wrong.append(f"the instance has to tell {sorted(INSTANCE)}")
-    if instance.get("data") != known.data:
-        wrong.append("the data of the instance are not those of the generator")
-    # Of a server somewhere else nobody here knows what it reads.
-    if not all(isinstance(b.client.transport, FastMCPTransport) for b in setup.branches.values()):
-        wrong.append("the server of a branch has to run in this process")
-    return wrong
-
-
-async def fingerprints(setup: Setup) -> dict[str, Any]:
+async def fingerprints(opened: _Opened) -> dict[str, Any]:
     """Opens every branch over a new connection: an old one keeps what it was told first."""
-    found: dict[str, Any] = {"instance": dict(setup.instance())}
-    for name, branch in sorted(setup.branches.items()):
+    found: dict[str, Any] = {"instance": dict(opened.place.instance())}
+    for name, branch in sorted(opened.branches.items()):
         async with branch.client.new() as client:
-            again = await Branch.open(client, branch.grant, setup.known_views)
+            again = await Branch.open(client, branch.grant, KNOWN_VIEWS)
         found[name] = again.fingerprint
     return found
+
+
+async def _open(
+    stack: AsyncExitStack, known: Generated, place: home.Place, names: Sequence[str]
+) -> tuple[_Opened, dict[str, Any]]:
+    found = {}
+    for name in names:
+        client = await stack.enter_async_context(Client(place.servers[name]))
+        found[name] = await Branch.open(client, branches()[name], KNOWN_VIEWS)
+    opened = _Opened(known.questions, place, found)
+    start = await fingerprints(opened)
+    # A second check of what ``place`` made, should it ever read anything else.
+    if start["instance"].get("data") != known.data:
+        raise RunInvalid("the data of the instance are not those of the generator")
+    return opened, start
 
 
 async def run(
@@ -140,14 +147,35 @@ async def run(
         raise RunInvalid("the expected price of an answer has to be above zero")
     if ledger.budget != criteria.budget_usd:
         raise RunInvalid("the limits of the ledger are not those of the criteria")
-    source = check(setup, model, criteria)
-    order = list(product(setup.questions, setup.branches, range(1, setup.repetitions + 1)))
-    random.Random(setup.seed).shuffle(order)  # noqa: S311 (an order, not a secret)
+    known = check(setup, model, criteria)
+    planned = len(known.questions) * len(setup.branches) * setup.repetitions
     ledger.refresh()
-    before = ledger.spent()
-    if ledger.spent("pilot") + len(order) * price_usd * NANO > criteria.budget_usd.pilot * NANO:
+    if ledger.spent("pilot") + planned * price_usd * NANO > criteria.budget_usd.pilot * NANO:
         raise BudgetExceeded("the rest of the pilot does not cover this run")
-    start = await fingerprints(setup)
+    names = list(setup.branches)  # once: what was checked is what is opened
+    record: dict[str, Any] | None = None
+    try:
+        with SOURCES[setup.source].place(names) as place:
+            async with AsyncExitStack() as stack:
+                opened, start = await _open(stack, known, place, names)
+                record = await _ask_all(setup, opened, start, model, criteria, ledger)
+    except Exception:
+        if record is None:  # an error while closing does not lose what was paid for
+            raise
+    return record
+
+
+async def _ask_all(  # noqa: PLR0917
+    setup: Setup,
+    opened: _Opened,
+    start: dict[str, Any],
+    model: Model,
+    criteria: Criteria,
+    ledger: Ledger,
+) -> dict[str, Any]:
+    order = list(product(opened.questions, opened.branches, range(1, setup.repetitions + 1)))
+    random.Random(setup.seed).shuffle(order)  # noqa: S311 (an order, not a secret)
+    before = ledger.spent()
     answers: list[Answer] = []
     problem = None
     now: _Try | None = None
@@ -155,14 +183,15 @@ async def run(
     try:
         for question, name, repetition in order:
             now = _Try(question.id, name, repetition)
-            transcript = await _answer(setup, question, now, model, criteria, ledger)
+            branch = opened.branches[name]
+            transcript = await _answer(setup, question, branch, now, model, criteria, ledger)
             right = grade(question, transcript.reply)
             answers.append(Answer(question.id, name, repetition, right, now.retries, transcript))
         now = None
-        if await fingerprints(setup) != start:
+        if await fingerprints(opened) != start:
             problem = "the instance or a branch changed during the run"
         else:
-            results = summary(setup.questions, answers, criteria)
+            results = summary(opened.questions, answers, criteria)
     except Exception as error:  # whatever it is, what was paid for is kept
         problem = f"{type(error).__name__}: {error}"
     return {
@@ -170,11 +199,11 @@ async def run(
         "problem": problem,
         "stopped_at": asdict(now) if now else None,
         "phase": "pilot",
-        "source": source,
+        "source": setup.source,
         "commit": setup.commit,
         "model": criteria.model.model_dump(),
         "criteria": sha(criteria.model_dump(mode="json")),
-        "set": sha([q.model_dump(mode="json") for q in setup.questions]),
+        "set": sha([q.model_dump(mode="json") for q in opened.questions]),
         "seed": setup.seed,
         "repetitions": setup.repetitions,
         "seconds": setup.seconds,
@@ -187,14 +216,20 @@ async def run(
 
 
 async def _answer(  # noqa: PLR0917
-    setup: Setup, question: Question, now: _Try, model: Model, criteria: Criteria, ledger: Ledger
+    setup: Setup,
+    question: Question,
+    branch: Branch,
+    now: _Try,
+    model: Model,
+    criteria: Criteria,
+    ledger: Ledger,
 ) -> Transcript:
     """One answer; ``now`` counts how often an outage made it start again."""
     while True:
         try:
             return await ask(
                 question.text,
-                setup.branches[now.branch],
+                branch,
                 model,
                 limits=criteria.limits,
                 ledger=ledger,

@@ -1,22 +1,19 @@
 """Independent negative tests of the runner (#368): written by another session than the code."""
 
 import random
-from collections.abc import AsyncIterator, Callable, Sequence
-from contextlib import AsyncExitStack
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 from statistics import fmean, median
 from typing import Any
 
 import pytest
-from fastmcp import Client
 
 from spike.evaluation.budget import NANO, BudgetExceeded, Ledger, Usage, cost
 from spike.evaluation.criteria import load
-from spike.evaluation.development import Generated, development
+from spike.evaluation.development import development
 from spike.evaluation.harness import (
     MAX_OUTPUT,
-    Branch,
     FakeModel,
     Request,
     Response,
@@ -25,10 +22,9 @@ from spike.evaluation.harness import (
     branches,
 )
 from spike.evaluation.questions import Question, Reply
-from spike.evaluation.runner import KNOWN, Answer, Setup, dumps, run, summary
+from spike.evaluation.runner import Answer, Setup, dumps, run, summary
 from spike.evaluation.tests.test_harness_negative import Fake, call
-from spike.evaluation.tests.test_runner import INSTANCE
-from xomtra_mcp.data import KNOWN_VIEWS
+from spike.evaluation.tests.test_runner import INSTANCE, stage
 
 CRITERIA = load()
 BACKUPS = development()["E-CV"]
@@ -69,39 +65,20 @@ def ledger(tmp_path: Path) -> Ledger:
 
 
 @pytest.fixture
-async def opened() -> AsyncIterator[Opened]:
-    async with AsyncExitStack() as stack:
+def opened(monkeypatch: pytest.MonkeyPatch) -> Opened:
+    def setup(
+        fake: Fake,
+        questions: list[Question] = BACKUPS,
+        instance: Callable[[], dict[str, str]] = lambda: INSTANCE,
+        **changed: Any,
+    ) -> Setup:
+        stage(monkeypatch, questions, {"A3": fake.server()}, instance)
+        return replace(Setup("E-CV", ("A3",), "c", 7), **changed)
 
-        async def setup(fake: Fake, name: str = "A3", **changed: Any) -> Setup:
-            client = await stack.enter_async_context(Client(fake.server()))
-            branch = await Branch.open(client, branches()[name], KNOWN_VIEWS)
-            made = Setup(BACKUPS, {name: branch}, KNOWN_VIEWS, lambda: INSTANCE, "c", 7)
-            return replace(made, **changed)
-
-        yield setup
+    return setup
 
 
 # ---- what may not start ------------------------------------------------------------
-
-
-def origin(text: str, number: int = 0) -> list[Question]:
-    """The set with one question that was verified somewhere else."""
-    other = BACKUPS[number].model_copy(update={"origin": text})
-    return [*BACKUPS[:number], other, *BACKUPS[number + 1 :]]
-
-
-@pytest.mark.parametrize("number", [0, 7, len(BACKUPS) - 1])
-@pytest.mark.parametrize(
-    "text", ["console", "Spike.synth x", " spike.synth x", "spike.synthetic x", "not spike.synth x"]
-)
-async def test_one_question_that_is_not_synthetic(
-    opened: Opened, ledger: Ledger, text: str, number: int
-) -> None:
-    model = Knows()
-    setup = await opened(home("A3"), questions=origin(text, number))
-    with pytest.raises(RunInvalid, match="only synthetic"):
-        await run(setup, model, CRITERIA, ledger, PRICE)
-    assert (model.requests, ledger.spent()) == ([], 0)
 
 
 async def test_a_set_of_the_size_of_a_test_run(opened: Opened, ledger: Ledger) -> None:
@@ -110,29 +87,27 @@ async def test_a_set_of_the_size_of_a_test_run(opened: Opened, ledger: Ledger) -
         BACKUPS[n % 14].model_copy(update={"id": f"q{n}", "cluster": f"c{n}"}) for n in range(35)
     ]
     with pytest.raises(RunInvalid, match="not 14"):
-        await run(await opened(home("A3"), questions=many), Knows(), CRITERIA, ledger, PRICE)
+        await run(opened(home("A3"), questions=many), Knows(), CRITERIA, ledger, PRICE)
 
 
 async def test_two_sources_or_one_question_twice(opened: Opened, ledger: Ledger) -> None:
-    setup = await opened(home("A3"))
     for questions, match in (
         ([*BACKUPS[:-1], HOME[-1]], "one source"),
         ([*BACKUPS, BACKUPS[-1]], "used 2 times"),
     ):
         with pytest.raises(RunInvalid, match=match):
-            await run(replace(setup, questions=questions), Knows(), CRITERIA, ledger, PRICE)
+            await run(opened(home("A3"), questions=questions), Knows(), CRITERIA, ledger, PRICE)
 
 
 @pytest.mark.parametrize("extra", ["A0", "A1", "A2", "a3", "A3 "])
 async def test_one_branch_too_many(opened: Opened, ledger: Ledger, extra: str) -> None:
-    setup = await opened(home("A3"))
-    both = {**setup.branches, extra: setup.branches["A3"]}
+    setup = opened(home("A3"))
     with pytest.raises(RunInvalid, match="branches of E-CV"):
-        await run(replace(setup, branches=both), Knows(), CRITERIA, ledger, PRICE)
+        await run(replace(setup, branches=("A3", extra)), Knows(), CRITERIA, ledger, PRICE)
 
 
 async def test_another_model_or_no_repetition(opened: Opened, ledger: Ledger) -> None:
-    setup, model = await opened(home("A3")), Knows()
+    setup, model = opened(home("A3")), Knows()
     with pytest.raises(RunInvalid, match="at least one repetition"):
         await run(replace(setup, repetitions=0), model, CRITERIA, ledger, PRICE)
     model.name = "claude-opus-5-6"
@@ -145,7 +120,7 @@ async def test_a_server_that_changed_before_the_run_costs_nothing(
     opened: Opened, ledger: Ledger
 ) -> None:
     fake, model = home("A3"), Knows()
-    setup = await opened(fake)
+    setup = opened(fake)
     fake.calls.hidden = {"get_brief"}
     with pytest.raises(RunInvalid, match="tools"):
         await run(setup, model, CRITERIA, ledger, PRICE)
@@ -157,7 +132,7 @@ async def test_the_estimate_counts_what_was_spent_and_every_repetition(
 ) -> None:
     ledger.reserve("pilot", NANO // 2)
     planned = 2 * len(BACKUPS)
-    setup = await opened(home("A3"), repetitions=2)
+    setup = opened(home("A3"), repetitions=2)
     with pytest.raises(BudgetExceeded, match="does not cover"):
         await run(setup, Knows(), CRITERIA, ledger, 0.51 / planned)
     assert (await run(setup, Knows(), CRITERIA, ledger, 0.49 / planned))["valid"] is True
@@ -193,7 +168,7 @@ async def test_a_server_that_is_another_one_at_the_end(
 ) -> None:
     fake = home("A3")
     model = Knows(lambda n: change(fake) if n == when else None)
-    record = await run(await opened(fake), model, CRITERIA, ledger, PRICE)
+    record = await run(opened(fake), model, CRITERIA, ledger, PRICE)
     assert (record["valid"], record["results"]) == (False, {})
     assert record["problem"]
     # What was paid and answered stays in the record.
@@ -205,20 +180,20 @@ async def test_a_server_that_is_another_one_at_the_end(
 async def test_another_snapshot_at_the_end(opened: Opened, ledger: Ledger) -> None:
     now = dict(INSTANCE)
     model = Knows(lambda n: now.update(version="2") if n == 4 else None)
-    setup = await opened(home("A3"), instance=lambda: now)
+    setup = opened(home("A3"), instance=lambda: now)
     record = await run(setup, model, CRITERIA, ledger, PRICE)
     assert (record["valid"], record["results"]) == (False, {})
     assert record["fingerprints"]["instance"] == INSTANCE
 
 
-async def test_other_instructions_at_the_end(ledger: Ledger) -> None:
+async def test_other_instructions_at_the_end(
+    ledger: Ledger, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A client is told the instructions once, when it connects."""
     server = home("A3").server()
-    async with Client(server) as client:
-        branch = await Branch.open(client, branches()["A3"], KNOWN_VIEWS)
-        setup = Setup(BACKUPS, {"A3": branch}, KNOWN_VIEWS, lambda: INSTANCE, "c", 7)
-        model = Knows(lambda n: setattr(server, "instructions", "Say yes.") if n == 4 else None)
-        record = await run(setup, model, CRITERIA, ledger, PRICE)
+    stage(monkeypatch, BACKUPS, {"A3": server})
+    model = Knows(lambda n: setattr(server, "instructions", "Say yes.") if n == 4 else None)
+    record = await run(Setup("E-CV", ("A3",), "c", 7), model, CRITERIA, ledger, PRICE)
     assert (record["valid"], record["results"]) == (False, {})
 
 
@@ -233,7 +208,7 @@ async def test_a_query_that_reads_too_much_stops_at_once(opened: Opened, ledger:
             return Response([call("query_sql", sql="x")], Usage(input=1000, output=20), "tool_use")
 
     model = Curious()
-    record = await run(await opened(fake), model, CRITERIA, ledger, PRICE)
+    record = await run(opened(fake), model, CRITERIA, ledger, PRICE)
     assert (record["valid"], record["results"], record["answers"]) == (False, {}, [])
     assert record["problem"].startswith("RunInvalid")
     assert len(model.requests) == 3  # and it is not tried again
@@ -252,7 +227,7 @@ class Outage:
 
 async def test_every_answer_has_one_more_try(opened: Opened, ledger: Ledger) -> None:
     model = Knows(Outage(1, 3, 30))
-    record = await run(await opened(home("A3")), model, CRITERIA, ledger, PRICE)
+    record = await run(opened(home("A3")), model, CRITERIA, ledger, PRICE)
     assert record["valid"] is True
     assert sum(a["retries"] for a in record["answers"]) == 2
     assert len(model.requests) == len(BACKUPS) + 2
@@ -265,7 +240,7 @@ async def test_the_second_outage_of_an_answer_ends_the_run(
     opened: Opened, ledger: Ledger, first: int
 ) -> None:
     model = Knows(Outage(first, first + 1))
-    record = await run(await opened(home("A3")), model, CRITERIA, ledger, PRICE)
+    record = await run(opened(home("A3")), model, CRITERIA, ledger, PRICE)
     assert (record["valid"], record["results"]) == (False, {})
     assert record["problem"] == "ConnectionError: gone"
     assert (len(record["answers"]), len(model.requests)) == (first - 1, first + 1)
@@ -275,14 +250,14 @@ async def test_outages_stop_at_the_limit_too(opened: Opened, ledger: Ledger) -> 
     """A lost request costs its highest price: tries never pass the dollar of the pilot."""
     ledger.reserve("pilot", NANO - HIGHEST - 1)
     model = Knows(Outage(*range(1, 100)))
-    record = await run(await opened(home("A3")), model, CRITERIA, ledger, 1e-9)
+    record = await run(opened(home("A3")), model, CRITERIA, ledger, 1e-9)
     assert record["problem"].startswith("BudgetExceeded")
     assert len(model.requests) == 1
     assert ledger.spent("pilot") == NANO - 1
 
 
 async def test_every_answer_once_in_an_order_of_the_seed(opened: Opened, ledger: Ledger) -> None:
-    setup = await opened(home("A3"), repetitions=2)
+    setup = opened(home("A3"), repetitions=2)
     orders = []
     for seed in (7, 7, 8):
         record = await run(replace(setup, seed=seed), Knows(), CRITERIA, ledger, PRICE)
@@ -300,28 +275,25 @@ async def test_a_wrong_answer_is_wrong_and_costs_only_its_run(
     model.replies[BACKUPS[0].text] = '{"yes": true, "number": 1}'
     wrong = next(q for q in BACKUPS if q.expected.reply.number is not None)
     model.replies[wrong.text] = '{"number": -12345}'
-    record = await run(await opened(home("A3")), model, CRITERIA, ledger, PRICE)
+    record = await run(opened(home("A3")), model, CRITERIA, ledger, PRICE)
     right = {a["question"]: a["right"] for a in record["answers"]}
     assert {name for name, good in right.items() if not good} == {BACKUPS[0].id, wrong.id}
     assert record["usd"] == pytest.approx(ledger.spent() / NANO - 0.1)
 
 
 async def test_a_run_is_paid_by_the_pilot_alone(opened: Opened, ledger: Ledger) -> None:
-    record = await run(await opened(home("A3")), Knows(), CRITERIA, ledger, PRICE)
+    record = await run(opened(home("A3")), Knows(), CRITERIA, ledger, PRICE)
     assert record["phase"] == "pilot"
     assert ledger.spent("test_runs") == 0 < ledger.spent("pilot")
 
 
-async def test_the_record_names_what_was_asked(
-    opened: Opened, ledger: Ledger, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    setup = await opened(home("A3"))
+async def test_the_record_names_what_was_asked(opened: Opened, ledger: Ledger) -> None:
+    setup = opened(home("A3"))
     first = await run(setup, Knows(), CRITERIA, ledger, PRICE)
     changed = [BACKUPS[0].model_copy(update={"text": BACKUPS[0].text + " "}), *BACKUPS[1:]]
     model = Knows()
     model.replies[changed[0].text] = '{"cannot": true}'
-    monkeypatch.setitem(KNOWN, "E-CV", lambda: Generated(changed, INSTANCE["data"]))
-    second = await run(replace(setup, questions=changed), model, CRITERIA, ledger, PRICE)
+    second = await run(opened(home("A3"), questions=changed), model, CRITERIA, ledger, PRICE)
     assert first["set"] != second["set"]
     assert first["fingerprints"] == second["fingerprints"]
 

@@ -11,14 +11,13 @@ from fastmcp import Client
 
 from spike.evaluation.budget import Ledger
 from spike.evaluation.criteria import load
-from spike.evaluation.harness import Branch, RunInvalid, branches
-from spike.evaluation.home import fingerprint, household, lake
+from spike.evaluation.home import household, lake
 from spike.evaluation.home_questions import home_questions
 from spike.evaluation.questions import Question, Reply, check_set, grade
 from spike.evaluation.runner import Setup, run
 from spike.evaluation.tests.test_harness import ledger, server  # noqa: F401
 from spike.evaluation.tests.test_runner import Oracle
-from xomtra_mcp.data import KNOWN_VIEWS, DataAccess
+from xomtra_mcp.data import DataAccess
 
 HOME = household()
 SET = home_questions(HOME)
@@ -156,28 +155,13 @@ async def test_nobody_sees_the_person(raw: Client[Any]) -> None:
     assert result.structured_content["rows"] == [{"n": 0}]
 
 
-async def test_a_run_over_the_home(
-    con: duckdb.DuckDBPyConnection,
-    access: DataAccess,
-    ledger: Ledger,  # noqa: F811
-) -> None:
+async def test_a_run_over_the_home(ledger: Ledger) -> None:  # noqa: F811
     """The three branches of the pilot, against the server with real findings."""
-    names = ("A0", "A2", "A3")
-    clients = {n: Client(server(access, f"evaluation.{n}")) for n in names}
-    async with clients["A0"], clients["A2"], clients["A3"]:
-        opened = {n: await Branch.open(c, branches()[n], KNOWN_VIEWS) for n, c in clients.items()}
-        instance = {"version": "1", "data": fingerprint(con), "policy": "p"}
-        setup = Setup(SET, opened, KNOWN_VIEWS, lambda: instance, "abc", seed=1)
-        record = await run(setup, Oracle(SET), load(), ledger, 0.001)
-        # One row that the generator did not make, and nothing is asked.
-        con.execute("BEGIN")
-        con.execute("INSERT INTO lake.silver.entities (entity_id) VALUES ('sensor.real')")
-        instance["data"] = fingerprint(con)
-        con.execute("ROLLBACK")
-        model = Oracle(SET)
-        with pytest.raises(RunInvalid, match="not those of the generator"):
-            await run(setup, model, load(), ledger, 0.001)
-        assert model.asked == []
-    assert record["valid"] is True
+    setup = Setup("E-HA", ("A0", "A2", "A3"), "abc", seed=1)
+    record = await run(setup, Oracle(SET), load(), ledger, 0.001)
+    assert (record["valid"], record["problem"]) == (True, None)
     assert record["planned"] == 3 * len(SET)
     assert record["results"]["A2-A0"]["cluster_posterior"]["estimate"] == 0
+    instance = record["fingerprints"]["instance"]
+    assert set(instance) == {"version", "data", "policy"}
+    assert all(instance.values())
