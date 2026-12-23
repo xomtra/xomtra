@@ -656,8 +656,9 @@ class Wrapped(FailingAges):
 def test_a_blocked_lake_delays_no_caller_beyond_the_limit(
     houses: dict[str, House], where: str
 ) -> None:
-    """N389-2: neither the first caller nor those that wait for its read; and the read
-    that ends late fills the cache."""
+    """N389-2: neither the first caller nor those that wait for its read. What the late
+    read leaves in the cache (unknown, ADR 135 point 4) lasts one TTL, then the age is
+    read again: a lake that came back never stays unknown."""
     release = threading.Event()
 
     def block(*_: Any) -> None:
@@ -669,7 +670,7 @@ def test_a_blocked_lake_delays_no_caller_beyond_the_limit(
             block if where == "statement" else lambda _: None,
             opening=block if where == "opening" else None,
         )
-        fresh = Freshness(lake)
+        fresh = Freshness(lake, ttl=0.5)
         who = access(Policy.load(), READER)
         try:
             started = time.monotonic()
@@ -680,11 +681,10 @@ def test_a_blocked_lake_delays_no_caller_beyond_the_limit(
         finally:
             release.set()
         deadline = time.monotonic() + 10
-        while (field := fresh.summary(who))["status"] == "unknown":
+        while "unknown" in str(parts := fresh.summary(who)["parts"]):
             assert time.monotonic() < deadline
             time.sleep(0.05)
-    # The interrupt of the limit may still cancel one part; the others are read.
-    assert field["status"] == "stale"
+    assert parts["states"]["age"] == "30 hours"
 
 
 @pytest.mark.parametrize("error", [duckdb.IOException, duckdb.InterruptException, OSError])
@@ -812,3 +812,34 @@ def test_a_read_that_cannot_start_does_not_block_the_next(
                 assert_fixed(field)
                 assert time.monotonic() - started < TIMEOUT / 2
         assert fresh.summary(who)["parts"]["states"]["age"] == "30 hours"
+
+
+def test_after_the_limit_no_statement_runs_on(houses: dict[str, House]) -> None:
+    """Real DuckDB: a heavy statement in every part. The read itself ends soon after the
+    limit, not only the wait of the caller, and leaves no thread behind."""
+    heavy = "SELECT count(*) FROM range(10000000) a, range(10000000) b"
+    with houses["active"].open() as data:
+
+        class Heavy(FailingAges):
+            @contextmanager
+            def role_cursor(self, access: Access) -> Iterator[Any]:
+                with data.role_cursor(access) as cur:
+
+                    class Cursor:
+                        def execute(self, sql: str, *args: Any) -> Any:
+                            return (
+                                cur.execute(sql, *args) if "_views" in sql else cur.execute(heavy)
+                            )
+
+                        def interrupt(self) -> None:
+                            cur.interrupt()
+
+                    yield Cursor()
+
+        before = threading.active_count()
+        fresh = Freshness(Heavy(data, Exception()), timeout=0.3)
+        assert fresh.summary(access(Policy.load(), READER))["status"] == "unknown"
+        deadline = time.monotonic() + 5
+        while threading.active_count() > before:
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
