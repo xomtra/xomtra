@@ -41,7 +41,8 @@ DO $$ DECLARE t record; BEGIN
            FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
            WHERE c.relnamespace = 'pg_catalog'::regnamespace AND c.relkind = 'r'
              AND EXISTS (SELECT FROM aclexplode(c.relacl) x WHERE x.grantee = 0 AND x.privilege_type = 'SELECT')
-             AND a.attname NOT IN ('relfrozenxid', 'relminmxid', 'reltuples', 'datfrozenxid', 'datminmxid')
+             AND a.attname NOT IN ('relfrozenxid', 'relminmxid', 'reltuples', 'datfrozenxid', 'datminmxid',
+                                   'attoptions') -- the version of a column is a position in the WAL
            GROUP BY c.oid
   LOOP EXECUTE format('REVOKE SELECT ON %s FROM PUBLIC', t.name);
        EXECUTE format('GRANT SELECT (%s) ON %s TO PUBLIC', t.cols, t.name); END LOOP;
