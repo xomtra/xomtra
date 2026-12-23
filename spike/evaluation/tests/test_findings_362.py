@@ -135,6 +135,7 @@ ONE = {"id": 0, "phase": "pilot", "nano_usd": 900_000_000}
     ids=["phase", "third", "negative", "fraction", "bool", "text", "text-id"],
 )
 def test_more_damage_stops_the_run(path: Path, entries: list[dict[str, Any]]) -> None:
+    Ledger.create(path, BUDGET)
     path.write_text("".join(json.dumps(e) + "\n" for e in [HEADER, *entries]), encoding="utf-8")
     try:
         Ledger(path, BUDGET)

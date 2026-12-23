@@ -96,9 +96,10 @@ def test_the_booking_is_on_disk_before_the_number_is_given(
     ledger = Ledger.create(path, BUDGET)
     monkeypatch.setattr(os, "fsync", fsync)
     ledger.reserve("pilot", 7)
+    # The ledger, then its mark: the booking was there from the first on.
     assert [json.loads(data.splitlines()[-1]) for data in synced] == [
         {"id": 0, "phase": "pilot", "nano_usd": 7}
-    ]
+    ] * 2
 
 
 def test_a_disk_that_fails_gives_no_number(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -240,6 +241,7 @@ def test_a_ledger_is_made_once(path: Path) -> None:
     ],
 )
 def test_other_damage_stops_the_run(path: Path, content: bytes) -> None:
+    Ledger.create(path, BUDGET)
     path.write_bytes(json.dumps(HEADER).encode() + b"\n" + content)
     with pytest.raises((ValueError, KeyError, TypeError, OverflowError)):
         Ledger(path, BUDGET)
