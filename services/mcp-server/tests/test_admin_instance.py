@@ -250,6 +250,33 @@ async def test_conflict_seen_by_the_ingest_shows_a_banner(
         assert "name=pending" not in ask.text
 
 
+async def test_a_refused_account_is_named_not_an_unreachable_home_assistant(
+    cabin: tuple[FakeHA, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR 126 D: an administrator's token at the reset and, promoted after the check of
+    the connection, in the setup; both say why and what to do."""
+    fake, cabin_url = cabin
+    admin = {"id": "x", "name": "xomtra", "is_admin": True, "is_owner": False}
+    accounts = iter([{**admin, "is_admin": False}])
+    fake.handlers["auth/current_user"] = lambda _msg: next(accounts, admin)
+    h = Harness(monkeypatch, HAConnection(cabin_url, VALID_TOKEN, "stored"))
+    async with await h.client() as client:
+        setup = await client.post("/admin/setup", data={"url": cabin_url, "token": VALID_TOKEN})
+        record = h.audit.records[-1]
+        assert (record.tool, record.decision) == ("admin:setup", "denied")
+        reset = await client.post("/admin/instance/reset", data={"step": "ask"})
+        fake.handlers["auth/current_user"] = lambda _msg: None
+        unclear = await client.post("/admin/instance/reset", data={"step": "ask"})
+    for resp in (setup, reset):
+        assert resp.status_code == 502
+        assert "belongs to an administrator of Home Assistant" in resp.text
+        assert "create a user without administrator rights" in resp.text
+        assert "Try again" not in resp.text
+    assert "Nothing changed." in reset.text
+    assert "Home Assistant did not say" in unclear.text
+    assert (h.saved, h.wiped) == ([], 0)
+
+
 async def test_setup_code_may_answer_for_copied_data(
     cabin: tuple[FakeHA, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

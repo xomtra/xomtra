@@ -29,6 +29,23 @@ type Row = dict[str, Any]
 logger = logging.getLogger(__name__)
 
 
+def failure(err: BaseException) -> Row:
+    """The status of a connection that failed with ``err``."""
+    return {
+        "configured": True,
+        "ok": False,
+        "error": explain(err),
+        "error_type": type(err).__name__,
+        "detail": f"{type(err).__name__}: {err}"[:300],
+        # ADR 126 D: True for an administrator's token, None if HA did not say.
+        **(
+            {"data_admin": True if isinstance(err, DataAccountAdminError) else None}
+            if isinstance(err, DataAccountError)
+            else {}
+        ),
+    }
+
+
 async def ha_status(url: str | None, token: str | None) -> Row:
     if not (url and token):
         return {"configured": False}
@@ -37,19 +54,7 @@ async def ha_status(url: str | None, token: str | None) -> Row:
             snapshot = await fetch_registries(ha)
             version = ha.ha_version
     except (HAError, TimeoutError, OSError) as err:
-        return {
-            "configured": True,
-            "ok": False,
-            "error": explain(err),
-            "error_type": type(err).__name__,
-            "detail": f"{type(err).__name__}: {err}"[:300],
-            # ADR 126 D: True for an administrator's token, None if HA did not say.
-            **(
-                {"data_admin": True if isinstance(err, DataAccountAdminError) else None}
-                if isinstance(err, DataAccountError)
-                else {}
-            ),
-        }
+        return failure(err)
     return {
         "configured": True,
         "ok": True,
@@ -302,10 +307,13 @@ def drift_rows(data: DataAccess, days: int = 30, limit: int = 1000) -> list[Row]
 
 
 async def ha_identity(url: str, token: str) -> Identity | None:
-    """Fingerprint of the instance at ``url`` (ADR 096); None if it cannot be read."""
+    """Fingerprint of the instance at ``url`` (ADR 096); None if it cannot be read.
+    Raises :class:`DataAccountError` when the account of the token is refused."""
     try:
         async with asyncio.timeout(20), data_connection(url, token) as ha:
             return await fetch_identity(ha)
+    except DataAccountError:
+        raise
     except (HAError, TimeoutError, OSError) as err:
         logger.warning("Home Assistant instance at %s not identified: %s", url, err)
         return None

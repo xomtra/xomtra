@@ -54,6 +54,7 @@ from hacore.analysis_settings import (
     Value,
 )
 from hacore.confidence import NO_PRESENCE
+from hacore.data_account import DataAccountAdminError, DataAccountError
 from hacore.ha_connection import HAConnection, StoreError, normalize_url, seal, unseal
 from hacore.ha_connection import save as save_connection
 from hacore.ha_instance import Identity, InstanceStoreError
@@ -270,6 +271,12 @@ def data_account_help(ha: dict[str, Any]) -> str:
         "nothing new; the stored data stay. Afterwards it loads what Home Assistant "
         "still has in its history (10 days by default).</p>"
     )
+
+
+def data_account_refused(err: DataAccountError) -> str:
+    """The same reason and way out for an account refused after the connection's check."""
+    ha = status.failure(err)
+    return connection_error(ha) + data_account_help(ha)
 
 
 def _default_ha_port(url: str) -> str | None:
@@ -3291,7 +3298,13 @@ class AdminApp:
             return None
         title = "Connect Home Assistant"
         who = actor.get("username") if actor.get("idp") != "setup" else None
-        identity = await status.ha_identity(url, token)
+        try:
+            identity = await status.ha_identity(url, token)
+        except DataAccountError as err:
+            outcome = "denied" if isinstance(err, DataAccountAdminError) else "error"
+            await self._setup_refused(actor, url, outcome, status.explain(err))
+            body = data_account_refused(err) + self._setup_form(code, current, None)
+            return HTMLResponse(page(title, body, who), 502, headers=self.headers)
         if identity is None:
             body = (
                 "<p class=bad>Home Assistant answered, but its devices and entities could not "
@@ -3405,7 +3418,9 @@ class AdminApp:
             return HTMLResponse(page(INSTANCE_TITLE, body, None), 400, headers=self.headers)
         return current.url, current.token, None, ""
 
-    async def instance_reset(self, request: Request) -> Response:  # noqa: PLR0911, PLR0912
+    async def instance_reset(  # noqa: PLR0911, PLR0912, PLR0915 - one exit per case
+        self, request: Request
+    ) -> Response:
         """The question and the steps of a reset (ADR 096); admins, or the setup code
         while no connection is stored (data copied from another installation)."""
         user = await self._admin_or_none(request)
@@ -3432,7 +3447,10 @@ class AdminApp:
         if isinstance(found, Response):
             return found
         url, token, version, pending = found
-        identity: Identity | None = await status.ha_identity(url, token)
+        try:
+            identity: Identity | None = await status.ha_identity(url, token)
+        except DataAccountError as err:
+            return show(data_account_refused(err) + "<p>Nothing changed.</p>", 502)
         state = await self.reset.state()
         if identity is None or state is None:
             return show(

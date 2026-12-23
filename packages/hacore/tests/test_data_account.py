@@ -2,7 +2,9 @@
 
 import ast
 import asyncio
+import time
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +21,7 @@ from hacore.data_account import (
     through_supervisor,
 )
 from hacore.errors import HAAuthError
+from hacore.ingest import backfill_history
 from hacore.stream import StateStream, StreamSettings
 from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA
 
@@ -118,6 +121,54 @@ async def test_rejected_token_keeps_its_own_error(fake_ha: tuple[FakeHA, str]) -
             pass
 
 
+async def test_a_long_connection_asks_again_before_its_next_command(
+    fake_ha: tuple[FakeHA, str],
+) -> None:
+    """A task that runs longer than an hour (here 0.1 s): the promoted account reads
+    nothing more, however the caller handles the refusal; pings and concurrent commands
+    included. One question answers all commands that wait for it."""
+    fake, url = fake_ha
+    async with data_connection(url, VALID_TOKEN, check_every=0.1) as ha:
+        await ha.get_states()
+        assert kinds(fake) == ["auth/current_user", "get_states"]
+        await asyncio.sleep(0.15)
+        await asyncio.gather(ha.get_states(), ha.get_states(), ha.ping())
+        assert kinds(fake).count("auth/current_user") == 2
+        fake.results["auth/current_user"] = ADMIN
+        await asyncio.sleep(0.15)
+        seen = len(fake.received)
+        for read in (ha.get_states, ha.ping, ha.check, ha.get_states):
+            with pytest.raises(DataAccountAdminError):
+                await read()
+        assert set(kinds(fake)[seen:]) == {"auth/current_user"}
+
+
+async def test_a_backfill_stops_reading_when_the_account_is_promoted(
+    fake_ha: tuple[FakeHA, str],
+) -> None:
+    fake, url = fake_ha
+    history = "history/history_during_period"
+
+    def slow_window(_msg: dict[str, Any]) -> dict[str, Any]:
+        fake.results["auth/current_user"] = ADMIN
+        time.sleep(0.15)
+        return {}
+
+    fake.handlers[history] = slow_window
+    end = datetime.now(UTC)
+    with pytest.raises(DataAccountAdminError):
+        async with data_connection(url, VALID_TOKEN, check_every=0.1) as ha:
+            await backfill_history(
+                ha,
+                None,  # type: ignore[arg-type] # nothing is written
+                end - timedelta(days=10),
+                end,
+                entity_ids=["sensor.a"],
+                exclude=(),
+            )
+    assert kinds(fake).count(history) == 1
+
+
 # ---- the live stream -------------------------------------------------------------------
 
 
@@ -190,6 +241,42 @@ async def test_stream_ends_the_connection_of_an_account_promoted_meanwhile(
     assert set(kinds(fake)[seen:]) == {"auth/current_user"}
     stream.stop()
     await asyncio.wait_for(task, 5)
+
+
+async def test_an_interrupted_catch_up_stores_no_live_states(
+    fake_ha: tuple[FakeHA, str], tmp_path: Path
+) -> None:
+    """The refusal can now end a catch-up. A live state stored then would become the
+    newest one and hide the rest of the gap from the next catch-up; the lake is not
+    opened at all here."""
+    fake, url = fake_ha
+    caught_up = 0
+
+    class Interrupted(NoLakeStream):
+        async def _catch_up(self, ha: HAClient) -> None:
+            nonlocal caught_up
+            caught_up += 1
+            if caught_up > 1:
+                return
+            new = {
+                "entity_id": "sensor.a",
+                "state": "1",
+                "attributes": {},
+                "last_changed": "2026-12-01T00:00:00+00:00",
+                "last_updated": "2026-12-01T00:00:00+00:00",
+            }
+            await fake.fire("state_changed", {"new_state": new})
+            await until(lambda: self._buffer)
+            fake.results["auth/current_user"] = ADMIN
+            await asyncio.sleep(0.15)
+            await ha.get_states()
+
+    settings = StreamSettings(paused_poll=0.05, account_check=0.1)
+    stream = Interrupted(url, VALID_TOKEN, no_lake, settings)
+    with pytest.raises(DataAccountAdminError):
+        await stream.run_once()
+    assert stream._buffer == []
+    assert "get_states" not in kinds(fake)
 
 
 async def test_stream_retries_after_a_failed_check(

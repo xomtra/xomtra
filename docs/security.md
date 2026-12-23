@@ -40,8 +40,9 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
     service calls. xomtra **refuses the token of an administrator or owner**: every
     connection with the data token, of the ingest and of the admin GUI, first asks
     `auth/current_user` who it belongs to and reads nothing else until the answer is a
-    user without administrator rights; the live stream asks again every hour and
-    disconnects from an account promoted meanwhile (`hacore/data_account.py`, ADR 126 D).
+    user without administrator rights. An hour later the connection asks again before
+    its next command, also in the middle of a catch-up or a long backfill, and is closed
+    if the account was promoted meanwhile (`hacore/data_account.py`, ADR 126 D).
     A check without a clear answer refuses the connection too and is retried. A refused
     token is not saved (audited as `admin:setup`, denied); a token stored before, or set
     in `.env`, stays unused, and the admin GUI, the diagnostics and the logs say why.

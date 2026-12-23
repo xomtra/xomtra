@@ -4,7 +4,8 @@ A stolen data token of an administrator controls the whole house; the data accou
 needs no administrator rights to read the history (ADR 126 D). Every service opens its
 connections with the data token through :func:`data_connection`, which asks Home
 Assistant who the token belongs to (``auth/current_user``) before anything else is read
-and refuses an administrator or owner. A long-lived connection asks again every hour.
+and refuses an administrator or owner. An hour after that the connection asks again
+before its next command, whatever it is doing (live stream, catch-up, a long backfill).
 A check without a clear answer refuses this connection too; the caller tries again.
 
 The add-on reads Home Assistant through the Supervisor and is not checked.
@@ -12,6 +13,8 @@ The add-on reads Home Assistant through the Supervisor and is not checked.
 
 from __future__ import annotations
 
+import asyncio
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -22,7 +25,7 @@ from hacore.client import DEFAULT_TIMEOUT, HAClient
 from hacore.edition import Edition, edition_from_env
 from hacore.errors import HACommandError, HAError
 
-#: How often a long-lived connection checks the data account again.
+#: How often a connection checks the data account again.
 CHECK_SECONDS = 3600.0
 
 
@@ -99,14 +102,40 @@ async def require_plain_account(ha: HAClient, url: str) -> None:
         raise DataAccountAdminError
 
 
+class _Recheck:
+    """Checks the account again once ``every`` seconds have passed since the last good
+    check. Commands sent meanwhile wait for the answer; a refusal is not forgotten."""
+
+    def __init__(self, ha: HAClient, url: str, every: float) -> None:
+        self._ha, self._url, self._every = ha, url, every
+        self._checked = time.monotonic()
+        self._lock = asyncio.Lock()
+
+    def _due(self) -> bool:
+        return time.monotonic() - self._checked >= self._every
+
+    async def __call__(self) -> None:
+        if not self._due():
+            return
+        async with self._lock:
+            if self._due():
+                asked = time.monotonic()
+                await require_plain_account(self._ha, self._url)
+                self._checked = asked
+
+
 @asynccontextmanager
 async def data_connection(
     url: str,
     token: str,
     *,
     timeout: float = DEFAULT_TIMEOUT,  # noqa: ASYNC109 - passed on to HAClient
+    check_every: float = CHECK_SECONDS,
 ) -> AsyncIterator[HAClient]:
-    """The only way to connect with the data token: refuses an administrator's account."""
+    """The only way to connect with the data token: refuses an administrator's account,
+    at the start and again every ``check_every`` seconds."""
     async with HAClient(url, token, timeout=timeout) as ha:
+        recheck = _Recheck(ha, url, check_every)
         await require_plain_account(ha, url)
+        ha.guard = recheck
         yield ha
