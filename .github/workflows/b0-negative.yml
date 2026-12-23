@@ -71,13 +71,13 @@ jobs:
   hidden:
     name: k2-hidden-${{ matrix.role }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        role: [r_cv1, r_recon]
+        role: [r_cv1, r_cmdb, r_recon, r_wide]
     env:
       ROLE: ${{ matrix.role }}
     steps:
@@ -106,6 +106,6 @@ jobs:
       - name: The comparison finds a role with too many rights
         if: ${{ !cancelled() }}
         run: |
-          for s in base repeat twin; do B0_WORK=/tmp/$s $B0_PYTHON b0/negative/hidden.py collect /tmp/$s/stand.json "$ROLE" /tmp/$s-fault.gz --fault foreign_grant; done
+          for s in base repeat twin; do B0_WORK=/tmp/$s $B0_PYTHON b0/negative/hidden.py collect /tmp/$s/stand.json "$ROLE" /tmp/$s-fault.gz --fault foreign_grant & done; wait
           $B0_PYTHON b0/negative/hidden.py compare --expect-leak /tmp/base-fault.gz /tmp/repeat-fault.gz /tmp/twin-fault.gz | head -40
         shell: bash

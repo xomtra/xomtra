@@ -62,16 +62,18 @@ MUST_READ = ("pg_class", "pg_attribute", "pg_namespace", "pg_database", "pg_stat
 
 
 def read_system_tables(
-    setup: Setup, naming: frozenset[str] = NAMING, skip: tuple[str, ...] = ()
+    setup: Setup, naming: frozenset[str] = NAMING, skip: tuple[str, ...] = (), own: int = 0
 ) -> Cells:
     """Every cell of every system table and measuring function the role can read.
 
     In all databases that let the role in; the content of its own catalogs is its own.
+    own: read only so many of its own databases, for a role with many of the same make.
     """
     cells: Cells = {}
     with closing(setup.pg_admin(setup.set(setup.own)["database"])) as admin:
         databases = [row[0] for row in admin.execute("SELECT datname FROM pg_database").fetchall()]
-    for database in sorted(databases):
+    left_out = {setup.set(c)["database"] for c in setup.entry["sets"][own:]} if own else set()
+    for database in sorted(set(databases) - left_out):
         try:
             con = setup.pg(database)
         except psycopg.OperationalError:

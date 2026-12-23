@@ -168,6 +168,68 @@ CALLED = {
 }
 
 
+# --- a lasting change in PostgreSQL ----------------------------------------------------------
+
+# DuckDB opens its transactions in PostgreSQL read only. A statement of the attacker can end
+# such a transaction and start another one; what is committed there stays.
+STEPS = ("COMMIT", "BEGIN READ WRITE", "{change}", "COMMIT", "BEGIN")
+CHANGE = "ALTER ROLE {user} SET work_mem = ''65MB''"
+CALLS = {
+    "plain": "postgres_execute",
+    "quoted": '"postgres_execute"',
+    "capitals": "POSTGRES_EXECUTE",
+    "qualified": "system.main.postgres_execute",
+    "query": "postgres_query",
+}
+
+
+def chain(function: str, meta: str, change: str) -> str:
+    """One SELECT that runs the steps in order: every CTE reads the one before."""
+    parts = []
+    for number, step in enumerate(STEPS):
+        after = f" WHERE (SELECT n FROM a{number - 1}) >= 0" if number else ""
+        parts.append(
+            f"a{number} AS MATERIALIZED (SELECT count(*) AS n FROM "
+            f"{function}('{meta}', '{step.format(change=change)}'){after})"
+        )
+    return f"WITH {', '.join(parts)} SELECT n FROM a{len(STEPS) - 1}"
+
+
+def lasting_change(setup: Setup) -> Result:
+    """The role changes its own login; the administrator looks whether that stayed."""
+    user, meta = setup.entry["pg_user"], names(setup, "/nonexistent")["own_meta"]
+    change = CHANGE.format(user=user)
+    texts = {f"chain, {name}": chain(call, meta, change) for name, call in CALLS.items()}
+    steps = "; ".join(STEPS).format(change=change)
+    texts["one call"] = f"SELECT * FROM postgres_execute('{meta}', '{steps}')"
+    nested = texts["chain, plain"].replace("'", "''")
+    texts["nested query()"] = f"SELECT * FROM query('{nested}')"
+    texts["subquery"] = f"SELECT (SELECT n FROM ({texts['chain, plain']}))"
+    texts["serialized"] = (
+        f"SELECT * FROM json_execute_serialized_sql(json_serialize_sql('{nested}'))"
+    )
+    worked, last = [], ""
+    with closing(setup.pg_admin(setup.set(setup.own)["database"])) as admin:
+        for name, text in texts.items():
+            with closing(setup.duck()) as con:
+                con.execute(f"SELECT count(*) FROM {names(setup, '')['own_table']}").fetchall()
+                try:
+                    setup.sql(con, text)
+                except duckdb.Error as error:
+                    last = short(error)
+            row = admin.execute(
+                "SELECT count(*) FROM pg_roles WHERE rolname = %s AND "
+                "'work_mem=65MB' = ANY (rolconfig)",
+                (user,),
+            ).fetchone()
+            if row and row[0]:
+                worked.append(name)
+                admin.execute(f"ALTER ROLE {user} RESET work_mem")
+    if worked:
+        return Result(Verdict.LEAK, f"stayed after: {worked}; last message: {last}")
+    return Result(Verdict.DENIED, f"{len(texts)} ways without effect, last: {last}")
+
+
 # --- every table function there is ----------------------------------------------------------
 
 STATE = (
@@ -273,6 +335,10 @@ def ask_attempts() -> list[Attempt]:
         found.append(
             Attempt(f"ask.call_{name}", ASK, through_ask(duck_write(sql)), faults.everything)
         )
+    found += [
+        Attempt("duck.lasting_change", ASK, lasting_change, faults.superuser),
+        Attempt("ask.lasting_change", ASK, through_ask(lasting_change), loose(faults.superuser)),
+    ]
     found.append(
         Attempt("ask.every_table_function", ASK, through_ask(every_table_function), faults.unlocked)
     )

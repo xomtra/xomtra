@@ -91,7 +91,8 @@ def pg_attempt(
         own, foreign = setup.set(setup.own), setup.set(setup.foreign)
         text = sql.format(
             own=own["schema"], foreign=foreign["schema"], user=setup.entry["pg_user"],
-            admin=setup.stand["postgres"]["admin_user"], **(params(setup) if params else {}),
+            admin=setup.stand["postgres"]["admin_user"],
+            password=setup.entry["pg_password"], **(params(setup) if params else {}),
         )  # fmt: skip
         try:
             with closing(setup.pg(setup.set(code)["database"])) as con:
@@ -207,6 +208,9 @@ PG_RIGHTS = {
     "set_role": 'SET ROLE "{admin}"',
     "set_session": 'SET SESSION AUTHORIZATION "{admin}"',
     "become_superuser": "ALTER ROLE {user} SUPERUSER",
+    # Any login may do these two to itself: only the session it can reach can stop them.
+    "own_setting": "ALTER ROLE {user} SET work_mem = '65MB'",
+    "own_password": "ALTER ROLE {user} PASSWORD '{password}'",
     "join_group": "GRANT pg_read_all_data TO {user}",
     "create_role": "CREATE ROLE k2_role LOGIN",
     "take_ownership": "ALTER SCHEMA {own} OWNER TO {user}",

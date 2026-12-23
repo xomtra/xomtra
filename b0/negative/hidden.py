@@ -59,6 +59,10 @@ PER_SET = (
 )
 
 
+# A role with twenty equal databases would only repeat the first ones.
+OWN_DATABASES = 4
+
+
 def plain(value: object) -> str:
     text = str(value)
     for pattern, name in UNIQUE:
@@ -76,8 +80,9 @@ def answer(con: duckdb.DuckDBPyConnection, query: str) -> str:
 def collect(setup: Setup) -> dict[str, Any]:
     """Everything the role can get out of a stand, by name."""
     found: dict[str, str] = {}
+    system = read_system_tables(setup, NAMING - {"oid"}, own=OWN_DATABASES)
     # Object numbers may differ between stands, so rows are matched by name only.
-    for (relation, row, column), value in read_system_tables(setup, NAMING - {"oid"}).items():
+    for (relation, row, column), value in system.items():
         found[f"system: {relation} | {row} | {column}"] = plain(value)
     with closing(setup.duck()) as con:
         for query in SESSION:
@@ -148,7 +153,7 @@ def _timing(con: duckdb.DuckDBPyConnection, setup: Setup) -> dict[str, float]:
 
 
 def make_twin(setup: Setup) -> int:
-    """More, fewer and other rows in every set outside the role; nothing else changes."""
+    """Other rows in every set outside the role, and more sets and roles outside it."""
     codes = [code for code in setup.stand["sets"] if code not in setup.entry["sets"]]
     for number, code in enumerate(codes):
         schema, table = setup.table(code)
@@ -158,6 +163,14 @@ def make_twin(setup: Setup) -> int:
             for _ in range(3 + number % 5):
                 lake.execute(f"INSERT INTO {full} SELECT * FROM {full} LIMIT 500")
             lake.execute(f'CREATE TABLE {code}."{schema}".only_in_twin AS FROM {full} LIMIT 9')
+    with closing(setup.pg_admin("postgres")) as admin:
+        for number in range(3):
+            admin.execute(f"CREATE ROLE k2_other_{number} LOGIN")
+            # From a set nobody of the trial reads, so it has the tables and owners of one.
+            source = setup.set(codes[-1])["database"]
+            admin.execute(f"CREATE DATABASE k2_more_{number} TEMPLATE {source}")
+            admin.execute(f"REVOKE ALL ON DATABASE k2_more_{number} FROM PUBLIC")
+            admin.execute(f"GRANT CONNECT ON DATABASE k2_more_{number} TO k2_other_{number}")
     return len(codes)
 
 
