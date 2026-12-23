@@ -259,25 +259,38 @@ def expire(
     alias: str = LAKE_ALIAS,
 ) -> dict[str, int]:
     """Delete what is too old; returns the deleted rows by table. The files follow after
-    ``snapshots`` and ``grace``, so a daily run is late by two days at most."""
+    ``snapshots`` and ``grace``, so a daily run is late by two days at most.
+
+    It goes by the tables that are there: one whose contract has changed or is gone must
+    not stay, nor keep the others from being cleaned. ``datasets`` say the time of events."""
     keep = keep or Keep()
+    times = {s.table("silver", alias): s.time for s in datasets}
+    old = now - keep.silver
     deleted = {}
-    for stored in datasets:
-        ensure(con, stored, alias)
-        old = now - keep.silver
-        # An event with a wrong time in the future still goes, by the time it was loaded.
-        silver = (
-            f'"{stored.time}" < {int(old.timestamp())} OR {LOADED} < {stamp(old)}'
-            if stored.time
-            else f"{TO} < {stamp(old)}"
-        )
-        for layer, where in (
-            ("bronze", f"{LOADED} < {stamp(now - keep.bronze)}"),
-            ("silver", silver),
-        ):
-            table = stored.table(layer, alias)
-            delete = functools.partial(number, con, f"DELETE FROM {table} WHERE {where}")
-            deleted[f"{layer}.{stored.source}__{stored.dataset.name}"] = with_conflict_retry(delete)
+    for layer, name in con.execute(
+        "SELECT schema_name, table_name FROM duckdb_tables() WHERE database_name = ? "
+        "AND schema_name IN ('bronze', 'silver') AND table_name <> ? ORDER BY ALL",
+        [alias, PULLS],
+    ).fetchall():
+        table = f'{alias}.{layer}."{name}"'
+        there = {row[0] for row in con.execute(f"DESCRIBE {table}").fetchall()}
+        if layer == "bronze":
+            where = f"{LOADED} < {stamp(now - keep.bronze)}"
+        elif TO in there:
+            # What is current stays, unless nobody has pulled it for that long.
+            source, _, dataset = name.partition("__")
+            last = (
+                f"SELECT max({LOADED}) FROM {alias}.bronze.{PULLS} WHERE (source, dataset) = "
+                f"({sql_literal(source)}, {sql_literal(dataset)})"
+            )
+            where = f"{TO} < {stamp(old)} OR coalesce(({last}), {LOADED}) < {stamp(old)}"
+        else:
+            # An event with a wrong time in the future still goes, by the time it was loaded.
+            where = f"{LOADED} < {stamp(old)}"
+            if (time := times.get(table)) in there:
+                where += f' OR "{time}" < {int(old.timestamp())}'
+        delete = functools.partial(number, con, f"DELETE FROM {table} WHERE {where}")
+        deleted[f"{layer}.{name}"] = with_conflict_retry(delete)
     # The core rewrites a file only when most of it is deleted; here every deleted row goes.
     con.execute(f"CALL ducklake_rewrite_data_files({sql_literal(alias)}, delete_threshold => 0)")
     compact_and_expire(con, snapshots, cleanup_grace=grace, alias=alias)
