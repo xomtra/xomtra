@@ -936,10 +936,10 @@ CODE = "\n".join(ln for ln in WORKFLOW.splitlines() if not ln.lstrip().startswit
 
 def test_a_review_of_the_maintainer_runs_the_check_again() -> None:
     assert "pull_request_review:\n    types: [submitted, dismissed]" in CODE
-    # A job skipped by `if:` would count as a passed check: only the known conditions.
+    # A job skipped by `if:` would count as a passed check: only conditions of steps that
+    # fail (a draft: test_ai_review_draft.py).
     conditions = [ln.strip() for ln in CODE.splitlines() if ln.strip().startswith("if:")]
     assert conditions == [
-        "if: github.event.pull_request.draft == false",
         "if: github.event.pull_request.head.repo.full_name != github.repository",
         "if: hashFiles('base/scripts/ai_review.py') == ''",
     ]

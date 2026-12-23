@@ -60,6 +60,10 @@ listed in the [ADR index](adr/README.md).
   list what it suspects but cannot show from the diff under *To verify*, apart from the
   findings. *To verify* is advisory: it never fails the check, and the maintainer reads
   it like a finding. Adding or removing a label reviews the pull request again.
+  - A draft is not sent to the model and its `ai-review` is red until it is marked ready
+    for review: a skipped job would count as a passed check. The job asks the API whether
+    the pull request is a draft when it runs. A review submitted on a draft leaves a red
+    run of its own: re-run it once the pull request is ready.
   - The reviewer has no tools and runs no code of the pull request; the PR text is
     treated as untrusted. The script comes from the base branch, so a pull request
     cannot change the check that reviews it. Pull requests from forks get no secrets in
