@@ -1,6 +1,8 @@
 """The command of the pilot with a fake model: no key works and no request leaves the process."""
 
+import asyncio
 import json
+import signal
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -83,6 +85,25 @@ def test_a_paid_run_leaves_a_record_only_its_owner_reads(start: Command, tmp_pat
     # The same file is never written again.
     assert start("run", "--branch=A2", "--pay") == 2
     assert len(Fake.sent) == len(record["answers"])
+
+
+def test_ctrl_c_keeps_the_answers_that_were_paid(
+    start: Command, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def respond(self: Fake, request: Request) -> Response:
+        self.sent.append(request)
+        if len(self.sent) == 3:
+            signal.raise_signal(signal.SIGINT)
+        await asyncio.sleep(0)
+        return await Oracle.respond(self, request)
+
+    monkeypatch.setattr(Fake, "respond", respond)
+    assert start("create") == 0
+    assert start("run", "--branch=A2", "--pay") == 1
+    record = json.loads((tmp_path / "record").read_text())
+    assert (record["valid"], len(record["answers"])) == (False, 2)
+    assert record["problem"].startswith("CancelledError")
+    assert len(Fake.sent) == 3
 
 
 @pytest.mark.parametrize("name", ["ledger", "mark", "key", "record"])

@@ -5,6 +5,7 @@ not written yet, so a caller only names a source and its branches: the questions
 and the server of every branch are made here, and nothing real can take their place.
 """
 
+import asyncio
 import json
 import random
 from collections.abc import Callable, Mapping, Sequence
@@ -192,7 +193,8 @@ async def _ask_all(  # noqa: PLR0917
             problem = "the instance or a branch changed during the run"
         else:
             results = summary(opened.questions, answers, criteria)
-    except Exception as error:  # whatever it is, what was paid for is kept
+    # Whatever it is, also Ctrl+C, what was paid for is kept.
+    except (Exception, asyncio.CancelledError) as error:
         problem = f"{type(error).__name__}: {error}"
     return {
         "valid": problem is None,

@@ -5,8 +5,8 @@
         --record FILE --branch A0 --branch A2 --seed 7 --price 0.01
 
 ``create`` is done once for all runs. ``run`` only shows what it would ask and what is spent,
-until ``--pay`` is added: then it asks the paid API. A run stopped with Ctrl+C has no record,
-but the ledger keeps its price.
+until ``--pay`` is added: then it asks the paid API. A run stopped with Ctrl+C keeps the
+answers it has in an invalid record.
 """
 
 import argparse
