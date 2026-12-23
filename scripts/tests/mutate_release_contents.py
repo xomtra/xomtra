@@ -254,8 +254,8 @@ FAULTS = [
     (
         SCRIPT,
         "forbidden at the start of a path only",
-        "if FORBIDDEN.search(p.encode())]",
-        "if FORBIDDEN.match(p.encode())]",
+        "any(n.search(p.encode()) for n in names)",
+        "any(n.match(p.encode()) for n in names)",
     ),
     (SCRIPT, "the content is not searched", "if forbidden(read(p))]", "if False]"),
     (
@@ -700,7 +700,18 @@ FAULTS = [
         "if len(lines) != 1:",
         "if not lines:",
     ),
-    (SCRIPT, "the connector is allowed in a path", "if CONNECTOR.search(p.encode())]", "if False]"),
+    (
+        SCRIPT,
+        "the connector is allowed in a path",
+        "names = (FORBIDDEN, CONNECTOR)",
+        "names = (FORBIDDEN,)",
+    ),
+    (
+        SCRIPT,
+        "an empty folder has any name",
+        "                wrong += banned(p for p, m in members.items() if m.isdir())\n",
+        "",
+    ),
     (SCRIPT, "the connector in one case only", 'rb"rdbms", re.IGNORECASE)', 'rb"rdbms")'),
     (
         SCRIPT,
@@ -785,7 +796,8 @@ def run(fault: tuple[str, str, str, str] | None) -> str:
         for name in (SCRIPT, LIST, RULES, TEST):
             (copy / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / name, copy / name)
-        shutil.copy(ROOT / "scripts/xfail_rules.py", copy / "scripts")
+        for name in ("xfail_rules.py", "evaluation_criteria.toml"):  # pr_rules.py reads them
+            shutil.copy(ROOT / "scripts" / name, copy / "scripts")
         shutil.copytree(ROOT / ".github/workflows", copy / ".github/workflows")
         if fault:
             name, _, old, new = fault

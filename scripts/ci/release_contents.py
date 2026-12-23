@@ -28,7 +28,7 @@ import sys
 import tarfile
 import tempfile
 import tomllib
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -161,6 +161,13 @@ def normal(name: str) -> str:
 def forbidden(content: bytes, name: re.Pattern[bytes] = FORBIDDEN) -> bool:
     """Also in UTF-16 and UTF-32."""
     return bool(name.search(content) or name.search(content.replace(b"\0", b"")))
+
+
+def banned(paths: Iterable[str]) -> list[str]:
+    names = (FORBIDDEN, CONNECTOR)
+    return [
+        f"/{p}: forbidden in a release" for p in paths if any(n.search(p.encode()) for n in names)
+    ]
 
 
 def third_party(lock: str) -> set[str]:
@@ -384,8 +391,7 @@ def scan(files: Mapping[str, Any], read: Any, lock: str) -> tuple[list[str], dic
     """(violations, found items by package) of a file system: ``files`` are its paths
     without the leading slash, ``read`` returns the bytes of one. Loose files that belong
     to no package are under the package name ""."""
-    wrong = [f"/{p}: forbidden in a release" for p in files if FORBIDDEN.search(p.encode())]
-    wrong += [f"/{p}: forbidden in a release" for p in files if CONNECTOR.search(p.encode())]
+    wrong = banned(files)
     wrong += [f"/{p}: names what is forbidden" for p in files if forbidden(read(p))]
     known, owner = third_party(lock), owners(files, read)
     system, loose = distribution(files, read), set()
@@ -517,7 +523,8 @@ def examine(reference: str) -> tuple[list[str], dict[str, Items], dict[str, list
             archive = f"{folder}/image.tar"
             docker("export", "--output", archive, container)
             with tarfile.open(archive) as tar:
-                files = {m.name.removeprefix("./"): m for m in tar if not m.isdir()}
+                members = {m.name.removeprefix("./"): m for m in tar}
+                files = {p: m for p, m in members.items() if not m.isdir()}
 
                 def read(path: str) -> bytes:
                     member = files[path]
@@ -533,6 +540,7 @@ def examine(reference: str) -> tuple[list[str], dict[str, Items], dict[str, list
                     return content.read()
 
                 wrong, found = scan(files, read, lock)
+                wrong += banned(p for p, m in members.items() if m.isdir())
     finally:
         docker("rm", "--force", container)
     settings = docker("image", "inspect", reference).encode()

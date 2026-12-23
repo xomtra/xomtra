@@ -124,6 +124,7 @@ class Docker:
         install(self.image, "some-library", {"some_library/__init__.py": b"import socket\n"})
         self.links: list[tuple[str, str]] = []  # hard links: name, target
         self.symlinks: list[tuple[str, str]] = []
+        self.folders: list[str] = []
         self.settings = "[]"
         self.archive: bytes | None = None
         self.answer: str | None = "CONTENTS " + json.dumps(ANSWER) + "\n"
@@ -138,9 +139,10 @@ class Docker:
     def packed(self) -> bytes:
         buffer = io.BytesIO()
         with tarfile.open(fileobj=buffer, mode="w") as tar:
-            folder = tarfile.TarInfo("app")
-            folder.type = tarfile.DIRTYPE
-            tar.addfile(folder)
+            for name in ("app", *self.folders):
+                folder = tarfile.TarInfo(name)
+                folder.type = tarfile.DIRTYPE
+                tar.addfile(folder)
             for name, data in self.image.items():
                 member = tarfile.TarInfo(name)
                 member.size = len(data)
@@ -1233,3 +1235,11 @@ def test_a_release_under_another_branch_name_fails_too(branch: str) -> None:
     pr = {"head": {"ref": branch}, "labels": [{"name": "infra"}], "body": body}
     files = [{"filename": "CHANGELOG.md", "additions": 9, "deletions": 0}]
     assert any("written by the release only" in e for e in rules.check(pr, files)[0])
+
+
+@pytest.mark.parametrize("name", ["opt/CommVault", "opt/commvault/log", "var/lib/rdbms"])
+def test_an_empty_folder_does_not_have_a_forbidden_name(
+    docker: Docker, refused: Any, name: str
+) -> None:
+    docker.folders = [name]
+    refused(f"/{name}: forbidden in a release")
