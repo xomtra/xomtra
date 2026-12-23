@@ -152,7 +152,7 @@ class StateStream:
             ) as err:
                 # Nothing is written until the connection is fixed or the data reset.
                 logger.warning("Stream paused: %s", err)
-                self._buffer.clear()
+                self._drop_buffer()
                 self._gap_start = self._read_until = None  # the data may have been reset
                 self._heartbeat()
                 with contextlib.suppress(TimeoutError):
@@ -208,7 +208,7 @@ class StateStream:
             except DataAccountAdminError:
                 # Nothing more of a refused account is stored; what it received since the
                 # last flush comes from the history once the account is a plain one.
-                self._buffer.clear()
+                self._drop_buffer()
                 raise
             finally:
                 with contextlib.suppress(HAError, OSError, TimeoutError):
@@ -331,17 +331,23 @@ class StateStream:
                 last_flush = now
                 self._heartbeat()
 
+    def _drop_buffer(self) -> None:
+        """Forget the buffered states. The next catch-up reads them again, so what arrives
+        until then has a gap before it."""
+        self._buffer.clear()
+        self._caught_up = False
+
     async def _flush(self) -> None:
         if not self._buffer:
             return
         if not self._may_write():
             # Dropped: the catch-up after the pause reads them from Home Assistant.
-            self._buffer.clear()
+            self._drop_buffer()
             raise DiskLowError("the lake's disk is too full")
         if self._gate is not None and not await asyncio.to_thread(self._gate.may_write):
             # The data's instance changed or a reset started (ADR 096): reconnect and
             # verify again; the catch-up re-reads what was buffered.
-            self._buffer.clear()
+            self._drop_buffer()
             raise DataResetError("the Home Assistant instance of the data changed")
         rows, self._buffer = self._buffer, []
         source = SOURCE_LIVE if self._caught_up else SOURCE_CATCHUP

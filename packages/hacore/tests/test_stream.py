@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import duckdb
@@ -530,3 +531,61 @@ async def test_rows_of_the_attempt_before_a_restart_are_restated(
     await finish(stream, task)
     [(start, _, _)] = bronze.gaps_since(lake, None)
     assert start <= now - timedelta(days=2)
+
+
+@pytest.mark.parametrize("why", ["disk", "instance"])
+async def test_states_dropped_by_a_pause_are_read_again(
+    fake_ha: tuple[FakeHA, str],
+    lake: duckdb.DuckDBPyConnection,
+    monkeypatch: pytest.MonkeyPatch,
+    why: str,
+) -> None:
+    """A state that arrives while the stream disconnects does not hide the dropped ones."""
+    fake, url = fake_ha
+    now = datetime.now(UTC)
+    store(lake, "before", now - timedelta(hours=1), "ha_live")
+    states: dict[str, list[tuple[str, datetime]]] = {"sensor.a": []}
+    Recorder(fake, monkeypatch, states)
+    refuse = False
+
+    def may_write() -> bool:
+        nonlocal refuse
+        refused, refuse = refuse, False
+        return not refused
+
+    settings = StreamSettings(
+        flush_interval=0.05,
+        reconnect_min=0.05,
+        reconnect_max=0.1,
+        paused_poll=0.05,
+        catchup_overlap=timedelta(0),
+        can_write=may_write if why == "disk" else None,
+    )
+    stream = StateStream(url, VALID_TOKEN, lake.cursor, settings)
+    if why == "instance":
+
+        async def verified(*_args: object) -> None:
+            return None
+
+        monkeypatch.setattr("hacore.stream.verify_connection", verified)
+        stream._gate = SimpleNamespace(may_write=may_write)  # type: ignore[assignment]
+    reply = fake.reply
+
+    def late_event(msg: dict[str, Any]) -> Any:
+        if msg["type"] == "unsubscribe_events" and len(states["sensor.a"]) == 1:
+            at = datetime.now(UTC)
+            states["sensor.a"].append(("late", at))
+            stream._on_event({"data": {"new_state": state_obj("sensor.a", "late", at)}})
+        return reply(msg)
+
+    task = asyncio.create_task(stream.run())
+    try:
+        await wait_for(lambda: stream._caught_up)
+        monkeypatch.setattr(fake, "reply", late_event)
+        at = datetime.now(UTC)
+        states["sensor.a"].append(("dropped", at))
+        refuse = True
+        stream._on_event({"data": {"new_state": state_obj("sensor.a", "dropped", at)}})
+        await wait_for(lambda: {"dropped", "late"} <= values(lake))
+    finally:
+        await finish(stream, task)
