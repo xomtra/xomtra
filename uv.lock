@@ -1147,7 +1147,7 @@ wheels = [
 
 [[package]]
 name = "hacore"
-version = "0.16.0"
+version = "0.17.0"
 source = { editable = "packages/hacore" }
 dependencies = [
     { name = "cryptography" },
@@ -3758,7 +3758,7 @@ wheels = [
 
 [[package]]
 name = "xomtra-ingest"
-version = "0.16.0"
+version = "0.17.0"
 source = { editable = "services/ingest" }
 dependencies = [
     { name = "dagster" },
@@ -3778,12 +3778,12 @@ requires-dist = [
     { name = "hacore", editable = "packages/hacore" },
     { name = "psycopg2-binary", specifier = ">=2.9" },
     { name = "pydantic-settings", specifier = ">=2.10" },
-    { name = "sqlmesh", specifier = ">=0.236" },
+    { name = "sqlmesh", specifier = ">=0.236,<0.237" },
 ]
 
 [[package]]
 name = "xomtra-mcp"
-version = "0.16.0"
+version = "0.17.0"
 source = { editable = "services/mcp-server" }
 dependencies = [
     { name = "fastmcp" },

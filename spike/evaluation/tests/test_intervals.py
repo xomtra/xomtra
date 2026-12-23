@@ -57,6 +57,23 @@ def test_exact_share_as_in_the_tables(hits: int, total: int, low: float, high: f
     assert (found.low, found.high) == pytest.approx((low, high), abs=2e-4)
 
 
+def test_exact_share_of_many_cases() -> None:
+    """Close to the normal interval, 0.9 +- 1.96 * sqrt(0.9 * 0.1 / 5000)."""
+    found = exact_share(4500, 5000)
+    assert (found.low, found.high) == pytest.approx((0.8917, 0.9083), abs=5e-4)
+
+
+def test_a_difference_of_branches_is_paired() -> None:
+    """The same questions in two branches: 0.75 and 0.25, better by 0.5 on average."""
+    better, worse = [1, 1, 1, 0], [0, 1, 0, 0]
+    found = cluster_posterior(
+        [a - b for a, b in zip(better, worse, strict=True)], ["a", "b", "c", "d"]
+    )
+    # Deviation of 1, 0, 1, 0 is 0.57735, its error 0.288675, t with 3 degrees 3.18245.
+    assert found.estimate == 0.5
+    assert (found.low, found.high) == pytest.approx((-0.4187, 1.4187), abs=1e-3)
+
+
 def test_what_gives_no_interval_is_refused() -> None:
     with pytest.raises(ValueError, match="two clusters"):
         cluster_posterior([1, 0], ["a", "a"])

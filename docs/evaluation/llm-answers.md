@@ -34,7 +34,8 @@ or of computed results for the new sources, and a result holds only for the meas
 - Test questions come from the maintainer, never from a query an AI wrote. They are not in
   this repository and no AI session has them. Before the first run their fingerprints are
   published here: SHA-256 over a secret salt and the canonical form (UTF-8 JSON, sorted
-  keys, LF), one for the set and one for each verified answer.
+  keys, LF), one for the set and one for each verified answer. The salt
+  comes from a random generator (`openssl rand -hex 32`), never from a phrase.
 - A machine grades: a number with unit and tolerance, a category, a set of identifiers,
   yes or no, a cause (what, which event, when), or "cannot". Free text is not graded, so
   the quality of an explanation is not measured.
@@ -52,12 +53,14 @@ if a simulation shows that the bootstrap does not hold its 95 %. It does not. Wi
 questions for each client it holds the truth in about 90 % of the cases, and a source whose
 accuracy is exactly the threshold of 60 % would pass in about 6 % of the cases instead of
 2.5 %. `cluster_posterior` is therefore the method: the credible interval of the mean under
-a normal model of the clusters with the reference prior. For two branches it works on the
-differences on the same questions. The bootstrap is reported next to it.
+a normal model of the clusters with the reference prior; its numbers are those of the t
+interval. For two branches it works on the differences on the same questions. The bootstrap
+is reported next to it.
 
 35 questions, 20 000 simulated evaluations a row, assumed spread of the difficulty 1.5 on the
 logit scale, half of it shared inside a cluster (`python -m spike.evaluation.coverage --runs
-20000`). "Too high" is the share whose lower bound lies above the truth; 2.5 % is meant.
+20000`; the bootstrap there takes 1000 resamples instead of 10 000). "Too high" is
+the share whose lower bound lies above the truth; 2.5 % is meant.
 
 | Accuracy | Cluster | Repetitions | Posterior | too high | Bootstrap | too high |
 |---|---|---|---|---|---|---|
@@ -75,8 +78,8 @@ logit scale, half of it shared inside a cluster (`python -m spike.evaluation.cov
 | 90% | 4 | 3 | 90.6% | 9.0% | 86.3% | 11.6% |
 
 Both methods are too optimistic near 100 %: at a true accuracy of 90 % the lower bound is
-too high in 7 to 15 % of the cases. That does not weaken a threshold of 60 %, but such an
-interval must be read with care. The spread is an assumption: the simulation runs again with
+too high in 7 to 15 % of the cases. The threshold of these results is 60 %, where the method
+holds 94 to 96 %; an interval near 100 % must be read with care. The spread is an assumption: the simulation runs again with
 the values of the pilot before the criteria are frozen. Precision and recall of links between
 sources are shares of independent cases and get the exact (Clopper-Pearson) interval.
 

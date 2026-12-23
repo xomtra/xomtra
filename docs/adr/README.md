@@ -39,7 +39,7 @@ A published text may cite an ADR that is only in the index below.
 | 035 | Contract tests against Home Assistant in a container, with a non-admin token | Implemented | 2026-11-23 |
 | 036 | Idempotent Postgres initialisation and roles of the service databases | Implemented | 2026-11-23 |
 | 037 | Entity catalog with a daily profile and drift | Implemented | 2026-11-23 |
-| 038 | Policy layer by role (Reader without `states.attributes`) | Implemented | 2026-11-23 |
+| 038 | Policy layer by role (Reader without `states.attributes`) | Implemented; merging of several roles replaced by one role per access (126, 127; #379) | 2026-11-23 |
 | 039 | `query_sql`: SQL guard and a locked-down DuckDB | Implemented | 2026-11-23 |
 | 040 | Audit of MCP calls in Postgres, insert-only, fail-closed, 90 days | Implemented | 2026-11-23 |
 | 041 | Admin GUI and Dagster UI only from the admin network and with the Admin role | Implemented | 2026-11-23 |

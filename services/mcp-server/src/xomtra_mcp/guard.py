@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
 from typing import Any
 
+import anyio
 import mcp.types as mt
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_access_token
@@ -35,6 +36,9 @@ from xomtra_mcp.sqlguard import SQLRejected
 
 logger = logging.getLogger(__name__)
 
+# Longest wait for one audit record; above two connection attempts of 5 s each.
+AUDIT_WRITE_SECONDS = 15.0
+
 # The role the database never changes (ADR 097).
 ADMIN = "xomtra.Admin"
 # The default role of a confirmed connector (ADR 126 O9).
@@ -51,6 +55,34 @@ NO_ROLE_INSTRUCTIONS = (
 # Identity providers whose claims carry a role xomtra itself gave (ADR 126 A2); "dev"
 # is XOMTRA_AUTH_MODE=none on loopback, with the roles of XOMTRA_DEV_ROLES.
 TRUSTED_ROLE_IDPS = frozenset({"ha", "token", "dev"})
+
+
+class _AuditedCall:
+    """The audit record of one tool call and how it is stored."""
+
+    def __init__(self, audit: AuditSink, record: AuditRecord) -> None:
+        self.audit = audit
+        self.record = record
+        self.started = time.monotonic()
+
+    async def finish(self) -> None:
+        self.record.duration_ms = round((time.monotonic() - self.started) * 1000)
+        try:
+            # Shielded: a client that cancels while the record is written must not
+            # prevent it (ADR 040: every call leaves a record). Bounded: a store that
+            # hangs refuses the call like one that is down.
+            with anyio.fail_after(AUDIT_WRITE_SECONDS, shield=True):
+                await self.audit.write(self.record)
+        except (AuditError, TimeoutError) as err:
+            raise ToolError("Audit is unavailable, the call was refused") from err
+
+    async def finish_cancelled(self, error: str) -> None:
+        """The client gets no result, but the call is recorded like any other."""
+        self.record.outcome, self.record.error = "error", error
+        try:
+            await self.finish()
+        except Exception:  # whatever the store raises must not replace the cancellation
+            logger.exception("A cancelled call was not stored in the audit")
 
 
 class PolicyMiddleware(Middleware):
@@ -115,7 +147,7 @@ class PolicyMiddleware(Middleware):
         if result is None:
             return None
         ident, _ = await self._access()
-        if ident.roles:
+        if _one_role(ident):
             return result
         return result.model_copy(update={"instructions": NO_ROLE_INSTRUCTIONS})
 
@@ -127,7 +159,7 @@ class PolicyMiddleware(Middleware):
         """The same for the modern handshake (server/discover, N279-2)."""
         result = await call_next(context)
         ident, _ = await self._access()
-        if ident.roles:
+        if _one_role(ident):
             return result
         if isinstance(result, dict):
             return {**result, "instructions": NO_ROLE_INSTRUCTIONS}
@@ -156,27 +188,37 @@ class PolicyMiddleware(Middleware):
         context: MiddlewareContext[mt.CallToolRequestParams],
         call_next: CallNext[mt.CallToolRequestParams, ToolResult],
     ) -> ToolResult:
-        ident, access = await self._access()
+        ident = self.identity()
         name = context.message.name
-        record = AuditRecord(
-            tool=name,
-            decision="allowed",
-            outcome="ok",
-            arguments=clip_arguments(context.message.arguments),
-            subject=ident.subject,
-            username=ident.username,
-            roles=list(ident.roles),
-            client_id=_client_id(),
-            idp=ident.idp,
+        call = _AuditedCall(
+            self.audit,
+            AuditRecord(
+                tool=name,
+                decision="allowed",
+                outcome="ok",
+                arguments=clip_arguments(context.message.arguments),
+                subject=ident.subject,
+                username=ident.username,
+                client_id=_client_id(),
+                idp=ident.idp,
+                # Until the access check ends: only roles xomtra itself gave.
+                roles=list(ident.roles) if ident.idp in TRUSTED_ROLE_IDPS else [],
+            ),
         )
-        started = time.monotonic()
+        record, finish = call.record, call.finish
 
-        async def finish() -> None:
-            record.duration_ms = round((time.monotonic() - started) * 1000)
-            try:
-                await self.audit.write(record)
-            except AuditError as err:
-                raise ToolError("Audit is unavailable, the call was refused") from err
+        try:
+            ident, access = await self._access()
+        except asyncio.CancelledError:
+            record.decision = "denied"
+            await call.finish_cancelled("cancelled before the access check")
+            raise
+        except Exception as err:
+            record.decision, record.outcome = "denied", "error"
+            record.error = type(err).__name__
+            await finish()
+            raise
+        record.roles = list(ident.roles)
 
         if not access.can_call(name):
             record.decision, record.outcome = "denied", "denied"
@@ -188,6 +230,11 @@ class PolicyMiddleware(Middleware):
         who = set_caller(ident)
         try:
             result = await call_next(context)
+        except asyncio.CancelledError:
+            # The client cancelled the call or closed the connection; the query may have
+            # run.
+            await call.finish_cancelled("cancelled")
+            raise
         except Exception as err:
             # FastMCP wraps exceptions raised by a tool into ToolError (cause kept).
             cause = err.__cause__ if isinstance(err, ToolError) and err.__cause__ else err
@@ -209,6 +256,11 @@ class PolicyMiddleware(Middleware):
         record.row_count = _row_count(result)
         await finish()
         return result
+
+
+def _one_role(ident: Identity) -> bool:
+    """Whether the caller has the one role an access has; roles are never merged."""
+    return len(set(ident.roles)) == 1
 
 
 def _client_id() -> str | None:

@@ -1,0 +1,307 @@
+"""The lake keeps every pull, one history of each row, and nothing for longer than agreed."""
+
+import dataclasses
+import json
+import os
+import tempfile
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import duckdb
+import pytest
+
+from hacore.lake import connect_local
+from spike.common import store
+from spike.common.contract import ContractError, Dataset, Row, Sensitivity
+from spike.common.store import Keep, Stored, StoreError, Written
+from spike.synth.tests.contracts import CLIENTS, INTEGER, JOBS, TEXT, column, dataset
+
+DAY = timedelta(days=1)
+T0 = datetime(2026, 1, 10, 3, tzinfo=UTC)
+HOSTS = Stored(
+    "synth",
+    dataset("hosts", "id", column("id"), column("name", TEXT), column("size", optional=True)),
+)
+RUNS = Stored(
+    "synth",
+    dataset("runs", "id", column("id"), column("end_utc"), column("status", TEXT)),
+    "end_utc",
+)
+
+
+@pytest.fixture
+def lake(tmp_path: Path) -> Iterator[duckdb.DuckDBPyConnection]:
+    folder = os.environ.get("XOMTRA_DUCKDB_EXTENSION_DIR") or None
+    with duckdb.connect(config={"extension_directory": folder} if folder else {}) as con:
+        con.install_extension("ducklake")
+    con = connect_local(str(tmp_path / "c.ducklake"), f"{tmp_path}/data/", extension_dir=folder)
+    yield con
+    con.close()
+
+
+def host(key: int, name: str = "a", size: int | None = 1) -> Row:
+    return {"id": key, "name": name} | ({} if size is None else {"size": size})
+
+
+def run(key: int, end: datetime = T0, status: str = "ok") -> Row:
+    return {"id": key, "end_utc": int(end.timestamp()), "status": status}
+
+
+def lines(con: duckdb.DuckDBPyConnection) -> list[tuple[object, ...]]:
+    """Silver of the hosts: id, name, days from T0 to the start and to the end."""
+    return con.execute(
+        f"SELECT id, name, date_diff('day', ?::TIMESTAMPTZ, _valid_from), "
+        f"date_diff('day', ?::TIMESTAMPTZ, _valid_to) FROM {HOSTS.table('silver')} "
+        "ORDER BY id, _valid_from",
+        [T0, T0],
+    ).fetchall()
+
+
+def count(con: duckdb.DuckDBPyConnection, stored: Stored, layer: str) -> int:
+    return store.number(con, f"SELECT count(*) FROM {stored.table(layer)}")
+
+
+def current(con: duckdb.DuckDBPyConnection, stored: Stored) -> duckdb.DuckDBPyRelation:
+    """The rows as the source has them now. Only here: the store gives rows to nobody."""
+    where = "" if stored.time else " WHERE _valid_to IS NULL"
+    names = store.quoted(list(stored.columns))
+    return con.sql(f"SELECT {names} FROM {stored.table('silver')}{where}")
+
+
+def on_disk(folder: Path) -> str:
+    """Every value in every data file, also in those that no table uses any more."""
+    with duckdb.connect() as con:
+        files = [str(f) for f in folder.rglob("*.parquet")]
+        return " ".join(str(con.execute("FROM read_parquet(?)", [f]).fetchall()) for f in files)
+
+
+def test_a_snapshot_keeps_the_history_of_each_row(lake: duckdb.DuckDBPyConnection) -> None:
+    assert store.write(lake, HOSTS, [host(1), host(2), host(3)], T0) == Written(3, 3, 0, 0)
+    second = store.write(lake, HOSTS, [host(1), host(2, "b"), host(4)], T0 + DAY)
+    assert second == Written(3, 1, 1, 1)
+    assert store.write(lake, HOSTS, [host(3, "c"), host(1)], T0 + 2 * DAY) == Written(2, 1, 0, 2)
+    assert lines(lake) == [
+        (1, "a", 0, None),
+        (2, "a", 0, 1),
+        (2, "b", 1, 2),
+        (3, "a", 0, 1),
+        (3, "c", 2, None),
+        (4, "a", 1, 2),
+    ]
+    assert sorted(current(lake, HOSTS).fetchall()) == [(1, "a", 1), (3, "c", 1)]
+    assert count(lake, HOSTS, "bronze") == 8
+
+
+def test_a_value_that_disappears_is_a_change(lake: duckdb.DuckDBPyConnection) -> None:
+    store.write(lake, HOSTS, [host(1, size=None)], T0)
+    assert store.write(lake, HOSTS, [host(1, size=None)], T0 + DAY) == Written(1, 0, 0, 0)
+    assert store.write(lake, HOSTS, [host(1)], T0 + 2 * DAY).changed == 1
+    assert store.write(lake, HOSTS, [host(1, size=None)], T0 + 3 * DAY).changed == 1
+
+
+def test_an_event_is_there_once_in_its_last_form(lake: duckdb.DuckDBPyConnection) -> None:
+    store.write(lake, RUNS, [run(1), run(2, status="running")], T0)
+    # The next pull has a later window: a run that is not in it stays.
+    again = store.write(lake, RUNS, [run(2), run(3)], T0 + DAY)
+    assert again == Written(2, 1, 1, 0)
+    rows = current(lake, RUNS).fetchall()
+    assert sorted((r[0], r[2]) for r in rows) == [(1, "ok"), (2, "ok"), (3, "ok")]
+    assert store.write(lake, RUNS, [], T0 + 2 * DAY) == Written(0, 0, 0, 0)
+
+
+@pytest.mark.parametrize("stored", [HOSTS, RUNS])
+def test_the_same_pull_again_changes_nothing(
+    lake: duckdb.DuckDBPyConnection, stored: Stored
+) -> None:
+    rows = [host(1)] if stored is HOSTS else [run(1)]
+    store.write(lake, stored, rows, T0)
+    assert store.write(lake, stored, rows, T0) == Written(1, 0, 0, 0)
+    assert (count(lake, stored, "bronze"), count(lake, stored, "silver")) == (1, 1)
+    with pytest.raises(StoreError, match="newer pull"):
+        store.write(lake, stored, rows, T0 - DAY)
+
+
+def test_another_pull_with_the_same_time_is_refused(lake: duckdb.DuckDBPyConnection) -> None:
+    first = [host(1), host(2, size=None)]
+    store.write(lake, HOSTS, first, T0)
+    # As many rows, but not the same ones: silence would lose them.
+    for other in ([host(1), host(3)], [host(1, "b"), host(2, size=None)], [host(1), host(2)]):
+        with pytest.raises(StoreError, match="another pull"):
+            store.write(lake, HOSTS, other, T0)
+    assert store.write(lake, HOSTS, first[::-1], T0) == Written(2, 0, 0, 0)
+    assert count(lake, HOSTS, "bronze") == count(lake, HOSTS, "silver") == 2
+    # The rows of the pull are gone, so nobody can say that it is the same one.
+    store.expire(lake, [HOSTS], T0 + 40 * DAY)
+    with pytest.raises(StoreError, match="another pull"):
+        store.write(lake, HOSTS, first, T0)
+
+
+def test_an_empty_snapshot_does_not_end_every_row(lake: duckdb.DuckDBPyConnection) -> None:
+    assert store.write(lake, HOSTS, [], T0) == Written(0, 0, 0, 0)
+    with pytest.raises(StoreError, match="another pull with this time"):
+        store.write(lake, HOSTS, [host(1)], T0)
+    store.write(lake, HOSTS, [host(1)], T0 + DAY)
+    with pytest.raises(StoreError, match="empty snapshot"):
+        store.write(lake, HOSTS, [], T0 + 2 * DAY)
+    assert lines(lake) == [(1, "a", 1, None)]
+
+
+def test_a_failed_write_leaves_nothing(
+    lake: duckdb.DuckDBPyConnection, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    store.write(lake, HOSTS, [host(1)], T0)
+    with pytest.raises(StoreError, match="there twice"):
+        store.write(lake, HOSTS, [host(2), host(2)], T0 + DAY)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    with pytest.raises(StoreError) as caught:
+        store.write(lake, HOSTS, [{"id": "secret-value", "name": "a"}], T0 + DAY)
+    assert "secret-value" not in str(caught.value)
+    assert caught.value.__suppress_context__
+    assert not list(tmp_path.glob("xomtra-pull-*"))
+
+    real = store.merge
+
+    def broken(*args: object) -> Written:
+        real(*args)  # type: ignore[arg-type]
+        raise RuntimeError("the process ends before the commit")
+
+    monkeypatch.setattr(store, "merge", broken)
+    with pytest.raises(RuntimeError):
+        store.write(lake, HOSTS, [host(2)], T0 + DAY)
+    assert lines(lake) == [(1, "a", 0, None)]
+    assert count(lake, HOSTS, "bronze") == 1
+
+
+def test_odd_texts_and_numbers_come_back_the_same(lake: duckdb.DuckDBPyConnection) -> None:
+    texts = ["", "'); DROP TABLE x; --", 'ř\u202e\n\t"', "null", "2026-01-01", "x" * 10_000, "\0a"]
+    rows = [host(i, t, 2**63 - 1 - i) for i, t in enumerate(texts)]
+    store.write(lake, HOSTS, rows, T0)
+    assert sorted(current(lake, HOSTS).fetchall()) == [tuple(r.values()) for r in rows]
+    assert store.write(lake, HOSTS, rows, T0 + DAY).changed == 0
+
+
+def test_old_rows_leave_the_tables_and_the_files(
+    lake: duckdb.DuckDBPyConnection, tmp_path: Path
+) -> None:
+    store.write(lake, HOSTS, [host(1, "stays"), host(2, "ended-old"), host(3, "ended-new")], T0)
+    store.write(lake, HOSTS, [host(1, "stays"), host(3, "ended-new")], T0 + DAY)
+    store.write(lake, HOSTS, [host(1, "stays")], T0 + 20 * DAY)
+    store.write(
+        lake, RUNS, [run(1, T0, "run-old"), run(2, T0 + 20 * DAY, "run-new")], T0 + 20 * DAY
+    )
+    assert "ended-old" in on_disk(tmp_path)
+
+    keep, none = Keep(5 * DAY, 10 * DAY), timedelta(0)
+    now = T0 + 22 * DAY
+    deleted = store.expire(lake, [HOSTS, RUNS], now, keep=keep, snapshots=none, grace=none)
+    assert deleted == {
+        "bronze.synth__hosts": 5,
+        "silver.synth__hosts": 1,
+        "bronze.synth__runs": 0,
+        "silver.synth__runs": 1,
+    }
+    assert [line[1] for line in lines(lake)] == ["stays", "ended-new"]
+    assert [r[2] for r in current(lake, RUNS).fetchall()] == ["run-new"]
+    # The run is still in the last pull, which is kept for its own time.
+    store.expire(lake, [HOSTS, RUNS], now + 4 * DAY, keep=keep, snapshots=none, grace=none)
+    left = on_disk(tmp_path)
+    kept = {v: v in left for v in ("stays", "run-new", "ended-old", "run-old")}
+    assert kept == {"stays": True, "run-new": True, "ended-old": False, "run-old": False}
+
+
+@pytest.mark.parametrize("stored", [HOSTS, RUNS])
+def test_an_older_pull_is_refused_after_the_newest_expired(
+    lake: duckdb.DuckDBPyConnection, stored: Stored
+) -> None:
+    rows = [host(1)] if stored is HOSTS else [run(1)]
+    store.write(lake, stored, rows, T0)
+    store.write(lake, stored, rows, T0 + 2 * DAY)
+    store.expire(lake, [stored], T0 + 40 * DAY)
+    assert count(lake, stored, "bronze") == 0
+    with pytest.raises(StoreError, match="newer pull"):
+        store.write(lake, stored, rows, T0 + DAY)
+
+
+def test_an_event_from_the_future_does_not_stay_for_ever(lake: duckdb.DuckDBPyConnection) -> None:
+    store.write(lake, RUNS, [run(1, T0 + 9999 * DAY)], T0)
+    assert store.expire(lake, [RUNS], T0 + 364 * DAY)["silver.synth__runs"] == 0
+    assert store.expire(lake, [RUNS], T0 + 366 * DAY)["silver.synth__runs"] == 1
+
+
+def test_a_changed_contract(lake: duckdb.DuckDBPyConnection) -> None:
+    store.write(lake, HOSTS, [host(1)], T0)
+    more = dataclasses.replace(HOSTS.dataset, columns=(*HOSTS.dataset.columns, column("os", TEXT)))
+    wider = dataclasses.replace(HOSTS, dataset=more)
+    assert store.write(lake, wider, [host(1) | {"os": "linux"}], T0 + DAY).changed == 1
+    # A column that is not loaded any more is data somebody must remove, not hide.
+    with pytest.raises(StoreError, match="do not fit the contract: os"):
+        store.write(lake, HOSTS, [host(1)], T0 + 2 * DAY)
+
+
+def test_a_secret_column_has_no_place(
+    lake: duckdb.DuckDBPyConnection, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    hidden = dataclasses.replace(column("token", TEXT), sensitivity=Sensitivity.SECRET_ADJACENT)
+    stored = Stored(
+        "synth",
+        dataclasses.replace(HOSTS.dataset, columns=(*HOSTS.dataset.columns, hidden)),
+    )
+    assert "token" not in stored.columns
+    written = []
+    unlink = os.unlink
+
+    def seen(path: str) -> None:
+        written.append(Path(path).read_text())
+        unlink(path)
+
+    monkeypatch.setattr(os, "unlink", seen)
+    # Also when a caller forgets the check of the contract, which would drop the value.
+    store.write(lake, stored, [host(1, "seen-value") | {"token": "secret-value"}], T0)
+    assert len(written) == 1
+    for text in (written[0], on_disk(tmp_path)):
+        assert "seen-value" in text
+        assert "secret-value" not in text
+    for layer in store.LAYERS:
+        assert "secret-value" not in str(lake.sql(f"FROM {stored.table(layer)}").fetchall())
+
+
+def test_nothing_reads_the_store_yet() -> None:
+    """The tables hold personal data. Who reads them is decided with the first reader."""
+    spike = Path(store.__file__).parents[1]
+    readers = {
+        str(file.relative_to(spike))
+        for file in spike.rglob("*.py")
+        if "tests" not in file.parts
+        and any(w in file.read_text(encoding="utf-8") for w in ("common.store", "import store"))
+    }
+    assert readers == set()
+
+
+@pytest.mark.parametrize(
+    ("source", "name", "time"),
+    [
+        ('a"b', "x", None),
+        ("a__b", "x", None),
+        ("a", "x y", None),
+        ("a", "x", "name"),
+        ("a", "x", "no"),
+    ],
+)
+def test_a_wrong_description_is_refused(source: str, name: str, time: str | None) -> None:
+    columns = (column("id"), column("name", TEXT))
+    with pytest.raises(ContractError):
+        Stored(source, Dataset(name, "r", "id", columns), time)
+    with pytest.raises(ContractError):
+        Stored("a", Dataset("x", "r", "id", (*columns, column("_valid_to", INTEGER))))
+
+
+def test_the_tables_of_the_synthetic_source(lake: duckdb.DuckDBPyConnection) -> None:
+    client = {c.name: 1 if c.type is INTEGER else "x" for c in CLIENTS.columns}
+    job = {c.name: 1 if c.type is INTEGER else "x" for c in JOBS.columns}
+    assert store.write(lake, Stored("synth", CLIENTS), [client], T0).new == 1
+    assert current(lake, Stored("synth", CLIENTS)).fetchall() == [tuple(client.values())]
+    assert (
+        store.write(lake, Stored("synth", JOBS, "end_utc"), [json.loads(json.dumps(job))], T0).new
+        == 1
+    )
