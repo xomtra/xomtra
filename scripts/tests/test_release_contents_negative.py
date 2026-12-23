@@ -57,21 +57,27 @@ source = { registry = "https://index.example/simple" }
 LIST = """
 [images.xomtra-mcp]
 packages = ["xomtra-mcp"]
-loose = ["/app/start.py"]
+loose = ["/app/start.py", "/opt/tools/*"]
 [images.xomtra-addon]
 packages = ["hacore", "xomtra-mcp"]
-loose = ["/app/start.py"]
+loose = ["/app/start.py", "/opt/tools/*"]
 [images.xomtra-caddy]
 packages = []
 loose = []
 [packages.hacore]
+files = ["hacore/lake.py"]
+requires = []
 libraries = []
 clients = []
 tables = ["states"]
+registrations = []
 [packages.xomtra-mcp]
+files = ["xomtra_mcp/more.py", "xomtra_mcp/more.sql", "xomtra_mcp/server.py"]
+requires = ["some-library"]
 libraries = ["httpx2"]
 clients = ["xomtra_mcp.server: httpx2"]
 tables = []
+registrations = []
 [mcp]
 tools = ["whoami"]
 resources = []
@@ -84,22 +90,38 @@ ANSWER: dict[str, list[str]] = {"tools": ["whoami"], **{kind: [] for kind in KIN
 type Image = dict[str, bytes]
 
 
-def install(image: Image, name: str, files: Image, folder: str = SITE) -> None:
+def server(more: bytes = b"", sql: bytes = b"") -> Image:
+    """The files of the package with the MCP server; all of them are on the list."""
+    return {
+        "xomtra_mcp/server.py": SERVER,
+        "xomtra_mcp/more.py": more,
+        "xomtra_mcp/more.sql": sql,
+    }
+
+
+def install(
+    image: Image, name: str, files: Image, folder: str = SITE, requires: str = "Some.Library>=1"
+) -> None:
     info = f"{name.replace('-', '_')}-1.0.dist-info"
     image |= {f"{folder}/{path}": data for path, data in files.items()}
-    image[f"{folder}/{info}/METADATA"] = f"Metadata-Version: 2.4\nName: {name}\n".encode()
+    image[f"{folder}/{info}/METADATA"] = (
+        f"Metadata-Version: 2.4\nName: {name}\n"
+        + (f"Requires-Dist: {requires}\n" if name == "xomtra-mcp" else "")
+    ).encode()
     rows = [*files, f"{info}/METADATA", f"{info}/RECORD"]
     image[f"{folder}/{info}/RECORD"] = "".join(f"{r},,\n" for r in rows).encode()
 
 
 class Docker:
-    """The four commands of docker the script uses."""
+    """The commands of docker the script uses."""
 
     def __init__(self) -> None:
-        self.image: Image = {"app/start.py": b"", "etc/hostname": b"x\n"}
-        install(self.image, "xomtra-mcp", {"xomtra_mcp/server.py": SERVER})
+        self.image: Image = {"app/start.py": b"", "opt/tools/a": b"", "etc/hostname": b"x\n"}
+        install(self.image, "xomtra-mcp", server())
         install(self.image, "some-library", {"some_library/__init__.py": b"import socket\n"})
         self.links: list[tuple[str, str]] = []  # hard links: name, target
+        self.symlinks: list[tuple[str, str]] = []
+        self.settings = "[]"
         self.archive: bytes | None = None
         self.answer: str | None = "CONTENTS " + json.dumps(ANSWER) + "\n"
         self.fail = ""
@@ -118,10 +140,11 @@ class Docker:
                 member = tarfile.TarInfo(name)
                 member.size = len(data)
                 tar.addfile(member, io.BytesIO(data))
-            for name, target in self.links:
-                member = tarfile.TarInfo(name)
-                member.type, member.linkname = tarfile.LNKTYPE, target
-                tar.addfile(member)
+            for kind, links in ((tarfile.LNKTYPE, self.links), (tarfile.SYMTYPE, self.symlinks)):
+                for name, target in links:
+                    member = tarfile.TarInfo(name)
+                    member.type, member.linkname = kind, target
+                    tar.addfile(member)
         return buffer.getvalue()
 
     def __call__(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
@@ -135,7 +158,11 @@ class Docker:
         if verb == "export":
             data = self.packed() if self.archive is None else self.archive
             Path(command[command.index("--output") + 1]).write_bytes(data)
-        out = {"create": "container1\n", "run": self.answer or ""}.get(verb, "")
+        out = {
+            "create": "container1\n",
+            "run": self.answer or "",
+            "image": self.settings,
+        }.get(verb, "")
         return subprocess.CompletedProcess(command, 0, stdout=out)
 
 
@@ -196,9 +223,10 @@ def test_the_given_reference_is_examined_and_has_no_network(
     assert REFERENCE in calls["run"]
     assert calls["run"][calls["run"].index("--network") + 1] == "none"
     assert "container1" in calls["rm"]
+    assert calls["image"] == ("image", "inspect", REFERENCE)
 
 
-@pytest.mark.parametrize("command", ["create", "export", "run"])
+@pytest.mark.parametrize("command", ["create", "export", "image", "run"])
 def test_a_failed_docker_command_is_no_pass(
     docker: Docker, monkeypatch: pytest.MonkeyPatch, command: str
 ) -> None:
@@ -230,6 +258,24 @@ def test_a_hard_link_is_read(docker: Docker, refused: Any) -> None:
     refused("/etc/a: names what is forbidden", "/srv/b: names what is forbidden")
 
 
+def test_a_link_in_a_package_is_no_pass(docker: Docker, monkeypatch: pytest.MonkeyPatch) -> None:
+    del docker.image[f"{SITE}/xomtra_mcp/more.py"]
+    docker.image["opt/tools/a"] = b"import paramiko\n"
+    docker.symlinks = [(f"{SITE}/xomtra_mcp/more.py", "/opt/tools/a")]
+    with pytest.raises(contents.UnreadableError):
+        verdict(monkeypatch, "xomtra-mcp", REFERENCE)
+
+
+def test_a_link_outside_the_packages_is_a_file(docker: Docker, refused: Any) -> None:
+    docker.symlinks = [("srv/a", "/opt/tools/a"), ("opt/tools/b", "/x/commvault")]
+    refused("loose file: /srv/a is not on the list", "/opt/tools/b: names what is forbidden")
+
+
+def test_the_settings_of_the_image_are_searched(docker: Docker, refused: Any) -> None:
+    docker.settings = '[{"Config": {"Env": ["XOMTRA_SOURCES=ha,CommVault"]}}]'
+    refused("the settings of the image name what is forbidden")
+
+
 @pytest.mark.parametrize("name", ["xomtra-new", "xomtra-addon-riscv64", "xomtra-mcp-amd64", ""])
 def test_an_image_without_a_list_is_refused(docker: Docker, refused: Any, name: str) -> None:
     docker.with_core()
@@ -240,14 +286,32 @@ def test_an_image_without_a_list_is_refused(docker: Docker, refused: Any, name: 
 def test_other_arguments_are_no_pass(
     docker: Docker, monkeypatch: pytest.MonkeyPatch, args: tuple[str, ...]
 ) -> None:
-    with pytest.raises(ValueError, match="values to unpack"):
+    with pytest.raises(SystemExit, match="usage"):
         verdict(monkeypatch, *args)
+
+
+@pytest.mark.parametrize("wrong", [0, 1, 2])
+def test_one_wrong_image_of_several_is_no_pass(
+    docker: Docker,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    wrong: int,
+) -> None:
+    names = ["xomtra-mcp"] * 3
+    args = [x for name in names for x in (name, REFERENCE)]
+    assert verdict(monkeypatch, *args) == 0
+    args[2 * wrong] = "xomtra-new"
+    capsys.readouterr()
+    assert verdict(monkeypatch, *args) == 1
+    assert capsys.readouterr().out.count("contents as listed") == 2  # the others are examined
 
 
 # --- the forbidden package -------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", ["commvault", "CommVault", "xomtra-commvault", "cvpysdk"])
+@pytest.mark.parametrize(
+    "name", ["commvault", "CommVault", "comm-vault", "xomtra-commvault", "cvpysdk"]
+)
 def test_the_forbidden_package_fails_when_the_list_allows_it(
     docker: Docker, refused: Any, name: str
 ) -> None:
@@ -257,7 +321,9 @@ def test_the_forbidden_package_fails_when_the_list_allows_it(
     listed = LIST.replace(
         'packages = ["xomtra-mcp"]', f'packages = ["{name.lower()}","xomtra-mcp"]'
     )
-    listed += f"[packages.{name.lower()}]\nlibraries = []\nclients = []\ntables = []\n"
+    kinds = ["requires", "libraries", "clients", "tables", "registrations"]
+    listed += f'[packages.{name.lower()}]\nfiles = ["{module}/__init__.py"]\n'
+    listed += "".join(f"{kind} = []\n" for kind in kinds)
     contents.LIST.write_text(listed, encoding="utf-8")
     refused("forbidden until Gate β")
 
@@ -281,15 +347,18 @@ def test_the_forbidden_name_fails_in_every_path(docker: Docker, refused: Any, pa
 def test_the_forbidden_name_fails_in_every_file_of_ours(docker: Docker, refused: Any) -> None:
     docker.image["etc/xomtra.yaml"] = b"\xff\xfe source: COMMVAULT\n"
     docker.image["usr/local/lib/xomtra/start.sh"] = b"exec python -m commvault\n"
-    install(
-        docker.image,
-        "xomtra-mcp",
-        {"xomtra_mcp/server.py": SERVER, "xomtra_mcp/policy.yaml": b"commvault: off\n"},
-    )
+    docker.image["usr/local/bin/sync"] = b"exec python -m x --source commvault\n"
+    docker.image["usr/share/x/agent"] = docker.image["var/lib/dpkg/info/x.list"] = b"Comm Vault\n"
+    docker.image[f"{SITE}/some_library/__init__.py"] = b"NAME = 'commvault'\n"
+    install(docker.image, "xomtra-mcp", server(sql=b"-- comm_vault: off\n"))
     refused(
         "/etc/xomtra.yaml: names what",
         "/usr/local/lib/xomtra/start.sh: names what",
-        "xomtra_mcp/policy.yaml: names what",
+        "/usr/local/bin/sync: names what",
+        "/usr/share/x/agent: names what",
+        "/var/lib/dpkg/info/x.list: names what",
+        "some_library/__init__.py: names what",
+        "xomtra_mcp/more.sql: names what",
     )
 
 
@@ -338,25 +407,85 @@ def test_a_file_next_to_the_packages_is_refused(
     docker: Docker, refused: Any, folder: str, name: str
 ) -> None:
     docker.image[f"{folder}/{name}"] = b""
-    refused(f"loose code: /{folder}/{name} is not on the list")
+    refused(f"loose file: /{folder}/{name} is not on the list")
 
 
 def test_an_empty_record_is_refused(docker: Docker, refused: Any) -> None:
     docker.image[f"{SITE}/xomtra_mcp-1.0.dist-info/RECORD"] = b""
-    refused("loose code: /" + SITE + "/xomtra_mcp/server.py")
+    refused("loose file: /" + SITE + "/xomtra_mcp/server.py")
 
 
-@pytest.mark.parametrize("suffix", ["py", "pyc", "pyz", "pth", "egg", "whl", "zip"])
-def test_loose_code_is_refused(docker: Docker, refused: Any, suffix: str) -> None:
-    docker.image[f"srv/run.{suffix}"] = b""
-    refused(f"loose code: /srv/run.{suffix} is not on the list")
+@pytest.mark.parametrize(
+    "path",
+    [
+        "srv/run.py",
+        "srv/__pycache__/run.cpython-313.pyc",
+        "srv/run.zip",
+        "srv/run.tar.gz",
+        "app/collect",
+        "app/start.py.bak",
+        "opt/agent",
+        "opt/client.js",
+        "usr/bin/agent",
+        "usr/lib/agent/run",
+        "usr/local/bin/sync",
+        "usr/local/lib/xomtra/run.sh",
+        "usr/share/agent/run",
+        "var/lib/agent/run",
+        "etc/s6-overlay/s6-rc.d/collect/run",
+        "etc/cron.d/collect",
+        f"{SITE}/xomtra.pth",
+    ],
+)
+def test_a_loose_file_is_refused(docker: Docker, refused: Any, path: str) -> None:
+    docker.image[path] = b""
+    refused(f"loose file: /{path} is not on the list")
+
+
+def test_only_the_files_a_distribution_names_are_its_own(docker: Docker, refused: Any) -> None:
+    docker.image["var/lib/dpkg/info/tar.list"] = b"/.\n/usr\n/usr/bin\n/usr/bin/tar\n"
+    docker.image["lib/apk/db/installed"] = b"P:busybox\nF:sbin\nR:sync\nF:usr/share/x\nR:data\n"
+    names = ("usr/bin/tar", "bin/tar", "sbin/sync", "usr/share/x/data")
+    docker.image |= dict.fromkeys(
+        (*names, "usr/bin/tar2", "usr/bin/sync", "usr/share/x/other"), b""
+    )
+    refused("/usr/bin/tar2 is not", "/usr/bin/sync is not", "/usr/share/x/other is not")
+    lines = contents.scan(docker.image, docker.image.__getitem__, LOCK)[1][""]["loose"]
+    assert not {f"/{name}" for name in names} & lines
+
+
+@pytest.mark.parametrize(
+    "name", ["backups.py", "backups.sql", "backups.pyc", "backups.so", "data.zip", "a/b.yaml"]
+)
+def test_a_new_file_of_a_package_is_refused(docker: Docker, refused: Any, name: str) -> None:
+    install(docker.image, "xomtra-mcp", {**server(), f"xomtra_mcp/{name}": b""})
+    refused(f"files: xomtra_mcp/{name} is not on the list")
+
+
+def test_a_new_dependency_is_refused(docker: Docker, refused: Any) -> None:
+    install(docker.image, "xomtra-mcp", server(), requires="Backup_Plugin[http]>=1; extra == 'x'")
+    refused("requires: backup-plugin is not", "requires: some-library is on the list and not in")
+
+
+def test_a_pattern_covers_only_its_own_paths(docker: Docker, refused: Any) -> None:
+    docker.image["opt/tool"] = docker.image["srv/opt/tools/a"] = b""
+    refused("/opt/tool is not on the list", "/srv/opt/tools/a is not on the list")
+
+
+def test_a_pattern_without_a_file_is_refused(docker: Docker, refused: Any) -> None:
+    del docker.image["opt/tools/a"]
+    refused("loose file: /opt/tools/* is on the list and not in the image")
 
 
 def test_the_list_of_an_image_is_exact(docker: Docker, refused: Any) -> None:
     del docker.image["app/start.py"]
-    install(docker.image, "xomtra-mcp", {"xomtra_mcp/server.py": SERVER.replace(b"httpx2", b"os")})
+    files = server()
+    files["xomtra_mcp/server.py"] = SERVER.replace(b"httpx2", b"os")
+    del files["xomtra_mcp/more.sql"]
+    install(docker.image, "xomtra-mcp", files)
     refused(
         "/app/start.py is on the list and not in the image",
+        "files: xomtra_mcp/more.sql is on the list and not in the image",
         "libraries: httpx2 is on the list and not in the image",
         "clients: xomtra_mcp.server: httpx2 is on the list and not in the image",
     )
@@ -370,8 +499,14 @@ MODULES = [
     ("try:\n    from paramiko import x\nexcept ImportError: ...\n", "libraries: paramiko is not"),
     ("import importlib\nimportlib.import_module('paramiko')\n", "libraries: paramiko is not"),
     ("__import__('paramiko')\n", "libraries: paramiko is not"),
-    ("import importlib\nimportlib.import_module(name)\n", "libraries: <computed> is not"),
-    ("import importlib\nimportlib.import_module(name=x)\n", "libraries: <computed> is not"),
+    (
+        "import importlib\nimportlib.import_module(name)\n",
+        "libraries: xomtra_mcp.more: <computed> is not",
+    ),
+    (
+        "import importlib\nimportlib.import_module(name=x)\n",
+        "libraries: xomtra_mcp.more: <computed> is not",
+    ),
     ("import socket\n", "clients: xomtra_mcp.more: socket is not"),
     ("import http.client\n", "clients: xomtra_mcp.more: http.client is not"),
     ("from http import client\n", "clients: xomtra_mcp.more: http.client is not"),
@@ -383,19 +518,65 @@ MODULES = [
     ("s = 'CREATE TABLE IF NOT EXISTS jobs(x INT)'\n", "tables: jobs is not"),
     ("s = 'CREATE TABLE a (x INT); CREATE TABLE jobs (x INT)'\n", "tables: jobs is not"),
     ("N = 'jobs'\ns = f'CREATE TABLE {db}.{N} (x INT)'\n", "tables: jobs is not"),
-    ("s = f'CREATE TABLE {name} (x INT)'\n", "tables: {name} is not"),
+    ("s = f'CREATE TABLE {name} (x INT)'\n", "tables: xomtra_mcp.more: {name} is not"),
     ("@mcp.tool\ndef restore(): ...\n", "tool in the code: restore is not"),
     ("@mcp.tool()\nasync def restore(): ...\n", "tool in the code: restore is not"),
     ("@mcp.tool(name='restore')\ndef whoami(): ...\n", "tool in the code: restore is not"),
     ("@mcp.tool('restore')\ndef whoami(): ...\n", "tool in the code: restore is not"),
     ("@mcp.tool(name=NAME)\ndef whoami(): ...\n", "tool in the code: NAME is not"),
     ("if on:\n    @mcp.tool\n    def restore(): ...\n", "tool in the code: restore is not"),
-    ("mcp.tool(restore)\n", "tool() in xomtra_mcp.more is not"),
-    ("mcp.tool(name='whoami')(restore)\n", "tool() in xomtra_mcp.more is not"),
-    ("mcp.add_tool(restore)\n", "add_tool() in xomtra_mcp.more is not"),
-    ("mcp.mount(other)\n", "mount() in xomtra_mcp.more is not"),
-    ("@mcp.resource('data://x')\ndef r(): ...\n", "resource r in xomtra_mcp.more is not"),
-    ("@mcp.prompt\ndef p(): ...\n", "prompt p in xomtra_mcp.more is not"),
+    ("mcp.tool(restore)\n", "registrations: xomtra_mcp.more: tool is not"),
+    ("mcp.tool(name='whoami')(restore)\n", "registrations: xomtra_mcp.more: tool is not"),
+    ("reg = mcp.tool\nif on:\n    reg(restore)\n", "registrations: xomtra_mcp.more: tool is not"),
+    ("t = mcp.tool\n@t\ndef restore(): ...\n", "registrations: xomtra_mcp.more: tool is not"),
+    ("getattr(mcp, 'tool')(restore)\n", "registrations: xomtra_mcp.more: tool is not"),
+    ("partial(mcp.tool, name='x')(restore)\n", "registrations: xomtra_mcp.more: tool is not"),
+    ("mcp.add_tool(restore)\n", "registrations: xomtra_mcp.more: add_tool is not"),
+    ("list(map(mcp.add_tool, TOOLS))\n", "registrations: xomtra_mcp.more: add_tool is not"),
+    ("mcp.mount(other)\n", "registrations: xomtra_mcp.more: mount is not"),
+    ("mcp.add_middleware(More())\n", "registrations: xomtra_mcp.more: add_middleware is not"),
+    ("mcp.add_transform(More())\n", "registrations: xomtra_mcp.more: add_transform is not"),
+    ("FastMCP('x', tools=[restore])\n", "registrations: xomtra_mcp.more: FastMCP(tools) is not"),
+    ("FastMCP('x', providers=[p])\n", "registrations: xomtra_mcp.more: FastMCP(providers) is not"),
+    ("FastMCP(**options)\n", "registrations: xomtra_mcp.more: FastMCP(**) is not"),
+    ("from fastmcp.tools import tool as t\n", "registrations: xomtra_mcp.more: tool is not"),
+    (
+        "@mcp.resource('data://x')\ndef r(): ...\n",
+        "registrations: xomtra_mcp.more: resource is not",
+    ),
+    ("@mcp.prompt\ndef p(): ...\n", "registrations: xomtra_mcp.more: prompt is not"),
+    (
+        "import asyncio\nasyncio.open_connection('h', 443)\n",
+        "clients: xomtra_mcp.more: open_connection is not",
+    ),
+    ("import os\nos.popen('x')\n", "clients: xomtra_mcp.more: popen is not"),
+    ("import os\nos.system('x')\n", "clients: xomtra_mcp.more: system is not"),
+    (
+        "import urllib\nurllib.request.urlopen(x)\n",
+        "clients: xomtra_mcp.more: urllib.request is not",
+    ),
+    ("from fastmcp import Client\n", "clients: xomtra_mcp.more: fastmcp.Client is not"),
+    (
+        "from importlib import import_module as load\nload('os')\n",
+        "libraries: xomtra_mcp.more: <computed> is not",
+    ),
+    ("exec(text)\n", "libraries: xomtra_mcp.more: <computed> is not"),
+    ("import runpy\nrunpy.run_path(p)\n", "libraries: xomtra_mcp.more: <computed> is not"),
+    (
+        "s = \"SELECT * FROM read_json('https://x.example/a')\"\n",
+        "clients: xomtra_mcp.more: SQL https is not",
+    ),
+    ("s = \"SELECT * FROM 's3://bucket/a'\"\n", "clients: xomtra_mcp.more: SQL s3 is not"),
+    (
+        "s = \"ATTACH 'host=x' AS a (TYPE postgres)\"\n",
+        "clients: xomtra_mcp.more: SQL ATTACH is not",
+    ),
+    (
+        "s = 'SELECT * FROM postgres_scan(1)'\n",
+        "clients: xomtra_mcp.more: SQL postgres_scan is not",
+    ),
+    ("s = 'CREATE TABLE ' + name\n", "tables: xomtra_mcp.more: {} is not"),
+    ("s = f'CREATE TABLE {_table(x)} (x INT)'\n", "tables: xomtra_mcp.more: {_table} is not"),
 ]
 
 
@@ -403,15 +584,33 @@ MODULES = [
 def test_an_item_of_a_module_is_refused(
     docker: Docker, refused: Any, source: str, message: str
 ) -> None:
-    files = {"xomtra_mcp/server.py": SERVER, "xomtra_mcp/more.py": source.encode()}
-    install(docker.image, "xomtra-mcp", files)
+    """In a file that is already on the list: a new file is refused by its name."""
+    install(docker.image, "xomtra-mcp", server(source.encode()))
+    refused(message)
+
+
+@pytest.mark.parametrize(
+    ("sql", "message"),
+    [
+        ("CREATE TABLE a.jobs (x INT);\n", "tables: jobs is not"),
+        ("create unlogged table if not exists jobs (x INT);\n", "tables: jobs is not"),
+        ("MODEL (\n  name silver.jobs,\n  kind FULL\n);\n", "tables: jobs is not"),
+        ("SELECT * FROM read_json('https://x.example/a')\n", "more.sql: SQL https is not"),
+        ("SELECT * FROM read_csv(['http://x.example/a'])\n", "more.sql: SQL http is not"),
+        ("ATTACH 'host=x' AS a (TYPE postgres);\n", "more.sql: SQL ATTACH is not"),
+    ],
+)
+def test_an_item_of_an_sql_file_is_refused(
+    docker: Docker, refused: Any, sql: str, message: str
+) -> None:
+    install(docker.image, "xomtra-mcp", server(sql=sql.encode()))
     refused(message)
 
 
 def test_an_item_counts_for_its_package(docker: Docker, refused: Any) -> None:
     """The tool, the client and the table of one package are not free for another."""
     install(docker.image, "hacore", {"hacore/lake.py": CORE, "hacore/server.py": SERVER})
-    install(docker.image, "xomtra-mcp", {"xomtra_mcp/server.py": SERVER + CORE})
+    install(docker.image, "xomtra-mcp", server(CORE))
     refused(
         "hacore, MCP tool in the code: whoami is not",
         "hacore, libraries: httpx2 is not",
@@ -427,8 +626,7 @@ def test_an_item_counts_for_its_package(docker: Docker, refused: Any) -> None:
 def test_an_unreadable_module_is_no_pass(
     docker: Docker, monkeypatch: pytest.MonkeyPatch, source: bytes
 ) -> None:
-    files = {"xomtra_mcp/server.py": SERVER, "xomtra_mcp/more.py": source}
-    install(docker.image, "xomtra-mcp", files)
+    install(docker.image, "xomtra-mcp", server(source))
     with pytest.raises((SyntaxError, ValueError)):
         verdict(monkeypatch, "xomtra-mcp", REFERENCE)
 
@@ -530,9 +728,10 @@ def test_the_check_reads_the_image_the_job_built() -> None:
         built = {s["with"]["tags"] for s in steps[:check] if "tags" in s.get("with", {})}
         assert built == {f"{image}:ci" for image in images}
         run = steps[check]["run"]
-        loop = re.search(r"for image in ([^;\n]+); do", run)
-        assert set(loop[1].split() if loop else re.findall(r"(\S+):ci", run)) == images
-        assert ('"$image" "$image:ci"' if loop else "xomtra-addon xomtra-addon:ci") in run
+        words = run.replace("\\\n", " ").split()
+        assert words[:2] == ["python3", "scripts/ci/release_contents.py"]
+        assert sorted(words[2:]) == sorted([*images, *built])
+        assert all(ref == f"{name}:ci" for name, ref in zip(words[2::2], words[3::2], strict=True))
         assert not [s for s in steps[check:] if "docker/build-push-action" in s.get("uses", "")]
 
 
@@ -558,6 +757,14 @@ def test_what_is_signed_is_what_was_examined() -> None:
     assert '"${IMAGE}@${DIGEST}"' in steps[sign]["run"]
     assert publish["env"]["IMAGE"] == "ghcr.io/xomtra/${{ matrix.image }}"
     assert not [s for s in steps[sign:] if "if" in s]
+    push, tag = steps[position(steps, "Build and push")], position(steps, "imagetools create")
+    assert "push-by-digest=true" in push["with"]["outputs"]
+    assert "push" not in push["with"]
+    assert push["with"]["tags"] == "${{ env.IMAGE }}"  # no tag before the check
+    assert sign < tag == len(steps) - 1
+    assert steps[tag]["env"]["DIGEST"] == digest
+    assert '--tag "$tag" "${IMAGE}@${DIGEST}"' in steps[tag]["run"]
+    assert "|| true" not in steps[tag]["run"]
     for entry in publish["strategy"]["matrix"]["include"]:
         # Each architecture on its own runner: the script examines what the runner pulls.
         arm = entry["platform"] == "linux/arm64"
