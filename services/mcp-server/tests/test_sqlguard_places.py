@@ -60,9 +60,21 @@ OPENERS = {
     ("admin/app.py", "_lake_fingerprint", "lake.connect"),
     ("admin/news.py", "connector", "connect"),  # its own function, opens Postgres
 }
+# Who reads the settings of the connection, with its password.
+SETTINGS = {
+    ("__main__.py", "build_data"),
+    ("admin/__main__.py", "_data"),
+    ("admin/app.py", "_wipe_lake"),
+    ("admin/app.py", "_lake_fingerprint"),
+}
+# Who hands a caller's SQL to DataAccess.query_sql, and how (the role comes from `run`).
+QUERY_SQL = {("server.py", "query_sql", "await run(data.query_sql, sql)")}
+# Names that may not be reached through getattr or attrgetter.
+BY_NAME = {"_con", "_cursor", "trusted_cursor", "query_sql", "connect", "connect_local"}
 OPEN = {"connect", "connect_local"}
 # The same name for the settings database (Postgres), not the lake.
 POSTGRES = {"psycopg2.connect"}
+LOOKUPS = {"getattr", "attrgetter", "methodcaller"}
 TESTS = (
     "test_guard_refuses",
     "test_reader_never_reaches_the_lake_tables",
@@ -70,6 +82,12 @@ TESTS = (
     "test_pin_who_opens_the_trusted_cursor",
     "test_pin_analysis_run_reads_of_mcp_code",
     "test_the_connection_to_the_lake_is_pinned",
+    "test_who_reads_the_settings_and_calls_query_sql_is_pinned",
+    "test_core_functions_with_risky_names_are_denied_or_reviewed",
+    "test_lake_connection_functions_are_denied_or_reviewed",
+    "test_every_table_function_is_refused_in_from",
+    "test_locked_engine_refuses",
+    "test_lake_is_attached_read_only",
     "test_values_of_the_caller_are_parameters",
     "test_a_role_without_query_sql_is_refused",
 )
@@ -142,7 +160,8 @@ def _in_function(node: ast.AST, name: str = "") -> Iterator[tuple[str, ast.AST]]
 
 
 def test_the_connection_to_the_lake_is_pinned() -> None:
-    """Also a use without a call; for the attribute also its name in a string (getattr)."""
+    """Also a use without a call. A name put together at run time is not seen: this test
+    catches a new place added in good faith, the review has to catch a hidden one."""
     touching: set[tuple[str, str]] = set()
     opening: set[tuple[str, str, str]] = set()
     for module, tree in _modules():
@@ -150,8 +169,9 @@ def test_the_connection_to_the_lake_is_pinned() -> None:
             if isinstance(node, ast.alias):
                 # Another name for the function would hide its calls from this test.
                 assert not (node.asname and node.name in OPEN), module
-            if isinstance(node, ast.Constant) and node.value == "_con":
-                touching.add((module, name))
+            if isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] in LOOKUPS:
+                named = {a.value for a in node.args if isinstance(a, ast.Constant)}
+                assert not named & BY_NAME, (module, name)
             if not isinstance(node, (ast.Attribute, ast.Name)):
                 continue
             last = node.attr if isinstance(node, ast.Attribute) else node.id
@@ -161,6 +181,25 @@ def test_the_connection_to_the_lake_is_pinned() -> None:
                 opening.add((module, name, ast.unparse(node)))
     assert touching == CONNECTION
     assert opening == OPENERS
+
+
+def test_who_reads_the_settings_and_calls_query_sql_is_pinned() -> None:
+    settings: set[tuple[str, str]] = set()
+    asked: set[tuple[str, str, str]] = set()
+    uses = 0
+    for module, tree in _modules():
+        for name, node in _in_function(tree):
+            if ast.unparse(node).endswith("LakeSettings.from_env") and isinstance(
+                node, ast.Attribute
+            ):
+                settings.add((module, name))
+            if isinstance(node, ast.Attribute) and node.attr == "query_sql":
+                uses += 1
+            if isinstance(node, ast.Await) and "data.query_sql" in ast.unparse(node):
+                asked.add((module, name, ast.unparse(node)))
+    assert settings == SETTINGS
+    assert asked == QUERY_SQL
+    assert uses == len(QUERY_SQL)
 
 
 MARK = "caller'value"

@@ -357,9 +357,14 @@ around it is known.
 Limit of impact: only a signed-in caller whose role has the tool `query_sql` can reach
 it. A fault in the guard could show such a caller what the role hides: with the role
 *Reader* the history of people, locations, cameras, locks and alarms and the attributes of
-states, all of the same household, and details of the read only connection to the lake.
-Writing to the lake and reaching other files or the network stay refused by the engine and
-by the rights of the MCP server, and every call is in the audit with its SQL.
+states, all of the same household, and the settings of the read only connection to the
+lake, which may include its password. That account may only read the lake
+(`test_reader_cannot_become_the_owner_or_grant_itself_more`,
+`test_reader_cannot_connect_to_the_databases_of_xomtra`), and its database has no port
+outside the installation. Writing to the lake and reaching other files or the
+network stay refused without the guard, by the engine (`test_locked_engine_refuses`,
+`test_lake_is_attached_read_only`) and by the rights of the MCP server, and every call is in
+the audit with its SQL.
 To take the risk away for a role, leave `query_sql` out of its tools
 (`test_a_role_without_query_sql_is_refused`). Fuzz and property tests of the guard are
 planned (ADR 103); until then the guard is tested with the fixed list of refused queries in
@@ -368,7 +373,9 @@ planned (ADR 103); until then the guard is tested with the fixed list of refused
 The places in the MCP server that read the lake for a caller. Three tests fail when another
 one appears: `test_the_places_that_run_sql_for_a_caller_are_pinned` (the cursor with the
 views of a role), `test_pin_who_opens_the_trusted_cursor` (the cursor without them) and
-`test_the_connection_to_the_lake_is_pinned` (the connection under both, and who opens one):
+`test_the_connection_to_the_lake_is_pinned` (the connection under both, and who opens one).
+They read the code, so they catch a new place added in good faith; one hidden on purpose is
+for the review:
 
 | Place | What it runs | Test |
 |---|---|---|
@@ -376,8 +383,17 @@ views of a role), `test_pin_who_opens_the_trusted_cursor` (the cursor without th
 | the other data tools | fixed SQL over the same policy views; the caller's values are parameters | `test_values_of_the_caller_are_parameters`, `test_reader_answers_never_name_a_hidden_entity` |
 | `DataAccess._last_runs`, `DataAccess._last_run_at` | fixed SQL over the run record of the analyses: counts and times, no entities | `test_pin_who_opens_the_trusted_cursor`, `test_pin_analysis_run_reads_of_mcp_code` |
 
-The admin GUI is another service behind the admin sign-in. It reads the lake with its own
-fixed SQL, is not reachable through MCP and is in the same pins.
+The settings of the connection are in two places of the MCP server, and a caller's SQL could
+show them only through the engine:
+
+| Place | What keeps them from a caller | Test |
+|---|---|---|
+| `build_data`, which reads them from the environment | no tool returns them; who reads them is pinned | `test_who_reads_the_settings_and_calls_query_sql_is_pinned` |
+| the open connection in DuckDB | the guard refuses every table function of the installed DuckDB, and each other function with a risky name is refused or reviewed, also after an update of DuckDB | `test_every_table_function_is_refused_in_from`, `test_core_functions_with_risky_names_are_denied_or_reviewed`, `test_lake_connection_functions_are_denied_or_reviewed` |
+
+The admin GUI is another service behind the admin sign-in, not reachable through MCP and not
+part of this risk. The same tests pin only which of its functions open the lake, not their
+SQL.
 
 ## 5. Audit (ADR 040)
 
