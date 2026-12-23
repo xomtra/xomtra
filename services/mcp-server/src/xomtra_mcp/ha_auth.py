@@ -695,7 +695,7 @@ class HomeAssistantProvider(ClientRules, OAuthProxy):
             try:
                 state = await asyncio.to_thread(self._verifier._check, sid)
                 row = state.session if state is not None else None
-            except AccessStoreError:
+            except Exception:  # the record is written also without the user
                 logger.warning("The user of a reused refresh token could not be read")
         await self._audit.write(
             AuditRecord(

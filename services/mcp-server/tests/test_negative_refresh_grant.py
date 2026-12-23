@@ -656,6 +656,7 @@ async def test_a_huge_body_is_refused_before_it_is_read(site: Site, path: str) -
     kind = "application/json" if path == "/register" else "application/x-www-form-urlencoded"
     reply = await site.http.post(path, content=body(), headers={"content-type": kind})
     assert reply.status_code == 413
+    assert sent < 64
     assert site.audit.records == []
 
 
@@ -735,6 +736,6 @@ async def test_the_grant_ends_whatever_fails_around_the_record(
         refused(await site.ask(client, first.refresh))
     assert not await site.works(second.access)
     refused(await site.ask(client, second.refresh))
-    if broken == "users":  # the session is still named, only its user is unknown
+    if broken.startswith("users"):  # the session is still named, only its user is unknown
         [record] = site.audit.records[before:]
         assert (record.arguments, record.subject) == ({"session": session}, None)

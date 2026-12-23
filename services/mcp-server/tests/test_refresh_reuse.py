@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import time
 import uuid
 from typing import Any
@@ -12,10 +14,13 @@ from fastmcp.server.auth.oauth_proxy import proxy as fastmcp_proxy
 from fastmcp.server.auth.oauth_proxy.models import ClientCode
 from mcp.server.auth.provider import TokenError
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
+from pydantic import SecretStr
 
 from xomtra_mcp.access import MemoryAccessStore
 from xomtra_mcp.audit import AuditError, AuditRecord, MemoryAuditSink
+from xomtra_mcp.config import Settings
 from xomtra_mcp.ha_auth import HomeAssistantProvider, RoleMap
+from xomtra_mcp.server import build_auth
 
 BASE = "https://xomtra.example.com"
 CALLBACK = "https://claude.ai/api/mcp/auth_callback"
@@ -52,7 +57,7 @@ async def provider(monkeypatch: pytest.MonkeyPatch) -> HomeAssistantProvider:
     return provider
 
 
-async def _sign_in(provider: HomeAssistantProvider) -> OAuthToken:
+async def _sign_in(provider: HomeAssistantProvider, ha_access: str = "ha-access") -> OAuthToken:
     now, code_id = time.time(), uuid.uuid4().hex
     await provider._code_store.put(
         key=code_id,
@@ -63,7 +68,7 @@ async def _sign_in(provider: HomeAssistantProvider) -> OAuthToken:
             code_challenge="c",
             code_challenge_method="S256",
             scopes=[],
-            idp_tokens={"access_token": "ha-access", "refresh_token": "ha-refresh"},
+            idp_tokens={"access_token": ha_access, "refresh_token": "ha-refresh"},
             expires_at=now + 60,
             created_at=now,
         ),
@@ -156,3 +161,44 @@ async def test_a_retried_refresh_does_not_end_the_grant(provider: HomeAssistantP
     assert await _refresh(provider, second.refresh_token) is not None
     assert isinstance(provider._audit, MemoryAuditSink)
     assert provider._audit.records == []
+
+
+async def test_the_session_of_an_ended_grant_stays_listed(
+    provider: HomeAssistantProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A known limit (docs/security.md): only the tokens end, the page AI assistants lists
+    the connector until its session expires or an administrator disconnects it."""
+    store, sid = provider._verifier.store, f"rt-{RUN}"
+    assert store is not None
+    store.session_touch(sid, "ha", "u2", "Petr", 30, callback=CALLBACK, pairing="0" * 64)
+    payload = base64.urlsafe_b64encode(json.dumps({"iss": sid}).encode()).decode()
+    first = await _sign_in(provider, f"x.{payload}.x")
+    second = await _refresh(provider, first.refresh_token)
+    assert second is not None
+    monkeypatch.setattr(fastmcp_proxy, "_REFRESH_REUSE_GRACE_SECONDS", -1.0)
+    assert await _refresh(provider, first.refresh_token) is None
+    assert await provider.load_access_token(second.access_token) is None
+    assert [(s.id, s.active()) for s in store.sessions()] == [(sid, True)]
+    assert isinstance(provider._audit, MemoryAuditSink)
+    [record] = provider._audit.records
+    assert (record.subject, record.arguments) == ("u2", {"session": sid})
+
+
+def test_with_entra_id_the_end_is_only_logged() -> None:
+    """A known limit (docs/security.md): FastMCP's own provider ends the grant, unaudited."""
+    provider = build_auth(
+        Settings(
+            auth_mode="entra",
+            access_mode="public",
+            base_url=BASE,  # type: ignore[arg-type]
+            jwt_signing_key=SecretStr("k" * 40),
+            entra_tenant_id="00000000-0000-0000-0000-000000000001",
+            entra_client_id="00000000-0000-0000-0000-000000000002",
+            entra_client_secret=SecretStr("secret"),
+            audit_pg_host="db.invalid",
+            audit_pg_password=SecretStr("x"),
+        )
+    )
+    fastmcp_own = fastmcp_proxy.OAuthProxy._end_grant_on_refresh_reuse
+    assert type(provider)._end_grant_on_refresh_reuse is fastmcp_own
+    assert HomeAssistantProvider._end_grant_on_refresh_reuse is not fastmcp_own
