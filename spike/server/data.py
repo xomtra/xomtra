@@ -12,8 +12,9 @@ from typing import Any
 
 import duckdb
 
+from hacore.lake import LAKE_ALIAS
 from spike.common.contract import Column, Sensitivity
-from spike.common.store import LOADED, TO, Stored, quoted
+from spike.common.store import LOADED, PULLS, TO, Stored, quoted
 from spike.modules import links
 from spike.modules.profile import profile
 from xomtra_mcp.data import QueryFailed, jsonable
@@ -98,8 +99,10 @@ class Sources:
                 present = "" if stored.time else f" FILTER (WHERE {TO} IS NULL)"
                 row = cursor.execute(
                     f"SELECT count(*){present}, "
-                    f"(SELECT max({LOADED}) FROM {stored.table('bronze')}) "
-                    f"FROM {stored.table('silver')}"
+                    f"(SELECT max({LOADED}) FROM {LAKE_ALIAS}.bronze.{PULLS} "
+                    "WHERE source = ? AND dataset = ?) "
+                    f"FROM {stored.table('silver')}",
+                    [stored.source, stored.dataset.name],
                 ).fetchone()
                 assert row is not None  # noqa: S101 (an aggregate has one row)
                 kind = "events" if stored.time else "snapshot"
