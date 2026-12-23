@@ -906,8 +906,10 @@ def test_upgrade_adds_the_rule_once_and_marks_what_it_cannot_extend(
         assert run(connect, db) == ["0019_data_freshness"]
     said = sorted(r.getMessage() for r in caplog.records if "has no rule" in r.getMessage())
     assert len(said) == 2
-    assert "profile:concise" in said[0] and "no section Basic rules" in said[0]
-    assert "profile:default" in said[1] and "over 8000 characters" in said[1]
+    assert "profile:concise" in said[0]
+    assert "no section Basic rules" in said[0]
+    assert "profile:default" in said[1]
+    assert "over 8000 characters" in said[1]
     bodies = _latest_bodies(connect)
     assert bodies["profile:basic"][1] == "xomtra:upgrade"
     assert bodies["profile:basic"][0].count(_RULE) == 1
