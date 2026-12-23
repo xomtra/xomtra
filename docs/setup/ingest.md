@@ -160,10 +160,11 @@ keeps it when the label is renamed later; after changing a setting restart the
 `ingest-stream` and `dagster-daemon` containers.
 
 `xomtra_no_ingest` implies `xomtra_no_analysis`. The stream reads the labels after every
-connect, stores nothing before it knows them, and re-reads them every 5 minutes; the correlations on every run (from `silver.entities`, i.e. after the next
-hourly ingest). Removing `xomtra_no_ingest` later backfills only what the HA recorder
-still keeps (its retention, 10 days by default). Who sees what over MCP stays with
-`policy.yaml`.
+connect, stores nothing before it knows them, and re-reads them every 5 minutes, also
+during a long catch-up; the correlations on every run (from `silver.entities`, i.e.
+after the next hourly ingest). Removing `xomtra_no_ingest` later backfills only what the
+HA recorder still keeps (its retention, 10 days by default). Who sees what over MCP
+stays with `policy.yaml`.
 
 ## 6. Operations
 
