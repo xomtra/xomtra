@@ -132,7 +132,9 @@ def stage(con: duckdb.DuckDBPyConnection, stored: Stored, rows: Sequence[Row]) -
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as file:
             for row in rows:
-                file.write(json.dumps(row, allow_nan=False) + "\n")
+                # A value of a column that is not loaded does not even reach the file.
+                kept = {name: row[name] for name in stored.columns if name in row}
+                file.write(json.dumps(kept, allow_nan=False) + "\n")
         kinds = ", ".join(f"{sql_literal(n)}: {sql_literal(k)}" for n, k in stored.columns.items())
         con.execute(
             f"CREATE OR REPLACE TEMP TABLE _pull AS SELECT * FROM read_json({sql_literal(path)}, "
@@ -196,12 +198,12 @@ def merge(
     if number(con, f"SELECT count(*) WHERE {last} > {at}"):
         raise StoreError(f"{stored.dataset.name}: a newer pull is already stored")
     if number(con, f"SELECT count(*) WHERE {last} = {at}"):
-        before = f"SELECT pulled FROM {pulls} WHERE (source, dataset, {LOADED}) = ({dataset}, {at})"
         mine = f"FROM {bronze} WHERE {LOADED} = {at}"
-        # Once its rows have expired only their number is left to compare.
         other = f"SELECT {quoted(names)} FROM _pull EXCEPT SELECT {quoted(names)} {mine}"
-        differs = number(con, f"SELECT count(*) FROM ({other}) WHERE EXISTS (SELECT 1 {mine})")
-        if number(con, before) != pulled or differs:
+        if number(con, f"SELECT count(*) {mine}") != pulled or number(
+            con, f"SELECT count(*) FROM ({other})"
+        ):
+            # Or the same one after its rows expired: nothing is left to compare.
             raise StoreError(f"{stored.dataset.name}: another pull with this time is stored")
         return Written(pulled, 0, 0, 0)
 
@@ -244,16 +246,6 @@ def merge(
     )
     con.execute("DROP TABLE _diff")
     return Written(pulled, new, changed, gone)
-
-
-def current(
-    con: duckdb.DuckDBPyConnection, stored: Stored, alias: str = LAKE_ALIAS
-) -> duckdb.DuckDBPyRelation:
-    """The rows as the source has them now, as input of the modules."""
-    where = "" if stored.time else f" WHERE {TO} IS NULL"
-    return con.sql(
-        f"SELECT {quoted(list(stored.columns))} FROM {stored.table('silver', alias)}{where}"
-    )
 
 
 def expire(
