@@ -8,7 +8,9 @@ from typing import Any
 
 import pytest
 from fastmcp import Client
+from fastmcp.exceptions import ToolError
 
+from xomtra_mcp import guard
 from xomtra_mcp.audit import AuditError, AuditRecord, MemoryAuditSink
 from xomtra_mcp.config import Settings
 from xomtra_mcp.server import create_server
@@ -49,6 +51,11 @@ class BrokenSink(MemoryAuditSink):
     async def write(self, record: AuditRecord) -> None:
         self.attempts += 1
         raise AuditError("down")
+
+
+class HangingSink(MemoryAuditSink):
+    async def write(self, record: AuditRecord) -> None:
+        await asyncio.Event().wait()
 
 
 def server(data: Any, audit: Any) -> Any:
@@ -109,3 +116,12 @@ async def test_a_cancelled_call_with_the_audit_down_keeps_the_session() -> None:
             assert await client.list_tools()
     finally:
         data.release.set()
+
+
+async def test_an_audit_that_hangs_refuses_the_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(guard, "AUDIT_WRITE_SECONDS", 0.2)
+    data = SlowData()
+    data.release.set()
+    async with Client(server(data, HangingSink())) as client:
+        with pytest.raises(ToolError, match="Audit is unavailable"):
+            await asyncio.wait_for(client.call_tool("query_sql", {"sql": "SELECT 1"}), 5)

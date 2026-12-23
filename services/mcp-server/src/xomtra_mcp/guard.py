@@ -36,6 +36,9 @@ from xomtra_mcp.sqlguard import SQLRejected
 
 logger = logging.getLogger(__name__)
 
+# Longest wait for one audit record; above two connection attempts of 5 s each.
+AUDIT_WRITE_SECONDS = 15.0
+
 # The role the database never changes (ADR 097).
 ADMIN = "xomtra.Admin"
 # The default role of a confirmed connector (ADR 126 O9).
@@ -176,10 +179,11 @@ class PolicyMiddleware(Middleware):
             record.duration_ms = round((time.monotonic() - started) * 1000)
             try:
                 # Shielded: a client that cancels while the record is written must not
-                # prevent it (ADR 040: every call leaves a record).
-                with anyio.CancelScope(shield=True):
+                # prevent it (ADR 040: every call leaves a record). Bounded: a store
+                # that hangs refuses the call like one that is down.
+                with anyio.fail_after(AUDIT_WRITE_SECONDS, shield=True):
                     await self.audit.write(record)
-            except AuditError as err:
+            except (AuditError, TimeoutError) as err:
                 raise ToolError("Audit is unavailable, the call was refused") from err
 
         if not access.can_call(name):
