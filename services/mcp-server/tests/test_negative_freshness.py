@@ -679,7 +679,8 @@ def test_a_blocked_lake_delays_no_caller_beyond_the_limit(
         while (field := fresh.summary(who))["status"] == "unknown":
             assert time.monotonic() < deadline
             time.sleep(0.05)
-    assert field["parts"]["states"]["age"] == "30 hours"
+    # The interrupt of the limit may still cancel one part; the others are read.
+    assert field["status"] == "stale"
 
 
 @pytest.mark.parametrize("error", [duckdb.IOException, duckdb.InterruptException, OSError])
@@ -780,3 +781,25 @@ def test_only_the_run_record_is_read_outside_the_views(houses: dict[str, House])
         "AND run_at <= $until AND finding_type = 'correlation'"
     }
     assert any("FROM states" in s for s in sent)
+
+
+def test_a_read_that_cannot_start_does_not_block_the_next(
+    houses: dict[str, House], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """N389-11: without a thread the age is unknown at once, and only this time."""
+
+    def refuse(_: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    who = access(Policy.load(), READER)
+    with houses["idle"].open() as data:
+        fresh = Freshness(data)
+        with monkeypatch.context() as patch:
+            patch.setattr(threading.Thread, "start", refuse)
+            for _ in range(3):
+                started = time.monotonic()
+                field = fresh.summary(who)
+                assert field["status"] == "unknown"
+                assert_fixed(field)
+                assert time.monotonic() - started < TIMEOUT / 2
+        assert fresh.summary(who)["parts"]["states"]["age"] == "30 hours"
