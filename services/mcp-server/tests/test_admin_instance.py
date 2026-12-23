@@ -265,8 +265,16 @@ async def test_a_refused_account_is_named_not_an_unreachable_home_assistant(
         record = h.audit.records[-1]
         assert (record.tool, record.decision) == ("admin:setup", "denied")
         reset = await client.post("/admin/instance/reset", data={"step": "ask"})
+        record = h.audit.records[-1]
+        assert (record.tool, record.decision) == ("admin:instance_reset", "denied")
+        assert record.outcome == "denied"
         fake.handlers["auth/current_user"] = lambda _msg: None
         unclear = await client.post("/admin/instance/reset", data={"step": "ask"})
+        assert (h.audit.records[-1].tool, h.audit.records[-1].outcome) == (
+            "admin:instance_reset",
+            "error",
+        )
+        assert VALID_TOKEN not in repr(h.audit.records)
     for resp in (setup, reset):
         assert resp.status_code == 502
         assert "belongs to an administrator of Home Assistant" in resp.text
