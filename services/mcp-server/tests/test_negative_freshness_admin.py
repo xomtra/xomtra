@@ -280,6 +280,48 @@ async def test_pages_do_not_wait_for_a_blocked_lake() -> None:
         gate.set()
 
 
+async def test_an_old_visit_makes_no_banner(tmp_path: Path) -> None:
+    """What an admin saw 20 hours ago says nothing of the data now: no false banner on
+    the first page, and the page after the new read is right (N403-3)."""
+    was = build(tmp_path, "was", ages(*[dict.fromkeys(OLD, 20 * H + 20 * M)] * 2))
+    now = build(tmp_path, "now", ages(NEW, NEW))
+
+    class Lake:
+        source: Any = None
+
+        def role_cursor(self, who: Any) -> Any:
+            return self.source.role_cursor(who)
+
+    lake, clock = Lake(), {"now": was.now - 20 * H}
+    with was.open() as old, now.open() as new:
+        lake.source = old
+        fresh = Freshness(lake, clock=lambda: clock["now"])
+        assert {p.status for p in fresh.parts(ALL_VIEWS).values()} == {"ok"}
+        for key, (until, parts) in fresh._cache.items():
+            fresh._cache[key] = (until - 20 * 3600, parts)
+        lake.source, clock["now"] = new, now.now
+        async with client_for(local_app(new, fresh).build()) as client:
+            assert BANNER not in (await client.get("/admin/tokens")).text
+            assert {p.status for p in fresh.parts(ALL_VIEWS).values()} == {"ok"}
+            assert BANNER not in (await client.get("/admin/tokens")).text
+
+
+async def test_the_overview_reads_only_the_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR 135 point 4, also while the read of the ages hangs (N403-4)."""
+    monkeypatch.setattr("xomtra_mcp.admin.status.lake_overview", lambda _: {})
+
+    class Cached(Ages):
+        def parts(self, who: Any) -> dict[str, Part]:
+            raise AssertionError("a page waits for the lake")
+
+    app = local_app(None, Cached(None))
+    async with client_for(app.build()) as client:
+        resp = await client.get("/admin/")
+    assert resp.status_code == 200
+    for label in CARDS:
+        assert f'>{label}</span></div><div class="v ">unknown</div>' in resp.text
+
+
 # ---- the run records ----------------------------------------------------------------
 
 
@@ -346,6 +388,39 @@ def test_no_run_at_all_is_not_yet(tmp_path: Path) -> None:
     with house.open() as data:
         assert Freshness(data).parts(who)["analysis"].status == "not_yet"
         assert Freshness(data).field(who, ["analysis"]) is None
+
+
+@pytest.mark.parametrize(
+    ("runs", "status", "days"),
+    [
+        # A wrong clock in one window hides no real run of the part (N403-1).
+        (
+            (("correlation", 365, 3 * D), ("correlation", 30, -3 * D), ("anomaly", 28, H)),
+            "stale",
+            3,
+        ),
+        # A part known only from the future is a part without a run.
+        ((("correlation", 365, -3 * D), ("anomaly", 28, H)), "unknown", None),
+        ((("correlation", 365, -3 * D), ("anomaly", 28, 4 * D)), "stale", 4),
+        ((("correlation", 365, -D), ("anomaly", 28, -D)), "unknown", None),
+        # A known old run stays a warning although the other part never ran (N403-6).
+        ((("correlation", 365, 5 * D),), "stale", 5),
+        ((("anomaly", 28, 5 * D),), "stale", 5),
+        ((("correlation", 365, 90 * D), ("anomaly", 28, H)), "stale", 90),
+    ],
+)
+def test_no_clock_and_no_missing_part_silences_the_warning(
+    tmp_path: Path, runs: tuple[Any, ...], status: str, days: int | None
+) -> None:
+    house = record(build(tmp_path, "x", ages(NEW, NEW)), *runs)
+    who = access(Policy.load(), READER)
+    with house.open() as data:
+        assert Freshness(data).parts(who)["analysis"].status == status
+        speech = data.get_brief(who, period="week")["speech"]
+    if days is None:
+        assert "The last analysis ran" not in speech
+    else:
+        assert f"The last analysis ran {days} days ago" in speech
 
 
 def test_an_unreadable_run_record_is_unknown_and_fails_nothing(tmp_path: Path) -> None:

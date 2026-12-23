@@ -84,6 +84,11 @@ def old(pg: tuple[Any, str]) -> Installation:
         ("## Basic rules\n- One.\n## Next\n- n", "- One."),  # no line between sections
         ("Intro.\n\n##  BASIC\tRules \n- One.", "- One."),
         ("## Basic rules", "## Basic rules"),
+        ("## Basic rules\n## Next\n- n", "## Basic rules"),  # an empty section (N403-7)
+        ("## Basic rules\r\n\r\n## Next\r\n- n", "## Basic rules"),
+        ("## Basic rules\n- One.\n# Next\n- n", "- One."),  # any level ends the section
+        ("## Basic rules\n- One.\n### Next\n- n", "- One."),
+        ("## Basic rules\n- One.\n#hashtag\n- Two.", "- Two."),  # not a heading
         ("## Next\n- n\n\n## Basic rules\n- One.\n", "- One."),
     ],
 )
@@ -98,7 +103,7 @@ def test_the_rule_goes_into_the_section_and_nothing_else_moves(
     assert rule
     assert head.endswith(f"{after}\n")
     assert re.sub(r"\s+", " ", head + tail).strip() == re.sub(r"\s+", " ", before).strip()
-    assert "## Next" not in head or before.startswith("## Next")
+    assert "# Next" not in head or before.startswith("## Next")
     assert old.marks() == (False, "Data freshness")
 
 
