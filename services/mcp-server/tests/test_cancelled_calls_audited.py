@@ -1,0 +1,111 @@
+"""A cancelled call leaves an audit record like any other (ADR 040)."""
+
+import asyncio
+import threading
+import time
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+from fastmcp import Client
+
+from xomtra_mcp.audit import AuditError, AuditRecord, MemoryAuditSink
+from xomtra_mcp.config import Settings
+from xomtra_mcp.server import create_server
+
+
+class SlowData:
+    """``query_sql`` answers only once the test allows it."""
+
+    def __init__(self) -> None:
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def query_sql(self, *_a: Any, **_k: Any) -> dict[str, Any]:
+        self.started.set()
+        self.release.wait(10)
+        return {"rows": [], "row_count": 0}
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return lambda *_a, **_k: {}
+
+
+class SlowSink(MemoryAuditSink):
+    def __init__(self) -> None:
+        super().__init__()
+        self.writing = asyncio.Event()
+
+    async def write(self, record: AuditRecord) -> None:
+        self.writing.set()
+        await asyncio.sleep(0.2)
+        await super().write(record)
+
+
+class BrokenSink(MemoryAuditSink):
+    attempts = 0
+
+    async def write(self, record: AuditRecord) -> None:
+        self.attempts += 1
+        raise AuditError("down")
+
+
+def server(data: Any, audit: Any) -> Any:
+    settings = Settings(auth_mode="none", host="127.0.0.1", dev_roles=["xomtra.Reader"])  # type: ignore[arg-type]
+    return create_server(settings, data=data, audit=audit)
+
+
+async def until(done: Callable[[], bool]) -> None:
+    end = time.monotonic() + 5
+    while not done():
+        assert time.monotonic() < end, "timed out"
+        await asyncio.sleep(0.01)
+
+
+async def cancel(task: asyncio.Task[Any]) -> None:
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+async def test_a_call_cancelled_while_the_query_runs_is_audited() -> None:
+    data, audit = SlowData(), MemoryAuditSink()
+    try:
+        async with Client(server(data, audit)) as client:
+            task = asyncio.create_task(client.call_tool("query_sql", {"sql": "SELECT 1"}))
+            await until(data.started.is_set)
+            await cancel(task)
+            await until(lambda: bool(audit.records))
+    finally:
+        data.release.set()
+    (record,) = audit.records
+    assert (record.tool, record.decision, record.outcome) == ("query_sql", "allowed", "error")
+    assert record.error == "cancelled"
+    assert record.arguments == {"sql": "SELECT 1"}
+    assert record.duration_ms is not None
+
+
+async def test_a_call_cancelled_while_the_record_is_written_is_audited_once() -> None:
+    data, audit = SlowData(), SlowSink()
+    data.release.set()
+    async with Client(server(data, audit)) as client:
+        task = asyncio.create_task(client.call_tool("query_sql", {"sql": "SELECT 1"}))
+        await until(audit.writing.is_set)
+        await cancel(task)
+        await until(lambda: bool(audit.records))
+        await asyncio.sleep(0.3)
+    assert [r.outcome for r in audit.records] == ["ok"]
+
+
+async def test_a_cancelled_call_with_the_audit_down_keeps_the_session() -> None:
+    data, audit = SlowData(), BrokenSink()
+    try:
+        async with Client(server(data, audit)) as client:
+            task = asyncio.create_task(client.call_tool("query_sql", {"sql": "SELECT 1"}))
+            await until(data.started.is_set)
+            await cancel(task)
+            await until(lambda: audit.attempts == 1)
+            assert await client.list_tools()
+    finally:
+        data.release.set()

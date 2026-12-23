@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
 from typing import Any
 
+import anyio
 import mcp.types as mt
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_access_token
@@ -174,7 +175,10 @@ class PolicyMiddleware(Middleware):
         async def finish() -> None:
             record.duration_ms = round((time.monotonic() - started) * 1000)
             try:
-                await self.audit.write(record)
+                # Shielded: a client that cancels while the record is written must not
+                # prevent it (ADR 040: every call leaves a record).
+                with anyio.CancelScope(shield=True):
+                    await self.audit.write(record)
             except AuditError as err:
                 raise ToolError("Audit is unavailable, the call was refused") from err
 
@@ -188,6 +192,15 @@ class PolicyMiddleware(Middleware):
         who = set_caller(ident)
         try:
             result = await call_next(context)
+        except asyncio.CancelledError:
+            # The client cancelled the call or closed the connection: it gets no result,
+            # but the query may have run, so the call is recorded like any other.
+            record.outcome, record.error = "error", "cancelled"
+            try:
+                await finish()
+            except ToolError:
+                logger.exception("A cancelled call of %s was not audited", name)
+            raise
         except Exception as err:
             # FastMCP wraps exceptions raised by a tool into ToolError (cause kept).
             cause = err.__cause__ if isinstance(err, ToolError) and err.__cause__ else err
