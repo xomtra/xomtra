@@ -140,7 +140,7 @@ async def test_no_ingest_label_skips_states_and_statistics(
 async def test_backfill_asks_for_nothing_when_all_is_labelled(
     fake_ha: tuple[FakeHA, str], lake: duckdb.DuckDBPyConnection
 ) -> None:
-    """An empty list never becomes a request for everything. The labels are read once."""
+    """An empty list never becomes a request for everything."""
     fake, url = fake_ha
     fake.results["config/entity_registry/list"] = [
         {"id": "e1", "entity_id": "sensor.private", "labels": ["xomtra_no_ingest"]}
@@ -148,6 +148,29 @@ async def test_backfill_asks_for_nothing_when_all_is_labelled(
     fake.results["get_states"] = [{"entity_id": "sensor.private"}]
     async with HAClient(url, VALID_TOKEN) as ha:
         await ingest.backfill_history(ha, lake, NOW - timedelta(days=1), NOW)
-    asked = [m["type"] for m in fake.received]
-    assert "history/history_during_period" not in asked
-    assert asked.count("config/device_registry/list") == 1
+    assert "history/history_during_period" not in [m["type"] for m in fake.received]
+
+
+async def test_backfill_reads_the_labels_once(
+    fake_ha: tuple[FakeHA, str], lake: duckdb.DuckDBPyConnection
+) -> None:
+    """The limit: a label added during a manual backfill counts from the next run on."""
+    fake, url = fake_ha
+    setup_registries(fake)
+    asked: list[list[str]] = []
+
+    def history(msg: dict[str, Any]) -> dict[str, Any]:
+        asked.append(msg["entity_ids"])
+        for entity in fake.results["config/entity_registry/list"]:
+            entity["labels"] = ["xomtra_no_ingest"]
+        return {}
+
+    fake.handlers["history/history_during_period"] = history
+    async with HAClient(url, VALID_TOKEN) as ha:
+        await ingest.backfill_history(ha, lake, NOW - timedelta(days=2), NOW)
+        first, rest = asked[0], asked[1:]
+        assert rest
+        assert all(ids == first for ids in rest)
+        asked.clear()
+        await ingest.backfill_history(ha, lake, NOW - timedelta(days=2), NOW)
+    assert asked == []

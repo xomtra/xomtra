@@ -1,3 +1,6 @@
+import ast
+from pathlib import Path
+
 import duckdb
 import pytest
 
@@ -38,3 +41,38 @@ def test_load_no_analysis_custom_labels() -> None:
     assert exclusions.load_no_analysis(con) == {"sensor.c"}
     custom = exclusions.ExclusionLabels(no_ingest="hidden", no_analysis="skip_me")
     assert exclusions.load_no_analysis(con, labels=custom) == {"sensor.a", "sensor.b"}
+
+
+#: Functions of the runtime code that store states or statistics of entities. Each leaves
+#: out the entities labelled ``xomtra_no_ingest``.
+WRITERS = {
+    ("packages/hacore/src/hacore/ingest.py", "backfill_history"),
+    ("packages/hacore/src/hacore/ingest.py", "sync_statistics"),
+    ("packages/hacore/src/hacore/stream.py", "_flush"),
+}
+
+
+def test_writers_of_states_and_statistics_are_pinned() -> None:
+    """A new writer fails here: it must leave out the labelled entities too."""
+    writers = {
+        "write_states",
+        "insert_states_from_stage",
+        "write_statistics",
+        "stage_statistics",
+        "insert_statistics_from_stage",
+    }
+    repo = Path(__file__).parents[3]
+    sources = [*repo.glob("packages/*/src/**/*.py"), *repo.glob("services/*/src/**/*.py")]
+    assert len(sources) > 50
+    found = set()
+    for path in sources:
+        if path.name == "bronze.py":
+            continue
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and any(
+                (isinstance(n, ast.Attribute) and n.attr in writers)
+                or (isinstance(n, ast.Name) and n.id in writers)
+                for n in ast.walk(node)
+            ):
+                found.add((path.relative_to(repo).as_posix(), node.name))
+    assert found == WRITERS
