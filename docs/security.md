@@ -344,12 +344,15 @@ Each query has a timeout (`XOMTRA_QUERY_TIMEOUT_SECONDS`).
 
 ## 5. Audit (ADR 040)
 
-Every tool call, allowed or denied, is one record: who (subject, identity provider, roles,
-OAuth client), which tool and arguments, the decision, the outcome, rows and duration
-(`audit.py`). Records go to the log as JSON lines and to `audit.tool_call` in Postgres,
-where the MCP role may only `INSERT`. Writing is **fail-closed**: if the record cannot be
-stored within 15 seconds, the caller gets an error instead of the data. A call the client cancels, or whose
-connection it closes, is recorded too: outcome `error`, error `cancelled`.
+Every tool call, allowed or denied, is one record: who (subject, identity provider,
+roles, OAuth client), which tool and arguments, the decision, the outcome, rows and
+duration (`audit.py`). Records go to the log as JSON lines and to `audit.tool_call` in
+Postgres, where the MCP role may only `INSERT`. Writing is **fail-closed**: if the
+record cannot be stored within 15 seconds, the caller gets an error instead of the data.
+A call the client cancels, or whose connection it closes, is recorded too: outcome
+`error`, error `cancelled`. Characters Postgres cannot store (NUL, half of a surrogate
+pair) are replaced in the record, and records are written by a thread of their own, so
+running queries do not hold them up.
 
 The table also holds events that are no tool call: admin GUI actions (`admin:<action>`)
 and database events (`access:<event>`, such as `access:token_without_owner`, the end of
