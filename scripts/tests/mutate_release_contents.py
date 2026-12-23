@@ -282,7 +282,12 @@ FAULTS = [
         "|var/(?:lib/(?:dpkg|apt|pam|systemd)/",
         "|var/(?:lib/",
     ),
-    (SCRIPT, "every setting is free", "|etc/(?:alternatives|apt|", "|etc/(?:s6-overlay|cron.d|"),
+    (
+        SCRIPT,
+        "every setting is free",
+        "|etc/(?:alternatives|apk|apt|",
+        "|etc/(?:s6-overlay|cron.d|",
+    ),
     (
         SCRIPT,
         "a file next to the packages is free",

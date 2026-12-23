@@ -62,7 +62,7 @@ SYSTEM = re.compile(
     r"usr/local/(?:lib/pkgconfig/|include/python|share/man/|man$)"
     r"|var/(?:lib/(?:dpkg|apt|pam|systemd)/|lib/shells\.state$|cache/|log/|spool/)"
     r"|(?:usr/)?lib/apk/|(?:proc|sys|dev)/|\.dockerenv$|root/\.[\w-]+$|etc/[^/]+$"
-    r"|etc/(?:alternatives|apt|dpkg|pam\.d|security|ssl|systemd)/"
+    r"|etc/(?:alternatives|apk|apt|dpkg|pam\.d|security|ssl|systemd)/"
     r"|etc/(?:default/locale$|rc[0-6S]\.d/|postgresql(?:-common)?/)|run/adduser$"
     r"|var/lib/(?:postgresql/17/main|ucf)/|usr/share/(?:info/dir$|man/)"
     r"|usr/s?bin/(?:n?awk|pager|which|rmt)$"
@@ -277,7 +277,9 @@ def brought(path: str, content: bytes) -> bool:
     if module:
         more = DYNLOAD_MORE if module[1] else STDLIB_MORE
         return module[2] in sys.stdlib_module_names or bool(more.fullmatch(module[2]))
-    if SYSTEM_CODE.match(path):
+    # On Alpine the install script of busybox makes the links to it, no record names them.
+    busybox = content == b"/bin/busybox" and re.fullmatch(r"(?:usr/)?s?bin/[^/]+", path)
+    if busybox or SYSTEM_CODE.match(path):
         return True
     return bool(SYSTEM.match(path)) and not (CODE.match(content) or CODE_NAME.search(path))
 

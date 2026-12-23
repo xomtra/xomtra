@@ -169,7 +169,11 @@ def test_what_python_and_the_system_bring_is_no_loose_file(image: Image) -> None
     ):
         image[path] = b"#!"
     image["etc/hostname"] = b"x"
+    image["usr/bin/wc"] = b"/bin/busybox"  # the target of a link
     assert differences(image) == []
+    image["usr/bin/wc"] = b"/opt/x"
+    image["opt/wc"] = b"/bin/busybox"
+    assert len(differences(image)) == 2
 
 
 @pytest.mark.parametrize("kind", ["tools", "resources", "resource_templates", "prompts"])

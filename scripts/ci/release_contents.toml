@@ -166,6 +166,7 @@ loose = [
   "/etc/caddy/Caddyfile.local",
   "/usr/bin/caddy",
   "/usr/local/bin/xomtra-caddy",
+  "/usr/share/caddy/index.html",
 ]
 
 # Our own packages. files: everything they install; requires: the packages they depend on;
