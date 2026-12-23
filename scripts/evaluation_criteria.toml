@@ -97,3 +97,36 @@ report = [
   'snapshot\.(findings|by_type\..+)',
   'settings\.(correlation|anomal|changepoint)(?!.*window)\w+',
 ]
+
+# The measurement (scripts/evaluation_measure.py): ADR 145 points 14, 15 and 17, ADR 157
+# points 4 and 5. Shares, not percent. Seeds 0-59 served to choose the limits.
+[measure]
+# The first commit of main with the check. Only an ADR changes it, except for a commit the
+# check found equal to it.
+reference = "8b4a28431299cb2202b9f4538941cd9fc047e685"
+first_seed = 1000
+correlation_seeds = 40  # households per archetype
+anomaly_seeds = 20      # households per archetype and season
+windows = [365, 30]
+resamples = 2000
+[measure.correlations]  # for each window
+fdr_strict = 0.015
+[measure.correlations.base]  # upper bound of the worsening against the base branch
+fdr_gate = 0.005
+recall_strong = 0.01
+recall = 0.02
+direct_overflagged = 0.01
+score_error = 0.005
+lag_error = 0.01
+[measure.correlations.reference]  # and against the reference commit, all changes together
+fdr_gate = 0.01
+recall_strong = 0.01
+recall = 0.04
+direct_overflagged = 0.01
+score_error = 0.005
+lag_error = 0.01
+[measure.anomalies]  # false anomalies per 100 scanned series-weeks
+pooled = 1.5
+upper = 2.0
+cell = 2.0
+recall_loss = 0.05
