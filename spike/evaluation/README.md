@@ -11,6 +11,8 @@ rules: [docs/evaluation/llm-answers.md](../../docs/evaluation/llm-answers.md).
 - `harness.py`: asks a model one question with the tools of one branch; `branches.yaml` holds
   the branches as roles of the server, `prompt.txt` the instructions for the model.
 - `runner.py`: asks a whole development set in a random order and makes the record of the run.
+- `anthropic_api.py`: the client of the paid API, Claude Haiku only. Its tests use answers
+  written by hand; a real call takes a key with a limit and the word of the maintainer.
 - `budget.py`: the price of every request, booked before it is sent, and the stop at the limit.
 
-Everything here runs on synthetic data and calls no paid API.
+Everything here runs on synthetic data; no test and no CI job calls a paid API.
