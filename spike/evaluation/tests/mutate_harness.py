@@ -27,8 +27,11 @@ FOUND = [
 LIMIT = "self.spent(phase) + more > self._limits[phase]"
 TOTAL = " or self.spent() + more > self._total"
 WHOLE = "whole = type(number) is int and type(amount) is int"
-MARKED = "        _replace(self._mark, self._path.read_bytes())\n"
-BOOKED = '        _append(file, {"id": number, "phase": phase, "nano_usd": amount})\n'
+MARKED = "        _replace(self._mark, self._bytes)"
+BOOKED = "        _append(file, line)\n"
+KEPT = "        self._bytes += line\n"
+LOST = 'if short or _mark(self._bytes[: mark["bytes"]]) != mark:'
+START = 'self._bytes[: mark["bytes"]]'
 NEW_PRICE = "self._entries[number][::2] == (phase, False)"
 FAULTS = [
     (CLIENT, "mode & 0o077", "mode & 0o044"),
@@ -131,8 +134,8 @@ FAULTS = [
     (BUDGET, "            fcntl.flock(file, fcntl.LOCK_EX)\n", ""),
     (BUDGET, "fcntl.LOCK_EX", "fcntl.LOCK_SH"),
     (BUDGET, "if header != json.dumps(HEADER):", "if header and header != json.dumps(HEADER):"),
-    (BUDGET, 'self._path.open("r+"', 'self._path.open("a+"'),
-    (BUDGET, 'path.open("x"', 'path.open("w"'),
+    (BUDGET, 'self._path.open("r+b"', 'self._path.open("a+b"'),
+    (BUDGET, 'path.open("xb"', 'path.open("wb"'),
     (BUDGET, "            if self._passed(phase):\n", "            if False:\n"),
     (BUDGET, "min(counts) >= 0 and", ""),
     (BUDGET, "self.prompt > 0 and", ""),
@@ -148,28 +151,31 @@ FAULTS = [
         "            self._check_mark()\n",
         "            self._entries or self._check_mark()\n",
     ),
-    (BUDGET, "if _mark(start) != mark:", 'if len(start) != mark["bytes"]:'),
-    (BUDGET, "if _mark(start) != mark:", 'if _mark(start)["sha256"] != mark["sha256"]:'),
-    (BUDGET, "if _mark(start) != mark:", "if len(start) < len(_mark(start)):"),
-    (BUDGET, '.read_bytes()[: mark["bytes"]]', ".read_bytes()"),
+    (BUDGET, LOST, f'if short or len({START}) != mark["bytes"]:'),
+    (BUDGET, LOST, f'if short or _mark({START})["sha256"] != mark["sha256"]:'),
+    (BUDGET, LOST, "if short:"),
+    (BUDGET, LOST, LOST.replace("short or ", "")),
+    (BUDGET, LOST, LOST.replace('[: mark["bytes"]]', "")),
+    (BUDGET, 'if not self._bytes.endswith(b"\\n"):', "if False:"),
     (
         BUDGET,
         "        mark = json.loads(self",
         "        if not self._mark.exists():\n            return\n        mark = json.loads(self",
     ),
-    (BUDGET, BOOKED + MARKED, BOOKED),
-    (BUDGET, BOOKED + MARKED, MARKED + BOOKED),
+    (BUDGET, MARKED, "        pass"),
+    (BUDGET, BOOKED + KEPT + MARKED, KEPT + MARKED + "\n" + BOOKED),
     (BUDGET, MARKED, "        if not self._entries[number][2]:\n    " + MARKED),
-    (BUDGET, MARKED, MARKED.replace("()", "().rpartition(b'{')[0]")),
+    (BUDGET, KEPT, ""),
+    (BUDGET, MARKED, MARKED.replace("_bytes", "_path.read_bytes()")),
     (BUDGET, "self._mark = mark or path", "self._mark = path"),
     (BUDGET, "return cls(path, budget, mark)", "return cls(path, budget)"),
     (BUDGET, "        if mark.exists():\n", "        if False:\n"),
-    (BUDGET, "        _replace(mark, path.read_bytes())\n", '        _replace(mark, b"")\n'),
+    (BUDGET, "        _replace(mark, _line(HEADER))\n", '        _replace(mark, b"")\n'),
     (BUDGET, 'new = path.with_name(f"{path.name}.new")', "new = path"),
     (
         BUDGET,
-        "        _append(file, _mark(ledger))\n",
-        "        file.write(json.dumps(_mark(ledger)))\n",
+        "        _append(file, _line(_mark(ledger)))\n",
+        "        file.write(_line(_mark(ledger)))\n",
     ),
     (BUDGET, "    new.replace(path)", "    path.write_bytes(new.read_bytes())"),
     (HARNESS, "if not grant.tools <= set(listed) <=", "if not set(listed) <="),

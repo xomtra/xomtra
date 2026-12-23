@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Self, TextIO
+from typing import Any, BinaryIO, Literal, Self
 
 from spike.evaluation.criteria import Budget
 
@@ -78,6 +78,7 @@ class Ledger:
         }
         self._total = round((budget.total - budget.reserve) * NANO)
         self._entries: list[Entry] = []
+        self._bytes = b""
         with self._open():
             pass
 
@@ -87,18 +88,21 @@ class Ledger:
         mark = mark or path.with_name(f"{path.name}.mark")
         if mark.exists():
             raise FileExistsError(f"{mark} belongs to a ledger that is gone")
-        with path.open("x", encoding="utf-8") as file:
-            _append(file, HEADER)
-        _replace(mark, path.read_bytes())
+        with path.open("xb") as file:
+            _append(file, _line(HEADER))
+        _replace(mark, _line(HEADER))
         return cls(path, budget, mark)
 
     @contextmanager
-    def _open(self) -> Iterator[TextIO]:
-        """The file for this ledger alone, read from its start."""
-        with self._path.open("r+", encoding="utf-8") as file:
+    def _open(self) -> Iterator[BinaryIO]:
+        """The file for this ledger alone, read once: a copy may take its place meanwhile."""
+        with self._path.open("r+b") as file:
             fcntl.flock(file, fcntl.LOCK_EX)
+            self._bytes = file.read()
             self._check_mark()
-            header, *lines = file.read().splitlines() or [""]
+            if not self._bytes.endswith(b"\n"):
+                raise ValueError("a ledger with half a line")
+            header, *lines = self._bytes.decode().splitlines()
             if header != json.dumps(HEADER):
                 raise ValueError("not a ledger")
             known, self._entries = self._entries, []
@@ -120,8 +124,8 @@ class Ledger:
         It may be longer: a crash between the two files leaves the newest line without a mark.
         """
         mark = json.loads(self._mark.read_bytes())
-        start = self._path.read_bytes()[: mark["bytes"]]
-        if _mark(start) != mark:
+        short = mark["bytes"] < len(_line(HEADER))  # it would fit any ledger
+        if short or _mark(self._bytes[: mark["bytes"]]) != mark:
             raise ValueError("a ledger that lost what was booked")
 
     def _apply(self, number: int, phase: str, amount: int) -> None:
@@ -136,10 +140,12 @@ class Ledger:
         else:
             raise ValueError("damaged ledger")
 
-    def _write(self, file: TextIO, number: int, phase: str, amount: int) -> None:
+    def _write(self, file: BinaryIO, number: int, phase: str, amount: int) -> None:
         self._apply(number, phase, amount)
-        _append(file, {"id": number, "phase": phase, "nano_usd": amount})
-        _replace(self._mark, self._path.read_bytes())
+        line = _line({"id": number, "phase": phase, "nano_usd": amount})
+        _append(file, line)
+        self._bytes += line
+        _replace(self._mark, self._bytes)  # of what was read here, never of the disk again
 
     def _passed(self, phase: str, more: int = 0) -> bool:
         return self.spent(phase) + more > self._limits[phase] or self.spent() + more > self._total
@@ -176,8 +182,12 @@ def _follows(now: list[Entry], known: list[Entry]) -> bool:
     )
 
 
-def _append(file: TextIO, entry: dict[str, Any]) -> None:
-    file.write(json.dumps(entry) + "\n")
+def _line(entry: dict[str, Any]) -> bytes:
+    return json.dumps(entry).encode() + b"\n"
+
+
+def _append(file: BinaryIO, line: bytes) -> None:
+    file.write(line)
     file.flush()
     os.fsync(file.fileno())
 
@@ -189,6 +199,6 @@ def _mark(ledger: bytes) -> dict[str, Any]:
 def _replace(path: Path, ledger: bytes) -> None:
     """The mark of a ledger, whole or not at all."""
     new = path.with_name(f"{path.name}.new")
-    with new.open("w", encoding="utf-8") as file:
-        _append(file, _mark(ledger))
+    with new.open("wb") as file:
+        _append(file, _line(_mark(ledger)))
     new.replace(path)

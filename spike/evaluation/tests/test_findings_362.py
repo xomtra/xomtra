@@ -115,11 +115,11 @@ def test_a_ledger_without_its_mark_is_not_made_again(path: Path) -> None:
     assert path.read_bytes() == before
 
 
-def test_an_empty_ledger_with_a_mark_that_fits_is_none(path: Path) -> None:
+def test_a_file_without_a_header_and_with_a_mark_that_fits_is_none(path: Path) -> None:
     Ledger.create(path, BUDGET)
-    path.write_bytes(b"")
-    empty = {"bytes": 0, "sha256": hashlib.sha256(b"").hexdigest()}
-    path.with_name(f"{path.name}.mark").write_text(json.dumps(empty), encoding="utf-8")
+    path.write_bytes(b"\n" * 99)
+    fits = {"bytes": 99, "sha256": hashlib.sha256(b"\n" * 99).hexdigest()}
+    path.with_name(f"{path.name}.mark").write_text(json.dumps(fits), encoding="utf-8")
     with pytest.raises(ValueError, match="not a ledger"):
         Ledger(path, BUDGET)
 

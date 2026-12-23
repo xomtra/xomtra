@@ -1,12 +1,17 @@
 """Findings of the independent negative tests of #374, each fixed."""
 
+import hashlib
+import json
+import os
+from pathlib import Path
 from typing import Any
 
 import httpx2
 import pytest
 
 from spike.evaluation.anthropic_api import MODEL, Haiku
-from spike.evaluation.budget import Usage, cost
+from spike.evaluation.budget import NANO, Ledger, Usage, cost
+from spike.evaluation.criteria import load
 from spike.evaluation.harness import RunInvalid
 from spike.evaluation.tests.test_anthropic_api import (  # noqa: F401
     KEY,
@@ -102,3 +107,61 @@ async def test_the_input_of_a_tool_that_is_too_deep() -> None:
 
 def test_digits_of_another_script() -> None:
     assert refused("sk-ant-api\u0660\u0663-" + "synthetic-" * 4)
+
+
+BUDGET = load().budget_usd
+
+
+@pytest.mark.parametrize("how", ["rename", "write"])
+@pytest.mark.parametrize("when", ["after the check", "after the booking"])
+def test_a_copy_that_comes_during_a_booking_gets_no_mark(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str, when: str
+) -> None:
+    path = tmp_path / "ledger"
+    ledger = Ledger.create(path, BUDGET)
+    old = path.read_bytes()
+    ledger.reserve("pilot", 9 * NANO // 10)
+    sync, check, came = os.fsync, Ledger._check_mark, list[bool]()
+
+    def back() -> None:
+        if not came:
+            came.append(True)
+            target = path if how == "write" else tmp_path / "copy"
+            target.write_bytes(old)
+            target.replace(path)
+
+    def synced(number: int) -> None:
+        sync(number)
+        back()
+
+    def checked(self: Ledger) -> None:
+        check(self)
+        back()
+
+    if when == "after the check":
+        monkeypatch.setattr(Ledger, "_check_mark", checked)
+    else:
+        monkeypatch.setattr(os, "fsync", synced)
+    ledger.reserve("pilot", 1)
+    assert came
+    monkeypatch.undo()
+    with pytest.raises(ValueError, match="lost"):
+        Ledger(path, BUDGET)
+
+
+def test_an_empty_mark_fits_no_ledger(tmp_path: Path) -> None:
+    path = tmp_path / "ledger"
+    Ledger.create(path, BUDGET).reserve("pilot", 7)
+    empty = {"bytes": 0, "sha256": hashlib.sha256(b"").hexdigest()}
+    (tmp_path / "ledger.mark").write_text(json.dumps(empty), encoding="utf-8")
+    with pytest.raises(ValueError, match="lost"):
+        Ledger(path, BUDGET)
+
+
+def test_a_booking_without_the_end_of_its_line_is_damage(tmp_path: Path) -> None:
+    path = tmp_path / "ledger"
+    Ledger.create(path, BUDGET)
+    with path.open("ab") as file:
+        file.write(b'{"id": 0, "phase": "pilot", "nano_usd": 7}')
+    with pytest.raises(ValueError, match="half a line"):
+        Ledger(path, BUDGET)
