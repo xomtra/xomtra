@@ -42,8 +42,10 @@ warnings always fit into the five sentences.
 ## How current the data are
 
 xomtra tells the assistant when the data an answer rests on may be out of date (ADR 135).
-It reads five times, each only through the caller's own views, so a role learns nothing
-about entities or views it may not see:
+It reads five times through the caller's own views, so a role learns nothing about
+entities or views it may not see. The one exception is the time of the last analysis
+run: it comes from the run record of the lake, holds no entity, and is read only for a
+role that may read `catalog_finding`:
 
 | Part | Time | Out of date after | Needs the view |
 | --- | --- | --- | --- |

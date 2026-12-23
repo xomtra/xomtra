@@ -188,7 +188,7 @@ class Freshness:
     def _key(access: Access) -> tuple[Any, ...]:
         # Everything that changes what the role's cursor shows (views, rows, columns).
         return (
-            tuple(access.allowed_views),
+            tuple(sorted(access.allowed_views)),
             tuple(sorted(access.deny_entities)),
             tuple(sorted(access.allow_entities)),
             tuple(sorted(access.hidden_columns)),
@@ -283,19 +283,31 @@ class Freshness:
         now = self._clock()
         out: dict[str, Part] = {}
         with self._data.role_cursor(access) as cur:
-            timer = threading.Timer(self._timeout, cur.interrupt)
-            timer.start()
+            done = threading.Event()
+            limit = threading.Thread(target=self._limit, args=(cur, done), daemon=True)
+            limit.start()
             try:
                 for n in names:
-                    # One part failing (or cancelled by the limit) keeps the others.
+                    # One part failing (or cancelled by the limit) keeps the others; after
+                    # the limit every later statement is interrupted as well.
                     try:
                         out[n] = self._one(cur, n, now)
                     except Exception as err:
                         logger.info("Data freshness of %s not read: %s", n, type(err).__name__)
                         out[n] = Part("unknown")
             finally:
-                timer.cancel()
+                done.set()
         return out
+
+    def _limit(self, cur: Any, done: threading.Event) -> None:
+        """From the limit on, interrupt the cursor again every 50 ms until the read ends:
+        one interrupt would reach only the statement running at that moment."""
+        if done.wait(self._timeout):
+            return
+        while True:
+            cur.interrupt()
+            if done.wait(0.05):
+                return
 
     @staticmethod
     def _one(cur: duckdb.DuckDBPyConnection, name: str, now: datetime) -> Part:

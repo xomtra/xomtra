@@ -19,6 +19,7 @@ from xomtra_mcp.data import DataAccess
 from xomtra_mcp.freshness import (
     STATES_QUIET_AFTER,
     STATISTICS_AFTER,
+    WEEKLY_AFTER,
     Freshness,
     Part,
     describe,
@@ -306,6 +307,47 @@ class _Cursor:
 
     def interrupt(self) -> None:
         pass
+
+
+class _Slow(_Cursor):
+    """Each statement takes a while and only an interrupt ends it."""
+
+    def __init__(self) -> None:
+        super().__init__({})
+        self.interrupted = threading.Event()
+        self.statements = 0
+
+    def execute(self, sql: str, params: Any = None) -> "_Cursor":
+        if "duckdb_views" in sql:
+            return super().execute(sql, params)
+        self.statements += 1
+        self.interrupted.clear()
+        if self.interrupted.wait(5):
+            raise duckdb.InterruptException("interrupted")
+        return super().execute(sql, params)  # pragma: no cover
+
+    def interrupt(self) -> None:
+        self.interrupted.set()
+
+
+def test_the_limit_ends_every_part_not_only_the_first() -> None:
+    slow = _Slow()
+    started = time.monotonic()
+    parts = Freshness(_Fake(slow), timeout=0.2)._read(_access())
+    assert time.monotonic() - started < 2
+    assert {p.status for p in parts.values()} == {"unknown"}
+    assert slow.statements == len(parts)
+
+
+def test_weekly_reads_the_newest_snapshot_the_role_sees() -> None:
+    """Known limit (docs/setup/mcp-tools.md): the weekly time is the newest snapshot of
+    the findings the role sees, so a role without a finding in the last one reads it
+    as older."""
+    old = NOW - WEEKLY_AFTER - timedelta(hours=1)
+    cursor = _Cursor({"catalog_finding_weekly": old})
+    assert Freshness(_Fake(cursor), clock=_at(timedelta(0))).parts(_access())["weekly"] == (
+        Part("stale", old)
+    )
 
 
 class _Fake:
