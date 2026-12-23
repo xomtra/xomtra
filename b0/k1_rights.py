@@ -59,6 +59,7 @@ def main() -> int:
                 "SELECT count(*) FROM pg_shdepend", "SELECT count(*) FROM pg_roles", "SELECT count(*) FROM pg_database",
                 "SELECT count(*) FROM pg_user", "SELECT count(*) FROM pg_db_role_setting", 
                 "SELECT pg_describe_object(1262, 1, 0)", "SELECT has_database_privilege(1::oid, 'CONNECT')",
+                "SELECT pg_tablespace_databases(1663)", "SELECT pg_database_collation_actual_version(1::oid)",
                 "SELECT virtualxid FROM pg_locks",
                 "SELECT xmin FROM lake.ducklake_snapshot",
             ):
