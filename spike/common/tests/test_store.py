@@ -117,10 +117,12 @@ def test_the_same_pull_again_changes_nothing(
 
 def test_an_empty_snapshot_does_not_end_every_row(lake: duckdb.DuckDBPyConnection) -> None:
     assert store.write(lake, HOSTS, [], T0) == Written(0, 0, 0, 0)
-    store.write(lake, HOSTS, [host(1)], T0)
+    with pytest.raises(StoreError, match="another pull with this time"):
+        store.write(lake, HOSTS, [host(1)], T0)
+    store.write(lake, HOSTS, [host(1)], T0 + DAY)
     with pytest.raises(StoreError, match="empty snapshot"):
-        store.write(lake, HOSTS, [], T0 + DAY)
-    assert lines(lake) == [(1, "a", 0, None)]
+        store.write(lake, HOSTS, [], T0 + 2 * DAY)
+    assert lines(lake) == [(1, "a", 1, None)]
 
 
 def test_a_failed_write_leaves_nothing(
@@ -186,6 +188,19 @@ def test_old_rows_leave_the_tables_and_the_files(
     assert kept == {"stays": True, "run-new": True, "ended-old": False, "run-old": False}
 
 
+@pytest.mark.parametrize("stored", [HOSTS, RUNS])
+def test_an_older_pull_is_refused_after_the_newest_expired(
+    lake: duckdb.DuckDBPyConnection, stored: Stored
+) -> None:
+    rows = [host(1)] if stored is HOSTS else [run(1)]
+    store.write(lake, stored, rows, T0)
+    store.write(lake, stored, rows, T0 + 2 * DAY)
+    store.expire(lake, [stored], T0 + 40 * DAY)
+    assert count(lake, stored, "bronze") == 0
+    with pytest.raises(StoreError, match="newer pull"):
+        store.write(lake, stored, rows, T0 + DAY)
+
+
 def test_an_event_from_the_future_does_not_stay_for_ever(lake: duckdb.DuckDBPyConnection) -> None:
     store.write(lake, RUNS, [run(1, T0 + 9999 * DAY)], T0)
     assert store.expire(lake, [RUNS], T0 + 364 * DAY)["silver.synth__runs"] == 0
@@ -230,6 +245,7 @@ def test_the_tables_of_the_synthetic_source(lake: duckdb.DuckDBPyConnection) -> 
     client = {c.name: 1 if c.type is INTEGER else "x" for c in CLIENTS.columns}
     job = {c.name: 1 if c.type is INTEGER else "x" for c in JOBS.columns}
     assert store.write(lake, Stored("synth", CLIENTS), [client], T0).new == 1
+    assert store.current(lake, Stored("synth", CLIENTS)).fetchall() == [tuple(client.values())]
     assert (
         store.write(lake, Stored("synth", JOBS, "end_utc"), [json.loads(json.dumps(job))], T0).new
         == 1
