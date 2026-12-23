@@ -14,7 +14,7 @@ installation runs one of the two, not both.
 Requirements: Docker Engine with the Compose plugin v2 ([official install](https://docs.docker.com/engine/install/),
 check with `docker compose version`) on amd64 (the images are not built for arm64
 yet), 2 CPU cores, at least 8 GB RAM, an SSD with 20 GB of free
-space for a typical home (more for years of state history), and Home Assistant
+space to start (a year of state history needs more, see [Disk space](#disk-space)), and Home Assistant
 reachable from this machine, usually on port 8123 (`http://<ha-address>:8123`).
 
 Tools: `curl` to download the release (`sudo apt-get install -y curl` on Debian and
@@ -32,7 +32,7 @@ for step 3. Nothing has to be filled in:
 ```bash
 (
 set -eu
-VERSION=0.16.0
+VERSION=0.17.0
 if [ -n "$(docker ps -aq --filter label=com.docker.compose.project=xomtra)" ]; then
   echo "xomtra is already installed on this machine; use the upgrade" >&2; exit 1
 fi
@@ -305,6 +305,20 @@ tokens stop working) and needs your own domain at Cloudflare, a port forward and
 Claude's IP ranges; it is switched in `.env`, not in the admin GUI. Step by step:
 [Claude connector](claude-connector.md).
 
+## Disk space
+
+Measured on one home with about 850,000 state changes a day, the lake grew by 60–100 MB
+a day (bronze and silver together), roughly 1 GB per two weeks; a year of state history
+(the default retention) then needs about 25–40 GB, plus the images (about 2 GB) and any backups you keep
+on the same disk. The Overview of the admin GUI shows the free space of the disk with
+the data volumes and warns below 10 %.
+
+SeaweedFS, which stores the lake, adds space in volumes of 1 GB and refuses to write
+when it cannot create a new one: this can happen while several GB look free. xomtra
+then stops collecting; Home Assistant keeps its own history only for its recorder
+retention (10 days by default), so free space within that time. What to do:
+[Troubleshooting](troubleshooting.md#memory-and-disk).
+
 ## Backups
 
 Back up the Docker volumes `secrets` (passwords and keys), `postgres-data` (catalog,
@@ -415,6 +429,26 @@ by you (mode 0600, like `.env`); they may hold the Home Assistant token if you s
 
 With a clone instead of the archive: `git fetch --tags && git checkout v<new version>`
 in it, then `docker compose up -d`.
+
+### Free space after the upgrade
+
+Every upgrade downloads a new set of images (about 1 GB) and the old ones stay, and
+every cold backup in `~/xomtra-backup` holds the whole lake. Once the new version runs,
+remove what is no longer needed. `docker image prune -a` deletes every image that no
+container uses, also those of other projects on the machine; on a machine shared with
+other projects remove the old `ghcr.io/xomtra/…` images one by one instead
+(`docker image ls`, `docker image rm`). It asks before deleting:
+
+```bash
+docker image prune -a
+ls -lh ~/xomtra-backup
+df -h /
+```
+
+Going back to the old version pulls its images again. Keep the backup from before the
+upgrade until you are sure the new version works, then
+move it off the server, or delete it once you have a copy elsewhere
+(`rm -rf ~/xomtra-backup/<date>`).
 
 ### Schema versions and going back
 

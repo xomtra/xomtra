@@ -1,6 +1,6 @@
 [project]
 name = "xomtra-ingest"
-version = "0.16.0"
+version = "0.17.0"
 description = "xomtra ingest: Home Assistant backfill, live state stream, SQLMesh transformations and Dagster jobs"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -10,7 +10,9 @@ dependencies = [
   "dagster>=1.13,<1.14",
   "dagster-webserver>=1.13,<1.14",
   "dagster-postgres>=0.29,<0.30",
-  "sqlmesh>=0.236",
+  # 0.237 refuses the stored state of an existing installation until `sqlmesh migrate`
+  # runs, which the start of the services does not do. Raise together with that step.
+  "sqlmesh>=0.236,<0.237",
   "pydantic-settings>=2.10",
   # Run store of the built-in worker (also pulled in by dagster-postgres today).
   "psycopg2-binary>=2.9",

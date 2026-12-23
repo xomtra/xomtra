@@ -35,6 +35,7 @@ Security problems go to private vulnerability reporting, never to a public issue
 | *Limits of the analysis* on the overview | The window was shortened to fit the memory budget | Expected; the box says what was left out |
 | The Data Lake grows fast | Retention, or old snapshots not deleted yet | Overview: *Held by old snapshots*, *Files awaiting deletion*; Data › Retention |
 | Little free disk | The disk of the lake | Free space or shorten the retention; the add-on needs an SSD with at least 20 GB free |
+| Data stop updating; `ingest-stream` is *unhealthy*, its log shows `HTTP 500` on upload, the log of `seaweedfs` *No writable volumes and no free volumes left* | The disk is too full for SeaweedFS to create a new volume of the lake | Free space (old images and backups: [docker.md](docker.md#free-space-after-the-upgrade)), then `docker compose restart seaweedfs ingest-stream`; the stream catches up from Home Assistant's history (up to its recorder retention). Then make room for growth ([Disk space](docker.md#disk-space)) |
 
 ### Analyses
 
