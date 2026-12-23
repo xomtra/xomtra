@@ -78,7 +78,7 @@ STDLIB = re.compile(r"usr/local/lib/python3\.\d+/((?:lib-dynload/)?)([^/.]+)")
 # In the directory of Python and not among the names of its modules.
 STDLIB_MORE = re.compile(
     r"LICENSE|__hello__|__phello__|_sysconfigdata__linux_\w+-linux-gnu|config-3"
-    r"|_(?:colorize|opcode_metadata|pyrepl|android_support|apple_support|ios_support)"
+    r"|_(?:colorize|compression|opcode_metadata|pyrepl|android_support|apple_support|ios_support)"
 )
 DYNLOAD_MORE = re.compile(r"_ctypes_test|_test\w+|_xxtestfuzz|xx\w+|_interp\w+")
 REGISTRATIONS = frozenset(
