@@ -680,6 +680,9 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   maintainer's account checked through the API for the exact head commit (comments not
   edited since, to the second), on strict pull requests also with the maintainer's
   approval of that commit (ADR 120, 121). The maintainer's credentials can pass it.
+- The job `ai-review` has no condition, because GitHub counts a skipped job as a passed
+  check. On a draft it fails before the model is called; so does a state that cannot be
+  read. It judges the state of the pull request at the time of the run, not of the event.
 - `ai-review` and `pr-rules` cancel only an older run of the same event (push or review):
   a cancelled latest run of either blocks the merge, so a review cannot cancel the run of
   a push. The review rounds `ai-review` shows come from annotations of earlier runs; a
