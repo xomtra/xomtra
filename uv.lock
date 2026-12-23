@@ -1137,7 +1137,7 @@ wheels = [
 
 [[package]]
 name = "hacore"
-version = "0.17.0"
+version = "0.18.0"
 source = { editable = "packages/hacore" }
 dependencies = [
     { name = "cryptography" },
@@ -3743,7 +3743,7 @@ wheels = [
 
 [[package]]
 name = "xomtra-ingest"
-version = "0.17.0"
+version = "0.18.0"
 source = { editable = "services/ingest" }
 dependencies = [
     { name = "dagster" },
@@ -3768,7 +3768,7 @@ requires-dist = [
 
 [[package]]
 name = "xomtra-mcp"
-version = "0.17.0"
+version = "0.18.0"
 source = { editable = "services/mcp-server" }
 dependencies = [
     { name = "fastmcp" },

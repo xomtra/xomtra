@@ -12,6 +12,44 @@ fragments here (ADR 105). Only the release pull request edits this file.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-23
+
+### Upgrade notes
+
+- Upgrade note: Docker Compose: before the upgrade, open Home Assistant > Connection in the admin GUI. If it warns that xomtra's Home Assistant account is an administrator, create a user without administrator rights in Home Assistant, sign in as that user, create a long-lived access token and enter it there (or in `XOMTRA_HA_TOKEN` in `.env`, then restart). With an administrator's token xomtra collects nothing new after the upgrade; the stored data, the admin GUI and the AI assistants keep working. Once the token is replaced, xomtra loads what Home Assistant still has in its history, 10 days by default. (#388)
+- Upgrade note: Docker Compose with the Home Assistant sign-in: the list of Home Assistant users is read only when an administrator of Home Assistant signs in to the admin GUI, no longer every 5 minutes with an administrator's token. Sign in at least once a week, otherwise administrators of xomtra act as `xomtra.Reader` until the next sign-in. (#388)
+- Upgrade note: Docker: after the upgrade, run one backfill to fill holes an interrupted catch-up may have left in the last days: `docker compose exec dagster-daemon xomtra-ingest backfill --start 10d`. It reads what Home Assistant's recorder still has (10 days by default) and skips states already stored; older holes cannot be filled. (#395)
+- Upgrade note: If you use the label `xomtra_no_ingest`: earlier versions could store a few states of a labelled entity when the connection broke right after a start. [docs/setup/ingest.md](https://github.com/xomtra/xomtra/blob/main/docs/setup/ingest.md#leaving-entities-out-labels-in-home-assistant) shows how to find them. The data of a single entity cannot be deleted; the rows leave with the retention of the states. (#411)
+- Upgrade note: Docker Compose: take the new `compose.yaml` with the images, as the upgrade block in docs/setup/docker.md does; changing only the image versions keeps the old port of the Dagster UI. `XOMTRA_DAGSTER_BIND` has no effect any more, remove it from `.env`: open the Dagster UI at `/admin/dagster/`, or without Caddy use the `dagster` command (docs/setup/ingest.md, chapter 4). The upgrade recreates Postgres, so the services lose the database for a few seconds. (#415)
+
+### Changed
+
+- Docs: how much disk the lake needs, freeing space after an upgrade (old images, old cold backups) and what to do when SeaweedFS has no free volume left and collecting stops (`docker.md`, `troubleshooting.md`, `backup.md`). (#329)
+
+### Fixed
+
+- Docs: with the Home Assistant sign-in and `XOMTRA_PUBLIC_REACH=direct`, ChatGPT and other OAuth platforms can connect from the internet (not tested yet); Claude's IP ranges apply to Entra ID and to the older `XOMTRA_ACCESS_MODE=public`. (#387)
+- Docs: how to change `XOMTRA_PUBLIC_HOST`; it needs `docker compose up -d --force-recreate`. (#387)
+- The history could miss a part of an outage for good: when the connection to Home Assistant was lost while xomtra was filling the gap, the next attempt could start after the missing part. A gap now counts as filled only when all of it was read, also after a restart, and the tables for analyses and AI assistants are recalculated for the whole gap. (#395)
+
+### Security
+
+- CI examines every published image before it is signed: no image contains the package `commvault`, and its data sources and MCP tools are exactly those of the maintainer's list. The tags `main` and `sha-...` are set only after the check, the signature and the attestation (ADR 144). Nothing changes in an installation. (#356)
+- The security page says what each layer of `query_sql` keeps: between roles it is the SQL guard alone, an accepted risk for the data of Home Assistant. A role without the tool `query_sql` does not depend on it (ADR 039). (#363)
+- A tool call that the client cancels, or whose connection it closes, is written to the audit too, as `error` with the error `cancelled`. Before, such a call left no record; the client got no data. A call whose access check fails is recorded as well. (#379)
+- Roles are never merged: an identity with more than one role, even one xomtra does not know, may only call `whoami`. No sign-in gives more than one role since 0.15.0; only `XOMTRA_DEV_ROLES` (local development) could: give it one role. (#379)
+- An audit store that does not answer within 15 seconds refuses the call, like one that is down. (#379)
+- A call whose arguments hold a character Postgres cannot store is written to the audit with that character replaced; running queries no longer hold up the writing of records. (#379)
+- The connector's OAuth is stricter (FastMCP 4.2.11): a refresh token used again more than a minute after it was exchanged counts as stolen and ends the whole grant, so the newer tokens stop working too and the user signs in again, also before `XOMTRA_SESSION_DAYS` have passed. With the Home Assistant sign-in the new connector has to be confirmed with its pairing code again, and the end is audited as `connector:refresh_reused`. The token endpoint limits the size of a request, and authorization codes are no longer written to the log. A server bound to loopback (local development only) checks the `Host` header. (#384)
+- An entry of `XOMTRA_ALLOWED_CLIENT_REDIRECT_URIS` without a wildcard now has to match the callback exactly, its query and root path included. Check the list before the upgrade if you set it; the default needs no change. (#384)
+- xomtra refuses the token of an administrator or owner of Home Assistant for its own connection: such a token would control the whole house if it leaked. Every connection asks Home Assistant who the token belongs to before it reads anything, a longer connection asks again every hour, and an unclear answer refuses the connection too. The admin GUI does not save such a token and shows what to do (ADR 126). The add-on connects through the Supervisor and does not change. (#388)
+- AI assistants learn when the data are out of date: `server_info` always, and every data tool when the part it relies on lags (no new state changes or hourly statistics, the daily analysis or the catalog did not run), carry `data_freshness` with rounded ages and a fixed sentence. Each role gets only times from the data it may read. `get_brief` says it in its spoken text (ADR 135). No setting, schema or upgrade step is needed. (#389)
+- CI also refuses the package `rdbms` in every published image, like `commvault`, and an empty folder with either name (ADR 156). Nothing changes in an installation. (#390)
+- A token of a Home Assistant administrator refused at the reset of the instance is written to the audit (`admin:instance_reset`), as it already was at the setup (ADR 126). (#400)
+- CI: the check `ai-review` fails on a draft instead of being skipped, and judges the state of the pull request at the time of the run. Nothing changes in an installation. (#402)
+- An entity labelled `xomtra_no_ingest` is never stored while its label is not known yet: after every connect the live stream stores nothing before it has read the labels, and an answer of Home Assistant without them ends the connection. A label added during a long catch-up counts within minutes. (#411)
+- The Dagster UI is reachable only through Caddy with the sign-in of the admin GUI: its port is no longer published on the server, and only Caddy, the admin GUI and Postgres share a network with it (ADR 161). (#415)
+
 ## [0.17.0] - 2026-12-23
 
 ### Upgrade notes
@@ -1194,7 +1232,8 @@ with Entra ID as before.
 - Role `HAmmond.Reader` no longer sees state attributes; audit records are kept for
   90 days (`AUDIT_RETENTION_DAYS`) (#17).
 
-[Unreleased]: https://github.com/xomtra/xomtra/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/xomtra/xomtra/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/xomtra/xomtra/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/xomtra/xomtra/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/xomtra/xomtra/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/xomtra/xomtra/compare/v0.14.1...v0.15.0
