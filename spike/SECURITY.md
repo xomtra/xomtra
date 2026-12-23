@@ -18,7 +18,7 @@ they protect and must be tested before real data is read.
 | Internal data in the public repository | scan before the push and in CI; only synthetic data here | in place |
 | Code of the spike in a release | test on images, workflows and imports | in place |
 | Writing to a source | the connector of the backup server only sends `GET` to a fixed list of paths | in place |
-| Writing to the database of a source | a read only session, and an account that owns something, may create something or may change a row is refused before the first row. Not seen: a function with the rights of its owner, the next value of a sequence the account may use, a granted right to change a setting of the server or a large object | in place |
+| Writing to the database of a source | a read only session, and an account that owns something, may create something or may change a row is refused before the first row. Not seen: a function with the rights of its owner or with a connection of its own (`dblink`), the next value of a sequence the account may use, a granted right to change a setting of the server or a large object | in place |
 | Writing to the backup server with its account | a read only account, checked in a lab before real data | planned |
 | The token reaches another host or a log | HTTPS with a verified certificate and no switch to turn it off, no redirect, no proxy, no token in an error | in place |
 | A stolen token starts operations | an account that may only read the chosen reports, checked in a lab before real data | planned |

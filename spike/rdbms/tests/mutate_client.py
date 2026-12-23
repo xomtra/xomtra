@@ -8,7 +8,7 @@ Ends with 1 when a fault survives or no longer applies.
 from spike.commvault.tests.mutate_connector import main
 
 CODE = "spike/rdbms/client.py"
-TESTS = ["spike/rdbms/tests/test_client_negative.py"]
+TESTS = ["spike/rdbms/tests/test_client_negative.py", "spike/rdbms/tests/test_client.py"]
 FAULTS = [
     ("HOST.fullmatch(host)", "HOST.match(host)"),
     ("if not (name and user and password):", "if False:"),
@@ -92,7 +92,8 @@ FAULTS = [
     ('if any("\\0" in text or not is_unicode(text) for', "if any(not is_unicode(text) for"),
     ("texts = (name, user, password, str(ca_file))", "texts = (name, user, str(ca_file))"),
     ("texts = (name, user, password, str(ca_file))", "texts = (password, str(ca_file))"),
-    ("if self._limits.connect_seconds < 1:", "if self._limits.connect_seconds < 0:"),
+    ("if min(vars(self._limits).values()) <= 0:", "if self._limits.connect_seconds <= 0:"),
+    ("if min(vars(self._limits).values()) <= 0:", "if min(vars(self._limits).values()) < 0:"),
     ("str(ca_file.absolute())", "str(ca_file)"),
     ("if exact != row[name]:", "if False:"),
     (" and kind not in INTEGERS", ""),

@@ -4,8 +4,8 @@
   that off.
 - The session is read only, and an account with a right to write is refused before the first
   row is read: it owns nothing, may create nothing and change no row. Not seen: what a function
-  does with the rights of its owner, ``nextval`` of a sequence it may use, a right to change a
-  setting of the server or a large object.
+  does with the rights of its owner or over a connection of its own (``dblink``), ``nextval``
+  of a sequence it may use, a right to change a setting of the server or a large object.
 - It names the columns of the contract one by one: a column beside a secret, or one that the
   contract does not know, never leaves the database.
 - A ``numeric`` comes as a float of about 15 digits. An integer is exact or refused.
@@ -126,8 +126,9 @@ class Database:
         if "=" in name or "://" in name:
             raise ValueError("the name of the database must not hold other settings")
         self._limits = limits or Limits()
-        if self._limits.connect_seconds < 1:
-            raise ValueError("the connection needs a limit of time")
+        if min(vars(self._limits).values()) <= 0:
+            # With pages of no rows a full table would look like an empty one.
+            raise ValueError("a pull needs a limit of time, rows and size, each above zero")
         # All that libpq would else take from the environment and that matters is given here.
         self._settings: dict[str, Any] = {
             "host": host,

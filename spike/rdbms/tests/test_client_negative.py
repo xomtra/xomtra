@@ -15,6 +15,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import psycopg2
 import pytest
 
 from spike.common.contract import TEXT_LIMIT, Column, ContractError, Dataset, Sensitivity, Type
@@ -190,6 +191,10 @@ def test_a_server_that_asks_for_less_than_scram_is_refused(db: Server, method: s
         while run(db, rules)[0][0] <= before.count("\nhost") and time.monotonic() < end:
             time.sleep(0.05)
         time.sleep(0.2)  # the server takes the new rules a moment after the file has them
+        # The server does let this account in, so it is the connector that refuses.
+        psycopg2.connect(
+            host="127.0.0.1", port=db.port, user=who, dbname="cmdb", password=PASSWORD
+        ).close()
         assert "no connection" in refused(lambda: db.open(who).pull(THINGS))
     finally:
         file.write_text(before)
