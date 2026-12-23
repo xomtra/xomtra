@@ -53,6 +53,8 @@ def test_names(name: str, expected: Sensitivity) -> None:
         ("run with password=hunter2", SECRET),
         ("Token: abc", SECRET),
         ("https://backup.example.org:443/a@b", OPEN),
+        (b"password=hunter2", SECRET),
+        (b"\xff\x00", OPEN),
         ("password expired", OPEN),
         ("C:\\Program Files", OPEN),
         (12, OPEN),
@@ -97,5 +99,9 @@ def test_the_synthetic_sources_hold_one_personal_column_each() -> None:
             if hint(name, [row.get(name) for row in rows]).sensitivity is not OPEN
         }
         assert [name for _, name in found] == ["owner"]
-    known = {(d.name, c.name) for d in ALL for c in d.columns if c.sensitivity is PII}
-    assert known == {("clients", "owner")}
+
+
+def test_the_names_alone_find_what_the_contracts_say() -> None:
+    columns = [c for d in ALL for c in d.columns]
+    found = {c.name for c in columns if hint(c.name).sensitivity is PII}
+    assert found == {c.name for c in columns if c.sensitivity is PII} == {"owner"}
