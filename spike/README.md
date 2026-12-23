@@ -16,7 +16,8 @@ image, add-on or archive contains it and nothing of the product imports it
 - `common/store.py` keeps the rows in DuckLake: every pull, the history of each row, and
   deletes both when they are too old.
 - `modules/` calculates over the tables of a source, in DuckDB: runs of a bad state
-  (`episodes.py`), success and RPO of backup jobs (`jobs.py`).
+  (`episodes.py`), success and RPO of backup jobs (`jobs.py`), hints which columns hold
+  personal data or a secret (`sensitivity.py`).
 
 Nothing here comes from a real installation: names are under `example.org`, addresses are
 documentation ranges. Report definitions and the mapping to the tables of a vendor are not
