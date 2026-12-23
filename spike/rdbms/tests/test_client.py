@@ -364,3 +364,10 @@ def test_a_database_name_that_brings_other_settings(name: str) -> None:
 def test_a_table_is_a_schema_and_a_name(server: Server, report: str) -> None:
     with pytest.raises(SourceError, match=r"schema\.table"):
         server.open().pull(Dataset("ci", report, "id", (column("id", who=NONE),)))
+
+
+def test_no_setting_shows_the_password_when_it_cannot_be_encoded(server: Server) -> None:
+    for name in ("\udcff", "a\0b"):
+        with pytest.raises(ValueError, match="not allowed") as caught:
+            server.open(ca_file=Path(name))
+        assert PASSWORD not in repr(caught.value)
