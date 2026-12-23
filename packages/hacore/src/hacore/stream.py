@@ -118,6 +118,8 @@ class StateStream:
         self._lake_lock = asyncio.Lock()
         self._stop = asyncio.Event()
         self._exclude: frozenset[str] = frozenset()
+        # Whether this connection read the no-ingest labels: nothing is stored before.
+        self._labels_read = False
         # Everything before the buffered events is stored: they may be stored as live.
         self._caught_up = False
         # Of an unfinished catch-up: where its gap starts. Read up to: this process need
@@ -192,7 +194,7 @@ class StateStream:
 
     async def run_once(self) -> None:
         """One connection lifetime: subscribe, catch up, flush until disconnect/stop."""
-        self._caught_up = False
+        self._caught_up = self._labels_read = False
         if self._resolve is not None:
             self._url, self._token = await asyncio.to_thread(self._resolve)
         async with data_connection(
@@ -233,6 +235,7 @@ class StateStream:
         if exclude != self._exclude:
             logger.info("Entities labelled %s: %d", self._settings.labels.no_ingest, len(exclude))
         self._exclude = exclude
+        self._labels_read = True
         # Drop buffered states of entities that were just labelled.
         self._buffer = [r for r in self._buffer if r.entity_id not in exclude]
 
@@ -339,6 +342,11 @@ class StateStream:
 
     async def _flush(self) -> None:
         if not self._buffer:
+            return
+        if not self._labels_read:
+            # The labels are unknown or may have changed since the last connection. Dropped:
+            # the next catch-up reads the states of the entities that may be stored.
+            self._buffer.clear()
             return
         if not self._may_write():
             # Dropped: the catch-up after the pause reads them from Home Assistant.

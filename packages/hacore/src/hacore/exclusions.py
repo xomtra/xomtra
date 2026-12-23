@@ -25,6 +25,7 @@ from typing import Any
 import duckdb
 
 from hacore.client import HAClient
+from hacore.errors import HAProtocolError
 from hacore.lake import LAKE_ALIAS
 from hacore.registry import REGISTRY_COMMANDS
 
@@ -71,12 +72,16 @@ def labelled(
 async def fetch_no_ingest(
     client: HAClient, labels: ExclusionLabels = DEFAULT_LABELS
 ) -> frozenset[str]:
-    """Entities labelled ``labels.no_ingest`` (on the entity or its device)."""
+    """Entities labelled ``labels.no_ingest`` (on the entity or its device).
+
+    An answer that is not a list raises: without the labels nothing may be stored."""
     entities, devices = await asyncio.gather(
         client.send_command(REGISTRY_COMMANDS["entities"]),
         client.send_command(REGISTRY_COMMANDS["devices"]),
     )
-    return labelled(entities or [], devices or [], {labels.no_ingest})
+    if not isinstance(entities, list) or not isinstance(devices, list):
+        raise HAProtocolError("Home Assistant did not return its entity and device registries")
+    return labelled(entities, devices, {labels.no_ingest})
 
 
 def load_no_analysis(
