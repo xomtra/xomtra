@@ -68,18 +68,22 @@ required:**
 2. **Port forwarding** on the router: TCP 443 from the WAN to the machine. Port 80 stays
    closed.
 3. **A certificate** (below): publicly trusted. Self-signed certificates or your own CA
-   do **not** work, Claude's servers refuse them.
+   do **not** work, the assistants' servers refuse them.
 4. **Sign-in with a Home Assistant account** (default, [guide](ha-login.md)) or,
    optionally, Microsoft Entra ID ([guide](entra-app-registration.md)). With Home
    Assistant, the browser must reach Home Assistant's sign-in page **when you connect
    the connector**: at home or over VPN, or always if Home Assistant is reachable from
    the internet (Home Assistant Cloud or your own reverse proxy). After that the
    connector works from anywhere. Home Assistant users need two-factor authentication.
-5. **A Claude plan with custom connectors**, as Anthropic currently offers.
+5. **An assistant whose plan allows custom connectors** (for Claude, as Anthropic
+   currently offers).
 
-Assistants: Claude (web, desktop, iOS, Android) as a custom connector. **ChatGPT and other
-cloud assistants are not supported yet:** Caddy lets `/mcp` through only from Claude's
-IP ranges.
+Which assistants can connect depends on the sign-in:
+
+| Sign-in | Assistants |
+| --- | --- |
+| Home Assistant (default) | Claude (web, desktop, iOS, Android) and Grok: tested. ChatGPT and other platforms with remote MCP servers, OAuth and dynamic client registration: should work, not tested yet. A connector gets data only after you confirm it with its [pairing code](claude-connector.md#confirm-the-connector) |
+| Microsoft Entra ID | Claude only: Caddy lets `/mcp` through only from Claude's IP ranges |
 
 #### Certificate: what you set up once
 
@@ -89,10 +93,10 @@ Caddy obtains and renews the certificate itself (Let's Encrypt, ACME DNS-01).
 | --- | --- | --- |
 | 1 | **The domain's DNS at Cloudflare** (the free plan is enough) | the `xomtra-caddy` image has only the `caddy-dns/cloudflare` plugin; other DNS providers are not supported yet |
 | 2 | **A Cloudflare API token** with *Zone → DNS → Edit* and *Zone → Zone → Read*, limited **to this zone only** (optionally also to your public IP) → `.env` `CLOUDFLARE_API_TOKEN` ([how](claude-connector.md#cloudflare-api-token)) | Caddy uses it to create the `_acme-challenge` record at every issue and renewal; do not delete it, rotate it at least once a year |
-| 3 | The A record **DNS only** (grey cloud), not proxied | behind Cloudflare's proxy Caddy would not see Claude's addresses and the IP filter could not work |
+| 3 | The A record **DNS only** (grey cloud), not proxied | behind Cloudflare's proxy Caddy would see Cloudflare's addresses instead of the clients', and the IP rules and request limits could not work |
 | 4 | If the domain has a **CAA** record, it must allow `letsencrypt.org` | otherwise issuing fails |
-| 5 | `XOMTRA_PUBLIC_HOST` / `XOMTRA_BASE_URL` = exactly this name, `ACME_EMAIL` | the certificate is for this name; Let's Encrypt writes to the e-mail address |
-| 6 | **Keep the volume `caddy_data`** (do not delete it on upgrades) | without it a certificate is issued at every start and runs into Let's Encrypt's limits (5 identical certificates per week) |
+| 5 | `XOMTRA_PUBLIC_HOST` / `XOMTRA_BASE_URL` = exactly this name, `ACME_EMAIL` | the certificate is for this name; Let's Encrypt writes to the e-mail address ([changing the name later](claude-connector.md#change-the-public-name)) |
+| 6 | **Keep the volume `caddy-data`** (do not delete it on upgrades) | without it a certificate is issued at every start and runs into Let's Encrypt's limits (5 identical certificates per week) |
 | 7 | Correct time on the machine (NTP) | otherwise TLS and tokens fail |
 | 8 | Outgoing HTTPS from the machine to Let's Encrypt and the Cloudflare API | firewall or DMZ rules must allow outgoing 443 |
 
