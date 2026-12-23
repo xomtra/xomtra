@@ -5,7 +5,7 @@ images themselves are examined in ci.yml."""
 import importlib.util
 import re
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 import pytest
@@ -31,10 +31,11 @@ SOURCES = {
 type Image = dict[str, bytes]
 
 
-def install(image: Image, name: str, files: dict[str, bytes]) -> None:
+def install(image: Image, name: str, files: dict[str, bytes], requires: Iterable[str] = ()) -> None:
     info = f"{name.replace('-', '_')}-1.0.dist-info"
     image |= {f"{SITE}/{path}": data for path, data in files.items()}
-    image[f"{SITE}/{info}/METADATA"] = f"Metadata-Version: 2.4\nName: {name}\n".encode()
+    needs = "".join(f"Requires-Dist: {r}>=1\n" for r in requires)
+    image[f"{SITE}/{info}/METADATA"] = f"Name: {name}\n{needs}".encode()
     rows = [*files, f"{info}/METADATA", f"{info}/RECORD"]
     image[f"{SITE}/{info}/RECORD"] = "".join(f"{r},,\n" for r in rows).encode()
 
@@ -42,11 +43,14 @@ def install(image: Image, name: str, files: dict[str, bytes]) -> None:
 @pytest.fixture
 def image() -> Image:
     """The add-on: the three packages as they are in the repository, and a library."""
-    built: Image = {p.removeprefix("/"): b"" for p in LISTED["images"]["xomtra-addon"]["loose"]}
+    paths = LISTED["images"]["xomtra-addon"]["loose"]
+    built: Image = {p.removeprefix("/").replace("*", "x"): b"" for p in paths}
     for name, folder in SOURCES.items():
         top = ROOT / folder
+        project = tomllib.loads((top.parent / "pyproject.toml").read_text(encoding="utf-8"))
+        needs = [re.split("[<>=]", d)[0] for d in project["project"]["dependencies"]]
         files = (p for p in top.rglob("*") if p.is_file() and "__pycache__" not in p.parts)
-        install(built, name, {p.relative_to(top).as_posix(): p.read_bytes() for p in files})
+        install(built, name, {p.relative_to(top).as_posix(): p.read_bytes() for p in files}, needs)
     install(built, "numpy", {"numpy/__init__.py": b"import subprocess\n"})
     return built
 
@@ -105,23 +109,44 @@ def register(mcp):
         (add("hacore/cmdb.py", "from urllib import request\n"), "hacore.cmdb: urllib.request"),
         (add("hacore/cmdb.py", "def f():\n    import httpx\n"), "hacore.cmdb: httpx is not"),
         (add("hacore/cmdb.py", "import importlib as i\ni.import_module(x)"), "<computed>"),
-        (add("hacore/cmdb.py", 'T = "jobs"\ns = f"CREATE TABLE {a}.{T} (x INT)"'), "jobs is not"),
-        (add("hacore/cmdb.py", 's = f"CREATE TABLE {a}.{T} (x INT)"'), "tables: {T} is not"),
+        (
+            add("hacore/cmdb.py", 'T = "jobs"\ns = f"CREATE TABLE {a}.{T} (x INT)"'),
+            "tables: jobs is not",
+        ),
+        (
+            add("hacore/cmdb.py", 's = f"CREATE TABLE {a}.{T} (x INT)"'),
+            "tables: hacore.cmdb: {T} is not",
+        ),
         (add("hacore/cmdb.py", 's = "create table if not exists l.b.assets(x INT)"'), "assets is"),
         (add("xomtra_mcp/more.py", TOOL), "tool in the code: restore is not"),
-        (add("xomtra_mcp/more.py", "mcp.add_tool(f)\n"), "add_tool() in xomtra_mcp.more"),
-        (add("xomtra_mcp/more.py", "mcp.mount(other)\n"), "mount() in xomtra_mcp.more"),
-        (add("xomtra_mcp/more.py", "@mcp.prompt\ndef p(): ..."), "prompt p in xomtra_mcp.more"),
+        (add("xomtra_mcp/more.py", "mcp.add_tool(f)\n"), "xomtra_mcp.more: add_tool is not"),
+        (add("xomtra_mcp/more.py", "mcp.mount(other)\n"), "xomtra_mcp.more: mount is not"),
+        (add("xomtra_mcp/more.py", "@mcp.prompt\ndef p(): ..."), "xomtra_mcp.more: prompt is not"),
         (add("hacore/more.py", TOOL), "hacore, MCP tool in the code: restore is not"),
-        (loose(f"{SITE}/backups/__init__.py"), "loose code: /app"),
+        (add("xomtra_mcp/more.py", "reg = mcp.tool\n"), "xomtra_mcp.more: tool is not"),
+        (add("hacore/more.py", ""), "hacore, files: hacore/more.py is not"),
+        (add("hacore/m/9.sql", "CREATE TABLE a.jobs (x INT)"), "tables: jobs is not"),
+        (add("hacore/m/9.sql", "SELECT * FROM 'https://x.example/a'"), "SQL https is not"),
+        (add("hacore/m/9.sql", "MODEL (name silver.jobs)"), "tables: jobs is not"),
+        (loose("usr/local/bin/sync"), "loose file: /usr/local/bin/sync is not"),
+        (loose("usr/share/x", "comm-vault"), "/usr/share/x: names what is"),
+        (loose(f"{SITE}/backups/__init__.py"), "loose file: /app"),
         (loose(f"{SITE}/x.pth", "import x"), "x.pth is not on the list"),
-        (loose("opt/x/run.py"), "loose code: /opt/x/run.py is not"),
-        (loose("opt/x/__pycache__/run.cpython-313.pyc"), "loose code: /opt/x/__pycache__"),
+        (loose("opt/x/run.py"), "loose file: /opt/x/run.py is not"),
+        (loose("opt/x/__pycache__/run.cpython-313.pyc"), "loose file: /opt/x/__pycache__"),
     ],
 )
 def test_an_unknown_item_fails(image: Image, plant: Callable[[Image], None], message: str) -> None:
     plant(image)
     assert [line for line in differences(image) if message in line]
+
+
+def test_files_of_the_distribution_are_no_loose_files(image: Image) -> None:
+    image["usr/bin/tar"] = image["usr/lib/apt/x"] = image["sbin/apk"] = b""
+    assert len(differences(image)) == 3
+    image["var/lib/dpkg/info/tar.list"] = b"/.\n/bin\n/bin/tar\n/usr/lib/apt/x\n"
+    image["lib/apk/db/installed"] = b"P:apk\nF:sbin\nR:apk\n"
+    assert differences(image) == []
 
 
 @pytest.mark.parametrize("kind", ["tools", "resources", "resource_templates", "prompts"])
@@ -167,11 +192,21 @@ def test_ci_examines_every_published_image() -> None:
         assert "||" not in mine[0]["run"]
     published = {i["image"] for i in ci["jobs"]["publish"]["strategy"]["matrix"]["include"]}
     assert {re.sub(r"-(amd64|aarch64)$", "", i) for i in published} == set(LISTED["images"])
-    before = "".join(runs["build"] + runs["upgrade-addon"])
+    before = "\n".join(runs["build"] + runs["upgrade-addon"])
     for image in LISTED["images"]:
-        assert re.search(rf"(for image in|release_contents\.py)[^\n]* {image}\b", before)
-    order = [next(i for i, r in enumerate(runs["publish"]) if w in r) for w in ("contents", "sign")]
+        assert re.search(rf"release_contents\.py[^;&|]* {image} {image}:ci\b", before)
+    steps = ci["jobs"]["publish"]["steps"]
+    order = [
+        next(i for i, step in enumerate(steps) if word in str(step))
+        for word in (
+            "push-by-digest=true",
+            "release_contents.py",
+            "cosign sign",
+            "imagetools create",
+        )
+    ]
     assert order == sorted(order)
+    assert "main" not in str(steps[order[0]]["with"]["tags"])
 
 
 def test_the_list_belongs_to_the_maintainer() -> None:

@@ -258,9 +258,8 @@ jobs:
           cache-to: type=gha,mode=max,scope=xomtra-caddy
       - name: Contents of the images (ADR 144)
         run: |
-          for image in xomtra-mcp xomtra-ingest xomtra-caddy; do
-            python3 scripts/ci/release_contents.py "$image" "$image:ci"
-          done
+          python3 scripts/ci/release_contents.py xomtra-mcp xomtra-mcp:ci \
+            xomtra-ingest xomtra-ingest:ci xomtra-caddy xomtra-caddy:ci
       - name: Scan images
         run: |
           for image in xomtra-mcp:ci xomtra-ingest:ci xomtra-caddy:ci; do
@@ -754,14 +753,15 @@ jobs:
             type=raw,value=main,enable={{is_default_branch}}
             type=sha,format=long
       - id: push
-        name: Build and push
+        name: Build and push by digest
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
-          push: true
+          # Only by digest: the tags follow after the check and the signature.
+          outputs: type=image,push=true,push-by-digest=true,name-canonical=true
           platforms: ${{ matrix.platform }}
-          tags: ${{ steps.meta.outputs.tags }}
+          tags: ${{ env.IMAGE }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.image }}
           sbom: true
@@ -781,3 +781,14 @@ jobs:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
+      - name: Tag the examined digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          [ -n "$TAGS" ]
+          while read -r tag; do
+            docker buildx imagetools create --tag "$tag" "${IMAGE}@${DIGEST}"
+            tagged=$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' | jq -r .digest)
+            [ "$tagged" = "$DIGEST" ] || { echo "::error::$tag is $tagged, not $DIGEST"; exit 1; }
+          done <<<"$TAGS"
