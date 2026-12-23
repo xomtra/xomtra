@@ -115,8 +115,8 @@ class Branch:
         """Refuses a server that offers another set of tools or a view too many."""
         if "*" in grant.tools | grant.views:
             raise RunInvalid("a branch names its tools and views, never all of them")
-        listed = {tool.name: tool for tool in await client.list_tools()}
-        if set(listed) - {ALWAYS_LISTED} != grant.tools - {ALWAYS_LISTED}:
+        listed = {tool.name: tool for tool in await client.list_tools(cache_mode="bypass")}
+        if not grant.tools <= set(listed) <= grant.tools | {ALWAYS_LISTED}:
             raise RunInvalid("the tools of the server are not those of the branch")
         tools = [
             {
@@ -139,11 +139,10 @@ class Branch:
             except ToolError:
                 continue
             raise RunInvalid(f"the server let the branch read {view}")
-        started = client.initialize_result
         fingerprint = {
             "prompt": sha(PROMPT),
             "tools": sha(tools),
-            "instructions": sha(started.instructions if started else None),
+            "instructions": sha(client.instructions),
             "views": sha(sorted(views)),
         }
         return cls(client, grant, tools, fingerprint)
