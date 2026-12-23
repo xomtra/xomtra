@@ -2,8 +2,9 @@
 
 - TLS with a verified certificate and host name, a password only by SCRAM. No switch turns
   that off.
-- The session is read only, and an account that could write anywhere is refused before the
-  first row is read.
+- The session is read only, and an account with a right to write is refused before the first
+  row is read: it owns nothing, may create nothing and change no row. Not seen: what a function
+  does with the rights of its owner, and ``nextval`` of a sequence it may use.
 - It names the columns of the contract one by one: a column beside a secret, or one that the
   contract does not know, never leaves the database.
 - One snapshot, limited in rows, size and time. A pull is all or nothing.
@@ -25,7 +26,7 @@ import psycopg2
 from psycopg2 import errors, extensions
 from psycopg2.sql import SQL, Composable, Identifier, Literal
 
-from spike.common.contract import NAME, TEXT_LIMIT, Dataset, Type
+from spike.common.contract import NAME, TEXT_LIMIT, Dataset, Type, is_unicode
 from spike.common.source import Pull, SourceError
 
 HOST = re.compile(r"[A-Za-z0-9.:-]{1,253}")
@@ -39,17 +40,35 @@ TEXTS = {"text", "character varying", "character", "uuid", "inet", "cidr", "maca
 ALLOWED = {
     Type.INTEGER: INTEGERS | TIMES,
     Type.NUMBER: NUMBERS,
-    Type.TEXT: TEXTS | {"USER-DEFINED"},  # an enum
+    Type.TEXT: TEXTS | {"enum"},
     Type.BOOLEAN: {"boolean"},
 }
 
 # The rights of the account and of every role it could switch to.
-MAY_WRITE = """
+MAY_WRITE = r"""
 SELECT EXISTS (
   SELECT FROM pg_catalog.pg_roles r
   WHERE pg_catalog.pg_has_role(current_user, r.oid, 'MEMBER') AND (
     r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication
-    OR r.rolname IN ('pg_write_all_data', 'pg_write_server_files', 'pg_execute_server_program')
+    -- Of the roles of the server only those that read tables, settings or statistics. A new
+    -- version can bring others.
+    OR (r.rolname LIKE 'pg\_%' AND r.rolname NOT IN ('pg_read_all_data',
+      'pg_read_all_settings', 'pg_read_all_stats', 'pg_stat_scan_tables', 'pg_monitor'))
+    -- An owner can give itself every right back, in any database.
+    OR EXISTS (
+      SELECT FROM pg_catalog.pg_shdepend o
+      WHERE o.refclassid = 'pg_catalog.pg_authid'::pg_catalog.regclass
+        AND o.refobjid = r.oid AND o.deptype = 'o')
+    OR EXISTS (
+      SELECT FROM pg_catalog.pg_database d
+      WHERE pg_catalog.has_database_privilege(r.oid, d.oid, 'CREATE'))
+    OR EXISTS (
+      SELECT FROM pg_catalog.pg_namespace n
+      WHERE pg_catalog.has_schema_privilege(r.oid, n.oid, 'CREATE'))
+    OR EXISTS (
+      SELECT FROM pg_catalog.pg_class s
+      WHERE CASE s.relkind WHEN 'S'
+        THEN pg_catalog.has_sequence_privilege(r.oid, s.oid, 'UPDATE') END)
     OR EXISTS (
       SELECT FROM pg_catalog.pg_class c
       WHERE c.relkind IN ('r', 'p', 'v', 'f')
@@ -59,7 +78,12 @@ SELECT EXISTS (
           OR pg_catalog.has_any_column_privilege(r.oid, c.oid, 'INSERT, UPDATE')))))
 """
 COLUMNS = """
-SELECT column_name, data_type FROM information_schema.columns
+SELECT c.column_name, CASE
+    WHEN EXISTS (
+      SELECT FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+      WHERE n.nspname = c.udt_schema AND t.typname = c.udt_name AND t.typtype = 'e')
+    THEN 'enum' ELSE c.data_type END
+FROM information_schema.columns c
 WHERE table_schema = %s AND table_name = %s ORDER BY ordinal_position LIMIT %s
 """
 
@@ -93,9 +117,14 @@ class Database:
             raise ValueError("the host of the database is not one name or address")
         if not (name and user and password):
             raise ValueError("the database needs a name, a user and a password")
+        if any("\0" in text or not is_unicode(text) for text in (name, user, password)):
+            # The error of the driver would quote all the settings.
+            raise ValueError("a setting of the database holds a character that is not allowed")
         if "=" in name or "://" in name:
             raise ValueError("the name of the database must not hold other settings")
         self._limits = limits or Limits()
+        if self._limits.connect_seconds < 1:
+            raise ValueError("the connection needs a limit of time")
         # All that libpq would else take from the environment and that matters is given here.
         self._settings: dict[str, Any] = {
             "host": host,
@@ -105,7 +134,8 @@ class Database:
             "user": user,
             "password": password,
             "sslmode": "verify-full",
-            "sslrootcert": str(ca_file),
+            # Never the bare word "system": any public authority would do then.
+            "sslrootcert": str(ca_file.absolute()),
             "sslcertmode": "disable",
             "ssl_min_protocol_version": "TLSv1.2",
             "gssencmode": "disable",
@@ -159,6 +189,7 @@ class Database:
         self, con: extensions.connection, dataset: Dataset, query: Composable
     ) -> list[dict[str, Any]]:
         names = [c.name for c in dataset.columns if c.loaded]
+        numbers = {c.name for c in dataset.columns if c.loaded and c.type is Type.NUMBER}
         rows: list[dict[str, Any]] = []
         seen: set[Any] = set()
         size = 0
@@ -169,6 +200,11 @@ class Database:
                 for values in page:
                     size += sum(len(v) if isinstance(v, str) else 8 for v in values)
                     row = dataset.clean(dict(zip(names, values, strict=True)))
+                    for name in row.keys() & numbers:
+                        exact = float(row[name])
+                        if exact != row[name]:
+                            raise SourceError(f"{dataset.name}.{name}: too large to be exact")
+                        row[name] = exact
                     seen.add(row[dataset.key])
                     rows.append(row)
                 if len(rows) > self._limits.rows or size > self._limits.pull_bytes:
@@ -229,7 +265,7 @@ def select(dataset: Dataset, offered: dict[str, str], table: Composable, limit: 
             columns.append(SQL("left({}::text, {})").format(name, Literal(TEXT_LIMIT + 1)))
         elif kind in TIMES:
             columns.append(SQL("floor(extract(epoch FROM {}))::bigint").format(name))
-        elif column.type is Type.NUMBER:
+        elif column.type is Type.NUMBER and kind not in INTEGERS:
             columns.append(SQL("{}::float8").format(name))
         else:
             columns.append(name)
