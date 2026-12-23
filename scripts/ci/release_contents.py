@@ -9,8 +9,9 @@ the list fails, an item of the list that is missing too, and so does everything 
 be read. The finished image is examined, not the repository: its file system from
 ``docker export``, and the tools the MCP server in it registers.
 
-A data source shows as a package, a library, a module with a network or database client or
-a table of the lake. Standard library only.
+A data source shows as a package, a file of ours, a dependency or library, a client of a
+network or database, or a table. Files outside our packages count when neither another
+package, the distribution nor Python brought them. Standard library only.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from __future__ import annotations
 import ast
 import csv
 import json
+import posixpath
 import re
 import subprocess
 import sys
@@ -25,6 +27,7 @@ import tarfile
 import tempfile
 import tomllib
 from collections.abc import Iterator, Mapping
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
@@ -32,28 +35,46 @@ ROOT = Path(__file__).resolve().parents[2]
 LIST = Path(__file__).with_suffix(".toml")
 PYPI = "https://pypi.org/simple"
 # cvpysdk is the vendor's own library.
-FORBIDDEN = re.compile(r"commvault|cvpysdk", re.IGNORECASE)
+FORBIDDEN = re.compile(rb"comm[\W_]*vault|cvpysdk", re.IGNORECASE)
 # Imports that can bring data in; any other library outside the standard one is listed by name.
 CLIENTS = frozenset(
     """
     socket http.client urllib.request ftplib imaplib poplib smtplib xmlrpc.client sqlite3
     subprocess httpx httpx2 requests urllib3 aiohttp websockets psycopg psycopg2 asyncpg
-    pyodbc pymssql sqlalchemy
+    pyodbc pymssql sqlalchemy fastmcp.Client fastmcp.client mcp.client
     """.split()  # noqa: SIM905 - one word per name reads better
 )
+# Calls that reach out without such an import, and statements DuckDB reads elsewhere with.
+CALLS = frozenset(
+    """
+    open_connection open_unix_connection create_connection create_subprocess_exec
+    create_subprocess_shell popen
+    """.split()  # noqa: SIM905 - one word per name reads better
+)
+SQL_CLIENT = re.compile(
+    r"""\b(ATTACH|INSTALL|LOAD)\s+['"{\w]|\b(\w+_scan)\s*\("""
+    r"""|(?i:\b(?:read_\w+\s*\(\s*\[?|FROM)\s*['"](https?|s3)://)"""
+)
 PACKAGES_DIR = re.compile(r"^(.*/(?:site|dist)-packages)/(.+)$")
-# Python itself and what the packages of Debian bring.
-SYSTEM = re.compile(r"usr/(?:local/lib/python3\.\d+|lib|share)/")
-CODE = (".py", ".pyc", ".pyz", ".pth", ".egg", ".whl", ".zip")
+# Python itself, and the settings and records of the system. Their text is searched too.
+SYSTEM = re.compile(
+    r"usr/local/(?:lib/(?:python3\.\d+/|libpython|pkgconfig/)|include/python|share/man/|man$"
+    r"|bin/(?:python|idle|pydoc))"
+    r"|var/(?:lib/(?:dpkg|apt|pam|systemd)/|lib/shells\.state$|cache/|log/|spool/)"
+    r"|(?:usr/)?lib/apk/|(?:proc|sys|dev)/|\.dockerenv$|root/\.[\w-]+$|etc/[^/]+$"
+    r"|etc/(?:alternatives|apt|dpkg|pam\.d|security|ssl|systemd)/"
+    r"|usr/s?bin/(?:n?awk|pager|which|rmt|policy-rc\.d)$"
+)
 REGISTRATIONS = frozenset(
     """
     tool resource prompt add_tool add_resource add_template add_resource_template add_prompt
     add_provider mount import_server from_function from_openapi from_fastapi as_proxy
-    create_proxy
+    create_proxy add_middleware add_transform
     """.split()  # noqa: SIM905 - one word per name reads better
 )
 CREATE_TABLE = re.compile(
-    r"CREATE\s+(?:OR\s+REPLACE\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?!IF\s)([^\s(]+)",
+    r"\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:UNLOGGED\s+)?TABLE\b\s*(?:IF\s+NOT\s+EXISTS\s*)?"
+    r"(?!IF\s)([^\s(,;]*)|\bMODEL\s*\(\s*name\s+([^\s,)]+)",
     re.IGNORECASE,
 )
 # Runs in the image: what the server registers when it has data. The guard is left out, it
@@ -71,6 +92,7 @@ async def main():
     print("CONTENTS " + json.dumps(found))
 asyncio.run(main())
 """
+KINDS = ("files", "requires", "libraries", "clients", "tables", "registrations")
 type Items = dict[str, set[str]]
 
 
@@ -101,11 +123,9 @@ def constant_names(tree: ast.Module) -> dict[str, str]:
     }
 
 
-def tables(tree: ast.Module) -> set[str]:
-    """The tables a module creates, temporary ones aside. A name that is not a constant of
-    the module stays as the expression, so it is not on the list."""
+def texts(tree: ast.Module) -> Iterator[str]:
+    """The texts of a module, constants put in. What is computed stays as ``{expression}``."""
     known = constant_names(tree)
-    found = set()
     inside = {id(v) for n in ast.walk(tree) if isinstance(n, ast.JoinedStr) for v in n.values}
     for node in ast.walk(tree):
         if isinstance(node, ast.JoinedStr):
@@ -119,12 +139,19 @@ def tables(tree: ast.Module) -> set[str]:
                         first = ast.unparse(part.value.args[0])
                         source = first if first in known else ast.unparse(part.value.func)
                     text += known.get(source, "{" + re.sub(r"[\s(]", "", source) + "}")
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            text = "" if id(node) in inside else node.value
-        else:
-            continue
-        found |= {m.rsplit(".", 1)[-1].strip('"') for m in CREATE_TABLE.findall(text)}
-    return found
+            yield text
+        elif isinstance(node, ast.Constant) and id(node) not in inside:
+            yield str(node.value)
+
+
+def scan_text(name: str, text: str, found: Items) -> None:
+    """Tables and clients in a text of SQL; a computed table name belongs to its module."""
+    for table, model in CREATE_TABLE.findall(text):
+        item = (table or model or "{}").rsplit(".", 1)[-1].strip('"')
+        found["tables"].add(f"{name}: {item}" if "{" in item else item)
+    for match in SQL_CLIENT.finditer(text):
+        kind = next(g for g in match.groups() if g)
+        found["clients"].add(f"{name}: SQL {kind}")
 
 
 def imports(tree: ast.Module) -> set[str]:
@@ -135,8 +162,12 @@ def imports(tree: ast.Module) -> set[str]:
             found |= {alias.name for alias in node.names}
         elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
             found |= {f"{node.module}.{alias.name}" for alias in node.names}
+            if {"import_module", "run_path", "run_module"} & {a.name for a in node.names}:
+                found.add("<computed>")
         elif isinstance(node, ast.Call):
             function = ast.unparse(node.func).rsplit(".", 1)[-1]
+            if ast.unparse(node.func) in ("exec", "eval") or "runpy." in ast.unparse(node.func):
+                found.add("<computed>")
             if function in ("import_module", "__import__"):
                 first = node.args[0] if node.args else None
                 plain = isinstance(first, ast.Constant) and isinstance(first.value, str)
@@ -144,48 +175,87 @@ def imports(tree: ast.Module) -> set[str]:
     return found
 
 
-def registrations(tree: ast.Module, module: str) -> set[str]:
-    """MCP tools by their decorator, also in a branch that is turned off; any other way to
-    register something is an item of its own."""
-    found, decorators = set(), set()
+def registrations(tree: ast.Module, module: str, found: Items) -> None:
+    """MCP tools by their decorator, also in a branch that is turned off; every other use of
+    a way to register something is an item of its own."""
 
-    def called(node: ast.expr) -> str:
-        return ast.unparse(node.func if isinstance(node, ast.Call) else node).rsplit(".", 1)[-1]
+    def last(node: ast.AST) -> str:
+        return ast.unparse(node).rsplit(".", 1)[-1]
 
+    seen = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             for decorator in node.decorator_list:
-                if called(decorator) == "tool":
-                    decorators.add(id(decorator))
-                    given: list[ast.expr] = []
-                    if isinstance(decorator, ast.Call):
-                        given = [k.value for k in decorator.keywords if k.arg == "name"]
-                        given = given or decorator.args
-                    found.add(ast.unparse(given[0]).strip("'\"") if given else node.name)
-                elif called(decorator) in REGISTRATIONS:
-                    decorators.add(id(decorator))
-                    found.add(f"{called(decorator)} {node.name} in {module}")
+                call = decorator if isinstance(decorator, ast.Call) else None
+                target = call.func if call else decorator
+                if last(target) == "tool":
+                    given = [k.value for k in call.keywords if k.arg == "name"] if call else []
+                    given = given or (call.args if call else [])
+                    found["tools"].add(ast.unparse(given[0]).strip("'\"") if given else node.name)
+                    seen.add(id(target))
     for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.Call)
-            and called(node) in REGISTRATIONS
-            and id(node) not in decorators
-        ):
-            found.add(f"{called(node)}() in {module}")
-    return found
+        name = ""
+        if isinstance(node, ast.Attribute) and id(node) not in seen:
+            name = node.attr
+        elif isinstance(node, ast.Name) and id(node) not in seen:
+            name = node.id if node.id not in ("tool", "resource", "prompt") else ""
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith("fastmcp"):
+            name = next((a.name for a in node.names if a.name in REGISTRATIONS), "")
+        elif isinstance(node, ast.Call) and last(node.func) in ("getattr", "attrgetter"):
+            words = [a.value for a in node.args if isinstance(a, ast.Constant)]
+            name = next((str(w) for w in words if w in REGISTRATIONS), "")
+        elif isinstance(node, ast.Call) and last(node.func) == "FastMCP":
+            for word in {k.arg for k in node.keywords} - {
+                "name",
+                "instructions",
+                "auth",
+                "mask_error_details",
+            }:
+                found["registrations"].add(f"{module}: FastMCP({word or '**'})")
+        if name in REGISTRATIONS:
+            found["registrations"].add(f"{module}: {name}")
 
 
 def scan_module(name: str, source: str, own: set[str], found: Items) -> None:
     tree = ast.parse(source)
     for imported in imports(tree):
         top = imported.split(".")[0]
+        if imported == "<computed>":
+            top = f"{name}: {imported}"
         if top not in sys.stdlib_module_names and top not in own:
             found["libraries"].add(top)
         for client in CLIENTS:
-            if f"{imported}.".startswith(f"{client}."):
+            # The package alone reaches its modules once another module has loaded them.
+            if f"{imported}.".startswith(f"{client}.") or imported == client.split(".")[0]:
                 found["clients"].add(f"{name}: {client}")
-    found["tables"] |= tables(tree)
-    found["tools"] |= registrations(tree, name)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute | ast.Name):
+            word = node.attr if isinstance(node, ast.Attribute) else node.id
+            if word in CALLS or ast.unparse(node) == "os.system":
+                found["clients"].add(f"{name}: {word}")
+    for text in texts(tree):
+        scan_text(name, text, found)
+    registrations(tree, name, found)
+
+
+def distribution(files: Mapping[str, Any], read: Any) -> set[str]:
+    """The files of the Debian or Alpine packages, /bin and /usr/bin taken as one."""
+    known = set()
+    for path in files:
+        if re.fullmatch(r"var/lib/dpkg/info/[^/]+\.list", path):
+            known |= {merged(line.lstrip("/")) for line in read(path).decode().splitlines()}
+        elif re.fullmatch(r"(usr/)?lib/apk/db/installed", path):
+            folder = ""
+            for line in read(path).decode().splitlines():
+                if line.startswith("F:"):
+                    folder = line[2:]
+                elif line.startswith("R:"):
+                    known.add(merged(f"{folder}/{line[2:]}".lstrip("/")))
+    return known
+
+
+def merged(path: str) -> str:
+    return re.sub(r"^usr/(?=s?bin/|lib(?:64)?/)", "", path)
 
 
 def owners(files: Mapping[str, Any], read: Any) -> dict[str, str]:
@@ -199,53 +269,63 @@ def owners(files: Mapping[str, Any], read: Any) -> dict[str, str]:
             if not name or record not in files:
                 raise UnreadableError(f"/{path}: no name or no RECORD")
             for row in csv.reader(read(record).decode().splitlines()):
-                if not row[0].startswith((".", "/")):
-                    owner[f"{match[1]}/{row[0]}"] = normal(name[1].decode())
+                owned = posixpath.normpath(posixpath.join(match[1], row[0]))
+                owner[owned] = normal(name[1].decode())
     return owner
 
 
 def scan(files: Mapping[str, Any], read: Any, lock: str) -> tuple[list[str], dict[str, Items]]:
     """(violations, found items by package) of a file system: ``files`` are its paths
-    without the leading slash, ``read`` returns the bytes of one. Loose code that belongs
-    to no package is under the package name ""."""
-    wrong = [f"/{p}: forbidden until Gate β" for p in files if FORBIDDEN.search(p)]
+    without the leading slash, ``read`` returns the bytes of one. Loose files that belong
+    to no package are under the package name ""."""
+    wrong = [f"/{p}: forbidden until Gate β" for p in files if FORBIDDEN.search(p.encode())]
+    wrong += [f"/{p}: names what is forbidden" for p in files if FORBIDDEN.search(read(p))]
     known, owner = third_party(lock), owners(files, read)
-    ours = {name for name in owner.values() if name not in known}
+    system, loose = distribution(files, read), set()
     found: dict[str, Items] = {
-        name: {"libraries": set(), "clients": set(), "tables": set(), "tools": set()}
-        for name in ours
+        name: {kind: set() for kind in (*KINDS, "tools")}
+        for name in owner.values()
+        if name not in known
     }
-    loose, modules = set(), dict[str, str]()
+    own: dict[str, str] = {}
     for path in files:
         match = PACKAGES_DIR.match(path)
         # Compiled files count as the source they stand for.
         source = re.sub(r"__pycache__/([^/]+?)\.cpython-\d+(\.opt-\d)?\.pyc$", r"\1.py", path)
         package = owner.get(path) or (owner.get(source) if source in files else None)
-        if package in ours and match:
-            if path.endswith(".py"):
-                modules[path] = match[2]
-        elif package:
-            continue
-        elif match or (path.endswith(CODE) and not SYSTEM.match(path)):
-            if source == path or source not in files:
-                loose.add("/" + path)
-        elif path.startswith(("usr/", "var/", "app/.venv/", "app/duckdb_extensions/")) and (
-            not path.startswith("usr/local/lib/xomtra/")
+        if path in owner and package in found and match:
+            own[path] = match[2]
+        elif (
+            not package
+            and not (source != path and source in files)
+            and (match or not (SYSTEM.match(path) or merged(path) in system))
         ):
+            loose.add("/" + path)
+    ours = {re.split(r"[/.]", name)[0] for name in own.values()}
+    for path, name in own.items():
+        items = found[owner[path]]
+        if ".dist-info/" in name:
+            if name.endswith("/METADATA"):
+                wanted = re.findall(rb"^Requires-Dist: *([\w.-]+)", read(path), re.MULTILINE)
+                items["requires"] |= {normal(w.decode()) for w in wanted}
             continue
-        if FORBIDDEN.search(read(path).decode("utf-8", "replace")):
-            wrong.append(f"/{path}: names what is forbidden until Gate β")
-    own = {name.split("/")[0].removesuffix(".py") for name in modules.values()}
-    for path, name in modules.items():
-        module = name.removesuffix(".py").removesuffix("/__init__").replace("/", ".")
-        scan_module(module, read(path).decode(), own, found[owner[path]])
+        items["files"].add(name)
+        if name.endswith(".py"):
+            module = name.removesuffix(".py").removesuffix("/__init__").replace("/", ".")
+            scan_module(module, read(path).decode(), ours, items)
+        elif name.endswith(".sql"):
+            scan_text(name, read(path).decode(), items)
     return wrong, found | {"": {"loose": loose}}
 
 
 def compare(what: str, found: set[str], allowed: list[str]) -> Iterator[str]:
-    for item in sorted(found - set(allowed)):
+    """An entry with ``*`` is a pattern."""
+    patterns = [a for a in allowed if "*" in a]
+    covered = {f for f in found if any(fnmatchcase(f, a) for a in patterns)}
+    used = {a for a in patterns if any(fnmatchcase(f, a) for f in found)}
+    for item in sorted(found - covered - set(allowed)):
         yield f"{what}: {item} is not on the list"
-    for item in sorted(set(allowed) - found):
+    for item in sorted(set(allowed) - found - used):
         yield f"{what}: {item} is on the list and not in the image"
 
 
@@ -258,9 +338,9 @@ def check(
         return [f"image {image} is not on the list"]
     expected = listed["images"][image]
     wrong = list(compare("package", set(found) - {""}, expected["packages"]))
-    wrong += compare("loose code", found[""]["loose"], expected["loose"])
+    wrong += compare("loose file", found[""]["loose"], expected["loose"])
     for name in sorted(set(found) & set(expected["packages"])):
-        for kind in ("libraries", "clients", "tables"):
+        for kind in KINDS:
             wrong += compare(f"{name}, {kind}", found[name][kind], listed["packages"][name][kind])
         tools = listed["mcp"]["tools"] if name == "xomtra-mcp" else []
         wrong += compare(f"{name}, MCP tool in the code", found[name]["tools"], tools)
@@ -294,7 +374,11 @@ def examine(reference: str) -> tuple[list[str], dict[str, Items], dict[str, list
 
                 def read(path: str) -> bytes:
                     member = files[path]
-                    if member.issym() or not (member.isfile() or member.islnk()):
+                    if member.issym():
+                        if PACKAGES_DIR.match(path):
+                            raise UnreadableError(f"/{path} is a link")
+                        return member.linkname.encode()
+                    if not (member.isfile() or member.islnk()):
                         return b""
                     content = tar.extractfile(member)
                     if content is None:
@@ -304,6 +388,8 @@ def examine(reference: str) -> tuple[list[str], dict[str, Items], dict[str, list
                 wrong, found = scan(files, read, lock)
     finally:
         docker("rm", "--force", container)
+    if FORBIDDEN.search(docker("image", "inspect", reference).encode()):
+        wrong.append("the settings of the image name what is forbidden")
     if not files:
         raise UnreadableError("the image has no files")
     if "xomtra-mcp" not in found:

@@ -107,16 +107,20 @@ sources and MCP tools are exactly those of
 [`release_contents.toml`](../scripts/ci/release_contents.toml).
 `scripts/ci/release_contents.py` examines the finished images: in `build` and
 `upgrade (add-on)` before the merge, and in `publish` the pushed digest of each
-architecture before it is signed; `release.yml` refuses an image without that signature.
+architecture before it is signed and tagged; `release.yml` refuses an image without that signature.
 It fails on an item that is not on the list and on one that is only on the list. A data
-source shows as a package of our own, a library, a module with a network or database
-client, or a table of the lake; an MCP tool counts when its code is there, registered or
-not. When the check stops a wanted change, add the line it prints; the maintainer
-approves the list as its code owner.
+source shows as a package, file, dependency or library of ours, a client of a network or
+database, or a table; a file outside the packages is listed unless Python or the
+distribution brought it. An MCP tool counts when its code is there, registered or not.
+The tag `main` moves only after the check and the signature. When the check stops a
+wanted change, for example a new module, add the line it prints; the maintainer approves
+the list as its code owner.
 
-What it does not see: a source that needs none of these, for example one more address
-read by a module that is already listed as a client, or a client under a name the script
-does not know inside a listed library. The review of the pull request covers that.
+The list shows that something was added, not what a listed file does. A change inside a
+listed file that uses what the file already has, the content of a listed loose file, code
+inside the packages of others or of Python, and files that a later layer of the image
+deletes are left to the review of the pull request. `aarch64` is examined only after the
+merge, before the signature.
 
 ### Risk evidence in the release pull request (ADR 144)
 
