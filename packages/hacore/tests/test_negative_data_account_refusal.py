@@ -16,13 +16,13 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import duckdb
 import pytest
 
 from hacore import bronze, data_account
-from hacore.client import UNGUARDED, HAClient
+from hacore.client import DEFAULT_TIMEOUT, UNGUARDED, HAClient
 from hacore.data_account import (
     DataAccountAdminError,
     DataAccountError,
@@ -87,12 +87,24 @@ async def test_no_answer_hands_out_nothing(
     fake_ha: tuple[FakeHA, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake, url = fake_ha
+
+    class Opened(HAClient):
+        """The short timeout is for the answer, not for opening the connection: on a busy
+        machine that alone may take longer."""
+
+        async def __aenter__(self) -> Self:
+            short, self._timeout = self._timeout, DEFAULT_TIMEOUT
+            await super().__aenter__()
+            self._timeout = short
+            return self
+
+    monkeypatch.setattr(data_account, "HAClient", Opened)
     monkeypatch.setattr(fake, "reply", lambda _msg: [])  # an empty batch: never a result
     with pytest.raises(TimeoutError):
         async with data_connection(url, VALID_TOKEN, timeout=0.3):
             pytest.fail("a connection was handed out without an answer")
+    await until(lambda: fake.received and not fake.connections)
     assert kinds(fake) == [CHECK]
-    await until(lambda: not fake.connections)
 
 
 async def test_an_answer_to_another_question_is_not_the_answer(
@@ -403,12 +415,17 @@ async def test_a_failed_hourly_check_is_no_refusal_of_a_plain_account(
     the pause of a refused one), does not call the account an administrator and keeps
     what it received."""
     fake, url = fake_ha
-    calls = 0
+    caplog.set_level(logging.INFO)
+    fail_next = False
+    after_failure = 0
 
     def account(_msg: dict[str, Any]) -> Any:
-        nonlocal calls
-        calls += 1
-        return None if calls == 2 else PLAIN
+        nonlocal fail_next, after_failure
+        if fail_next:
+            fail_next = False
+            return None
+        after_failure += "could not be checked" in caplog.text
+        return PLAIN
 
     fake.handlers[CHECK] = account
     fake.results["get_states"] = [{"entity_id": "sensor.a"}]
@@ -417,14 +434,16 @@ async def test_a_failed_hourly_check_is_no_refusal_of_a_plain_account(
         url,
         VALID_TOKEN,
         lake.cursor,
-        settings(paused_poll=60.0, flush_interval=60.0, account_check=1.5),
+        settings(paused_poll=60.0, flush_interval=60.0, account_check=0.1),
     )
     async with running(stream):
-        await until(lambda: fake.subscriptions)
+        # Only a check after the catch-up may fail, however slow the machine is.
+        await until(lambda: "no catch-up" in caplog.text)
         await fake.fire(
             "state_changed", {"new_state": state("sensor.a", "kept", datetime.now(UTC))}
         )
-        await until(lambda: calls >= 3 and fake.subscriptions)
+        fail_next = True
+        await until(lambda: after_failure and fake.subscriptions)
         await until(lambda: "kept" in stored(lake))
         assert "could not be checked" in caplog.text
         assert "is an administrator" not in caplog.text

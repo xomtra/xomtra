@@ -152,8 +152,18 @@ class Branch:
         return cls(client, grant, tools, fingerprint)
 
 
+async def _tool(client: Client[Any], name: str, arguments: dict[str, Any]) -> Any:
+    try:
+        return await client.call_tool(name, arguments)
+    except RuntimeError as err:
+        if type(err) is not RuntimeError:  # a fault of the code, such as too deep a recursion
+            raise
+        # All the MCP client says when it has no session.
+        raise ConnectionError(f"no session with the server: {err}") from err
+
+
 async def _call(client: Client[Any], name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-    result = await client.call_tool(name, arguments)
+    result = await _tool(client, name, arguments)
     if not isinstance(result.structured_content, dict):
         raise RunInvalid(f"{name} gave no structured result")
     return result.structured_content
@@ -166,7 +176,7 @@ def _names(listed: dict[str, Any]) -> frozenset[str]:
 async def _readable(client: Client[Any], view: str) -> bool:
     """Any other error than a refusal (a limit, an outage) says nothing about the view."""
     try:
-        await client.call_tool("query_sql", {"sql": f"SELECT 1 FROM {view} LIMIT 1"})  # noqa: S608
+        await _tool(client, "query_sql", {"sql": f"SELECT 1 FROM {view} LIMIT 1"})  # noqa: S608
     except ToolError as err:
         if REFUSAL not in str(err):
             raise RunInvalid(f"the check of {view} failed: {err}") from err
