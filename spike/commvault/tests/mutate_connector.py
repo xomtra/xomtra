@@ -1,4 +1,4 @@
-"""Seeded faults of the connector and the contract: does an independent test see each one?
+"""Seeded faults of the connector, the contract and the signed list: does a test see each?
 
     uv run python spike/commvault/tests/mutate_connector.py
 
@@ -14,8 +14,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).parents[3]
 CLIENT, CONTRACT = "spike/commvault/client.py", "spike/common/contract.py"
+SIGNED = "spike/common/signed.py"
 TESTS = [
     "spike/common/tests/test_contract_negative.py",
+    "spike/common/tests/test_signed_negative.py",
     "spike/commvault/tests/test_client_negative.py",
 ]
 FAULTS = [
@@ -60,7 +62,7 @@ FAULTS = [
     (CLIENT, "parse_constant=no_number", "parse_constant=None"),
     (CLIENT, "suppress(ValueError, RecursionError)", "suppress(ValueError)"),
     (CLIENT, "GUID.fullmatch(value)", "GUID.match(value)"),
-    (CLIENT, "return guid(guids[0], report)", "return guids[0]"),
+    (CLIENT, "guid(dataset, report), sets[0])", "dataset, sets[0])"),
     (CLIENT, "guid(found[0], report)", "found[0]"),
     (CLIENT, 'or page.get("failures")', ""),
     (CLIENT, "type(count) is not int", "not isinstance(count, int)"),
@@ -94,6 +96,71 @@ FAULTS = [
     (CONTRACT, "return type(value) is int and value in INT64", "return isinstance(value, int)"),
     (CONTRACT, "return isinstance(value, str) and len(value)", "return len(str(value))"),
     (CONTRACT, 'raise ContractError(f"{self.name}: a record is not an object")', "return {}"),
+    (CLIENT, "if report not in self._approved:", "if False:"),
+    (CLIENT, "if not isinstance(approved, Approved):", "if False:"),
+    (CLIENT, "if not self._approved.allows(report, sql):", "if False:"),
+    (CLIENT, "if self._approved_source(dataset.report) != source:", "if False:"),
+    (
+        CLIENT,
+        "if self._approved_source(dataset.report) != source:",
+        "if not self._approved_source(dataset.report):",
+    ),
+    (
+        CLIENT,
+        "if self._approved_source(dataset.report) != source:",
+        "if total and self._approved_source(dataset.report) != source:",
+    ),
+    (CLIENT, "if len(datasets) != 1:", "if not datasets:"),
+    (CLIENT, "if len(found) != 1:", "if not found:"),
+    (CLIENT, 'for page in definition["pages"]', 'for page in definition["pages"][:1]'),
+    (CLIENT, 'r.get("reportName") == report', 'str(r.get("reportName")).strip().lower() == report'),
+    (CLIENT, "its SQL is not the approved one", "its SQL is {sql}"),
+    (SIGNED, "if len(content) > LIST_LIMIT:", "if False:"),
+    (SIGNED, "len(content) > LIST_LIMIT", "len(content) >= LIST_LIMIT"),
+    (SIGNED, "verify(content, signature,", 'verify(content.rstrip(b"\\n") + b"\\n", signature,'),
+    (SIGNED, "except (SignatureError, UnicodeDecodeError)", "except SignatureError"),
+    (SIGNED, "COMMENT.fullmatch(", "COMMENT.match("),
+    (SIGNED, "COMMENT.fullmatch(", "COMMENT.search("),
+    (SIGNED, "([1-9][0-9]{0,8})", "([0-9]+)"),
+    (SIGNED, '([1-9][0-9]{0,8})", re.ASCII)', '([1-9]\\d*)")'),
+    (SIGNED, "if int(comment[1]) < oldest:", "if False:"),
+    (SIGNED, "if int(comment[1]) < oldest:", "if int(comment[1]) <= oldest:"),
+    (SIGNED, "if int(comment[1]) < oldest:", "if comment[1] < str(oldest):"),
+    (SIGNED, '.split("\\n")', ".splitlines()"),
+    (SIGNED, "if not line and number == len(lines):", "if not line:"),
+    (SIGNED, "if not line and number == len(lines):", "if not line.strip():"),
+    (SIGNED, "LINE.fullmatch(line)", "LINE.match(line)"),
+    (SIGNED, "LINE.fullmatch(line)", "LINE.fullmatch(line.strip())"),
+    (SIGNED, "or match[2] in found", ""),
+    (SIGNED, "or match[2] in found", "or found.get(match[2], match[1]) != match[1]"),
+    (SIGNED, "[0-9a-f]{64})  (", "[0-9a-f]{64})\\s+("),
+    (SIGNED, "{0,198}", "*"),
+    (
+        SIGNED,
+        "self._reports.get(report) == fingerprint(sql)",
+        "fingerprint(sql) in self._reports.values()",
+    ),
+    (SIGNED, "isinstance(sql, str) and", ""),
+    (SIGNED, "sql.encode(errors", '"\\n".join(sql.splitlines()).encode(errors'),
+    (SIGNED, "sql.encode(errors", 'sql.replace("\\r\\n", "\\n").encode(errors'),
+    (SIGNED, "sql.encode(errors", "sql.strip().encode(errors"),
+    (CLIENT, "return Source(own, ", 'return Source("", '),
+    (CLIENT, "report), sets[0])", "report), {})"),
+    (CLIENT, "report), sets[0])", 'report), sets[0]["GetOperation"])'),
+    (CLIENT, '(definition["guid"], ', "(own, "),
+    (CLIENT, 'definition["guid"], ', 'definition.get("guid", own), '),
+    (CLIENT, 'definition["report"]["customReportName"])', "report)"),
+    (CLIENT, '["report"]["customReportName"])', '["report"].get("customReportName", report))'),
+    (CLIENT, "if ids[0] != dataset:", "if False:"),
+    (
+        CLIENT,
+        'ids = [d["guid"] for d in sets]',
+        'ids = [d.get("guid", datasets[0][0]) for d in sets]',
+    ),
+    (CLIENT, "except (KeyError, TypeError)", "except KeyError"),
+    (CLIENT, "except (KeyError, TypeError)", "except TypeError"),
+    (SIGNED, "([!-~](?:[ -~]{0,198}[!-~])?)", "([!-~][ -~]{0,199})"),
+    (SIGNED, "([!-~](?:[ -~]{0,198}[!-~])?)", "(\\S(?:[^\\x00-\\x1f]{0,198}\\S)?)"),
 ]
 
 

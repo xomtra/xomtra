@@ -23,7 +23,9 @@ they protect and must be tested before real data is read.
 | The token reaches another host or a log | HTTPS with a verified certificate and no switch to turn it off, no redirect, no proxy, no token in an error | in place |
 | A stolen token starts operations | an account that may only read the chosen reports, checked in a lab before real data | planned |
 | Forged or damaged answers of a source | checked against a contract: a missing column or a wrong type refuses the whole pull, an unknown column is dropped and reported; size, time and rows are limited | in place |
-| A report changed on the server | its definition is compared with a signed list before it is read | planned |
+| A report changed on the server | the connector takes only a signed list and compares the fingerprint of the SQL with it, before and after the pull; an older list is refused by its number; no other part of the dataset may change during the pull. Not seen: a change undone before the end, a result the server kept from an earlier run | partly |
+| A report approved for its SQL reads something else | the database, the parameters, the plan of the query and the inputs of the page join the fingerprint before real data, when the lab has shown what a server returns; until then only a change during the pull is seen | planned |
+| The account of the connector changes reports | an account without that right, checked in a lab before real data | planned |
 | Text of a source steers a model (prompt injection) | texts are data in marked fields, instructions come only from the server; no tool acts on them | planned |
 | Access across the sources | a joined result needs access to both sources | planned |
 | The password of a database reaches another host | TLS with a verified certificate and name, only SCRAM, no setting from the environment weakens it | in place |
