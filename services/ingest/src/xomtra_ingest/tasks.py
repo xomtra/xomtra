@@ -433,9 +433,9 @@ def find_anomalies(settings: IngestSettings | None = None) -> dict[str, Any]:
         z_cap=s.anomaly_z_cap,
     )
     with open_lake() as con:
+        # anomalies.run records its own run (ADR 135 point 1), at the time of the run.
         result = anomalies.run(con, params).as_dict()
         _dismiss(con, s)
-        _anomalies_done(con, s)
         return result
 
 
