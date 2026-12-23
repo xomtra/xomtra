@@ -27,7 +27,7 @@ the first start), the admin GUI downloads two files:
 GET /v1/feed.json HTTP/1.1
 Host: news.xomtra.com
 User-Agent: xomtra/<version> (<edition>)
-X-Xomtra-Count: 1          (one request a day, only with the count on)
+X-Xomtra-Count: 1          (one request a day, only when an administrator turned the count on)
 
 GET /v1/feed.json.minisig HTTP/1.1
 ```
@@ -44,7 +44,11 @@ GET /v1/feed.json.minisig HTTP/1.1
 
 ## The anonymous daily count
 
-With the count on, one request a day carries `X-Xomtra-Count: 1`. The server
+The count is **off unless an administrator turns it on** (opt-in, ADR 134): tick
+**Anonymous daily count** on the card News and **Save**. A new installation does not
+send it, and the upgrade to the release with this change turned it off in every
+installation, also where the card showed it ticked before (it was ticked by default, so
+it was no choice). With the count on, one request a day carries `X-Xomtra-Count: 1`. The server
 `news.xomtra.com` (a Cloudflare Worker, source in
 [xomtra/news](https://github.com/xomtra/news)) then records one data point: the
 version (or `other` for a version it does not know) and the edition, nothing else.
@@ -60,16 +64,18 @@ version (or `other` for a version it does not know) and the edition, nothing els
   website; the Worker uses it only in memory for a rate limit (above the limit the file
   is still served, only not counted).
 
-## Turning it off
+## Turning it on and off
 
 | What | Add-on option | Docker `.env` | Admin GUI (card News) |
 | --- | --- | --- | --- |
 | The whole channel: nothing is downloaded or sent | `news: false` | `XOMTRA_NEWS=false` | untick **News**, **Save** |
-| Only the count: news still come, without the mark | `news_count: false` | `XOMTRA_NEWS_COUNT=false` | untick **Anonymous daily count**, **Save** |
+| The count: off by default, on only by the administrator | `news_count: false` forbids it | `XOMTRA_NEWS_COUNT=false` forbids it | tick or untick **Anonymous daily count**, **Save** |
 
-Both are on by default (opt-out). `false` in the add-on options or in `.env` wins: the
-admin GUI cannot turn it on again and shows that it is off in the configuration. The
-switches in the admin GUI can only turn more off; every change is in the audit log
+The news are on by default; the count is off by default and only the card turns it on.
+`false` in the add-on options or in `.env` wins: the admin GUI cannot turn the channel
+or the count on again and shows that it is off in the configuration. `true` (the
+add-on's default option, or a missing value in `.env`) only allows the count, it never
+turns it on. Every change on the card is in the audit log
 (`admin:news_setting`), and so is every attempt (`admin:news_attempt`,
 `admin:news_check`). After changing `.env`, run `docker compose up -d`; after changing an
 add-on option, restart the add-on.

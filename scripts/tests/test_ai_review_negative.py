@@ -127,7 +127,9 @@ def drive(
     listing = ["docs/readme.md"] if files is None else files
     comments: list[str] = []
 
-    def fake_github(method: str, path: str, body: Any = None, accept: str | None = None) -> Any:
+    def fake_github(  # noqa: PLR0911 - one branch per endpoint of the fake API
+        method: str, path: str, body: Any = None, accept: str | None = None
+    ) -> Any:
         if accept and "diff" in accept:
             return diff
         if "/files" in path:
@@ -145,6 +147,8 @@ def drive(
                 raise post_error
             comments.append(body["body"])
             return None
+        if "/check-runs?" in path:  # no earlier review of this commit
+            return {"check_runs": []}
         return {
             "title": "t",
             "body": "",
@@ -464,13 +468,28 @@ def test_only_the_value_true_turns_the_review_off(monkeypatch, capsys, off) -> N
     assert run.status == 1
 
 
-def test_the_value_true_turns_the_review_off_for_every_pr(monkeypatch, capsys) -> None:
-    """The contract of the switch (documented): it passes even a security PR, with a notice."""
-    for labels in (("analyzy",), ("security",)):
-        run = drive(monkeypatch, capsys, labels=labels, key=None, off="true")
-        assert run.status == 0
-        assert "off" in run.out.lower()
+def test_the_value_true_turns_the_review_off_for_an_ordinary_pr_only(monkeypatch, capsys) -> None:
+    """The contract of the switch (documented): it passes an ordinary PR with a notice; on
+    a security PR it has no effect (MOST 6.4, ADR 134 point 7B; was: passes every PR)."""
+    run = drive(monkeypatch, capsys, labels=("analyzy",), key=None, off="true")
+    assert run.status == 0
+    assert "off" in run.out.lower()
+    run = drive(monkeypatch, capsys, labels=("security",), key=None, off="true")
+    assert run.status == 1
+    assert "does not apply" in run.out
     assert drive(monkeypatch, capsys, key=None, off=" TRUE ").status == 0
+
+
+@pytest.mark.parametrize(("model", "status"), [(None, 0), ({"findings": [finding("high")]}, 1)])
+def test_on_a_strict_pr_the_switch_has_no_effect_and_the_review_runs(
+    monkeypatch, capsys, model, status
+) -> None:
+    """ADR 134 point 7B: with the switch set, a security PR is reviewed as without it, so
+    a re-run passes once the model finds nothing of high severity."""
+    run = drive(monkeypatch, capsys, labels=("security",), off="true", model=model)
+    assert run.status == status
+    assert "does not apply" in run.out
+    assert run.comments  # the model's review was posted
 
 
 # --- 5. the answer's schema ------------------------------------------------------------

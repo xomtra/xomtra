@@ -11,19 +11,29 @@
 One version for the whole product: every package, service and image of a release
 carries the same SemVer version. Tags are ``v<semver>``; Python packages get the
 PEP 440 spelling of the same version (``0.2.0-rc.1`` -> ``0.2.0rc1``).
+
+``prepare`` first reads from the GitHub API that the checked out commit is the tip of
+``main`` and that its CI is green, and changes nothing otherwise (ADR 134). It works
+without a token; GITHUB_TOKEN or GH_TOKEN is used when set (higher rate limit).
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime as dt
+import http.client
+import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -65,6 +75,14 @@ FRAGMENT_KINDS = {
 _FRAGMENT = re.compile(rf"^([1-9]\d*)\.({'|'.join(FRAGMENT_KINDS)})\.md$")
 _HEADING = re.compile(r"^### (.+)$", re.MULTILINE)
 REPO_URL = "https://github.com/xomtra/xomtra"
+API_URL = "https://api.github.com/repos/xomtra/xomtra"
+# The CI of `main` that a release needs (ADR 134): the run of this workflow for the push.
+CI_WORKFLOW = ".github/workflows/ci.yml"
+# Required checks that run only on pull requests, so a commit of `main` has none of them;
+# they passed before the merge. Every other required check must be a job of the CI run.
+PR_ONLY_CHECKS = frozenset({"ai-review", "leak-scan", "pr-rules"})
+GITHUB_ACTIONS_APP = 15368
+API_MAX_PAGES = 20
 
 _SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(alpha|beta|rc)\.([1-9]\d*))?$")
 _PEP440_PRE = {"alpha": "a", "beta": "b", "rc": "rc"}
@@ -477,6 +495,120 @@ def prepare(
     return changed
 
 
+def _api(path: str) -> Any:
+    """GET ``path`` of the repository from the GitHub API; any failure is a ReleaseError."""
+    headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+    request = urllib.request.Request(f"{API_URL}/{path}", headers=headers)  # noqa: S310 - fixed https URL
+    if token := (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip():
+        # http.client would print a value that it refuses.
+        if not (token.isascii() and token.isprintable()):
+            raise ReleaseError("GITHUB_TOKEN or GH_TOKEN holds characters that no token has")
+        # Unredirected: a redirect never takes the token along.
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 - fixed https URL
+            source, answer = response.geturl(), json.load(response)
+    except (OSError, http.client.HTTPException, ValueError) as err:
+        raise ReleaseError(
+            f"the CI of main is not verified, GitHub API {path}: {err} (nothing was changed; "
+            "try again later, or set GITHUB_TOKEN when the rate limit is reached)"
+        ) from err
+    if source != request.full_url:
+        raise ReleaseError(f"the CI of main is not verified, GitHub API {path}: redirected")
+    return answer
+
+
+def _api_pages(path: str, key: str | None = None) -> list[Any]:
+    """All items of a paged list, up to the first empty page."""
+    items: list[Any] = []
+    for page in range(1, API_MAX_PAGES + 1):
+        answer = _api(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")
+        found = answer[key] if key else answer
+        if not isinstance(found, list):
+            raise TypeError(f"{path}: not a list")
+        if not found:
+            # A list of runs or jobs says how many there are; a missing one may be red.
+            if key and answer["total_count"] != len(items):
+                raise ValueError(f"{path}: {len(items)} of {answer['total_count']} listed")
+            return items
+        items += found
+    raise ReleaseError(f"the CI of main is not verified, GitHub API {path}: too many pages")
+
+
+def _head() -> str:
+    git = shutil.which("git")
+    if git is None:
+        raise ReleaseError("git not found: needed to verify the CI of the checked out commit")
+    head = subprocess.run(  # noqa: S603
+        [git, "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=False
+    )
+    if head.returncode != 0:
+        raise ReleaseError(f"git rev-parse HEAD: {head.stderr.strip()}")
+    return head.stdout.strip()
+
+
+def _green_run(sha: str) -> str:
+    tip = _api("git/ref/heads/main")["object"]["sha"]
+    if sha != tip:
+        raise ReleaseError(
+            f"HEAD is {sha}, the tip of main on GitHub is {tip}: start the release branch "
+            "from the current origin/main"
+        )
+    runs = [
+        run
+        for run in _api_pages(
+            f"actions/runs?head_sha={sha}&branch=main&event=push", "workflow_runs"
+        )
+        if (run["path"], run["event"], run["head_branch"], run["head_sha"])
+        == (CI_WORKFLOW, "push", "main", sha)
+    ]
+    if not runs:
+        raise ReleaseError(f"no CI run of main for {sha}: wait for it")
+    run = max(runs, key=lambda r: int(r["id"]))
+    url = str(run["html_url"])
+    if run["status"] != "completed":
+        raise ReleaseError(f"the CI of main for {sha} has not finished ({run['status']}): {url}")
+    if run["conclusion"] != "success":
+        raise ReleaseError(f"the CI of main for {sha} is not green ({run['conclusion']}): {url}")
+
+    jobs = _api_pages(f"actions/runs/{run['id']}/jobs?filter=latest", "jobs")
+    if red := sorted(
+        f"{j['name']} ({j['conclusion']})" for j in jobs if j["conclusion"] != "success"
+    ):
+        raise ReleaseError(f"jobs of the CI of main are not green: {', '.join(red)}: {url}")
+    required = {
+        (check["context"], check.get("integration_id"))
+        for rule in _api_pages("rules/branches/main")
+        if rule["type"] == "required_status_checks"
+        for check in rule["parameters"]["required_status_checks"]
+    }
+    if not required:
+        raise ReleaseError("main has no required checks: its ruleset is off or not readable")
+    green = {job["name"] for job in jobs} | PR_ONLY_CHECKS
+    if missing := sorted(
+        name for name, app in required if name not in green or app not in (None, GITHUB_ACTIONS_APP)
+    ):
+        raise ReleaseError(
+            f"required checks without a green job in the CI of main: {', '.join(missing)}: {url} "
+            "(a check that runs only on pull requests belongs to PR_ONLY_CHECKS)"
+        )
+    if not any(name.startswith("publish (") for name in green):
+        raise ReleaseError(f"the CI of main has no publish job, so no images: {url}")
+    return url
+
+
+def require_green_main() -> str:
+    """The URL of the green CI run of ``main`` for HEAD; a ReleaseError when HEAD is not the
+    tip of ``main``, its CI is not green or that cannot be verified (ADR 134)."""
+    sha = _head()
+    try:
+        return _green_run(sha)
+    except (KeyError, TypeError, ValueError, AttributeError) as err:
+        raise ReleaseError(
+            f"the CI of main is not verified, unexpected answer of the GitHub API: {err!r}"
+        ) from err
+
+
 def _unmerged_fragments() -> list[str]:
     """A release leaves no fragment behind: `prepare` merges and removes them."""
     try:
@@ -555,12 +687,14 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         version = Version.parse(args.version)
         if args.command == "prepare":
+            run = require_green_main()
+            print(f"CI of main is green: {run}")
             for path in prepare(version, lock=not args.no_lock):
                 print(f"updated {path}")
             print(
                 f"\nNext: review CHANGELOG.md, open a PR 'Release {version.semver}' from the "
-                f"branch release-{version.semver} (pr-rules), squash-merge it, wait for the main "
-                f"CI to publish the images, then\n"
+                f"branch release-{version.semver} (pr-rules) with the CI run {run} in its "
+                f"text, squash-merge it, wait for the main CI to publish the images, then\n"
                 f"  git switch main && git pull && "
                 f"git tag -s {version.tag} -m 'xomtra {version.semver}' && "
                 f"git push origin {version.tag}"

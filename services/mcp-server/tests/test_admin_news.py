@@ -92,7 +92,7 @@ def make_job(store: MemoryStore, clock: Clock, audit: list[tuple[str, dict[str, 
         clock=clock,
         rng=random.Random(3),  # noqa: S311 - reproducible schedule
         sleep=clock.sleep,
-        switches=Switches,  # both on in the admin GUI
+        switches=Switches,  # news on, count off (never chosen, ADR 134 point 7A)
     )
 
 

@@ -19,10 +19,11 @@ configuration:
       nur Version und Edition, keine ID und nichts aus Home Assistant. Aus: es wird nichts
       geladen.
   news_count:
-    name: Diese Installation anonym zählen
+    name: Anonyme Zählung erlauben
     description: >-
-      Einmal am Tag trägt die Anfrage eine Markierung, damit xomtra aktive Installationen
-      pro Version ohne jede ID zählen kann. Aus: die Neuigkeiten kommen weiter, ohne Markierung.
+      Erlaubt die anonyme tägliche Markierung der Anfrage. Sie wird nur gesendet, wenn ein
+      Administrator auf der Karte Neuigkeiten der Admin-Seite Anonyme tägliche Zählung
+      ankreuzt (standardmäßig aus). Aus: nie gesendet, die Neuigkeiten kommen weiter.
   mcp_url:
     name: MCP-Adresse
     description: >-

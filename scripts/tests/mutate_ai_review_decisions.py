@@ -80,14 +80,14 @@ MUTATIONS = [
     ),
     (
         "verdict of any app stands",
-        'if (r.get("app") or {}).get("slug") == "github-actions"\n        and own',
-        "if own",
+        'if (r.get("app") or {}).get("slug") == "github-actions"\n    ]\n',
+        "]\n",
     ),
     ("monthly limit off by one", "<= MONTHLY_LIMIT:", "<= MONTHLY_LIMIT + 1:"),
     (
         "a foreign review without a finished run passes",
-        'repeats its failure)."\n        )\n        return 1',
-        'repeats its failure)."\n        )\n        return 0',
+        'repeats its failure)."\n    )\n    return 1',
+        'repeats its failure)."\n    )\n    return 0',
     ),
     (
         "unclassified finding becomes other",
@@ -141,6 +141,8 @@ def main() -> int:
         )
         # The reviewer loads pr_rules.py from its own folder (PR #229).
         shutil.copy(REPO / "scripts" / "pr_rules.py", tree / "scripts" / "pr_rules.py")
+        # The key of a kept verdict covers the lock file (REVIEW_FILES).
+        shutil.copy(REPO / "scripts" / "ai_review.py.lock", tree / "scripts" / "ai_review.py.lock")
         shutil.copy(REPO / "scripts" / "xfail_rules.py", tree / "scripts" / "xfail_rules.py")
         target = tree / "scripts" / "ai_review.py"
         target.write_text(source)

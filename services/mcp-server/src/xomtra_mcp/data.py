@@ -139,14 +139,32 @@ SEARCH_COLUMNS = (
     "stale"
 )
 # Errors whose message helps the caller fix the query; others are reported generically.
+# Their text comes from the query and the names of the views, never from the data.
 _USER_ERRORS = (
     duckdb.ParserException,
     duckdb.BinderException,
     duckdb.CatalogException,
-    duckdb.ConversionException,
-    duckdb.InvalidInputException,
-    duckdb.OutOfRangeException,
-    duckdb.InterruptException,
+)
+# Errors on a value repeat that value (a conversion, error(), strptime, JSON), and a value
+# is data from the house: a name chosen by anyone who can rename a device would reach the
+# model as the text of a tool error, outside a result (ADR 134 7C, N331-1). Only the kind
+# of error is shown.
+_VALUE_ERRORS: tuple[tuple[type[duckdb.Error], str], ...] = (
+    (
+        duckdb.ConversionException,
+        "Conversion failed: a value in the data cannot be converted to the requested "
+        "type (the value is not shown; TRY_CAST returns NULL instead)",
+    ),
+    (
+        duckdb.OutOfRangeException,
+        "Out of range: a value in the data or a result does not fit the type (the value "
+        "is not shown)",
+    ),
+    (
+        duckdb.InvalidInputException,
+        "Invalid input: a function rejected a value (the value is not shown; TRY_ "
+        "variants such as TRY_STRPTIME return NULL instead)",
+    ),
 )
 
 
@@ -327,8 +345,14 @@ class DataAccess:
             raise QueryFailed(f"Query cancelled after {self.query_timeout:g} s") from err
         except _USER_ERRORS as err:
             raise QueryFailed(str(err).splitlines()[0]) from err
+        except tuple(kind for kind, _ in _VALUE_ERRORS) as err:
+            logger.info("Query failed on a value: %s", type(err).__name__)
+            raise QueryFailed(
+                next(text for kind, text in _VALUE_ERRORS if isinstance(err, kind))
+            ) from err
         except duckdb.Error as err:
-            logger.warning("Query failed: %s", err)
+            # The text of an error may repeat a value from the house; the log names its kind.
+            logger.warning("Query failed: %s", type(err).__name__)
             raise QueryFailed("Query failed") from err
         finally:
             timer.cancel()

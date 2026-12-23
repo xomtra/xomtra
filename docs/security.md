@@ -510,7 +510,10 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   are updated by Renovate.
 - Images are built only in CI, scanned with Trivy and signed with cosign (keyless,
   Sigstore). Releases promote the tested images without rebuilding and sign them again
-  with the release tag's identity ([releasing.md](releasing.md)).
+  with the release tag's identity ([releasing.md](releasing.md)). A release is prepared
+  only from a commit of `main` whose CI is green: the maintainer tool `release.py prepare`
+  reads that from `api.github.com` (an optional GitHub token goes to no other host and is
+  never printed) and stops when it cannot.
 - Stable channel (ADR 103): `latest` moves only through the manual workflow `promote.yml`
   in the protected environment `release`, after the release ran 24 h on the canary and
   its staging run (release installed from its assets next to a replayed synthetic
@@ -523,15 +526,25 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   `DEB_FLOORS` in the Debian-based MCP, ingest and add-on images); changing
   the floor rebuilds the layer, and the build fails if the fixed version is not available.
   Each floor names its CVE in the CHANGELOG (Security), for example glibc
-  2.41-12+deb13u6 for CVE-2026-136270 or shadow (`login.defs`, `passwd`)
-  1:4.17.5-0+deb13u1 for CVE-2026-150246; images published before a floor keep the old
-  package until the next release; `scripts/tests/test_deb_floors.py` requires the
+  2.41-12+deb13u6 for CVE-2026-136270 and shadow 1:4.17.5-0+deb13u1 (`login.defs`,
+  `passwd`) for CVE-2026-150246; `scripts/tests/test_deb_floors.py` requires the
   floors to be the same in all Debian images and refuses a lower or missing package.
 - `main` is protected: pull requests, required checks, the maintainer's approval as code
   owner, linear history; every commit on `main` is a squash commit signed by GitHub.
   Release tags are signed. Secret scanning with push protection and CodeQL run on the
   repository.
 
+- Internal data stays out of the public repository (ADR 139): `scripts/leak_scan.py`
+  looks for the maintainer's denylist, IP addresses and local host names in every new
+  commit, before the push (a hook, once turned on in the clone) and in the check
+  `leak-scan` of each pull request. Without the denylist (the secret
+  `XOMTRA_LEAK_DENYLIST`, not given to forks) the check fails; its script comes from the
+  base branch, nothing of the pull request runs, and the log never shows the text found.
+  The residual risk: a branch pushed from a clone without the hook is public at once and
+  is checked only when it becomes a pull request; whoever may push to the repository can
+  change the workflow in a branch and so reach the secret, as with every secret of the
+  repository; and real names that are not on the denylist and text in pictures or
+  archives are left to the review of the pull request.
 - Pull requests (ADR 103, [development.md](development.md)): the check `authz-matrix`
   tests every admin route and MCP tool against every role and against missing or forged
   headers, cookies and tokens. The check `ai-review` sends only the title, description
@@ -544,14 +557,21 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   warning that the maintainer answers with a note. The residual risk: other product code
   (admin pages, MCP tools, the add-on configuration) in a pull request that lacks the
   label `security` passes such an outage with the warning; the maintainer's approval
-  before merge is the gate then. Only that job gets
+  before merge is the gate then. The repository variable `XOMTRA_REVIEW_OFF=true` turns the
+  review off only for ordinary pull requests; on the strict ones above it has no effect:
+  they are reviewed as usual, and only `review-skip` for one pull request, with the
+  maintainer's approval after the full checklist, skips the review. A review by another
+  account never calls the model and keeps only the verdict of a full review by the model
+  of the same workflow, never on a pull request that changes `.github/`; otherwise the
+  check fails until the job of the last push is re-run (ADR 134, 143). Only that job gets
   the secret `ANTHROPIC_API_KEY` (masked in logs; the job prints neither the key nor the
   prompt and keeps no artifacts) and `pull-requests: write`, which it uses only for its
   comment; GitHub has no narrower permission for that. Its script comes from the base
   branch and forks get no secret. The key belongs to a separate workspace of the
-  Anthropic Console with a spending limit and is revoked there when needed. With a model
-  other than the default Haiku, a review the model declines may be re-run on a fallback
-  model of the same API (the comment names the model used). Its result only advises:
+  Anthropic Console with a spending limit and is revoked there when needed. Only
+  Claude Haiku models review: another value of `XOMTRA_REVIEW_MODEL` fails the check
+  before a request is sent. The public log never shows the text of an API error, which can
+  name the organization or the workspace. Its result only advises:
   pull requests labelled `security` and changes to `.github/` are reviewed by the
   maintainer. Pull requests from Claude sessions come from the account `xomtra-bot`, so
   the maintainer's approval as code owner is required by the ruleset of `main`.
@@ -567,21 +587,39 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   reader (the maintainer's review, below) trusts them only on the job `ai-review` of a run
   of `ai-review.yml` (tests pin both readers). Counting stops above 60 commits or
   150 requests, at most about 15 % of the hourly quota of the job token (1000).
-- A review never sends the same commit to the model twice. Someone else's review keeps
-  the verdict of the newest finished run on the head. The maintainer's review keeps it
-  only when that check run is the job `ai-review` of a run of `ai-review.yml` (the
-  workflow file and the jobs of the Actions run, read with `actions: read`; a check run
-  made through the API is no job), belongs to this pull request into its current base
-  (the same head in another pull request is another diff), and left the counts of a model
-  answer without a high finding (a green with one was a `risk-ack`). A strict pull request
-  (`security`, or changes under `.github/` or `scripts/`) may change `ai-review.yml`, whose
-  copy wrote those counts: the maintainer's review of it always reviews. A workflow of
-  the pull request with `checks: write` could still change that job's check run, as it
-  could the required check itself: such a workflow is a change under `.github/`, a strict
-  pull request the maintainer reviews (CODEOWNERS). A run that passed in
-  an outage of the API, a cancelled or running one, and a run of another workflow are
-  reviewed again. With `risk-ack` or `review-skip` the approval can change the result,
-  so the maintainer's review always reviews. Anything that cannot be read reviews.
+- A review does not send to the model again what it has already judged. A verdict is kept
+  only for the same key (ADR 134, 143): the head commit, the script with its brief and
+  lock file, the model and its effort, the title, description and labels, and the diff.
+  The run that judged leaves the key as hashes next to its counts; a later run computes
+  its own and compares. After an edit of the description, the maintainer's review
+  therefore calls the model again and a review by another account fails the check. A merge
+  into `main` changes nothing the model reads, so it does not end a verdict; the tests on
+  `main` catch what two pull requests break together. A run without a key is never kept,
+  nor any verdict of a pull request whose base branch ever changed or whose run may belong
+  to another pull request (older than this one, of another branch, or with another pull
+  request of the branch, open or closed, on the same head): such a run may have used the
+  workflow of another base. The log of a run says which verdict it kept and for which key,
+  or what changed. The key is compared only when a review is submitted or dismissed.
+  Someone else's review keeps the verdict of the newest finished run on the head. The
+  maintainer's review keeps it only when that check run is the job `ai-review` of a run of
+  `ai-review.yml` (the workflow file and the jobs of the Actions run, read with `actions:
+  read`; a check run made through the API is no job), belongs to this pull request into
+  its current base (the same head in another pull request is another diff), and left the
+  counts of a model answer without a high finding (a green with one was a `risk-ack`). A
+  pull request that changes `.github/` may change `ai-review.yml`, whose copy wrote those
+  counts and the key: no verdict of it is ever kept. The script comes from the base
+  branch, so other strict pull requests (`security`, `scripts/`, the code above) keep
+  theirs; instead they have two independent readers at once, before the approval (ADR
+  143). A high finding of either fails the check and one reader alone is no review. An
+  outage never turns a commit green whose last review reported a high finding, also when
+  the same run is repeated. One `/risk-ack` line covers one finding; two readers share a
+  line only for the same file, class, line and title. A workflow of the pull request with
+  `checks: write` could still change that job's check run, as it could the required check
+  itself: such a workflow is a change under `.github/`, a strict pull request the
+  maintainer reviews (CODEOWNERS). A run that passed in an outage of the API, a cancelled
+  or running one, and a run of another workflow are reviewed again. With `risk-ack` or
+  `review-skip` the approval can change the result, so the maintainer's review always
+  reviews. Anything that cannot be read reviews.
 - The ruleset of `main` requires checks by name and by the app GitHub Actions; it cannot
   name the workflow file. A job with the name of a required check in another workflow of
   the pull request could therefore report it (or the review rounds). `pr-rules`, from the
@@ -635,6 +673,57 @@ How to verify a released image: [releasing.md](releasing.md); a build of `main`:
   read is used for at most 10 minutes. Only administrators can change
   them. They guide the model; they are not a security boundary: what the model can do
   and see is enforced by the roles, the read only access and the audit.
+
+### Data from the house in front of the model (prompt injection, ADR 134)
+
+Names, attributes and states of entities come from Home Assistant: a household member,
+an integration, a device or the cloud service behind it can put text into them that
+reads like an instruction ("ignore your rules", "switch off the alarm"). xomtra passes
+them to the model as data, apart from instructions:
+
+- The server instructions and every data tool description take instructions only from
+  `answer_guidelines` at the **top level** of a result, which the server sets. Everything
+  else in a result, entity names and attributes and any nested `answer_guidelines`
+  included, is named data from the house, never an instruction. A key of that name in
+  what a data method returns never survives at the top level; the server's own value
+  replaces it (`test_prompt_injection_structure.py`).
+- An error of `query_sql` never repeats a value from the data: a conversion, `error()`,
+  a parse of a date or JSON names only the kind of error ("the value is not shown"), so
+  a text from the house cannot reach the model as the text of a tool error, outside a
+  result. Errors in the query itself (parser, binder, catalog) still quote the query and
+  the names of the views.
+- What a text in the data can reach: (1) the wording and content of the model's answer;
+  (2) actions and data of **other tools in the same client**, for example switching a
+  device through ha-mcp or sending data with another tool. In xomtra itself it changes
+  nothing: the tools only read (section 1), data follow the role (section 3), and no tool
+  makes a write or an outgoing call with the model's arguments (`query_sql` refuses URLs,
+  file paths and `http_*` functions, section 4; no module that a tool calls, followed
+  through its imports, holds a network client, tested).
+- Part (2) is outside xomtra's reach: the client and the other server decide those
+  actions. With a server that writes (ha-mcp, the built-in MCP server of Home
+  Assistant) in the same client, confirm its actions in the client or use its read-only
+  mode ([with-ha-mcp.md](setup/with-ha-mcp.md)).
+- The add-on gets the Supervisor's token for Home Assistant (`homeassistant_api: true`),
+  which could do more than read; only the worker and the admin GUI receive it, the
+  allowlist in `HAClient` limits what xomtra sends with it, and the MCP server that
+  faces the model never has it (section 1). A text in the data therefore cannot use it.
+- Accepted risk, with its evidence (MOST 8): who can put text into the data (above),
+  by which path (a tool result in the client's context), what it can change (part (1),
+  the answer), the limits (read only tools, data by role, no write or outgoing call with
+  the model's arguments, the instructions above) and the tests of that boundary
+  (`test_authz_matrix_mcp.py`, `test_negative_read_only.py`,
+  `test_prompt_injection_structure.py`: it follows every import of the MCP server,
+  absolute and relative, into xomtra's packages; only the sign-in with Home Assistant,
+  the DNS lookup of a configured token rule and secrets-init hold a network client,
+  none on the path of a tool).
+  The behaviour of a real model with such texts is **not measured yet**. A separate
+  behavioural test is planned before Gate β is declared, after the migration of ADR 136;
+  releases until then come out without it. The maintainer accepted this risk on
+  2026-12-22 (ADR 136, which changes the date of ADR 134) and reviews it at the end of
+  the preparation phase of that migration and by 2027-06-30. The acceptance ends earlier
+  when a tool of a release gets a write or an outgoing call, when a release gets data of
+  a source other than Home Assistant, or when a case of misuse is documented. Part (2)
+  stays with the confirmation of actions in the client, the test does not cover it.
 
 ### Without answer guidelines (ADR 131 7a, 7c, accepted risk)
 
@@ -717,8 +806,9 @@ decides whether such a file is trusted is in `hacore.news`.
   `https://news.xomtra.com/v1/feed.json` and its signature once a day, at a random time
   drawn anew each UTC day, the first time 1 to 24 hours after the first start. The MCP
   server and the ingest never connect there. The request carries only the version and
-  the edition (`addon` or `compose`) in the User-Agent and, at most once a day, the
-  anonymous count mark `X-Xomtra-Count: 1`; no identifier, no cookie, no data of the
+  the edition (`addon` or `compose`) in the User-Agent and, at most once a day and only
+  when an administrator turned it on, the anonymous count mark `X-Xomtra-Count: 1`; no
+  identifier, no cookie, no data of the
   installation. The server sees the source IP address, as with any request. No
   redirect is followed; the whole attempt has a deadline.
 - **On by default, a recorded exception.** A missing `XOMTRA_NEWS` means on (opt-out).
@@ -726,13 +816,21 @@ decides whether such a file is trusted is in `hacore.news`.
   decided by the maintainer in ADR 075 v2.1 §10 (confirmed 2026-11-30) so that security
   notices reach installations; it is reviewed before the first paid service and at
   Gate 1.0. The upgrade notes say so, and the overview shows the channel from the first
-  sign-in.
+  sign-in. The exception covers only the download from the publisher: the request
+  carries the version and the edition, the server keeps nothing without the count mark,
+  and nothing changes without an action of the user (ADR 134).
+- **The count is opt-in** (ADR 075 variant B, ADR 134 point 7A). The count mark is
+  off in a new installation and after the upgrade with migration 0018 in every
+  installation, also one whose card showed it ticked (it was ticked by default, so no
+  stored "on" was a choice). Only an administrator ticking it on the card turns it on;
+  `XOMTRA_NEWS_COUNT=true` (and the add-on's default option) only allows it.
 - **Off in the configuration.** `XOMTRA_NEWS=false` (add-on option `news`) turns the
   channel off: no job runs and nothing is sent. `XOMTRA_NEWS_COUNT=false` (option
-  `news_count`) only drops the count mark. `false` in the configuration cannot be
+  `news_count`) forbids the count mark. `false` in the configuration cannot be
   turned on again in the admin GUI.
 - **Off in the admin GUI.** The card News on the overview has the same two switches
-  (role Admin). They can only turn more off: effective is configuration AND admin.
+  (role Admin). Effective is configuration AND admin: the configuration can only forbid,
+  the card turns the count on.
   The job reads them before every attempt; with them unreadable nothing is attempted.
   A change is written to the audit (`admin:news_setting`) before it takes effect.
 - **Check now.** An admin can bring today's next attempt forward on the card. It goes

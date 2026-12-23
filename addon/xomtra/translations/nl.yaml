@@ -19,10 +19,11 @@ configuration:
       editie worden verstuurd, geen ID en niets uit Home Assistant. Uit: er wordt niets
       gedownload.
   news_count:
-    name: Deze installatie anoniem tellen
+    name: Anonieme telling toestaan
     description: >-
-      Eén keer per dag draagt het verzoek een markering, zodat xomtra actieve installaties
-      per versie zonder ID kan tellen. Uit: het nieuws komt nog steeds, zonder markering.
+      Staat de anonieme dagelijkse markering van het verzoek toe. Die wordt alleen verstuurd
+      als een beheerder op de kaart Nieuws van de beheerpagina Anonieme dagelijkse telling
+      aanvinkt (standaard uit). Uit: nooit verstuurd, het nieuws komt nog steeds.
   mcp_url:
     name: MCP-adres
     description: >-

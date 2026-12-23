@@ -2,7 +2,7 @@
 
 <!-- What changes and why, in a few sentences. Link the ADR or issue. -->
 
-Label: <!-- one of: analyzy, gate-beta, security, infra (ADR 099 counts them) -->
+Label: <!-- one of: analyzy, gate-beta, security, infra (ADR 099 counts them), spike (ADR 137) -->
 
 ## External review
 

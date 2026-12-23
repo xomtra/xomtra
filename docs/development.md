@@ -10,8 +10,8 @@ listed in the [ADR index](adr/README.md).
   ADR status, CHANGELOG, tests (negative tests for security), upgrade note on schema
   changes, docs, size. The check `pr-rules` fails without the template's sections.
 - **One work label:** `analyzy` (analyses and their usefulness), `gate-beta` (what the
-  beta needs), `security`, `infra` (CI, packaging, docs). Until Gate β at least 3 of 5
-  pull requests are `analyzy`. Renovate's `dependencies` updates (opened by Renovate) are exempt.
+  beta needs), `security`, `infra` (CI, packaging, docs), `spike` (code of a spike, below). Until Gate β at least 3 of 5
+  pull requests are `analyzy`; `spike` is not counted. Renovate's `dependencies` updates (opened by Renovate) are exempt.
 - **Small.** Aim for fewer than 400 added and changed lines without tests and lock files
   (deleted lines do not count). Above that, `pr-rules` fails unless the section *Size exception* of
   the description says why the change cannot be split; a given reason only warns.
@@ -69,8 +69,10 @@ listed in the [ADR index](adr/README.md).
   - Settings (Settings → Secrets and variables → Actions): the secret
     `ANTHROPIC_API_KEY`; the variables `XOMTRA_REVIEW_MODEL` (default
     `claude-haiku-5-5`: a different model than the one that writes the code, cheap
-    enough for every push; other models may hand a declined review to a fallback model
-    of the API, which the comment names) and `XOMTRA_REVIEW_EFFORT` (default `high`).
+    enough for every push; only Claude Haiku models are allowed, any other value fails
+    the check without a request) and `XOMTRA_REVIEW_EFFORT` (default `high`). The log of
+    each run shows the model, its tokens and the price, and of an API error the status,
+    the type and known words such as "credit balance", never its text.
   - When the review cannot run (ADR 105):
 
     | Case | Ordinary pull request | Label `security`, changes to `.github/` or `scripts/`, or to sign-in, roles, tokens or secrets (below) |
@@ -79,7 +81,7 @@ listed in the [ADR index](adr/README.md).
     | No `ANTHROPIC_API_KEY`, a rejected key or request, an answer outside the schema, a refusal | fails | fails |
     | Spending limit or credit of the workspace reached, rate limit, error or overload of the API (after the SDK's retries) | **passes with a warning** | fails |
     | Timeout or no connection (a large diff could cause it on purpose) | fails | fails |
-    | `XOMTRA_REVIEW_OFF=true` | passes with a notice | passes with a notice |
+    | `XOMTRA_REVIEW_OFF=true` | passes with a notice | no effect: reviewed as usual (an outage fails); only `review-skip` for this one pull request (below) skips the review |
 
     The warning is in the log, the job summary and the review comment ("The AI review
     did not run"). The maintainer then adds a note to the pull request before merge, or
@@ -90,8 +92,16 @@ listed in the [ADR index](adr/README.md).
     secrets, the SQL guard and the proxy, not the whole admin GUI or MCP server: with
     those about four in five pull requests would be strict and an outage would stop
     nearly all of them.
+  - A strict pull request has two independent readers at the same time (ADR 143): the
+    answers of the model vary, and a second one found high findings the first had missed.
+    A high finding of either fails the check; when one does not answer, the review did not
+    run. An outage never passes a commit whose last review reported a high finding.
   - Only the variable `XOMTRA_REVIEW_OFF=true` turns the review off, never a deleted
-    key; the maintainer then reviews every pull request against the checklist.
+    key, and only for ordinary pull requests; the maintainer then reviews them against
+    the checklist. On a strict pull request (`security`, `.github/`, `scripts/`, the
+    paths above) the global switch has no effect (MOST 6.4, ADR 134): the model reviews
+    it as usual, and an outage of the API fails it; only `review-skip` for that one pull
+    request, with the maintainer's approval after the full checklist, skips the review.
   - **The maintainer's decisions** (ADR 120, 121). Each finding has a class
     (confidentiality, integrity, authorization, secrets, availability, other). A high
     finding the maintainer decided otherwise on purpose stops failing the check with the
@@ -102,11 +112,17 @@ listed in the [ADR index](adr/README.md).
     the label and wrote the line, unedited, for the current head; anything else has no
     effect. Strict pull requests (below) also need the maintainer's approval of that
     commit after the checklist (part B), and a skip there passes 24 hours after it. A
-    review by another account keeps the latest verdict and never calls the model. The
-    maintainer's review keeps the verdict of the model on the same commit too (approval
-    waits seconds, not minutes); it reviews again on a strict pull request, with
+    review by another account keeps the verdict of the latest run only when it was a
+    full review by the model of this workflow on the head commit, never on a pull request
+    that changes `.github/`; otherwise (also without any finished run) the check fails
+    until the job of the last push or label change is re-run. Such a review never calls the
+    model, so nobody outside can spend the budget of the review. The maintainer's review
+    keeps the verdict of the model too (approval waits seconds, not minutes); it reviews
+    again when the pull request changes `.github/` or its base branch ever changed, with
     `risk-ack` or `review-skip`, or when no finished review of the commit by the model
-    exists. A red verdict therefore
+    exists. Either keeps a verdict only when nothing it depends on has changed: the head commit, the script, its brief and lock
+    file, the model and effort, the title, description and labels, and the diff. A merge
+    into `main` does not end it (ADR 143). Otherwise a red verdict
     stays red after the approval; a new commit or `risk-ack` changes it. A comment alone
     starts no run: write it first, then add the label or re-run the job. More than 5
     decisions in a calendar month: the brief or the reviewer changes.
@@ -128,11 +144,42 @@ listed in the [ADR index](adr/README.md).
   For every change under `.github/workflows/` (also without the label `security`), the
   maintainer also checks the job ids and names: no job outside its own workflow may
   carry the name of a required check (`lint`, `test`, `trivy`, `build`, `contract (...)`,
-  `authz-matrix`, `upgrade (compose)`, `upgrade (add-on)`, `pr-rules`, `ai-review`; the
-  ruleset of `main` is the list), that
+  `authz-matrix`, `upgrade (compose)`, `upgrade (add-on)`, `pr-rules`, `ai-review`,
+  `leak-scan`; the ruleset of `main` is the list), that
   `pr-rules.yml` and `ai-review.yml` still run on every pull request, and that every run
   of `pr-rules` is green. `pr-rules` checks the names too, but a fake job named
   `pr-rules`, or a disabled `pr-rules.yml`, could hide its result ([security.md](security.md#10-supply-chain)).
+
+## Nothing internal in the repository
+
+The repository is public, and so is a branch from the moment it is pushed. Addresses,
+host names and data of a real installation never go in, only placeholders: the
+documentation ranges `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` and
+`2001:db8::/32`, and names under `example.org`. `scripts/leak_scan.py` checks it twice
+(ADR 139): before the push, once turned on in the clone, and again as the check
+`leak-scan` of the pull request.
+
+```bash
+git config core.hooksPath scripts/hooks
+export XOMTRA_LEAK_DENYLIST_FILE=~/.config/xomtra/leak-denylist.txt
+```
+
+- The denylist, one string per line (`#` starts a comment), stays outside the repository; in CI it is the
+  secret `XOMTRA_LEAK_DENYLIST`. Without it nothing passes: the scan ends as "not
+  verified". A pull request from a fork gets no secret, so the maintainer checks it.
+- It reads every new commit (lines, file names, message, author) and the title and text
+  of the pull request. It names the commit, file, line and rule, never the text it found.
+- A finding is fixed by rewriting the commit before the push. Once pushed, treat the
+  value as public: change what can be changed and tell the maintainer.
+- It finds what the list and the patterns describe. It does not see text in pictures or
+  archives, and it does not recognise a real name that is not on the list.
+
+## Code of a spike
+
+`spike/` (ADR 137) is for experiments outside the releases: no image, add-on or release
+archive contains it and nothing of the product imports it
+(`scripts/tests/test_spike_not_released.py`). It may import `hacore` as a library, never
+change it for its own needs.
 
 ## Pull requests labelled `security`
 
@@ -163,6 +210,13 @@ listed in the [ADR index](adr/README.md).
   or only the implementation?
 - A destructive change of a database schema (dropping or renaming) takes two steps over
   two minor releases: first stop using it, then remove it ([releasing](releasing.md)).
+
+## The test suite in CI
+
+CI runs the suite in parallel parts, the jobs `pytest (1)` to `pytest (4)`; the required
+check `test` passes only when every part passed. `uv run pytest --shard 0/4` runs the first
+part here, without `--shard` the whole suite runs. The image builds and upgrade tests start at
+once, not after the tests; only the publishing of images on `main` waits for all of them.
 
 ## Authorization matrix
 

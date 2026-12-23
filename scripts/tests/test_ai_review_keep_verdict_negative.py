@@ -113,12 +113,29 @@ def actions_run(path: str = WORKFLOW, number: int = 7, base: str = "main") -> di
         "event": "pull_request",
         "head_sha": HEAD,
         "pull_requests": [{"number": number, "base": {"ref": base}, "head": {"sha": HEAD}}],
+        "created_at": "2026-12-01T09:00:00Z",
+        "head_branch": "feature",
     }
 
 
 class UnexpectedCallError(RuntimeError):
     """A call the fake API does not know: never an AssertionError, so neither a strict
     xfail nor the mutation check can take a broken fake for the requirement."""
+
+
+def with_key(notes: Any, pull: dict[str, Any]) -> Any:
+    """The counts of a run with the key of its verdict (ADR 134 point 2E), given for the
+    pull request as it is: each test then breaks only what it names. The key itself:
+    test_ai_review_verdict_key.py."""
+    if not isinstance(notes, list):
+        return notes
+    key = ai.verdict_key(pull, "+x\n")
+    return [
+        {**n, "message": f"{n['message']} {key}"}
+        if isinstance(n, dict) and isinstance(n.get("message"), str)
+        else n
+        for n in notes
+    ]
 
 
 class Api:
@@ -139,7 +156,7 @@ class Api:
         self.calls: list[str] = []
         self.model_calls = 0
 
-    def __call__(  # noqa: PLR0911 - one branch per endpoint of the fake API
+    def __call__(  # noqa: PLR0911, PLR0912 - one branch per endpoint
         self, method: str, path: str, body: Any = None, accept: str | None = None
     ) -> Any:
         self.calls.append(path)
@@ -158,28 +175,34 @@ class Api:
             return {"total_count": len(runs), "check_runs": runs}
         if "/annotations" in path:
             run_id = int(path.split("/check-runs/")[1].split("/", 1)[0])
-            return self.notes.get(run_id, [])
+            return with_key(self.notes.get(run_id, []), self.pull())
         if "/actions/runs/" in path and "/jobs?" in path:  # a job's id is its check run's id
             run_id = int(path.split("/actions/runs/")[1].split("/", 1)[0])
             return {"jobs": self.jobs.get(run_id, [{"id": run_id, "name": "ai-review"}])}
+        if "/pulls?" in path:  # no other pull request of the branch
+            return []
         if "/actions/runs/" in path:
             run_id = int(path.rsplit("/", 1)[1])
             return self.runs[run_id] if run_id in self.runs else actions_run()
         if path.endswith("/pulls/7"):
-            return {
-                "title": "t",
-                "body": "",
-                "labels": [{"name": n} for n in self.labels],
-                "head": {"sha": self.head},
-                "base": {"ref": self.base},
-                "user": {"login": "xomtra-bot"},
-            }
+            return self.pull()
         if "/pulls/7/files?" in path:
             return self.files if "page=1" in path else []
         # comments, events, reviews, commits: nothing there
         if "page=" in path:
             return []
         raise UnexpectedCallError(f"unexpected call {method} {path}")
+
+    def pull(self) -> dict[str, Any]:
+        return {
+            "title": "t",
+            "body": "",
+            "labels": [{"name": n} for n in self.labels],
+            "head": {"sha": self.head, "ref": "feature", "label": "o:feature"},
+            "created_at": "2026-12-01T09:00:00Z",
+            "base": {"ref": self.base},
+            "user": {"login": "xomtra-bot"},
+        }
 
 
 def drive(
@@ -218,7 +241,8 @@ def drive(
         return {**answer, "model": "fake", "tokens": (1, 1)}
 
     monkeypatch.setattr(ai, "github", api)
-    monkeypatch.setattr(ai, "review", fake_review)
+    # These tests count reviews, not their readers (ADR 143): test_ai_review_verdict_key.py.
+    monkeypatch.setattr(ai, "reviews", lambda pr, diff, _n: fake_review(ai.prompt(pr, diff)))
     status = ai.main()
     return status, capsys.readouterr().out
 
@@ -554,21 +578,21 @@ def test_an_acknowledged_green_is_not_kept_without_the_label(monkeypatch, capsys
 @pytest.mark.parametrize(
     ("labels", "files"),
     [
-        (["security"], []),
-        (["Security"], []),
         ([], [{"filename": ".github/workflows/ai-review.yml"}]),
-        ([], [{"filename": "scripts/ai_review.py"}]),
+        (["security"], [{"filename": ".github/CODEOWNERS"}]),
         ([], [{"filename": "docs/x.md", "previous_filename": ".github/workflows/x.yml"}]),
     ],
 )
-def test_a_strict_pr_never_keeps_a_verdict(monkeypatch, capsys, tmp_path, labels, files) -> None:
-    # A strict PR may change ai-review.yml, whose copy of the PR wrote the counts.
+def test_a_pr_that_changes_github_never_keeps_a_verdict(
+    monkeypatch, capsys, tmp_path, labels, files
+) -> None:
+    # It may change ai-review.yml, whose copy of the PR wrote the counts (ADR 143).
     api = green(labels=labels, files=files)
     status, out = drive(monkeypatch, capsys, tmp_path, api)
     assert reviewed_again(api, status, out)
 
 
-def test_an_unreadable_list_of_files_counts_as_strict(monkeypatch, capsys, tmp_path) -> None:
+def test_an_unreadable_list_of_files_keeps_nothing(monkeypatch, capsys, tmp_path) -> None:
     api = green(broken={"/pulls/7/files?": RuntimeError("HTTP 502")})
     status, out = drive(monkeypatch, capsys, tmp_path, api)
     assert reviewed_again(api, status, out)
@@ -672,18 +696,24 @@ def test_other_events_always_call_the_model(monkeypatch, capsys, tmp_path, event
     assert reviewed_again(api, status, out)
 
 
-def test_the_maintainers_review_with_the_review_off_passes_as_before(
+def test_the_maintainers_review_with_the_review_off_passes_an_ordinary_pr(
     monkeypatch, capsys, tmp_path
 ) -> None:
-    # Turned off on purpose: nothing is read and nothing kept.
-    api = green(checks={HEAD: [check(1, "failure")]}, notes={1: counts(high=1)})
+    # Turned off on purpose on an ordinary PR: only the PR and its files are read (is it
+    # strict? ADR 134 point 7B), no verdict is kept and the model is not called.
+    api = green(
+        checks={HEAD: [check(1, "failure")]},
+        notes={1: counts(high=1)},
+        files=[{"filename": "docs/a.md"}],
+    )
     monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
     monkeypatch.setenv("PR_NUMBER", "7")
     monkeypatch.setenv("XOMTRA_REVIEW_OFF", "true")
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     monkeypatch.setattr(ai, "github", api)
     assert ai.main() == 0
-    assert api.calls == []
+    assert api.model_calls == 0
+    assert all(p.endswith("/pulls/7") or "/pulls/7/files?" in p for p in api.calls)
 
 
 # --- 9. the workflow gives the job what it reads, and nothing more ------------------------

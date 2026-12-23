@@ -102,8 +102,9 @@ Assistant, see [xomtra with ha-mcp](setup/with-ha-mcp.md).
   yourself (Home Assistant, the sign-in provider such as Entra ID, certificates for
   access from the internet), two requests leave the installation:
   - the news request, on by default and can be turned off: once a day the admin GUI
-    downloads signed news from `news.xomtra.com`, sending only its version and edition
-    and an anonymous daily count mark, no ID ([news.md](setup/news.md));
+    downloads signed news from `news.xomtra.com`, sending only its version and edition,
+    no ID, and an anonymous daily count mark only when an administrator turned it on
+    ([news.md](setup/news.md));
   - the Open-Meteo weather archive, optional and off by default
     (`XOMTRA_OPEN_METEO_ENABLED`): it receives the home location rounded to about 1 km
     ([mcp-tools.md](setup/mcp-tools.md#outside-temperature-history-from-open-meteo)).

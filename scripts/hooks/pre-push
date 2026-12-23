@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stops a push that carries internal data (ADR 139). Turn it on once per clone:
+#   git config core.hooksPath scripts/hooks
+exec python3 "$(git rev-parse --show-toplevel)/scripts/leak_scan.py" --pre-push "$1"

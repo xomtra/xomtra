@@ -66,9 +66,16 @@ def test_same_floors_everywhere() -> None:
     values = [floors(p) for p in DOCKERFILES]
     assert all(v == values[0] for v in values), values
     # OpenSSL CVE-2026-107494/-124709 (#257), glibc CVE-2026-136270 (#295),
-    # shadow CVE-2026-150246 (#329; a version with an epoch, "1:").
-    required = {"libssl3t64", "openssl", "openssl-provider-legacy", "libc6", "libc-bin"}
-    required |= {"login.defs", "passwd"}
+    # shadow CVE-2026-150246 (login.defs, passwd).
+    required = {
+        "libssl3t64",
+        "openssl",
+        "openssl-provider-legacy",
+        "libc6",
+        "libc-bin",
+        "login.defs",
+        "passwd",
+    }
     assert set(values[0]) >= required
 
 
@@ -94,8 +101,6 @@ def test_floor_check_on_the_real_floors(tmp_path: Path, dockerfile: Path) -> Non
         ({"a": "1.1-9", "b": "1.2-1"}, False),
         ({"a": "1.2-1"}, False),
         ({}, False),
-        # An epoch outranks the upstream version; the floor splits at the first colon.
-        ({"a": "1:1.0-1", "b": "1.2-1"}, True),
     ],
 )
 def test_floor_check_cases(tmp_path: Path, installed: dict[str, str], ok: bool) -> None:
@@ -105,15 +110,33 @@ def test_floor_check_cases(tmp_path: Path, installed: dict[str, str], ok: bool) 
 
 @needs_dpkg
 @pytest.mark.parametrize(
-    ("installed", "ok"),
+    ("version", "ok"),
     [
         ("1:4.17.5-0+deb13u1", True),
-        ("1:4.17.6-1", True),
-        ("4.17.5-0+deb13u1", False),  # without the epoch: lower than any "1:" version
-        ("1:4.17.4-2+deb13u1", False),  # the vulnerable version of CVE-2026-150246
-        ("4.17.4-2+deb13u1", False),
+        ("1:4.17.5-0+deb13u2", True),
+        ("2:4.0-1", True),
+        ("1:4.17.4-2+deb13u1", False),  # the vulnerable shadow of CVE-2026-150246
+        ("4.17.9-1", False),  # no epoch is epoch 0, below epoch 1
+        ("0:9.9-1", False),
     ],
 )
-def test_floor_with_epoch(tmp_path: Path, installed: str, ok: bool) -> None:
-    rc = run_check(tmp_path, DOCKERFILES[0], "passwd:1:4.17.5-0+deb13u1", {"passwd": installed})
-    assert (rc == 0) is ok
+def test_floor_check_with_epoch(tmp_path: Path, version: str, ok: bool) -> None:
+    """A floor with an epoch (``pkg:1:ver``) splits at the first colon only, and the
+    epoch counts: the shadow floors 1:4.17.5-0+deb13u1 refuse 1:4.17.4 and epoch 0."""
+    for dockerfile in DOCKERFILES:
+        rc = run_check(
+            tmp_path / dockerfile.parent.name,
+            dockerfile,
+            "passwd:1:4.17.5-0+deb13u1",
+            {"passwd": version},
+        )
+        assert (rc == 0) is ok, (dockerfile, version)
+        assert (
+            run_check(
+                tmp_path / f"{dockerfile.parent.name}-gone",
+                dockerfile,
+                "passwd:1:4.17.5-0+deb13u1",
+                {},
+            )
+            == 1
+        )

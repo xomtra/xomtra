@@ -330,7 +330,7 @@ async def test_guidelines_travel_with_every_data_result(data: DataAccess) -> Non
         "query_sql": {"sql": "SELECT 1 AS one"},
     }
     for name, args in calls.items():
-        assert "Follow answer_guidelines in this result" in tools[name], name
+        assert "Follow answer_guidelines at the top level of this result" in tools[name], name
         assert "presence, sleep" not in tools[name], name
         result = await call(srv, name, **args)
         assert "Never invent data" in result["answer_guidelines"], name
@@ -338,7 +338,7 @@ async def test_guidelines_travel_with_every_data_result(data: DataAccess) -> Non
     # Every registered tool with house data is in the list above (a new one cannot ship
     # without guidelines unnoticed); whoami and server_info carry no house data.
     assert set(tools) - {"whoami", "server_info"} == set(calls) | {"ha_overview"}
-    assert "Follow answer_guidelines in this result" in tools["ha_overview"]
+    assert "Follow answer_guidelines at the top level of this result" in tools["ha_overview"]
     overview = await call(srv, "ha_overview")
     assert overview["answer_guidelines_set"] == "Default"
 

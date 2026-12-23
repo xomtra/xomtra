@@ -9,8 +9,9 @@ ARG CADDY_DNS_PLUGIN=github.com/caddy-dns/cloudflare@v0.2.4
 # Security floors for transitive Go modules ahead of the next Caddy release
 # (Trivy image scan). Drop an entry once Caddy ships the fixed version itself.
 ARG GO_MODULE_FLOORS="golang.org/x/net@v0.64.0 github.com/klauspost/compress@v1.20.2"
-# Go toolchain floor ahead of the next builder image (standard library CVEs in the scan);
-# the go command downloads this toolchain and the build fails if it is not available.
+# Go toolchain floor for the standard library ahead of the next builder image: the go
+# command fetches this release from the module proxy and verifies it against the
+# checksum database. Drop it once the builder image ships this Go or newer.
 ENV GOTOOLCHAIN=go1.27.5
 # The builder image sets XCADDY_SETCAP=1, which puts cap_net_bind_service on the built
 # binary. A binary with file capabilities cannot be executed under compose's
@@ -27,7 +28,7 @@ LABEL org.opencontainers.image.source="https://github.com/xomtra/xomtra" \
 # Security floors for Alpine packages ahead of the next Caddy base image (Trivy image
 # scan). The CI build cache reuses the `apk upgrade` layer, so a fix released after it
 # was cached only lands when this line changes. Drop an entry once the base ships it.
-ARG APK_FLOORS="libcrypto3>=3.5.9-r2 libssl3>=3.5.9-r2 busybox>=1.37.0-r33 busybox-binsh>=1.37.0-r33 ssl_client>=1.37.0-r33"
+ARG APK_FLOORS="libcrypto3>=3.5.9-r2 libssl3>=3.5.9-r2 busybox>=1.37.0-r35 busybox-binsh>=1.37.0-r35 ssl_client>=1.37.0-r35"
 # CI starts the image with cap_drop ALL to catch file capabilities on the binary.
 RUN apk upgrade --no-cache \
  && apk add --no-cache --upgrade ${APK_FLOORS} \

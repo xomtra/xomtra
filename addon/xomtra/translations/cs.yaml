@@ -18,10 +18,11 @@ configuration:
       upozornění, nové verze) a ukáže je v administraci. Posílá jen verzi a edici, žádné
       ID a nic z Home Assistantu. Vypnuto: nic se nestahuje.
   news_count:
-    name: Započítat instalaci anonymně
+    name: Povolit anonymní počítání
     description: >-
-      Jednou denně nese požadavek na novinky značku, aby šlo bez jakéhokoli ID spočítat
-      aktivní instalace podle verze. Vypnuto: novinky chodí dál, jen bez značky.
+      Povolí anonymní denní značku v požadavku na novinky. Posílá se, jen když správce
+      zaškrtne Anonymní denní počítání na kartě Novinky v adminu (výchozí vypnuto).
+      Vypnuto: nikdy se neposílá, novinky chodí dál.
   mcp_url:
     name: Adresa MCP
     description: >-

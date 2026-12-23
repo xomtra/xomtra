@@ -1,0 +1,41 @@
+# Threat model of the spike
+
+ADR 139, accepted 2026-12-22. It covers `spike/` only; the releases are described in
+[docs/security.md](../docs/security.md). The controls marked *planned* come with the code
+they protect and must be tested before real data is read.
+
+## What is protected
+
+1. Secrets: the token of the backup server, the account of the CMDB, keys of a model.
+2. Data of the sources: host names, addresses, owners, job texts.
+3. The sources themselves: xomtra never writes to them.
+4. The public repository, its CI logs and its issues.
+
+## Boundaries and controls
+
+| Threat | Control | State |
+|---|---|---|
+| Internal data in the public repository | scan before the push and in CI; only synthetic data here | in place |
+| Code of the spike in a release | test on images, workflows and imports | in place |
+| Writing to a source | the connector of the backup server only sends `GET` to a fixed list of paths | in place |
+| Writing to a source with its account | read only accounts, checked in a lab before real data | planned |
+| The token reaches another host or a log | HTTPS with a verified certificate and no switch to turn it off, no redirect, no proxy, no token in an error | in place |
+| A stolen token starts operations | an account that may only read the chosen reports, checked in a lab before real data | planned |
+| Forged or damaged answers of a source | checked against a contract: a missing column or a wrong type refuses the whole pull, an unknown column is dropped and reported; size, time and rows are limited | in place |
+| A report changed on the server | its definition is compared with a signed list before it is read | planned |
+| Text of a source steers a model (prompt injection) | texts are data in marked fields, instructions come only from the server; no tool acts on them | planned |
+| Access across the sources | a joined result needs access to both sources | planned |
+| Secrets among the data | a column next to a secret is dropped when a report is read | in place |
+| A column nobody understands is shown | a column without a confirmed meaning is shown to nobody; the contract marks it, the server has to follow | planned |
+| Data kept too long | raw 30 days, cleaned 365 days, deleted after the spike (ADR 140) | planned |
+| Mixing with a home installation | an installation of its own with its own lake, secrets and tokens, no public access | planned |
+
+## Rules for changes
+
+- A pull request with a secret, a network path, a role or untrusted text has the label
+  `security` and negative tests written by another session (ADR 104).
+- Real data is read only after ADR 138 to 141 are accepted, the lab checks have passed and
+  the maintainer has agreed for each source. An open finding of high severity stops it.
+
+Accepted for now: how a real model behaves with hostile texts of a source is not measured
+yet (ADR 136). Until then only the evaluation harness may read such data, no other client.
