@@ -27,6 +27,8 @@ they protect and must be tested before real data is read.
 | A report approved for its SQL reads something else | the database, the parameters, the plan of the query and the inputs of the page join the fingerprint before real data, when the lab has shown what a server returns; until then only a change during the pull is seen | planned |
 | The account of the connector changes reports | an account without that right, checked in a lab before real data | planned |
 | Text of a source steers a model (prompt injection) | texts are data in marked fields, instructions come only from the server; no tool acts on them | planned |
+| A model uses a tool or a view of another branch of the evaluation | the branches are roles of the server, which enforces them; the harness compares the tools and views before a run and passes on no other name. `branches.yaml` is in no release and gives nobody a role | in place |
+| Requests to a paid model pass the budget | the highest price is booked in a locked file before a request is sent; a missing or damaged file, or a price over the limit, stops the run | in place |
 | Access across the sources | a joined result needs access to both sources | planned |
 | The password of a database reaches another host | TLS with a verified certificate and name, only SCRAM, no setting from the environment weakens it | in place |
 | Secrets among the data | a column next to a secret is dropped when a report is read, and never asked of a database | in place |
