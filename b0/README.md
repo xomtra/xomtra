@@ -11,6 +11,7 @@ of the sources.
 | `data.py` | synthetic data: 15,000 clients, 365 days of jobs, 20,000 CMDB records, 20,000 files in 20 catalogs |
 | `k1_rights.py` … `k8_valid_run.py` | criteria K1 and K3 to K8, one line of JSON per result |
 | `ask()` in `b0lib.py` | foreign SQL: every function on a list, then only as the argument of `query()`, a single SELECT |
+| `ab_first.py` | the first query with the old and the new code in turns on one machine |
 | `netguard.py`, `net_check.sh`, `forward.py` | the query process on an internal Docker network, stops when it can reach more |
 | `egress.sh`, `egress_check.py` | the user of the query process reaches PostgreSQL and the object store only |
 | `negative/` | K2, independent negative tests, written by somebody else |
