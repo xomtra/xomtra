@@ -44,7 +44,8 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
     its next command, also in the middle of a catch-up or a long backfill, and is closed
     if the account was promoted meanwhile (`hacore/data_account.py`, ADR 126 D).
     A check without a clear answer refuses the connection too and is retried. A refused
-    token is not saved (audited as `admin:setup`, denied); a token stored before, or set
+    token is not saved (audited as `admin:setup`, denied; at a reset of the instance as
+    `admin:instance_reset`); a token stored before, or set
     in `.env`, stays unused, and the admin GUI, the diagnostics and the logs say why.
     Every place that connects without this check is pinned by
     `test_unchecked_connections_are_pinned`. The token still carries the rights of its

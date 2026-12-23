@@ -1,6 +1,7 @@
 """What the independent negative tests of #362 found, fixed since: by another session."""
 
 import contextlib
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -105,6 +106,24 @@ def test_a_lost_ledger_is_not_a_new_budget(path: Path, content: bytes | None) ->
     assert not path.exists() or path.read_bytes() == content
 
 
+def test_a_ledger_without_its_mark_is_not_made_again(path: Path) -> None:
+    Ledger.create(path, BUDGET).reserve("pilot", NANO)
+    before = path.read_bytes()
+    path.with_name(f"{path.name}.mark").unlink()
+    with pytest.raises(FileExistsError):
+        Ledger.create(path, BUDGET)
+    assert path.read_bytes() == before
+
+
+def test_a_file_without_a_header_and_with_a_mark_that_fits_is_none(path: Path) -> None:
+    Ledger.create(path, BUDGET)
+    path.write_bytes(b"\n" * 99)
+    fits = {"bytes": 99, "sha256": hashlib.sha256(b"\n" * 99).hexdigest()}
+    path.with_name(f"{path.name}.mark").write_text(json.dumps(fits), encoding="utf-8")
+    with pytest.raises(ValueError, match="not a ledger"):
+        Ledger(path, BUDGET)
+
+
 async def test_an_answer_that_passes_the_limit_does_not_count(fake: Fake, ledger: Ledger) -> None:
     """The count was too low: ten times the prompt, and the pilot is over its dollar."""
     ledger.reserve("pilot", NANO - 2_200_000)
@@ -135,6 +154,7 @@ ONE = {"id": 0, "phase": "pilot", "nano_usd": 900_000_000}
     ids=["phase", "third", "negative", "fraction", "bool", "text", "text-id"],
 )
 def test_more_damage_stops_the_run(path: Path, entries: list[dict[str, Any]]) -> None:
+    Ledger.create(path, BUDGET)
     path.write_text("".join(json.dumps(e) + "\n" for e in [HEADER, *entries]), encoding="utf-8")
     try:
         Ledger(path, BUDGET)

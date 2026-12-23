@@ -7,7 +7,8 @@ image, add-on or archive contains it and nothing of the product imports it
 
 - `synth/` makes a synthetic backup environment and CMDB (servers and the applications that
   need them, `synth/applications.py`) with known faults, and gives the backup tables
-  through a fake of the REST API of the backup server (`synth/api.py`).
+  through a fake of the REST API of the backup server (`synth/api.py`). `synth/testbed.py`
+  invents a CMDB around the clients of a real test server; its files stay out of git.
 - `common/contract.py` says what a dataset looks like and checks what a source sent.
 - `common/signed.py` reads the signed list of approved reports.
 - `commvault/client.py` reads the reports of a backup server, only with `GET`.
@@ -17,8 +18,12 @@ image, add-on or archive contains it and nothing of the product imports it
   deletes both when they are too old.
 - `daily.py` is the run of a day: delete what is too old, then pull and store each dataset.
 - `modules/` calculates over the tables of a source, in DuckDB: runs of a bad state
-  (`episodes.py`), success and RPO of backup jobs (`jobs.py`), hints which columns hold
-  personal data or a secret (`sensitivity.py`).
+  (`episodes.py`), success and RPO of backup jobs (`jobs.py`), links between clients and the
+  CMDB and what differs (`links.py`), the columns of an unknown source and how its tables
+  hang together (`profile.py`), hints which columns hold personal data or a secret
+  (`sensitivity.py`).
+- `server/` answers over MCP from the stored rows: views made from the contracts, one role
+  for each source and one for both, every call audited. The roles are in `policy.yaml`.
 
 Nothing here comes from a real installation: names are under `example.org`, addresses are
 documentation ranges. Report definitions and the mapping to the tables of a vendor are not

@@ -22,11 +22,12 @@ from hacore.ha_connection import HAConnection
 from hacore.ha_instance import Identity, fingerprint
 from xomtra_mcp.access import MemoryAccessStore
 from xomtra_mcp.admin import app as app_module
-from xomtra_mcp.admin import diagnostics
+from xomtra_mcp.admin import bootstrap, diagnostics
 from xomtra_mcp.admin.app import SESSION_COOKIE, AdminApp
+from xomtra_mcp.admin.bootstrap import MemoryBootstrapStore
 from xomtra_mcp.admin.config import AdminSettings
 from xomtra_mcp.admin.instance import MemoryAdminInstanceStore
-from xomtra_mcp.audit import MemoryAuditSink
+from xomtra_mcp.audit import AuditError, MemoryAuditSink
 from xomtra_mcp.ha_auth import HAUserDirectory
 from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA, running_fake_ha
 
@@ -69,6 +70,7 @@ class Gui:
         self.saved: list[str] = []
         self.wiped = 0
         self.audit = MemoryAuditSink()
+        self.codes = MemoryBootstrapStore()
         store = MemoryAdminInstanceStore()
         store.bind(Identity(fingerprint(["dev-a"]), "Home"), "http://home:8123", "connect", "x")
 
@@ -96,6 +98,7 @@ class Gui:
             audit=self.audit,
             instances=store,
             access=access,
+            codes=self.codes,
             wipe=wipe,
             reset_grace=0,
         )
@@ -163,6 +166,119 @@ async def test_promoted_between_the_question_and_the_reset(
     assert gui.admin.reset.task is None
     assert gui.wiped == 0
     assert gui.saved == []
+
+
+RUN = {"step": "run", "backup": "none", "word": "DELETE"}
+
+
+@pytest.mark.parametrize("step", ["ask", "backup", "final", "run", "no-such-step"])
+@pytest.mark.parametrize(
+    "case",
+    [
+        (ADMIN, "denied", "denied"),
+        ({**PLAIN, "is_owner": True}, "denied", "denied"),
+        (None, "allowed", "error"),
+        ("error", "allowed", "error"),
+    ],
+    ids=["admin", "owner", "no-account", "ha-error"],
+)
+async def test_every_refused_reset_is_audited_once_without_the_token(
+    fake_ha: tuple[FakeHA, str],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    step: str,
+    case: tuple[Any, str, str],
+) -> None:
+    fake, url = fake_ha
+    answer, decision, outcome = case
+    if answer == "error":
+        fake.errors[CHECK] = ("unauthorized", f"bad token {VALID_TOKEN}")
+    else:
+        fake.results[CHECK] = answer
+    gui = Gui(monkeypatch, HAConnection(url, VALID_TOKEN, "stored"))
+    with caplog.at_level(logging.DEBUG):
+        async with await gui.client() as client:
+            page = await client.post("/admin/instance/reset", data={**RUN, "step": step})
+    assert page.status_code == 502, page.text
+    assert (REFUSED in page.text) is (outcome == "denied")
+    assert [(r.tool, r.decision, r.outcome, r.subject, r.arguments) for r in gui.audit.records] == [
+        ("admin:instance_reset", decision, outcome, "u1", {"url": url, "step": step})
+    ]
+    assert gui.audit.records[0].error
+    assert VALID_TOKEN not in page.text + repr(gui.audit.records) + logs(caplog)
+    assert (gui.admin.reset.task, gui.wiped, gui.saved) == (None, 0, [])
+
+
+@pytest.mark.parametrize("answer", [ADMIN, None], ids=["admin", "unclear"])
+async def test_a_reset_is_refused_also_without_the_audit(
+    fake_ha: tuple[FakeHA, str],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    answer: Any,
+) -> None:
+    fake, url = fake_ha
+    fake.results[CHECK] = answer
+    gui = Gui(monkeypatch, HAConnection(url, VALID_TOKEN, "stored"))
+
+    async def unavailable(_record: Any) -> None:
+        raise AuditError("the audit is unavailable")
+
+    monkeypatch.setattr(gui.audit, "write", unavailable)
+    with caplog.at_level(logging.DEBUG):
+        async with await gui.client() as client:
+            page = await client.post("/admin/instance/reset", data=RUN)
+    assert page.status_code == 502, page.text
+    assert "Nothing changed." in page.text
+    assert "was not audited" in caplog.text
+    assert VALID_TOKEN not in page.text + logs(caplog)
+    assert (gui.admin.reset.task, gui.wiped, gui.saved) == (None, 0, [])
+
+
+async def test_a_refused_reset_with_the_setup_code_names_the_code_not_a_person(
+    fake_ha: tuple[FakeHA, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Data copied from another installation, nobody signed in: the sealed token and the
+    code stay out of the audit, and the code is not used up."""
+    fake, url = fake_ha
+    gui = Gui(monkeypatch, None)
+    code = gui.codes.issue(bootstrap.SETUP)
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=gui.app), base_url=BASE
+    ) as client:
+        data = {"code": code, "url": url, "token": VALID_TOKEN}
+        asked = await client.post("/admin/setup", data=data)
+        found = re.search(r"name=pending value='([^']+)'", asked.text)
+        assert found, asked.text
+        fake.results[CHECK] = ADMIN
+        form = {**RUN, "pending": found.group(1), "code": code}
+        page = await client.post("/admin/instance/reset", data=form)
+    assert page.status_code == 502, page.text
+    record = gui.audit.records[-1]
+    assert (record.tool, record.outcome) == ("admin:instance_reset", "denied")
+    assert (record.subject, record.roles) == ("setup-code", [])
+    for secret in (VALID_TOKEN, code, found.group(1)):
+        assert secret not in repr(gui.audit.records)
+    assert gui.codes.valid(code, bootstrap.SETUP)
+    assert (gui.wiped, gui.saved) == (0, [])
+
+
+async def test_a_stranger_reaches_neither_home_assistant_nor_the_audit(
+    fake_ha: tuple[FakeHA, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, url = fake_ha
+    fake.results[CHECK] = ADMIN
+    gui = Gui(monkeypatch, HAConnection(url, VALID_TOKEN, "stored"))
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=gui.app), base_url=BASE
+    ) as client:
+        page = await client.post("/admin/instance/reset", data=RUN)
+    assert page.status_code == 303
+    async with await gui.client() as client:
+        headers = {"Origin": "https://evil.example"}
+        page = await client.post("/admin/instance/reset", data=RUN, headers=headers)
+    assert page.status_code == 403
+    assert fake.received == []
+    assert gui.audit.records == []
 
 
 async def test_an_installation_with_an_admin_token_keeps_its_gui(

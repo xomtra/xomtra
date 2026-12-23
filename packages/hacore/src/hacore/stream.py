@@ -3,16 +3,23 @@
 On every (re)connect the stream
 
 1. subscribes to ``state_changed`` (events are buffered from now on),
-2. fills the gap since the newest stored state from the history API (catch-up),
-3. flushes the buffer to bronze every ``flush_interval`` seconds or ``max_buffer`` rows;
-   if the catch-up was interrupted, the buffer is dropped and the next one reads it.
+2. fills the gap since the newest state it stored live from the history API (catch-up),
+3. flushes the buffer to bronze every ``flush_interval`` seconds or ``max_buffer`` rows.
 
 Catch-up and events overlap on purpose; the bronze writer skips keys that already exist,
-so nothing is lost and nothing is duplicated. A catch-up older than the silver lookback
-(``restate_threshold``) is recorded in ``bronze.ingest_gaps``; a Dagster sensor then
-restates silver for that range (ADR 031). The gap that can be closed is limited by
-the recorder retention of Home Assistant (``purge_keep_days``, 10 days by default);
-data of longer outages is lost (xomtra takes data only from the running instance).
+so nothing is lost and nothing is duplicated.
+
+A state is stored as ``ha_live`` only when everything before it is stored too, so the
+newest ``ha_live`` state is where the next catch-up starts, also after a restart. States
+received while a catch-up is unfinished are stored as ``ha_catchup`` if it breaks off:
+they are kept, but the gap before them stays open. The newest state of any source would
+not do: history arrives in batches of entities, and a backfill may cover only a part.
+
+A catch-up older than the silver lookback (``restate_threshold``) is recorded in
+``bronze.ingest_gaps``; a Dagster sensor then restates silver for that range (ADR 031).
+The gap that can be closed is limited by the recorder retention of Home Assistant
+(``purge_keep_days``, 10 days by default); data of longer outages is lost (xomtra takes
+data only from the running instance).
 """
 
 from __future__ import annotations
@@ -53,6 +60,7 @@ from hacore.lake import LAKE_ALIAS
 logger = logging.getLogger(__name__)
 
 SOURCE_LIVE = "ha_live"
+# Received live while the gap before it was not filled yet (see the module docstring).
 SOURCE_CATCHUP = "ha_catchup"
 
 
@@ -110,6 +118,12 @@ class StateStream:
         self._lake_lock = asyncio.Lock()
         self._stop = asyncio.Event()
         self._exclude: frozenset[str] = frozenset()
+        # Everything before the buffered events is stored: they may be stored as live.
+        self._caught_up = False
+        # Of an unfinished catch-up: where its gap starts. Read up to: this process need
+        # not read it again. Both only save work; the lake alone decides after a restart.
+        self._gap_start: datetime | None = None
+        self._read_until: datetime | None = None
         self.written = 0
 
     # -- public ------------------------------------------------------------------
@@ -138,7 +152,8 @@ class StateStream:
             ) as err:
                 # Nothing is written until the connection is fixed or the data reset.
                 logger.warning("Stream paused: %s", err)
-                self._buffer.clear()
+                self._drop_buffer()
+                self._gap_start = self._read_until = None  # the data may have been reset
                 self._heartbeat()
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(self._stop.wait(), timeout=self._settings.paused_poll)
@@ -177,9 +192,9 @@ class StateStream:
 
     async def run_once(self) -> None:
         """One connection lifetime: subscribe, catch up, flush until disconnect/stop."""
+        self._caught_up = False
         if self._resolve is not None:
             self._url, self._token = await asyncio.to_thread(self._resolve)
-        caught_up = False
         async with data_connection(
             self._url, self._token, check_every=self._settings.account_check
         ) as ha:
@@ -189,20 +204,15 @@ class StateStream:
             try:
                 await self._refresh_exclusions(ha)
                 await self._catch_up(ha)
-                caught_up = True
                 await self._pump(ha)
             except DataAccountAdminError:
                 # Nothing more of a refused account is stored; what it received since the
                 # last flush comes from the history once the account is a plain one.
-                self._buffer.clear()
+                self._drop_buffer()
                 raise
             finally:
                 with contextlib.suppress(HAError, OSError, TimeoutError):
                     await unsubscribe()
-                if not caught_up:
-                    # Live states would move the newest stored state past the rest of the
-                    # gap; the next catch-up reads them from the history too.
-                    self._buffer.clear()
                 await self._flush()
 
     # -- internals ---------------------------------------------------------------
@@ -238,35 +248,67 @@ class StateStream:
             self._lake = None
 
     async def _catch_up(self, ha: HAClient) -> None:
+        now = datetime.now(UTC)
+        oldest = now - self._settings.max_catchup
         async with self._lake_lock:
-            watermark = await asyncio.to_thread(
-                lambda: bronze.state_watermark_us(self._connection(), self._alias)
+            newest, live = await asyncio.to_thread(self._stored_until, oldest)
+        if newest is None:
+            logger.info("No stored states yet: no catch-up (run the history backfill)")
+            self._gap_start = self._read_until = None
+            self._caught_up = True
+            return
+        known = [t for t in (live, self._read_until) if t is not None]
+        start = max(known) - self._settings.catchup_overlap if known else oldest
+        if start <= oldest:
+            logger.warning(
+                "No state stored live since %s; catching up only %s. A gap before that stays.",
+                oldest.isoformat(),
+                self._settings.max_catchup,
             )
-            now = datetime.now(UTC)
-            if watermark is None:
-                logger.info("No stored states yet: no catch-up (run the history backfill)")
-                return
-            start = us_to_datetime(watermark) - self._settings.catchup_overlap
-            if now - start > self._settings.max_catchup:
-                logger.warning(
-                    "Gap since %s exceeds the recorder retention; catching up only %s.",
-                    start.isoformat(),
-                    self._settings.max_catchup,
-                )
-                start = now - self._settings.max_catchup
-            lake = self._connection()
+            start = oldest
+        # A resumed catch-up belongs to the gap found first: silver needs all of it.
+        gap_start = self._gap_start = min(start, self._gap_start or start)
         result = await backfill_history(
-            ha, lake, start, now, exclude=self._exclude, alias=self._alias
+            ha,
+            self._connection(),
+            start,
+            now,
+            exclude=self._exclude,
+            alias=self._alias,
+            on_window=self._window_read,
         )
         written = result.written.get("states", 0)
         self.written += written
         logger.info("Catch-up from %s: %d states written", start.isoformat(), written)
-        if written and now - start > self._settings.restate_threshold:
+        # An earlier attempt, also one before a restart, may have written the rows.
+        filled = written > 0 or newest > (live or oldest)
+        if filled and now - gap_start > self._settings.restate_threshold:
             async with self._lake_lock:
                 await asyncio.to_thread(
-                    bronze.record_gap, self._connection(), start, now, written, alias=self._alias
+                    bronze.record_gap,
+                    self._connection(),
+                    gap_start,
+                    now,
+                    written,
+                    alias=self._alias,
                 )
-            logger.info("Gap recorded; silver will be restated from %s", start.isoformat())
+            logger.info("Gap recorded; silver will be restated from %s", gap_start.isoformat())
+        self._gap_start = None
+        self._caught_up = True
+        # The first live state marks the gap as filled for the next start.
+        await self._flush()
+
+    def _stored_until(self, oldest: datetime) -> tuple[datetime | None, datetime | None]:
+        """The newest stored state, and the newest one stored live since ``oldest``."""
+        con = self._connection()
+        newest = bronze.state_watermark_us(con, self._alias)
+        if newest is None:
+            return None, None
+        live = bronze.state_watermark_us(con, self._alias, source=SOURCE_LIVE, since=oldest)
+        return us_to_datetime(newest), None if live is None else us_to_datetime(live)
+
+    def _window_read(self, until: datetime) -> None:
+        self._read_until = until
 
     async def _pump(self, ha: HAClient) -> None:
         s = self._settings
@@ -289,24 +331,31 @@ class StateStream:
                 last_flush = now
                 self._heartbeat()
 
+    def _drop_buffer(self) -> None:
+        """Forget the buffered states. The next catch-up reads them again, so what arrives
+        until then has a gap before it."""
+        self._buffer.clear()
+        self._caught_up = False
+
     async def _flush(self) -> None:
         if not self._buffer:
             return
         if not self._may_write():
             # Dropped: the catch-up after the pause reads them from Home Assistant.
-            self._buffer.clear()
+            self._drop_buffer()
             raise DiskLowError("the lake's disk is too full")
         if self._gate is not None and not await asyncio.to_thread(self._gate.may_write):
             # The data's instance changed or a reset started (ADR 096): reconnect and
             # verify again; the catch-up re-reads what was buffered.
-            self._buffer.clear()
+            self._drop_buffer()
             raise DataResetError("the Home Assistant instance of the data changed")
         rows, self._buffer = self._buffer, []
+        source = SOURCE_LIVE if self._caught_up else SOURCE_CATCHUP
         async with self._lake_lock:
             try:
                 written = await asyncio.to_thread(
                     lambda: bronze.write_states(
-                        self._connection(), rows, source=SOURCE_LIVE, alias=self._alias
+                        self._connection(), rows, source=source, alias=self._alias
                     )
                 )
             except BaseException:

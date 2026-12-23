@@ -63,3 +63,20 @@ STORAGE = dataset(
     column("free_bytes"),
 )
 ALL = (CLIENTS, PLANS, JOBS, STORAGE)
+CI = Dataset(
+    "ci",
+    "cmdb.items",
+    "ci_id",
+    (
+        column("ci_id", TEXT),
+        column("name", TEXT, untrusted=True),
+        column("fqdn", TEXT, optional=True, untrusted=True),
+        column("ip", TEXT, optional=True),
+        column("os", TEXT, optional=True, untrusted=True),
+        column("owner", TEXT, PII, optional=True, untrusted=True),
+        column("status", TEXT),
+        column("backup_required", Type.BOOLEAN),
+        # Nobody has confirmed what people write here.
+        Column("description", TEXT),
+    ),
+)
