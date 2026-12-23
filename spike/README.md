@@ -8,6 +8,7 @@ image, add-on or archive contains it and nothing of the product imports it
 - `synth/` makes a synthetic backup environment and CMDB with known faults, and gives the
   backup tables through a fake of the REST API of the backup server (`synth/api.py`).
 - `common/contract.py` says what a dataset looks like and checks what a source sent.
+- `common/signed.py` reads the signed list of approved reports.
 - `commvault/client.py` reads the reports of a backup server, only with `GET`.
 - `rdbms/client.py` reads tables of a PostgreSQL database, only with an account that cannot
   write. Its tests start a server of their own and need its programs (`initdb`).
