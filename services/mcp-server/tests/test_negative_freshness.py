@@ -406,6 +406,7 @@ CLAUSE = "|".join(
 )
 NOTE = re.compile(
     rf"Data may be out of date: ({CLAUSE}) for {AGE}(; ({CLAUSE}) for {AGE})*\."
+    r"( For other parts it could not be checked\.)?"
     r"|How current the data are could not be checked\."
 )
 

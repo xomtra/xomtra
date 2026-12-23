@@ -395,6 +395,26 @@ def test_what_query_sql_asks_the_guard_for_is_pinned() -> None:
     assert _query_sql({m: ast.parse(t) for m, t in _sources().items()}) == QUERY_SQL
 
 
+# DataAccess.role_cursor hands out the role's cursor without the SQL guard: only fixed
+# statements of the server may run on it (ADR 135). Every place that takes it, the admin
+# GUI included; a new one fails here and needs its own negative test.
+ROLE_CURSOR = {("freshness.py", "Freshness._read")}
+
+
+def test_who_takes_the_role_cursor_is_pinned() -> None:
+    found = set()
+    for path in sorted(SRC.rglob("*.py")):
+        module = path.relative_to(SRC).as_posix()
+        for place, node, _ in _walk(ast.parse(path.read_text("utf-8"))):
+            if isinstance(node, ast.Attribute) and node.attr == "role_cursor":
+                found.add((module, place))
+            if isinstance(node, ast.Name) and node.id == "role_cursor":
+                found.add((module, place))  # taken by name, e.g. getattr or an alias
+            if isinstance(node, ast.Constant) and node.value == "role_cursor":
+                found.add((module, place))
+    assert found == ROLE_CURSOR
+
+
 # Anchors in data.py for the faults below.
 TOOLS = "    def ha_overview(self, access: Access) -> Row:\n"
 SEARCH = "        include_disabled: bool = False,\n        limit: int = 50,\n"

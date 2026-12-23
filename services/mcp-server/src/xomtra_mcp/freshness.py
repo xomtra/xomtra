@@ -143,6 +143,8 @@ def describe(parts: dict[str, Part], now: datetime) -> dict[str, Any]:
     out: dict[str, Any] = {"status": status, "parts": entries}
     if clauses:
         out["note"] = "Data may be out of date: " + "; ".join(clauses) + "."
+        if unknown:
+            out["note"] += " For other parts it could not be checked."
     elif unknown:
         out["note"] = "How current the data are could not be checked."
     return out
@@ -205,14 +207,19 @@ class Freshness:
 
     def _run(self, key: tuple[Any, ...], access: Access, flight: threading.Event) -> None:
         try:
-            raw = self._read(access)
-        except Exception as err:
-            logger.info("Data freshness not read: %s", type(err).__name__)
-            raw = {n: Part("unknown") for n in self._names(access)}
-        with self._lock:
-            self._cache[key] = (time.monotonic() + self._ttl, raw)
-            self._flights.pop(key, None)
-        flight.set()
+            try:
+                raw = self._read(access)
+            except Exception as err:
+                logger.info("Data freshness not read: %s", type(err).__name__)
+                raw = {n: Part("unknown") for n in self._names(access)}
+            with self._lock:
+                self._cache[key] = (time.monotonic() + self._ttl, raw)
+        finally:
+            # Also after a BaseException: no later call waits on a flight that never
+            # ends; without a cache entry the next call reads again.
+            with self._lock:
+                self._flights.pop(key, None)
+            flight.set()
 
     def parts(self, access: Access) -> dict[str, Part]:
         """The judged parts the role may see; read at most once per TTL per access. No
@@ -230,17 +237,6 @@ class Freshness:
         if raw is None:
             raw = {n: Part("unknown") for n in self._names(access)}
         return judge(raw, self._clock())
-
-    def peek(self, access: Access) -> dict[str, Part] | None:
-        """The cached parts without waiting (pages of the admin GUI, ADR 135 point 4):
-        None until a first read finished; an expired entry is refreshed in the
-        background."""
-        key = self._key(access)
-        with self._lock:
-            hit = self._cache.get(key)
-            if hit is None or hit[0] <= time.monotonic():
-                self._start(key, access)
-        return judge(hit[1], self._clock()) if hit is not None else None
 
     def field(self, access: Access, names: Iterable[str]) -> dict[str, Any] | None:
         """``data_freshness`` for a data tool: only when one of ``names`` is stale or
@@ -310,12 +306,16 @@ class Freshness:
                     return Part("stale", now - timedelta(days=days), beyond=True)
                 # Only times in the future: a wrong clock, the age is not known.
                 return Part("unknown" if cur.execute(anything).fetchone() else "not_yet")
-        except duckdb.BinderException:
-            # Only the run record of an older lake may lack a column; elsewhere it is
-            # an error, and the age must not silently stop being watched.
-            return Part("not_yet" if name == "analysis" else "unknown")
+        except duckdb.BinderException as err:
+            # Only the run record of an older lake may lack finding_type; any other
+            # missing column is an error, and the age must not silently stop being
+            # watched. The message decides only the status and is never logged.
+            older = name == "analysis" and "finding_type" in str(err)
+            return Part("not_yet" if older else "unknown")
         except duckdb.CatalogException:
-            return Part("not_yet")  # a table an older lake does not have yet
+            # Only the run record is read outside the views; an older lake may not have
+            # it yet. A view whose table is missing is never created (exists above).
+            return Part("not_yet" if name == "analysis" else "unknown")
         if last.tzinfo is None:
             last = last.replace(tzinfo=UTC)
         return Part("ok", last)

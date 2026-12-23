@@ -100,6 +100,17 @@ def test_describe_is_fixed_text_rounded() -> None:
     assert "T" not in str(out["parts"])  # no timestamps, only rounded ages
 
 
+def test_describe_stale_also_names_unchecked_parts() -> None:
+    out = describe(
+        {"states": Part("stale", NOW - timedelta(hours=5)), "catalog": Part("unknown")}, NOW
+    )
+    assert out["status"] == "stale"
+    assert out["note"] == (
+        "Data may be out of date: no new state change was stored for 5 hours."
+        " For other parts it could not be checked."
+    )
+
+
 def test_describe_unknown_and_not_yet() -> None:
     out = describe({"states": Part("unknown"), "analysis": Part("not_yet")}, NOW)
     assert out["status"] == "unknown"
@@ -172,7 +183,7 @@ def test_empty_lake_is_not_yet(tmp_path: Path) -> None:
 
 
 class _Broken:
-    def __init__(self, error: Exception) -> None:
+    def __init__(self, error: BaseException) -> None:
         self.error = error
         self.reads = 0
 
@@ -192,6 +203,21 @@ def test_any_read_failure_is_unknown_and_cached(error: Exception) -> None:
         assert field is not None
         assert field["status"] == "unknown"
     assert source.reads == 1  # the second call comes from the cache
+
+
+class _Halt(BaseException):
+    """Not an Exception: ends the reading thread past every except Exception."""
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_a_read_ended_by_a_base_exception_leaves_no_flight() -> None:
+    source = _Broken(_Halt())
+    fresh = Freshness(source, timeout=1)
+    for reads in (1, 2):
+        started = time.monotonic()
+        assert {p.status for p in fresh.parts(_access()).values()} == {"unknown"}
+        assert time.monotonic() - started < 1
+        assert source.reads == reads  # nothing cached, nothing left waiting
 
 
 class _Stuck:
@@ -290,7 +316,7 @@ def test_missing_time_column_is_unknown_except_in_the_run_record() -> None:
     cursor = _Cursor(
         {
             "states": duckdb.BinderException("no column"),
-            "analysis_run": duckdb.BinderException("no column"),
+            "analysis_run": duckdb.BinderException('column "finding_type" not found'),
         }
     )
     parts = Freshness(_Fake(cursor), clock=_at(timedelta(0))).parts(_access())
@@ -312,6 +338,24 @@ def test_hidden_time_column_leaves_the_part_out_and_has_its_own_cache() -> None:
     )
     assert "states" not in fresh.parts(hidden)
     assert "statistics" in fresh.parts(hidden)
+
+
+def test_renamed_run_time_of_the_run_record_is_unknown() -> None:
+    cursor = _Cursor({"analysis_run": duckdb.BinderException('column "run_at" not found')})
+    parts = Freshness(_Fake(cursor), clock=_at(timedelta(0))).parts(_access())
+    assert parts["analysis"].status == "unknown"
+
+
+def test_a_missing_table_is_unknown_except_the_run_record() -> None:
+    cursor = _Cursor(
+        {
+            "states": duckdb.CatalogException("no table"),
+            "analysis_run": duckdb.CatalogException("no table"),
+        }
+    )
+    parts = Freshness(_Fake(cursor), clock=_at(timedelta(0))).parts(_access())
+    assert parts["states"].status == "unknown"
+    assert parts["analysis"].status == "not_yet"
 
 
 def test_older_run_record_without_the_column_is_not_yet(tmp_path: Path) -> None:
@@ -362,6 +406,21 @@ def test_brief_warnings_always_fit() -> None:
     assert len(sentences) <= MAX_SENTENCES
     assert sentences[-2] == "The last analysis ran 3 days ago, so this may be out of date."
     assert sentences[-1] == "Home data may be out of date: nothing new was stored for 5 hours."
+
+
+def test_brief_warning_takes_the_place_of_ask_for_details() -> None:
+    """The speech stays short (ADR 135 point 6): with a warning the hint to ask for the
+    rest gives way, as it already did for a stale analysis."""
+    findings = [{"finding_type": "anomaly", "entity_name": f"E{i}", "score": 3.0} for i in range(5)]
+    counts = {"anomaly": 5}
+    plain = compose(findings, counts, period="day", last_run=NOW, now=NOW)
+    assert plain[-1] == "Ask for details to hear the rest."
+    warned = compose(
+        findings, counts, period="day", last_run=NOW, now=NOW, states_age=timedelta(hours=5)
+    )
+    assert "Ask for details to hear the rest." not in warned
+    assert warned[:-1] == plain[: len(warned) - 1]
+    assert warned[-1] == "Home data may be out of date: nothing new was stored for 5 hours."
 
 
 def test_brief_without_warnings_unchanged() -> None:

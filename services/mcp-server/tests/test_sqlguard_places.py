@@ -45,6 +45,9 @@ ROLE_CURSOR = {
     "list_views",
     "query_sql",
     "search_catalog",
+    # Fixed statements of the data freshness only (ADR 135); who takes it is pinned in
+    # test_negative_sqlguard_places.py.
+    "role_cursor",
 }
 # Who imports the guard, and what.
 GUARD_IMPORTS = {"data.py": {"sqlguard"}, "guard.py": {"SQLRejected"}}
@@ -300,7 +303,8 @@ def _sent(
 
 
 def test_every_data_tool_has_a_call_above() -> None:
-    assert {tool for tool, _, _ in CALLS} == ROLE_CURSOR - {"query_sql"}
+    """role_cursor takes no text of the caller (pinned in test_negative_sqlguard_places.py)."""
+    assert {tool for tool, _, _ in CALLS} == ROLE_CURSOR - {"query_sql", "role_cursor"}
 
 
 # The functions of the admin GUI that read the lake and take text of the signed-in admin.

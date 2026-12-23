@@ -54,7 +54,7 @@ about entities or views it may not see:
 | `weekly` | newest weekly snapshot | 8 days | `catalog_finding_weekly` |
 
 A result carries a top-level field `data_freshness` with `status` (`stale` or
-`unknown`), the parts with their status and age (hours, over 48 hours days) and a
+`unknown`), the parts with their status and age (in hours up to 48 hours, then in whole days) and a
 fixed sentence in `note`. `server_info` always carries it (also `ok`); a data tool only
 when a part it relies on lags: `query_sql` states, statistics and analysis;
 `get_timeseries` the source its values came from (states or statistics), only when the
