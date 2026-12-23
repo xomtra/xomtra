@@ -258,9 +258,8 @@ jobs:
           cache-to: type=gha,mode=max,scope=xomtra-caddy
       - name: Contents of the images (ADR 144)
         run: |
-          for image in xomtra-mcp xomtra-ingest xomtra-caddy; do
-            python3 scripts/ci/release_contents.py "$image" "$image:ci"
-          done
+          python3 scripts/ci/release_contents.py xomtra-mcp xomtra-mcp:ci \
+            xomtra-ingest xomtra-ingest:ci xomtra-caddy xomtra-caddy:ci
       - name: Scan images
         run: |
           for image in xomtra-mcp:ci xomtra-ingest:ci xomtra-caddy:ci; do

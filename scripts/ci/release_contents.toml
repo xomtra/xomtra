@@ -81,6 +81,8 @@ loose = [
   "/etc/s6-overlay/s6-rc.d/user/contents.d/mcp",
   "/etc/s6-overlay/s6-rc.d/user/contents.d/postgres",
   "/etc/s6-overlay/s6-rc.d/user/contents.d/worker",
+  "/etc/s6-overlay/s6-rc.d/user/type",
+  "/etc/s6-overlay/s6-rc.d/user2/type",
   "/etc/s6-overlay/s6-rc.d/worker/dependencies.d/init-databases",
   "/etc/s6-overlay/s6-rc.d/worker/run",
   "/etc/s6-overlay/s6-rc.d/worker/type",

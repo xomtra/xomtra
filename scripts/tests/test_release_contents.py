@@ -192,9 +192,9 @@ def test_ci_examines_every_published_image() -> None:
         assert "||" not in mine[0]["run"]
     published = {i["image"] for i in ci["jobs"]["publish"]["strategy"]["matrix"]["include"]}
     assert {re.sub(r"-(amd64|aarch64)$", "", i) for i in published} == set(LISTED["images"])
-    before = "".join(runs["build"] + runs["upgrade-addon"])
+    before = "\n".join(runs["build"] + runs["upgrade-addon"])
     for image in LISTED["images"]:
-        assert re.search(rf"(for image in|release_contents\.py)[^\n]* {image}\b", before)
+        assert re.search(rf"release_contents\.py[^;&|]* {image} {image}:ci\b", before)
     steps = ci["jobs"]["publish"]["steps"]
     order = [
         next(i for i, step in enumerate(steps) if word in str(step))

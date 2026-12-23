@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What a published image contains, compared with the maintainer's list (ADR 144 point 3).
 
-    python3 scripts/ci/release_contents.py xomtra-mcp <image reference>
+    python3 scripts/ci/release_contents.py xomtra-mcp <image reference> [...]
 
 Until Gate β no image contains the package ``commvault``, not even turned off, and its data
 sources and MCP tools are exactly those of ``release_contents.toml``. An item that is not on
@@ -63,6 +63,8 @@ SYSTEM = re.compile(
     r"|var/(?:lib/(?:dpkg|apt|pam|systemd)/|lib/shells\.state$|cache/|log/|spool/)"
     r"|(?:usr/)?lib/apk/|(?:proc|sys|dev)/|\.dockerenv$|root/\.[\w-]+$|etc/[^/]+$"
     r"|etc/(?:alternatives|apt|dpkg|pam\.d|security|ssl|systemd)/"
+    r"|etc/(?:default/locale$|rc[0-6S]\.d/|postgresql(?:-common)?/)|run/adduser$"
+    r"|var/lib/(?:postgresql/17/main|ucf)/|usr/share/(?:info/dir$|man/)"
     r"|usr/s?bin/(?:n?awk|pager|which|rmt|policy-rc\.d)$"
 )
 REGISTRATIONS = frozenset(
@@ -402,19 +404,25 @@ def examine(reference: str) -> tuple[list[str], dict[str, Items], dict[str, list
 
 
 def main() -> int:
-    image, reference = sys.argv[1:]
-    # One list for both architectures of the add-on.
-    image = re.sub(r"^(xomtra-addon)-(?:amd64|aarch64)$", r"\1", image)
+    names, references = sys.argv[1::2], sys.argv[2::2]
+    if not names or len(names) != len(references):
+        raise SystemExit("usage: release_contents.py <image> <reference> [...]")
     listed = tomllib.loads(LIST.read_text(encoding="utf-8"))
-    wrong, found, served = examine(reference)
-    wrong += check(image, found, served, listed)
-    for line in wrong:
-        print(f"::error::{image}: {line}")
-    if wrong:
+    failed = False
+    for name, reference in zip(names, references, strict=True):
+        # One list for both architectures of the add-on.
+        image = re.sub(r"^(xomtra-addon)-(?:amd64|aarch64)$", r"\1", name)
+        wrong, found, served = examine(reference)
+        wrong += check(image, found, served, listed)
+        for line in wrong:
+            print(f"::error::{image}: {line}")
+        if not wrong:
+            packages = ", ".join(sorted(set(found) - {""})) or "no package"
+            print(f"{image}: contents as listed ({packages})")
+        failed = failed or bool(wrong)
+    if failed:
         print(f"See {LIST.relative_to(ROOT)} and docs/releasing.md, Contents of the images.")
-        return 1
-    print(f"{image}: contents as listed ({', '.join(sorted(set(found) - {''})) or 'no package'})")
-    return 0
+    return int(failed)
 
 
 if __name__ == "__main__":
