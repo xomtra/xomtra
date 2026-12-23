@@ -8,3 +8,5 @@
 /.github/ @xomtra-admin
 /scripts/ @xomtra-admin
 /addon/xomtra/config.yaml @xomtra-admin
+# What the published images may contain until Gate β (ADR 144): sources and MCP tools.
+/scripts/ci/release_contents.toml @xomtra-admin
