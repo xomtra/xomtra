@@ -22,8 +22,8 @@ ORDER = [
 ]
 
 SECRET_WORDS = {
-    "apikey", "auth", "authcode", "certificate", "credential", "credentials", "hash", "key",
-    "passphrase", "passwd", "password", "private", "pwd", "salt", "secret", "sessionid", "token",
+    "apikey", "auth", "authcode", "bearer", "certificate", "cookie", "credential", "credentials", "hash", "key",
+    "otp", "passphrase", "passwd", "password", "pin", "private", "pwd", "salt", "secret", "sessionid", "token",
 }  # fmt: skip
 PERSON_WORDS = {
     "author", "birth", "contact", "creator", "email", "employee", "firstname", "initiated",
@@ -37,7 +37,7 @@ KEY_NEEDS = {"access", "api", "encryption", "master", "private", "ssh"}
 # long text would take minutes.
 SECRET_VALUES = {
     "private key": re.compile(r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----"),
-    "token (JWT)": re.compile(r"\beyJ[\w-]{8,2000}\.[\w-]{8,8000}\.[\w-]{8}"),
+    "token (JWT)": re.compile(r"\beyJ[\w-]{8,500}\.[\w-]{8,8000}\.[\w-]{8}"),
     "password in an address": re.compile(
         r"\b[a-z][a-z0-9+.-]{0,30}://[^\s/:@]{1,200}:[^\s/@]{1,200}@", re.I
     ),

@@ -66,7 +66,8 @@ def test_one_value_among_many_is_enough_and_does_not_show(
 ) -> None:
     found = hint("description", ["ordinary", value, "text"])
     assert found.sensitivity is expected
-    assert str(value) not in str(found.rules)
+    text = value.decode("latin-1") if isinstance(value, bytes) else str(value)
+    assert text not in str(found.rules)
 
 
 @pytest.mark.parametrize(
