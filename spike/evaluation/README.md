@@ -7,6 +7,8 @@ rules: [docs/evaluation/llm-answers.md](../../docs/evaluation/llm-answers.md).
 - `questions.py`: questions with a verified answer, how a reply is graded, fingerprints of a set.
 - `development.py`: 14 questions for the backup server and 14 for the CMDB with its
   applications, over the synthetic data; only for debugging and for the price of an answer.
+- `home.py`: a synthetic home with the nightly analyses done; `home_questions.py`: 14 questions
+  about it, for the branches with and without the findings.
 - `intervals.py`: the intervals of the results; `coverage.py` simulates how often they are right.
 - `harness.py`: asks a model one question with the tools of one branch; `branches.yaml` holds
   the branches as roles of the server, `prompt.txt` the instructions for the model.

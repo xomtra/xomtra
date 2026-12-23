@@ -22,7 +22,7 @@ from spike.evaluation.questions import CANNOT, COUNTED, Question, check_set, gra
 
 # The pilot also runs A3 on the synthetic home, to measure the price of its answers.
 PILOT = {"E-HA": {"A3"}}
-SYNTHETIC = "spike.synth "
+SYNTHETIC = ("spike.synth ", "hacore.synthetic ")
 # The connection or the instance, not the model: OSError has timeouts and lost connections,
 # RuntimeError is what the MCP client says without a session.
 OUTAGE = (OSError, MCPError, RuntimeError)

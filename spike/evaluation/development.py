@@ -35,10 +35,12 @@ def at(seconds: float) -> str:
     return datetime.fromtimestamp(seconds, UTC).strftime("%Y-%m-%d %H:%M UTC")
 
 
-class _Set:
-    def __init__(self, source: Any, shape: Shape) -> None:
+class QuestionSet:
+    """Numbers the questions of one source by their type."""
+
+    def __init__(self, source: Any, origin: str, role: str) -> None:
         self.source, self.questions = source, list[Question]()
-        self.origin = f"spike.synth {shape}"
+        self.origin, self.role = origin, role
 
     def add(
         self,
@@ -58,7 +60,7 @@ class _Set:
                 type=kind,
                 cluster=cluster,
                 text=text,
-                role=ROLE,
+                role=self.role,
                 expected=Expected(
                     reply=Reply(**reply), tolerance=tolerance, tolerance_seconds=seconds
                 ),
@@ -115,7 +117,7 @@ class _Backups:
 
 
 def backup_questions(made: dict[str, Tables], shape: Shape) -> list[Question]:
-    data, new = _Backups(made, shape), _Set("E-CV", shape)
+    data, new = _Backups(made, shape), QuestionSet("E-CV", f"spike.synth {shape}", ROLE)
     end, week, before = data.end, data.end - 7 * DAY, data.end - 14 * DAY
     now = f"It is {at(end)}. "
     span = f"from {at(week)} to now"
@@ -197,7 +199,7 @@ class _Cmdb:
         self.running = [a for a, row in self.apps.items() if row["status"] == "active"]
 
 
-def compare_applications(new: _Set, data: _Backups, cmdb: _Cmdb) -> None:
+def compare_applications(new: QuestionSet, data: _Backups, cmdb: _Cmdb) -> None:
     """Two applications with different answers, so that not every one is "equal"."""
     found: dict[str, str] = {}
     weeks = [data.end - n * 7 * DAY for n in range(3)]
@@ -215,7 +217,7 @@ def compare_applications(new: _Set, data: _Backups, cmdb: _Cmdb) -> None:
         new.add(3, app, text, category=answer)
 
 
-def explain_applications(new: _Set, data: _Backups, cmdb: _Cmdb) -> None:
+def explain_applications(new: QuestionSet, data: _Backups, cmdb: _Cmdb) -> None:
     """Applications with a single server to blame, each with another one."""
     events = {"failure_streak": "failing", "backup_stopped": "stopped"}
     planted = {f["client_id"]: events.get(f["kind"]) for f in data.faults if f["open"]}
@@ -237,7 +239,11 @@ def explain_applications(new: _Set, data: _Backups, cmdb: _Cmdb) -> None:
 
 
 def cmdb_questions(made: dict[str, Tables], shape: Shape) -> list[Question]:
-    data, cmdb, new = _Backups(made, shape), _Cmdb(made), _Set("E-CMDB", shape)
+    data, cmdb, new = (
+        _Backups(made, shape),
+        _Cmdb(made),
+        QuestionSet("E-CMDB", f"spike.synth {shape}", ROLE),
+    )
     now = f"It is {at(data.end)}. "
     items, apps, state, running = cmdb.items, cmdb.apps, cmdb.state, cmdb.running
     active = [i for i in items.values() if i["status"] == "active"]
