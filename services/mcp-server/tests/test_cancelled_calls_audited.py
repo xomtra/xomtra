@@ -1,6 +1,8 @@
 """A cancelled call leaves an audit record like any other (ADR 040)."""
 
 import asyncio
+import json
+import logging
 import threading
 import time
 from collections.abc import Callable
@@ -11,7 +13,7 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
 from xomtra_mcp import guard
-from xomtra_mcp.audit import AuditError, AuditRecord, MemoryAuditSink
+from xomtra_mcp.audit import AuditError, AuditRecord, MemoryAuditSink, PostgresAuditSink
 from xomtra_mcp.config import Settings
 from xomtra_mcp.server import create_server
 
@@ -125,3 +127,27 @@ async def test_an_audit_that_hangs_refuses_the_call(monkeypatch: pytest.MonkeyPa
     async with Client(server(data, HangingSink())) as client:
         with pytest.raises(ToolError, match="Audit is unavailable"):
             await asyncio.wait_for(client.call_tool("query_sql", {"sql": "SELECT 1"}), 5)
+
+
+async def test_a_cancelled_call_with_the_audit_database_down_is_in_the_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The JSON line is written before the database is asked, so the record is not lost."""
+    data, audit = SlowData(), PostgresAuditSink("host=127.0.0.1 port=1 dbname=none")
+    caplog.set_level(logging.INFO, logger="xomtra.audit")
+
+    def lines() -> list[dict[str, Any]]:
+        found = [r.getMessage() for r in caplog.records if r.name == "xomtra.audit"]
+        return [json.loads(m) for m in found if m.startswith("{")]
+
+    try:
+        async with Client(server(data, audit)) as client:
+            task = asyncio.create_task(client.call_tool("query_sql", {"sql": "SELECT 1"}))
+            await until(data.started.is_set)
+            await cancel(task)
+            await until(lambda: bool(lines()))
+    finally:
+        data.release.set()
+    (line,) = lines()
+    assert (line["tool"], line["outcome"], line["error"]) == ("query_sql", "error", "cancelled")
+    assert line["arguments"] == {"sql": "SELECT 1"}
