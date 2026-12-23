@@ -89,7 +89,7 @@ def test_a_class_only_rises() -> None:
     assert raised(NONE, hint("note", ["a@example.org"])) is PII
 
 
-def test_the_synthetic_sources_hold_one_personal_column_each() -> None:
+def test_the_synthetic_sources_hold_no_personal_column_but_the_owner() -> None:
     data = make(Shape())
     for tables in (data["commcell"], data["cmdb"]):
         found = {
@@ -98,7 +98,7 @@ def test_the_synthetic_sources_hold_one_personal_column_each() -> None:
             for name in {name for row in rows for name in row}
             if hint(name, [row.get(name) for row in rows]).sensitivity is not OPEN
         }
-        assert [name for _, name in found] == ["owner"]
+        assert {name for _, name in found} == {"owner"}
 
 
 def test_the_names_alone_find_what_the_contracts_say() -> None:
