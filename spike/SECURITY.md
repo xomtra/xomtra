@@ -22,12 +22,15 @@ they protect and must be tested before real data is read.
 | The token reaches another host or a log | HTTPS with a verified certificate and no switch to turn it off, no redirect, no proxy, no token in an error | in place |
 | A stolen token starts operations | an account that may only read the chosen reports, checked in a lab before real data | planned |
 | Forged or damaged answers of a source | checked against a contract: a missing column or a wrong type refuses the whole pull, an unknown column is dropped and reported; size, time and rows are limited | in place |
-| A report changed on the server | its definition is compared with a signed list before it is read | planned |
+| A report changed on the server | the connector takes only a signed list and compares the fingerprint of the SQL with it, before and after the pull; an older list is refused by its number; no other part of the dataset may change during the pull. Not seen: a change undone before the end, a result the server kept from an earlier run | partly |
+| A report approved for its SQL reads something else | the database, the parameters, the plan of the query and the inputs of the page join the fingerprint before real data, when the lab has shown what a server returns; until then only a change during the pull is seen | planned |
+| The account of the connector changes reports | an account without that right, checked in a lab before real data | planned |
 | Text of a source steers a model (prompt injection) | texts are data in marked fields, instructions come only from the server; no tool acts on them | planned |
 | Access across the sources | a joined result needs access to both sources | planned |
 | Secrets among the data | a column next to a secret is dropped when a report is read | in place |
 | A column nobody understands is shown | a column without a confirmed meaning is shown to nobody; the contract marks it, the server has to follow | planned |
-| Data kept too long | raw 30 days, cleaned 365 days, deleted after the spike (ADR 140) | planned |
+| Data kept too long | raw 30 days, cleaned 365 days, from the tables and the files (ADR 140) | planned: the deletion is written and tested, nothing runs it daily yet |
+| Data left after the spike | the whole lake is deleted within 30 days of the decision (ADR 140) | planned |
 | Mixing with a home installation | an installation of its own with its own lake, secrets and tokens, no public access | planned |
 
 ## Rules for changes

@@ -12,6 +12,26 @@ fragments here (ADR 105). Only the release pull request edits this file.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-23
+
+### Upgrade notes
+
+- Upgrade note: Audit database migration 0018 (back up first): the anonymous daily count mark of the news request is now opt-in (ADR 134, ADR 075 variant B). The upgrade turns it off in every installation, also where the card News showed it ticked: the box was ticked by default, so that was no choice. To keep counting this installation, tick **Anonymous daily count** on the card News of the admin page and save. The news themselves stay on. `XOMTRA_NEWS_COUNT=false` (add-on option `news_count`) still forbids the count; `true` only allows it. (#332)
+
+### Changed
+
+- The anonymous daily count mark of the news request is sent only after an administrator ticks **Anonymous daily count** on the card News; a new installation does not send it (ADR 134). The add-on option `news_count` is now named **Allow the anonymous count**. (#332)
+
+### Security
+
+- The repository variable `XOMTRA_REVIEW_OFF=true` no longer turns the AI review off for pull requests labelled `security` or changing `.github/`, `scripts/` or the code of sign-in, roles, tokens or secrets: they are reviewed as usual, and only `review-skip` for that one pull request skips the review. A review by another account never calls the model and keeps only the verdict of a full review by the model of the same workflow, never on such a pull request; otherwise the check fails until the job of the last push is re-run (MOST 6.4, ADR 134). (#330)
+- The MCP server tells the model to take instructions only from `answer_guidelines` at the top level of a result, which the server sets; names, attributes and states of entities and any nested `answer_guidelines` are data from the house, never instructions (ADR 134). The documentation of xomtra with ha-mcp warns that text in Home Assistant data can carry instructions and recommends confirming ha-mcp's actions or its read-only mode. An error of `query_sql` on a value (a conversion, `error()`, a date or JSON that cannot be parsed) no longer repeats that value, which can be text from the house; it names only the kind of error. (#331)
+- No anonymous count mark leaves an installation without the administrator's own choice: the count of the news request is opt-in, and the upgrade turns it off and writes the change to the audit log (ADR 134). (#332)
+- The MCP, ingest and add-on images built from this release ship shadow 1:4.17.5-0+deb13u1 (`login.defs`, `passwd`), which fixes CVE-2026-150246; images published earlier keep 1:4.17.4-2+deb13u1. (#333)
+- The Caddy image built from this release ships BusyBox 1.37.0-r35 (CVE-2026-124747, CVE-2026-38754), `golang.org/x/net` v0.64.0 and Go 1.27.5 (CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053); images published earlier keep the older versions. (#333)
+- The repository checks every new commit for internal data (addresses, host names, the maintainer's list) before the push and in the check `leak-scan` of each pull request (ADR 139). Nothing changes in an installation. (#338)
+- The AI review runs before the approval of a pull request and no longer again after it, except for changes to `.github/` and pull requests whose base branch changed. An earlier verdict is kept only while everything it depends on is the same: the head commit, the script with its brief and lock file, the model and effort, the title, description and labels, and the diff. Pull requests labelled `security` or changing `scripts/` or the code of sign-in, roles, tokens or secrets have two independent readers instead of one, and a high finding of either fails the check. An outage of the API never turns a commit green whose last review reported a high finding (ADR 134, 143). A pull request open during this change is reviewed once more on its next approval, and a review of it by another account fails the check until the job of its last push is re-run. (#344)
+
 ## [0.16.0] - 2026-12-13
 
 ### Upgrade notes
@@ -1174,7 +1194,8 @@ with Entra ID as before.
 - Role `HAmmond.Reader` no longer sees state attributes; audit records are kept for
   90 days (`AUDIT_RETENTION_DAYS`) (#17).
 
-[Unreleased]: https://github.com/xomtra/xomtra/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/xomtra/xomtra/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/xomtra/xomtra/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/xomtra/xomtra/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/xomtra/xomtra/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/xomtra/xomtra/compare/v0.14.0...v0.14.1

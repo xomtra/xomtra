@@ -62,6 +62,9 @@ IDENTITIES: dict[str, tuple[list[str], str]] = {
     "no role": ([], NONE),
     "unknown role": (["xomtra.Writer"], NONE),
     "role in another case": (["xomtra.admin"], NONE),
+    # Roles are never merged (ADR 126, 127), also with one xomtra does not know.
+    "two roles": ([ADMIN, READER], NONE),
+    "a known and an unknown role": ([READER, "xomtra.Writer"], NONE),
 }
 
 

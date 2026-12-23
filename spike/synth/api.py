@@ -50,7 +50,13 @@ class Report:
     guid: str
     dataset: str
     rows: list[Row]
+    sql: str
     trouble: Trouble = field(default_factory=Trouble)
+
+
+def made_up_sql(table: str) -> str:
+    """The SQL of a report is ours too, no table of a vendor is in it."""
+    return f"SELECT *\nFROM synthetic_{table}\nWHERE visible = 1"
 
 
 def column_type(rows: list[Row], name: str) -> str:
@@ -68,6 +74,7 @@ class FakeApi:
                 str(uuid.UUID(int=rng.getrandbits(128), version=4)),
                 str(uuid.UUID(int=rng.getrandbits(128), version=4)),
                 rows,
+                made_up_sql(table),
             )
             for table, rows in tables.items()
         }
@@ -150,10 +157,15 @@ def spoil(record: Row, trouble: Trouble) -> Row:
 
 def definition(report: Report) -> dict[str, Any]:
     dataset = {"dataSetName": report.name, "dataSetGuid": report.dataset}
+    item = {
+        "guid": report.dataset,
+        "dataSet": dataset,
+        "GetOperation": {"parameters": [], "sqlText": report.sql},
+    }
     return {
         "guid": report.guid,
         "report": {"customReportName": report.name},
-        "pages": [{"dataSets": {"dataSet": [{"guid": report.dataset, "dataSet": dataset}]}}],
+        "pages": [{"dataSets": {"dataSet": [item]}}],
     }
 
 

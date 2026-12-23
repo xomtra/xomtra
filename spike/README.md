@@ -8,7 +8,10 @@ image, add-on or archive contains it and nothing of the product imports it
 - `synth/` makes a synthetic backup environment and CMDB with known faults, and gives the
   backup tables through a fake of the REST API of the backup server (`synth/api.py`).
 - `common/contract.py` says what a dataset looks like and checks what a source sent.
+- `common/signed.py` reads the signed list of approved reports.
 - `commvault/client.py` reads the reports of a backup server, only with `GET`.
+- `common/store.py` keeps the rows in DuckLake: every pull, the history of each row, and
+  deletes both when they are too old.
 - `modules/` calculates over the tables of a source, in DuckDB: runs of a bad state
   (`episodes.py`), success and RPO of backup jobs (`jobs.py`).
 
