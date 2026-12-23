@@ -430,7 +430,7 @@ async def test_a_usage_that_cannot_be_stops_the_run(
 ) -> None:
     class Odd(Counted):
         async def respond(self, request: Request) -> Response:
-            return Response([YES], usage)
+            return Response([YES], usage, "end_turn")
 
     with pytest.raises(RunInvalid, match="usage"):
         await answer(fake, Odd(1000, []), ledger)

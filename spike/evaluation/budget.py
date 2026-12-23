@@ -15,6 +15,7 @@ from typing import Any, Literal, Self, TextIO
 from spike.evaluation.criteria import Budget
 
 type Phase = Literal["pilot", "test_runs"]
+type Entry = tuple[str, int, bool]  # phase, price, settled
 NANO = 1_000_000_000
 HEADER = {"ledger": "ADR-138", "version": 1}
 
@@ -70,7 +71,7 @@ class Ledger:
             "test_runs": round(budget.test_runs * NANO),
         }
         self._total = round((budget.total - budget.reserve) * NANO)
-        self._entries: list[tuple[str, int, bool]] = []  # phase, price, settled
+        self._entries: list[Entry] = []
         with self._open():
             pass
 
@@ -89,10 +90,17 @@ class Ledger:
             header, *lines = file.read().splitlines() or [""]
             if header != json.dumps(HEADER):
                 raise ValueError("not a ledger")
-            self._entries = []
-            for line in lines:
-                entry = json.loads(line)
-                self._apply(entry["id"], entry["phase"], entry["nano_usd"])
+            known, self._entries = self._entries, []
+            try:
+                for line in lines:
+                    entry = json.loads(line)
+                    self._apply(entry["id"], entry["phase"], entry["nano_usd"])
+            except Exception:
+                self._entries = known  # the next booking is compared with it again
+                raise
+            if not _follows(self._entries, known):
+                self._entries = known
+                raise ValueError("a ledger that lost what was booked")
             yield file
 
     def _apply(self, number: int, phase: str, amount: int) -> None:
@@ -136,6 +144,14 @@ class Ledger:
             self._write(file, number, phase, amount)
             if self._passed(phase):
                 raise BudgetExceeded(f"a request cost more than booked, over the limit of {phase}")
+
+
+def _follows(now: list[Entry], known: list[Entry]) -> bool:
+    """Nothing of what this ledger knew is gone or changed, but for a price that was missing."""
+    return len(now) >= len(known) and all(
+        new == old or (not old[2] and new[2] and new[0] == old[0])
+        for new, old in zip(now, known, strict=False)
+    )
 
 
 def _append(file: TextIO, entry: dict[str, Any]) -> None:
