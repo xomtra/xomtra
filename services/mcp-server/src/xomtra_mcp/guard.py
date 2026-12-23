@@ -57,6 +57,34 @@ NO_ROLE_INSTRUCTIONS = (
 TRUSTED_ROLE_IDPS = frozenset({"ha", "token", "dev"})
 
 
+class _AuditedCall:
+    """The audit record of one tool call and how it is stored."""
+
+    def __init__(self, audit: AuditSink, record: AuditRecord) -> None:
+        self.audit = audit
+        self.record = record
+        self.started = time.monotonic()
+
+    async def finish(self) -> None:
+        self.record.duration_ms = round((time.monotonic() - self.started) * 1000)
+        try:
+            # Shielded: a client that cancels while the record is written must not
+            # prevent it (ADR 040: every call leaves a record). Bounded: a store that
+            # hangs refuses the call like one that is down.
+            with anyio.fail_after(AUDIT_WRITE_SECONDS, shield=True):
+                await self.audit.write(self.record)
+        except (AuditError, TimeoutError) as err:
+            raise ToolError("Audit is unavailable, the call was refused") from err
+
+    async def finish_cancelled(self, error: str) -> None:
+        """The client gets no result, but the call is recorded like any other."""
+        self.record.outcome, self.record.error = "error", error
+        try:
+            await self.finish()
+        except ToolError:
+            logger.exception("A cancelled call was not stored in the audit")
+
+
 class PolicyMiddleware(Middleware):
     def __init__(
         self,
@@ -119,7 +147,7 @@ class PolicyMiddleware(Middleware):
         if result is None:
             return None
         ident, _ = await self._access()
-        if ident.roles:
+        if _one_role(ident):
             return result
         return result.model_copy(update={"instructions": NO_ROLE_INSTRUCTIONS})
 
@@ -131,7 +159,7 @@ class PolicyMiddleware(Middleware):
         """The same for the modern handshake (server/discover, N279-2)."""
         result = await call_next(context)
         ident, _ = await self._access()
-        if ident.roles:
+        if _one_role(ident):
             return result
         if isinstance(result, dict):
             return {**result, "instructions": NO_ROLE_INSTRUCTIONS}
@@ -160,31 +188,30 @@ class PolicyMiddleware(Middleware):
         context: MiddlewareContext[mt.CallToolRequestParams],
         call_next: CallNext[mt.CallToolRequestParams, ToolResult],
     ) -> ToolResult:
-        ident, access = await self._access()
+        ident = self.identity()
         name = context.message.name
-        record = AuditRecord(
-            tool=name,
-            decision="allowed",
-            outcome="ok",
-            arguments=clip_arguments(context.message.arguments),
-            subject=ident.subject,
-            username=ident.username,
-            roles=list(ident.roles),
-            client_id=_client_id(),
-            idp=ident.idp,
+        call = _AuditedCall(
+            self.audit,
+            AuditRecord(
+                tool=name,
+                decision="allowed",
+                outcome="ok",
+                arguments=clip_arguments(context.message.arguments),
+                subject=ident.subject,
+                username=ident.username,
+                client_id=_client_id(),
+                idp=ident.idp,
+            ),
         )
-        started = time.monotonic()
+        record, finish = call.record, call.finish
 
-        async def finish() -> None:
-            record.duration_ms = round((time.monotonic() - started) * 1000)
-            try:
-                # Shielded: a client that cancels while the record is written must not
-                # prevent it (ADR 040: every call leaves a record). Bounded: a store
-                # that hangs refuses the call like one that is down.
-                with anyio.fail_after(AUDIT_WRITE_SECONDS, shield=True):
-                    await self.audit.write(record)
-            except (AuditError, TimeoutError) as err:
-                raise ToolError("Audit is unavailable, the call was refused") from err
+        try:
+            ident, access = await self._access()
+        except asyncio.CancelledError:
+            record.decision = "denied"
+            await call.finish_cancelled("cancelled before the access check")
+            raise
+        record.roles = list(ident.roles)
 
         if not access.can_call(name):
             record.decision, record.outcome = "denied", "denied"
@@ -197,13 +224,9 @@ class PolicyMiddleware(Middleware):
         try:
             result = await call_next(context)
         except asyncio.CancelledError:
-            # The client cancelled the call or closed the connection: it gets no result,
-            # but the query may have run, so the call is recorded like any other.
-            record.outcome, record.error = "error", "cancelled"
-            try:
-                await finish()
-            except ToolError:
-                logger.exception("A cancelled call of %s was not audited", name)
+            # The client cancelled the call or closed the connection; the query may have
+            # run.
+            await call.finish_cancelled("cancelled")
             raise
         except Exception as err:
             # FastMCP wraps exceptions raised by a tool into ToolError (cause kept).
@@ -226,6 +249,11 @@ class PolicyMiddleware(Middleware):
         record.row_count = _row_count(result)
         await finish()
         return result
+
+
+def _one_role(ident: Identity) -> bool:
+    """Whether the caller has the one role an access has; roles are never merged."""
+    return len(set(ident.roles)) == 1
 
 
 def _client_id() -> str | None:

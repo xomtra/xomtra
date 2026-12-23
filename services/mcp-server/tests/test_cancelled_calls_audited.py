@@ -13,7 +13,14 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
 from xomtra_mcp import guard
-from xomtra_mcp.audit import AuditError, AuditRecord, MemoryAuditSink, PostgresAuditSink
+from xomtra_mcp.audit import (
+    AuditError,
+    AuditRecord,
+    MemoryAuditSink,
+    PostgresAuditSink,
+    storable_json,
+    storable_text,
+)
 from xomtra_mcp.config import Settings
 from xomtra_mcp.server import create_server
 
@@ -151,3 +158,23 @@ async def test_a_cancelled_call_with_the_audit_database_down_is_in_the_log(
     (line,) = lines()
     assert (line["tool"], line["outcome"], line["error"]) == ("query_sql", "error", "cancelled")
     assert line["arguments"] == {"sql": "SELECT 1"}
+
+
+@pytest.mark.parametrize(
+    ("value", "stored"),
+    [
+        ({"a": "x\0y", "\ud800": 1}, {"a": "x\ufffdy", "\ufffd": 1}),
+        ({"a": ["\U0001f600", "\\u0000", "\\ud800"]}, None),
+        (
+            {"a": float("nan"), "b": [float("-inf"), "\0"]},
+            {"a": "NaN", "b": ["-Infinity", "\ufffd"]},
+        ),
+    ],
+)
+def test_arguments_the_database_refuses_are_replaced(value: Any, stored: Any) -> None:
+    assert json.loads(storable_json(value)) == (value if stored is None else stored)
+
+
+def test_text_the_database_refuses_is_replaced() -> None:
+    assert storable_text("a\0b\udfff\U0001f600") == "a\ufffdb\ufffd\U0001f600"
+    assert storable_text(None) is None

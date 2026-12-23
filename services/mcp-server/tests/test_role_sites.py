@@ -27,7 +27,6 @@ SITES = {
         "guard.py",
         "roles = await self.entra_roles(ident) if self.entra_roles is not None else ()",
     ): 1,
-    ("guard.py", "roles=list(ident.roles),"): 1,
     ("ha_auth.py", '"roles": [],'): 1,
     ("ha_auth.py", '"roles": roles,'): 1,
     ("ha_auth.py", "roles = [state.effective_role] if allowed and state.effective_role else []"): 1,
