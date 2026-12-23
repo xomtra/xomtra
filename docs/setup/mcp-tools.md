@@ -51,7 +51,7 @@ role that may read `catalog_finding`:
 | --- | --- | --- | --- |
 | `statistics` | newest hourly statistic | 3 h 30 min | `statistics` |
 | `states` | newest state change | 2 h while the statistics lag too, otherwise 12 h (a quiet home) | `states` |
-| `analysis` | last run of the correlations | 36 h | `catalog_finding` |
+| `analysis` | oldest last run of correlations and of anomalies with change points | 36 h | `catalog_finding` |
 | `catalog` | newest catalog profile | 36 h | `catalog_entity` |
 | `weekly` | newest weekly snapshot | 8 days | `catalog_finding_weekly` |
 
@@ -65,8 +65,8 @@ latest week; `search_catalog` and `describe_entity` catalog and states. `ha_over
 `whoami` and `list_views` carry none. A part with nothing yet (a new installation) reads
 `not_yet` and gives no warning; a read that fails or takes over 2 seconds reads
 `unknown` and never fails the tool. The times are cached for 60 seconds per role. The
-field is a fact; a rule in the start profiles that tells the assistant to mention it
-follows with an upgrade of the audit database (ADR 135, part 2).
+field is a fact; the rule that tells the assistant to mention it is in the profile
+([answer-profiles.md](../answer-profiles.md#data-freshness)).
 
 A part whose time column the role may not see is left out like one whose view it may
 not read. One part that cannot be read reads `unknown` and keeps the others; times only

@@ -42,6 +42,8 @@ Security problems go to private vulnerability reporting, never to a public issue
 
 | What you see | Likely cause | What to do |
 | --- | --- | --- |
+| *The data are not current* at the top of the admin pages, *New data from Home Assistant are not processed* | Compare the cards on the Overview: *Last data state change* old too means nothing arrives (connection to Home Assistant, the stream, the disk above); only *Last processed …* old means the hourly job stops | Connection: Home Assistant › Connection; stream and disk: the rows above; hourly job: the log of `dagster-daemon`, then the diagnostics |
+| *The nightly analysis did not run* | The nightly job failed or did not start | *Limits of the analysis* on the Overview, the log of `dagster-daemon`; please report it with the diagnostics |
 | No findings | Too little data yet (about the first two weeks), analyses switched off, or low power | Overview; an empty result is a valid result when xomtra has too little evidence |
 | A finding is wrong | – | The [feedback form for findings](https://github.com/xomtra/xomtra/issues/new?template=2-analysis-feedback.yml) (mark it as a false alarm); it helps us measure it |
 | Times are off by an hour | Time zone | Data › Analysis parameters shows the time zone and where it comes from |
