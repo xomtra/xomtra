@@ -52,23 +52,18 @@ def reserved(ledger: Ledger, amount: Any) -> int | None:
 
 def test_two_runs_at_once_share_the_limit(path: Path) -> None:
     Ledger.create(path, BUDGET)
-    try:
-        first, second = Ledger(path, BUDGET), Ledger(path, BUDGET)
-    except (OSError, RuntimeError, ValueError):
-        return  # the second is refused: just as good
-    booked = [reserved(first, 6 * NANO // 10), reserved(second, 6 * NANO // 10)]
-    assert None in booked
+    first, second = Ledger(path, BUDGET), Ledger(path, BUDGET)
+    assert first.reserve("pilot", 6 * NANO // 10) is not None
+    with pytest.raises(BudgetExceeded):
+        second.reserve("pilot", 6 * NANO // 10)
+    assert Ledger(path, BUDGET).spent() == 6 * NANO // 10
 
 
 def test_two_runs_at_once_lose_no_booking(path: Path) -> None:
     Ledger.create(path, BUDGET)
-    try:
-        first, second = Ledger(path, BUDGET), Ledger(path, BUDGET)
-    except (OSError, RuntimeError, ValueError):
-        return
-    done = [n for n in (reserved(first, 9 * NANO // 10), reserved(second, 1)) if n is not None]
-    assert len(set(done)) == len(done)
-    assert Ledger(path, BUDGET).spent() >= 9 * NANO // 10
+    first, second = Ledger(path, BUDGET), Ledger(path, BUDGET)
+    assert first.reserve("pilot", 9 * NANO // 10) != second.reserve("pilot", 1)
+    assert Ledger(path, BUDGET).spent() == 9 * NANO // 10 + 1
 
 
 async def test_a_model_may_list_the_views(fake: Fake, ledger: Ledger) -> None:
@@ -105,11 +100,9 @@ def test_a_lost_ledger_is_not_a_new_budget(path: Path, content: bytes | None) ->
     path.unlink()
     if content is not None:
         path.write_bytes(content)
-    try:
-        again = Ledger(path, BUDGET)
-    except (OSError, ValueError, RuntimeError):
-        return
-    assert reserved(again, NANO) is None
+    with pytest.raises((OSError, ValueError)):
+        Ledger(path, BUDGET).reserve("pilot", NANO)
+    assert not path.exists() or path.read_bytes() == content
 
 
 async def test_an_answer_that_passes_the_limit_does_not_count(fake: Fake, ledger: Ledger) -> None:
@@ -208,7 +201,9 @@ async def test_a_query_that_does_not_say_what_it_read_stops_the_run(
 @pytest.mark.parametrize("name", [["query_sql"], {"a": 1}])
 async def test_a_name_that_is_no_text_is_no_tool(fake: Fake, ledger: Ledger, name: Any) -> None:
     found = await answer(fake, FakeModel([[call(name)], [YES]]), ledger)
-    assert found.end in {"answered", "model_error"}
+    assert found.end == "answered"
+    assert found.messages[2]["content"][0]["is_error"]
+    assert not fake.calls.names
 
 
 @pytest.mark.parametrize("block", [{"type": "text"}, {"type": "text", "text": None}])
