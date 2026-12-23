@@ -18,7 +18,8 @@ they protect and must be tested before real data is read.
 | Internal data in the public repository | scan before the push and in CI; only synthetic data here | in place |
 | Code of the spike in a release | test on images, workflows and imports | in place |
 | Writing to a source | the connector of the backup server only sends `GET` to a fixed list of paths | in place |
-| Writing to a source with its account | read only accounts, checked in a lab before real data | planned |
+| Writing to the database of a source | a read only session, and an account that owns something, may create something or may change a row is refused before the first row. Not seen: a function with the rights of its owner or with a connection of its own (`dblink`), the next value of a sequence the account may use, a granted right to change a setting of the server or a large object | in place |
+| Writing to the backup server with its account | a read only account, checked in a lab before real data | planned |
 | The token reaches another host or a log | HTTPS with a verified certificate and no switch to turn it off, no redirect, no proxy, no token in an error | in place |
 | A stolen token starts operations | an account that may only read the chosen reports, checked in a lab before real data | planned |
 | Forged or damaged answers of a source | checked against a contract: a missing column or a wrong type refuses the whole pull, an unknown column is dropped and reported; size, time and rows are limited | in place |
@@ -30,7 +31,8 @@ they protect and must be tested before real data is read.
 | A model uses a tool or a view of another branch of the evaluation | the branches are roles of the server, which enforces them; the harness compares the tools and views before a run and passes on no other name. `branches.yaml` is in no release and gives nobody a role. Of what a tool reads the harness sees only the views of `query_sql` and `list_views`; that a branch stayed the same during a run is for the runner to check | partly |
 | Requests to a paid model pass the budget | the highest price is booked in a locked file before a request is sent, one request for each booking and no silent repeat; an answer of another model or with another price stops the run, so does a missing or damaged file. A mark next to it, or in another folder, shows a file that went back to an older copy. Not seen: both brought back together, such as with the whole machine; the limit set on the key at the provider is the last stop | partly |
 | Access across the sources | a joined result needs access to both sources | planned |
-| Secrets among the data | a column next to a secret is dropped when a report is read | in place |
+| The password of a database reaches another host | TLS with a verified certificate and name, only SCRAM, no setting from the environment weakens it | in place |
+| Secrets among the data | a column next to a secret is dropped when a report is read, and never asked of a database | in place |
 | A column nobody understands is shown | a column without a confirmed meaning is shown to nobody; the contract marks it, the server has to follow | planned |
 | Data kept too long | raw 30 days, cleaned 365 days, from the tables and the files (ADR 140) | planned: the deletion is written and tested, nothing runs it daily yet |
 | Data left after the spike | the whole lake is deleted within 30 days of the decision (ADR 140) | planned |

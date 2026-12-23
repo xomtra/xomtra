@@ -33,7 +33,7 @@ _migrations = base._migrations
 
 BODY = (
     "## Summary\n\nx\n\n## Definition of done\n\n- [x] Tests\n\n## Security impact\n\nNo.\n"
-    "\nReview rounds: 0\n"
+    "\nReview rounds: 0\n\nRisk evidence: no code of phases M3, M4, M5 or M7 since v0.11.0\n"
 )
 
 

@@ -29,7 +29,8 @@ from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption,
 from cryptography.x509.oid import NameOID
 
 from spike.common.contract import Column, ContractError, Dataset, Sensitivity, Type
-from spike.commvault.client import Limits, Pull, ReportApi, SourceError
+from spike.common.source import Pull, SourceError
+from spike.commvault.client import Limits, ReportApi
 from spike.synth.tests.signing import approve
 
 TOKEN = "token-that-must-stay-here"
