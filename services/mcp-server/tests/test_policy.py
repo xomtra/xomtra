@@ -36,12 +36,31 @@ def test_reader_and_admin() -> None:
     assert reader.columns_hidden_in("states") == ["attributes"]
     assert reader.columns_hidden_in("entities") == []
 
-    both = POLICY.access_for(ident("xomtra.Reader", "xomtra.Admin"), KNOWN_VIEWS)
-    assert both.entity_allowed("person.jana")  # only what every role denies stays denied
-    assert both.can_call("ha_overview")
-    assert both.allowed_views == sorted(KNOWN_VIEWS)
-    assert both.max_rows == 10000
-    assert both.columns_hidden_in("states") == []  # Admin sees attributes
+
+def test_roles_are_never_merged() -> None:
+    """One access has one role (ADR 126, 127): with a second role, one that lacks a view
+    would show the columns and entities the first one hides there."""
+    policy = Policy.parse(
+        {
+            "roles": {
+                "A": {
+                    "tools": ["query_sql"],
+                    "views": ["states"],
+                    "deny_entities": ["person.*"],
+                    "hide_columns": {"states": ["attributes"]},
+                },
+                "B": {"tools": ["query_sql"], "views": ["entities"]},
+            }
+        }
+    )
+    for roles in (("A", "B"), ("B", "A"), ("A", "Unknown")):
+        access = policy.access_for(ident(*roles), KNOWN_VIEWS)
+        assert access.allowed_views == [], roles
+        assert not access.can_call("query_sql"), roles
+        assert access.can_call("whoami"), roles
+    same = policy.access_for(ident("A", "A"), KNOWN_VIEWS)
+    assert same.columns_hidden_in("states") == ["attributes"]
+    assert not same.entity_allowed("person.jana")
 
 
 def test_unknown_role_ignored() -> None:

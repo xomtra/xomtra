@@ -188,7 +188,9 @@ the access is not confirmed or has no stored role; the stored role if the owner 
 ago (then none). An HA administrator's sign-in to the admin GUI lists it. The add-on
 (Ingress) lists it through the Supervisor and has no deadlines. Tokens without an owner
 (issued before ADR 097 B, or later without a sign-in in development) keep their fixed
-role and end 30 days after the upgrade or their issue at the latest.
+role and end 30 days after the upgrade or their issue at the latest. Roles are never
+merged: an identity with more than one role, even one xomtra does not know, may only
+call `whoami` (`test_roles_are_never_merged`).
 
 **Allowed platforms** (ADR 126 O14). The page **AI assistants → Allowed platforms**
 (admin only) keeps the exact callback hosts whose OAuth connectors may be confirmed
@@ -402,11 +404,17 @@ text of the admin pass it only as a parameter (`test_text_of_the_admin_is_a_para
 
 ## 5. Audit (ADR 040)
 
-Every tool call, allowed or denied, is one record: who (subject, identity provider, roles,
-OAuth client), which tool and arguments, the decision, the outcome, rows and duration
-(`audit.py`). Records go to the log as JSON lines and to `audit.tool_call` in Postgres,
-where the MCP role may only `INSERT`. Writing is **fail-closed**: if the record cannot be
-stored, the caller gets an error instead of the data.
+Every tool call, allowed or denied, is one record: who (subject, identity provider,
+roles, OAuth client), which tool and arguments, the decision, the outcome, rows and
+duration (`audit.py`). Records go to the log as JSON lines and to `audit.tool_call` in
+Postgres, where the MCP role may only `INSERT`. Writing is **fail-closed**: if the
+record cannot be stored within 15 seconds, the caller gets an error instead of the data.
+A call the client cancels, or whose connection it closes, is recorded too: outcome
+`error`, error `cancelled`; so is a call whose access check fails, with the kind of the
+error. If the database is down when a call is cancelled, only the log has the record.
+Characters Postgres cannot store (NUL, half of a surrogate pair) are replaced in the
+record, and records are written by a thread of their own, so running queries do not hold
+them up.
 
 The table also holds events that are no tool call: admin GUI actions (`admin:<action>`)
 and database events (`access:<event>`, such as `access:token_without_owner`, the end of

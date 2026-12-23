@@ -192,7 +192,8 @@ def simulate_alpha_power(
 
         def rate(scale: float, latent: FloatArray = latent) -> FloatArray:
             noisy = latent + rng.normal(scale=scale, size=len(latent))
-            return np.searchsorted(cuts, noisy).astype(float) + 1
+            rating: FloatArray = np.searchsorted(cuts, noisy).astype(float) + 1
+            return rating
 
         humans = np.column_stack([rate(true_noise) for _ in range(raters)])
         consensus = np.round(np.median(humans, axis=1))
