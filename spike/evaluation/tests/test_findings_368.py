@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from spike.evaluation import runner
 from spike.evaluation.budget import NANO, BudgetExceeded, Ledger
 from spike.evaluation.harness import RunInvalid
 from spike.evaluation.runner import run
@@ -93,16 +94,16 @@ async def test_every_run_that_paid_gives_its_record(
 async def test_a_summary_that_fails_does_not_lose_the_run(
     opened: Opened,  # noqa: F811
     ledger: Ledger,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """All questions about one client: no interval. Known before the first request."""
-    one = [q.model_copy(update={"cluster": "c"}) for q in BACKUPS]
-    model = Knows()
-    try:
-        record = await run(opened(home("A3"), questions=one), model, CRITERIA, ledger, PRICE)
-    except RunInvalid:
-        assert model.requests == []
-    else:
-        assert len(record["answers"]) == len(BACKUPS)
+    def fail(*_: Any) -> None:
+        raise ZeroDivisionError("summary")
+
+    monkeypatch.setattr(runner, "summary", fail)
+    record = await run(opened(home("A3")), Knows(), CRITERIA, ledger, PRICE)
+    assert (record["valid"], record["problem"]) == (False, "ZeroDivisionError: summary")
+    assert len(record["answers"]) == len(BACKUPS)
+    assert record["stopped_at"] is None  # every question has its answer
 
 
 async def test_a_fault_of_the_code_is_no_outage(
@@ -124,8 +125,11 @@ async def test_the_record_tells_the_try_that_ended_the_run(
     ledger: Ledger,  # noqa: F811
 ) -> None:
     record = await run(opened(home("A3")), Knows(Outage(3, 4)), CRITERIA, ledger, PRICE)
-    asked = {q.id for q in BACKUPS} - {a["question"] for a in record["answers"]}
-    assert any(name in str({**record, "answers": []}) for name in asked)
+    stopped = record["stopped_at"]
+    assert len(record["answers"]) == 2
+    assert stopped["question"] in {q.id for q in BACKUPS}
+    assert stopped["question"] not in {a["question"] for a in record["answers"]}
+    assert (stopped["branch"], stopped["repetition"], stopped["retries"]) == ("A3", 1, 1)
 
 
 async def test_one_cluster_does_not_start(
