@@ -23,7 +23,7 @@ SHAPES = {
     1: ("number",),
     2: ("number", "category"),
     3: ("number", "category"),
-    4: ("number", "ids"),
+    4: ("number", "category", "ids"),  # a day is a category
     5: ("yes", "ids"),
     6: ("cause",),
 }
