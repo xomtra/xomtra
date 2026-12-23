@@ -41,7 +41,9 @@ CLIENTS = frozenset(
     socket _socket ctypes socketserver http.server http.client urllib.request ftplib imaplib
     poplib smtplib xmlrpc.client sqlite3 multiprocessing.connection subprocess httpx httpx2
     requests urllib3 aiohttp websockets psycopg psycopg2 asyncpg pyodbc pymssql sqlalchemy
-    fastmcp.Client fastmcp.client mcp.client
+    fastmcp.Client fastmcp.client mcp.client _ctypes _sqlite3 _posixsubprocess
+    _multiprocessing multiprocessing.managers xmlrpc.server wsgiref.simple_server
+    urllib.robotparser dbm.sqlite3 pty webbrowser
     """.split()  # noqa: SIM905 - one word per name reads better
 )
 # Calls that reach out without such an import, and statements DuckDB reads elsewhere with.
@@ -50,7 +52,8 @@ CALLS = frozenset(
     open_connection open_unix_connection create_connection create_datagram_endpoint
     create_subprocess_exec start_server start_unix_server create_subprocess_shell popen
     posix_spawn posix_spawnp execv execve execvp execvpe execl execle execlp execlpe spawnv
-    spawnve spawnvp spawnvpe spawnl spawnle spawnlp spawnlpe
+    spawnve spawnvp spawnvpe spawnl spawnle spawnlp spawnlpe subprocess_exec
+    subprocess_shell forkpty get_server_certificate
     """.split()  # noqa: SIM905 - one word per name reads better
 )
 SQL_CLIENT = re.compile(
@@ -278,6 +281,9 @@ def scan_module(name: str, source: str, own: set[str], found: Items) -> None:
             # The package alone reaches its modules once another module has loaded them.
             if f"{imported}.".startswith(f"{client}.") or imported == client.split(".")[0]:
                 found["clients"].add(f"{name}: {client}")
+        # The package of these is everywhere and does not reach out.
+        if imported == "os.system" or f"{imported}.".startswith("logging.handlers."):
+            found["clients"].add(f"{name}: {imported}")
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute | ast.Name):
             word = node.attr if isinstance(node, ast.Attribute) else node.id

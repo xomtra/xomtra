@@ -401,6 +401,7 @@ libraries = [
 clients = [
   "xomtra_ingest.analysis_store: psycopg2",
   "xomtra_ingest.isolated: multiprocessing.connection",
+  "xomtra_ingest.isolated: multiprocessing.managers",
   "xomtra_ingest.worker: psycopg2",
 ]
 tables = [
