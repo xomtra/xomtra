@@ -166,6 +166,19 @@ after the next hourly ingest). Removing `xomtra_no_ingest` later backfills only 
 HA recorder still keeps (its retention, 10 days by default). Who sees what over MCP
 stays with `policy.yaml`.
 
+Whether states of a labelled entity are stored shows this query (an administrator over
+MCP, `query_sql`):
+
+```sql
+SELECT s.entity_id, count(*) AS states, max(s.last_updated) AS newest
+FROM states s JOIN entities e USING (entity_id)
+WHERE list_contains(e.label_ids, 'xomtra_no_ingest')
+GROUP BY 1
+```
+
+States from before you set the label are expected. The data of a single entity cannot be
+deleted; the rows leave with the retention of the states.
+
 ## 6. Operations
 
 | Task | Command (in `dagster-daemon`) |
