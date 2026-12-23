@@ -1560,6 +1560,37 @@ def drop_other_windows(
     return removed
 
 
+#: Parts of the nightly analysis whose last run counts for how current the findings are
+#: (ADR 135 point 1): the oldest of them is the age of the analysis.
+REQUIRED_RUNS = ("correlation", "anomaly")
+
+
+def record_done(
+    con: duckdb.DuckDBPyConnection,
+    *,
+    finding_type: str,
+    window_days: int,
+    now: datetime,
+    alias: str = LAKE_ALIAS,
+) -> None:
+    """Record that a part of the nightly analysis other than the correlations finished,
+    also when it was switched off (ADR 135 point 1). Only the type, window and time;
+    readers of the correlation record filter on ``finding_type = 'correlation'``."""
+    ensure_schema(con, alias)
+    t = f"{alias}.{SCHEMA}.{RUN}"
+    con.execute("BEGIN TRANSACTION")
+    try:
+        con.execute(f"DELETE FROM {t} WHERE finding_type = $type", {"type": finding_type})
+        con.execute(
+            f"INSERT INTO {t} (finding_type, window_days, run_at) VALUES ($type, $window, $now)",
+            {"type": finding_type, "window": window_days, "now": now},
+        )
+        con.execute("COMMIT")
+    except Exception:
+        con.execute("ROLLBACK")
+        raise
+
+
 def write_run(
     con: duckdb.DuckDBPyConnection,
     *,

@@ -63,7 +63,9 @@ _SQL: dict[str, tuple[str, str, str, str, int]] = {
     "statistics": ("statistics", "statistics", "period_start", "period = 'hour'", 14),
     # The time of a run is a schedule, not activity of entities; it accompanies only
     # findings the role may read (as in get_brief).
-    "analysis": ("catalog_finding", "", "run_at", "finding_type = 'correlation'", 60),
+    # The oldest of the last runs of the required parts (correlations, anomalies and
+    # change points): a part that failed keeps the analysis stale (oldest_run).
+    "analysis": ("catalog_finding", "", "run_at", "", 60),
     "catalog": ("catalog_entity", "catalog_entity", "profiled_at", "", 60),
     "weekly": ("catalog_finding_weekly", "catalog_finding_weekly", "snapshot_at", "", 60),
 }
@@ -73,6 +75,17 @@ def run_record() -> str:
     """The run record of the analysis, the one table read outside the role's views: an
     aggregate time (pinned in test_negative_brief.py)."""
     return f"{LAKE_ALIAS}.catalog.analysis_run"
+
+
+def oldest_run() -> str:
+    """The oldest of the last runs per required part, as a source with ``run_at``: an
+    aggregate of the run record, no entity (ADR 135 point 1). A lake whose run record
+    has no ``finding_type`` yet reads ``not_yet``."""
+    return (
+        "(SELECT min(last_run) AS run_at FROM (SELECT max(run_at) AS last_run FROM "  # noqa: S608 - fixed table name
+        + run_record()
+        + " WHERE finding_type IN ('correlation', 'anomaly') GROUP BY finding_type))"
+    )
 
 
 def judge(raw: dict[str, Part], now: datetime) -> dict[str, Part]:
@@ -253,6 +266,17 @@ class Freshness:
             raw = {n: Part("unknown") for n in self._names(access)}
         return judge(raw, self._clock())
 
+    def peek(self, access: Access) -> dict[str, Part] | None:
+        """The cached parts without waiting (pages of the admin GUI, ADR 135 point 4):
+        None until a first read finished; an expired entry is refreshed in the
+        background, one read at a time per access."""
+        key = self._key(access)
+        with self._lock:
+            hit = self._cache.get(key)
+            if hit is None or hit[0] <= time.monotonic():
+                self._start(key, access)
+        return judge(hit[1], self._clock()) if hit is not None else None
+
     def field(self, access: Access, names: Iterable[str]) -> dict[str, Any] | None:
         """``data_freshness`` for a data tool: only when one of ``names`` is stale or
         unknown, and only with those parts."""
@@ -312,7 +336,7 @@ class Freshness:
     @staticmethod
     def _one(cur: duckdb.DuckDBPyConnection, name: str, now: datetime) -> Part:
         view, source, column, extra, days = _SQL[name]
-        source = source or run_record()
+        source = source or oldest_run()
         exists = cur.execute(
             "SELECT 1 FROM duckdb_views() WHERE temporary AND view_name = ?", [view]
         ).fetchone()

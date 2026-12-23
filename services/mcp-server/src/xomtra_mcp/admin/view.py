@@ -22,6 +22,8 @@ class View:
     endpoint: str | None = None  # MCP endpoint guessed from the request (Ingress)
     lang: str = "en"  # GUI language (cs, de, en, nl, pl), see i18n.py
     admin: bool = True  # the signed-in user is an admin; others see only their tokens
+    # Causes of out-of-date data for the banner on every page (ADR 135 point 8).
+    stale: tuple[str, ...] = ()
 
 
 current: ContextVar[View] = ContextVar("xomtra_admin_view", default=View())  # noqa: B039

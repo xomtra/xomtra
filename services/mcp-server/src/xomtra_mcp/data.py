@@ -26,6 +26,7 @@ import duckdb
 
 from hacore.lake import LAKE_ALIAS, LakeSettings, connect, connect_local, sql_literal
 from xomtra_mcp import brief, sqlguard
+from xomtra_mcp.freshness import oldest_run
 from xomtra_mcp.policy import Access
 
 logger = logging.getLogger(__name__)
@@ -901,7 +902,8 @@ class DataAccess:
         """When the last analysis ran (aggregate, trusted cursor as in _last_runs)."""
         with self.trusted_cursor() as cur:
             try:
-                row = cur.execute("SELECT max(run_at) FROM lake.catalog.analysis_run").fetchone()
+                # ADR 135 point 1: the oldest of the required parts' last runs.
+                row = cur.execute(f"SELECT run_at FROM {oldest_run()}").fetchone()  # noqa: S608
             except duckdb.Error as err:
                 logger.debug("Last analysis run not read: %s", err)
                 return None
