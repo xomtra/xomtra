@@ -279,4 +279,7 @@ def test_nothing_else_has_the_client_or_the_key() -> None:
         client,
         "scripts/ai_review.py",
     }
-    assert {name for name, text in files.items() if mine.search(text)} == {client}
+    assert {name for name, text in files.items() if mine.search(text)} == {
+        client,
+        "spike/evaluation/pilot.py",
+    }

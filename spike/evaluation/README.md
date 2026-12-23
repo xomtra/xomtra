@@ -15,6 +15,24 @@ rules: [docs/evaluation/llm-answers.md](../../docs/evaluation/llm-answers.md).
 - `runner.py`: asks a whole development set in a random order and makes the record of the run.
 - `anthropic_api.py`: the client of the paid API, Claude Haiku only. Its tests use answers
   written by hand; a real call takes a key with a limit and the word of the maintainer.
+- `pilot.py`: the command that starts the pilot. Without `--pay` it sends nothing.
 - `budget.py`: the price of every request, booked before it is sent, and the stop at the limit.
 
 Everything here runs on synthetic data; no test and no CI job calls a paid API.
+
+## The pilot
+
+Only the maintainer runs it, on their own computer: it takes the key, and the client uses no
+proxy. No `XOMTRA_*` may be in the environment, no change in the repository, and all files lie
+outside of it. Put the ledger and its mark into two folders on a local disk and never copy them
+back from a backup. The key is one of a workspace of its own with a limit of 5 USD.
+
+```bash
+uv run python -m spike.evaluation.pilot create --ledger ~/llm/ledger --mark ~/llm-mark/mark
+uv run python -m spike.evaluation.pilot run --ledger ~/llm/ledger --mark ~/llm-mark/mark \
+  --key ~/llm-key --record ~/llm/run-1.json --branch A0 --branch A2 --branch A3 \
+  --seed 1 --price 0.01
+```
+
+The second command shows the number of answers and what is spent. With `--pay` it asks the paid
+API and writes the record, which holds the text of the source.
