@@ -30,8 +30,8 @@ from mcp.shared.auth import JWT_BEARER_GRANT_TYPE
 from pydantic import SecretStr
 
 from xomtra_mcp import ha_auth
-from xomtra_mcp.access import ADMIN, READER, MemoryAccessStore
-from xomtra_mcp.audit import MemoryAuditSink
+from xomtra_mcp.access import ADMIN, READER, AccessStoreError, MemoryAccessStore
+from xomtra_mcp.audit import AuditError, AuditRecord, MemoryAuditSink
 from xomtra_mcp.config import Settings
 from xomtra_mcp.ha_auth import HAUser, HomeAssistantProvider
 from xomtra_mcp.reader_filter import CachedReaderFilter
@@ -675,3 +675,66 @@ async def test_the_end_of_a_grant_is_audited(site: Site, later: Any) -> None:
     assert [(r.decision, r.subject, (r.arguments or {}).get("session")) for r in new] == [
         ("denied", "u1", session)
     ]
+
+
+async def test_only_a_real_end_is_audited_and_never_with_a_token(site: Site, later: Any) -> None:
+    """No record for a repeat in time, another client or a grant that had ended before."""
+    client, other = await site.register(), await site.register()
+    first, _ = await site.sign_in(client)
+    second = await site.refresh(client, first.refresh)
+    before = len(site.audit.records)
+    refused(await site.ask(client, first.refresh))
+    later(GRACE + 5)
+    refused(await site.ask(other, first.refresh))
+    refused(await site.ask(client, "no-such-token"))
+    assert len(site.audit.records) == before
+    for _ in range(3):
+        refused(await site.ask(client, first.refresh))
+    [record] = site.audit.records[before:]
+    for tokens in (first, second):
+        assert tokens.access not in str(record)
+        assert tokens.refresh not in str(record)
+
+
+async def test_parallel_replays_are_audited(site: Site, later: Any) -> None:
+    client = await site.register()
+    first, session = await site.sign_in(client)
+    await site.refresh(client, first.refresh)
+    later(GRACE + 5)
+    before = len(site.audit.records)
+    await asyncio.gather(*(site.ask(client, first.refresh) for _ in range(5)))
+    new = site.audit.records[before:]
+    assert new  # requests that ran together may each leave one
+    assert {(r.tool, r.subject, r.arguments["session"]) for r in new} == {
+        ("connector:refresh_reused", "u1", session)
+    }
+
+
+@pytest.mark.parametrize("broken", ["users", "users, unexpected", "audit", "audit, unexpected"])
+async def test_the_grant_ends_whatever_fails_around_the_record(
+    site: Site, later: Any, monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    client = await site.register()
+    first, session = await site.sign_in(client)
+    second = await site.refresh(client, first.refresh)
+    later(GRACE + 5)
+    unexpected = "unexpected" in broken
+
+    def no_store(_session: str) -> None:
+        raise RuntimeError("bug") if unexpected else AccessStoreError("down")
+
+    async def no_audit(_record: AuditRecord) -> None:
+        raise RuntimeError("bug") if unexpected else AuditError("down")
+
+    before = len(site.audit.records)
+    with monkeypatch.context() as patch:
+        if broken.startswith("users"):
+            patch.setattr(site.store, "session_check", no_store)
+        else:
+            patch.setattr(site.audit, "write", no_audit)
+        refused(await site.ask(client, first.refresh))
+    assert not await site.works(second.access)
+    refused(await site.ask(client, second.refresh))
+    if broken == "users":  # the session is still named, only its user is unknown
+        [record] = site.audit.records[before:]
+        assert (record.arguments, record.subject) == ({"session": session}, None)
