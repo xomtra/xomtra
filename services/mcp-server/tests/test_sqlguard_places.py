@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import ast
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -18,9 +18,11 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+import yaml
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
+from xomtra_mcp.admin import analysis, reader, status
 from xomtra_mcp.audit import MemoryAuditSink
 from xomtra_mcp.config import Settings
 from xomtra_mcp.data import DataAccess
@@ -76,6 +78,8 @@ BY_NAME = {"_con", "_cursor", "trusted_cursor", "query_sql", "connect", "connect
 OPEN = {"connect", "connect_local"}
 # The same name for the settings database (Postgres), not the lake.
 POSTGRES = {"psycopg2.connect"}
+# What reads the environment of the process.
+ENVIRONMENT = {"environ", "environb", "getenv", "getenvb", "dotenv", "dotenv_values"}
 LOOKUPS = {"getattr", "attrgetter", "methodcaller"}
 
 
@@ -188,6 +192,34 @@ def test_who_reads_the_settings_and_calls_query_sql_is_pinned() -> None:
     assert uses == len(QUERY_SQL)
 
 
+def test_nothing_else_reads_the_settings_from_the_environment() -> None:
+    """The settings of the lake come from ``LakeSettings`` only: no module of the MCP server
+    or of the admin GUI reads the environment itself or names one of their variables, and
+    neither the class nor the engine has a second name."""
+    for module, tree in _modules():
+        for node in ast.walk(tree):
+            if isinstance(node, ast.alias):
+                assert node.name.split(".")[-1] not in ENVIRONMENT, module
+                assert not (node.asname and node.name in {"duckdb", "LakeSettings", "os"}), module
+            if isinstance(node, (ast.Attribute, ast.Name)):
+                last = node.attr if isinstance(node, ast.Attribute) else node.id
+                assert last not in ENVIRONMENT, (module, ast.unparse(node))
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                assert not re.search(r"XOMTRA_(LAKE|S3)_|/environ\b", node.value), module
+
+
+def test_the_database_of_the_lake_has_no_port_outside() -> None:
+    compose = yaml.safe_load((ROOT / "deploy/compose/compose.yaml").read_text("utf-8"))["services"]
+    assert "postgres" in compose
+    published = {name for name, service in compose.items() if service.get("ports")}
+    assert published == {"caddy", "dagster-webserver"}
+    assert compose["postgres"]["networks"] == ["backend"]
+    assert "network_mode" not in compose["postgres"]
+    addon = yaml.safe_load((ROOT / "addon/xomtra/config.yaml").read_text("utf-8"))
+    assert set(addon["ports"]) == {"8000/tcp"}
+    assert not addon.get("host_network")
+
+
 MARK = "caller'value"
 WHEN = datetime(2026, 1, 1, tzinfo=UTC)
 VIEW_NAMES = frozenset(
@@ -226,7 +258,20 @@ def test_values_of_the_caller_are_parameters(
 def _run(
     monkeypatch: pytest.MonkeyPatch, tool: str, arguments: dict[str, Any], found: int
 ) -> list[tuple[str, Any]]:
-    """What the tool sends to the engine: each statement with its parameters."""
+    access = Access(tools=frozenset({"*"}), views=VIEW_NAMES, known_views=VIEW_NAMES, max_rows=10)
+
+    def call(data: DataAccess) -> None:
+        if tool == "describe_entity":  # stops at an entity that is not in the catalog
+            monkeypatch.setattr(data, "_rows", lambda _cur: [{}])
+        getattr(data, tool)(access, **arguments)
+
+    return _sent(monkeypatch, call, found)
+
+
+def _sent(
+    monkeypatch: pytest.MonkeyPatch, call: Callable[[DataAccess], Any], found: int
+) -> list[tuple[str, Any]]:
+    """What the call sends to the engine: each statement with its parameters."""
     ran: list[tuple[str, Any]] = []
 
     class Cursor(MagicMock):
@@ -250,15 +295,47 @@ def _run(
 
     monkeypatch.setattr(data, "_cursor", cursor)
     monkeypatch.setattr(data, "trusted_cursor", cursor)
-    if tool == "describe_entity":  # stops at an entity that is not in the catalog
-        monkeypatch.setattr(data, "_rows", lambda _cur: [{}])
-    access = Access(tools=frozenset({"*"}), views=VIEW_NAMES, known_views=VIEW_NAMES, max_rows=10)
-    getattr(data, tool)(access, **arguments)
+    call(data)
     return ran
 
 
 def test_every_data_tool_has_a_call_above() -> None:
     assert {tool for tool, _, _ in CALLS} == ROLE_CURSOR - {"query_sql"}
+
+
+# The functions of the admin GUI that read the lake and take text of the signed-in admin.
+ADMIN_CALLS: dict[str, tuple[Any, dict[str, Any]]] = {
+    "admin/analysis.py current_findings": (analysis.current_findings, {"finding_type": MARK}),
+    "admin/reader.py pattern_counts": (reader.pattern_counts, {"patterns": [MARK]}),
+    "admin/reader.py search": (reader.search, {"query": MARK}),
+    "admin/status.py catalog_rows": (status.catalog_rows, {"query": MARK, "kind": MARK}),
+}
+
+
+def test_every_admin_read_that_takes_text_is_above() -> None:
+    found = set()
+    for module, tree in _modules():
+        if not module.startswith("admin/"):
+            continue
+        for fn in ast.walk(tree):
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and (
+                _uses(fn, "trusted_cursor") and "str" in ast.unparse(fn.args)
+            ):
+                found.add(f"{module} {fn.name}")
+    assert found == set(ADMIN_CALLS)
+
+
+@pytest.mark.parametrize("place", ADMIN_CALLS)
+def test_text_of_the_admin_is_a_parameter(monkeypatch: pytest.MonkeyPatch, place: str) -> None:
+    call, arguments = ADMIN_CALLS[place]
+    ran = _sent(monkeypatch, lambda data: call(data, **arguments), 0)
+    assert ran
+    # current_findings drops a type it does not know; the others hand the text on.
+    dropped = place.endswith(" current_findings")
+    assert any(MARK in str(params) for _, params in ran) != dropped
+    other = {k: ["x"] if v == [MARK] else "x" for k, v in arguments.items()}
+    again = _sent(monkeypatch, lambda data: call(data, **other), 0)
+    assert [sql for sql, _ in ran] == [sql for sql, _ in again]
 
 
 async def test_a_role_without_query_sql_is_refused(tmp_path: Path) -> None:

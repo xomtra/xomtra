@@ -361,10 +361,11 @@ states, all of the same household, and the settings of the read only connection 
 lake, which may include its password. That account may only read the lake
 (`test_reader_cannot_become_the_owner_or_grant_itself_more`,
 `test_reader_cannot_connect_to_the_databases_of_xomtra`), and its database has no port
-outside the installation. Writing to the lake and reaching other files or the
-network stay refused without the guard, by the engine (`test_locked_engine_refuses`,
-`test_lake_is_attached_read_only`) and by the rights of the MCP server, and every call is in
-the audit with its SQL.
+outside the installation (`test_the_database_of_the_lake_has_no_port_outside`). Writing to
+the lake and reaching other files or the network stay refused without the guard, by the
+engine (`test_locked_engine_refuses`, `test_lake_is_attached_read_only`) and by the rights
+of the MCP server, and every call is in the audit with its SQL
+(`test_query_sql_rejections_are_audited`).
 To take the risk away for a role, leave `query_sql` out of its tools
 (`test_a_role_without_query_sql_is_refused`). Fuzz and property tests of the guard are
 planned (ADR 103); until then the guard is tested with the fixed list of refused queries in
@@ -391,12 +392,13 @@ show them only through the engine:
 
 | Place | What keeps them from a caller | Test |
 |---|---|---|
-| `build_data`, which reads them from the environment | no tool returns them; who reads them is pinned | `test_who_reads_the_settings_and_calls_query_sql_is_pinned` |
+| `build_data`, which reads them from the environment | no tool returns them; who reads them is pinned, and no module reads the environment past it | `test_who_reads_the_settings_and_calls_query_sql_is_pinned`, `test_nothing_else_reads_the_settings_from_the_environment` |
 | the open connection in DuckDB | the guard refuses every table function of the installed DuckDB, and each other function with a risky name is refused or reviewed, also after an update of DuckDB | `test_every_table_function_is_refused_in_from`, `test_core_functions_with_risky_names_are_denied_or_reviewed`, `test_lake_connection_functions_are_denied_or_reviewed` |
 
 The admin GUI is another service behind the admin sign-in, not reachable through MCP and not
-part of this risk. The same tests pin only which of its functions open the lake, not their
-SQL.
+part of this risk. The same tests pin which of its functions open the lake. Those that take
+text of the admin pass it only as a parameter (`test_text_of_the_admin_is_a_parameter`,
+`test_every_admin_read_that_takes_text_is_above`).
 
 ## 5. Audit (ADR 040)
 
