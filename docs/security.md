@@ -322,6 +322,14 @@ A time zone chosen in the admin GUI is written only through
 only), which accepts a zone name or NULL (follow Home Assistant again) and nothing else;
 the choice is appended to `setup.time_zone_change` and written to the audit log.
 
+How current the data are (ADR 135) is read the same way: the newest state change,
+hourly statistic, catalog profile and weekly snapshot come from the caller's own
+temporary views, so a role learns nothing about entities it may not see, and a time
+whose view the role may not read is left out. The time of the last analysis run is a
+schedule, not activity of entities, and only accompanies a role that may read
+`catalog_finding`. The field `data_freshness` holds rounded ages and a fixed sentence,
+never data of the house.
+
 ## 4. `query_sql` in three layers (ADR 039)
 
 The layers keep different things, so they do not all stand in for one another:
