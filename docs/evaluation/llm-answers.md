@@ -57,7 +57,8 @@ differences on the same questions. The bootstrap is reported next to it.
 
 35 questions, 20 000 simulated evaluations a row, assumed spread of the difficulty 1.5 on the
 logit scale, half of it shared inside a cluster (`python -m spike.evaluation.coverage --runs
-20000`). "Too high" is the share whose lower bound lies above the truth; 2.5 % is meant.
+20000`; the bootstrap there takes 1000 resamples instead of 10 000). "Too high" is
+the share whose lower bound lies above the truth; 2.5 % is meant.
 
 | Accuracy | Cluster | Repetitions | Posterior | too high | Bootstrap | too high |
 |---|---|---|---|---|---|---|
