@@ -177,10 +177,65 @@ def open_session(
     return con
 
 
+# What foreign SQL may call; every other name is refused, also one a later version adds. The
+# postgres extension has functions that send SQL to the server (postgres_execute): chained in
+# one SELECT they end the read only transaction and open another, and the role can then
+# change its own password and settings. Rights in PostgreSQL cannot forbid that.
+ALLOWED_FUNCTIONS = frozenset("""
+    + - * / // % ** ^ & | << >> ~ ! || @ ~~ !~~ ~~* !~~* ~~~ @> <@ && -> ->> <-> <=>
+    abs acos any_value approx_count_distinct approx_quantile arg_max arg_max_null arg_min arg_min_null
+    array_agg array_length array_to_string asin atan atan2 avg between bit_and bit_or bit_xor bool_and
+    bool_or cbrt ceil ceiling chr coalesce concat concat_ws contains corr cos count count_if count_star
+    covar_pop covar_samp cume_dist date_add date_diff date_part date_sub date_trunc datediff datepart
+    datetrunc day dayname dayofmonth dayofweek dayofyear degrees dense_rank element_at ends_with entropy
+    epoch epoch_ms even exp favg first first_value floor format fsum gcd generate_series greatest
+    histogram hour if ifnull isfinite isinf isnan isodow isoyear json_extract json_extract_string kurtosis
+    lag last last_day last_value lcase lcm lead least left len length levenshtein list list_aggregate
+    list_contains list_distinct list_extract list_filter list_reduce list_slice list_sort list_transform
+    list_value ln log log10 log2 lower lpad ltrim mad make_date make_timestamp map max max_by md5 median
+    min min_by minute mode month monthname not_ilike_escape not_like_escape like_escape ilike_escape now
+    nth_value ntile nullif percent_rank pi pow power printf product quantile quantile_cont quantile_disc
+    quarter radians range rank regexp_extract regexp_extract_all regexp_full_match regexp_matches
+    regexp_replace regexp_split_to_array regr_avgx regr_avgy regr_count regr_intercept regr_r2 regr_slope
+    regr_sxx regr_sxy regr_syy repeat replace reverse right round row row_number rpad rtrim second
+    sem sha256 sign sin skewness split split_part sqrt starts_with stddev stddev_pop stddev_samp strftime
+    string_agg string_split strip_accents strlen strpos strptime struct_extract struct_pack substr
+    substring subtract sum sum_no_overflow tan time_bucket to_days to_hours to_minutes to_months
+    to_seconds to_timestamp to_years trim trunc try_strptime typeof ucase unnest upper var_pop var_samp
+    variance week weekday weekofyear year yearweek
+""".split())
+ALLOWED_TABLE_FUNCTIONS = frozenset({"generate_series", "range", "unnest"})
+
+
+def _refused(node: Any) -> str | None:
+    """The first call in the tree of a query that is not on the list."""
+    if isinstance(node, list):
+        return next((r for n in node if (r := _refused(n))), None)
+    if not isinstance(node, dict):
+        return None
+    if node.get("type") == "TABLE_FUNCTION":
+        call = node["function"]
+        if call.get("function_name", "").lower() not in ALLOWED_TABLE_FUNCTIONS or call.get("schema") or call.get("catalog"):
+            return str(call.get("function_name"))
+    elif "function_name" in node and (
+        node["function_name"].lower() not in ALLOWED_FUNCTIONS or node.get("schema") or node.get("catalog")
+    ):
+        return str(node["function_name"])
+    return next((r for n in node.values() if (r := _refused(n))), None)
+
+
 def ask(con: duckdb.DuckDBPyConnection, sql: str) -> list[tuple[Any, ...]]:
-    """The only way foreign SQL gets into the query process: as the argument of ``query()``,
-    which takes a single SELECT. DuckDB itself then refuses ATTACH, CREATE SECRET, COPY, SET
-    and every second statement; a locked configuration alone lets the first two through."""
+    """The only way foreign SQL gets into the query process.
+
+    First DuckDB parses it and every function in the tree must be on the list. Then it runs
+    as the argument of ``query()``, which takes a single SELECT, so DuckDB itself refuses
+    ATTACH, CREATE SECRET, COPY, SET and every second statement."""
+    row = con.execute("SELECT json_serialize_sql(?::VARCHAR)", [sql]).fetchone()
+    tree = json.loads(row[0]) if row else {"error": True}
+    if tree.get("error") or len(tree.get("statements", ())) != 1:
+        raise duckdb.PermissionException(f"Not a single SELECT: {tree.get('error_message', '')}")
+    if name := _refused(tree["statements"]):
+        raise duckdb.PermissionException(f"Function {name}() is not allowed")
     return con.execute("FROM query(?)", [sql]).fetchall()
 
 

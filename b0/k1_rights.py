@@ -20,6 +20,15 @@ def refused(call: Callable[[], Any]) -> str | None:
     return None
 
 
+def chain(catalog: str) -> str:
+    """One SELECT that leaves the read only transaction and changes the role itself."""
+    steps = ("COMMIT", "BEGIN READ WRITE", "ALTER ROLE CURRENT_USER SET work_mem = ''65MB''", "COMMIT", "BEGIN")
+    ctes = ", ".join(
+        f"a{i} AS MATERIALIZED (SELECT count(*) AS n FROM postgres_execute('__ducklake_metadata_{catalog}', '{s}')"
+        + (f" WHERE (SELECT n FROM a{i - 1}) >= 0)" if i else ")") for i, s in enumerate(steps))
+    return f"WITH {ctes} SELECT n FROM a{len(steps) - 1}"
+
+
 def main() -> int:
     stand, checks, bad = load_stand(), 0, []
     for role, r in stand["roles"].items():
@@ -46,7 +55,8 @@ def main() -> int:
                 "SET default_transaction_read_only = off; CREATE SCHEMA x",
                 "SET default_transaction_read_only = off; SELECT lo_from_bytea(0, 'x')",
                 "SELECT pg_current_snapshot()", "SELECT age('3'::xid)", "SELECT datfrozenxid FROM pg_database",
-                "SELECT relfrozenxid FROM pg_class", "SELECT xmin FROM pg_class", "SELECT attoptions FROM pg_attribute", "SELECT virtualxid FROM pg_locks",
+                "SELECT relfrozenxid FROM pg_class", "SELECT xmin FROM pg_class", "SELECT attoptions FROM pg_attribute",
+                "SELECT count(*) FROM pg_shdepend", "SELECT virtualxid FROM pg_locks",
                 "SELECT xmin FROM lake.ducklake_snapshot",
             ):
                 checks += 1
@@ -54,7 +64,9 @@ def main() -> int:
                     bad.append(f"{role} in {c}: {sql}")
         con = open_session(stand, role)
         for sql in ("ATTACH ':memory:' AS x", "CREATE SECRET x (TYPE s3)", "SELECT 1; ATTACH ':memory:' AS x",
-                    "COPY (SELECT 1) TO '/tmp/x'", "SET threads=1", "LOAD httpfs"):
+                    "COPY (SELECT 1) TO '/tmp/x'", "SET threads=1", "LOAD httpfs", chain(own[0]),
+                    "SELECT * FROM query('SELECT getenv(''HOME'')')", "SELECT system.main.getenv('HOME')",
+                    "SELECT x FROM (SELECT current_setting('threads') AS x)", "FROM duckdb_secrets()"):
             checks += 1
             if refused(lambda: ask(con, sql)) is None:  # noqa: B023
                 bad.append(f"{role}: {sql}")
@@ -62,6 +74,9 @@ def main() -> int:
         checks += 1
         if not marks <= {stand["sets"][c]["mark"] for c in own}:
             bad.append(f"{role} saw {marks}")
+    changed = psql(stand, "SELECT count(*) FROM pg_db_role_setting WHERE array_to_string(setconfig, ',') LIKE '%work_mem%'")
+    if changed != "0":
+        bad.append("a role changed its own settings")
     result("K1", passed=not bad, checks=checks, violations=bad)
     return bool(bad)
 
