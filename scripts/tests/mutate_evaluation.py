@@ -83,7 +83,7 @@ MUTATIONS = [
      "    if isinstance(value, datetime | date):"),
     ("no number is a result", RUNNER, 'raise ValueError(f"a result is {value}")',
      "return str(value)"),
-    ("no second night", RUNNER, "if path.stem in TWO_RUNS:", "if False:"),
+    ("no nights before", RUNNER, "if path.stem in MORE_RUNS:", "if False:"),
     ("the budget is set", RUNNER, 'os.environ["XOMTRA_TIMEZONE"] = meta["timezone"]',
      'os.environ["XOMTRA_TIMEZONE"] = meta["timezone"]\n'
      '    os.environ["XOMTRA_ANALYSIS_MEMORY_BUDGET"] = "2GiB"'),

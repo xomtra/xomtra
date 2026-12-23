@@ -20,8 +20,8 @@ it is named in *Results*. Planned work is marked as planned.
 
 The check `evaluation` (ADR 134) runs the nightly job (catalog profile, correlations of
 every window, anomalies and change points, weekly snapshot) with its default settings on
-seven fixed synthetic households (two of them again a week later, on the stored results of
-the first run), once with the code of the base branch and once with the pull request, and
+seven fixed synthetic households (two of them also a week and an hour before, on the same
+stored results), once with the code of the base branch and once with the pull request, and
 compares every row of the result tables and the statistics the tasks report.
 
 - **Same results: green.** Identifiers, texts, flags, ranks and counts are exact (except

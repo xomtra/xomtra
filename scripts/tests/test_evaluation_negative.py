@@ -646,7 +646,7 @@ import runpy, sys
 from pathlib import Path
 run = runpy.run_path(sys.argv[1])
 households = dict(run["HOUSEHOLDS"])
-for folder, name in (("one", "short_history"), ("two", run["TWO_RUNS"][0])):
+for folder, name in (("one", "short_history"), ("two", run["MORE_RUNS"][0])):
     run["HOUSEHOLDS"].clear()
     run["HOUSEHOLDS"][name] = households[name]
     run["build"](Path(sys.argv[2]) / folder)
@@ -758,16 +758,10 @@ def test_nightly_a_fault_of_the_second_night_is_red(
         ("stopped", f"{HACORE}catalog.py", "'stopped_reporting'", "'other'"),
     ],
 )  # fmt: skip
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N355-13: the night before has the same windows, another week and the same "
-    "entities, so what removes old windows, replaces a snapshot or reports a new or silent "
-    "entity is not compared",
-)
-def test_nightly_a_fault_the_second_night_does_not_reach_is_red(
+def test_nightly_a_fault_of_the_nights_between_is_red(
     nightly: Callable[..., int], name: str, file: str, old: str, new: str
 ) -> None:
+    """N355-13: windows no longer used, a night repeated, a new and a silent entity."""
     assert nightly("two", name, file, old, new) in (1, 2)
 
 
