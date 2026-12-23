@@ -903,7 +903,7 @@ class DataAccess:
         with self.trusted_cursor() as cur:
             try:
                 # ADR 135 point 1: the oldest of the required parts' last runs.
-                row = cur.execute(f"SELECT run_at FROM {oldest_run()}").fetchone()  # noqa: S608
+                row = cur.execute(f"SELECT run_at FROM {oldest_run()}").fetchone()
             except duckdb.Error as err:
                 logger.debug("Last analysis run not read: %s", err)
                 return None

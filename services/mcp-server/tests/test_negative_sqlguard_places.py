@@ -125,6 +125,8 @@ BUILT = {
         "RUN_COLUMNS + RUN_WINDOW_COLUMNS",
         "{', '.join(columns)}",
     ],
+    # ADR 135 part 1b: a fixed subquery over the run record (freshness.oldest_run).
+    "_last_run_at": ["{oldest_run()}"],
     "_states_sql": ["{bucket}"],
     "_statistics_sql": ["{bucket}", "{period}"],
     "_timed": ["{self.query_timeout}"],

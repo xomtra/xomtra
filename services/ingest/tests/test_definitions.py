@@ -1,3 +1,5 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -116,10 +118,26 @@ def test_cli_anomalies_and_weekly(
     assert '"findings": 5' in capsys.readouterr().out
 
 
-def test_anomalies_can_be_switched_off() -> None:
+def test_anomalies_can_be_switched_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Switched off, the part still records its run (ADR 135 point 1): it never reads
+    as a stale analysis."""
+    recorded: list[str] = []
+    lake = object()
+
+    @contextmanager
+    def open_lake() -> Iterator[object]:
+        yield lake
+
+    def record_done(con: object, *, finding_type: str, **_: object) -> None:
+        assert con is lake
+        recorded.append(finding_type)
+
+    monkeypatch.setattr(tasks, "open_lake", open_lake)
+    monkeypatch.setattr(tasks.correlations, "record_done", record_done)
     assert tasks.find_anomalies(IngestSettings(anomalies_enabled=False)) == {
         "skipped": "XOMTRA_ANOMALIES_ENABLED is off"
     }
+    assert recorded == ["anomaly"]
 
 
 def test_label_settings(monkeypatch: pytest.MonkeyPatch) -> None:
