@@ -144,7 +144,10 @@ set, limits both to its list. The consent screen
 before the sign-in is always on (ADR 098): it names the client, against links that would
 connect someone else's Claude account. With the Home Assistant sign-in an access token
 lives `XOMTRA_ACCESS_TOKEN_MINUTES` (60 by default, 15–60); Claude renews it with its
-refresh token, which xomtra checks against the session only (section 12).
+refresh token, which xomtra checks against the session only (section 12). Each
+refresh token works once: one that is used again more than a minute later counts as
+stolen and ends the whole grant, so the newer tokens stop working too and the user signs
+in again.
 
 ## 3. Roles and what each may see
 
