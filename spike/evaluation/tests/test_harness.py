@@ -109,6 +109,26 @@ async def test_every_branch_opens_on_the_real_server(data: DataAccess, name: str
         assert again.fingerprint == branch.fingerprint
 
 
+async def test_other_instructions_of_the_server_change_the_fingerprint(data: DataAccess) -> None:
+    found = []
+    for text in (None, "Something else"):
+        home = server(data, "evaluation.A0")
+        home.instructions = text or home.instructions
+        async with Client(home) as client:
+            branch = await Branch.open(client, branches()["A0"], KNOWN_VIEWS)
+            assert client.instructions
+        found.append(branch.fingerprint)
+    assert {k for k in found[0] if found[0][k] != found[1][k]} == {"instructions"}
+
+
+async def test_a_tool_the_server_does_not_list_is_refused(data: DataAccess) -> None:
+    grant = branches()["A0"]
+    async with Client(server(data, "evaluation.A0")) as client:
+        with pytest.raises(RunInvalid, match="tools"):
+            wide = replace(grant, tools=grant.tools | {"missing"})
+            await Branch.open(client, wide, KNOWN_VIEWS)
+
+
 @pytest.mark.parametrize(("serves", "wanted"), [("A2", "A0"), ("A0", "A2"), ("A1", "A0")])
 async def test_a_server_with_another_role_is_refused(
     data: DataAccess, serves: str, wanted: str
