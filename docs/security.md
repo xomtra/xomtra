@@ -596,8 +596,9 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   reads that from `api.github.com` (an optional GitHub token goes to no other host and is
   never printed) and stops when it cannot.
 - Until Gate β the images hold only the data sources and MCP tools on the maintainer's list
-  and no package `commvault` (ADR 144): CI examines each finished image and signs none that
-  differs ([releasing.md](releasing.md#contents-of-the-images-adr-144)).
+  (ADR 144), and never a package `commvault` or `rdbms` (ADR 156; the word `rdbms` may stand
+  in the text of libraries and of the files of the distribution on that list): CI examines
+  each finished image and signs none that differs ([releasing.md](releasing.md#contents-of-the-images-adr-144)).
 - Stable channel (ADR 103): `latest` moves only through the manual workflow `promote.yml`
   in the protected environment `release`, after the release ran 24 h on the canary and
   its staging run (release installed from its assets next to a replayed synthetic
