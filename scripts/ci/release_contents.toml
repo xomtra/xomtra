@@ -1,11 +1,22 @@
-# What the published images may contain until Gate β (ADR 144 point 3). The maintainer owns
+# What the published images may contain (ADR 144 point 3, ADR 156 point 9). The maintainer owns
 # this file (CODEOWNERS): a new line lets a new data source, library or MCP tool into the
 # releases. scripts/ci/release_contents.py compares it with every image and fails on any
-# difference in either direction. `commvault` is refused whatever this file says.
+# difference in either direction. `commvault` and `rdbms` are refused whatever this file says.
 
 # packages: our own Python packages in the image. loose: files that belong to no package,
 # neither ours nor another one, nor to the distribution or Python. `*` stands for a part of
 # one name, `**` for any path.
+
+# Files of the distribution that hold the word "rdbms" in their own text, by exact path and
+# whatever records the image has. A file here may say it, so no file of ours belongs here.
+[rdbms]
+files = [
+  "/etc/init.d/postgresql",
+  "/usr/lib/systemd/system/postgresql.service",
+  "/usr/share/doc/libldap2/copyright",
+  "/var/lib/dpkg/status",
+  "/var/lib/dpkg/status-old",
+]
 
 [images.xomtra-mcp]
 packages = ["hacore", "xomtra-mcp"]
@@ -457,6 +468,7 @@ files = [
   "xomtra_mcp/desktop/icon.png",
   "xomtra_mcp/desktop/manifest.json",
   "xomtra_mcp/desktop/server/index.js",
+  "xomtra_mcp/freshness.py",
   "xomtra_mcp/guard.py",
   "xomtra_mcp/guidelines.py",
   "xomtra_mcp/ha_auth.py",

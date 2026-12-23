@@ -13,8 +13,14 @@ from typing import Any
 import duckdb
 from websockets.exceptions import InvalidMessage, InvalidStatus, InvalidURI
 
-from hacore import HAAuthError, HAClient, HAError, HAProtocolError, fetch_registries
-from hacore.data_account import check_data_account, through_supervisor
+from hacore import HAAuthError, HAError, HAProtocolError, fetch_registries
+from hacore.data_account import (
+    DataAccountAdminError,
+    DataAccountError,
+    DataAccountUnknownError,
+    data_connection,
+    through_supervisor,
+)
 from hacore.ha_instance import Identity, fetch_identity
 from xomtra_mcp.data import DataAccess, jsonable
 
@@ -23,23 +29,32 @@ type Row = dict[str, Any]
 logger = logging.getLogger(__name__)
 
 
+def failure(err: BaseException) -> Row:
+    """The status of a connection that failed with ``err``."""
+    return {
+        "configured": True,
+        "ok": False,
+        "error": explain(err),
+        "error_type": type(err).__name__,
+        "detail": f"{type(err).__name__}: {err}"[:300],
+        # ADR 126 D: True for an administrator's token, None if HA did not say.
+        **(
+            {"data_admin": True if isinstance(err, DataAccountAdminError) else None}
+            if isinstance(err, DataAccountError)
+            else {}
+        ),
+    }
+
+
 async def ha_status(url: str | None, token: str | None) -> Row:
     if not (url and token):
         return {"configured": False}
     try:
-        async with asyncio.timeout(15), HAClient(url, token) as ha:
+        async with asyncio.timeout(15), data_connection(url, token) as ha:
             snapshot = await fetch_registries(ha)
             version = ha.ha_version
-            # ADR 126 D: the data account must not be an administrator (warned for now).
-            account = await check_data_account(ha, url)
     except (HAError, TimeoutError, OSError) as err:
-        return {
-            "configured": True,
-            "ok": False,
-            "error": explain(err),
-            "error_type": type(err).__name__,
-            "detail": f"{type(err).__name__}: {err}"[:300],
-        }
+        return failure(err)
     return {
         "configured": True,
         "ok": True,
@@ -47,8 +62,8 @@ async def ha_status(url: str | None, token: str | None) -> Row:
         "areas": len(snapshot.areas),
         "devices": len(snapshot.devices),
         "entities": sum(snapshot.domain_counts().values()),
-        # True / False; None when not checked (unknown). Absent for the Supervisor.
-        **({} if through_supervisor(url) else {"data_admin": account and account.privileged}),
+        # Checked by data_connection; absent for the Supervisor.
+        **({} if through_supervisor(url) else {"data_admin": False}),
     }
 
 
@@ -73,6 +88,16 @@ def _timed_out(c: BaseException) -> bool:
 
 # The first cause in the chain that matches decides the sentence (translated in the GUI).
 EXPLANATIONS: list[tuple[Callable[[BaseException], bool], str]] = [
+    (
+        lambda c: isinstance(c, DataAccountAdminError),
+        "This token belongs to an administrator of Home Assistant. xomtra does not use it: "
+        "it would control the whole house if it leaked.",
+    ),
+    (
+        lambda c: isinstance(c, DataAccountUnknownError),
+        "Home Assistant did not say whether xomtra's account is an administrator, so xomtra "
+        "does not use the connection. Try again.",
+    ),
     (
         lambda c: isinstance(c, HAAuthError),
         "Home Assistant rejected the access token. Create a new long-lived access token "
@@ -282,10 +307,13 @@ def drift_rows(data: DataAccess, days: int = 30, limit: int = 1000) -> list[Row]
 
 
 async def ha_identity(url: str, token: str) -> Identity | None:
-    """Fingerprint of the instance at ``url`` (ADR 096); None if it cannot be read."""
+    """Fingerprint of the instance at ``url`` (ADR 096); None if it cannot be read.
+    Raises :class:`DataAccountError` when the account of the token is refused."""
     try:
-        async with asyncio.timeout(20), HAClient(url, token) as ha:
+        async with asyncio.timeout(20), data_connection(url, token) as ha:
             return await fetch_identity(ha)
+    except DataAccountError:
+        raise
     except (HAError, TimeoutError, OSError) as err:
         logger.warning("Home Assistant instance at %s not identified: %s", url, err)
         return None

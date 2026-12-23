@@ -51,6 +51,9 @@ SENDERS = {
     ("data.py", "DataAccess.search_catalog"): {"execute": 1},
     ("data.py", "DataAccess.trusted_cursor"): {"cursor": 1},
     ("data.py", "lockdown"): {"execute": 5},
+    # ADR 135: fixed statements over the role's own temporary views (and the aggregate
+    # time of the run record): the newest time, whether a past row exists, whether any.
+    ("freshness.py", "Freshness._one"): {"execute": 4},
     ("reader_filter.py", "_Postgres._run"): {"cursor": 1, "execute": 1},
     ("server.py", "HAStatusSource._stored"): {"cursor": 1, "execute": 1},
     ("sqlguard.py", "_check_tables"): {"sql": 1},
@@ -78,7 +81,15 @@ ENGINE = {
     ("data.py", "hacore.lake.connect"),
     ("data.py", "hacore.lake.connect_local"),
     ("data.py", "hacore.lake.sql_literal"),
+    # ADR 135: how current the data are, read through DataAccess.role_cursor.
+    ("freshness.py", "duckdb"),
+    ("freshness.py", "duckdb.BinderException"),
+    ("freshness.py", "duckdb.CatalogException"),
+    ("freshness.py", "duckdb.DuckDBPyConnection"),
+    ("freshness.py", "hacore.lake.LAKE_ALIAS"),
     ("ha_auth.py", "hacore.HAClient"),
+    # The checked connection with the data token (ADR 126 D), an HAClient of Home Assistant.
+    ("ha_auth.py", "hacore.data_account.data_connection"),
     ("ha_auth.py", "hacore.errors.HAAuthError"),
     ("ha_auth.py", "hacore.errors.HAError"),
 }
@@ -166,7 +177,15 @@ CALLER_TEXT = {
     "describe_entity": {
         "entity_id": ["[entity_id]", "access.require_entity(entity_id)", "{entity_id}"]
     },
-    "get_brief": {"now": [], "period": ["BRIEF_PERIODS[period]", "period=period", "result"]},
+    # ADR 135 point 6: the age of the role's states, computed by the server, never text
+    # of the caller.
+    "get_brief": {
+        "now": [],
+        "period": ["BRIEF_PERIODS[period]", "period=period", "result"],
+        "states_age": ["states_age=states_age"],
+        "states_beyond": [],
+        "states_unknown": [],
+    },
     "get_findings": {
         "entity_id": ["[entity_id]", "access.require_entity(entity_id)", "tested"],
         "finding_type": ["params.append(finding_type)", "tested"],
@@ -200,6 +219,8 @@ CALLER_TEXT = {
     "ha_overview": {},
     "list_views": {},
     "query_sql": {"sql": ["sqlguard.check(sql, allowed, max_rows=access.max_rows)"]},
+    # ADR 135: the cursor of the role for fixed internal statements; no caller text.
+    "role_cursor": {},
     "search_catalog": {
         "area": ["[area, area]", "tested"],
         "domain": ["params.append(domain)", "tested"],
@@ -374,6 +395,26 @@ def test_where_text_of_the_caller_is_read_is_pinned() -> None:
 
 def test_what_query_sql_asks_the_guard_for_is_pinned() -> None:
     assert _query_sql({m: ast.parse(t) for m, t in _sources().items()}) == QUERY_SQL
+
+
+# DataAccess.role_cursor hands out the role's cursor without the SQL guard: only fixed
+# statements of the server may run on it (ADR 135). Every place that takes it, the admin
+# GUI included; a new one fails here and needs its own negative test.
+ROLE_CURSOR = {("freshness.py", "Freshness._read")}
+
+
+def test_who_takes_the_role_cursor_is_pinned() -> None:
+    found = set()
+    for path in sorted(SRC.rglob("*.py")):
+        module = path.relative_to(SRC).as_posix()
+        for place, node, _ in _walk(ast.parse(path.read_text("utf-8"))):
+            if isinstance(node, ast.Attribute) and node.attr == "role_cursor":
+                found.add((module, place))
+            if isinstance(node, ast.Name) and node.id == "role_cursor":
+                found.add((module, place))  # taken by name, e.g. getattr or an alias
+            if isinstance(node, ast.Constant) and node.value == "role_cursor":
+                found.add((module, place))
+    assert found == ROLE_CURSOR
 
 
 # Anchors in data.py for the faults below.
