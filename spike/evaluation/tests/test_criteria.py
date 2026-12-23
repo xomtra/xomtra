@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -73,6 +74,30 @@ def test_frozen_needs_the_number_the_rule_gives() -> None:
 def test_a_damaged_file_is_refused(change: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         Criteria.model_validate(raw() | change)
+
+
+def test_a_set_without_a_branch_is_refused() -> None:
+    """It would cost nothing and allow more repetitions than the budget has."""
+    data = raw()
+    data["sets"]["E-CV"]["branches"] = []
+    with pytest.raises(ValidationError, match="at least 1 item"):
+        Criteria.model_validate(data)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("state: open", "state: open\nstate: open"),
+        ("  total:", "  total: 50.0\n  total:"),
+    ],
+)
+def test_a_key_given_twice_is_refused(tmp_path: Path, old: str, new: str) -> None:
+    text = PATH.read_text(encoding="utf-8")
+    assert text.count(old) == 1
+    path = tmp_path / "criteria.yaml"
+    path.write_text(text.replace(old, new), encoding="utf-8")
+    with pytest.raises(ValueError, match="repeated keys"):
+        load(path)
 
 
 def test_a_threshold_takes_the_statistic_it_names() -> None:

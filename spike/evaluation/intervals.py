@@ -8,7 +8,7 @@ repetitions, or the difference of two branches on the same question.
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cache
-from math import comb, sqrt, tan
+from math import exp, lgamma, log, log1p, sqrt, tan
 
 import numpy as np
 from numpy.typing import NDArray
@@ -49,7 +49,8 @@ def cluster_posterior(
 ) -> Interval:
     """Credible interval of the mean: normal model of the clusters, reference prior.
 
-    The posterior is a Student distribution with one degree of freedom less than clusters.
+    The posterior is a Student distribution with one degree of freedom less than clusters,
+    so the numbers are those of the t interval.
     For a difference of branches this is the paired Bayesian method of ADR 138.
     """
     sums, sizes = _clusters(values, clusters)
@@ -85,8 +86,17 @@ def exact_share(hits: int, total: int, level: float = 0.95) -> Interval:
     tail = (1 - level) / 2
 
     def at_least(share: float, least: int) -> float:
+        # By logarithms: the number of ways does not fit a float above about 1000 cases.
+        ways = lgamma(total + 1)
         return sum(
-            comb(total, k) * share**k * (1 - share) ** (total - k) for k in range(least, total + 1)
+            exp(
+                ways
+                - lgamma(k + 1)
+                - lgamma(total - k + 1)
+                + k * log(share)
+                + (total - k) * log1p(-share)
+            )
+            for k in range(least, total + 1)
         )
 
     def solve(least: int, target: float) -> float:

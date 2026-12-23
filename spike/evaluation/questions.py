@@ -19,6 +19,14 @@ from spike.evaluation.criteria import Criteria, Strict
 # 1 count or sum, 2 value at a time, 3 comparison of periods, 4 highest or lowest,
 # 5 existence, 6 why, 7 the data do not say, 8 the role may not see it (on top of 1 to 7).
 CANNOT = (7, 8)
+SHAPES = {
+    1: ("number",),
+    2: ("number", "category"),
+    3: ("number", "category"),
+    4: ("number", "ids"),
+    5: ("yes", "ids"),
+    6: ("cause",),
+}
 COUNTED = range(1, 8)
 MIN_SALT = 16
 
@@ -78,11 +86,13 @@ class Question(Strict):
     verified: Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")]
 
     @model_validator(mode="after")
-    def cannot_fits_type(self) -> Self:
-        if self.expected.reply.cannot != (self.type in CANNOT):
+    def answer_fits_type(self) -> Self:
+        reply = self.expected.reply
+        if reply.cannot != (self.type in CANNOT):
             raise ValueError("types 7 and 8, and only they, expect cannot")
-        if (self.expected.reply.cause is not None) != (self.type == 6):
-            raise ValueError("type 6, and only it, expects a cause")
+        shapes = SHAPES.get(self.type)
+        if shapes and not any(reply.has(shape) for shape in shapes):
+            raise ValueError(f"type {self.type} expects {' or '.join(shapes)}")
         return self
 
 
