@@ -14,7 +14,7 @@ import inspect
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 from fastmcp import FastMCP
@@ -287,6 +287,7 @@ def create_server(
     guidelines: Guidelines | None = None,
     access: AccessStore | None = None,
     reader_filter: CachedReaderFilter | None = None,
+    freshness: Freshness | None = None,
 ) -> FastMCP:
     guidelines = guidelines or build_guidelines(settings)
     with_guidelines = guidelines_attacher(guidelines)
@@ -311,7 +312,8 @@ def create_server(
     )
 
     ha_status = HAStatusSource(settings)
-    freshness = Freshness(data) if data is not None else None
+    if freshness is None and data is not None:
+        freshness = Freshness(data)
 
     @mcp.custom_route("/healthz", methods=["GET"], include_in_schema=False)
     async def healthz(_: Request) -> JSONResponse:
@@ -470,11 +472,13 @@ def register_data_tools(
         result: dict[str, Any] = await run(
             data.get_timeseries, entity_id, start=start_ts, end=end_ts, resolution=resolution
         )
-        # A closed period that ends before the last stored data needs no warning.
-        parts = await asyncio.to_thread(fresh.parts, current_access())
-        newest = [p.last for n in ("states", "statistics") if (p := parts.get(n)) and p.last]
-        if end_ts is None or not newest or end_ts > min(newest):
-            result = await stamp(result, "states", "statistics")
+        # Only the source the values came from (ADR 135 point 5); a closed period that
+        # ends before its last stored data needs no warning, a source older than the
+        # read window always gets one.
+        name = "statistics" if str(result.get("source", "")).startswith("statistics") else "states"
+        part = (await asyncio.to_thread(fresh.parts, current_access())).get(name)
+        if end_ts is None or part is None or part.last is None or part.beyond or end_ts > part.last:
+            result = await stamp(result, name)
         return await with_guidelines(result)
 
     @mcp.tool(annotations=READ_ONLY)
@@ -573,10 +577,16 @@ def register_data_tools(
         get_weekly_summary."""
         # ADR 135 point 6: the warning goes into speech, no extra field.
         states = (await asyncio.to_thread(fresh.parts, current_access())).get("states")
-        age = None
+        age, beyond = None, False
         if states is not None and states.status == "stale" and states.last is not None:
-            age = datetime.now(UTC) - states.last
-        result: dict[str, Any] = await run(data.get_brief, period=period, states_age=age)
+            age, beyond = fresh.now() - states.last, states.beyond
+        result: dict[str, Any] = await run(
+            data.get_brief,
+            period=period,
+            states_age=age,
+            states_beyond=beyond,
+            states_unknown=states is not None and states.status == "unknown",
+        )
         # The guidelines travel with the briefing: their voice section shapes how it is said.
         return await with_guidelines(result)
 

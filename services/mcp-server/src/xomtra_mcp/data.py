@@ -843,6 +843,8 @@ class DataAccess:
         period: str = "day",
         now: datetime | None = None,
         states_age: timedelta | None = None,
+        states_beyond: bool = False,
+        states_unknown: bool = False,
     ) -> Row:
         """Spoken briefing (ADR 126 point H): what the analysis found new in the period,
         read only from the caller's filtered views. Without the view catalog_finding the
@@ -878,7 +880,14 @@ class DataAccess:
         # The time of the last run only accompanies findings the role may read.
         last_run = self._last_run_at() if findings is not None else None
         sentences = brief.compose(
-            findings, counts, period=period, last_run=last_run, now=now, states_age=states_age
+            findings,
+            counts,
+            period=period,
+            last_run=last_run,
+            now=now,
+            states_age=states_age,
+            states_beyond=states_beyond,
+            states_unknown=states_unknown,
         )
         return {
             "period": period,
