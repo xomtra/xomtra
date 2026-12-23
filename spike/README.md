@@ -5,8 +5,9 @@ Assistant, to learn what a general core needs. It is **not part of any release**
 image, add-on or archive contains it and nothing of the product imports it
 (`scripts/tests/test_spike_not_released.py`). It may change or go at any time.
 
-- `synth/` makes a synthetic backup environment and CMDB with known faults, and gives the
-  backup tables through a fake of the REST API of the backup server (`synth/api.py`).
+- `synth/` makes a synthetic backup environment and CMDB (servers and the applications that
+  need them, `synth/applications.py`) with known faults, and gives the backup tables
+  through a fake of the REST API of the backup server (`synth/api.py`).
 - `common/contract.py` says what a dataset looks like and checks what a source sent.
 - `common/signed.py` reads the signed list of approved reports.
 - `commvault/client.py` reads the reports of a backup server, only with `GET`.
