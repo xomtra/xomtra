@@ -22,7 +22,7 @@ MODEL = "claude-haiku-5-5"  # the only one the maintainer allowed
 EFFORT = "medium"
 ADDRESS = "https://api.anthropic.com"
 # Of a workspace. The token of a person who signed in works as well, but without its limit.
-KEY = re.compile(r"sk-ant-api\d{2}-[A-Za-z0-9_-]{20,200}")
+KEY = re.compile(r"sk-ant-api[0-9]{2}-[A-Za-z0-9_-]{20,200}")
 HEADERS = "ANTHROPIC_CUSTOM_HEADERS"  # the SDK adds them whatever it is given, also a key
 PASSING, SERVER_ERROR = {408, 429}, 500  # too slow, too many requests
 
@@ -85,7 +85,10 @@ class Haiku:
         message = await _sent(call)
         if not isinstance(message, anthropic.types.Message):  # the SDK hands on any text
             raise RunInvalid("no message of the API")
-        answer = message.to_dict(mode="json", warnings=False)
+        try:
+            answer = message.to_dict(mode="json", warnings=False)
+        except (ValueError, RecursionError):  # nested too deep
+            raise RunInvalid("a response that cannot be read") from None
         content = answer.get("content")
         if answer.get("model") != MODEL:
             raise RunInvalid("another model answered")

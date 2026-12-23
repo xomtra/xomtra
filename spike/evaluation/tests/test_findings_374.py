@@ -88,3 +88,17 @@ async def test_a_response_that_is_too_deep() -> None:
     async with haiku(Api(raw(b"[" * 200_000))) as client:
         with pytest.raises(RunInvalid):
             await client.respond(REQUEST)
+
+
+async def test_the_input_of_a_tool_that_is_too_deep() -> None:
+    deep: Any = {}
+    for _ in range(900):
+        deep = {"a": deep}
+    call = {"type": "tool_use", "id": "t1", "name": "query_sql", "input": deep}
+    async with haiku(Api(message(call, stop_reason="tool_use"))) as client:
+        with pytest.raises(RunInvalid, match="cannot be read"):
+            await client.respond(REQUEST)
+
+
+def test_digits_of_another_script() -> None:
+    assert refused("sk-ant-api\u0660\u0663-" + "synthetic-" * 4)
