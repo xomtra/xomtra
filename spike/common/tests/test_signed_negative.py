@@ -301,7 +301,7 @@ def test_no_other_sql_has_the_fingerprint(sql: object) -> None:
 
 def test_the_fingerprint_is_what_sha256sum_gives() -> None:
     """So that the maintainer can check a line of the list without this code."""
-    assert fingerprint("SELECT 'ž'\r\n") == hashlib.sha256("SELECT 'ž'\n".encode()).hexdigest()
+    assert fingerprint("SELECT 'ž'\r\n") == hashlib.sha256("SELECT 'ž'\r\n".encode()).hexdigest()
 
 
 @pytest.mark.parametrize("extra", [" ", *"\x7f\x85\x9b\xa0\xad\u200b\u202e\u2028\u0455\uff53"])

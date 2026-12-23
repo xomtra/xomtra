@@ -152,17 +152,23 @@ def listing() -> list[Any]:
     return [{"reportName": THINGS.report, "guid": REPORT}]
 
 
-def definition() -> dict[str, Any]:
+def definition(report: str = REPORT) -> dict[str, Any]:
     return {
+        "guid": report,
+        "report": {"customReportName": THINGS.report},
         "pages": [
             {
                 "dataSets": {
                     "dataSet": [
-                        {"dataSet": {"dataSetGuid": DATA}, "GetOperation": {"sqlText": SQL}}
+                        {
+                            "guid": DATA,
+                            "dataSet": {"dataSetGuid": DATA},
+                            "GetOperation": {"sqlText": SQL},
+                        }
                     ]
                 }
             }
-        ]
+        ],
     }
 
 
@@ -182,7 +188,7 @@ def page(target: str, rows: list[dict[str, Any]], **more: Any) -> dict[str, Any]
 def good(target: str) -> Any:
     if target.endswith("/reports"):
         return listing()
-    return page(target, ROWS) if "/data?" in target else definition()
+    return page(target, ROWS) if "/data?" in target else definition(target.rsplit("/", 1)[1])
 
 
 def data_only(answer: Script) -> Script:
@@ -774,14 +780,14 @@ def test_a_secret_next_to_the_data_is_nowhere_in_the_result(
 def test_no_other_path_comes_from_a_guid_of_the_server(
     tls: tuple[Path, ssl.SSLContext], where: str, value: Any
 ) -> None:
-    sets = [{"dataSet": {"dataSetGuid": value}, "GetOperation": {"sqlText": SQL}}]
+    sets = [{"guid": value, "dataSet": {"dataSetGuid": value}, "GetOperation": {"sqlText": SQL}}]
 
     def script(connection: ssl.SSLSocket, target: str) -> None:
         if target.endswith("/reports"):
             guid = value if where == "report" else REPORT
             connection.sendall(reply([{"reportName": THINGS.report, "guid": guid}]))
         else:
-            connection.sendall(reply({"pages": [{"dataSets": {"dataSet": sets}}]}))
+            connection.sendall(reply(pages(sets)))
 
     with serve(tls[1], script) as (url, requests):
         with pytest.raises(SourceError, match="other than a GUID"):
@@ -797,12 +803,13 @@ OTHER_REPORT, OTHER_DATA = REPORT.replace("1", "9"), DATA.replace("a", "9")
 
 
 def item(sql: Any = SQL, dataset: str = DATA) -> dict[str, Any]:
-    return {"dataSet": {"dataSetGuid": dataset}, "GetOperation": {"sqlText": sql}}
+    return {"guid": dataset, "dataSet": {"dataSetGuid": dataset}, "GetOperation": {"sqlText": sql}}
 
 
 def pages(*items: list[Any]) -> dict[str, Any]:
     """A definition with one page for each list of datasets."""
-    return {"pages": [{"dataSets": {"dataSet": sets}} for sets in items]}
+    found = [{"dataSets": {"dataSet": sets}} for sets in items]
+    return definition() | {"pages": found}
 
 
 def refused(tls: tuple[Path, ssl.SSLContext], answer: Callable[[str], Any]) -> tuple[str, int]:
@@ -825,23 +832,26 @@ def refused(tls: tuple[Path, ssl.SSLContext], answer: Callable[[str], Any]) -> t
         pages([item(OTHER_SQL, OTHER_DATA), item()]),
         pages([item(), item()]),
         pages([item()], [item(OTHER_SQL, OTHER_DATA)]),
-        pages([item(), {"dataSet": {"dataSetGuid": OTHER_DATA}}]),
+        pages([item(), {"guid": OTHER_DATA, "dataSet": {"dataSetGuid": OTHER_DATA}}]),
         pages([item(), None]),
-        pages([{"dataSet": {"dataSetGuid": DATA}}]),
-        pages([{"dataSet": {"dataSetGuid": DATA}, "sqlText": SQL}]),
-        pages([{"dataSet": {"dataSetGuid": DATA}, "GetOperation": None}]),
-        pages([{"dataSet": {"dataSetGuid": DATA}, "GetOperation": [{"sqlText": SQL}]}]),
-        pages([{"dataSet": {"dataSetGuid": DATA}, "GetOperation": {"SqlText": SQL}}]),
+        pages([{"guid": DATA, "dataSet": {"dataSetGuid": DATA}}]),
+        pages([{"guid": DATA, "dataSet": {"dataSetGuid": DATA}, "sqlText": SQL}]),
+        pages([{"guid": DATA, "dataSet": {"dataSetGuid": DATA}, "GetOperation": None}]),
+        pages(
+            [{"guid": DATA, "dataSet": {"dataSetGuid": DATA}, "GetOperation": [{"sqlText": SQL}]}]
+        ),
+        pages([{"guid": DATA, "dataSet": {"dataSetGuid": DATA}, "GetOperation": {"SqlText": SQL}}]),
         pages([{"GetOperation": {"sqlText": SQL}}]),
+        pages([{"dataSet": {"dataSetGuid": DATA}, "GetOperation": {"sqlText": SQL}}]),
         pages([item([SQL])]),
         pages([item({"text": SQL})]),
         pages([item(None)]),
         pages([]),
         pages(),
-        {"pages": [*pages([item()])["pages"], None]},
-        {"pages": pages([item()])},
-        {"pages": None},
-        {"sqlText": SQL},
+        definition() | {"pages": [*pages([item()])["pages"], None]},
+        definition() | {"pages": pages([item()])},
+        definition() | {"pages": None},
+        definition() | {"pages": [], "sqlText": SQL},
         [pages([item()])],
         None,
         SQL,
@@ -852,7 +862,9 @@ def test_no_data_is_asked_for_without_exactly_the_approved_sql(
 ) -> None:
     text, asked = refused(tls, lambda t: listing() if t.endswith("/reports") else found)
     assert re.fullmatch(
-        r"things_report: (its SQL is not the approved one|\d datasets with SQL, expected one)", text
+        r"things_report: (its SQL is not the approved one|\d datasets with SQL, expected one"
+        r"|its definition is not complete)",
+        text,
     )
     assert asked == 0
 
@@ -909,7 +921,7 @@ CHANGED: dict[str, tuple[Any, Any]] = {
     "other sql": (listing(), pages([item(OTHER_SQL)])),
     "other dataset": (listing(), pages([item(dataset=OTHER_DATA)])),
     "one more dataset": (listing(), pages([item(), item(OTHER_SQL, OTHER_DATA)])),
-    "no sql": (listing(), pages([{"dataSet": {"dataSetGuid": DATA}}])),
+    "no sql": (listing(), pages([{"guid": DATA, "dataSet": {"dataSetGuid": DATA}}])),
     "gone": ([], pages([item()])),
     "one more report": ([*listing(), *listing()], pages([item()])),
     "no list": ({"errorMessage": SERVER_TEXT}, pages([item()])),
@@ -1063,8 +1075,8 @@ def test_another_report_with_the_same_dataset_is_another_report(
         (whole() | {"guid": None}, "definition of another report"),
         (whole() | {"report": {"customReportName": "another"}}, "definition of another report"),
         (whole() | {"report": {"customReportName": None}}, "definition of another report"),
-        (whole() | {"report": None}, "0 datasets with SQL"),
-        (whole() | {"report": [THINGS.report]}, "0 datasets with SQL"),
+        (whole() | {"report": None}, "not complete"),
+        (whole() | {"report": [THINGS.report]}, "not complete"),
         (changed("guid", to=OTHER_DATA), "two different ids"),
         (changed("guid", to=None), "two different ids"),
     ],
