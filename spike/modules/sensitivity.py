@@ -22,8 +22,9 @@ ORDER = [
 ]
 
 SECRET_WORDS = {
-    "apikey", "auth", "authcode", "bearer", "certificate", "cookie", "credential", "credentials", "hash", "key",
-    "otp", "passphrase", "passwd", "password", "pin", "private", "pwd", "salt", "secret", "sessionid", "token",
+    "apikey", "auth", "authcode", "bearer", "certificate", "cookie", "credential", "credentials",
+    "hash", "key", "otp", "passphrase", "passwd", "password", "pin", "private", "pwd", "salt",
+    "secret", "sessionid", "token",
 }  # fmt: skip
 PERSON_WORDS = {
     "author", "birth", "contact", "creator", "email", "employee", "firstname", "initiated",
