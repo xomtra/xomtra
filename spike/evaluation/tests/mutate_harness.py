@@ -18,20 +18,39 @@ TESTS = {
     BUDGET: "spike/evaluation/tests/test_budget_negative.py",
     HARNESS: "spike/evaluation/tests/test_harness_negative.py",
 }
+FOUND = "spike/evaluation/tests/test_findings_362.py"
+LIMIT = "self.spent(phase) + more > self._limits[phase]"
+TOTAL = " or self.spent() + more > self._total"
+WHOLE = "whole = type(number) is int and type(amount) is int"
+NEW_PRICE = "self._entries[number][::2] == (phase, False)"
 FAULTS = [
-    (BUDGET, "> self._limits[phase]", "> self._total"),
-    (BUDGET, "> self._limits[phase]", ">= self._limits[phase]"),
-    (BUDGET, "or self.spent() + highest > self._total", ""),
+    (BUDGET, LIMIT, "self.spent(phase) + more > self._total"),
+    (BUDGET, LIMIT, "self.spent(phase) + more >= self._limits[phase]"),
+    (BUDGET, LIMIT, "self.spent(phase) > self._limits[phase]"),
+    (BUDGET, TOTAL, ""),
     (BUDGET, "(budget.total - budget.reserve)", "budget.total"),
-    (BUDGET, "self.spent(phase) + highest", "self.spent(phase)"),
-    (BUDGET, "self._write(number, phase, highest)", "self._apply(number, phase, highest)"),
-    (BUDGET, "            os.fsync(file.fileno())\n", ""),
-    (BUDGET, 'open("a"', 'open("w"'),
-    (BUDGET, "self._write(number, self._entries[number][0], amount)", "pass"),
-    (BUDGET, "self._entries[number][0], amount)", '"pilot", amount)'),
-    (BUDGET, "phase not in self._limits or", ""),
-    (BUDGET, "number > len(self._entries)", "False"),
-    (BUDGET, "if path.exists():", "if path.is_file():"),
+    (BUDGET, "self._write(file, number, phase, highest)", "self._apply(number, phase, highest)"),
+    (BUDGET, "    os.fsync(file.fileno())\n", ""),
+    (BUDGET, "            self._write(file, number, phase, amount)\n", ""),
+    (BUDGET, "phase = self._entries[number][0]", 'phase = "pilot"'),
+    (BUDGET, "or phase not in self._limits", ""),
+    (BUDGET, "or amount < 0", ""),
+    (BUDGET, WHOLE, "whole = type(number) is int"),
+    (BUDGET, WHOLE, "whole = type(amount) is int"),
+    (BUDGET, WHOLE, "whole = isinstance(number, int) and isinstance(amount, int)"),
+    (BUDGET, "if number == len(self._entries):", "if number >= len(self._entries):"),
+    (BUDGET, "elif 0 <= number < len(self._entries) and", "elif number < len(self._entries) and"),
+    (BUDGET, NEW_PRICE, "self._entries[number][0] == phase"),
+    (BUDGET, NEW_PRICE, "not self._entries[number][2]"),
+    (BUDGET, "            fcntl.flock(file, fcntl.LOCK_EX)\n", ""),
+    (BUDGET, "fcntl.LOCK_EX", "fcntl.LOCK_SH"),
+    (BUDGET, "if header != json.dumps(HEADER):", "if header and header != json.dumps(HEADER):"),
+    (BUDGET, 'self._path.open("r+"', 'self._path.open("a+"'),
+    (BUDGET, 'path.open("x"', 'path.open("w"'),
+    (BUDGET, "            if self._passed(phase):\n", "            if False:\n"),
+    (BUDGET, "min(counts) >= 0 and", ""),
+    (BUDGET, "self.prompt > 0 and", ""),
+    (BUDGET, "and self.output > 0", ""),
     (BUDGET, "usage.prompt > LONG_PROMPT", "False"),
     (BUDGET, "self.input + self.cache_read + self.cache_write", "self.input"),
     (BUDGET, "(100, 500, 10, 125)", "(100, 500, 10, 0)"),
@@ -40,11 +59,22 @@ FAULTS = [
     (HARNESS, "for name in sorted(grant.tools)", "for name in sorted(listed)"),
     (HARNESS, 'cache_mode="bypass"', ""),
     (HARNESS, "sha(client.instructions)", "sha(None)"),
-    (HARNESS, "if others & set(", "if False and set("),
-    (HARNESS, "if not views or not views <= grant.views:", "if not views <= grant.views:"),
-    (HARNESS, "if not views or not views <= grant.views:", "if not views:"),
-    (HARNESS, "in sorted(known_views - grant.views):", "in ():"),
-    (HARNESS, "in sorted(known_views - grant.views):", "in sorted(known_views - grant.views)[1:]:"),
+    (HARNESS, "if named := foreign & set(", "if named := set() & set("),
+    (HARNESS, "json.dumps(tool)", 'str(tool["description"])'),
+    (HARNESS, " | {ADMIN_TOOL} | known_views", " | known_views"),
+    (HARNESS, " | {ADMIN_TOOL} | known_views", " | {ADMIN_TOOL}"),
+    (HARNESS, "if views != grant.views:", "if not views <= grant.views:"),
+    (HARNESS, "if views != grant.views:", "if not views >= grant.views:"),
+    (HARNESS, "in sorted(known_views | grant.views):", "in sorted(grant.views):"),
+    (HARNESS, "in sorted(known_views | grant.views):", "in sorted(known_views - grant.views)[1:]:"),
+    (HARNESS, "if REFUSAL not in str(err):", "if False:"),
+    (HARNESS, 'result.get("views", {None})', 'result.get("views", [])'),
+    (HARNESS, "read = _names(result)", "pass"),
+    (HARNESS, "if kind not in BLOCKS:", "if False:"),
+    (HARNESS, 'not isinstance(block.get("text"), str)', "False"),
+    (HARNESS, 'if response.stop not in {"end_turn", "tool_use"}:', "if False:"),
+    (HARNESS, "        _check(response)\n", ""),
+    (HARNESS, "if not response.usage.possible:", "if False:"),
     (HARNESS, "if name not in branch.grant.tools or", "if"),
     (HARNESS, "name not in branch.grant.tools", "str(name).strip() not in branch.grant.tools"),
     (HARNESS, "or not isinstance(arguments, dict)", ""),
@@ -80,7 +110,17 @@ def survives(fault: tuple[str, str, str]) -> str | None:
         shutil.copytree(ROOT / "docs/evaluation", Path(folder, "docs/evaluation"))
         Path(folder, name).write_text(source.replace(old, new), encoding="utf-8")
         Path(folder, "pytest.ini").write_text("[pytest]\nasyncio_mode = auto\npythonpath = .\n")
-        test = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", TESTS[name]]
+        test = [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-x",
+            "-p",
+            "no:cacheprovider",
+            TESTS[name],
+            FOUND,
+        ]
         done = subprocess.run(test, cwd=folder, capture_output=True, text=True, check=False)  # noqa: S603
     # 1: a test failed. Anything else (0 passed, 2 to 5 broken) says nothing about the fault.
     return None if done.returncode == 1 else f"exit {done.returncode}: {old!r} -> {new!r}"

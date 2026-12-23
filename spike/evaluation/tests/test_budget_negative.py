@@ -1,8 +1,11 @@
 """Independent negative tests of the ledger (#362): written by another session than the code."""
 
+import fcntl
 import json
+import multiprocessing
 import os
 import random
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -169,6 +172,51 @@ def test_a_file_cut_at_any_byte_never_forgets_an_older_booking(path: Path) -> No
     assert stopped > len(whole[start:]) * 0.9
 
 
+def _spend(path: Path) -> None:
+    ledger = Ledger(path, BUDGET)
+    try:
+        while True:
+            ledger.reserve("pilot", NANO // 200)
+    except BudgetExceeded:
+        pass
+
+
+def test_processes_at_the_same_time_share_the_limit(path: Path) -> None:
+    Ledger.create(path, BUDGET)
+    context = multiprocessing.get_context("spawn")
+    runs = [context.Process(target=_spend, args=(path,)) for _ in range(4)]
+    for run in runs:
+        run.start()
+    for run in runs:
+        run.join(60)
+    assert [run.exitcode for run in runs] == [0] * 4
+    assert [entry["id"] for entry in lines(path)[1:]] == list(range(200))
+    assert Ledger(path, BUDGET).spent("pilot") == NANO
+
+
+def test_a_booking_waits_for_whoever_reads(path: Path) -> None:
+    """The lock is exclusive and comes before the file is read."""
+    ledger = Ledger.create(path, BUDGET)
+    booking = threading.Thread(target=ledger.reserve, args=("pilot", 7))
+    with path.open("r+", encoding="utf-8") as other:
+        fcntl.flock(other, fcntl.LOCK_SH)
+        booking.start()
+        booking.join(0.3)
+        assert booking.is_alive()
+        other.seek(0, os.SEEK_END)
+        other.write('{"id": 0, "phase": "pilot", "nano_usd": 5}\n')
+    booking.join(10)
+    assert [entry["id"] for entry in lines(path)[1:]] == [0, 1]
+    assert Ledger(path, BUDGET).spent() == 12
+
+
+def test_a_ledger_is_made_once(path: Path) -> None:
+    Ledger.create(path, BUDGET).reserve("pilot", NANO)
+    with pytest.raises(FileExistsError):
+        Ledger.create(path, BUDGET)
+    assert Ledger(path, BUDGET).spent() == NANO
+
+
 @pytest.mark.parametrize(
     "content",
     [
@@ -182,6 +230,9 @@ def test_a_file_cut_at_any_byte_never_forgets_an_older_booking(path: Path) -> No
         b'{"id": 0, "phase": "pilot", "nano_usd": Infinity}\n',
         b'{"id": 0, "phase": "pilot", "nano_usd": null}\n',
         b'{"id": 0, "phase": null, "nano_usd": 1}\n',
+        b'{"id": 0, "phase": "pilot", "nano_usd": -1}\n',
+        b'{"id": 0.0, "phase": "pilot", "nano_usd": 1}\n',
+        b'{"id": false, "phase": "pilot", "nano_usd": 1}\n',
         b'{"id": 0, "phase": "PILOT", "nano_usd": 1}\n',
         b'{"id": 1, "phase": "pilot", "nano_usd": 1}\n',
         b'{"id": 0, "phase": "pilot", "nano_usd": 1}{"id": 1, "phase": "pilot", "nano_usd": 1}\n',
@@ -245,3 +296,20 @@ def test_a_model_that_is_not_in_the_list_has_no_price(model: str) -> None:
 
 def test_only_the_model_of_the_criteria_has_a_price() -> None:
     assert set(PRICES) == {CRITERIA.model.id}
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        Usage(),
+        Usage(output=5),
+        Usage(input=5),
+        Usage(input=9, output=-1),
+        Usage(input=-1, output=5, cache_read=9),
+        Usage(input=9, output=5, cache_read=-1),
+        Usage(input=9, output=5, cache_write=-1),
+    ],
+)
+def test_a_usage_that_cannot_be(usage: Usage) -> None:
+    assert not usage.possible
+    assert Usage(cache_read=1, output=1).possible

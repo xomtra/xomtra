@@ -61,7 +61,7 @@ class Request:
 class Response:
     content: list[Block]
     usage: Usage
-    stop: str = "end_turn"  # the stop_reason of the API
+    stop: str  # the stop_reason of the API
 
 
 class Model(Protocol):
@@ -290,4 +290,4 @@ class FakeModel:
         if isinstance(step, Exception):
             raise step
         used = Usage(input=await self.count(request), output=len(json.dumps(list(step))) // 4)
-        return Response(list(step), used)
+        return Response(list(step), used, "end_turn")

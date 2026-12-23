@@ -86,7 +86,7 @@ class Reporting(Counted):
 
     async def respond(self, request: Request) -> Response:
         self.requests.append(request)
-        return Response([YES], self.usage)
+        return Response([YES], self.usage, "end_turn")
 
 
 @pytest.mark.parametrize("usage", [Usage(), Usage(input=-1000, output=250), Usage(input=1000)])
