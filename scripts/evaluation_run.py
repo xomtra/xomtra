@@ -49,7 +49,7 @@ HOUSEHOLDS: dict[str, tuple[str, int, int, datetime, int, bool]] = {
     "power_user": ("power_user", 200, 120, WINTER, 304, True),
     "short_history": ("minimalist", 30, 45, WINTER, 305, False),
 }
-TABLES = ("finding", "analysis_run", "finding_weekly", "entity")
+TABLES = ("finding", "analysis_run", "finding_weekly", "entity", "drift")
 # The window depends on the memory of the host (ADR 078): a fixed host size keeps the
 # result the same on every machine; the budget stays at its default, which is under test.
 HOST_MIB = 16384
@@ -57,20 +57,25 @@ PARALLEL = 3  # households at a time
 # These get a second run on the same database a week later: what a run does with stored
 # results (replaced findings, the next weekly snapshot) counts too.
 TWO_RUNS = ("apartment", "heating_starts_2")
-# Limits no household comes near, compared by their value (module of the analysis, name).
+# Limits no household comes near and the defaults of the analysis settings, compared by
+# their value (module of the analysis, name; prefix of the setting).
 LIMITS = (
     ("correlations", "MAX_SERIES"),
     ("correlations", "CLOCK_SHARE"),
     ("correlations", "DUPLICATE_R"),
+    ("correlations", "MAX_GROUP_MEMBERS"),
+    ("significance", "UNSTABLE_MIN_R"),
     ("usefulness", "DUPLICATE_R"),
     ("usefulness", "MISSING_OVERLAP"),
 )
+SETTINGS = ("analysis_", "anomal", "catalog_", "changepoint_", "correlation", "findings_")
 
 
 def _edge_cases(con: duckdb.DuckDBPyConnection) -> None:
     """Entities the generator has none of, at the limits of the cleaning: a state with five
-    values, a sensor whose data end 66 hours before the run (the limit is 72) and one with
-    24 of every 40 hours, 27 with the filled ones (the limit is 70 %)."""
+    values, a sensor whose data end 66 hours before the run (the limit is 72), one with 24
+    of every 40 hours, 27 with the filled ones (the limit is 70 %), and a number known from
+    its states only."""
     con.execute(
         """CREATE TEMP TABLE source AS SELECT statistic_id AS id, period_start AS h, mean AS v,
           ntile(5) OVER (ORDER BY mean, period_start) AS fifth,
@@ -81,6 +86,10 @@ def _edge_cases(con: duckdb.DuckDBPyConnection) -> None:
             AND statistic_id <> 'sensor.outdoor_temperature');
         INSERT INTO silver.states (entity_id, domain, state, is_missing, last_updated)
           SELECT 'sensor.heating_mode', 'sensor', 'mode_' || fifth, FALSE, h FROM source;
+        INSERT INTO silver.states
+            (entity_id, domain, state, state_value, is_missing, last_updated)
+          SELECT 'sensor.number', 'sensor', round(v, 2)::VARCHAR, round(v, 2), FALSE, h
+          FROM source;
         INSERT INTO silver.statistics (statistic_id, period, period_start, mean)
           SELECT 'sensor.stopped', 'hour', h, v * 2 + hour(h) % 3 FROM source
           WHERE h <= last - INTERVAL 66 HOUR;
@@ -89,6 +98,7 @@ def _edge_cases(con: duckdb.DuckDBPyConnection) -> None:
           WHERE date_diff('hour', h, last) % 40 < 24;
         INSERT INTO silver.entities (entity_id, domain, name, state_class, label_ids, in_registry)
           VALUES ('sensor.heating_mode', 'sensor', 'heating mode', NULL, [], TRUE),
+                 ('sensor.number', 'sensor', 'number', 'measurement', [], TRUE),
                  ('sensor.stopped', 'sensor', 'stopped', 'measurement', [], TRUE),
                  ('sensor.patchy', 'sensor', 'patchy', 'measurement', [], TRUE);
         DROP TABLE source"""
@@ -209,9 +219,9 @@ def build(out: Path) -> None:
 
 
 def _plain(value: Any) -> Any:
-    """JSON value of a cell; a float keeps every digit, NaN and infinity are text."""
-    if isinstance(value, float):
-        return value if np.isfinite(value) else str(value)
+    """JSON value of a cell; a float keeps every digit. No result is NaN or infinite."""
+    if isinstance(value, float) and not np.isfinite(value):
+        raise ValueError(f"a result is {value}")
     if isinstance(value, datetime | date):
         return value.isoformat()
     if isinstance(value, list | tuple):
@@ -232,7 +242,8 @@ def _leaves(path: str, value: Any) -> Iterator[tuple[str, Any]]:
 
 @contextmanager
 def _later_rows_held_back(con: duckdb.DuckDBPyConnection, end: datetime) -> Iterator[None]:
-    """The silver tables as they were at ``end``, whole again afterwards."""
+    """The silver tables as they were at ``end``, whole again afterwards; until then one
+    entity is unknown and one has another unit, so the second run records a drift."""
     held = {"statistics": "period_start", "states": "last_updated"}
     for table, column in held.items():
         con.execute(
@@ -241,8 +252,16 @@ def _later_rows_held_back(con: duckdb.DuckDBPyConnection, end: datetime) -> Iter
             {"end": end},
         )
         con.execute(f"DELETE FROM lake.silver.{table} WHERE {column} >= $end", {"end": end})  # noqa: S608
+    con.execute(
+        """CREATE TEMP TABLE held_entities AS SELECT * FROM lake.silver.entities
+          WHERE entity_id IN ('sensor.number', 'sensor.patchy');
+        DELETE FROM lake.silver.entities WHERE entity_id IN ('sensor.number', 'sensor.patchy');
+        INSERT INTO lake.silver.entities SELECT * REPLACE ('K' AS unit_of_measurement)
+          FROM held_entities WHERE entity_id = 'sensor.patchy'"""
+    )
     yield
-    for table in held:
+    con.execute("DELETE FROM lake.silver.entities WHERE entity_id = 'sensor.patchy'")
+    for table in (*held, "entities"):
         con.execute(f"INSERT INTO lake.silver.{table} SELECT * FROM held_{table}")  # noqa: S608
         con.execute(f"DROP TABLE held_{table}")
 
@@ -300,8 +319,17 @@ def _nightly(path: Path, meta: dict[str, str]) -> dict[str, list[dict[str, Any]]
             report["week_before"] = night()
         clock["now"] = now
     report |= night()
-    modules = {"correlations": tasks.correlations, "usefulness": tasks.correlations.usefulness}
+    modules = {
+        "correlations": tasks.correlations,
+        "significance": tasks.correlations.sig,
+        "usefulness": tasks.correlations.usefulness,
+    }
     report["limits"] = {f"{m}.{n}": getattr(modules[m], n, "missing") for m, n in LIMITS}
+    # the container has no limit here, so the reserve taken from it shows by value only
+    report["reserve_mib"] = {e: tasks.memory.reserve_mib(e) for e in ("full", "lite")}
+    report["settings"] = {
+        k: v for k, v in settings.model_dump(mode="json").items() if k.startswith(SETTINGS)
+    }
     out: dict[str, list[dict[str, Any]]] = {
         "report": [{"path": k, "value": v} for k, v in _leaves("", _plain(report))]
     }

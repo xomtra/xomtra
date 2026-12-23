@@ -12,13 +12,19 @@ name: Evaluation
 # the pull request, as with every pull_request workflow: the review of .github/ is the
 # limit (docs/security.md).
 
+# `edited`: a pull request moved to another base branch is compared with that one. On
+# main each merged commit is compared with the one before it: two pull requests can each
+# be equal to an older main and differ together.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
 
 permissions: {}
 
 concurrency:
-  group: evaluation-${{ github.event.pull_request.number }}
+  group: evaluation-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 env:
@@ -35,22 +41,24 @@ jobs:
       sha: ${{ steps.base.outputs.sha }}
       scripts: ${{ steps.base.outputs.scripts }}
     steps:
-      # The merge commit and its first parent: the base branch it was merged into.
+      # The merge commit and its first parent, the base branch it was merged into (the
+      # event's own base commit can be older). On main: the commit and the one before it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: base
           fetch-depth: 2
           persist-credentials: false
       # Only the pull request that adds the check (#355) may use its own scripts; on any
-      # other one a base branch without them fails here.
+      # other one a base branch without them fails here. A commit of main uses its own.
       - name: Commit of the base branch
         id: base
         working-directory: base
         env:
-          PR: ${{ github.event.pull_request.number }}
+          PR: ${{ github.event.pull_request.number || 'main' }}
         run: |
           merge=$(git rev-parse HEAD) sha=$(git rev-parse HEAD^1)
-          scripts=$sha; [ "$PR" != 355 ] || scripts=$merge
+          scripts=$sha
+          case "$PR" in 355 | main) scripts=$merge ;; esac
           mkdir ../scripts
           for file in evaluation.py evaluation_run.py evaluation_criteria.toml; do
             git show "$scripts:scripts/$file" > "../scripts/$file"
@@ -113,7 +121,11 @@ jobs:
       - name: The pull request on the same inputs
         run: |
           uv sync --project head --locked
-          uv run --project head --no-sync python base/scripts/evaluation_run.py run --inputs inputs --out head.json
+          for out in head again; do
+            uv run --project head --no-sync python base/scripts/evaluation_run.py run --inputs inputs --out "$out.json"
+          done
+      - name: The pull request repeats its own results
+        run: python3 base/scripts/evaluation.py head.json again.json --exact
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: evaluation-head

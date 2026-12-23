@@ -53,7 +53,8 @@ def output() -> dict[str, Any]:
     return {
         "home": {
             "finding": finding,
-            "finding_weekly": [],
+            "finding_weekly": [{**finding[0], "week_start": "2025-01-06"}],
+            "drift": [],
             "analysis_run": [{"finding_type": "correlation", "window_days": 30, "series": 5}],
             "entity": [{"entity_id": "sensor.a", "kind": "measurement"}],
             "report": [{"path": "anomalies.held", "value": 3}],
@@ -82,6 +83,7 @@ def test_equal_outputs_pass_in_any_order(tmp_path: Path) -> None:
         ("finding", "flags", []),
         ("finding", "hidden", 1),  # 1 == True, but not the same value
         ("finding", "q_value", 0.00100002),
+        ("finding_weekly", "rank", 7000),
         ("finding", "q_value", None),
         ("finding", "finding_id", "other"),
         ("analysis_run", "series", 6),
@@ -119,10 +121,22 @@ def test_rounding_method_text_and_new_columns_are_not_differences(
     assert "new_count" in out
 
 
-def test_a_removed_column_is_a_difference(tmp_path: Path) -> None:
+def test_tiny_values_are_compared_by_their_own_size(tmp_path: Path) -> None:
+    def tiny(q: float) -> dict[str, Any]:
+        data = output()
+        data["home"]["finding"][0]["q_value"] = q
+        return data
+
+    assert run(tmp_path, tiny(1e-30), tiny(1.0001e-30)) == 0
+    assert run(tmp_path, tiny(1e-30), tiny(1.01e-30)) == 1
+    assert run(tmp_path, tiny(1e-30), tiny(0.0)) == 1
+
+
+@pytest.mark.parametrize("column", ["flags", "method"])
+def test_a_removed_column_is_a_difference(tmp_path: Path, column: str) -> None:
     head = output()
     for row in head["home"]["finding"]:
-        del row["flags"]
+        del row[column]
     assert run(tmp_path, output(), head) == 1
 
 
@@ -135,6 +149,12 @@ def _without(table: str) -> dict[str, Any]:
 def _few() -> dict[str, Any]:
     data = output()
     data["home"]["finding"] = data["home"]["finding"][:20]
+    return data
+
+
+def _empty(table: str) -> dict[str, Any]:
+    data = output()
+    data["home"][table] = []
     return data
 
 
@@ -156,6 +176,8 @@ def _twice() -> dict[str, Any]:
         _without("finding"),
         _without("report"),
         _few(),
+        _empty("finding_weekly"),
+        _empty("entity"),
         _twice(),
         {"other": output()["home"]},
         {**output(), "more": output()["home"]},
@@ -248,6 +270,11 @@ def test_workflow_keeps_the_code_of_the_pull_request_apart() -> None:
     assert "--project head" not in str(jobs["base"]) + str(job)
     fetched = [s["with"] for s in jobs["head"]["steps"] if "download-artifact" in s.get("uses", "")]
     assert [w["name"] for w in fetched] == ["evaluation-inputs"]
+
+    # A pull request moved to another base is judged again; main itself is compared too.
+    on = workflow[True]  # YAML 1.1 reads `on` as a boolean
+    assert "edited" in on["pull_request"]["types"]
+    assert on["push"] == {"branches": ["main"]}
 
     # One commit of the base branch for the runner and the decision.
     refs = [

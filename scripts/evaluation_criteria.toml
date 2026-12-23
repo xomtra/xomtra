@@ -22,6 +22,7 @@ paths = [
   "packages/hacore/src/hacore/rules/*",
   "packages/hacore/src/hacore/significance.py",
   "packages/hacore/src/hacore/synthetic/*",
+  "packages/hacore/src/hacore/timezone.py",
   "packages/hacore/src/hacore/usefulness.py",
   "packages/hacore/src/hacore/weather.py",
   "services/ingest/src/xomtra_ingest/settings.py",
@@ -30,13 +31,17 @@ paths = [
 ]
 
 # Floating point only; texts, identifiers, flags, ranks and counts are exact. Two runs
-# on one machine are equal to the last digit; another processor type moves p and q by
-# at most 1.2e-6 of their value (measured 2026-12-23).
+# on one machine are equal to the last digit. Another processor type moves p and q by at
+# most 1.2e-6 of their value, and by up to 8.4e-5 of it where they are tiny (measured
+# 2026-12-23). Both are relative: most q are so small that an absolute tolerance would
+# hide any change of them.
 [tolerance]
 relative = 1e-5
-absolute = 1e-12
+tiny_below = 1e-12
+tiny_relative = 1e-3
 
-# Rows a run has at least, over all households: an empty output is not an equal one.
+# Rows a run has at least, over all households: an empty output is not an equal one. No
+# table of a household is empty either, unless it says so.
 [minimum]
 finding = 500
 anomaly = 10
@@ -55,6 +60,10 @@ ignore = []
 [tables.entity]
 key = ["entity_id"]
 ignore = []
+[tables.drift]
+key = ["detected_at", "entity_id", "drift_type", "field"]
+ignore = []
+may_be_empty = true  # the first run of a database records none
 [tables.report]
 key = ["path"]
 ignore = []

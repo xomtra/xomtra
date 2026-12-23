@@ -68,11 +68,9 @@ def same(a: Any, b: Any, tolerance: dict[str, float]) -> bool:
         return a.keys() == b.keys() and all(same(a[k], b[k], tolerance) for k in a)
     if isinstance(a, float) and isinstance(b, float):
         # 1e999 reads as infinity, which would be close to nothing and to itself
-        return (
-            math.isfinite(a)
-            and math.isfinite(b)
-            and math.isclose(a, b, rel_tol=tolerance["relative"], abs_tol=tolerance["absolute"])
-        )
+        tiny = max(abs(a), abs(b)) < tolerance["tiny_below"]
+        relative = tolerance["tiny_relative" if tiny else "relative"]
+        return math.isfinite(a) and math.isfinite(b) and math.isclose(a, b, rel_tol=relative)
     return type(a) is type(b) and bool(a == b)
 
 
@@ -99,11 +97,9 @@ def compare_table(
             continue
         new |= other.keys() - row.keys()
         for column, value in row.items():
-            if column in ignore:
-                continue
             if column not in other:
                 found.append((f"{column} missing", _short(key)))
-            elif not same(value, other[column], tolerance):
+            elif column not in ignore and not same(value, other[column], tolerance):
                 found.append((column, f"{_short(key)}: {_text(value)} -> {_text(other[column])}"))
     return found, new
 
@@ -138,6 +134,8 @@ def compare(
             where = f"{name}.{table}"
             before = rows_by_key(base[name][table], rule["key"], f"base {where}")
             after = rows_by_key(head[name][table], rule["key"], f"head {where}")
+            if not (before and after) and not rule.get("may_be_empty"):
+                raise OutputError(f"{where}: no rows")
             found, new = compare_table(before, after, rule["ignore"], criteria["tolerance"])
             if table == "report":  # a new count in the report of a task is not a result
                 notices += [f"{where}: new {t}" for kind, t in found if kind == "new row"]
@@ -155,7 +153,7 @@ def compare(
 def main(argv: list[str]) -> int:
     criteria = tomllib.loads(CRITERIA.read_text(encoding="utf-8"))
     if argv[2:] == ["--exact"]:  # two runs of the same code on the same machine
-        criteria["tolerance"] = {"relative": 0.0, "absolute": 0.0}
+        criteria["tolerance"] |= {"relative": 0.0, "tiny_relative": 0.0}
     elif argv[2:]:
         print("::error::evaluation: unknown arguments")
         return 2

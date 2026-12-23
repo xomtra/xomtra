@@ -34,8 +34,11 @@ compares every row of the result tables and the statistics the tasks report.
   request stays red, and the check is not a required one.
 - **From the base branch:** the inputs, the runner, the comparison and the criteria. A
   pull request that changes them is judged by the old ones, so a new tolerance is merged
-  before the change that needs it. The base branch runs twice first; if it does not repeat
-  its own results to the last digit, the check fails without judging the pull request.
+  before the change that needs it.
+- **Repeatable:** both versions run twice and have to repeat their own results to the last
+  digit.
+- **On main** the check runs after every merge and compares the commit with the one before
+  it, because two pull requests can differ only together.
 - **Apart:** the code of the pull request runs in a job of its own, which gets the inputs
   but not the results of the base branch, and without a cache.
 - **Label:** `pr-rules` warns when a file listed under `paths` in the criteria changes
@@ -45,7 +48,8 @@ compares every row of the result tables and the statistics the tasks report.
 What it does not see: the SQLMesh models that build silver from bronze (the inputs are
 silver tables; `services/ingest/tests/test_transform.py` tests the models), and an
 internal limit no household comes near, unless it is one of the five whose value is
-compared (`LIMITS` in the runner, such as the cap of 2,000 series). It runs the defaults
+compared (`LIMITS` in the runner, such as the cap of 2,000 series), and findings a user
+dismissed. It runs the defaults
 of the full edition only, not those of the lite one. Equal results on this set are
 evidence, not proof, that a change is harmless elsewhere.
 
