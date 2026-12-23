@@ -24,7 +24,7 @@ Everything here runs on synthetic data; no test and no CI job calls a paid API.
 
 Only the maintainer runs it, on their own computer: it takes the key, and the client uses no
 proxy. No `XOMTRA_*` may be in the environment, no change in the repository, and all files lie
-outside of it. Put the ledger and its mark into two folders on a local disk and never copy them
+outside of any git repository. Put the ledger and its mark into two folders on a local disk and never copy them
 back from a backup. The key is one of a workspace of its own with a limit of 5 USD.
 
 ```bash
@@ -36,3 +36,6 @@ uv run python -m spike.evaluation.pilot run --ledger ~/llm/ledger --mark ~/llm-m
 
 The second command shows the number of answers and what is spent. With `--pay` it asks the paid
 API and writes the record, which holds the text of the source.
+
+Until the record is written, each answer lies in `run-1.json.partial` beside it. After a crash or
+a full disk this file is what the money bought: keep it, a new run never writes over it.
