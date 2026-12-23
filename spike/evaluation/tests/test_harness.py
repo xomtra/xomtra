@@ -71,7 +71,7 @@ async def opened(data: DataAccess, name: str = "A0") -> AsyncIterator[Branch]:
 
 @pytest.fixture
 def ledger(tmp_path: Path) -> Ledger:
-    return Ledger(tmp_path / "ledger", load().budget_usd)
+    return Ledger.create(tmp_path / "ledger", load().budget_usd)
 
 
 def use(name: str, number: int = 0, **arguments: Any) -> dict[str, Any]:

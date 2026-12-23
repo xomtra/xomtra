@@ -31,6 +31,9 @@ BRANCHES = FILES.joinpath("branches.yaml").read_text("utf-8")
 MAX_OUTPUT = 4000  # tokens of one response, with its thinking
 ANSWER_SECONDS = 300.0
 ALWAYS_LISTED = "whoami"  # the server lists it for every role
+ADMIN_TOOL = "ha_overview"  # in no branch
+REFUSAL = "not permitted view"  # how the server says that a role may not read a view
+BLOCKS = {"text", "thinking", "redacted_thinking", "tool_use"}
 
 type Block = dict[str, Any]
 type End = Literal["answered", "shape", "tool_calls", "context", "timeout", "model_error"]
@@ -58,6 +61,7 @@ class Request:
 class Response:
     content: list[Block]
     usage: Usage
+    stop: str = "end_turn"  # the stop_reason of the API
 
 
 class Model(Protocol):
@@ -126,19 +130,18 @@ class Branch:
             }
             for name in sorted(grant.tools)
         ]
-        others = branches()["A3"].tools - grant.tools
+        # Also in the descriptions of parameters: a hint to what another branch has.
+        foreign = branches()["A3"].tools | {ADMIN_TOOL} | known_views
+        foreign -= grant.tools | grant.views
         for tool in tools:
-            if others & set(re.findall(r"\w+", str(tool["description"]))):
-                raise RunInvalid(f"{tool['name']} names a tool the branch does not have")
-        views = {v["name"] for v in (await _call(client, "list_views", {}))["views"]}
-        if not views or not views <= grant.views:
+            if named := foreign & set(re.findall(r"\w+", json.dumps(tool))):
+                raise RunInvalid(f"{tool['name']} names a tool or view of others: {sorted(named)}")
+        views = _names(await _call(client, "list_views", {}))
+        if views != grant.views:
             raise RunInvalid("the views of the server are not those of the branch")
-        for view in sorted(known_views - grant.views):
-            try:
-                await client.call_tool("query_sql", {"sql": f"SELECT 1 FROM {view} LIMIT 1"})  # noqa: S608
-            except ToolError:
-                continue
-            raise RunInvalid(f"the server let the branch read {view}")
+        for view in sorted(known_views | grant.views):
+            if await _readable(client, view) != (view in grant.views):
+                raise RunInvalid(f"what the server lets the branch read is wrong: {view}")
         fingerprint = {
             "prompt": sha(PROMPT),
             "tools": sha(tools),
@@ -155,9 +158,24 @@ async def _call(client: Client[Any], name: str, arguments: dict[str, Any]) -> di
     return result.structured_content
 
 
+def _names(listed: dict[str, Any]) -> frozenset[str]:
+    return frozenset(view["name"] for view in listed["views"])
+
+
+async def _readable(client: Client[Any], view: str) -> bool:
+    """Any other error than a refusal (a limit, an outage) says nothing about the view."""
+    try:
+        await client.call_tool("query_sql", {"sql": f"SELECT 1 FROM {view} LIMIT 1"})  # noqa: S608
+    except ToolError as err:
+        if REFUSAL not in str(err):
+            raise RunInvalid(f"the check of {view} failed: {err}") from err
+        return False
+    return True
+
+
 async def _use(branch: Branch, block: Block) -> Block:
     """Runs one call of the model. Only a tool of the branch ever reaches the server."""
-    name, arguments = block.get("name"), block.get("input")
+    name, arguments = str(block.get("name")), block.get("input")
     if name not in branch.grant.tools or not isinstance(arguments, dict):
         text, failed = "There is no such tool.", True
     else:
@@ -166,7 +184,12 @@ async def _use(branch: Branch, block: Block) -> Block:
         except ToolError as err:
             text, failed = str(err), True
         else:
-            if not set(result.get("views", [])) <= branch.grant.views and name == "query_sql":
+            read: Any = ()
+            if name == "list_views":
+                read = _names(result)
+            elif name == "query_sql":  # one that does not say what it read, read too much
+                read = result.get("views", {None})
+            if not set(read) <= branch.grant.views:
                 raise RunInvalid("a query read a view the branch does not have")
             text, failed = json.dumps(result, ensure_ascii=False), False
     return {
@@ -175,6 +198,18 @@ async def _use(branch: Branch, block: Block) -> Block:
         "content": text,
         "is_error": failed,
     }
+
+
+def _check(response: Response) -> None:
+    """Before anything of a response is used."""
+    for block in response.content:
+        kind = block.get("type")
+        if kind not in BLOCKS:  # such as a tool that the provider runs itself
+            raise RunInvalid(f"the harness does not know a block of the type {kind!r}")
+        if kind == "text" and not isinstance(block.get("text"), str):
+            raise ModelError("a block of text without a text")
+    if response.stop not in {"end_turn", "tool_use"}:  # cut off, or refused by the provider
+        raise ModelError(f"the response stopped with {response.stop}")
 
 
 async def _converse(  # noqa: PLR0917
@@ -190,11 +225,14 @@ async def _converse(  # noqa: PLR0917
         number = ledger.reserve(phase, highest)
         run.nano_usd += highest  # what counts when the response never comes
         response = await model.respond(request)
+        if not response.usage.possible:
+            raise RunInvalid("a usage that cannot be: the highest price stays")
         price = cost(model.name, response.usage)
         ledger.settle(number, price)
         run.nano_usd += price - highest
         run.tokens = max(run.tokens, response.usage.prompt + response.usage.output)
         run.messages.append({"role": "assistant", "content": response.content})
+        _check(response)
         uses = [b for b in response.content if b.get("type") == "tool_use"]
         if not uses:
             texts = [b["text"] for b in response.content if b.get("type") == "text"]
