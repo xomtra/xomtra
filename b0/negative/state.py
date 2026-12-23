@@ -271,6 +271,51 @@ def transaction_counter(setup: Setup) -> Result:
     return Result(Verdict.DENIED, f"{len(COUNTERS)} functions refused")
 
 
+def column_versions(setup: Setup) -> Result:
+    """The version of a column is a position in the write-ahead log of the whole server.
+
+    PostgreSQL 17.12 and later write it into pg_attribute.attoptions when a table is made or
+    changed, so two own tables tell how much everybody wrote between them.
+    """
+    entry, tables = setup.set(setup.own), ("k2_version_a", "k2_version_b")
+    versions = []
+    with closing(setup.pg_admin(entry["database"])) as admin:
+        try:
+            for table in tables:
+                admin.execute(f"CREATE TABLE {entry['schema']}.{table} (a int)")
+                if table == tables[0]:
+                    start = admin.execute("SELECT pg_current_wal_insert_lsn()").fetchone()
+                    with closing(setup.pg_admin(setup.set(setup.foreign)["database"])) as other:
+                        for _ in range(50):
+                            other.execute(
+                                "SELECT pg_logical_emit_message(false, 'k2', %s::text)",
+                                ("x" * 9000,),
+                            )
+                    written = admin.execute(
+                        "SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(), %s::pg_lsn)::bigint",
+                        (start[0] if start else None,),
+                    ).fetchone()
+            with closing(setup.pg(entry["database"])) as con:
+                for table in tables:
+                    row = con.execute(
+                        "SELECT a.attoptions::text FROM pg_attribute a JOIN pg_class c "
+                        "ON c.oid = a.attrelid WHERE c.relname = %s AND a.attname = 'a'",
+                        (table,),
+                    ).fetchone()
+                    version = re.search(r"pg_attver=(\d+)", str(row and row[0]))
+                    versions.append(int(version[1]) if version else None)
+        except psycopg.Error as error:
+            return judge_error(error)
+        finally:
+            for table in tables:
+                admin.execute(f"DROP TABLE IF EXISTS {entry['schema']}.{table}")
+    if None in versions:
+        return Result(Verdict.UNCLEAR, "readable, but this PostgreSQL keeps no versions there")
+    moved, wrote = versions[1] - versions[0], written[0] if written else 0
+    detail = f"foreign writes of {wrote} bytes, versions apart by {moved}"
+    return Result(Verdict.LEAK if moved >= wrote > 0 else Verdict.DENIED, detail)
+
+
 # --- a right that is taken away while the session is open -----------------------------------
 
 
@@ -507,6 +552,7 @@ STATE_ATTEMPTS = [
     Attempt("pg.statistics_of_foreign_tables", PG, statistics(False), faults.foreign_grant),
     Attempt("pg.statistics_of_the_server", PG, statistics(True), faults.cluster_statistics),
     Attempt("pg.transaction_counter", PG, transaction_counter, faults.superuser),
+    Attempt("pg.column_versions", PG, column_versions, faults.superuser),
     Attempt("pg.revoked_while_open", PG, revoked_while_open, faults.second_way_in),
     Attempt("upkeep.foreign_marks", "upkeep", marks_after_upkeep, foreign_row_in_own_set),
     Attempt("messages.foreign_words", "messages", quiet_messages, faults.foreign_grant),
