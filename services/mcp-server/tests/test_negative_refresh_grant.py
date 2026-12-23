@@ -659,7 +659,6 @@ async def test_a_huge_body_is_refused_before_it_is_read(site: Site, path: str) -
 # ---- the record of a replay -------------------------------------
 
 
-@pytest.mark.xfail(raises=AssertionError, reason="N384-1: only in the log, not in the audit")
 async def test_the_end_of_a_grant_is_audited(site: Site, later: Any) -> None:
     client = await site.register()
     first, session = await site.sign_in(client)
