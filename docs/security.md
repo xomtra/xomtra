@@ -350,9 +350,11 @@ duration (`audit.py`). Records go to the log as JSON lines and to `audit.tool_ca
 Postgres, where the MCP role may only `INSERT`. Writing is **fail-closed**: if the
 record cannot be stored within 15 seconds, the caller gets an error instead of the data.
 A call the client cancels, or whose connection it closes, is recorded too: outcome
-`error`, error `cancelled`. Characters Postgres cannot store (NUL, half of a surrogate
-pair) are replaced in the record, and records are written by a thread of their own, so
-running queries do not hold them up.
+`error`, error `cancelled`; so is a call whose access check fails, with the kind of the
+error. If the database is down when a call is cancelled, only the log has the record.
+Characters Postgres cannot store (NUL, half of a surrogate pair) are replaced in the
+record, and records are written by a thread of their own, so running queries do not hold
+them up.
 
 The table also holds events that are no tool call: admin GUI actions (`admin:<action>`)
 and database events (`access:<event>`, such as `access:token_without_owner`, the end of

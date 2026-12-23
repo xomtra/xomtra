@@ -102,6 +102,47 @@ async def test_a_call_cancelled_while_the_query_runs_is_audited() -> None:
     assert record.duration_ms is not None
 
 
+async def test_a_call_cancelled_during_the_access_check_is_audited(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data, audit, checking = SlowData(), MemoryAuditSink(), asyncio.Event()
+
+    async def access(_self: Any) -> Any:
+        checking.set()
+        await asyncio.Event().wait()
+
+    async with Client(server(data, audit)) as client:
+        monkeypatch.setattr(guard.PolicyMiddleware, "_access", access)
+        task = asyncio.create_task(client.call_tool("query_sql", {"sql": "SELECT 1"}))
+        await until(checking.is_set)
+        await cancel(task)
+        await until(lambda: bool(audit.records))
+    (record,) = audit.records
+    assert (record.tool, record.decision, record.outcome) == ("query_sql", "denied", "error")
+    assert record.error == "cancelled before the access check"
+    assert (record.subject, record.idp, record.roles) == ("dev", "dev", [])
+    assert record.arguments == {"sql": "SELECT 1"}
+    assert not data.started.is_set()
+
+
+async def test_a_call_whose_access_check_fails_is_audited(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data, audit = SlowData(), MemoryAuditSink()
+
+    async def access(_self: Any) -> Any:
+        raise RuntimeError("detail that stays out of the audit")
+
+    async with Client(server(data, audit)) as client:
+        monkeypatch.setattr(guard.PolicyMiddleware, "_access", access)
+        with pytest.raises(Exception):  # noqa: B017, PT011 - any refusal
+            await client.call_tool("query_sql", {"sql": "SELECT 1"})
+    (record,) = audit.records
+    assert (record.decision, record.outcome, record.error) == ("denied", "error", "RuntimeError")
+    assert record.subject == "dev"
+    assert not data.started.is_set()
+
+
 async def test_a_call_cancelled_while_the_record_is_written_is_audited_once() -> None:
     data, audit = SlowData(), SlowSink()
     data.release.set()

@@ -211,6 +211,11 @@ class PolicyMiddleware(Middleware):
             record.decision = "denied"
             await call.finish_cancelled("cancelled before the access check")
             raise
+        except Exception as err:
+            record.decision, record.outcome = "denied", "error"
+            record.error = type(err).__name__
+            await finish()
+            raise
         record.roles = list(ident.roles)
 
         if not access.can_call(name):
