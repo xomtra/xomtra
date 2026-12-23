@@ -7,7 +7,7 @@
 - Answers are limited in size, time and rows, and so is a whole pull; all is checked
   against a contract. A pull is all or nothing.
 - Only a report whose SQL has the fingerprint of the signed list is read (``signed.py``), and
-  it must be the same report after the last page.
+  it must be the same report, with the same whole definition of its data, after the last page.
 - No error holds the token, an address or text of the server.
 """
 
@@ -63,6 +63,15 @@ class Pull:
     unknown_columns: list[str] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class Source:
+    """An approved report as the server has it now, with all that decides what its SQL reads."""
+
+    report: str
+    dataset: str
+    definition: dict[str, Any]
+
+
 class ReportApi:
     def __init__(
         self,
@@ -97,8 +106,8 @@ class ReportApi:
 
     def pull(self, dataset: Dataset) -> Pull:
         """Every row of the report, checked, or an error and no row."""
-        source = self._dataset_guid(dataset.report)
-        path = f"/datasets/{source}/data"
+        source = self._approved_source(dataset.report)
+        path = f"/datasets/{source.dataset}/data"
         limits, pull = self._limits, Pull()
         seen: set[Any] = set()
         end = time.monotonic() + limits.pull_seconds
@@ -143,11 +152,11 @@ class ReportApi:
                     raise SourceError(f"{dataset.name}: a key is there twice")
                 seen.add(row[dataset.key])
                 pull.rows.append(row)
-        if self._dataset_guid(dataset.report) != source:
+        if self._approved_source(dataset.report) != source:
             raise SourceError(f"{dataset.name}: the report was replaced during the pull")
         return pull
 
-    def _dataset_guid(self, report: str) -> str:
+    def _approved_source(self, report: str) -> Source:
         """GUIDs differ on every server: from the name of an approved report to its only dataset."""
         if report not in self._approved:
             raise SourceError(f"{report}: not on the list of approved reports")
@@ -159,18 +168,24 @@ class ReportApi:
         ]
         if len(found) != 1:
             raise SourceError(f"{report}: {len(found)} reports with this name, expected one")
-        definition = self._get(f"/reports/{guid(found[0], report)}")
+        own = guid(found[0], report)
+        definition = self._get(f"/reports/{own}")
         try:
+            named = definition.get("report", {}).get("customReportName", report)
+            if (definition.get("guid", own), named) != (own, report):
+                raise SourceError(f"{report}: the server gave the definition of another report")
             sets = [d for page in definition["pages"] for d in page["dataSets"]["dataSet"]]
             datasets = [(d["dataSet"]["dataSetGuid"], d["GetOperation"]["sqlText"]) for d in sets]
-        except (KeyError, TypeError):
+        except (AttributeError, KeyError, TypeError):
             datasets = []
         if len(datasets) != 1:
             raise SourceError(f"{report}: {len(datasets)} datasets with SQL, expected one")
         dataset, sql = datasets[0]
+        if sets[0].get("guid", dataset) != dataset:
+            raise SourceError(f"{report}: its dataset has two different ids")
         if not self._approved.allows(report, sql):
             raise SourceError(f"{report}: its SQL is not the approved one")
-        return guid(dataset, report)
+        return Source(own, guid(dataset, report), sets[0])
 
     def _get(self, path: str) -> Any:
         return parse(self._fetch(path))
