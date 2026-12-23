@@ -3,8 +3,8 @@
 The analyses are evaluated before any change reaches a release (ADR 062 point 8), in
 three layers:
 
-1. **Synthetic households** with known truth, on every pull request. They evaluate
-   the **correlations** only.
+1. **Synthetic households** with known truth: small ones in the tests of every pull
+   request (**correlations** only), and the comparison with the base branch below.
 2. **Public datasets** without known truth, nightly (`validation.yml`): the
    cross-household null for correlations, the false alarm rate and the recall of
    planted episodes for anomalies, and the benchmark.
@@ -15,6 +15,54 @@ The usefulness of findings (how they are ranked) is evaluated separately, by rat
 preregistered in [`evaluation/usefulness-prereg.md`](evaluation/usefulness-prereg.md)
 (see *Usefulness*). Every number on this page was measured, and the run that produced
 it is named in *Results*. Planned work is marked as planned.
+
+## Check of every pull request (`evaluation`)
+
+The check `evaluation` (ADR 134) runs the nightly job (catalog profile, correlations of
+every window, anomalies and change points, weekly snapshot) with its default settings on
+seven fixed synthetic households (two of them also a week and an hour before, on the same
+stored results), once with the code of the base branch and once with the pull request, and
+compares every row of the result tables and the statistics the tasks report.
+
+- **Same results: green.** Identifiers, texts, flags, ranks and counts are exact (except
+  `method` and `pack_version`, which describe the release), floating point is compared
+  within the tolerance of `scripts/evaluation_criteria.toml`. This is the
+  output-equivalence test of a refactoring or a faster calculation. A new column or a new
+  statistic is only a notice.
+- **Other results: red.** The change needs an evaluation against thresholds fixed before
+  it. That second part of the check is planned, not implemented: until then such a pull
+  request stays red, and the check is not a required one.
+- **From the base branch:** the inputs, the runner, the comparison and the criteria. A
+  pull request that changes them is judged by the old ones, so a new tolerance is merged
+  before the change that needs it.
+- **Repeatable:** both versions run twice and have to repeat their own results to the last
+  digit.
+- **On main** the check runs after every merge and compares the commit with the one before
+  it, because two pull requests can differ only together.
+- **Apart:** the code of the pull request runs in a job of its own, which gets the inputs
+  but not the results of the base branch, and without a cache.
+- **Label:** `pr-rules` warns when a file listed under `paths` in the criteria changes
+  without the label `analyzy`; it will fail once the check is a required one. The check
+  itself does not depend on the list.
+
+What it does not see: the SQLMesh models that build silver from bronze (the inputs are
+silver tables; `services/ingest/tests/test_transform.py` tests the models), and an
+internal limit no household comes near, unless it is one of those whose value is
+compared (`LIMITS` in the runner, such as the cap of 2,000 series), and findings a user
+dismissed. It runs the defaults
+of the full edition only, not those of the lite one. Equal results on this set are
+evidence, not proof, that a change is harmless elsewhere.
+
+It guards against mistakes, not against a hostile pull request: the code of the pull
+request writes its own output, and a pull request can change the workflow. Those changes
+are for the maintainer's review (`.github/CODEOWNERS`).
+
+```sh
+uv run python scripts/evaluation_run.py build --out inputs
+uv run python scripts/evaluation_run.py run --inputs inputs --out base.json
+# switch to the other version, run again into head.json, then
+python3 scripts/evaluation.py base.json head.json
+```
 
 ## Synthetic households (`hacore.synthetic`)
 

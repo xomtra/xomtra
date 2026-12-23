@@ -12,6 +12,10 @@ listed in the [ADR index](adr/README.md).
 - **One work label:** `analyzy` (analyses and their usefulness), `gate-beta` (what the
   beta needs), `security`, `infra` (CI, packaging, docs), `spike` (code of a spike, below). Until Gate β at least 3 of 5
   pull requests are `analyzy`; `spike` is not counted. Renovate's `dependencies` updates (opened by Renovate) are exempt.
+- **Results of the analyses.** The check `evaluation` compares the nightly analyses of the
+  base branch and the pull request on fixed synthetic households
+  ([how](analysis-evaluation.md#check-of-every-pull-request-evaluation)); a change of the
+  files it lists also needs the label `analyzy`.
 - **Small.** Aim for fewer than 400 added and changed lines without tests and lock files
   (deleted lines do not count). Above that, `pr-rules` fails unless the section *Size exception* of
   the description says why the change cannot be split; a given reason only warns.
