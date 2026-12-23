@@ -48,25 +48,39 @@ CLIENTS = frozenset(
 CALLS = frozenset(
     """
     open_connection open_unix_connection create_connection create_subprocess_exec
-    create_subprocess_shell popen
+    create_subprocess_shell popen posix_spawn posix_spawnp execv execve execvp execvpe execl
+    execle execlp execlpe spawnv spawnve spawnvp spawnvpe spawnl spawnle spawnlp spawnlpe
     """.split()  # noqa: SIM905 - one word per name reads better
 )
 SQL_CLIENT = re.compile(
-    r"""\b(ATTACH|INSTALL|LOAD)\s+['"{\w]|\b(\w+_scan)\s*\("""
-    r"""|(?i:\b(?:read_\w+\s*\(\s*\[?|FROM)\s*['"](https?|s3)://)"""
+    r"""\b(ATTACH|INSTALL|LOAD)\s+['"{\w]|(?i:\b(attach)\s+['"])|\b(\w+_scan)\s*\("""
+    r"""|(?i:\b(?:read_\w+\s*\(\s*\[?|FROM)\s*['"](https?|s3|gcs|gs|r2|azure|az|abfss?|hf)://)"""
 )
 PACKAGES_DIR = re.compile(r"^(.*/(?:site|dist)-packages)/(.+)$")
 # Python itself, and the settings and records of the system. Their text is searched too.
 SYSTEM = re.compile(
-    r"usr/local/(?:lib/(?:python3\.\d+/|libpython|pkgconfig/)|include/python|share/man/|man$"
-    r"|bin/(?:python|idle|pydoc))"
+    r"usr/local/(?:lib/pkgconfig/|include/python|share/man/|man$)"
     r"|var/(?:lib/(?:dpkg|apt|pam|systemd)/|lib/shells\.state$|cache/|log/|spool/)"
     r"|(?:usr/)?lib/apk/|(?:proc|sys|dev)/|\.dockerenv$|root/\.[\w-]+$|etc/[^/]+$"
     r"|etc/(?:alternatives|apt|dpkg|pam\.d|security|ssl|systemd)/"
     r"|etc/(?:default/locale$|rc[0-6S]\.d/|postgresql(?:-common)?/)|run/adduser$"
     r"|var/lib/(?:postgresql/17/main|ucf)/|usr/share/(?:info/dir$|man/)"
-    r"|usr/s?bin/(?:n?awk|pager|which|rmt|policy-rc\.d)$"
+    r"|usr/s?bin/(?:n?awk|pager|which|rmt)$"
 )
+# Code nobody owns is not a setting or a record, except for what these images bring.
+CODE = re.compile(rb"#!|\x7fELF|\x00asm")
+CODE_NAME = re.compile(r"\.(?:pyc?|pyw|pth|so(?:\.[\d.]+)?|sh|bash|p[lm]|m?js|rb|lua|jar|whl)$")
+SYSTEM_CODE = re.compile(
+    r"var/lib/dpkg/info/|usr/sbin/policy-rc\.d$|usr/local/(?:lib/libpython3(?:\.\d+)?\.so(?:\.1\.0)?$"
+    r"|bin/(?:python|idle|pydoc)3?(?:\.\d+)?(?:-config)?$)"
+)
+STDLIB = re.compile(r"usr/local/lib/python3\.\d+/((?:lib-dynload/)?)([^/.]+)")
+# In the directory of Python and not among the names of its modules.
+STDLIB_MORE = re.compile(
+    r"LICENSE|__hello__|__phello__|_sysconfigdata__linux_\w+-linux-gnu|config-3"
+    r"|_(?:colorize|opcode_metadata|pyrepl|android_support|apple_support|ios_support)"
+)
+DYNLOAD_MORE = re.compile(r"_ctypes_test|_test\w+|_xxtestfuzz|xx\w+|_interp\w+")
 REGISTRATIONS = frozenset(
     """
     tool resource prompt add_tool add_resource add_template add_resource_template add_prompt
@@ -256,6 +270,18 @@ def distribution(files: Mapping[str, Any], read: Any) -> set[str]:
     return known
 
 
+def brought(path: str, content: bytes) -> bool:
+    """Whether Python or the system put this file there without a package: by its place, and
+    outside the places of their own code only while it is no code."""
+    module = STDLIB.match(path)
+    if module:
+        more = DYNLOAD_MORE if module[1] else STDLIB_MORE
+        return module[2] in sys.stdlib_module_names or bool(more.fullmatch(module[2]))
+    if SYSTEM_CODE.match(path):
+        return True
+    return bool(SYSTEM.match(path)) and not (CODE.match(content) or CODE_NAME.search(path))
+
+
 def merged(path: str) -> str:
     return re.sub(r"^usr/(?=s?bin/|lib(?:64)?/)", "", path)
 
@@ -300,7 +326,7 @@ def scan(files: Mapping[str, Any], read: Any, lock: str) -> tuple[list[str], dic
         elif (
             not package
             and not (source != path and source in files)
-            and (match or not (SYSTEM.match(path) or merged(path) in system))
+            and (match or not (merged(path) in system or brought(source, read(path))))
         ):
             loose.add("/" + path)
     ours = {re.split(r"[/.]", name)[0] for name in own.values()}
