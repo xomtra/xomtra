@@ -20,6 +20,7 @@ from spike.common.source import SourceError
 from spike.rdbms.client import Database, Limits
 from spike.synth.cmdb import make_cmdb
 from spike.synth.commcell import Shape, make_commcell
+from spike.synth.testbed import READER, make_testbed, to_sql
 from spike.synth.tests.contracts import NONE, PII, TEXT, column
 
 PASSWORD = "synthetic-password"
@@ -167,6 +168,34 @@ def table(name: str, *columns: Column, key: str = "id") -> Dataset:
 
 
 NOTE = column("note", TEXT, optional=True)
+
+
+def test_the_cmdb_of_a_testbed_can_be_loaded_and_read(server: Server) -> None:
+    clients = make_commcell(Shape(clients=40, days=21))[0]["clients"][:10]
+    clients[0]["display_name"] = "o'brien\\"
+    tables = make_testbed(clients)[0]
+    con = server.admin()
+    with con.cursor() as cursor:
+        cursor.execute("CREATE DATABASE testbed")
+    con.close()
+    con = psycopg2.connect(
+        host="127.0.0.1", port=server.port, user="admin", dbname="testbed", password=PASSWORD
+    )
+    con.autocommit = True
+    with con.cursor() as cursor:
+        cursor.execute(f"CREATE ROLE {READER} LOGIN PASSWORD '{PASSWORD}'")
+        cursor.execute(to_sql(tables))
+        cursor.execute("SELECT count(*) FROM cmdb.application_items")
+        assert cursor.fetchone() == (len(tables["application_items"]),)
+    con.close()
+    database = Database(
+        "127.0.0.1", "testbed", READER, PASSWORD, ca_file=server.ca, port=server.port
+    )
+    for name, key in (("items", "ci_id"), ("applications", "app_id")):
+        columns = (column(key, TEXT), column("name", TEXT, untrusted=True))
+        rows = database.pull(Dataset(name, f"cmdb.{name}", key, columns)).rows
+        there = [{key: row[key], "name": row["name"]} for row in tables[name]]
+        assert sorted(rows, key=lambda r: str(r[key])) == there
 
 
 def test_the_cmdb_comes_back_as_it_is(server: Server) -> None:
