@@ -107,7 +107,7 @@ def test_another_shape_is_no_reply(text: str) -> None:
 def test_types_and_answers_belong_together() -> None:
     shapes = {
         "number": (REPLIES[1], {1, 2, 3, 4}),
-        "category": (REPLIES[3], {2, 3}),
+        "category": (REPLIES[3], {2, 3, 4}),
         "ids": (REPLIES[4], {4, 5}),
         "yes": (REPLIES[5], {5}),
         "cause": (REPLIES[6], {6}),
