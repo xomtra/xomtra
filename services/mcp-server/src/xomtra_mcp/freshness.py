@@ -33,6 +33,7 @@ TIMEOUT = 2.0
 MAX_KEYS = 64  # accesses kept before expired entries are dropped
 # Values from the future (a wrong clock in Home Assistant) are ignored.
 FUTURE_TOLERANCE = timedelta(minutes=5)
+PEEK_GRACE = 4 * 60  # seconds an expired entry still serves peek (pages of the admin GUI)
 
 #: Hourly statistics: period_start is the start of the hour and the job runs at :07,
 #: so a healthy age just before a run is about 2 h 7 min.
@@ -64,7 +65,7 @@ _SQL: dict[str, tuple[str, str, str, str, int]] = {
     # The time of a run is a schedule, not activity of entities; it accompanies only
     # findings the role may read (as in get_brief).
     # The oldest of the last runs of the required parts (correlations, anomalies and
-    # change points): a part that failed keeps the analysis stale (oldest_run).
+    # change points): a part that failed keeps the analysis stale (run_times).
     "analysis": ("catalog_finding", "", "run_at", "", 60),
     "catalog": ("catalog_entity", "catalog_entity", "profiled_at", "", 60),
     "weekly": ("catalog_finding_weekly", "catalog_finding_weekly", "snapshot_at", "", 60),
@@ -77,19 +78,41 @@ def run_record() -> str:
     return f"{LAKE_ALIAS}.catalog.analysis_run"
 
 
-def oldest_run() -> str:
-    """The oldest of the last runs per required part, as a source with ``run_at``: an
-    aggregate of the run record, no entity (ADR 135 point 1). No run at all gives no row
-    (``not_yet``); a required part without a run gives NULL (``unknown``), so a part that
-    never finishes cannot hide behind the other. A lake whose run record has no
-    ``finding_type`` yet reads ``not_yet``."""
+REQUIRED_RUNS = ("correlation", "anomaly")
+
+
+def run_times() -> str:
+    """The last run per required part, ignoring times in the future (ADR 135 points 1
+    and 2): an aggregate of the run record, no entity. Parameter ``$until``."""
     return (
-        "(SELECT CASE WHEN count(*) = 2 THEN min(last_run) END AS run_at FROM "  # noqa: S608 - fixed table name
-        "(SELECT max(run_at) AS last_run FROM "
+        "SELECT finding_type, max(run_at) FROM "  # noqa: S608 - fixed table name
         + run_record()
-        + " WHERE finding_type IN ('correlation', 'anomaly') GROUP BY finding_type)"
-        " HAVING count(*) > 0)"
+        + " WHERE finding_type IN ('correlation', 'anomaly') AND run_at <= $until"
+        " GROUP BY finding_type"
     )
+
+
+def oldest_known(rows: Iterable[tuple[Any, Any]]) -> datetime | None:
+    """The oldest of the last runs that are known (for get_brief)."""
+    times = [as_utc(t) for _, t in rows if t is not None]
+    return min(times) if times else None
+
+
+def analysis_part(rows: Iterable[tuple[Any, Any]], now: datetime) -> Part | None:
+    """The age of the analysis from :func:`run_times`: the oldest required part. A part
+    without a run does not hide a known part that is already too old (stale); with all
+    known parts current it reads ``unknown``. None when no part has a run."""
+    rows = list(rows)
+    oldest = oldest_known(rows)
+    if oldest is None:
+        return None
+    if {t for t, v in rows if v is not None} >= set(REQUIRED_RUNS):
+        return Part("ok", oldest)
+    return Part("ok", oldest) if now - oldest > ANALYSIS_AFTER else Part("unknown")
+
+
+def as_utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
 
 
 def judge(raw: dict[str, Part], now: datetime) -> dict[str, Part]:
@@ -275,11 +298,16 @@ class Freshness:
         None until a first read finished; an expired entry is refreshed in the
         background, one read at a time per access."""
         key = self._key(access)
+        now = time.monotonic()
         with self._lock:
             hit = self._cache.get(key)
-            if hit is None or hit[0] <= time.monotonic():
+            if hit is None or hit[0] <= now:
                 self._start(key, access)
-        return judge(hit[1], self._clock()) if hit is not None else None
+        # An entry expired long ago no longer says how old the data are now: a page
+        # opened after hours would warn about data that came in meanwhile.
+        if hit is None or hit[0] + PEEK_GRACE <= now:
+            return None
+        return judge(hit[1], self._clock())
 
     def field(self, access: Access, names: Iterable[str]) -> dict[str, Any] | None:
         """``data_freshness`` for a data tool: only when one of ``names`` is stale or
@@ -338,14 +366,36 @@ class Freshness:
                 return
 
     @staticmethod
+    def _analysis(cur: duckdb.DuckDBPyConnection, now: datetime) -> Part:
+        """The analysis from the run record, the one table read outside the views."""
+        until = {"until": now + FUTURE_TOLERANCE}
+        try:
+            part = analysis_part(cur.execute(run_times(), until).fetchall(), now)
+            if part is not None:
+                return part
+            # No run yet, or only runs in the future (a wrong clock).
+            anything = f"SELECT 1 FROM {run_record()} LIMIT 1"  # noqa: S608
+            return Part("unknown" if cur.execute(anything).fetchone() else "not_yet")
+        except duckdb.BinderException as err:
+            # Only an older lake may lack finding_type; any other missing column (a
+            # renamed run_at) is an error. The message decides only the status and is
+            # never logged; its first line names the missing column.
+            missing = str(err).partition("\n")[0]
+            older = 'column "finding_type" not found' in missing
+            return Part("not_yet" if older else "unknown")
+        except duckdb.CatalogException:
+            return Part("not_yet")  # a lake from before the run record
+
+    @staticmethod
     def _one(cur: duckdb.DuckDBPyConnection, name: str, now: datetime) -> Part:
         view, source, column, extra, days = _SQL[name]
-        source = source or oldest_run()
         exists = cur.execute(
             "SELECT 1 FROM duckdb_views() WHERE temporary AND view_name = ?", [view]
         ).fetchone()
         if exists is None:
             return Part("not_yet")
+        if name == "analysis":
+            return Freshness._analysis(cur, now)
         # Fixed names from _SQL only; values go as parameters.
         cond = f" AND {extra}" if extra else ""
         newest = f"SELECT max({column}) FROM {source} WHERE {column} >= $since AND {column} <= $until{cond}"  # noqa: E501, S608
@@ -361,18 +411,10 @@ class Freshness:
                     return Part("stale", now - timedelta(days=days), beyond=True)
                 # Only times in the future: a wrong clock, the age is not known.
                 return Part("unknown" if cur.execute(anything).fetchone() else "not_yet")
-        except duckdb.BinderException as err:
-            # Only the run record of an older lake may lack finding_type; any other
-            # missing column is an error, and the age must not silently stop being
-            # watched. The message decides only the status and is never logged.
-            # Only the first line names the missing column; the rest lists candidates.
-            missing = str(err).partition("\n")[0]
-            older = name == "analysis" and 'column "finding_type" not found' in missing
-            return Part("not_yet" if older else "unknown")
-        except duckdb.CatalogException:
-            # Only the run record is read outside the views; an older lake may not have
-            # it yet. A view whose table is missing is never created (exists above).
-            return Part("not_yet" if name == "analysis" else "unknown")
+        except (duckdb.BinderException, duckdb.CatalogException):
+            # A missing column or table of a view is an error: the age must not silently
+            # stop being watched (a view whose table is missing is never created).
+            return Part("unknown")
         if last.tzinfo is None:
             last = last.replace(tzinfo=UTC)
         return Part("ok", last)

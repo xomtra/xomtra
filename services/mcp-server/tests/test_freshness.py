@@ -275,6 +275,7 @@ class _Cursor:
         self.newest = newest
         self.past = past
         self.row: Any = None
+        self.rows: list[Any] = []
 
     def execute(self, sql: str, params: Any = None) -> "_Cursor":
         if "duckdb_views" in sql:
@@ -294,7 +295,9 @@ class _Cursor:
         value = self.newest.get(source)
         if isinstance(value, Exception):
             raise value
-        if sql.startswith("SELECT max("):
+        if "GROUP BY finding_type" in sql:  # the run times: both parts at that time
+            self.rows = [] if value is None else [("correlation", value), ("anomaly", value)]
+        elif sql.startswith("SELECT max("):
             self.row = (value,)
         elif "<= $until" in sql:
             self.row = (1,) if self.past else None
@@ -304,6 +307,9 @@ class _Cursor:
 
     def fetchone(self) -> Any:
         return self.row
+
+    def fetchall(self) -> Any:
+        return self.rows
 
     def interrupt(self) -> None:
         pass
@@ -744,3 +750,28 @@ def test_stale_causes_only_for_admins() -> None:
     assert fresh.calls == 0  # other roles start no read
     assert AdminApp._stale_causes(app, ADMIN) == ("processing", "analysis")
     assert AdminApp._stale_causes(SimpleNamespace(freshness=None), ADMIN) == ()
+
+
+def test_analysis_part_keeps_a_known_old_part_stale() -> None:
+    from xomtra_mcp.freshness import ANALYSIS_AFTER, analysis_part
+
+    old = NOW - ANALYSIS_AFTER - timedelta(days=4)
+    assert analysis_part([], NOW) is None
+    assert analysis_part([("correlation", old)], NOW) == Part("ok", old)  # judged stale
+    assert judge({"analysis": Part("ok", old)}, NOW)["analysis"].status == "stale"
+    recent = NOW - timedelta(hours=1)
+    assert analysis_part([("correlation", recent)], NOW) == Part("unknown")
+    both = [("correlation", recent), ("anomaly", NOW - timedelta(hours=2))]
+    assert analysis_part(both, NOW) == Part("ok", NOW - timedelta(hours=2))
+
+
+def test_peek_forgets_an_entry_expired_long_ago(monkeypatch: pytest.MonkeyPatch) -> None:
+    from xomtra_mcp import freshness as mod
+
+    cursor = _Cursor({"states": NOW})
+    fresh = Freshness(_Fake(cursor), clock=_at(timedelta(0)), ttl=0.01)
+    fresh.parts(_access())
+    time.sleep(0.05)
+    assert fresh.peek(_access()) is not None  # expired, still within the grace
+    monkeypatch.setattr(mod, "PEEK_GRACE", 0.0)
+    assert fresh.peek(_access()) is None

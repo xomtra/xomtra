@@ -787,20 +787,14 @@ def test_only_the_run_record_is_read_outside_the_views(houses: dict[str, House])
             fresh.summary(access(Policy.load(), READER))
             fresh.summary(access(policy_with(["states"]), "some"))
     outside = {s for s in sent if "lake." in s}
-    # ADR 135 part 1b: the oldest of the last runs per required part (oldest_run).
-    runs = (
-        "(SELECT CASE WHEN count(*) = 2 THEN min(last_run) END AS run_at FROM (SELECT "
-        "max(run_at) AS last_run FROM lake.catalog.analysis_run WHERE finding_type IN "
-        "('correlation', 'anomaly') GROUP BY finding_type) HAVING count(*) > 0)"
+    # ADR 135 part 1b: the oldest of the last runs per required part (run_times).
+    # ADR 135 part 1b: the last run per required part, times in the future left out.
+    times = (
+        "SELECT finding_type, max(run_at) FROM lake.catalog.analysis_run WHERE finding_type "
+        "IN ('correlation', 'anomaly') AND run_at <= $until GROUP BY finding_type"
     )
-    assert f"SELECT max(run_at) FROM {runs} WHERE run_at >= $since AND run_at <= $until" in (
-        outside
-    )
-    assert outside <= {
-        f"SELECT max(run_at) FROM {runs} WHERE run_at >= $since AND run_at <= $until",
-        f"SELECT 1 FROM {runs} WHERE run_at <= $until LIMIT 1",
-        f"SELECT 1 FROM {runs} LIMIT 1",
-    }
+    assert times in outside
+    assert outside <= {times, "SELECT 1 FROM lake.catalog.analysis_run LIMIT 1"}
     assert any("FROM states" in s for s in sent)
 
 

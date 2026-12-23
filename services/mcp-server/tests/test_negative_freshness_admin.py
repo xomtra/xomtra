@@ -456,12 +456,12 @@ def _callers(name: str) -> set[str]:
 
 
 def test_pin_who_reads_the_run_record_outside_the_views() -> None:
-    """``run_record`` and ``oldest_run`` name a table of the lake, so every use of them is
+    """``run_record`` and ``run_times`` name a table of the lake, so every use of them is
     a read outside the views of the role: a new one needs a reason and a test here."""
-    assert _callers("run_record") == {"freshness.py:oldest_run"}
-    assert _callers("oldest_run") == {"freshness.py:_one", "data.py:_last_run_at"}
-    names = set(re.findall(r"\b[a-z_]+\b", re.sub(r"'\w+'", "", freshness_mod.oldest_run())))
-    assert names <= {"min", "max", "count", "last_run", "run_at", "finding_type"} | {
+    assert _callers("run_record") == {"freshness.py:run_times", "freshness.py:_analysis"}
+    assert _callers("run_times") == {"freshness.py:_analysis", "data.py:_last_run_at"}
+    names = set(re.findall(r"\b[a-z_]+\b", re.sub(r"'\w+'", "", freshness_mod.run_times())))
+    assert names <= {"max", "run_at", "finding_type", "until"} | {
         "lake",
         "catalog",
         "analysis_run",
@@ -484,7 +484,6 @@ def test_pin_who_asks_with_every_view() -> None:
 
 def test_the_required_parts_are_those_the_age_reads() -> None:
     """A part recorded but not read, or read but never recorded, is not watched."""
-    named = re.findall(r"IN \((.*?)\)", freshness_mod.oldest_run())
+    named = re.findall(r"IN \((.*?)\)", freshness_mod.run_times())
     assert [tuple(re.findall(r"'(\w+)'", n)) for n in named] == [correlations.REQUIRED_RUNS]
-    counted = re.findall(r"count\(\*\) = (\d+)", freshness_mod.oldest_run())
-    assert counted == [str(len(correlations.REQUIRED_RUNS))]
+    assert freshness_mod.REQUIRED_RUNS == correlations.REQUIRED_RUNS

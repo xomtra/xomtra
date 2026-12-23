@@ -26,7 +26,7 @@ import duckdb
 
 from hacore.lake import LAKE_ALIAS, LakeSettings, connect, connect_local, sql_literal
 from xomtra_mcp import brief, sqlguard
-from xomtra_mcp.freshness import oldest_run
+from xomtra_mcp.freshness import FUTURE_TOLERANCE, oldest_known, run_times
 from xomtra_mcp.policy import Access
 
 logger = logging.getLogger(__name__)
@@ -899,16 +899,17 @@ class DataAccess:
         }
 
     def _last_run_at(self) -> datetime | None:
-        """When the last analysis ran (aggregate, trusted cursor as in _last_runs)."""
+        """When the last analysis ran: the oldest of the last runs of the required parts
+        that are known, times in the future left out (ADR 135 points 1 and 2; aggregate,
+        trusted cursor as in _last_runs)."""
+        until = datetime.now(UTC) + FUTURE_TOLERANCE
         with self.trusted_cursor() as cur:
             try:
-                # ADR 135 point 1: the oldest of the required parts' last runs.
-                row = cur.execute(f"SELECT run_at FROM {oldest_run()}").fetchone()
+                rows = cur.execute(run_times(), {"until": until}).fetchall()
             except duckdb.Error as err:
                 logger.debug("Last analysis run not read: %s", err)
                 return None
-        value = row[0] if row else None
-        return value if isinstance(value, datetime) else None
+        return oldest_known(rows)
 
 
 YEAR_DAYS = 365

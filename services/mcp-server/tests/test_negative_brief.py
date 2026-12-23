@@ -494,7 +494,7 @@ TRUSTED_READERS = {
 ANALYSIS_RUN_SQL = {
     "DataAccess._last_runs": "SELECT {columns} FROM lake.catalog.analysis_run "
     "WHERE finding_type = 'correlation' ORDER BY window_days DESC",
-    # ADR 135: the name of the run record, used only by freshness.oldest_run (the
+    # ADR 135: the name of the run record, used only by freshness.run_times (the
     # oldest of the last runs per required part, an aggregate) for get_brief and for a
     # role that may read catalog_finding.
     "run_record": "{columns}.catalog.analysis_run",
@@ -649,9 +649,8 @@ def test_pin_get_brief_trusted_read_is_only_the_last_run_time(
     data, filtered, trusted = _spied(monkeypatch)
     data.get_brief(_access({"catalog_finding", "catalog_entity"}), period="week")
     assert trusted == [
-        "SELECT run_at FROM (SELECT CASE WHEN count(*) = 2 THEN min(last_run) END AS run_at "
-        "FROM (SELECT max(run_at) AS last_run FROM lake.catalog.analysis_run WHERE "
-        "finding_type IN ('correlation', 'anomaly') GROUP BY finding_type) HAVING count(*) > 0)"
+        "SELECT finding_type, max(run_at) FROM lake.catalog.analysis_run WHERE finding_type "
+        "IN ('correlation', 'anomaly') AND run_at <= $until GROUP BY finding_type"
     ]
     # Findings only through the filtered view, never the lake table itself.
     assert not any("lake." in sql for sql in filtered)

@@ -46,7 +46,10 @@ BEGIN
       INSERT INTO freshness_review VALUES (r.set_id, 'no section Basic rules');
       CONTINUE;
     END IF;
-    stop := regexp_instr(r.body, '\r?\n[ \t\r]*(\n|[ \t]*##[ \t])', head);
+    -- From the line end of the heading itself, so an empty section ends at once; any
+    -- heading level (# to ######) ends the section.
+    stop := regexp_instr(r.body, '\r?\n[ \t\r]*(\n|[ \t]*#{1,6}[ \t])',
+                         greatest(head - 1, 1));
     IF stop = 0 THEN
       body := rtrim(r.body, E' \t\r\n') || E'\n' || rule;
     ELSE

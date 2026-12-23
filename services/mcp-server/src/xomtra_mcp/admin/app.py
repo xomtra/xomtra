@@ -1086,7 +1086,8 @@ class AdminApp:
         now = datetime.now(UTC)
         parts: dict[str, Part] = {}
         if self.freshness is not None:
-            parts = await asyncio.to_thread(self.freshness.parts, ALL_VIEWS)
+            # ADR 135 point 4: pages read only the cache; the first visit starts a read.
+            parts = self.freshness.peek(ALL_VIEWS) or {}
         last_state = lake.get("last_state")
         # ADR 135 point 8: 15 min without a change warns, the threshold of point 2 is bad.
         fresh_cls = "bad"
