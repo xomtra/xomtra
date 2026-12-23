@@ -39,7 +39,8 @@ CI = Dataset(
         column("ip", TEXT, optional=True),
         column("os", TEXT, optional=True),
         column("status", TEXT),
-        Column("backup_required", INTEGER),
+        column("backup_required", INTEGER),
+        Column("cost", INTEGER),
         column("owner", TEXT, PII, optional=True),
         Column("notes", TEXT),
         Column("rack", TEXT, Sensitivity.UNCLASSIFIED),
@@ -84,6 +85,7 @@ def ci_row(number: int, name: str = CMDB) -> dict[str, Any]:
         "os": f"{CMDB} os",
         "status": "active",
         "backup_required": 1,
+        "cost": 1,
         "owner": f"{HIDDEN} other owner",
         "notes": f"{HIDDEN} notes",
         "rack": f"{HIDDEN} rack",
@@ -319,7 +321,7 @@ def test_the_reconciliation_needs_both_even_for_every_tool(
 
 # ---- hidden columns ------------------------------------------------------------------------
 
-NAMES = ("owner", "notes", "rack", "backup_required", "_valid_from", "_valid_to", "_loaded_at")
+NAMES = ("owner", "notes", "rack", "cost", "_valid_from", "_valid_to", "_loaded_at")
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -381,7 +383,7 @@ async def test_where_no_column_is_no_error_a_hidden_one_is_none(
 async def test_everything_of_a_view_is_without_its_hidden_columns(ask: Any, sql: str) -> None:
     answer = await ask("Admin", "query_sql", sql=sql)
     assert "cmdb_ci" in answer or CMDB in answer or "ci_id" in answer
-    for word in (HIDDEN, "GONE", "owner", "notes", "rack", "backup_required", "_valid"):
+    for word in (HIDDEN, "GONE", "owner", "notes", "rack", "cost", "_valid"):
         assert word not in answer
 
 

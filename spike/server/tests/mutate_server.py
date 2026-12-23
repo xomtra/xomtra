@@ -26,7 +26,7 @@ FAULTS = [
     (DATA, "hidden = set(access.columns_hidden_in(view))\n", "hidden: set[str] = set()\n"),
     (
         DATA,
-        "list(stored.columns) if name else [c.name for c in self._columns(view, hidden)]",
+        "list(needed) or [c.name for c in self._columns(view, hidden)]",
         "list(stored.columns)",
     ),
     (DATA, '"" if stored.time else f" WHERE {TO} IS NULL"', '""'),

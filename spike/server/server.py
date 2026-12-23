@@ -6,6 +6,7 @@ is ours. Without a role of ``policy.yaml`` a caller can call ``whoami`` and noth
 
 import asyncio
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -48,7 +49,7 @@ class SourcePolicy(PolicyMiddleware):
     async def _access(self) -> tuple[Identity, Access]:
         ident = self.identity()
         if ident.idp not in TRUSTED_ROLE_IDPS:
-            return ident, Access(known_views=self._views)
+            return replace(ident, roles=()), Access(known_views=self._views)
         return ident, self.policy.access_for(ident, self._views)
 
 
@@ -61,6 +62,11 @@ def build(
     policy: Policy | None = None,
     auth: Any = None,
 ) -> FastMCP:
+    locked = con.execute(
+        "SELECT current_setting('lock_configuration'), current_setting('enable_external_access')"
+    ).fetchone()
+    if locked != (True, False):
+        raise ValueError("the connection must be locked down before a caller gets it")
     sources = Sources(con, datasets)
     mcp: FastMCP = FastMCP(
         name="xomtra-spike", instructions=INSTRUCTIONS, auth=auth, mask_error_details=True

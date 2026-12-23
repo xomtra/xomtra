@@ -6,11 +6,14 @@ exception is the reconciliation: it compares the owner and says only that it dif
 """
 
 import contextlib
+import json
 import threading
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
 import duckdb
+import sqlglot
+from sqlglot import exp
 
 from hacore.lake import LAKE_ALIAS
 from spike.common.contract import Column, Sensitivity
@@ -19,14 +22,25 @@ from spike.modules import links
 from spike.modules.profile import profile
 from xomtra_mcp.data import QueryFailed, jsonable
 from xomtra_mcp.policy import Access
-from xomtra_mcp.sqlguard import check
+from xomtra_mcp.sqlguard import SQLRejected, check
 
 # SQL from names the contract has checked; the text of a caller passes the guard first.
 # ruff: noqa: S608
 
 Answer = dict[str, Any]
-BOTH = ("commvault_clients", "cmdb_ci")
+# What a tool that joins the sources reads: view -> (its name in the module, its columns).
+BOTH = {
+    "commvault_clients": (
+        "clients",
+        ("client_id", "host_name", "display_name", "ip", "os", "owner"),
+    ),
+    "cmdb_ci": (
+        "items",
+        ("ci_id", "fqdn", "name", "ip", "os", "owner", "status", "backup_required"),
+    ),
+}
 # Errors about the text of the query. Any other could quote a value of the source.
+MAX_ANSWER = 5_000_000  # characters of the rows as JSON
 SPEAKING = (duckdb.BinderException, duckdb.ParserException, duckdb.CatalogException)
 
 
@@ -67,6 +81,10 @@ class Sources:
                 problem = f"The query took more than {self._seconds:g} seconds"
             elif isinstance(error, SPEAKING):
                 problem = str(error)
+        else:
+            # It can come between two queries, when there is nothing to interrupt.
+            if late.is_set():
+                problem = f"The query took more than {self._seconds:g} seconds"
         finally:
             timer.cancel()
             timer.join()
@@ -75,12 +93,17 @@ class Sources:
             raise QueryFailed(problem)
 
     def _expose(
-        self, cursor: duckdb.DuckDBPyConnection, view: str, access: Access, name: str = ""
+        self,
+        cursor: duckdb.DuckDBPyConnection,
+        view: str,
+        access: Access,
+        name: str = "",
+        needed: Sequence[str] = (),
     ) -> None:
-        """The present rows as a view of this session; with ``name`` all columns, for a module."""
+        """The present rows as a view of this session; for a module the columns it needs."""
         stored = self.views[view]
         hidden = set(access.columns_hidden_in(view))
-        columns = list(stored.columns) if name else [c.name for c in self._columns(view, hidden)]
+        columns = list(needed) or [c.name for c in self._columns(view, hidden)]
         present = "" if stored.time else f" WHERE {TO} IS NULL"
         cursor.execute(
             f'CREATE TEMP VIEW "{name or view}" AS '
@@ -89,6 +112,35 @@ class Sources:
 
     def _columns(self, view: str, hidden: set[str]) -> list[Column]:
         return [c for c in shown(self.views[view]) if c.name.lower() not in hidden]
+
+    def _join(
+        self,
+        cursor: duckdb.DuckDBPyConnection,
+        access: Access,
+        needs: Mapping[str, tuple[str, Sequence[str]]],
+    ) -> None:
+        """The tables of a module, or an error when the caller may not see what it uses.
+
+        Leaving a column out would not do: without a name there is no link, and the answer
+        would be full of false findings. Only the owner may be personal data."""
+        for view, (name, needed) in needs.items():
+            hidden = set(access.columns_hidden_in(view))
+            usable = {c.name for c in self._columns(view, hidden)} | {
+                c.name
+                for c in self.views[view].dataset.columns
+                if c.name == "owner" and c.sensitivity is Sensitivity.PII and c.name not in hidden
+            }
+            if not usable.issuperset(needed):
+                raise ValueError(f"This answer needs columns of {view} that are not shown")
+            self._expose(cursor, view, access, name, needed)
+
+    def _texts(self, *columns: tuple[str, str]) -> list[str]:
+        """Which of these (view, column) hold text of a source."""
+        return [
+            name
+            for view, name in columns
+            if any(c.name == name and c.untrusted_text for c in self.views[view].dataset.columns)
+        ]
 
     def describe_source(self, access: Access) -> Answer:
         """The datasets a caller may read, how many rows they have and how fresh they are."""
@@ -119,7 +171,7 @@ class Sources:
         return {
             "view": view,
             "key": stored.dataset.key if stored.dataset.key in {c.name for c in columns} else None,
-            "time": stored.time,
+            "time": stored.time if stored.time in {c.name for c in columns} else None,
             "columns": [
                 {
                     "name": c.name,
@@ -149,6 +201,10 @@ class Sources:
 
     def query_sql(self, access: Access, sql: str) -> Answer:
         query = check(sql, frozenset(access.allowed_views), max_rows=access.max_rows)
+        # It makes names of columns out of values, and a name is not marked as untrusted text.
+        for pivot in sqlglot.parse_one(query.sql, dialect="duckdb").find_all(exp.Pivot):
+            if not pivot.args.get("unpivot"):
+                raise SQLRejected("PIVOT is not available here: use GROUP BY and FILTER")
         with self._cursor() as cursor:
             for view in query.views:
                 self._expose(cursor, view, access)
@@ -158,9 +214,12 @@ class Sources:
         # Where a text of the result came from is not known, so one such column marks all.
         doubt = any(c.untrusted_text for v in query.views for c in shown(self.views[v]))
         texts = [n for n, kind in described if doubt and kind not in PLAIN]
+        answer = [jsonable(row) for row in rows[: access.max_rows]]
+        if len(json.dumps(answer, default=str)) > MAX_ANSWER:
+            raise QueryFailed("The answer is too large: ask for fewer rows or columns")
         return {
             "columns": [name for name, _ in described],
-            "rows": [jsonable(row) for row in rows[: access.max_rows]],
+            "rows": answer,
             "row_count": min(len(rows), access.max_rows),
             "truncated": len(rows) > access.max_rows,
             "untrusted_text": texts,
@@ -171,8 +230,7 @@ class Sources:
         for view in BOTH:
             access.require_view(view)
         with self._cursor() as cursor:
-            for view, name in zip(BOTH, ("clients", "items"), strict=True):
-                self._expose(cursor, view, access, name)
+            self._join(cursor, access, BOTH)
             pairs = links.link(cursor)
             findings = links.reconcile(cursor)
         counts: dict[str, int] = {}
@@ -187,6 +245,7 @@ class Sources:
             "row_count": min(len(chosen), access.max_rows),
             "truncated": len(chosen) > access.max_rows,
             # Not findings: a person has to say whether these are the same.
+            "untrusted_text": self._texts(("commvault_clients", "client_id"), ("cmdb_ci", "ci_id")),
             "links_to_confirm": sum(p["state"] == "proposed" for p in pairs),
         }
 
