@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -68,11 +69,28 @@ def test_frozen_needs_the_number_the_rule_gives() -> None:
         {"budget_usd": {"total": 50.0, "pilot": 1.0, "test_runs": 3.5, "reserve": 0.5}},
         {"thresholds": {"x": {"statistic": "low95", "minimum": 0.6, "repeats": 1, "blocks": True}}},
         {"state": "done"},
+        {"sets": {"E-CV": {"questions": 35, "development": 14, "branches": []}}},
     ],
 )
 def test_a_damaged_file_is_refused(change: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         Criteria.model_validate(raw() | change)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("state: open", "state: open\nstate: open"),
+        ("  total:", "  total: 50.0\n  total:"),
+    ],
+)
+def test_a_key_given_twice_is_refused(tmp_path: Path, old: str, new: str) -> None:
+    text = PATH.read_text(encoding="utf-8")
+    assert text.count(old) == 1
+    path = tmp_path / "criteria.yaml"
+    path.write_text(text.replace(old, new), encoding="utf-8")
+    with pytest.raises(ValueError, match="repeated keys"):
+        load(path)
 
 
 def test_a_threshold_takes_the_statistic_it_names() -> None:
