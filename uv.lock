@@ -3669,7 +3669,7 @@ requires-dist = [
     { name = "hacore", editable = "packages/hacore" },
     { name = "psycopg2-binary", specifier = ">=2.9" },
     { name = "pydantic-settings", specifier = ">=2.10" },
-    { name = "sqlmesh", specifier = ">=0.236" },
+    { name = "sqlmesh", specifier = ">=0.236,<0.237" },
 ]
 
 [[package]]
