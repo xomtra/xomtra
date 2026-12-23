@@ -2,6 +2,7 @@
 item that is not on it fails. The file system of an image is given as a dict; the finished
 images themselves are examined in ci.yml."""
 
+import hashlib
 import importlib.util
 import json
 import py_compile
@@ -217,6 +218,8 @@ def test_libraries_and_the_distribution_may_use_the_word_rdbms(image: Image) -> 
     install(image, "httpx2", {"httpx2/more.py": b"# any RDBMS"})
     image["usr/bin/tar"] = b"any RDBMS"
     image["var/lib/dpkg/info/tar.list"] = b"/usr/bin/tar\n"
+    checksum = hashlib.md5(image["usr/bin/tar"], usedforsecurity=False).hexdigest()
+    image["var/lib/dpkg/info/tar.md5sums"] = f"{checksum}  usr/bin/tar\n".encode()
     image["var/lib/dpkg/status"] = b"an RDBMS"
     assert differences(image) == []
 
