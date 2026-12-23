@@ -8,7 +8,7 @@ Ends with 1 when a fault survives or no longer applies.
 from spike.commvault.tests.mutate_connector import main
 
 DATA, SERVER, POLICY = "spike/server/data.py", "spike/server/server.py", "spike/server/policy.yaml"
-TESTS = ["spike/server/tests/test_server_negative.py"]
+TESTS = ["spike/server/tests/test_server_negative.py", "spike/server/tests/test_server.py"]
 FAULTS = [
     (DATA, "if c.sensitivity is Sensitivity.NONE", "if c.sensitivity is not Sensitivity.PII"),
     (
@@ -120,6 +120,13 @@ FAULTS = [
     (SERVER, "if locked != (True, False):", "if False:"),
     (SERVER, "if locked != (True, False):", "if locked is None or not locked[0]:"),
     (SERVER, "if locked != (True, False):", "if locked is None or locked[1]:"),
+    (SERVER, ").fetchone() != (True,):", ").fetchone() == (False,):"),
+    (SERVER, ").fetchone() != (True,):", ").fetchone() is None:"),
+    (
+        SERVER,
+        "ident = self.identity()",
+        "self.now = self.identity()\n        await asyncio.sleep(0)\n        ident = self.now",
+    ),
 ]
 
 if __name__ == "__main__":

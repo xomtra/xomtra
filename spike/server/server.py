@@ -14,6 +14,7 @@ import duckdb
 from fastmcp import FastMCP
 from pydantic import Field
 
+from hacore.lake import LAKE_ALIAS
 from spike.common.store import Stored
 from spike.server.data import KINDS, Sources
 from xomtra_mcp.audit import AuditSink
@@ -67,6 +68,10 @@ def build(
     ).fetchone()
     if locked != (True, False):
         raise ValueError("the connection must be locked down before a caller gets it")
+    if con.execute(
+        "SELECT readonly FROM duckdb_databases() WHERE database_name = ?", [LAKE_ALIAS]
+    ).fetchone() != (True,):
+        raise ValueError("the lake must be attached read only")
     sources = Sources(con, datasets)
     mcp: FastMCP = FastMCP(
         name="xomtra-spike", instructions=INSTRUCTIONS, auth=auth, mask_error_details=True

@@ -23,9 +23,10 @@ from spike.common.contract import Column, Dataset, Sensitivity
 from spike.common.store import Stored
 from spike.server.data import MAX_ANSWER, Sources
 from spike.server.server import build
+from spike.server.tests.lake import served
 from spike.synth.tests.contracts import CLIENTS, INTEGER, JOBS, PII, TEXT, column
 from xomtra_mcp.audit import AuditError, AuditRecord, MemoryAuditSink
-from xomtra_mcp.data import QueryFailed, lockdown
+from xomtra_mcp.data import QueryFailed
 from xomtra_mcp.identity import Identity
 from xomtra_mcp.policy import Access, Policy
 
@@ -95,17 +96,17 @@ def ci_row(number: int, name: str = CMDB) -> dict[str, Any]:
 
 
 @pytest.fixture(scope="module")
-def lake() -> duckdb.DuckDBPyConnection:
-    con = duckdb.connect()
-    con.execute("ATTACH ':memory:' AS lake")
+def lake(tmp_path_factory: pytest.TempPathFactory) -> duckdb.DuckDBPyConnection:
+    return served(tmp_path_factory.mktemp("lake") / "lake.db", fill)
+
+
+def fill(con: duckdb.DuckDBPyConnection) -> None:
     clients, _, items, people = DATASETS
     store.write(con, clients, [client_row(n) for n in range(1, 6)], DAY)
     store.write(con, people, [{"id": 1}], DAY)
     store.ensure(con, DATASETS[1])
     store.write(con, items, [ci_row(n, "GONE") for n in range(1, 9)], DAY)
     store.write(con, items, [ci_row(n) for n in range(1, 4)], DAY + timedelta(days=1))
-    lockdown(con, [])
-    return con
 
 
 @pytest.fixture
@@ -508,7 +509,7 @@ async def test_a_call_leaves_nothing_for_the_next_one(
     await ask("Admin", "query_sql", sql="SELECT * FROM cmdb_ci")
     left = "SELECT view_name FROM duckdb_views() WHERE NOT internal UNION ALL " \
         "SELECT table_name FROM duckdb_tables() WHERE database_name <> 'lake'"  # fmt: skip
-    assert lake.cursor().execute(left).fetchall() == []
+    assert lake.execute(left).fetchall() == []
 
 
 # ---- the audit -----------------------------------------------------------------------------

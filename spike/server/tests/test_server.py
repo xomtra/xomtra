@@ -1,8 +1,11 @@
 """Through the protocol, as a client sees it: roles, hidden columns, limits, audit."""
 
+import asyncio
 import json
 from collections.abc import Callable
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import duckdb
@@ -11,9 +14,12 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
 from spike.common import store
+from spike.common.contract import Sensitivity
 from spike.common.store import Stored
-from spike.server.data import Sources
+from spike.server import data
+from spike.server.data import BOTH, Sources
 from spike.server.server import INSTRUCTIONS, POLICY, build
+from spike.server.tests.lake import served
 from spike.synth import Shape, make
 from spike.synth.tests.contracts import CI, CLIENTS, JOBS, PLANS, STORAGE
 from xomtra_mcp.audit import AuditError, AuditRecord, MemoryAuditSink
@@ -36,9 +42,11 @@ type Ask = Callable[..., Any]
 
 
 @pytest.fixture(scope="module")
-def lake() -> duckdb.DuckDBPyConnection:
-    con = duckdb.connect()
-    con.execute("ATTACH ':memory:' AS lake")
+def lake(tmp_path_factory: pytest.TempPathFactory) -> duckdb.DuckDBPyConnection:
+    return served(tmp_path_factory.mktemp("lake") / "lake.db", fill)
+
+
+def fill(con: duckdb.DuckDBPyConnection) -> None:
     tables = DATA["commcell"] | {"ci": DATA["cmdb"]["items"]}
     tables["clients"][0]["display_name"] = HOSTILE
     for stored in DATASETS:
@@ -51,8 +59,6 @@ def lake() -> duckdb.DuckDBPyConnection:
     clients = Stored("commvault", CLIENTS)
     rest = f"SELECT count(*) FROM {clients.table('silver')} WHERE _valid_to IS NULL"
     assert store.number(con, rest) == 60
-    lockdown(con, [])
-    return con
 
 
 @pytest.fixture
@@ -258,3 +264,55 @@ def test_the_policy_names_only_views_that_exist(lake: duckdb.DuckDBPyConnection)
     views = set(Sources(lake, DATASETS).views)
     for name, grant in Policy.load(POLICY).roles.items():
         assert grant.views - {"*"} <= views, name
+
+
+async def test_callers_of_one_server_do_not_share_rights(
+    lake: duckdb.DuckDBPyConnection, audit: MemoryAuditSink
+) -> None:
+    """One server, two sessions at the same time, each with its own caller."""
+    who: ContextVar[str] = ContextVar("who")
+    server = build(
+        lake, DATASETS, audit, lambda: Identity(True, "u1", idp="dev", roles=(who.get(),))
+    )
+
+    async def session(role: str) -> set[bool]:
+        who.set(role)  # of this task and of the session it opens
+        async with Client(server) as client:
+            sql = {"sql": "SELECT 1 FROM cmdb_ci"}
+            calls = [client.call_tool("query_sql", sql, raise_on_error=False) for _ in range(20)]
+            return {answer.is_error for answer in await asyncio.gather(*calls)}
+
+    good, bad = "xomtra.Reader-CMDB", "xomtra.Reader-Commvault"
+    assert tuple(await asyncio.gather(session(good), session(bad))) == ({False}, {True})
+    assert {(r.roles[0], r.outcome) for r in audit.records} == {(good, "ok"), (bad, "error")}
+
+
+def test_a_lake_that_can_be_written_is_not_served(audit: MemoryAuditSink) -> None:
+    con = duckdb.connect()
+    con.execute("ATTACH ':memory:' AS lake")
+    lockdown(con, [])
+    with pytest.raises(ValueError, match="read only"):
+        build(con, DATASETS, audit, lambda: Identity(False))
+
+
+def test_no_lake_at_all_is_not_served(audit: MemoryAuditSink) -> None:
+    con = duckdb.connect()
+    lockdown(con, [])
+    with pytest.raises(ValueError, match="read only"):
+        build(con, DATASETS, audit, lambda: Identity(False))
+
+
+def test_the_owner_is_the_only_personal_column_that_is_read() -> None:
+    """A new one, or a new reader of it, is a decision (ADR 140), not a detail."""
+    contracts = {f"{d.source}_{d.dataset.name}": d.dataset.columns for d in DATASETS}
+    personal = {
+        (view, column.name)
+        for view, (_, needed) in BOTH.items()
+        for column in contracts[view]
+        if column.name in needed and column.sensitivity is not Sensitivity.NONE
+    }
+    assert personal == {("commvault_clients", "owner"), ("cmdb_ci", "owner")}
+    server = Path(data.__file__).parent
+    code = "".join(file.read_text(encoding="utf-8") for file in sorted(server.glob("*.py")))
+    assert code.count("Sensitivity.") - code.count("Sensitivity.NONE") == 1
+    assert code.count("self._join(") == 1
