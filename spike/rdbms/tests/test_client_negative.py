@@ -4,6 +4,7 @@ Against a real PostgreSQL with TLS, with accounts, sign-in rules and tables of t
 """
 
 import contextlib
+import functools
 import os
 import signal
 import socket
@@ -110,6 +111,22 @@ RIGHTS = {
     "CREATE FOREIGN TABLE neg.abroad (id int) SERVER far; GRANT INSERT ON neg.abroad TO {0}",
     "another_schema": "CREATE SCHEMA far; CREATE TABLE far.away (id int); "
     "GRANT DELETE ON far.away TO {0}",
+    "create_in_schema": "GRANT CREATE ON SCHEMA neg TO {0}",
+    "create_in_database": "GRANT CREATE ON DATABASE cmdb TO {0}",
+    "create_in_another_database": "GRANT CREATE ON DATABASE postgres TO {0}",
+    # Without any right on it: an owner can give that back.
+    "owner_of_a_table": "CREATE TABLE neg.owned (id int); ALTER TABLE neg.owned OWNER TO {0}; "
+    "REVOKE ALL ON neg.owned FROM {0}",
+    "owner_of_a_schema": "CREATE SCHEMA owned AUTHORIZATION {0}",
+    "owner_of_a_function": "CREATE FUNCTION neg.owned() RETURNS int LANGUAGE sql AS 'SELECT 1'; "
+    "ALTER FUNCTION neg.owned() OWNER TO {0}",
+    "owner_by_a_role": "CREATE ROLE far_c; CREATE TYPE neg.far AS (a int); "
+    "ALTER TYPE neg.far OWNER TO far_c; "
+    "ALTER ROLE {0} NOINHERIT; GRANT far_c TO {0}",
+    "sequence": "CREATE SEQUENCE neg.counter; GRANT UPDATE ON SEQUENCE neg.counter TO {0}",
+    "subscription": "GRANT pg_create_subscription TO {0}",
+    "signal": "GRANT pg_signal_backend TO {0}",
+    "server_files": "GRANT pg_read_server_files TO {0}",
     "create_db": "ALTER ROLE {0} CREATEDB",
     "create_role": "ALTER ROLE {0} CREATEROLE",
     "replication": "ALTER ROLE {0} REPLICATION",
@@ -130,6 +147,12 @@ def test_one_right_to_write_is_enough_to_be_refused(db: Server, name: str) -> No
     assert refused(lambda: db.open(who).pull(THINGS)) == (
         "things: the account of the database may write"
     )
+
+
+@pytest.mark.parametrize("role", ["pg_read_all_data", "pg_monitor"])
+def test_a_role_that_only_reads_is_no_right_to_write(db: Server, role: str) -> None:
+    run(db, f"CREATE ROLE with_{role[3:]} LOGIN PASSWORD '{PASSWORD}' IN ROLE {role}")
+    assert db.open(f"with_{role[3:]}").pull(THINGS).rows
 
 
 def test_a_right_that_everybody_has_counts(db: Server) -> None:
@@ -250,6 +273,33 @@ def test_nothing_is_left_for_libpq_to_find(field: str) -> None:
         Database("192.0.2.1", **values, ca_file=Path("x"))
 
 
+@pytest.mark.parametrize("bad", ["\udcff", "\0"])
+@pytest.mark.parametrize("field", ["name", "user", "password"])
+def test_no_character_makes_the_driver_quote_the_settings(field: str, bad: str) -> None:
+    values: dict[str, Any] = {"name": "cmdb", "user": "plain", "password": PASSWORD}
+    values[field] += bad
+    with pytest.raises(ValueError, match="a character that is not allowed") as caught:
+        Database("192.0.2.1", **values, ca_file=Path("x"))
+    assert not isinstance(caught.value, UnicodeError)
+    assert PASSWORD not in repr(caught.value)
+
+
+def test_a_file_named_system_is_not_every_public_authority(
+    db: Server, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """libpq takes the bare word as all authorities that the machine trusts."""
+    (tmp_path / "system").write_bytes(db.ca.read_bytes())
+    monkeypatch.chdir(tmp_path)
+    assert db.open("plain", ca_file="system").pull(THINGS).rows
+
+
+@pytest.mark.parametrize("seconds", [0, -1])
+def test_there_is_always_a_limit_to_connect(seconds: int) -> None:
+    limits = Limits(connect_seconds=seconds)
+    with pytest.raises(ValueError, match="limit of time"):
+        Database("192.0.2.1", "cmdb", "u", PASSWORD, ca_file=Path("x"), limits=limits)
+
+
 @pytest.mark.parametrize("name", ["host=192.0.2.1", "postgresql://192.0.2.1/x", "postgres://x"])
 def test_the_name_of_the_database_is_only_a_name(name: str) -> None:
     with pytest.raises(ValueError, match="must not hold other settings"):
@@ -288,6 +338,36 @@ def test_a_secret_or_unknown_column_is_never_asked_for(db: Server) -> None:
 def test_a_type_that_nobody_allowed_is_refused(db: Server, name: str, kind: Type) -> None:
     odd = things("odd", column(name, kind, optional=True))
     assert "not a type that gives" in refused(lambda: db.open("plain").pull(odd))
+
+
+def test_an_enum_is_text_but_a_type_with_parts_is_not(db: Server) -> None:
+    """The text of the second would hold all its parts, a password too."""
+    run(
+        db,
+        f"""CREATE TYPE neg.state AS ENUM ('on');
+        CREATE TYPE neg.login AS (name text, password text);
+        CREATE DOMAIN neg.sign_in AS neg.login;
+        CREATE TABLE neg.typed (id bigint, state neg.state, login neg.login, dom neg.sign_in);
+        INSERT INTO neg.typed VALUES (1, 'on', ROW('a', '{SECRET}'), ROW('a', '{SECRET}'));
+        GRANT SELECT ON neg.typed TO plain""",
+    )
+    state = things("typed", column("state", TEXT))
+    assert db.open("plain").pull(state).rows == [{"id": 1, "state": "on"}]
+    for name in ("login", "dom"):
+        pull = functools.partial(db.open("plain").pull, things("typed", column(name, TEXT)))
+        assert "not a type that gives" in refused(pull)
+
+
+def test_a_whole_number_is_exact_or_refused(db: Server) -> None:
+    run(
+        db,
+        f"""CREATE TABLE neg.big AS SELECT 1::bigint AS id, {2**53}::bigint AS size;
+        GRANT SELECT ON neg.big TO plain""",
+    )
+    big = things("big", column("size", Type.NUMBER))
+    assert db.open("plain").pull(big).rows == [{"id": 1, "size": float(2**53)}]
+    run(db, "UPDATE neg.big SET size = size + 1")
+    assert "too large to be exact" in refused(lambda: db.open("plain").pull(big))
 
 
 def test_values_that_are_no_number_or_time_refuse_the_pull(db: Server) -> None:
