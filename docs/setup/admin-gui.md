@@ -183,7 +183,5 @@ Every page view, sign-in and refused sign-in lands in the audit table
 4. `sudo docker compose pull && sudo docker compose up -d`, then open
    `https://<public-host>/admin/` from the admin machine.
 
-Fallback without Caddy: `ssh -L 3000:127.0.0.1:3000 <admin>@<vm>` and
-`http://127.0.0.1:3000/admin/dagster/` (Dagster only, bound to the loopback of the VM).
-This port asks for **no sign-in** and the UI can launch jobs: keep
-`XOMTRA_DAGSTER_BIND=127.0.0.1`, another address opens it to the network.
+The Dagster UI has no port of its own on the host. How to reach Dagster when Caddy does
+not run: [Data ingest](ingest.md#4-dagster-ui).

@@ -74,7 +74,10 @@ echo "::add-mask::$token"
   echo "XOMTRA_STREAM_FLUSH_SECONDS=5"
 } >> "$COMPOSE_DIR/.env"
 
-SERVICES="mcp admin ingest-stream dagster-daemon"
+# Set by users of older versions; the port it published is gone (ADR 161).
+echo "XOMTRA_DAGSTER_BIND=127.0.0.1" >> "$COMPOSE_DIR/.env"
+
+SERVICES="mcp admin ingest-stream dagster-daemon dagster-webserver"
 # shellcheck disable=SC2086
 dc up -d --wait --wait-timeout 300 $SERVICES
 dc exec -T dagster-daemon xomtra-ingest sync
@@ -246,6 +249,70 @@ except duckdb.Error as err:
 else:
     raise SystemExit("MCP wrote into the object storage")
 PY
+# ADR 161: the Dagster UI has no sign-in, so it has no published port and answers in the
+# admin network only, not to MCP; nor may MCP's database roles open Dagster's database.
+ui=$(dc ps -q dagster-webserver)
+test -z "$(docker port "$ui")" || { echo "the Dagster UI has a published port" >&2; exit 1; }
+dc exec -T admin python -c \
+  "import urllib.request as u; assert u.urlopen('http://dagster-webserver:3000/admin/dagster/server_info', timeout=10).status == 200"
+ui_addresses=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$ui")
+test "$(echo "$ui_addresses" | wc -w)" -eq 2
+# shellcheck disable=SC2086
+dc exec -T mcp python - dagster-webserver $ui_addresses <<'PY'
+import os
+import socket
+import sys
+
+import psycopg2
+from hacore.lake import LakeSettings
+from psycopg2.extensions import make_dsn
+from xomtra_mcp.config import Settings
+
+for host in sys.argv[1:]:
+    try:
+        socket.create_connection((host, 3000), timeout=5).close()
+    except OSError as err:
+        print("MCP does not reach the Dagster UI:", type(err).__name__)
+    else:
+        raise SystemExit(f"MCP reaches the Dagster UI at {host}")
+lake = LakeSettings.from_env()
+dsns = [
+    make_dsn(
+        host=lake.pg_host, user=lake.pg_user, password=lake.pg_password, dbname=lake.pg_db
+    ),
+    Settings().audit_dsn,
+]
+for dsn in dsns:
+    psycopg2.connect(dsn, connect_timeout=5).close()  # control: its own database opens
+    for db in ("dagster", "sqlmesh", "ops"):
+        try:
+            psycopg2.connect(dsn, dbname=db, connect_timeout=5).close()
+        except psycopg2.OperationalError as err:
+            assert "CONNECT privilege" in str(err), err
+        else:
+            raise SystemExit(f"MCP opened the database {db}")
+print("MCP opens neither dagster, sqlmesh nor ops")
+PY
+# Ingest listens on no TCP port outside its loopback.
+for service in ingest-stream dagster-daemon; do
+  dc exec -T "$service" python - <<'PY'
+def loopback(addr):
+    return addr.endswith("7F") if len(addr) == 8 else (
+        addr == "00000000000000000000000001000000"
+        or (addr.startswith("0000000000000000FFFF0000") and addr.endswith("7F")))
+
+
+for name in ("/proc/net/tcp", "/proc/net/tcp6"):
+    try:
+        lines = open(name).read().splitlines()[1:]
+    except FileNotFoundError:
+        continue
+    for f in map(str.split, lines):
+        addr, port = f[1].rsplit(":", 1)
+        assert f[3] != "0A" or loopback(addr), f"listens on port {int(port, 16)}"
+print("no listener outside the loopback")
+PY
+done
 # A clean restart after the migration (ADR 107 condition 9) changes nothing.
 rerun=$(dc run --rm --no-deps secrets-init 2>&1) # set -e: a failure stops the script
 echo "$rerun" | tail -n 2
