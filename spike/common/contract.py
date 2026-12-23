@@ -78,16 +78,24 @@ class Column:
 class Dataset:
     name: str
     report: str  # the name of the report in the source
-    key: str  # unique, and the order of the pages
+    key: str | tuple[str, ...]  # unique, and the order of the pages
     columns: tuple[Column, ...]
 
     def __post_init__(self) -> None:
         names = [c.name for c in self.columns]
         if len(set(names)) != len(names):
             raise ContractError(f"{self.name}: a column is there twice")
-        key = next((c for c in self.columns if c.name == self.key), None)
-        if key is None or not key.required or not key.loaded:
+        fit = {c.name for c in self.columns if c.required and c.loaded}
+        if not self.keys or len(set(self.keys)) != len(self.keys) or not fit.issuperset(self.keys):
             raise ContractError(f"{self.name}: the key must be a required column that is loaded")
+
+    @property
+    def keys(self) -> tuple[str, ...]:
+        """The columns of the key: more than one where a row links two things."""
+        return (self.key,) if isinstance(self.key, str) else self.key
+
+    def key_of(self, row: Row) -> tuple[Any, ...]:
+        return tuple(row[name] for name in self.keys)
 
     def unknown(self, offered: Iterable[Any]) -> list[str]:
         """Columns to report, by name; a name that is none is not repeated."""

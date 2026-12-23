@@ -105,6 +105,13 @@ def test_summary_of_a_few_jobs(db: duckdb.DuckDBPyConnection) -> None:
     assert (three["rpo"], three["success_rate"], three["age_hours"]) == ("no_backup", None, None)
 
 
+def test_a_job_that_ended_before_it_started_is_no_backup(db: duckdb.DuckDBPyConnection) -> None:
+    small(db, (1, "completed", 1, 2), (1, "completed", 999, 50), (3, "completed", 999, 50))
+    one, _, three = client_summary(db, 0, 100 * HOUR)
+    assert (one["recovery_point_utc"], one["rpo"], three["rpo"]) == (HOUR, "broken", "no_backup")
+    assert [(b["client_id"], b["open"]) for b in rpo_breaks(db, 0, 100 * HOUR)] == [(1, True)]
+
+
 def test_the_limit_itself_is_not_a_break(db: duckdb.DuckDBPyConnection) -> None:
     small(db, (1, "completed", 0, 1))
     assert client_summary(db, 0, 36 * HOUR)[0]["rpo"] == "met"

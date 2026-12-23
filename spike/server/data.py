@@ -8,7 +8,8 @@ exception is the reconciliation: it compares the owner and says only that it dif
 import contextlib
 import json
 import threading
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from datetime import datetime
 from typing import Any
 
 import duckdb
@@ -18,7 +19,7 @@ from sqlglot import exp
 from hacore.lake import LAKE_ALIAS
 from spike.common.contract import Column, Sensitivity
 from spike.common.store import LOADED, PULLS, TO, Stored, quoted
-from spike.modules import links
+from spike.modules import applications, links
 from spike.modules.profile import profile
 from xomtra_mcp.data import QueryFailed, jsonable
 from xomtra_mcp.policy import Access
@@ -39,8 +40,21 @@ BOTH = {
         ("ci_id", "fqdn", "name", "ip", "os", "owner", "status", "backup_required"),
     ),
 }
-# Errors about the text of the query. Any other could quote a value of the source.
+# A link needs names and addresses only: no owner, no OS.
+APPLICATIONS = {
+    "commvault_clients": (
+        "clients",
+        ("client_id", "host_name", "display_name", "ip", "plan_id"),
+    ),
+    "cmdb_ci": ("items", ("ci_id", "fqdn", "name", "ip", "status", "backup_required")),
+    "commvault_plans": ("plans", ("plan_id", "rpo_hours")),
+    "commvault_jobs": ("jobs", ("job_id", "client_id", "status", "start_utc", "end_utc")),
+    "cmdb_applications": ("applications", ("app_id", "status")),
+    "cmdb_application_items": ("application_items", ("app_id", "ci_id")),
+}
 MAX_ANSWER = 5_000_000  # characters of the rows as JSON
+MAX_REASONS = 20  # servers named for one application; how many there are, its counts say
+# Errors about the text of the query. Any other could quote a value of the source.
 SPEAKING = (duckdb.BinderException, duckdb.ParserException, duckdb.CatalogException)
 
 
@@ -168,10 +182,11 @@ class Sources:
         access.require_view(view)
         stored = self.views[view]
         columns = self._columns(view, set(access.columns_hidden_in(view)))
+        names = {c.name for c in columns}
         return {
             "view": view,
-            "key": stored.dataset.key if stored.dataset.key in {c.name for c in columns} else None,
-            "time": stored.time if stored.time in {c.name for c in columns} else None,
+            "key": list(stored.dataset.keys) if names.issuperset(stored.dataset.keys) else None,
+            "time": stored.time if stored.time in names else None,
             "columns": [
                 {
                     "name": c.name,
@@ -215,8 +230,7 @@ class Sources:
         doubt = any(c.untrusted_text for v in query.views for c in shown(self.views[v]))
         texts = [n for n, kind in described if doubt and kind not in PLAIN]
         answer = [jsonable(row) for row in rows[: access.max_rows]]
-        if len(json.dumps(answer, default=str)) > MAX_ANSWER:
-            raise QueryFailed("The answer is too large: ask for fewer rows or columns")
+        fits(answer)
         return {
             "columns": [name for name, _ in described],
             "rows": answer,
@@ -249,7 +263,73 @@ class Sources:
             "links_to_confirm": sum(p["state"] == "proposed" for p in pairs),
         }
 
+    def get_application_backup(self, access: Access, state: str | None = None) -> Answer:
+        """Which applications have a valid backup, at the time of the last pull of the jobs."""
+        for view in APPLICATIONS:
+            access.require_view(view)
+        if state is not None and state not in STATES:
+            raise ValueError(f"The state must be one of {', '.join(STATES)}")
+        with self._cursor() as cursor:
+            # One moment of the lake: a pull stored in between would mix two states.
+            cursor.begin()
+            pulled = self._pulls(cursor, APPLICATIONS)
+            self._join(cursor, access, APPLICATIONS)
+            links.link(cursor)
+            as_of = int(pulled["commvault_jobs"].timestamp())
+            found = applications.application_states(cursor, as_of)
+            because: dict[str, list[Answer]] = {}
+            for reason in applications.application_reasons(cursor):
+                some = because.setdefault(reason["app_id"], [])
+                if len(some) < MAX_REASONS:
+                    some.append({"ci_id": reason["ci_id"], "state": reason["state"]})
+        chosen = [f for f in found if state in (None, f["state"])]
+        texts = self._texts(
+            ("cmdb_applications", "app_id"),
+            ("cmdb_application_items", "app_id"),
+            ("cmdb_ci", "ci_id"),
+            ("cmdb_application_items", "ci_id"),
+        )
+        answer = [f | {"because": because.get(f["app_id"], [])} for f in chosen[: access.max_rows]]
+        fits(answer)
+        return {
+            # Not now: a backup after the last pull is not known here.
+            "as_of": jsonable(pulled["commvault_jobs"]),
+            # The jobs can be of today and the CMDB of last year.
+            "last_pulls": {view: jsonable(at) for view, at in pulled.items()},
+            "counts": {s: sum(f["state"] == s for f in found) for s in STATES},
+            "untrusted_text": list(dict.fromkeys(texts)),
+            "applications": answer,
+            "row_count": min(len(chosen), access.max_rows),
+            "truncated": len(chosen) > access.max_rows,
+        }
 
+    def _pulls(
+        self, cursor: duckdb.DuckDBPyConnection, views: Iterable[str]
+    ) -> dict[str, datetime]:
+        """When each was last pulled. What never was is not known, so there is no answer."""
+        found = {
+            (source, dataset): at
+            for source, dataset, at in cursor.execute(
+                f"SELECT source, dataset, max({LOADED}) FROM {LAKE_ALIAS}.bronze.{PULLS} "
+                "GROUP BY ALL"
+            ).fetchall()
+        }
+        pulled = {}
+        for view in views:
+            stored = self.views[view]
+            at = found.get((stored.source, stored.dataset.name))
+            if at is None:
+                raise ValueError(f"{view} was never pulled")
+            pulled[view] = at
+        return pulled
+
+
+def fits(rows: Sequence[Any]) -> None:
+    if len(json.dumps(rows, default=str)) > MAX_ANSWER:
+        raise QueryFailed("The answer is too large: ask for fewer rows or columns")
+
+
+STATES = ("invalid", "unknown", "valid", "not_concerned")
 KINDS = ("client_without_ci", "ci_without_backup", "attribute_differs")
 PLAIN = {
     *("BOOLEAN", "TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "FLOAT", "DOUBLE"),

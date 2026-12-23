@@ -97,6 +97,7 @@ class ReportApi:
 
     def pull(self, dataset: Dataset) -> Pull:
         """Every row of the report, checked, or an error and no row."""
+        key = only_key(dataset)
         source = self._approved_source(dataset.report)
         path = f"/datasets/{source.dataset}/data"
         limits, pull = self._limits, Pull()
@@ -110,7 +111,7 @@ class ReportApi:
                 raise SourceError(f"{dataset.name}: the pull took too long")
             query = {
                 "format": "object",
-                "orderby": dataset.key,
+                "orderby": key,
                 "offset": len(pull.rows),
                 "limit": limits.page_rows,
             }
@@ -139,9 +140,9 @@ class ReportApi:
             if len(pull.unknown_columns) > limits.unknown_columns:
                 raise SourceError(f"{dataset.name}: too many unknown columns")
             for row in map(dataset.clean, records):
-                if row[dataset.key] in seen:
+                if dataset.key_of(row) in seen:
                     raise SourceError(f"{dataset.name}: a key is there twice")
-                seen.add(row[dataset.key])
+                seen.add(dataset.key_of(row))
                 pull.rows.append(row)
         if self._approved_source(dataset.report) != source:
             raise SourceError(f"{dataset.name}: the report was replaced during the pull")
@@ -245,6 +246,13 @@ class ReportApi:
             if watch:
                 watch.cancel()
             connection.close()
+
+
+def only_key(dataset: Dataset) -> str:
+    """Whether the server can order the pages by two columns is not known."""
+    if len(dataset.keys) != 1:
+        raise ValueError(f"{dataset.name}: the key of a report must be one column")
+    return dataset.keys[0]
 
 
 def hang_up(connected: socket.socket) -> None:

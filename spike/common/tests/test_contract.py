@@ -51,6 +51,22 @@ def test_a_dataset_needs_one_usable_key(columns: tuple[Column, ...]) -> None:
         Dataset("things", "report", "id", columns)
 
 
+OTHER = Column("other", Type.TEXT, required=True)
+
+
+def test_a_key_can_have_more_than_one_column() -> None:
+    found = Dataset("things", "report", ("id", "other"), (KEY, OTHER))
+    assert found.keys == ("id", "other")
+    assert found.key_of({"other": "a", "id": 1}) == (1, "a")
+    assert Dataset("things", "report", "id", (KEY, OTHER)).keys == ("id",)
+
+
+@pytest.mark.parametrize("key", [(), ("id", "id"), ("id", "maybe"), ("id", "gone")])
+def test_every_column_of_a_key_must_be_usable(key: tuple[str, ...]) -> None:
+    with pytest.raises(ContractError, match="the key must be"):
+        Dataset("things", "report", key, (KEY, Column("maybe", Type.TEXT)))
+
+
 @pytest.mark.parametrize(
     ("kind", "good", "bad"),
     [

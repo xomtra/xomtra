@@ -29,6 +29,16 @@ RUNS = Stored(
     "end_utc",
 )
 
+MEMBERS = Stored(
+    "synth",
+    Dataset(
+        "members",
+        "cmdb.members",
+        ("app", "ci"),
+        (column("app", TEXT), column("ci", TEXT), column("role", TEXT, optional=True)),
+    ),
+)
+
 
 @pytest.fixture
 def lake(tmp_path: Path) -> Iterator[duckdb.DuckDBPyConnection]:
@@ -91,6 +101,22 @@ def test_a_snapshot_keeps_the_history_of_each_row(lake: duckdb.DuckDBPyConnectio
     ]
     assert sorted(current(lake, HOSTS).fetchall()) == [(1, "a", 1), (3, "c", 1)]
     assert count(lake, HOSTS, "bronze") == 8
+
+
+def test_a_key_of_two_columns(lake: duckdb.DuckDBPyConnection) -> None:
+    def member(app: str, ci: str, **more: str) -> Row:
+        return {"app": app, "ci": ci} | more
+
+    first = [member("a", "x"), member("a", "y"), member("b", "x")]
+    assert store.write(lake, MEMBERS, first, T0) == Written(3, 3, 0, 0)
+    second = [member("a", "x"), member("a", "y", role="db"), member("b", "z")]
+    assert store.write(lake, MEMBERS, second, T0 + DAY) == Written(3, 1, 1, 1)
+    now = current(lake, MEMBERS).order("app, ci").fetchall()
+    assert now == [("a", "x", None), ("a", "y", "db"), ("b", "z", None)]
+    assert count(lake, MEMBERS, "silver") == 5
+    for wrong in ([member("a", "x")] * 2, [{"app": "a"}], [{"ci": "x"}]):
+        with pytest.raises(StoreError, match="missing or there twice"):
+            store.write(lake, MEMBERS, wrong, T0 + 2 * DAY)
 
 
 def test_a_value_that_disappears_is_a_change(lake: duckdb.DuckDBPyConnection) -> None:
