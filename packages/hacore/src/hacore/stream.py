@@ -236,8 +236,8 @@ class StateStream:
         now = datetime.now(UTC)
         oldest = now - self._settings.max_catchup
         async with self._lake_lock:
-            empty, live = await asyncio.to_thread(self._stored_until, oldest)
-        if empty:
+            newest, live = await asyncio.to_thread(self._stored_until, oldest)
+        if newest is None:
             logger.info("No stored states yet: no catch-up (run the history backfill)")
             self._gap_start = self._read_until = None
             self._caught_up = True
@@ -246,7 +246,8 @@ class StateStream:
         start = max(known) - self._settings.catchup_overlap if known else oldest
         if start <= oldest:
             logger.warning(
-                "Gap exceeds the recorder retention; catching up only %s.",
+                "No state stored live since %s; catching up only %s. An older gap stays.",
+                oldest.isoformat(),
                 self._settings.max_catchup,
             )
             start = oldest
@@ -264,8 +265,9 @@ class StateStream:
         written = result.written.get("states", 0)
         self.written += written
         logger.info("Catch-up from %s: %d states written", start.isoformat(), written)
-        # Also without new rows: an attempt before a restart may have written them.
-        if now - gap_start > self._settings.restate_threshold:
+        # An earlier attempt, also one before a restart, may have written the rows.
+        filled = written > 0 or live is None or newest > live
+        if filled and now - gap_start > self._settings.restate_threshold:
             async with self._lake_lock:
                 await asyncio.to_thread(
                     bronze.record_gap,
@@ -281,13 +283,14 @@ class StateStream:
         # The first live state marks the gap as filled for the next start.
         await self._flush()
 
-    def _stored_until(self, oldest: datetime) -> tuple[bool, datetime | None]:
-        """Whether no states are stored, and the newest one stored live since ``oldest``."""
+    def _stored_until(self, oldest: datetime) -> tuple[datetime | None, datetime | None]:
+        """The newest stored state, and the newest one stored live since ``oldest``."""
         con = self._connection()
-        if bronze.state_watermark_us(con, self._alias) is None:
-            return True, None
-        us = bronze.state_watermark_us(con, self._alias, source=SOURCE_LIVE, since=oldest)
-        return False, None if us is None else us_to_datetime(us)
+        newest = bronze.state_watermark_us(con, self._alias)
+        if newest is None:
+            return None, None
+        live = bronze.state_watermark_us(con, self._alias, source=SOURCE_LIVE, since=oldest)
+        return us_to_datetime(newest), None if live is None else us_to_datetime(live)
 
     def _window_read(self, until: datetime) -> None:
         self._read_until = until

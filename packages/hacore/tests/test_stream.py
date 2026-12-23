@@ -383,10 +383,10 @@ async def test_catch_up_interrupted_between_entity_batches(
     await recorder.interrupted()
     assert "v0" in values(lake)
     await recorder.back()
-    await wait_for(lambda: len(recorder.asked) >= 2)
-    await asyncio.sleep(0.2)
-    await finish(stream, task)
-    assert "second batch" in values(lake)
+    try:
+        await wait_for(lambda: "second batch" in values(lake))
+    finally:
+        await finish(stream, task)
 
 
 async def test_resumed_catch_up_does_not_start_over(
@@ -422,7 +422,7 @@ async def test_backfilled_states_do_not_hide_a_gap(
     lake: duckdb.DuckDBPyConnection,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A manual backfill that stopped half-way stores states newer than the gap."""
+    """States of a backfill are newer than the gap, as when it covered only a part."""
     fake, url = fake_ha
     now = datetime.now(UTC)
     store(lake, "before", now - timedelta(days=2), "ha_live")
@@ -432,6 +432,7 @@ async def test_backfilled_states_do_not_hide_a_gap(
     task = asyncio.create_task(stream.run())
     await wait_for(lambda: "missed" in values(lake))
     await finish(stream, task)
+    assert ("sensor.a", "missed", "ha_history") in stored(lake)
 
 
 async def test_catch_up_interrupted_after_a_good_connection(
@@ -484,3 +485,46 @@ async def test_live_states_are_stored_right_after_the_catch_up(
     finally:
         await finish(stream, task)
     assert ("sensor.a", "live", "ha_live") in stored(lake)
+
+
+async def test_a_quiet_house_is_not_restated(
+    fake_ha: tuple[FakeHA, str],
+    lake: duckdb.DuckDBPyConnection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nothing changed for hours: every restart reads the time again, silver stays."""
+    fake, url = fake_ha
+    store(lake, "before", datetime.now(UTC) - timedelta(hours=5), "ha_live")
+    Recorder(fake, monkeypatch, {"sensor.a": []})
+    stream = StateStream(url, VALID_TOKEN, lake.cursor, FAST)
+    task = asyncio.create_task(stream.run())
+    await wait_for(lambda: stream._caught_up)
+    await finish(stream, task)
+    assert bronze.gaps_since(lake, None) == []
+
+
+async def test_rows_of_the_attempt_before_a_restart_are_restated(
+    fake_ha: tuple[FakeHA, str],
+    lake: duckdb.DuckDBPyConnection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The last attempt finds nothing new, yet silver has not seen the gap."""
+    fake, url = fake_ha
+    now = datetime.now(UTC)
+    store(lake, "before", now - timedelta(days=2), "ha_live")
+    states = {"sensor.a": [("early", now - timedelta(hours=40))]}
+    recorder = Recorder(fake, monkeypatch, states, answers=20)
+    stream = StateStream(url, VALID_TOKEN, lake.cursor, FAST)
+    task = asyncio.create_task(stream.run())
+    await recorder.interrupted()
+    stream.stop()
+    await recorder.back()
+    await asyncio.wait_for(task, 5)
+    assert values(lake) == {"before", "early"}
+
+    stream = StateStream(url, VALID_TOKEN, lake.cursor, FAST)
+    task = asyncio.create_task(stream.run())
+    await wait_for(lambda: stream._caught_up)
+    await finish(stream, task)
+    [(start, _, _)] = bronze.gaps_since(lake, None)
+    assert start <= now - timedelta(days=2)
