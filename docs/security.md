@@ -355,21 +355,29 @@ only its own rows and columns through `query_sql` rests on the SQL guard alone. 
 around it is known.
 
 Limit of impact: only a signed-in caller whose role has the tool `query_sql` can reach
-it. A fault in the guard could show such a caller what the role hides: history of the
-same household and details of the read only connection to the lake. Writing to the lake
-and reaching other files or the network stay refused by the engine and by the rights of
-the MCP server, and every call is in the audit with its SQL.
-To take the risk away for a role, leave `query_sql` out of its tools. Fuzz and property
-tests of the guard are planned (ADR 103).
+it. A fault in the guard could show such a caller what the role hides: with the role
+*Reader* the history of people, locations, cameras, locks and alarms and the attributes of
+states, all of the same household, and details of the read only connection to the lake.
+Writing to the lake and reaching other files or the network stay refused by the engine and
+by the rights of the MCP server, and every call is in the audit with its SQL.
+To take the risk away for a role, leave `query_sql` out of its tools
+(`test_a_role_without_query_sql_is_refused`). Fuzz and property tests of the guard are
+planned (ADR 103); until then the guard is tested with the fixed list of refused queries in
+`test_guard_refuses`.
 
-The places in the MCP server that read the lake for a caller.
-`test_the_places_that_run_sql_for_a_caller_are_pinned` fails when another one appears:
+The places in the MCP server that read the lake for a caller. Three tests fail when another
+one appears: `test_the_places_that_run_sql_for_a_caller_are_pinned` (the cursor with the
+views of a role), `test_pin_who_opens_the_trusted_cursor` (the cursor without them) and
+`test_the_connection_to_the_lake_is_pinned` (the connection under both, and who opens one):
 
 | Place | What it runs | Test |
 |---|---|---|
 | `DataAccess.query_sql` | the caller's SQL, only as the guard returned it | `test_guard_refuses`, `test_reader_never_reaches_the_lake_tables` |
-| the other data tools | fixed SQL over the same policy views; the caller's values are parameters | `test_reader_answers_never_name_a_hidden_entity` |
+| the other data tools | fixed SQL over the same policy views; the caller's values are parameters | `test_values_of_the_caller_are_parameters`, `test_reader_answers_never_name_a_hidden_entity` |
 | `DataAccess._last_runs`, `DataAccess._last_run_at` | fixed SQL over the run record of the analyses: counts and times, no entities | `test_pin_who_opens_the_trusted_cursor`, `test_pin_analysis_run_reads_of_mcp_code` |
+
+The admin GUI is another service behind the admin sign-in. It reads the lake with its own
+fixed SQL, is not reachable through MCP and is in the same pins.
 
 ## 5. Audit (ADR 040)
 
