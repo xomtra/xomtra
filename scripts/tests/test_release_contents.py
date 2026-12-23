@@ -152,6 +152,8 @@ def register(mcp):
         (add("hacore/cmdb.py", "from logging import handlers"), "logging.handlers is not"),
         (add("hacore/cmdb.py", "import logging.handlers as h"), "logging.handlers is not"),
         (add("hacore/cmdb.py", "from xmlrpc import server"), "xmlrpc.server is not"),
+        (add("hacore/cmdb.py", "import os as o\no.system(x)"), "hacore.cmdb: system is not"),
+        (add("hacore/cmdb.py", "logging.handlers.HTTPHandler(x)"), "HTTPHandler is not"),
         (add("hacore/cmdb.py", "loop.subprocess_exec(f, x)"), "subprocess_exec is not"),
         (loose("usr/local/lib/python3.13/lib-dynload/xxsync.so"), "xxsync.so is not"),
         (add("hacore/m/9.sql", "COPY t TO 's3://x/a'"), "SQL s3 is not"),

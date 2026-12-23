@@ -53,7 +53,8 @@ CALLS = frozenset(
     create_subprocess_exec start_server start_unix_server create_subprocess_shell popen
     posix_spawn posix_spawnp execv execve execvp execvpe execl execle execlp execlpe spawnv
     spawnve spawnvp spawnvpe spawnl spawnle spawnlp spawnlpe subprocess_exec
-    subprocess_shell forkpty get_server_certificate
+    subprocess_shell forkpty get_server_certificate SocketHandler DatagramHandler
+    SysLogHandler SMTPHandler HTTPHandler
     """.split()  # noqa: SIM905 - one word per name reads better
 )
 SQL_CLIENT = re.compile(
@@ -287,7 +288,7 @@ def scan_module(name: str, source: str, own: set[str], found: Items) -> None:
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute | ast.Name):
             word = node.attr if isinstance(node, ast.Attribute) else node.id
-            if word in CALLS or ast.unparse(node) == "os.system":
+            if word in CALLS or word == "system":
                 found["clients"].add(f"{name}: {word}")
     for text in texts(tree):
         scan_text(name, text, found)

@@ -420,10 +420,10 @@ FAULTS = [
     (
         SCRIPT,
         "calls that reach out are not seen",
-        'if word in CALLS or ast.unparse(node) == "os.system":',
+        'if word in CALLS or word == "system":',
         "if False:",
     ),
-    (SCRIPT, "os.system is not seen", ' or ast.unparse(node) == "os.system":', ":"),
+    (SCRIPT, "os.system is not seen", ' or word == "system":', ":"),
     (SCRIPT, "the package of a client is not seen", ' or imported == client.split(".")[0]:', ":"),
     (SCRIPT, "exec is not seen", 'in ("exec", "eval") or', 'in ("eval",) or'),
     (SCRIPT, "runpy is not seen", ' or "runpy." in ast.unparse(node.func):', ":"),
