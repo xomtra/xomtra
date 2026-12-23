@@ -267,7 +267,7 @@ FAULTS = [
     (
         SCRIPT,
         "the settings are not searched",
-        'if FORBIDDEN.search(docker("image", "inspect", reference).encode()):',
+        "if FORBIDDEN.search(settings) or CONNECTOR.search(settings):",
         "if False:",
     ),
     (

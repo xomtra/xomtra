@@ -501,14 +501,14 @@ def test_the_forbidden_package_fails_when_the_list_allows_it(
     listed += f'[packages.{name.lower()}]\nfiles = ["{module}/__init__.py"]\n'
     listed += "".join(f"{kind} = []\n" for kind in kinds)
     contents.LIST.write_text(listed, encoding="utf-8")
-    refused("forbidden until Gate β")
+    refused("forbidden in a release")
 
 
 def test_the_forbidden_package_fails_as_a_library_of_the_lock(docker: Docker, refused: Any) -> None:
     lock = contents.ROOT / "uv.lock"
     lock.write_text(LOCK.replace("Some.Library", "cvpysdk"), encoding="utf-8")
     install(docker.image, "cvpysdk", {"cvpysdk/__init__.py": b""})
-    refused("cvpysdk/__init__.py: forbidden until Gate β")
+    refused("cvpysdk/__init__.py: forbidden in a release")
 
 
 @pytest.mark.parametrize(
@@ -517,7 +517,7 @@ def test_the_forbidden_package_fails_as_a_library_of_the_lock(docker: Docker, re
 )
 def test_the_forbidden_name_fails_in_every_path(docker: Docker, refused: Any, path: str) -> None:
     docker.image[path] = b""
-    refused(f"/{path}: forbidden until Gate β")
+    refused(f"/{path}: forbidden in a release")
 
 
 def test_the_forbidden_name_fails_in_every_file_of_ours(docker: Docker, refused: Any) -> None:
