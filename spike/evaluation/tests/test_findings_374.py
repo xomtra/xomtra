@@ -9,8 +9,8 @@ from typing import Any
 import httpx2
 import pytest
 
-from spike.evaluation.anthropic_api import MODEL, Haiku
-from spike.evaluation.budget import NANO, Ledger, Usage, cost
+from spike.evaluation.anthropic_api import Haiku
+from spike.evaluation.budget import NANO, Ledger
 from spike.evaluation.criteria import load
 from spike.evaluation.harness import RunInvalid
 from spike.evaluation.tests.test_anthropic_api import (  # noqa: F401
@@ -43,21 +43,15 @@ def test_a_token_of_a_sign_in(kind: str) -> None:
 async def test_a_usage_that_lost_a_part(missing: str) -> None:
     usage = {k: v for k, v in USAGE.items() if k != missing}
     async with haiku(Api(message(usage=usage))) as client:
-        try:
-            found = await client.respond(REQUEST)
-        except RunInvalid:
-            return
-    assert cost(MODEL, found.usage) >= cost(MODEL, Usage(20, 30, 400, 50))
+        with pytest.raises(RunInvalid, match="usage"):
+            await client.respond(REQUEST)
 
 
 async def test_a_usage_that_does_not_add_up() -> None:
     usage = USAGE | {"cache_creation": {"ephemeral_5m_input_tokens": 5000}}
     async with haiku(Api(message(usage=usage))) as client:
-        try:
-            found = await client.respond(REQUEST)
-        except RunInvalid:
-            return
-    assert found.usage.cache_write >= 5000
+        with pytest.raises(RunInvalid, match="cache"):
+            await client.respond(REQUEST)
 
 
 @pytest.mark.parametrize(

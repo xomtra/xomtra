@@ -21,7 +21,8 @@ from spike.evaluation.harness import ANSWER_SECONDS, ModelError, Request, Respon
 MODEL = "claude-haiku-5-5"  # the only one the maintainer allowed
 EFFORT = "medium"
 ADDRESS = "https://api.anthropic.com"
-# Of a workspace. The token of a person who signed in works as well, but without its limit.
+# Of a workspace. The API also takes the token of a person who signed in, which has no such
+# limit, so the client refuses it.
 KEY = re.compile(r"sk-ant-api[0-9]{2}-[A-Za-z0-9_-]{20,200}")
 HEADERS = "ANTHROPIC_CUSTOM_HEADERS"  # the SDK adds them whatever it is given, also a key
 PASSING, SERVER_ERROR = {408, 429}, 500  # too slow, too many requests
@@ -29,7 +30,8 @@ PASSING, SERVER_ERROR = {408, 429}, 500  # too slow, too many requests
 
 def read_key(path: Path) -> str:
     """The key, if nobody else can read the file. No error says what is in it."""
-    with path.open(encoding="utf-8") as file:
+    # Without waiting: a pipe at the path would hold the run until somebody writes to it.
+    with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK), encoding="utf-8") as file:
         mode = os.fstat(file.fileno()).st_mode
         if not stat.S_ISREG(mode) or mode & 0o077:
             raise RunInvalid("the file of the key must be a plain file with the mode 0600")
@@ -69,6 +71,7 @@ class Haiku:
         await self._client.close()
 
     async def count(self, request: Request) -> int:
+        """Free of charge (token counting in the docs, read 2026-12-23), so without a booking."""
         counted = await _sent(self._client.messages.count_tokens(**_prompt(request)))
         tokens = getattr(counted, "input_tokens", None)
         if type(tokens) is not int or tokens < 1:
@@ -106,7 +109,7 @@ def _prompt(request: Request) -> dict[str, Any]:
         "messages": request.messages,
         "thinking": {"type": "adaptive"},
         "output_config": {"effort": EFFORT},
-        # On the last block: the next request of the answer reads all of this one again.
+        # The API puts it on the last block: the next request reads all of this one again.
         "cache_control": {"type": "ephemeral"},
     }
 

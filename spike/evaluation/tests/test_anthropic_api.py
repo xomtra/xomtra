@@ -2,6 +2,9 @@
 
 import json
 import logging
+import os
+import re
+import subprocess
 import traceback
 from collections.abc import Callable
 from pathlib import Path
@@ -242,3 +245,38 @@ def test_the_file_of_the_key(tmp_path: Path) -> None:
         with pytest.raises(RunInvalid) as caught:
             read_key(path)
         assert "sk-ant" not in str(caught.value)
+
+
+def test_a_pipe_in_place_of_the_key_does_not_hold_the_run(tmp_path: Path) -> None:
+    os.mkfifo(tmp_path / "key", 0o600)
+    with pytest.raises(RunInvalid, match="plain file"):
+        read_key(tmp_path / "key")
+
+
+def test_nothing_else_has_the_client_or_the_key() -> None:
+    """A new way to the paid API or to its key has to be written here, for a review.
+
+    ``scripts/ai_review.py`` has a client and a key of its own, a secret of the CI.
+    """
+    root = Path(__file__).parents[3]
+    listed = subprocess.run(
+        ["git", "ls-files", "*.py"],  # noqa: S607
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    files = {
+        name: (root / name).read_text(encoding="utf-8")
+        for name in listed.stdout.splitlines()
+        if "/tests/" not in name and (root / name).exists()
+    }
+    sdk = re.compile(r"^\s*(import|from) anthropic\b|api\.anthropic\.com", re.MULTILINE)
+    mine = re.compile(r"\b(anthropic_api|read_key)\b")
+    client = "spike/evaluation/anthropic_api.py"
+    assert len(files) > 100
+    assert {name for name, text in files.items() if sdk.search(text)} == {
+        client,
+        "scripts/ai_review.py",
+    }
+    assert {name for name, text in files.items() if mine.search(text)} == {client}
