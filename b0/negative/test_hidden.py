@@ -41,3 +41,17 @@ def test_a_counter_that_goes_on_as_before_is_noise() -> None:
     assert not outgrows(["10", "12", "14", "16"])
     assert not outgrows(["a", "b", "c", "d"])
     assert not outgrows([None, "1", "2", "90"])
+
+
+def test_order_of_random_values_is_not_compared() -> None:
+    row = "system: pg_stats@c001 | lake|ducklake_data_file|encryption_key#1 | "
+    base = {row + "histogram_bounds": "{a,b}", row + "correlation": "1.0"}
+    repeat = {row + "histogram_bounds": "{c,d}", row + "correlation": "1.0"}
+    twin = {row + "histogram_bounds": "{e,f}", row + "correlation": "0.5"}
+    assert compare(base, repeat, twin) == ([], sorted(base))
+
+
+def test_order_of_equal_values_is_compared() -> None:
+    row = "system: pg_stats@c001 | lake|ducklake_column|column_name#1 | "
+    base = {row + "histogram_bounds": "{a,b}", row + "correlation": "1.0"}
+    assert compare(base, base, base | {row + "correlation": "0.5"})[0] == [row + "correlation"]

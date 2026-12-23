@@ -177,12 +177,30 @@ def settle(setup: Setup) -> None:
             admin.execute("VACUUM ANALYZE")
 
 
+CONTENT = ("histogram_bounds", "most_common_vals")
+
+
+def order_of_random(key: str, unstable: set[str]) -> bool:
+    """How well a column is sorted, for a column with other values on every stand.
+
+    For the few random keys of a small table this is one of a handful of numbers, so two
+    stands may agree by chance and the third not.
+    """
+    row, _, column = key.rpartition(" | ")
+    return (
+        column == "correlation"
+        and "pg_stats@" in row
+        and any(f"{row} | {name}" in unstable for name in CONTENT)
+    )
+
+
 def compare(
     base: dict[str, str], repeat: dict[str, str], twin: dict[str, str]
 ) -> tuple[list[str], list[str]]:
     """What gives the hidden rows away, and what could not be compared."""
     keys = base.keys() | repeat.keys() | twin.keys()
     unstable = {key for key in keys if base.get(key) != repeat.get(key)}
+    unstable |= {key for key in keys if order_of_random(key, unstable)}
     leaks = {key for key in keys - unstable if base.get(key) != twin.get(key)}
     return sorted(leaks), sorted(unstable)
 
@@ -239,6 +257,9 @@ def main() -> int:
     for title, keys in (("LEAK", leaks), ("not compared", unstable)):
         for place in places(keys):
             print(f"{title}: {place}")
+    for key in leaks[:20]:
+        values = [str(run["found"].get(key))[:80] for run in (base, repeat, twin)]
+        print(f"for example: {key}: {values}")
     for label in base["timing"]:
         times = [str(run["timing"][label]) for run in (base, repeat, twin)]
         print(f"time in ms, {label}: base {times[0]}, repeat {times[1]}, twin {times[2]}")
