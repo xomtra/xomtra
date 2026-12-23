@@ -308,8 +308,19 @@ def test_only_the_adding_pull_request_and_main_use_their_own_scripts(
     assert done.stdout.strip() == scripts
 
 
-def test_the_runner_uses_the_nightly_job_and_repeats_itself(tmp_path: Path) -> None:
-    """One small household through the real tasks, twice."""
+# The analysis with one constant changed. It is not among the limits compared by value, so
+# only the results can show it.
+RUN_CHANGED = """
+import runpy, sys
+from hacore import correlations
+correlations.Z_CLIP = 2.0
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+def test_the_runner_repeats_itself_and_sees_a_changed_analysis(tmp_path: Path) -> None:
+    """One small household through the real tasks: twice, and once with a changed constant."""
     runner = SCRIPTS / "evaluation_run.py"
     subprocess.run(  # noqa: S603
         [sys.executable, "-c", BUILD_ONE, str(runner), str(tmp_path)], check=True, timeout=120
@@ -325,8 +336,21 @@ def test_the_runner_uses_the_nightly_job_and_repeats_itself(tmp_path: Path) -> N
             env={"PATH": "", "XOMTRA_CORRELATION_TOP": "1" if name == "a" else "50"},
         )  # fmt: skip
         outputs.append(ev.load(tmp_path / f"{name}.json"))
-    lines, notices = ev.compare(*outputs, {**CRITERIA, "minimum": {"finding": 10}})
+    criteria = {**CRITERIA, "minimum": {"finding": 10}}
+    lines, notices = ev.compare(outputs[0], outputs[1], criteria)
     assert (lines, notices) == ([], [])
+
+    # ``one`` is what ``run`` starts for each household
+    meta = json.loads((tmp_path / "index.json").read_text())["short_history"]
+    changed = tmp_path / "changed.json"
+    subprocess.run(  # noqa: S603
+        [sys.executable, "-c", RUN_CHANGED, str(runner), "one",
+         str(tmp_path / "short_history.duckdb"), json.dumps(meta), str(changed)],
+        check=True,
+        timeout=300,
+    )  # fmt: skip
+    lines, _ = ev.compare(outputs[0], {"short_history": json.loads(changed.read_text())}, criteria)
+    assert any("finding" in line for line in lines)
 
 
 BUILD_ONE = """
