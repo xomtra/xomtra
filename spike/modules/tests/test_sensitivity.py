@@ -53,6 +53,8 @@ def test_names(name: str, expected: Sensitivity) -> None:
         ("run with password=hunter2", SECRET),
         ("Token: abc", SECRET),
         ("https://backup.example.org:443/a@b", OPEN),
+        (b"password=hunter2", SECRET),
+        (b"\xff\x00", OPEN),
         ("password expired", OPEN),
         ("C:\\Program Files", OPEN),
         (12, OPEN),
@@ -64,7 +66,8 @@ def test_one_value_among_many_is_enough_and_does_not_show(
 ) -> None:
     found = hint("description", ["ordinary", value, "text"])
     assert found.sensitivity is expected
-    assert str(value) not in str(found.rules)
+    text = value.decode("latin-1") if isinstance(value, bytes) else str(value)
+    assert text not in str(found.rules)
 
 
 @pytest.mark.parametrize(
@@ -87,7 +90,7 @@ def test_a_class_only_rises() -> None:
     assert raised(NONE, hint("note", ["a@example.org"])) is PII
 
 
-def test_the_synthetic_sources_hold_one_personal_column_each() -> None:
+def test_the_synthetic_sources_hold_no_personal_column_but_the_owner() -> None:
     data = make(Shape())
     for tables in (data["commcell"], data["cmdb"]):
         found = {
@@ -96,6 +99,10 @@ def test_the_synthetic_sources_hold_one_personal_column_each() -> None:
             for name in {name for row in rows for name in row}
             if hint(name, [row.get(name) for row in rows]).sensitivity is not OPEN
         }
-        assert [name for _, name in found] == ["owner"]
-    known = {(d.name, c.name) for d in ALL for c in d.columns if c.sensitivity is PII}
-    assert known == {("clients", "owner")}
+        assert {name for _, name in found} == {"owner"}
+
+
+def test_the_names_alone_find_what_the_contracts_say() -> None:
+    columns = [c for d in ALL for c in d.columns]
+    found = {c.name for c in columns if hint(c.name).sensitivity is PII}
+    assert found == {c.name for c in columns if c.sensitivity is PII} == {"owner"}

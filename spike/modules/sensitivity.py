@@ -22,8 +22,9 @@ ORDER = [
 ]
 
 SECRET_WORDS = {
-    "apikey", "auth", "authcode", "certificate", "credential", "credentials", "hash", "key",
-    "passphrase", "passwd", "password", "private", "pwd", "salt", "secret", "sessionid", "token",
+    "apikey", "auth", "authcode", "bearer", "certificate", "cookie", "credential", "credentials",
+    "hash", "key", "otp", "passphrase", "passwd", "password", "pin", "private", "pwd", "salt",
+    "secret", "sessionid", "token",
 }  # fmt: skip
 PERSON_WORDS = {
     "author", "birth", "contact", "creator", "email", "employee", "firstname", "initiated",
@@ -37,7 +38,7 @@ KEY_NEEDS = {"access", "api", "encryption", "master", "private", "ssh"}
 # long text would take minutes.
 SECRET_VALUES = {
     "private key": re.compile(r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----"),
-    "token (JWT)": re.compile(r"\beyJ[\w-]{8,2000}\.[\w-]{8,8000}\.[\w-]{8}"),
+    "token (JWT)": re.compile(r"\beyJ[\w-]{8,500}\.[\w-]{8,8000}\.[\w-]{8}"),
     "password in an address": re.compile(
         r"\b[a-z][a-z0-9+.-]{0,30}://[^\s/:@]{1,200}:[^\s/@]{1,200}@", re.I
     ),
@@ -47,7 +48,7 @@ SECRET_VALUES = {
 }
 PERSON_VALUES = {
     "e-mail address": re.compile(r"[\w.+-]@[\w-]{1,63}\.[\w-]"),
-    "domain account": re.compile(r"[A-Za-z][\w-]{1,14}\\[\w.-]+\$?"),
+    "domain account": re.compile(r"[A-Za-z][\w-]{1,14}\\[\w.-]"),
 }
 
 
@@ -76,7 +77,8 @@ def hint(name: str, sample: Iterable[object] = ()) -> Hint:
     parts = words(name)
     secret = [f"name: {word}" for word in named(parts, SECRET_WORDS)]
     person = [f"name: {word}" for word in named(parts, PERSON_WORDS)]
-    texts = [value for value in sample if isinstance(value, str)]
+    decoded = (v.decode("latin-1") if isinstance(v, bytes) else v for v in sample)
+    texts = [text for text in decoded if isinstance(text, str)]
     secret += [f"value: {k}" for k, p in SECRET_VALUES.items() if any(map(p.search, texts))]
     person += [f"value: {k}" for k, p in PERSON_VALUES.items() if any(map(p.search, texts))]
     if secret:

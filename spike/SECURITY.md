@@ -18,7 +18,7 @@ they protect and must be tested before real data is read.
 | Internal data in the public repository | scan before the push and in CI; only synthetic data here | in place |
 | Code of the spike in a release | test on images, workflows and imports | in place |
 | Writing to a source | the connector of the backup server only sends `GET` to a fixed list of paths | in place |
-| Writing to the database of a source | a read only session, and an account that owns something, may create something or may change a row is refused before the first row. Not seen: a function with the rights of its owner, the next value of a sequence the account may use, a granted right to change a setting of the server or a large object | in place |
+| Writing to the database of a source | a read only session, and an account that owns something, may create something or may change a row is refused before the first row. Not seen: a function with the rights of its owner or with a connection of its own (`dblink`), the next value of a sequence the account may use, a granted right to change a setting of the server or a large object | in place |
 | Writing to the backup server with its account | a read only account, checked in a lab before real data | planned |
 | The token reaches another host or a log | HTTPS with a verified certificate and no switch to turn it off, no redirect, no proxy, no token in an error | in place |
 | A stolen token starts operations | an account that may only read the chosen reports, checked in a lab before real data | planned |
@@ -31,7 +31,7 @@ they protect and must be tested before real data is read.
 | The password of a database reaches another host | TLS with a verified certificate and name, only SCRAM, no setting from the environment weakens it | in place |
 | Secrets among the data | a column next to a secret is dropped when a report is read, and never asked of a database | in place |
 | A column nobody understands is shown | a column without a confirmed meaning is shown to nobody; the views of the server have only confirmed columns that are no personal data | in place |
-| Data kept too long | raw 30 days, cleaned 365 days, from the tables and the files (ADR 140) | in place, the daily run is planned |
+| Data kept too long | raw 30 days, cleaned 365 days, from the tables and the files (ADR 140) | planned: the deletion is written and tested, nothing runs it daily yet |
 | Data left after the spike | the whole lake is deleted within 30 days of the decision (ADR 140) | planned |
 | Mixing with a home installation | an installation of its own with its own lake, secrets and tokens, no public access | planned |
 

@@ -49,8 +49,8 @@ def lake() -> duckdb.DuckDBPyConnection:
         store.write(con, stored, rows, NOW)
     # A client that is gone is history and no answer about today.
     clients = Stored("commvault", CLIENTS)
-    rest = store.current(con, clients).fetchall()
-    assert len(rest) == 60
+    rest = f"SELECT count(*) FROM {clients.table('silver')} WHERE _valid_to IS NULL"
+    assert store.number(con, rest) == 60
     lockdown(con, [])
     return con
 

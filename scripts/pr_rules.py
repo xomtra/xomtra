@@ -16,7 +16,8 @@ gives no reason (ADR 121). Warns (does not fail) when product code changes witho
 fragment, when a removed xfail marker comes with other changes of its test file, when a
 size exception is used and when the reported rounds exceed the review budget. Fails when
 a changed workflow outside a required check's own workflow has a job that could report
-that check (S229-3).
+that check (S229-3). Fails when it changes a file of the calculation of the analyses
+(``evaluation_criteria.toml``) without the label ``analyzy`` (ADR 134, MOST 7).
 
 Reads only the event payload, the PR's file list, the base branch's list of migrations,
 the PR's changed test files, and for a change under .github/workflows/ the base branch's
@@ -25,10 +26,12 @@ required checks and the workflow files; needs no secret.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
 import sys
+import tomllib
 import urllib.parse
 import urllib.request
 from pathlib import Path, PurePosixPath
@@ -79,6 +82,9 @@ _KEY = re.compile(
     r"[ \t]*:(?:[ \t]+(?P<rest>.*))?$"
 )
 _COMPLEX = ("?", "<<", "&", "*", "{", "[", "-", "!", "|", ">", "%", "@", "`", "\t")
+# ADR 134 point 2C: the files of the calculation, from the base branch like this script.
+ANALYSIS_LABEL = "analyzy"
+CRITERIA = Path(__file__).resolve().parent / "evaluation_criteria.toml"
 # Product code: a change here is usually user-visible and wants a fragment.
 PRODUCT = ("services/", "packages/", "addon/", "deploy/")
 
@@ -229,6 +235,20 @@ def migration_rules(files: list[dict[str, Any]], base: dict[str, set[str]]) -> l
     return errors
 
 
+def analysis_rules(labels: set[str], files: list[dict[str, Any]]) -> list[str]:
+    """Text when a file of the calculation changes, moves or goes without the label. A
+    warning while the check `evaluation` is not a required one; an error from then on."""
+    patterns = tomllib.loads(CRITERIA.read_text(encoding="utf-8"))["paths"]
+    names = {f["filename"] for f in files} | {f.get("previous_filename") or "" for f in files}
+    hit = sorted(n for n in names if any(fnmatch.fnmatchcase(n, p) for p in patterns))
+    if not hit or ANALYSIS_LABEL in labels:
+        return []
+    return [
+        f"{', '.join(hit[:5])}: part of the calculation of the analyses, add the label "
+        f"`{ANALYSIS_LABEL}` (ADR 134, scripts/evaluation_criteria.toml)."
+    ]
+
+
 def check(pr: dict[str, Any], files: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
     """(errors, warnings) for the pull request."""
     errors: list[str] = []
@@ -251,6 +271,7 @@ def check(pr: dict[str, Any], files: list[dict[str, Any]]) -> tuple[list[str], l
             "Unticked boxes in the description: the maintainer reviews PRs with the label "
             "`security` against the checklist before merge."
         )
+    warnings += analysis_rules(labels, files)
     more_errors, more_warnings = changelog_rules(pr, files)
     errors += more_errors
     warnings += more_warnings

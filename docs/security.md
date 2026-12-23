@@ -188,7 +188,9 @@ the access is not confirmed or has no stored role; the stored role if the owner 
 ago (then none). An HA administrator's sign-in to the admin GUI lists it. The add-on
 (Ingress) lists it through the Supervisor and has no deadlines. Tokens without an owner
 (issued before ADR 097 B, or later without a sign-in in development) keep their fixed
-role and end 30 days after the upgrade or their issue at the latest.
+role and end 30 days after the upgrade or their issue at the latest. Roles are never
+merged: an identity with more than one role, even one xomtra does not know, may only
+call `whoami` (`test_roles_are_never_merged`).
 
 **Allowed platforms** (ADR 126 O14). The page **AI assistants → Allowed platforms**
 (admin only) keeps the exact callback hosts whose OAuth connectors may be confirmed
@@ -322,6 +324,14 @@ the choice is appended to `setup.time_zone_change` and written to the audit log.
 
 ## 4. `query_sql` in three layers (ADR 039)
 
+The layers keep different things, so they do not all stand in for one another:
+
+| Layer | What it keeps |
+|---|---|
+| 1. SQL guard | the query names only the views of the caller's role: **the boundary between roles** |
+| 2. Engine | no writing, no files, no network, no change of the configuration; it does not know roles |
+| 3. Policy views | which rows and columns those views show; they protect only queries that name them |
+
 1. **SQL guard** (`sqlguard.py`, sqlglot): exactly one statement, only `SELECT`, set
    operations and CTEs, only views the role may read, no functions that read files or the
    network, run SQL from a string or expose configuration and secrets; the query is
@@ -340,13 +350,71 @@ the choice is appended to `setup.time_zone_change` and written to the audit log.
 
 Each query has a timeout (`XOMTRA_QUERY_TIMEOUT_SECONDS`).
 
+### One layer between roles (accepted risk)
+
+The maintainer accepted on 2026-12-23 for the data of Home Assistant: that a role reads
+only its own rows and columns through `query_sql` rests on the SQL guard alone. No way
+around it is known.
+
+Limit of impact: only a signed-in caller whose role has the tool `query_sql` can reach
+it. A fault in the guard could show such a caller what the role hides: with the role
+*Reader* the history of people, locations, cameras, locks and alarms and the attributes of
+states, all of the same household, and the settings of the read only connection to the
+lake, which may include its password. That account may only read the lake
+(`test_reader_cannot_become_the_owner_or_grant_itself_more`,
+`test_reader_cannot_connect_to_the_databases_of_xomtra`), and its database has no port
+outside the installation (`test_the_database_of_the_lake_has_no_port_outside`). Writing to
+the lake and reaching other files or the network stay refused without the guard, by the
+engine (`test_locked_engine_refuses`, `test_lake_is_attached_read_only`) and by the rights
+of the MCP server, and every call is in the audit with its SQL
+(`test_query_sql_rejections_are_audited`).
+To take the risk away for a role, leave `query_sql` out of its tools
+(`test_a_role_without_query_sql_is_refused`). Fuzz and property tests of the guard are
+planned (ADR 103); until then the guard is tested with the fixed list of refused queries in
+`test_guard_refuses`.
+
+The places in the MCP server that read the lake for a caller. Three tests fail when another
+one appears: `test_the_places_that_run_sql_for_a_caller_are_pinned` (the cursor with the
+views of a role), `test_pin_who_opens_the_trusted_cursor` (the cursor without them) and
+`test_the_connection_to_the_lake_is_pinned` (the connection under both, and who opens one).
+A change inside a place that is already in the list fails in
+`test_negative_sqlguard_places.py`: a second statement, an argument of the caller that is new
+or read in a new way, a text built from another part, or other views asked of the guard.
+All of them read the code, so they catch a change made in good faith; one hidden on purpose
+is for the review:
+
+| Place | What it runs | Test |
+|---|---|---|
+| `DataAccess.query_sql` | the caller's SQL, only as the guard returned it | `test_guard_refuses`, `test_reader_never_reaches_the_lake_tables` |
+| the other data tools | fixed SQL over the same policy views; the caller's values are parameters | `test_values_of_the_caller_are_parameters`, `test_reader_answers_never_name_a_hidden_entity` |
+| `DataAccess._last_runs`, `DataAccess._last_run_at` | fixed SQL over the run record of the analyses: counts and times, no entities | `test_pin_who_opens_the_trusted_cursor`, `test_pin_analysis_run_reads_of_mcp_code` |
+
+The settings of the connection are in two places of the MCP server, and a caller's SQL could
+show them only through the engine:
+
+| Place | What keeps them from a caller | Test |
+|---|---|---|
+| `build_data`, which reads them from the environment | no tool returns them; who reads them is pinned, and no module reads the environment past it | `test_who_reads_the_settings_and_calls_query_sql_is_pinned`, `test_nothing_else_reads_the_settings_from_the_environment` |
+| the open connection in DuckDB | the guard refuses every table function of the installed DuckDB, and each other function with a risky name is refused or reviewed, also after an update of DuckDB | `test_every_table_function_is_refused_in_from`, `test_core_functions_with_risky_names_are_denied_or_reviewed`, `test_lake_connection_functions_are_denied_or_reviewed` |
+
+The admin GUI is another service behind the admin sign-in, not reachable through MCP and not
+part of this risk. The same tests pin which of its functions open the lake. Those that take
+text of the admin pass it only as a parameter (`test_text_of_the_admin_is_a_parameter`,
+`test_every_admin_read_that_takes_text_is_above`).
+
 ## 5. Audit (ADR 040)
 
-Every tool call, allowed or denied, is one record: who (subject, identity provider, roles,
-OAuth client), which tool and arguments, the decision, the outcome, rows and duration
-(`audit.py`). Records go to the log as JSON lines and to `audit.tool_call` in Postgres,
-where the MCP role may only `INSERT`. Writing is **fail-closed**: if the record cannot be
-stored, the caller gets an error instead of the data.
+Every tool call, allowed or denied, is one record: who (subject, identity provider,
+roles, OAuth client), which tool and arguments, the decision, the outcome, rows and
+duration (`audit.py`). Records go to the log as JSON lines and to `audit.tool_call` in
+Postgres, where the MCP role may only `INSERT`. Writing is **fail-closed**: if the
+record cannot be stored within 15 seconds, the caller gets an error instead of the data.
+A call the client cancels, or whose connection it closes, is recorded too: outcome
+`error`, error `cancelled`; so is a call whose access check fails, with the kind of the
+error. If the database is down when a call is cancelled, only the log has the record.
+Characters Postgres cannot store (NUL, half of a surrogate pair) are replaced in the
+record, and records are written by a thread of their own, so running queries do not hold
+them up.
 
 The table also holds events that are no tool call: admin GUI actions (`admin:<action>`)
 and database events (`access:<event>`, such as `access:token_without_owner`, the end of

@@ -62,6 +62,13 @@ def count(con: duckdb.DuckDBPyConnection, stored: Stored, layer: str) -> int:
     return store.number(con, f"SELECT count(*) FROM {stored.table(layer)}")
 
 
+def current(con: duckdb.DuckDBPyConnection, stored: Stored) -> duckdb.DuckDBPyRelation:
+    """The rows as the source has them now. Only here: the store gives rows to nobody."""
+    where = "" if stored.time else " WHERE _valid_to IS NULL"
+    names = store.quoted(list(stored.columns))
+    return con.sql(f"SELECT {names} FROM {stored.table('silver')}{where}")
+
+
 def on_disk(folder: Path) -> str:
     """Every value in every data file, also in those that no table uses any more."""
     with duckdb.connect() as con:
@@ -82,7 +89,7 @@ def test_a_snapshot_keeps_the_history_of_each_row(lake: duckdb.DuckDBPyConnectio
         (3, "c", 2, None),
         (4, "a", 1, 2),
     ]
-    assert sorted(store.current(lake, HOSTS).fetchall()) == [(1, "a", 1), (3, "c", 1)]
+    assert sorted(current(lake, HOSTS).fetchall()) == [(1, "a", 1), (3, "c", 1)]
     assert count(lake, HOSTS, "bronze") == 8
 
 
@@ -98,7 +105,7 @@ def test_an_event_is_there_once_in_its_last_form(lake: duckdb.DuckDBPyConnection
     # The next pull has a later window: a run that is not in it stays.
     again = store.write(lake, RUNS, [run(2), run(3)], T0 + DAY)
     assert again == Written(2, 1, 1, 0)
-    rows = store.current(lake, RUNS).fetchall()
+    rows = current(lake, RUNS).fetchall()
     assert sorted((r[0], r[2]) for r in rows) == [(1, "ok"), (2, "ok"), (3, "ok")]
     assert store.write(lake, RUNS, [], T0 + 2 * DAY) == Written(0, 0, 0, 0)
 
@@ -113,6 +120,21 @@ def test_the_same_pull_again_changes_nothing(
     assert (count(lake, stored, "bronze"), count(lake, stored, "silver")) == (1, 1)
     with pytest.raises(StoreError, match="newer pull"):
         store.write(lake, stored, rows, T0 - DAY)
+
+
+def test_another_pull_with_the_same_time_is_refused(lake: duckdb.DuckDBPyConnection) -> None:
+    first = [host(1), host(2, size=None)]
+    store.write(lake, HOSTS, first, T0)
+    # As many rows, but not the same ones: silence would lose them.
+    for other in ([host(1), host(3)], [host(1, "b"), host(2, size=None)], [host(1), host(2)]):
+        with pytest.raises(StoreError, match="another pull"):
+            store.write(lake, HOSTS, other, T0)
+    assert store.write(lake, HOSTS, first[::-1], T0) == Written(2, 0, 0, 0)
+    assert count(lake, HOSTS, "bronze") == count(lake, HOSTS, "silver") == 2
+    # The rows of the pull are gone, so nobody can say that it is the same one.
+    store.expire(lake, [HOSTS], T0 + 40 * DAY)
+    with pytest.raises(StoreError, match="another pull"):
+        store.write(lake, HOSTS, first, T0)
 
 
 def test_an_empty_snapshot_does_not_end_every_row(lake: duckdb.DuckDBPyConnection) -> None:
@@ -155,7 +177,7 @@ def test_odd_texts_and_numbers_come_back_the_same(lake: duckdb.DuckDBPyConnectio
     texts = ["", "'); DROP TABLE x; --", 'ř\u202e\n\t"', "null", "2026-01-01", "x" * 10_000, "\0a"]
     rows = [host(i, t, 2**63 - 1 - i) for i, t in enumerate(texts)]
     store.write(lake, HOSTS, rows, T0)
-    assert sorted(store.current(lake, HOSTS).fetchall()) == [tuple(r.values()) for r in rows]
+    assert sorted(current(lake, HOSTS).fetchall()) == [tuple(r.values()) for r in rows]
     assert store.write(lake, HOSTS, rows, T0 + DAY).changed == 0
 
 
@@ -180,7 +202,7 @@ def test_old_rows_leave_the_tables_and_the_files(
         "silver.synth__runs": 1,
     }
     assert [line[1] for line in lines(lake)] == ["stays", "ended-new"]
-    assert [r[2] for r in store.current(lake, RUNS).fetchall()] == ["run-new"]
+    assert [r[2] for r in current(lake, RUNS).fetchall()] == ["run-new"]
     # The run is still in the last pull, which is kept for its own time.
     store.expire(lake, [HOSTS, RUNS], now + 4 * DAY, keep=keep, snapshots=none, grace=none)
     left = on_disk(tmp_path)
@@ -217,10 +239,44 @@ def test_a_changed_contract(lake: duckdb.DuckDBPyConnection) -> None:
         store.write(lake, HOSTS, [host(1)], T0 + 2 * DAY)
 
 
-def test_a_secret_column_has_no_place() -> None:
+def test_a_secret_column_has_no_place(
+    lake: duckdb.DuckDBPyConnection, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     hidden = dataclasses.replace(column("token", TEXT), sensitivity=Sensitivity.SECRET_ADJACENT)
-    secret = dataclasses.replace(HOSTS.dataset, columns=(*HOSTS.dataset.columns, hidden))
-    assert "token" not in Stored("synth", secret).columns
+    stored = Stored(
+        "synth",
+        dataclasses.replace(HOSTS.dataset, columns=(*HOSTS.dataset.columns, hidden)),
+    )
+    assert "token" not in stored.columns
+    written = []
+    unlink = os.unlink
+
+    def seen(path: str) -> None:
+        written.append(Path(path).read_text())
+        unlink(path)
+
+    monkeypatch.setattr(os, "unlink", seen)
+    # Also when a caller forgets the check of the contract, which would drop the value.
+    store.write(lake, stored, [host(1, "seen-value") | {"token": "secret-value"}], T0)
+    assert len(written) == 1
+    for text in (written[0], on_disk(tmp_path)):
+        assert "seen-value" in text
+        assert "secret-value" not in text
+    for layer in store.LAYERS:
+        assert "secret-value" not in str(lake.sql(f"FROM {stored.table(layer)}").fetchall())
+
+
+def test_only_the_server_reads_the_store() -> None:
+    """The tables hold personal data. The server shows the confirmed columns that are none;
+    another reader is a decision of its own."""
+    spike = Path(store.__file__).parents[1]
+    readers = {
+        str(file.relative_to(spike))
+        for file in spike.rglob("*.py")
+        if "tests" not in file.parts
+        and any(w in file.read_text(encoding="utf-8") for w in ("common.store", "import store"))
+    }
+    assert readers == {"server/data.py", "server/server.py"}
 
 
 @pytest.mark.parametrize(
@@ -245,7 +301,7 @@ def test_the_tables_of_the_synthetic_source(lake: duckdb.DuckDBPyConnection) -> 
     client = {c.name: 1 if c.type is INTEGER else "x" for c in CLIENTS.columns}
     job = {c.name: 1 if c.type is INTEGER else "x" for c in JOBS.columns}
     assert store.write(lake, Stored("synth", CLIENTS), [client], T0).new == 1
-    assert store.current(lake, Stored("synth", CLIENTS)).fetchall() == [tuple(client.values())]
+    assert current(lake, Stored("synth", CLIENTS)).fetchall() == [tuple(client.values())]
     assert (
         store.write(lake, Stored("synth", JOBS, "end_utc"), [json.loads(json.dumps(job))], T0).new
         == 1

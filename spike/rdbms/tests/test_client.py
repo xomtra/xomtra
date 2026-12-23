@@ -250,6 +250,26 @@ def test_what_the_account_cannot_see_is_an_error(server: Server) -> None:
         server.open().pull(table("absent", NOTE))
 
 
+@pytest.mark.parametrize("name", [f.name for f in dataclasses.fields(Limits)])
+@pytest.mark.parametrize("value", [0, -1])
+def test_a_limit_of_nothing_is_refused(server: Server, name: str, value: int) -> None:
+    with pytest.raises(ValueError, match="above zero"):
+        server.open(limits=dataclasses.replace(Limits(), **{name: value}))
+
+
+def test_a_long_number_is_rounded_and_never_an_error(server: Server) -> None:
+    """A known limit: only an integer is exact or refused."""
+    con = server.admin()
+    with con.cursor() as cursor:
+        cursor.execute(
+            "CREATE TABLE cmdb.precise AS SELECT 1::bigint AS id, 12345678901234567.89 AS cost;"
+            "GRANT SELECT ON cmdb.precise TO reader"
+        )
+    con.close()
+    pull = server.open().pull(table("precise", column("cost", Type.NUMBER)))
+    assert pull.rows == [{"id": 1, "cost": 12345678901234568.0}]
+
+
 def test_limits(server: Server) -> None:
     with pytest.raises(SourceError, match="there twice"):
         server.open().pull(table("twice", NOTE))
