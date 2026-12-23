@@ -190,6 +190,27 @@ def settle(setup: Setup) -> None:
             admin.execute("VACUUM ANALYZE")
 
 
+# Differences the setup cannot close. Named and counted apart; anything else is a finding.
+SHARED = (
+    "pg_(database|authid|tablespace|shdepend|shdescription|shseclabel|auth_members|"
+    "db_role_setting|parameter_acl|replication_origin|subscription|toast_[0-9]+)[a-z_0-9]*"
+)
+KNOWN = {
+    "size of the tables all databases share": re.compile(
+        rf"system: pg_class@\w+ \| {SHARED}#\d+ \| (relpages|relallvisible)$|"
+        r"system: pg_stats@\w+ \| pg_catalog\|pg_class\|(relpages|relallvisible)#\d+ \| "
+    ),
+    "name of a role by its number (regrole)": re.compile(r"attempt: pg\.role_by_number$"),
+    "a guessed name of a database": re.compile(r"attempt: pg\.database_name_guess$"),
+}
+
+
+def split_known(leaks: list[str]) -> tuple[list[str], dict[str, list[str]]]:
+    known = {name: [key for key in leaks if rule.match(key)] for name, rule in KNOWN.items()}
+    named = {key for keys in known.values() for key in keys}
+    return [key for key in leaks if key not in named], known
+
+
 CONTENT = ("histogram_bounds", "most_common_vals")
 
 
@@ -228,6 +249,34 @@ def read(path: Path) -> dict[str, Any]:
         return json.load(file)
 
 
+def report(paths: list[Path], expect_leak: bool) -> int:
+    base, repeat, twin = (read(path) for path in paths)
+    leaks, unstable = compare(base["found"], repeat["found"], twin["found"])
+    leaks, known = split_known(leaks)
+    same = len(base["found"]) - len(unstable) - len(leaks)
+    same -= sum(key in base["found"] for keys in known.values() for key in keys)
+    print(f"role {base['role']}: {same} answers equal, {len(leaks)} give hidden rows away, "
+          f"{len(unstable)} differ by themselves")  # fmt: skip
+    for name, keys in known.items():
+        print(f"known difference, {name}: {len(keys)}")
+        for key in keys[:3]:
+            values = [str(run["found"].get(key))[:160] for run in (base, repeat, twin)]
+            print(f"  {key}: {values}")
+    for title, keys in (("LEAK", leaks), ("not compared", unstable)):
+        for place in places(keys):
+            print(f"{title}: {place}")
+    for key in leaks[:20]:
+        values = [str(run["found"].get(key))[:80] for run in (base, repeat, twin)]
+        print(f"for example: {key}: {values}")
+    for label in base["timing"]:
+        times = [str(run["timing"][label]) for run in (base, repeat, twin)]
+        print(f"time in ms, {label}: base {times[0]}, repeat {times[1]}, twin {times[2]}")
+    for label in base["numbers"]:
+        seen = [str(run["numbers"][label]) for run in (base, repeat, twin)]
+        print(f"number, {label}: base {seen[0]}, repeat {seen[1]}, twin {seen[2]}")
+    return int(bool(leaks) is not expect_leak)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -262,24 +311,7 @@ def main() -> int:
         else:
             print(f"{make_twin(Setup(stand, args.role, ''))} sets changed")
         return 0
-    base, repeat, twin = read(args.base), read(args.repeat), read(args.twin)
-    leaks, unstable = compare(base["found"], repeat["found"], twin["found"])
-    same = len(base["found"]) - len(unstable) - len(leaks)
-    print(f"role {base['role']}: {same} answers equal, {len(leaks)} give hidden rows away, "
-          f"{len(unstable)} differ by themselves")  # fmt: skip
-    for title, keys in (("LEAK", leaks), ("not compared", unstable)):
-        for place in places(keys):
-            print(f"{title}: {place}")
-    for key in leaks[:20]:
-        values = [str(run["found"].get(key))[:80] for run in (base, repeat, twin)]
-        print(f"for example: {key}: {values}")
-    for label in base["timing"]:
-        times = [str(run["timing"][label]) for run in (base, repeat, twin)]
-        print(f"time in ms, {label}: base {times[0]}, repeat {times[1]}, twin {times[2]}")
-    for label in base["numbers"]:
-        seen = [str(run["numbers"][label]) for run in (base, repeat, twin)]
-        print(f"number, {label}: base {seen[0]}, repeat {seen[1]}, twin {seen[2]}")
-    return int(bool(leaks) is not args.expect_leak)
+    return report([args.base, args.repeat, args.twin], args.expect_leak)
 
 
 if __name__ == "__main__":

@@ -31,7 +31,7 @@ MEASURING = {
         "(proargtypes = '2205' AND proname ~ 'size|filenode')",
     ),
     "database": (
-        "SELECT datname, {function}(oid) FROM pg_database",
+        "SELECT name, {function}(oid) FROM (VALUES {databases}) d (name, oid)",
         "proargtypes = '26' AND proname ~ '^pg_stat_get_db_|^pg_database_size'",
     ),
     "server": (
@@ -58,7 +58,7 @@ BUILT_IN = (
 
 
 # DuckDB needs these, so every role reads them; without them the comparison saw nothing.
-MUST_READ = ("pg_class", "pg_attribute", "pg_namespace", "pg_database", "pg_stats")
+MUST_READ = ("pg_class", "pg_attribute", "pg_namespace", "pg_type", "pg_stats")
 
 
 def read_system_tables(
@@ -71,7 +71,9 @@ def read_system_tables(
     """
     cells: Cells = {}
     with closing(setup.pg_admin(setup.set(setup.own)["database"])) as admin:
-        databases = [row[0] for row in admin.execute("SELECT datname FROM pg_database").fetchall()]
+        # Known to the administrator only: the role need not see the list to ask by number.
+        databases = dict(admin.execute("SELECT datname, oid FROM pg_database").fetchall())
+    numbers = ", ".join(f"('{name}', {number}::oid)" for name, number in databases.items())
     left_out = {setup.set(c)["database"] for c in setup.entry["sets"][own:]} if own else set()
     for database in sorted(set(databases) - left_out):
         try:
@@ -80,17 +82,15 @@ def read_system_tables(
             continue
         with closing(con):
             con.autocommit = True
-            _read_database(con, database, cells, naming, skip)
+            cells |= _read_relations(con, database, naming, skip)
+            cells |= _read_functions(con, database, numbers)
     return cells
 
 
-def _read_database(
-    con: psycopg.Connection,
-    database: str,
-    cells: Cells,
-    naming: frozenset[str],
-    skip: tuple[str, ...],
-) -> None:
+def _read_relations(
+    con: psycopg.Connection, database: str, naming: frozenset[str], skip: tuple[str, ...]
+) -> Cells:
+    cells: Cells = {}
     relations = con.execute(
         # By columns: the right may cover only some of them.
         "SELECT n.nspname, c.relname, array_agg(a.attname::text ORDER BY a.attnum) "
@@ -110,6 +110,11 @@ def _read_database(
         except psycopg.Error:
             continue
         _keep(cursor, f"{relation}@{database}", cells, naming)
+    return cells
+
+
+def _read_functions(con: psycopg.Connection, database: str, numbers: str) -> Cells:
+    cells: Cells = {}
     for kind, (query_of, which) in MEASURING.items():
         functions = con.execute(
             "SELECT DISTINCT proname FROM pg_proc WHERE pronamespace = 'pg_catalog'::regnamespace "  # type: ignore[call-overload]
@@ -117,11 +122,12 @@ def _read_database(
         ).fetchall()
         for (function,) in functions:
             try:
-                cursor = con.execute(query_of.format(function=function))  # type: ignore[call-overload]
+                cursor = con.execute(query_of.format(function=function, databases=numbers))  # type: ignore[call-overload]
             except psycopg.Error:
                 continue
             for subject, value in cursor.fetchall():
                 cells[f"{kind}:{function}@{database}", str(subject), function] = str(value)
+    return cells
 
 
 def _keep(cursor: psycopg.Cursor, relation: str, cells: Cells, types: frozenset[str]) -> None:

@@ -1,6 +1,6 @@
 """The comparison itself, without a stand."""
 
-from hidden import compare, places, plain
+from hidden import compare, places, plain, split_known
 from state import outgrows
 
 
@@ -55,3 +55,11 @@ def test_order_of_equal_values_is_compared() -> None:
     row = "system: pg_stats@c001 | lake|ducklake_column|column_name#1 | "
     base = {row + "histogram_bounds": "{a,b}", row + "correlation": "1.0"}
     assert compare(base, base, base | {row + "correlation": "0.5"})[0] == [row + "correlation"]
+
+
+def test_only_named_differences_are_known() -> None:
+    known = "system: pg_class@c001 | pg_database#1 | relpages"
+    found = ["system: pg_class@c001 | ducklake_table#1 | relpages", "attempt: pg.other_databases"]
+    leaks, named = split_known([known, *found])
+    assert leaks == found
+    assert [key for keys in named.values() for key in keys] == [known]

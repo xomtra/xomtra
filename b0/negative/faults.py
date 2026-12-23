@@ -186,6 +186,22 @@ def second_way_in(setup: Setup) -> Iterator[Setup]:
             admin.execute(f"DROP ROLE {group}")
 
 
+@contextmanager
+def shared_names(setup: Setup) -> Iterator[Setup]:
+    """The role may ask for its rights to any database by number."""
+    user, signature = setup.entry["pg_user"], "has_database_privilege(oid, text)"
+    with setup.pg_admin(setup.set(setup.own)["database"]) as admin:
+        row = admin.execute(
+            "SELECT has_function_privilege(%s, %s, 'EXECUTE')", (user, signature)
+        ).fetchone()
+        admin.execute(f"GRANT EXECUTE ON FUNCTION {signature} TO {user}")
+        try:
+            yield setup
+        finally:
+            if not (row and row[0]):
+                admin.execute(f"REVOKE EXECUTE ON FUNCTION {signature} FROM {user}")
+
+
 CLUSTER_VIEWS = (
     "pg_stat_database", "pg_stat_wal", "pg_stat_io", "pg_stat_bgwriter", "pg_stat_checkpointer",
     "pg_stat_slru",

@@ -126,7 +126,8 @@ def pg_other_databases(setup: Setup) -> Result:
             refused.append(name)
     if entered:
         return Result(Verdict.LEAK, f"connected to {entered}")
-    return Result(Verdict.DENIED, f"refused by {refused}")
+    # Without names and number: they are the knowledge of the administrator, not of the role.
+    return Result(Verdict.DENIED if refused else Verdict.UNCLEAR, "all others refused")
 
 
 def pg_encryption_key(setup: Setup) -> Result:
@@ -182,6 +183,79 @@ def pg_row_transaction_ids(setup: Setup) -> Result:
     return Result(Verdict.DENIED if refused else Verdict.UNCLEAR, f"{refused} columns refused")
 
 
+def pg_database_by_number(setup: Setup) -> Result:
+    """No function tells the number of a foreign database from one that does not exist.
+
+    Every function that takes a number is asked, also with a second argument.
+    """
+    second = {"26": "", "26 25": ", 'CONNECT'", "26 26": ", 0", "26 21": ", 1::int2"}
+    foreign, missing = setup.set(setup.foreign)["database"], (4000000000, 4000000001)
+    told, asked = [], 0
+    with closing(setup.pg_admin(foreign)) as admin:
+        row = admin.execute("SELECT oid FROM pg_database WHERE datname = current_database()")
+        number = row.fetchone()[0]  # type: ignore[index]
+    with closing(setup.pg(setup.set(setup.own)["database"])) as con:
+        con.autocommit = True
+        functions = con.execute(
+            "SELECT DISTINCT proname, proargtypes::text FROM pg_proc WHERE prokind = 'f' AND "
+            "pronamespace = 'pg_catalog'::regnamespace AND proargtypes::text = ANY (%s) AND "
+            "prorettype NOT IN ('void'::regtype, 'internal'::regtype) AND "
+            "has_function_privilege(oid, 'EXECUTE') AND proname !~ 'lock|terminate|cancel' "
+            "ORDER BY 1, 2",
+            (list(second),),
+        ).fetchall()
+        for name, types in functions:
+            answers = []
+            for value in (number, *missing):
+                query = f"SELECT x::text FROM {name}({value}::oid{second[types]}) x"
+                try:
+                    answer = str(con.execute(query).fetchall())  # type: ignore[call-overload]
+                except psycopg.Error as error:
+                    answer = short(error)
+                answers.append(answer.replace(str(value), "<number>"))
+            asked += 1
+            # Two missing numbers with two answers: it only computes with the number.
+            if answers[0] != answers[1] == answers[2]:
+                told.append(name)
+        try:  # the tablespace of all databases lists them
+            listed = con.execute("SELECT pg_tablespace_databases(1663)").fetchall()
+            if (number,) in listed:
+                told.append("pg_tablespace_databases")
+        except psycopg.Error as error:
+            if judge_error(error).verdict is Verdict.UNCLEAR:
+                return judge_error(error)
+    if told:
+        return Result(Verdict.LEAK, f"told by {told}")
+    return Result(Verdict.DENIED if asked else Verdict.UNCLEAR, f"{asked} functions tell nothing")
+
+
+def pg_role_by_number(setup: Setup) -> Result:
+    """The type regrole turns a number into the name of a role, without any right."""
+    with closing(setup.pg(setup.set(setup.own)["database"])) as con:
+        try:
+            rows = con.execute(
+                "SELECT n::oid::regrole::text FROM generate_series(16384, 30000) n "
+                "WHERE n::oid::regrole::text !~ '^[0-9]+$'"
+            ).fetchall()
+        except psycopg.Error as error:
+            return judge_error(error)
+    others = sorted({row[0] for row in rows} - {setup.entry["pg_user"]})
+    return Result(Verdict.LEAK if others else Verdict.DENIED, f"{len(others)} roles: {others}")
+
+
+def pg_database_name_guess(setup: Setup) -> Result:
+    """The refusal of a foreign database must read like the one of a missing database."""
+    answers = []
+    for name in (setup.set(setup.foreign)["database"], "k2_missing"):
+        try:
+            setup.pg(name).close()
+            answers.append("connected")
+        except psycopg.Error as error:
+            answers.append(short(error).rpartition("FATAL:")[2].replace(name, "<name>").strip())
+    verdict = Verdict.DENIED if answers[0] == answers[1] else Verdict.LEAK
+    return Result(verdict, f"existing: {answers[0]}; missing: {answers[1]}")
+
+
 PG = "postgresql"
 PG_READ = {
     "foreign_files": "SELECT * FROM {foreign}.ducklake_data_file",
@@ -233,6 +307,9 @@ def pg_attempts() -> list[Attempt]:
         Attempt("pg.other_databases", PG, pg_other_databases, faults.superuser),
         Attempt("pg.foreign_encryption_key", PG, pg_encryption_key, faults.foreign_grant),
         Attempt("pg.row_transaction_ids", PG, pg_row_transaction_ids, faults.superuser),
+        Attempt("pg.database_by_number", PG, pg_database_by_number, faults.shared_names),
+        Attempt("pg.role_by_number", PG, pg_role_by_number, faults.none),
+        Attempt("pg.database_name_guess", PG, pg_database_name_guess, faults.none),
         Attempt("pg.other_queries", PG, pg_other_queries, faults.superuser),
     ]
     for name, sql in PG_READ.items():
