@@ -1,0 +1,83 @@
+name: B0 trial
+
+# Measurement on a branch (b0/README.md): synthetic data, no secrets, publishes nothing.
+
+on:
+  push:
+    branches: [claude/project-thread-kozy80]
+    paths: ["b0/**", ".github/workflows/b0.yml"]
+
+permissions: {}
+
+concurrency:
+  group: b0-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  B0_WORK: /tmp/b0
+  B0_PYTHON: /tmp/v20/bin/python
+  PYTHONPATH: b0
+
+jobs:
+  measure:
+    name: b0-${{ matrix.part }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [data, format]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.13"
+          enable-cache: false
+      - name: Tools
+        run: |
+          uv venv --no-config -q -p 3.13 /tmp/v20
+          uv pip install --no-config -q -p /tmp/v20 duckdb==2.0.1
+          uv venv --no-config -q -p 3.13 /tmp/v15
+          uv pip install --no-config -q -p /tmp/v15 duckdb==1.5.5
+          for v in v20 v15; do
+            /tmp/$v/bin/python -c "import duckdb; c = duckdb.connect(); [c.install_extension(e) for e in ('httpfs', 'postgres_scanner', 'ducklake')]; [c.load_extension(e) for e in ('httpfs', 'postgres_scanner', 'ducklake')]; print(duckdb.__version__, c.execute(\"SELECT extension_name, extension_version FROM duckdb_extensions() WHERE loaded AND extension_name IN ('httpfs', 'postgres_scanner', 'ducklake')\").fetchall())"
+          done
+          psql --version || (sudo apt-get update -q && sudo apt-get install -y -q postgresql-client)
+          pg_dump --version; nproc; free -m; lscpu | grep 'Model name'
+      - name: Stand
+        run: b0/stand.sh
+      - name: Data
+        if: matrix.part == 'data'
+        run: $B0_PYTHON b0/data.py 4 && $B0_PYTHON b0/setup_env.py grants
+      - name: K1 rights
+        if: matrix.part == 'data' && !cancelled()
+        run: $B0_PYTHON b0/k1_rights.py
+      - name: K7 storage
+        if: matrix.part == 'data' && !cancelled()
+        run: $B0_PYTHON b0/k7_storage.py
+      - name: K3 K4 speed
+        if: matrix.part == 'data' && !cancelled()
+        run: $B0_PYTHON b0/k34_speed.py
+      - name: K8 valid run
+        if: matrix.part == 'data' && !cancelled()
+        run: $B0_PYTHON b0/k8_valid_run.py
+      - name: K6 maintenance and erasure
+        if: matrix.part == 'data' && !cancelled()
+        run: $B0_PYTHON b0/k6_erase.py
+      - name: K6 volumes
+        if: matrix.part == 'data' && !cancelled()
+        run: b0/volume_erase.sh
+      - name: K5 format
+        if: matrix.part == 'format'
+        run: |
+          /tmp/v15/bin/python b0/k5_format.py old
+          $B0_PYTHON b0/k5_format.py
+      - name: Results
+        if: always()
+        run: |
+          grep -h . /tmp/b0/results.jsonl | cut -c1-1500 | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -v 'K5 old' /tmp/b0/results.jsonl | cut -c1-900 | sed 's/%/%25/g; s/^/::notice::/'
