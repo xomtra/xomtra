@@ -310,7 +310,9 @@ class Freshness:
             # Only the run record of an older lake may lack finding_type; any other
             # missing column is an error, and the age must not silently stop being
             # watched. The message decides only the status and is never logged.
-            older = name == "analysis" and "finding_type" in str(err)
+            # Only the first line names the missing column; the rest lists candidates.
+            missing = str(err).partition("\n")[0]
+            older = name == "analysis" and 'column "finding_type" not found' in missing
             return Part("not_yet" if older else "unknown")
         except duckdb.CatalogException:
             # Only the run record is read outside the views; an older lake may not have

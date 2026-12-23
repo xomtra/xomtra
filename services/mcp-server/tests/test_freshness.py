@@ -316,7 +316,9 @@ def test_missing_time_column_is_unknown_except_in_the_run_record() -> None:
     cursor = _Cursor(
         {
             "states": duckdb.BinderException("no column"),
-            "analysis_run": duckdb.BinderException('column "finding_type" not found'),
+            "analysis_run": duckdb.BinderException(
+                'Binder Error: Referenced column "finding_type" not found in FROM clause!'
+            ),
         }
     )
     parts = Freshness(_Fake(cursor), clock=_at(timedelta(0))).parts(_access())
@@ -341,7 +343,14 @@ def test_hidden_time_column_leaves_the_part_out_and_has_its_own_cache() -> None:
 
 
 def test_renamed_run_time_of_the_run_record_is_unknown() -> None:
-    cursor = _Cursor({"analysis_run": duckdb.BinderException('column "run_at" not found')})
+    cursor = _Cursor(
+        {
+            "analysis_run": duckdb.BinderException(
+                'Binder Error: Referenced column "run_at" not found in FROM clause!\n'
+                'Candidate bindings: "renamed", "finding_type"\n\nLINE 1: ... finding_type = ...'
+            )
+        }
+    )
     parts = Freshness(_Fake(cursor), clock=_at(timedelta(0))).parts(_access())
     assert parts["analysis"].status == "unknown"
 

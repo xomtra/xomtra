@@ -759,6 +759,7 @@ async def test_only_future_times_are_unknown_not_an_invented_age(tmp_path: Path)
         ("catalog.entity", "profiled_at", "catalog", "unknown"),
         ("catalog.finding_weekly", "snapshot_at", "weekly", "unknown"),
         ("catalog.analysis_run", "finding_type", "analysis", "not_yet"),
+        ("catalog.analysis_run", "run_at", "analysis", "unknown"),
     ],
 )
 async def test_a_missing_column_is_silent_only_for_an_older_run_record(
