@@ -77,6 +77,22 @@ def test_states_stale_after_two_hours_when_statistics_lag() -> None:
     assert parts["states"].status == "stale"
 
 
+def test_unreadable_statistics_keep_the_two_hour_limit_of_states() -> None:
+    raw = {"states": Part("ok", NOW - timedelta(hours=3)), "statistics": Part("unknown")}
+    assert judge(raw, NOW)["states"].status == "stale"
+
+
+def test_a_role_without_statistics_warns_after_twelve_quiet_hours() -> None:
+    """Known limit (docs/setup/mcp-tools.md): the times are the role's own (ADR 135
+    point 3), so a role that sees only quiet entities and no statistics reads its
+    states as stale after 12 h, although the rest of the house is current."""
+    raw = {"states": Part("ok", NOW - timedelta(hours=13)), "statistics": Part("not_yet")}
+    assert judge(raw, NOW)["states"].status == "stale"
+    assert judge({"states": Part("ok", NOW - timedelta(hours=13))}, NOW)["states"].status == (
+        "stale"
+    )
+
+
 def test_one_missed_hourly_run_is_not_stale() -> None:
     # period_start is the start of the hour; one missed run at :07 is about 3 h 7 min.
     raw = {"statistics": Part("ok", NOW - timedelta(hours=3, minutes=7))}

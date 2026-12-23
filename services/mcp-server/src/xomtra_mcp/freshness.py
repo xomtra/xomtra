@@ -90,7 +90,12 @@ def judge(raw: dict[str, Part], now: datetime) -> dict[str, Part]:
         out["statistics"] = older(stats, STATISTICS_AFTER)
     states = raw.get("states")
     if states is not None:
-        lagging = out.get("statistics") is not None and out["statistics"].status == "stale"
+        # Statistics that could not be read are no evidence that they keep up: the
+        # stricter limit applies, so a failed read never silences the warning.
+        lagging = out.get("statistics") is not None and out["statistics"].status in {
+            "stale",
+            "unknown",
+        }
         out["states"] = older(states, STATES_AFTER if lagging else STATES_QUIET_AFTER)
     for name, limit in (
         ("analysis", ANALYSIS_AFTER),
