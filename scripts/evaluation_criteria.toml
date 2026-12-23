@@ -21,6 +21,7 @@ paths = [
   "packages/hacore/src/hacore/memory.py",
   "packages/hacore/src/hacore/rules/*",
   "packages/hacore/src/hacore/significance.py",
+  "packages/hacore/src/hacore/synthetic/*",
   "packages/hacore/src/hacore/usefulness.py",
   "packages/hacore/src/hacore/weather.py",
   "services/ingest/src/xomtra_ingest/settings.py",

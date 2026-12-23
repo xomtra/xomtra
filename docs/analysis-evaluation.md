@@ -20,9 +20,9 @@ it is named in *Results*. Planned work is marked as planned.
 
 The check `evaluation` (ADR 134) runs the nightly job (catalog profile, correlations of
 every window, anomalies and change points, weekly snapshot) with its default settings on
-seven fixed synthetic households, once with the code of the base branch and once with the
-pull request, and compares every row of the result tables and the statistics the tasks
-report.
+seven fixed synthetic households (two of them again a week later, on the stored results of
+the first run), once with the code of the base branch and once with the pull request, and
+compares every row of the result tables and the statistics the tasks report.
 
 - **Same results: green.** Identifiers, texts, flags, ranks and counts are exact (except
   `method` and `pack_version`, which describe the release), floating point is compared
@@ -35,15 +35,19 @@ report.
 - **From the base branch:** the inputs, the runner, the comparison and the criteria. A
   pull request that changes them is judged by the old ones, so a new tolerance is merged
   before the change that needs it. The base branch runs twice first; if it does not repeat
-  its own results, the check fails without judging the pull request.
-- **Label:** `pr-rules` fails when a file listed under `paths` in the criteria changes
-  without the label `analyzy`. The check itself does not depend on the list.
+  its own results to the last digit, the check fails without judging the pull request.
+- **Apart:** the code of the pull request runs in a job of its own, which gets the inputs
+  but not the results of the base branch, and without a cache.
+- **Label:** `pr-rules` warns when a file listed under `paths` in the criteria changes
+  without the label `analyzy`; it will fail once the check is a required one. The check
+  itself does not depend on the list.
 
 What it does not see: the SQLMesh models that build silver from bronze (the inputs are
 silver tables; `services/ingest/tests/test_transform.py` tests the models), and an
-internal constant whose limit no household comes near, such as the cap of 2,000 series.
-It runs the defaults of the full edition only, not those of the lite one. Equal results
-on this set are evidence, not proof, that a change is harmless elsewhere.
+internal limit no household comes near, unless it is one of the five whose value is
+compared (`LIMITS` in the runner, such as the cap of 2,000 series). It runs the defaults
+of the full edition only, not those of the lite one. Equal results on this set are
+evidence, not proof, that a change is harmless elsewhere.
 
 It guards against mistakes, not against a hostile pull request: the code of the pull
 request writes its own output, and a pull request can change the workflow. Those changes

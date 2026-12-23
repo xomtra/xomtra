@@ -154,6 +154,11 @@ def compare(
 
 def main(argv: list[str]) -> int:
     criteria = tomllib.loads(CRITERIA.read_text(encoding="utf-8"))
+    if argv[2:] == ["--exact"]:  # two runs of the same code on the same machine
+        criteria["tolerance"] = {"relative": 0.0, "absolute": 0.0}
+    elif argv[2:]:
+        print("::error::evaluation: unknown arguments")
+        return 2
     try:
         lines, notices = compare(load(Path(argv[0])), load(Path(argv[1])), criteria)
     except (OutputError, OSError) as err:

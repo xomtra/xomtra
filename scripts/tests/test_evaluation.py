@@ -209,16 +209,54 @@ def test_calculation_files_need_the_label(
     assert bool(rules.analysis_rules(labels, [file])) is refused
 
 
-def test_workflow_decides_without_the_code_of_the_pull_request() -> None:
+def test_a_missing_label_warns_while_the_check_is_not_required() -> None:
+    pr = {"labels": [{"name": "infra"}], "body": "", "user": {"login": "x"}}
+    file = {"filename": "packages/hacore/src/hacore/anomalies.py", "additions": 1, "changes": 1}
+    errors, warnings = rules.check(pr, [file])
+    assert any("`analyzy`" in w for w in warnings)
+    assert not any("part of the calculation" in e for e in errors)
+
+
+def test_exact_accepts_no_rounding(tmp_path: Path) -> None:
+    head = output()
+    head["home"]["finding"][0]["q_value"] *= 1 + 1e-9
+    assert run(tmp_path, output(), head) == 0
+    paths = [str(tmp_path / "base.json"), str(tmp_path / "head.json")]
+    assert ev.main([*paths, "--exact"]) == 1
+    assert ev.main([paths[0], paths[0], "--exact"]) == 0
+    assert ev.main([*paths, "--other"]) == 2
+
+
+def test_workflow_keeps_the_code_of_the_pull_request_apart() -> None:
     text = (ROOT / ".github/workflows/evaluation.yml").read_text(encoding="utf-8")
-    jobs = yaml.safe_load(text)["jobs"]
+    workflow = yaml.safe_load(text)
+    jobs = workflow["jobs"]
+    assert workflow["permissions"] == {}
+    assert all(j["permissions"] == {"contents": "read"} for j in jobs.values())
+    assert "secrets." not in text
+    assert "enable-cache: true" not in text
+
     job = jobs["evaluation"]
-    assert (job["name"], job["needs"], job["if"]) == ("evaluation", ["outputs"], "always()")
-    assert job["steps"][0]["env"] == {"RESULT": "${{ needs.outputs.result }}"}
-    assert "uv" not in " ".join(s.get("run", "") for s in job["steps"])
-    names = [s.get("name") or s.get("with", {}).get("name") for s in jobs["outputs"]["steps"]]
-    assert names.index("evaluation-base") < names.index("The pull request on the same inputs")
-    assert not any("secrets." in str(j) for j in jobs.values())
+    assert (job["name"], job["needs"], job["if"]) == ("evaluation", ["base", "head"], "always()")
+    assert job["steps"][0]["env"] == {
+        "BASE": "${{ needs.base.result }}",
+        "HEAD": "${{ needs.head.result }}",
+    }
+    assert not any("uv" in s.get("run", "").split() for s in job["steps"])
+
+    # Only `head` runs the pull request, and of the artifacts it gets the inputs alone.
+    assert "--project head" not in str(jobs["base"]) + str(job)
+    fetched = [s["with"] for s in jobs["head"]["steps"] if "download-artifact" in s.get("uses", "")]
+    assert [w["name"] for w in fetched] == ["evaluation-inputs"]
+
+    # One commit of the base branch for the runner and the decision.
+    refs = [
+        s["with"]["ref"]
+        for j in (jobs["head"], job)
+        for s in j["steps"]
+        if s.get("with", {}).get("sparse-checkout") == "scripts"
+    ]
+    assert refs == ["${{ needs.base.outputs.scripts }}"] * 2
 
 
 def test_the_runner_uses_the_nightly_job_and_repeats_itself(tmp_path: Path) -> None:

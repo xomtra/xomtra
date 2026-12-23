@@ -54,6 +54,17 @@ TABLES = ("finding", "analysis_run", "finding_weekly", "entity")
 # result the same on every machine; the budget stays at its default, which is under test.
 HOST_MIB = 16384
 PARALLEL = 3  # households at a time
+# These get a second run on the same database a week later: what a run does with stored
+# results (replaced findings, the next weekly snapshot) counts too.
+TWO_RUNS = ("apartment", "heating_starts_2")
+# Limits no household comes near, compared by their value (module of the analysis, name).
+LIMITS = (
+    ("correlations", "MAX_SERIES"),
+    ("correlations", "CLOCK_SHARE"),
+    ("correlations", "DUPLICATE_R"),
+    ("usefulness", "DUPLICATE_R"),
+    ("usefulness", "MISSING_OVERLAP"),
+)
 
 
 def _edge_cases(con: duckdb.DuckDBPyConnection) -> None:
@@ -219,6 +230,23 @@ def _leaves(path: str, value: Any) -> Iterator[tuple[str, Any]]:
         yield path, value
 
 
+@contextmanager
+def _later_rows_held_back(con: duckdb.DuckDBPyConnection, end: datetime) -> Iterator[None]:
+    """The silver tables as they were at ``end``, whole again afterwards."""
+    held = {"statistics": "period_start", "states": "last_updated"}
+    for table, column in held.items():
+        con.execute(
+            f"CREATE TEMP TABLE held_{table} AS SELECT * FROM lake.silver.{table} "  # noqa: S608
+            f"WHERE {column} >= $end",
+            {"end": end},
+        )
+        con.execute(f"DELETE FROM lake.silver.{table} WHERE {column} >= $end", {"end": end})  # noqa: S608
+    yield
+    for table in held:
+        con.execute(f"INSERT INTO lake.silver.{table} SELECT * FROM held_{table}")  # noqa: S608
+        con.execute(f"DROP TABLE held_{table}")
+
+
 def _nightly(path: Path, meta: dict[str, str]) -> dict[str, list[dict[str, Any]]]:
     """The result tables after the nightly job of one household."""
     # Set before the settings are read; nothing of the environment reaches the analysis.
@@ -231,6 +259,7 @@ def _nightly(path: Path, meta: dict[str, str]) -> dict[str, list[dict[str, Any]]
     tasks: Any = importlib.import_module("xomtra_ingest.tasks")
 
     now = datetime.fromisoformat(meta["now"])
+    clock = {"now": now}
     con = duckdb.connect()
     con.execute("SET TimeZone = 'UTC'")
     con.execute(f"ATTACH '{path}' AS lake")
@@ -241,7 +270,7 @@ def _nightly(path: Path, meta: dict[str, str]) -> dict[str, list[dict[str, Any]]
 
     def at(module: Any, name: str) -> None:
         original = getattr(module, name)
-        setattr(module, name, lambda *a, **kw: original(*a, **{**kw, "now": now}))
+        setattr(module, name, lambda *a, **kw: original(*a, **{**kw, **clock}))
 
     tasks.open_lake = open_lake
     tasks.analysis_window.mem_total_mib = lambda: HOST_MIB
@@ -253,14 +282,26 @@ def _nightly(path: Path, meta: dict[str, str]) -> dict[str, list[dict[str, Any]]
     at(tasks.findings, "snapshot_week")
 
     settings = tasks.IngestSettings()
-    # What the tasks report too: the histograms of p and q and the counts of held and
-    # merged findings change before a finding does.
-    report = {
-        "profile": tasks.profile_catalog(settings),
-        "correlations": tasks.find_correlations(settings),
-        "anomalies": tasks.find_anomalies(settings),
-        "snapshot": tasks.snapshot_findings(settings),
-    }
+
+    def night() -> dict[str, Any]:
+        # What the tasks report too: the histograms of p and q and the counts of held and
+        # merged findings change before a finding does.
+        return {
+            "profile": tasks.profile_catalog(settings),
+            "correlations": tasks.find_correlations(settings),
+            "anomalies": tasks.find_anomalies(settings),
+            "snapshot": tasks.snapshot_findings(settings),
+        }
+
+    report: dict[str, Any] = {}
+    if path.stem in TWO_RUNS:
+        clock["now"] = now - timedelta(days=7)
+        with _later_rows_held_back(con, clock["now"]):
+            report["week_before"] = night()
+        clock["now"] = now
+    report |= night()
+    modules = {"correlations": tasks.correlations, "usefulness": tasks.correlations.usefulness}
+    report["limits"] = {f"{m}.{n}": getattr(modules[m], n, "missing") for m, n in LIMITS}
     out: dict[str, list[dict[str, Any]]] = {
         "report": [{"path": k, "value": v} for k, v in _leaves("", _plain(report))]
     }

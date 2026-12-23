@@ -5,9 +5,12 @@ name: Evaluation
 # red, the change needs an evaluation (docs/analysis-evaluation.md). It runs on every pull
 # request, so a changed dependency or default counts too.
 #
-# The inputs, the runner, the comparison and its criteria come from the base branch. The
-# code of the pull request runs only in `evaluation-outputs`, after the base outputs
-# are uploaded; the job that decides never runs it.
+# The inputs, the runner, the comparison and its criteria come from one commit of the base
+# branch. The code of the pull request runs in a job of its own, which gets the inputs and
+# not the outputs of the base branch; the job that decides never runs it. No cache: a
+# cache written next to that code could reach a later run. This file itself does come from
+# the pull request, as with every pull_request workflow: the review of .github/ is the
+# limit (docs/security.md).
 
 on:
   pull_request:
@@ -18,39 +21,49 @@ concurrency:
   group: evaluation-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
+env:
+  UV_VERSION: "0.13.13"
+
 jobs:
-  outputs:
-    name: evaluation-outputs
+  base:
+    name: evaluation-base
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     permissions:
       contents: read
+    outputs:
+      sha: ${{ steps.base.outputs.sha }}
+      scripts: ${{ steps.base.outputs.scripts }}
     steps:
       # The merge commit and its first parent: the base branch it was merged into.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: head
+          path: base
           fetch-depth: 2
           persist-credentials: false
-      - name: Base branch next to it
-        run: git -C head worktree add --detach ../base HEAD^1
       # Only the pull request that adds the check (#355) may use its own scripts; on any
       # other one a base branch without them fails here.
-      - name: Scripts of the base branch
+      - name: Commit of the base branch
+        id: base
+        working-directory: base
         env:
           PR: ${{ github.event.pull_request.number }}
         run: |
-          mkdir scripts
-          from=base; [ "$PR" != 355 ] || from=head
-          echo "scripts of: $from"
-          cp "$from/scripts/evaluation_run.py" "$from"/scripts/evaluation*.toml "$from/scripts/evaluation.py" scripts/
+          merge=$(git rev-parse HEAD) sha=$(git rev-parse HEAD^1)
+          scripts=$sha; [ "$PR" != 355 ] || scripts=$merge
+          mkdir ../scripts
+          for file in evaluation.py evaluation_run.py evaluation_criteria.toml; do
+            git show "$scripts:scripts/$file" > "../scripts/$file"
+          done
+          git checkout --detach "$sha"
+          echo "base $sha, scripts of $scripts"
+          { echo "sha=$sha"; echo "scripts=$scripts"; } >> "$GITHUB_OUTPUT"
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.13"
+          version: ${{ env.UV_VERSION }}
           python-version: "3.13"
-          enable-cache: true
-          cache-dependency-glob: head/uv.lock
-      - name: Inputs and two runs of the base branch
+          enable-cache: false
+      - name: Inputs and two runs
         run: |
           uv sync --project base --locked
           uv run --project base --no-sync python scripts/evaluation_run.py build --out inputs
@@ -58,16 +71,49 @@ jobs:
             uv run --project base --no-sync python scripts/evaluation_run.py run --inputs inputs --out "$out.json"
           done
       - name: The base branch repeats its own results
-        run: python3 scripts/evaluation.py base.json again.json
+        run: python3 scripts/evaluation.py base.json again.json --exact
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evaluation-inputs
+          path: inputs
+          retention-days: 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: evaluation-base
           path: base.json
           retention-days: 14
+
+  head:
+    name: evaluation-head
+    needs: [base]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: head
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.base.outputs.scripts }}
+          path: base
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: evaluation-inputs
+          path: inputs
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.13"
+          enable-cache: false
       - name: The pull request on the same inputs
         run: |
           uv sync --project head --locked
-          uv run --project head --no-sync python scripts/evaluation_run.py run --inputs inputs --out head.json
+          uv run --project head --no-sync python base/scripts/evaluation_run.py run --inputs inputs --out head.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: evaluation-head
@@ -77,7 +123,7 @@ jobs:
   # `always()`: a skipped job would count as passed, so it also runs after a failed one.
   evaluation:
     name: evaluation
-    needs: [outputs]
+    needs: [base, head]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -86,25 +132,24 @@ jobs:
     steps:
       - name: Both outputs exist
         env:
-          RESULT: ${{ needs.outputs.result }}
+          BASE: ${{ needs.base.result }}
+          HEAD: ${{ needs.head.result }}
         run: |
-          echo "evaluation-outputs: $RESULT"
-          [ "$RESULT" = success ]
+          echo "evaluation-base: $BASE, evaluation-head: $HEAD"
+          [ "$BASE" = success ] && [ "$HEAD" = success ]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: base
-          persist-credentials: false
-          sparse-checkout: scripts
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event.pull_request.number == 355
-        with:
+          ref: ${{ needs.base.outputs.scripts }}
           path: base
           persist-credentials: false
           sparse-checkout: scripts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: evaluation-*
-          path: outputs
+          name: evaluation-base
+          path: outputs/base
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: evaluation-head
+          path: outputs/head
       - name: Same results as the base branch
-        run: python3 base/scripts/evaluation.py outputs/evaluation-base/base.json outputs/evaluation-head/head.json
+        run: python3 base/scripts/evaluation.py outputs/base/base.json outputs/head/head.json
