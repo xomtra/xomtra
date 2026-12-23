@@ -289,7 +289,8 @@ def _nightly(path: Path, meta: dict[str, str]) -> dict[str, list[dict[str, Any]]
 
     now = datetime.fromisoformat(meta["now"])
     clock = {"now": now}
-    con = duckdb.connect()
+    # One thread: with more, an average depends on their order in its last digit.
+    con = duckdb.connect(config={"threads": 1})
     con.execute("SET TimeZone = 'UTC'")
     con.execute(f"ATTACH '{path}' AS lake")
 
