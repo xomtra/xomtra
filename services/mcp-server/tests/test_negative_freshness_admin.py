@@ -25,7 +25,7 @@ import duckdb
 import httpx2
 import pytest
 
-from hacore import correlations
+from hacore import anomalies, correlations
 from hacore.lake import connect_local
 from xomtra_mcp import freshness as freshness_mod
 from xomtra_mcp.admin import analysis
@@ -491,6 +491,32 @@ def test_the_anomaly_record_is_no_run_of_the_correlations(tmp_path: Path) -> Non
     assert read(house) == before
     assert before[0]
     assert before[1] is not None
+
+
+@pytest.mark.parametrize("broken", [None, "load_grid", "write_findings"])
+def test_only_a_finished_run_of_the_anomalies_is_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: str | None
+) -> None:
+    """A run that fails on the way keeps the old time, so the warning stays; one that
+    ends, also with too little data, is recorded at the time of the run."""
+
+    def fail(*_: Any, **__: Any) -> Any:
+        raise RuntimeError("no")
+
+    house = record(build(tmp_path, "x", ages(NEW, NEW)), ("anomaly", 28, 3 * D))
+    con = connect_local(*house.paths, extension_dir=EXT)
+    try:
+        if broken:
+            monkeypatch.setattr(correlations, broken, fail)
+            with pytest.raises(RuntimeError):
+                anomalies.run(con, anomalies.AnomalyParams(), now=house.now)
+        else:
+            anomalies.run(con, anomalies.AnomalyParams(), now=house.now)
+        assert con.execute(
+            "SELECT finding_type, run_at FROM lake.catalog.analysis_run"
+        ).fetchall() == [("anomaly", house.now - (3 * D if broken else 0 * D))]
+    finally:
+        con.close()
 
 
 def test_a_failed_record_keeps_the_last_one(tmp_path: Path) -> None:
