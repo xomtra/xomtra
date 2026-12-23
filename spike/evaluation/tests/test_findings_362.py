@@ -1,6 +1,7 @@
 """What the independent negative tests of #362 found, fixed since: by another session."""
 
 import contextlib
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -103,6 +104,24 @@ def test_a_lost_ledger_is_not_a_new_budget(path: Path, content: bytes | None) ->
     with pytest.raises((OSError, ValueError)):
         Ledger(path, BUDGET).reserve("pilot", NANO)
     assert not path.exists() or path.read_bytes() == content
+
+
+def test_a_ledger_without_its_mark_is_not_made_again(path: Path) -> None:
+    Ledger.create(path, BUDGET).reserve("pilot", NANO)
+    before = path.read_bytes()
+    path.with_name(f"{path.name}.mark").unlink()
+    with pytest.raises(FileExistsError):
+        Ledger.create(path, BUDGET)
+    assert path.read_bytes() == before
+
+
+def test_an_empty_ledger_with_a_mark_that_fits_is_none(path: Path) -> None:
+    Ledger.create(path, BUDGET)
+    path.write_bytes(b"")
+    empty = {"bytes": 0, "sha256": hashlib.sha256(b"").hexdigest()}
+    path.with_name(f"{path.name}.mark").write_text(json.dumps(empty), encoding="utf-8")
+    with pytest.raises(ValueError, match="not a ledger"):
+        Ledger(path, BUDGET)
 
 
 async def test_an_answer_that_passes_the_limit_does_not_count(fake: Fake, ledger: Ledger) -> None:
