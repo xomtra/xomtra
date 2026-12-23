@@ -188,7 +188,9 @@ the access is not confirmed or has no stored role; the stored role if the owner 
 ago (then none). An HA administrator's sign-in to the admin GUI lists it. The add-on
 (Ingress) lists it through the Supervisor and has no deadlines. Tokens without an owner
 (issued before ADR 097 B, or later without a sign-in in development) keep their fixed
-role and end 30 days after the upgrade or their issue at the latest.
+role and end 30 days after the upgrade or their issue at the latest. Roles are never
+merged: an identity with more than one role may only call `whoami`
+(`test_roles_are_never_merged`).
 
 **Allowed platforms** (ADR 126 O14). The page **AI assistants → Allowed platforms**
 (admin only) keeps the exact callback hosts whose OAuth connectors may be confirmed
@@ -346,7 +348,8 @@ Every tool call, allowed or denied, is one record: who (subject, identity provid
 OAuth client), which tool and arguments, the decision, the outcome, rows and duration
 (`audit.py`). Records go to the log as JSON lines and to `audit.tool_call` in Postgres,
 where the MCP role may only `INSERT`. Writing is **fail-closed**: if the record cannot be
-stored, the caller gets an error instead of the data.
+stored, the caller gets an error instead of the data. A call the client cancels, or whose
+connection it closes, is recorded too: outcome `error`, error `cancelled`.
 
 The table also holds events that are no tool call: admin GUI actions (`admin:<action>`)
 and database events (`access:<event>`, such as `access:token_without_owner`, the end of
