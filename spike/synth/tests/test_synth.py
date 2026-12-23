@@ -56,6 +56,9 @@ def test_only_placeholders(made: dict[str, Tables]) -> None:
         assert all(name.endswith(".example.org") for name in names)
         short = row.get("display_name") or row["name"]
         assert re.fullmatch(r"(app|db|file|web|new|renamed)-[0-9]{5}", short.lower())
+    for app in made["cmdb"]["applications"]:
+        assert app["owner"].endswith("@example.org")
+        assert re.fullmatch(r"application-[0-9]{4}", app["name"])
     assert len({address(n) for n in range(60000)}) == 60000
 
 
@@ -64,7 +67,7 @@ def test_the_sources_do_not_name_the_planted_kinds(made: dict[str, Tables]) -> N
     kinds = {r["kind"] for t in ("faults", "findings") for r in made["truth"][t]}
     assert len(kinds) == 6
     assert not [k for k in kinds if k in text]
-    assert not {"kind", "key", "open", "attribute"} & {
+    assert not {"kind", "key", "open", "attribute", "state"} & {
         field
         for t in (*made["commcell"].values(), *made["cmdb"].values())
         for r in t
@@ -185,11 +188,14 @@ def test_the_command_writes_the_tables(tmp_path: Path) -> None:
     subprocess.run(command, cwd=ROOT, check=True, capture_output=True)  # noqa: S603
     files = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*.jsonl"))
     assert files == [
+        "cmdb/application_items.jsonl",
+        "cmdb/applications.jsonl",
         "cmdb/items.jsonl",
         "commcell/clients.jsonl",
         "commcell/jobs.jsonl",
         "commcell/plans.jsonl",
         "commcell/storage.jsonl",
+        "truth/applications.jsonl",
         "truth/faults.jsonl",
         "truth/findings.jsonl",
         "truth/links.jsonl",
