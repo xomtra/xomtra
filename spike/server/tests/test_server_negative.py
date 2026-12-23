@@ -6,7 +6,9 @@ answer, error or audit record, whatever way it took.
 """
 
 import asyncio
+import dataclasses
 import json
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -19,11 +21,11 @@ from fastmcp.exceptions import ToolError
 from spike.common import store
 from spike.common.contract import Column, Dataset, Sensitivity
 from spike.common.store import Stored
-from spike.server.data import Sources
+from spike.server.data import MAX_ANSWER, Sources
 from spike.server.server import build
 from spike.synth.tests.contracts import CLIENTS, INTEGER, JOBS, PII, TEXT, column
 from xomtra_mcp.audit import AuditError, AuditRecord, MemoryAuditSink
-from xomtra_mcp.data import lockdown
+from xomtra_mcp.data import QueryFailed, lockdown
 from xomtra_mcp.identity import Identity
 from xomtra_mcp.policy import Access, Policy
 
@@ -551,3 +553,174 @@ def test_two_datasets_never_share_a_view(lake: duckdb.DuckDBPyConnection) -> Non
     ]
     with pytest.raises(ValueError, match="same view"):
         Sources(lake, twins)
+
+
+# ---- a tool that joins the sources, and what is left of an answer --------------------------
+
+USED = {
+    "commvault_clients": ("client_id", "host_name", "display_name", "ip", "os"),
+    "cmdb_ci": ("ci_id", "fqdn", "name", "ip", "os", "status", "backup_required"),
+}
+PAIRS = [(view, name) for view, names in USED.items() for name in names]
+
+
+def marked(view: str, name: str, **change: Any) -> list[Stored]:
+    """The same data, but the contract says something else of one column."""
+    found = []
+    for stored in DATASETS:
+        data = stored.dataset
+        if f"{stored.source}_{data.name}" == view:
+            columns = tuple(
+                dataclasses.replace(c, **change) if c.name == name else c for c in data.columns
+            )
+            data = dataclasses.replace(data, columns=columns)
+        found.append(dataclasses.replace(stored, dataset=data))
+    return found
+
+
+def all_of(sources: Sources, *hidden: tuple[str, str]) -> Access:
+    known = frozenset(sources.views)
+    return Access(
+        views=frozenset({"*"}),
+        max_rows=1000,
+        known_views=known,
+        hidden_columns=frozenset(hidden),
+    )
+
+
+@pytest.mark.parametrize(
+    ("view", "name", "kind"),
+    [
+        (*pair, kind)
+        for pair in PAIRS
+        for kind in (Sensitivity.UNCLASSIFIED, PII, Sensitivity.SECRET_ADJACENT)
+        # A key is always loaded, so the contract itself refuses one beside a secret.
+        if kind is not Sensitivity.SECRET_ADJACENT or pair[1] not in ("client_id", "ci_id")
+    ],
+)
+def test_the_reconciliation_uses_no_column_that_is_not_shown(
+    lake: duckdb.DuckDBPyConnection, view: str, name: str, kind: Sensitivity
+) -> None:
+    confirmed = kind is not Sensitivity.UNCLASSIFIED
+    sources = Sources(lake, marked(view, name, sensitivity=kind, confirmed=confirmed))
+    with pytest.raises(ValueError, match=f"columns of {view} that are not shown"):
+        sources.get_reconciliation(all_of(sources))
+
+
+@pytest.mark.parametrize("view", USED)
+def test_only_a_confirmed_owner_is_compared(lake: duckdb.DuckDBPyConnection, view: str) -> None:
+    for kind in (Sensitivity.UNCLASSIFIED, Sensitivity.SECRET_ADJACENT):
+        confirmed = kind is not Sensitivity.UNCLASSIFIED
+        sources = Sources(lake, marked(view, "owner", sensitivity=kind, confirmed=confirmed))
+        with pytest.raises(ValueError, match="not shown"):
+            sources.get_reconciliation(all_of(sources))
+
+
+@pytest.mark.parametrize(("view", "name"), [*PAIRS, ("cmdb_ci", "owner")])
+def test_the_reconciliation_uses_no_column_that_the_role_hides(
+    lake: duckdb.DuckDBPyConnection, view: str, name: str
+) -> None:
+    sources = Sources(lake, DATASETS)
+    with pytest.raises(ValueError, match=f"columns of {view} that are not shown"):
+        sources.get_reconciliation(all_of(sources, (view, name)))
+
+
+@pytest.mark.parametrize("name", [None, "ci_id"])
+def test_a_key_that_is_text_of_a_source_is_marked(
+    lake: duckdb.DuckDBPyConnection, name: str | None
+) -> None:
+    sources = Sources(lake, marked("cmdb_ci", name, untrusted_text=True) if name else DATASETS)
+    marks = sources.get_reconciliation(all_of(sources))["untrusted_text"]
+    assert marks == ([name] if name else [])
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM (PIVOT cmdb_ci ON name USING count(*))",
+        "SELECT * FROM (PIVOT cmdb_ci ON name USING count(*) GROUP BY status)",
+        "SELECT * FROM cmdb_ci PIVOT (count(*) FOR name IN ('a'))",
+        "WITH a AS (PIVOT cmdb_ci ON name USING count(*)) SELECT * FROM a",
+        "WITH a AS (FROM cmdb_ci) SELECT * FROM (PIVOT a ON name USING count(*))",
+        "SELECT (SELECT count(*) FROM (PIVOT cmdb_ci ON name USING count(*)))",
+        "PIVOT cmdb_ci ON name USING count(*)",
+        "PIVOT_WIDER cmdb_ci ON name USING count(*)",
+        "SELECT * FROM (PIVOT_WIDER cmdb_ci ON name USING count(*))",
+    ],
+)
+async def test_no_value_becomes_the_name_of_a_column(ask: Any, sql: str) -> None:
+    """Nobody marks a name as text of a source, so the model would trust it."""
+    answer = await ask("Admin", "query_sql", sql=sql)
+    assert answer.startswith("!"), answer
+    assert CMDB not in answer
+
+
+async def test_text_of_a_source_is_marked_in_every_shape(ask: Any) -> None:
+    for form in ("name", "upper(name)", "[name]", "{'a': name}", "map([name], [1])",
+                 "to_json(cmdb_ci)", "name::BLOB", "(SELECT max(name) FROM cmdb_ci)"):  # fmt: skip
+        answer = json.loads(await ask("Admin", "query_sql", sql=f"SELECT {form} AS x FROM cmdb_ci"))
+        assert answer["untrusted_text"] == ["x"], form
+    turned = "SELECT * FROM (UNPIVOT cmdb_ci ON name, os INTO NAME what VALUE x)"
+    answer = json.loads(await ask("Admin", "query_sql", sql=turned))
+    assert "x" in answer["untrusted_text"]
+
+
+def test_the_time_of_a_dataset_is_not_named_when_it_is_not_shown(
+    lake: duckdb.DuckDBPyConnection,
+) -> None:
+    shown = Sources(lake, DATASETS)
+    assert shown.describe_dataset(all_of(shown), "commvault_jobs")["time"] == "end_utc"
+    hide = ("commvault_jobs", "end_utc")
+    assert "end_utc" not in json.dumps(shown.describe_dataset(all_of(shown, hide), hide[0]))
+    secret = Sources(lake, marked(*hide, sensitivity=Sensitivity.UNCLASSIFIED, confirmed=False))
+    assert "end_utc" not in json.dumps(secret.describe_dataset(all_of(secret), hide[0]))
+
+
+@pytest.mark.parametrize("idp", [None, "", "github", "HA"])
+async def test_a_role_that_nobody_vouches_for_is_not_repeated(
+    ask: Any, audit: MemoryAuditSink, idp: str | None
+) -> None:
+    who = Identity(True, subject="u", idp=idp, roles=("xomtra.Admin",))
+    assert json.loads(await ask(who, "whoami"))["roles"] == []
+    await ask(who, "query_sql", sql="SELECT 1")
+    assert [r.roles for r in audit.records] == [[], []]
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [[], ["SET enable_external_access = false"], ["SET lock_configuration = true"]],
+)
+def test_a_connection_that_is_open_is_not_served(settings: list[str]) -> None:
+    con = duckdb.connect()
+    for setting in settings:
+        con.execute(setting)
+    with pytest.raises(ValueError, match="locked down"):
+        build(con, DATASETS, MemoryAuditSink(), lambda: person("Admin"))
+
+
+def test_a_limit_that_ends_between_two_queries_counts(
+    lake: duckdb.DuckDBPyConnection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sources = Sources(lake, DATASETS, seconds=0.05)
+    expose = sources._expose
+
+    def slow(*arguments: Any) -> None:
+        expose(*arguments)
+        time.sleep(0.3)
+
+    monkeypatch.setattr(sources, "_expose", slow)
+    with pytest.raises(QueryFailed, match=r"more than 0\.05 seconds"):
+        sources.query_sql(all_of(sources), "SELECT count(*) FROM cmdb_ci")
+
+
+def test_the_size_of_an_answer_has_a_limit(lake: duckdb.DuckDBPyConnection) -> None:
+    sources = Sources(lake, DATASETS)
+    fits = f"SELECT repeat('x', {MAX_ANSWER - 100}) AS x"
+    assert sources.query_sql(all_of(sources), fits)["row_count"] == 1
+    for sql in (
+        f"SELECT repeat('x', {MAX_ANSWER}) AS x",
+        f"SELECT repeat('x', {MAX_ANSWER // 100}) AS x, unnest(range(101)) AS y",
+        f"SELECT [repeat('x', {MAX_ANSWER})] AS x",
+    ):
+        with pytest.raises(QueryFailed, match="too large"):
+            sources.query_sql(all_of(sources), sql)

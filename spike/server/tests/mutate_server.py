@@ -79,6 +79,47 @@ FAULTS = [
         "describe_column, query_sql]\n    views: [cmdb_ci]",
         "query_sql, get_reconciliation]\n    views: ['*']",
     ),
+    (
+        DATA,
+        'if c.name == "owner" and c.sensitivity is Sensitivity.PII and',
+        'if c.name == "owner" and',
+    ),
+    (
+        DATA,
+        'if c.name == "owner" and c.sensitivity is Sensitivity.PII and',
+        "if c.sensitivity is Sensitivity.PII and",
+    ),
+    (DATA, " and c.name not in hidden\n", "\n"),
+    (DATA, "if not usable.issuperset(needed):", "if False:"),
+    (
+        DATA,
+        '("client_id", "host_name", "display_name", "ip", "os", "owner")',
+        '("client_id", "host_name", "ip", "os", "owner")',
+    ),
+    (DATA, 'if not pivot.args.get("unpivot"):', "if False:"),
+    (
+        DATA,
+        'if not pivot.args.get("unpivot"):',
+        'if not pivot.args.get("unpivot") and pivot.args.get("group"):',
+    ),
+    (DATA, "stored.time if stored.time in {c.name for c in columns} else None", "stored.time"),
+    (DATA, "> MAX_ANSWER:", "> MAX_ANSWER * 2:"),
+    (
+        DATA,
+        "nothing to interrupt.\n            if late.is_set():",
+        "nothing to interrupt.\n            if False:",
+    ),
+    (DATA, "any(c.name == name and c.untrusted_text for", "any(c.untrusted_text for"),
+    (DATA, "any(c.name == name and c.untrusted_text for", "any(c.name == name for"),
+    (
+        DATA,
+        "texts = [n for n, kind in described if doubt and kind not in PLAIN]",
+        'texts = [n for n, kind in described if doubt and kind == "VARCHAR"]',
+    ),
+    (SERVER, "return replace(ident, roles=()), Access", "return ident, Access"),
+    (SERVER, "if locked != (True, False):", "if False:"),
+    (SERVER, "if locked != (True, False):", "if locked is None or not locked[0]:"),
+    (SERVER, "if locked != (True, False):", "if locked is None or locked[1]:"),
 ]
 
 if __name__ == "__main__":
