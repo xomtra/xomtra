@@ -77,6 +77,7 @@ ENGINE = {
     ("data.py", "duckdb.InvalidInputException"),
     ("data.py", "duckdb.OutOfRangeException"),
     ("data.py", "duckdb.ParserException"),
+    ("data.py", "duckdb.ResourceInUseException"),  # close waits for a read (ADR 135)
     ("data.py", "hacore.lake.LAKE_ALIAS"),
     ("data.py", "hacore.lake.LakeSettings"),
     ("data.py", "hacore.lake.connect"),

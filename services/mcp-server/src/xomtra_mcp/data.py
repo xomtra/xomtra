@@ -260,6 +260,13 @@ class DataAccess:
         return cls(con, **kwargs)
 
     def close(self) -> None:
+        """Close the lake. A read of the ages may still run in its own thread (ADR 135)
+        and DuckDB refuses to close under it, so wait for it up to 5 s."""
+        for _ in range(250):
+            try:
+                return self._con.close()
+            except duckdb.ResourceInUseException:
+                time.sleep(0.02)
         self._con.close()
 
     @contextmanager

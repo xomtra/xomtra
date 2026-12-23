@@ -417,6 +417,17 @@ def freshness_card(label: str, part: Part | None) -> tuple[str, Any, str]:
     return (label, part.last.isoformat() if part.last else None, cls)
 
 
+def state_change_class(last_state: str | None, parts: dict[str, Part], now: datetime) -> str:
+    """Card class of the last state change (ADR 135 point 8): 15 min without a change
+    warns, the threshold of point 2 is bad. Only a reading of the states part that is
+    ok softens it; without one yet (first visit) it stays bad."""
+    if last_state and now - datetime.fromisoformat(last_state) < timedelta(minutes=15):
+        return "ok"
+    if last_state and "states" in parts and parts["states"].status == "ok":
+        return "warn"
+    return "bad"
+
+
 class AdminApp:
     # The news job of this process (set by start_news), for an admin's "check now".
     _news_job: NewsJob | None = None
@@ -1089,12 +1100,7 @@ class AdminApp:
             # ADR 135 point 4: pages read only the cache; the first visit starts a read.
             parts = self.freshness.peek(ALL_VIEWS) or {}
         last_state = lake.get("last_state")
-        # ADR 135 point 8: 15 min without a change warns, the threshold of point 2 is bad.
-        fresh_cls = "bad"
-        if last_state and now - datetime.fromisoformat(last_state) < timedelta(minutes=15):
-            fresh_cls = "ok"
-        elif last_state and parts.get("states", Part("ok")).status != "stale":
-            fresh_cls = "warn"
+        fresh_cls = state_change_class(last_state, parts, now)
         if not ha.get("configured"):
             ha_card = ("Home Assistant", "not configured", "warn")
         elif ha.get("ok"):

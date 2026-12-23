@@ -775,3 +775,15 @@ def test_peek_forgets_an_entry_expired_long_ago(monkeypatch: pytest.MonkeyPatch)
     assert fresh.peek(_access()) is not None  # expired, still within the grace
     monkeypatch.setattr(mod, "PEEK_GRACE", 0.0)
     assert fresh.peek(_access()) is None
+
+
+def test_state_change_without_a_reading_stays_bad() -> None:
+    from xomtra_mcp.admin.app import state_change_class
+
+    old = (NOW - timedelta(hours=1)).isoformat()
+    assert state_change_class((NOW - timedelta(minutes=5)).isoformat(), {}, NOW) == "ok"
+    assert state_change_class(old, {}, NOW) == "bad"  # first visit, nothing read yet
+    assert state_change_class(old, {"states": Part("unknown")}, NOW) == "bad"
+    assert state_change_class(old, {"states": Part("stale", NOW)}, NOW) == "bad"
+    assert state_change_class(old, {"states": Part("ok", NOW)}, NOW) == "warn"
+    assert state_change_class(None, {"states": Part("ok", NOW)}, NOW) == "bad"
