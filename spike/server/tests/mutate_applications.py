@@ -10,6 +10,11 @@ from spike.commvault.tests.mutate_connector import main
 STATES, SERVER = "spike/modules/applications.py", "spike/server/data.py"
 STORE, CONTRACT = "spike/common/store.py", "spike/common/contract.py"
 TESTS = [
+    "spike/server/tests/test_server.py::test_an_id_that_is_text_of_a_source_is_marked",
+    "spike/server/tests/test_server.py::test_an_application_with_many_servers_names_some",
+    "spike/server/tests/test_server.py::test_a_pull_during_the_answer_does_not_change_it",
+    "spike/modules/tests/test_applications.py",
+    "spike/modules/tests/test_jobs.py",
     "spike/server/tests/test_applications_negative.py",
     "spike/common/tests/test_key_negative.py",
 ]
@@ -27,7 +32,20 @@ FAULTS = [
         "JOIN application_items m USING (app_id)\nLEFT JOIN items",
         "JOIN application_items m USING (app_id)\nJOIN items",
     ),
-    (STATES, "i.ci_id IS NULL OR (i.status", "(i.status"),
+    (STATES, "i.status IS DISTINCT FROM 'retired'", "i.status = 'active'"),
+    (STATES, "i.backup_required IS DISTINCT FROM false", "i.backup_required"),
+    (STATES, " OR i.backup_required IS NULL THEN", " THEN"),
+    (STATES, "WHEN i.status IS DISTINCT FROM 'active' OR", "WHEN"),
+    (STATES, "WHEN a.status IS DISTINCT FROM 'active' THEN 'unknown'", ""),
+    ("spike/modules/jobs.py", " AND start_utc <= end_utc)", ")"),
+    ("spike/modules/jobs.py", " AND start_utc <= end_utc AND", " AND"),
+    (SERVER, "            cursor.begin()\n", ""),
+    (SERVER, "if len(some) < MAX_REASONS:", "if True:"),
+    (
+        SERVER,
+        "        fits(answer)\n        return {\n            # Not",
+        "        return {\n            # Not",
+    ),
     (STATES, "'no_link', 'no_backup', 'broken'", "'no_link', 'no_backup'"),
     (STATES, "'no_link', 'no_backup', 'broken'", "'no_link', 'broken'"),
     (STATES, "'no_link', 'no_backup', 'broken'", "'no_backup', 'broken'"),
@@ -66,7 +84,7 @@ FAULTS = [
         "The state must be one of {', '.join(STATES)}",
         "{state} is none of {', '.join(STATES)}",
     ),
-    (SERVER, "if pulled is None or pulled[0] is None:", "if False:"),
+    (SERVER, "            if at is None:", "            if False:"),
     (
         SERVER,
         "self._join(cursor, access, APPLICATIONS)",
@@ -74,23 +92,23 @@ FAULTS = [
     ),
     (
         SERVER,
-        "[jobs.source, jobs.dataset.name],\n            ).fetchone()",
-        "[jobs.source, 'plans'],\n            ).fetchone()",
+        'int(pulled["commvault_jobs"].timestamp())',
+        "int(min(pulled.values()).timestamp())",
     ),
     (
         SERVER,
-        "applications.application_states(cursor, pulled[1])",
-        "applications.application_states(cursor, pulled[1] - 1)",
+        "applications.application_states(cursor, as_of)",
+        "applications.application_states(cursor, as_of - 1)",
     ),
     (
         SERVER,
-        "applications.application_states(cursor, pulled[1])",
-        "applications.application_states(cursor, pulled[1] + 1)",
+        "applications.application_states(cursor, as_of)",
+        "applications.application_states(cursor, as_of + 1)",
     ),
     (
         SERVER,
-        "applications.application_states(cursor, pulled[1])",
-        "applications.application_states(cursor, pulled[1], grace_hours=48)",
+        "applications.application_states(cursor, as_of)",
+        "applications.application_states(cursor, as_of, grace_hours=48)",
     ),
     (
         SERVER,
@@ -99,8 +117,8 @@ FAULTS = [
     ),
     (
         SERVER,
-        'get(f["app_id"], [])} for f in chosen[: access.max_rows]',
-        'get(f["app_id"], [])} for f in chosen',
+        'get(f["app_id"], [])} for f in chosen[: access.max_rows]]',
+        'get(f["app_id"], [])} for f in chosen]',
     ),
     (
         SERVER,
@@ -108,11 +126,10 @@ FAULTS = [
         'for f in found[: access.max_rows] if state in (None, f["state"])]',
     ),
     (SERVER, '{"ci_id": reason["ci_id"], "state": reason["state"]}', "dict(reason)"),
-    (
-        SERVER,
-        '            "untrusted_text": self._texts(("cmdb_applications", "app_id"), ',
-        '            "untrusted_text": self._texts(',
-    ),
+    (SERVER, '            ("cmdb_applications", "app_id"),\n', ""),
+    (SERVER, '            ("cmdb_application_items", "app_id"),\n', ""),
+    (SERVER, '            ("cmdb_ci", "ci_id"),\n', ""),
+    (SERVER, '            ("cmdb_application_items", "ci_id"),\n', ""),
     (STORE, 'f"row({names})"', 'f"concat({names})"'),
     (STORE, 'f"row({names})"', "f\"concat_ws(', ', {names})\""),
     (STORE, 'f"row({names})"', "f\"row(lower({names.split(', ')[0]}), {names.split(', ')[1]})\""),

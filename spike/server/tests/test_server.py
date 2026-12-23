@@ -4,6 +4,7 @@ import asyncio
 import json
 from collections.abc import Callable
 from contextvars import ContextVar
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ from fastmcp.exceptions import ToolError
 from spike.common import store
 from spike.common.contract import Sensitivity
 from spike.common.store import Stored
+from spike.modules import links
 from spike.server import data
 from spike.server.data import APPLICATIONS as APPLICATION_VIEWS
 from spike.server.data import BOTH, Sources
@@ -32,7 +34,7 @@ from spike.synth.tests.contracts import (
     STORAGE,
 )
 from xomtra_mcp.audit import AuditError, AuditRecord, MemoryAuditSink
-from xomtra_mcp.data import lockdown
+from xomtra_mcp.data import QueryFailed, lockdown
 from xomtra_mcp.identity import Identity
 from xomtra_mcp.policy import Access, Policy
 
@@ -270,6 +272,88 @@ def test_no_state_from_a_column_that_is_hidden(
     )
     with pytest.raises(ValueError, match=f"columns of {view} that are not shown"):
         sources.get_application_backup(access)
+
+
+def few(
+    con: duckdb.DuckDBPyConnection, servers: int = 1, late: str = "", now: datetime = NOW
+) -> None:
+    """An application on servers without a backup; one table was pulled 200 days before."""
+    ids = [f"CI{n:03}" for n in range(servers)]
+    server = {"status": "active", "backup_required": True, "name": "a", "description": "a"}
+    rows: dict[str, list[dict[str, Any]]] = {
+        "applications": [{"app_id": "A", "name": "a", "status": "active"}],
+        "application_items": [{"app_id": "A", "ci_id": ci} for ci in ids],
+        "ci": [server | {"ci_id": ci} for ci in ids],
+    }
+    for stored in DATASETS:
+        name = stored.dataset.name
+        at = now - timedelta(days=200 if name == late else 0)
+        store.write(con, stored, [stored.dataset.clean(r) for r in rows.get(name, [])], at)
+
+
+EVERYTHING = Access(
+    views=frozenset({"*"}),
+    max_rows=10,
+    known_views=frozenset(Sources(None, DATASETS).views),  # type: ignore[arg-type]
+)
+
+
+@pytest.mark.parametrize("view", APPLICATION_VIEWS)
+def test_the_state_of_applications_says_how_old_each_table_is(tmp_path: Path, view: str) -> None:
+    late = Sources(None, DATASETS).views[view].dataset.name  # type: ignore[arg-type]
+    con = served(tmp_path / "old.db", lambda con: few(con, late=late))
+    pulls = Sources(con, DATASETS).get_application_backup(EVERYTHING)["last_pulls"]
+    old = (NOW - timedelta(days=200)).isoformat()
+    assert pulls == dict.fromkeys(APPLICATION_VIEWS, NOW.isoformat()) | {view: old}
+
+
+def test_an_application_with_many_servers_names_some(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sources = Sources(served(tmp_path / "many.db", lambda con: few(con, 25)), DATASETS)
+    (found,) = sources.get_application_backup(EVERYTHING)["applications"]
+    assert (found["servers"], found["servers_met"], len(found["because"])) == (25, 0, 20)
+    monkeypatch.setattr(data, "MAX_ANSWER", 500)
+    with pytest.raises(QueryFailed, match="too large"):
+        sources.get_application_backup(EVERYTHING)
+
+
+def test_a_pull_during_the_answer_does_not_change_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    con, real = duckdb.connect(), links.link
+    con.execute("ATTACH ':memory:' AS lake")
+    few(con)
+
+    def slow(cursor: duckdb.DuckDBPyConnection) -> Any:
+        few(con, 3, now=NOW + timedelta(days=1))
+        return real(cursor)
+
+    monkeypatch.setattr(links, "link", slow)
+    sources = Sources(con, DATASETS)
+    assert sources.get_application_backup(EVERYTHING)["applications"][0]["servers"] == 1
+    monkeypatch.setattr(links, "link", real)
+    assert sources.get_application_backup(EVERYTHING)["applications"][0]["servers"] == 3
+
+
+@pytest.mark.parametrize(
+    ("view", "name"),
+    [
+        ("cmdb_applications", "app_id"),
+        ("cmdb_application_items", "app_id"),
+        ("cmdb_ci", "ci_id"),
+        ("cmdb_application_items", "ci_id"),
+    ],
+)
+def test_an_id_that_is_text_of_a_source_is_marked(tmp_path: Path, view: str, name: str) -> None:
+    def marked(stored: Stored) -> Stored:
+        columns = tuple(
+            replace(c, untrusted_text=c.untrusted_text or c.name == name)
+            for c in stored.dataset.columns
+        )
+        return replace(stored, dataset=replace(stored.dataset, columns=columns))
+
+    datasets = [marked(d) if f"{d.source}_{d.dataset.name}" == view else d for d in DATASETS]
+    sources = Sources(served(tmp_path / "text.db", few), datasets)
+    assert sources.get_application_backup(EVERYTHING)["untrusted_text"] == [name]
 
 
 async def test_a_key_of_two_columns_is_described(client: Ask) -> None:

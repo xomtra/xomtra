@@ -52,7 +52,9 @@ def small(db: duckdb.DuckDBPyConnection) -> None:
         CREATE TABLE items AS SELECT * FROM (VALUES
             ('good', 'active', true), ('old', 'active', true), ('never', 'active', true),
             ('no plan', 'active', true), ('perhaps', 'active', true), ('alone', 'active', true),
-            ('exempt', 'active', false), ('retired', 'retired', true)
+            ('exempt', 'active', false), ('retired', 'retired', true),
+            ('word', 'Active', true), ('no word', NULL, true), ('not said', 'active', NULL),
+            ('word exempt', 'Active', false), ('retired, not said', 'retired', NULL)
         ) t(ci_id, status, backup_required);
         CREATE TABLE links AS SELECT * FROM (VALUES
             (1, 'good', 'linked'), (2, 'old', 'linked'), (3, 'never', 'linked'),
@@ -86,6 +88,11 @@ def small(db: duckdb.DuckDBPyConnection) -> None:
             {"perhaps": "link_to_confirm", "alone": "no_link"},
         ),
         (["exempt", "retired"], "not_concerned", {}),
+        (["word exempt", "retired, not said"], "not_concerned", {}),
+        (["good", "word"], "unknown", {"word": "unclear"}),
+        (["good", "no word"], "unknown", {"no word": "unclear"}),
+        (["good", "not said"], "unknown", {"not said": "unclear"}),
+        (["old", "word"], "invalid", {"old": "broken", "word": "unclear"}),
         ([], "unknown", {}),
     ],
 )
@@ -93,12 +100,12 @@ def test_one_server_decides(
     db: duckdb.DuckDBPyConnection, servers: list[str], state: str, reasons: dict[str, str]
 ) -> None:
     small(db)
-    for app, status in (("a", "active"), ("b", "retired"), ("c", None)):
+    for app, status in (("a", "active"), ("b", "retired"), ("c", None), ("d", "Active")):
         db.execute("INSERT INTO applications VALUES (?, ?)", [app, status])
         for ci in servers:
             db.execute("INSERT INTO application_items VALUES (?, ?)", [app, ci])
     found: dict[str, Any] = {r["app_id"]: r["state"] for r in application_states(db, NOW)}
-    assert found == {"a": state, "b": "not_concerned", "c": "not_concerned"}
+    assert found == {"a": state, "b": "not_concerned", "c": "unknown", "d": "unknown"}
     assert [(r["app_id"], r["ci_id"], r["state"]) for r in application_reasons(db)] == [
         ("a", ci, why) for ci, why in sorted(reasons.items())
     ]

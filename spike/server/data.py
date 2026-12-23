@@ -8,7 +8,8 @@ exception is the reconciliation: it compares the owner and says only that it dif
 import contextlib
 import json
 import threading
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from datetime import datetime
 from typing import Any
 
 import duckdb
@@ -47,6 +48,7 @@ APPLICATIONS = BOTH | {
     "cmdb_application_items": ("application_items", ("app_id", "ci_id")),
 }
 MAX_ANSWER = 5_000_000  # characters of the rows as JSON
+MAX_REASONS = 20  # servers named for one application; how many there are, its counts say
 # Errors about the text of the query. Any other could quote a value of the source.
 SPEAKING = (duckdb.BinderException, duckdb.ParserException, duckdb.CatalogException)
 
@@ -223,8 +225,7 @@ class Sources:
         doubt = any(c.untrusted_text for v in query.views for c in shown(self.views[v]))
         texts = [n for n, kind in described if doubt and kind not in PLAIN]
         answer = [jsonable(row) for row in rows[: access.max_rows]]
-        if len(json.dumps(answer, default=str)) > MAX_ANSWER:
-            raise QueryFailed("The answer is too large: ask for fewer rows or columns")
+        fits(answer)
         return {
             "columns": [name for name, _ in described],
             "rows": answer,
@@ -263,34 +264,64 @@ class Sources:
             access.require_view(view)
         if state is not None and state not in STATES:
             raise ValueError(f"The state must be one of {', '.join(STATES)}")
-        jobs = self.views["commvault_jobs"]
         with self._cursor() as cursor:
-            pulled = cursor.execute(
-                f"SELECT max({LOADED}), epoch(max({LOADED}))::BIGINT "
-                f"FROM {LAKE_ALIAS}.bronze.{PULLS} WHERE source = ? AND dataset = ?",
-                [jobs.source, jobs.dataset.name],
-            ).fetchone()
-            if pulled is None or pulled[0] is None:
-                raise ValueError("The backup jobs were never pulled")
+            # One moment of the lake: a pull stored in between would mix two states.
+            cursor.begin()
+            pulled = self._pulls(cursor, APPLICATIONS)
             self._join(cursor, access, APPLICATIONS)
             links.link(cursor)
-            found = applications.application_states(cursor, pulled[1])
+            as_of = int(pulled["commvault_jobs"].timestamp())
+            found = applications.application_states(cursor, as_of)
             because: dict[str, list[Answer]] = {}
             for reason in applications.application_reasons(cursor):
-                server = {"ci_id": reason["ci_id"], "state": reason["state"]}
-                because.setdefault(reason["app_id"], []).append(server)
+                some = because.setdefault(reason["app_id"], [])
+                if len(some) < MAX_REASONS:
+                    some.append({"ci_id": reason["ci_id"], "state": reason["state"]})
         chosen = [f for f in found if state in (None, f["state"])]
+        texts = self._texts(
+            ("cmdb_applications", "app_id"),
+            ("cmdb_application_items", "app_id"),
+            ("cmdb_ci", "ci_id"),
+            ("cmdb_application_items", "ci_id"),
+        )
+        answer = [f | {"because": because.get(f["app_id"], [])} for f in chosen[: access.max_rows]]
+        fits(answer)
         return {
             # Not now: a backup after the last pull is not known here.
-            "as_of": jsonable(pulled[0]),
+            "as_of": jsonable(pulled["commvault_jobs"]),
+            # The jobs can be of today and the CMDB of last year.
+            "last_pulls": {view: jsonable(at) for view, at in pulled.items()},
             "counts": {s: sum(f["state"] == s for f in found) for s in STATES},
-            "untrusted_text": self._texts(("cmdb_applications", "app_id"), ("cmdb_ci", "ci_id")),
-            "applications": [
-                f | {"because": because.get(f["app_id"], [])} for f in chosen[: access.max_rows]
-            ],
+            "untrusted_text": list(dict.fromkeys(texts)),
+            "applications": answer,
             "row_count": min(len(chosen), access.max_rows),
             "truncated": len(chosen) > access.max_rows,
         }
+
+    def _pulls(
+        self, cursor: duckdb.DuckDBPyConnection, views: Iterable[str]
+    ) -> dict[str, datetime]:
+        """When each was last pulled. What never was is not known, so there is no answer."""
+        found = {
+            (source, dataset): at
+            for source, dataset, at in cursor.execute(
+                f"SELECT source, dataset, max({LOADED}) FROM {LAKE_ALIAS}.bronze.{PULLS} "
+                "GROUP BY ALL"
+            ).fetchall()
+        }
+        pulled = {}
+        for view in views:
+            stored = self.views[view]
+            at = found.get((stored.source, stored.dataset.name))
+            if at is None:
+                raise ValueError(f"{view} was never pulled")
+            pulled[view] = at
+        return pulled
+
+
+def fits(rows: Sequence[Any]) -> None:
+    if len(json.dumps(rows, default=str)) > MAX_ANSWER:
+        raise QueryFailed("The answer is too large: ask for fewer rows or columns")
 
 
 STATES = ("invalid", "unknown", "valid", "not_concerned")

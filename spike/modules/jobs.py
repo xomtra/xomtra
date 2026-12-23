@@ -7,7 +7,8 @@ Works on three tables of the source, named as in ``spike/synth/commcell.py``: ``
   Any other status counts to ``other`` and not to the rate, and neither makes nor ends a
   streak of failures.
 - **Recovery point:** the start of a completed job, usable from the end of that job. What
-  changed on the client after the start is not in the backup.
+  changed on the client after the start is not in the backup. A job that ended before it
+  started has a wrong clock and is none: with a start in the future it would stay fresh.
 - **RPO:** broken while the newest usable recovery point is older than ``rpo_hours`` of the
   plan plus ``grace_hours``. Nightly jobs do not start on the second, so a plan of 24 hours
   without a grace would be broken every night.
@@ -32,7 +33,8 @@ WITH counted AS (
         count(*) FILTER (WHERE status = 'completed') AS completed,
         count(*) FILTER (WHERE status = 'failed') AS failed,
         count(*) FILTER (WHERE status NOT IN ('completed', 'failed') OR status IS NULL) AS other,
-        max(start_utc) FILTER (WHERE status = 'completed') AS recovery_point_utc
+        max(start_utc) FILTER (WHERE status = 'completed' AND start_utc <= end_utc)
+            AS recovery_point_utc
     FROM jobs WHERE end_utc BETWEEN $since AND $until
     GROUP BY client_id
 ), joined AS (
@@ -60,7 +62,7 @@ FROM joined ORDER BY client_id
 RPO_BREAKS = """
 WITH points AS (
     SELECT client_id, start_utc, end_utc FROM jobs
-    WHERE status = 'completed' AND end_utc BETWEEN $since AND $until
+    WHERE status = 'completed' AND start_utc <= end_utc AND end_utc BETWEEN $since AND $until
 ), newest AS (
     -- A long job can end after a later one: only a newer recovery point counts.
     SELECT client_id, start_utc, end_utc FROM points

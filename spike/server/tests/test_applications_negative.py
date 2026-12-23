@@ -322,6 +322,11 @@ def test_the_age_is_that_of_the_last_pull_even_if_it_brought_nothing(lake: Lake)
     assert only(answer) == ("invalid", {"CI1": "broken", "CI2": "broken"})
 
 
+def test_the_age_is_that_of_the_jobs_and_not_of_an_older_table(lake: Lake) -> None:
+    jobs = {"jobs": [job(1, 1, 37), job(2, 2, 37)]}
+    assert only(states(lake(good() | jobs, jobs)))[0] == "invalid"
+
+
 def test_without_a_pull_of_the_jobs_there_is_no_answer(lake: Lake) -> None:
     rows = good()
     del rows["jobs"]
@@ -465,9 +470,12 @@ async def test_the_answer_holds_only_ids_and_states(lake: Lake) -> None:
     rows["jobs"].pop()
     audit = MemoryAuditSink()
     said = await ask(lake(rows), audit=audit)
+    answer = json.loads(said)
+    assert set(answer.pop("last_pulls")) == set(NEEDS)  # names of views, all the caller may read
+    said = json.dumps(answer)
     for word in (SOURCE, "srv-", "example.org", "192.0.2", "client", "plan", "rpo_hours"):
         assert word not in said
-    assert set(json.loads(said)["applications"][0]) == {
+    assert set(answer["applications"][0]) == {
         "app_id", "state", "servers", "servers_met", "because"
     }  # fmt: skip
     assert [(r.tool, r.decision, r.outcome) for r in audit.records] == [(TOOL, "allowed", "ok")]
