@@ -4,13 +4,14 @@ Counted in nano USD, whole numbers: a token of Claude Haiku 5.5 costs 10 to 2500
 """
 
 import fcntl
+import hashlib
 import json
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Self, TextIO
+from typing import Any, BinaryIO, Literal, Self
 
 from spike.evaluation.criteria import Budget
 
@@ -62,32 +63,46 @@ class Ledger:
     price. One file for all runs, because the limit is for all of them together: it is
     locked and read again for every booking, so that runs at the same time share the limit.
     A missing, empty or damaged file stops the run. It is never a new budget.
+
+    A second file, the mark, holds how long the ledger was and its fingerprint, so a ledger
+    that went back to an older copy is refused. In another folder (``mark``) it also shows a
+    folder that went back. Both brought back together are not seen.
     """
 
-    def __init__(self, path: Path, budget: Budget) -> None:
+    def __init__(self, path: Path, budget: Budget, mark: Path | None = None) -> None:
         self._path = path
+        self._mark = mark or path.with_name(f"{path.name}.mark")
         self._limits: dict[str, int] = {
             "pilot": round(budget.pilot * NANO),
             "test_runs": round(budget.test_runs * NANO),
         }
         self._total = round((budget.total - budget.reserve) * NANO)
         self._entries: list[Entry] = []
+        self._bytes = b""
         with self._open():
             pass
 
     @classmethod
-    def create(cls, path: Path, budget: Budget) -> Self:
-        """Once for all runs, by a person. An existing file is refused."""
-        with path.open("x", encoding="utf-8") as file:
-            _append(file, HEADER)
-        return cls(path, budget)
+    def create(cls, path: Path, budget: Budget, mark: Path | None = None) -> Self:
+        """Once for all runs, by a person. An existing file is refused, also a mark alone."""
+        mark = mark or path.with_name(f"{path.name}.mark")
+        if mark.exists():
+            raise FileExistsError(f"{mark} belongs to a ledger that is gone")
+        with path.open("xb") as file:
+            _append(file, _line(HEADER))
+        _replace(mark, _line(HEADER))
+        return cls(path, budget, mark)
 
     @contextmanager
-    def _open(self) -> Iterator[TextIO]:
-        """The file for this ledger alone, read from its start."""
-        with self._path.open("r+", encoding="utf-8") as file:
+    def _open(self) -> Iterator[BinaryIO]:
+        """The file for this ledger alone, read once: a copy may take its place meanwhile."""
+        with self._path.open("r+b") as file:
             fcntl.flock(file, fcntl.LOCK_EX)
-            header, *lines = file.read().splitlines() or [""]
+            self._bytes = file.read()
+            self._check_mark()
+            if not self._bytes.endswith(b"\n"):
+                raise ValueError("a ledger with half a line")
+            header, *lines = self._bytes.decode().splitlines()
             if header != json.dumps(HEADER):
                 raise ValueError("not a ledger")
             known, self._entries = self._entries, []
@@ -103,6 +118,16 @@ class Ledger:
                 raise ValueError("a ledger that lost what was booked")
             yield file
 
+    def _check_mark(self) -> None:
+        """The ledger still begins with all that was there when the mark was written.
+
+        It may be longer: a crash between the two files leaves the newest line without a mark.
+        """
+        mark = json.loads(self._mark.read_bytes())
+        short = mark["bytes"] < len(_line(HEADER))  # it would fit any ledger
+        if short or _mark(self._bytes[: mark["bytes"]]) != mark:
+            raise ValueError("a ledger that lost what was booked")
+
     def _apply(self, number: int, phase: str, amount: int) -> None:
         """A new number, or the price of a request that has none yet."""
         whole = type(number) is int and type(amount) is int  # a bool is none
@@ -115,9 +140,12 @@ class Ledger:
         else:
             raise ValueError("damaged ledger")
 
-    def _write(self, file: TextIO, number: int, phase: str, amount: int) -> None:
+    def _write(self, file: BinaryIO, number: int, phase: str, amount: int) -> None:
         self._apply(number, phase, amount)
-        _append(file, {"id": number, "phase": phase, "nano_usd": amount})
+        line = _line({"id": number, "phase": phase, "nano_usd": amount})
+        _append(file, line)
+        self._bytes += line
+        _replace(self._mark, self._bytes)  # of what was read here, never of the disk again
 
     def _passed(self, phase: str, more: int = 0) -> bool:
         return self.spent(phase) + more > self._limits[phase] or self.spent() + more > self._total
@@ -154,7 +182,23 @@ def _follows(now: list[Entry], known: list[Entry]) -> bool:
     )
 
 
-def _append(file: TextIO, entry: dict[str, Any]) -> None:
-    file.write(json.dumps(entry) + "\n")
+def _line(entry: dict[str, Any]) -> bytes:
+    return json.dumps(entry).encode() + b"\n"
+
+
+def _append(file: BinaryIO, line: bytes) -> None:
+    file.write(line)
     file.flush()
     os.fsync(file.fileno())
+
+
+def _mark(ledger: bytes) -> dict[str, Any]:
+    return {"bytes": len(ledger), "sha256": hashlib.sha256(ledger).hexdigest()}
+
+
+def _replace(path: Path, ledger: bytes) -> None:
+    """The mark of a ledger, whole or not at all."""
+    new = path.with_name(f"{path.name}.new")
+    with new.open("wb") as file:
+        _append(file, _line(_mark(ledger)))
+    new.replace(path)

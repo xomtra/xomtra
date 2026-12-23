@@ -159,6 +159,8 @@ async def fake_ha() -> AsyncIterator[dict[str, Any]]:
                 {"entity_id": "lock.neg189_front_door", "device_id": "dev1"},
                 {"entity_id": "person.neg189_owner"},
             ],
+            # xomtra's own account has no administrator rights (ADR 126 D).
+            "auth/current_user": {"id": "neg189", "is_admin": False, "is_owner": False},
         }
         async for raw in ws:
             msg = json.loads(raw)

@@ -6,6 +6,7 @@ import multiprocessing
 import os
 import random
 import threading
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -96,9 +97,10 @@ def test_the_booking_is_on_disk_before_the_number_is_given(
     ledger = Ledger.create(path, BUDGET)
     monkeypatch.setattr(os, "fsync", fsync)
     ledger.reserve("pilot", 7)
+    # The ledger, then its mark: the booking was there from the first on.
     assert [json.loads(data.splitlines()[-1]) for data in synced] == [
         {"id": 0, "phase": "pilot", "nano_usd": 7}
-    ]
+    ] * 2
 
 
 def test_a_disk_that_fails_gives_no_number(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -240,6 +242,7 @@ def test_a_ledger_is_made_once(path: Path) -> None:
     ],
 )
 def test_other_damage_stops_the_run(path: Path, content: bytes) -> None:
+    Ledger.create(path, BUDGET)
     path.write_bytes(json.dumps(HEADER).encode() + b"\n" + content)
     with pytest.raises((ValueError, KeyError, TypeError, OverflowError)):
         Ledger(path, BUDGET)
@@ -313,3 +316,193 @@ def test_only_the_model_of_the_criteria_has_a_price() -> None:
 def test_a_usage_that_cannot_be(usage: Usage) -> None:
     assert not usage.possible
     assert Usage(cache_read=1, output=1).possible
+
+
+def mark_of(path: Path) -> Path:
+    return path.with_name(f"{path.name}.mark")
+
+
+def test_every_booking_and_every_price_is_marked(path: Path) -> None:
+    """Whatever the last line is, a new run sees that it is gone: also a price over the booked."""
+    ledger = Ledger.create(path, BUDGET)
+    for number, highest, price in ((0, 7, None), (0, 0, 900), (1, 5, None), (1, 0, 0)):
+        before = path.read_bytes()
+        if price is None:
+            assert ledger.reserve("pilot", highest) == number
+        else:
+            ledger.settle(number, price)
+        after = path.read_bytes()
+        path.write_bytes(before)
+        with pytest.raises(ValueError, match="lost"):
+            Ledger(path, BUDGET)
+        path.write_bytes(after)
+        assert Ledger(path, BUDGET).spent() == ledger.spent()
+
+
+@pytest.mark.parametrize("booked", [False, True])
+def test_every_shorter_ledger_is_refused(path: Path, booked: bool) -> None:
+    ledger = Ledger.create(path, BUDGET)
+    if booked:
+        ledger.settle(ledger.reserve("pilot", 7), 5)
+    whole = path.read_bytes()
+    for size in range(len(whole)):
+        path.write_bytes(whole[:size])
+        with pytest.raises(ValueError, match="lost"):
+            Ledger(path, BUDGET)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (b'"nano_usd": 700', b'"nano_usd": 007'),
+        (b'"nano_usd": 700', b'"nano_usd": 100'),
+        (b'"nano_usd": 700', b'"nano_usd": 7'),
+        (b'"nano_usd": 700', b'"nano_usd": 7000'),
+        (b'"phase": "pilot"', b'"phase": "test_runs"'),
+        (b'{"id": 0, "phase": "pilot", "nano_usd": 700}\n', b""),
+        (b"\n", b"\r\n"),
+    ],
+)
+def test_a_changed_ledger_is_refused_even_when_it_got_longer(
+    path: Path, old: bytes, new: bytes
+) -> None:
+    ledger = Ledger.create(path, BUDGET)
+    ledger.reserve("pilot", 700)
+    ledger.settle(ledger.reserve("test_runs", 9), 3)
+    content = path.read_bytes()
+    assert old in content
+    more = b'{"id": 2, "phase": "pilot", "nano_usd": 1}\n'
+    for tail in (b"", more):
+        path.write_bytes(content.replace(old, new) + tail)
+        with pytest.raises(ValueError, match="lost"):
+            Ledger(path, BUDGET)
+
+
+def test_the_mark_is_checked_again_at_every_booking(path: Path) -> None:
+    """Not only when a run starts: what another run booked is lost for this one, too."""
+    first = Ledger.create(path, BUDGET)
+    first.reserve("pilot", 5)
+    second = Ledger(path, BUDGET)
+    before = path.read_bytes()
+    first.reserve("pilot", 7)
+    path.write_bytes(before)
+    held = mark_of(path).read_bytes()
+    for ledger in (second, first):
+        with pytest.raises(ValueError, match="lost"):
+            ledger.reserve("pilot", 1)
+        with pytest.raises(ValueError, match="lost"):
+            ledger.settle(0, 1)
+    assert (path.read_bytes(), mark_of(path).read_bytes()) == (before, held)
+
+
+def test_the_mark_of_another_ledger_does_not_fit(tmp_path: Path) -> None:
+    one, two = tmp_path / "one", tmp_path / "two"
+    Ledger.create(one, BUDGET).reserve("pilot", 7)
+    Ledger.create(two, BUDGET).reserve("pilot", 8)
+    with pytest.raises(ValueError, match="lost"):
+        Ledger(one, BUDGET, mark_of(two))
+    with pytest.raises(FileExistsError):
+        Ledger.create(tmp_path / "three", BUDGET, mark_of(two))
+    assert not (tmp_path / "three").exists()
+
+
+@pytest.mark.parametrize("change", [{"bytes": 10**6}, {"bytes": -1}, {"sha256": ""}])
+def test_a_mark_that_says_something_else_stops_the_run(path: Path, change: dict[str, Any]) -> None:
+    Ledger.create(path, BUDGET).reserve("pilot", 7)
+    mark = json.loads(mark_of(path).read_bytes())
+    mark_of(path).write_text(json.dumps(mark | change), encoding="utf-8")
+    with pytest.raises(ValueError, match="lost"):
+        Ledger(path, BUDGET)
+
+
+@pytest.mark.parametrize("fails", ["fsync of the ledger", "fsync of the mark", "rename"])
+@pytest.mark.parametrize("price", [False, True])
+def test_a_booking_cut_off_anywhere_is_never_less(
+    path: Path, monkeypatch: pytest.MonkeyPatch, fails: str, price: bool
+) -> None:
+    """The mark in place stays whole, the line counts, and the next booking marks it."""
+    ledger = Ledger.create(path, BUDGET)
+    ledger.reserve("pilot", 7)
+    book: partial[Any] = (
+        partial(ledger.settle, 0, 900) if price else partial(ledger.reserve, "pilot", 893)
+    )
+    held, synced, real = mark_of(path).read_bytes(), 0, os.fsync
+
+    def fsync(number: int) -> None:
+        nonlocal synced
+        synced += 1
+        assert mark_of(path).read_bytes() == held
+        if fails == ("fsync of the ledger", "fsync of the mark")[synced - 1]:
+            raise OSError("cut off")
+        real(number)
+
+    def replace(_self: Path, _target: Path) -> None:
+        assert synced == 2
+        raise OSError("cut off")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", fsync)
+        if fails == "rename":
+            patch.setattr(Path, "replace", replace)
+        with pytest.raises(OSError, match="cut off"):
+            book()
+    assert mark_of(path).read_bytes() == held
+    again = Ledger(path, BUDGET)
+    assert again.spent() == 900
+    before = path.read_bytes()
+    again.reserve("pilot", 1)
+    path.write_bytes(before)
+    with pytest.raises(ValueError, match="lost"):
+        Ledger(path, BUDGET)
+
+
+def test_a_ledger_cut_off_while_it_is_made_is_no_ledger(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def replace(_self: Path, _target: Path) -> None:
+        raise OSError("cut off")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", replace)
+        with pytest.raises(OSError, match="cut off"):
+            Ledger.create(path, BUDGET)
+    with pytest.raises(FileNotFoundError):
+        Ledger(path, BUDGET)
+    with pytest.raises(FileExistsError):
+        Ledger.create(path, BUDGET)
+
+
+def test_a_refused_request_keeps_the_mark(path: Path) -> None:
+    ledger = Ledger.create(path, BUDGET)
+    ledger.reserve("pilot", NANO)
+    held = mark_of(path).read_bytes()
+    with pytest.raises(BudgetExceeded):
+        ledger.reserve("pilot", 1)
+    assert mark_of(path).read_bytes() == held
+
+
+def test_a_mark_in_another_folder_is_the_only_one(tmp_path: Path) -> None:
+    folder, mark = tmp_path / "ledger", tmp_path / "elsewhere"
+    folder.mkdir()
+    ledger = Ledger.create(folder / "ledger", BUDGET, mark)
+    before = (folder / "ledger").read_bytes()
+    ledger.reserve("pilot", 7)
+    assert [file.name for file in folder.iterdir()] == ["ledger"]
+    with pytest.raises(FileNotFoundError):
+        Ledger(folder / "ledger", BUDGET)
+    (folder / "ledger").write_bytes(before)
+    with pytest.raises(ValueError, match="lost"):
+        Ledger(folder / "ledger", BUDGET, mark)
+
+
+def test_a_running_ledger_knows_when_both_files_went_back(path: Path) -> None:
+    """The mark fits then, also after a damaged file in between: only the memory is left."""
+    ledger = Ledger.create(path, BUDGET)
+    old = path.read_bytes(), mark_of(path).read_bytes()
+    ledger.reserve("pilot", 7)
+    mark_of(path).write_bytes(old[1])
+    for content, message in ((old[0], "lost"), (old[0] + b"{}\n", "id"), (old[0], "lost")):
+        path.write_bytes(content)
+        with pytest.raises((ValueError, KeyError), match=message):
+            ledger.reserve("pilot", 1)
+        assert ledger.spent() == 7

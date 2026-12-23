@@ -39,6 +39,7 @@ import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -54,6 +55,7 @@ from mcp.server.auth.provider import AuthorizationCode, RefreshToken, TokenError
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 
 from hacore import HAClient
+from hacore.data_account import data_connection
 from hacore.errors import HAAuthError, HAError
 from xomtra_mcp.access import (
     CALLBACK_MAX,
@@ -237,8 +239,9 @@ class DirectoryUser:
 class HAUserDirectory:
     """HA's users as xomtra's own HA connection sees them (``config/auth/list``).
 
-    Needs an administrator token; otherwise (or with HA unreachable) :meth:`users`
-    returns None and the state recorded at the sign-in applies.
+    Only the add-on's connection through the Supervisor may list them (ADR 126 D: any
+    other account of xomtra has no administrator rights); otherwise (or with HA
+    unreachable) :meth:`users` returns None and the state recorded at the sign-in applies.
     """
 
     def __init__(
@@ -257,17 +260,23 @@ class HAUserDirectory:
         result: dict[str, DirectoryUser] | None = None
         conn = await self._connection()
         if conn is not None:
-            result = await list_ha_users(conn[0], conn[1])
+            result = await list_ha_users(conn[0], conn[1], open_with=data_connection)
         self._cached = (now + self.cache_seconds, result)
         return result
 
 
-async def list_ha_users(ha_url: str, access_token: str) -> dict[str, DirectoryUser] | None:
+async def list_ha_users(
+    ha_url: str,
+    access_token: str,
+    *,
+    open_with: Callable[..., AbstractAsyncContextManager[HAClient]] | None = None,
+) -> dict[str, DirectoryUser] | None:
     """HA's users (``config/auth/list``, administrators only); None if HA refuses, or
     if any entry is malformed: a partial list would renew the directory's age and
-    deactivate the users it dropped (ADR 126 O13, review of #268)."""
+    deactivate the users it dropped (ADR 126 O13, review of #268). ``open_with``: how to
+    connect with xomtra's own token (the sign-in uses the administrator's)."""
     try:
-        async with HAClient(ha_url, access_token, timeout=10) as ha:
+        async with (open_with or HAClient)(ha_url, access_token, timeout=10) as ha:
             reply = await ha.send_command("config/auth/list")
         if not _well_formed(reply):
             logger.warning("Home Assistant listed its users in an unexpected form; ignored")
@@ -663,6 +672,53 @@ class HomeAssistantProvider(ClientRules, OAuthProxy):
             return await super().exchange_refresh_token(client, refresh_token, scopes)
         finally:
             _REFRESHING.reset(reset)
+
+    async def _end_grant_on_refresh_reuse(
+        self, client: OAuthClientInformationFull, token_hash: str
+    ) -> None:
+        # FastMCP only logs it when a refresh token used twice ends the sign-in. Read the
+        # stored tokens first: they name the session and are deleted with the grant.
+        rotated = tokens = None
+        try:
+            rotated = await self._rotated_refresh_store.get(key=token_hash)
+            if rotated is not None and rotated.client_id == client.client_id:
+                tokens = await self._upstream_token_store.get(key=rotated.upstream_token_id)
+        except Exception:  # these reads serve only the record: FastMCP still ends the grant
+            logger.warning("The sign-in of a reused refresh token could not be read")
+        await super()._end_grant_on_refresh_reuse(client, token_hash)
+        if rotated is None or tokens is None:
+            return  # another client's token, or the grant had ended before
+        try:
+            if await self._ended_grant_store.get(key=rotated.upstream_token_id) is not None:
+                await self._audit_refresh_reuse(client, tokens.access_token)
+        except Exception:  # the grant has ended; a lost record must not turn it into an error
+            logger.warning("The end of a sign-in after a reused refresh token is not audited")
+
+    async def _audit_refresh_reuse(
+        self, client: OAuthClientInformationFull, access_token: str
+    ) -> None:
+        if self._audit is None:
+            return
+        sid, row = session_id(access_token), None
+        if sid is not None and self._revoke_after_sign_in:
+            try:
+                state = await asyncio.to_thread(self._verifier._check, sid)
+                row = state.session if state is not None else None
+            except Exception:  # the record is written also without the user
+                logger.warning("The user of a reused refresh token could not be read")
+        await self._audit.write(
+            AuditRecord(
+                tool="connector:refresh_reused",
+                decision="denied",
+                outcome="denied",
+                arguments={"session": sid},
+                subject=row.subject if row is not None else None,
+                username=row.name if row is not None else None,
+                client_id=client.client_id,
+                idp=IDP,
+                error="A refresh token was used again, possibly stolen: the sign-in has ended",
+            )
+        )
 
     async def _stored_ha_access_token(self, refresh_token: str) -> str | None:
         """The HA access token stored with a FastMCP refresh token, or None."""

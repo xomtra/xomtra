@@ -261,7 +261,7 @@ async def _home_assistant(app: AdminApp) -> dict[str, Any]:
                 out["error_type"] = ha["error_type"]
         if _full(_VERSION, ha.get("version")):
             out["version"] = ha["version"]
-        if ha.get("ok") and "data_admin" in ha:  # ADR 126 D; None: not checked
+        if "data_admin" in ha:  # ADR 126 D; None: Home Assistant did not say
             admin = ha["data_admin"]
             out["data_account_admin"] = "unknown" if admin is None else bool(admin)
         for key in ("areas", "devices", "entities"):

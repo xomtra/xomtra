@@ -573,8 +573,8 @@ async def test_admin_records_ha_user_directory(fake_ha: tuple[FakeHA, str]) -> N
     access.ha_user_seen("u2", "Petr", False)
     access.ha_user_seen("u3", "Eva", False)  # removed from HA since
     settings = AdminSettings(
-        auth_mode="ha",
-        access_mode="public",
+        auth_mode="ingress",
+        access_mode="local",
         base_url=BASE,  # type: ignore[arg-type]
         ha_url=url,
         ha_token=SecretStr(VALID_TOKEN),
@@ -595,8 +595,13 @@ async def test_admin_records_ha_user_directory(fake_ha: tuple[FakeHA, str]) -> N
     # A sign-in proves the user active again.
     access.ha_user_seen("u3", "Eva", False)
     assert {u.ha_user_id: u for u in access.ha_users()}["u3"].is_active
-    local = AdminApp(settings.model_copy(update={"access_mode": "local"}), data=None, access=access)
-    assert local.syncs_directory()  # tokens follow HA's users too (ADR 097 B)
+    # With the HA sign-in the data account is no administrator (ADR 126 D): it asks for
+    # nothing, the list comes from the sign-ins of HA's administrators.
+    fake.received.clear()
+    signin = AdminApp(settings.model_copy(update={"auth_mode": "ha"}), data=None, access=access)
+    assert signin.syncs_directory()  # tokens follow HA's users too (ADR 097 B)
+    assert await signin.sync_directory() is None
+    assert fake.received == []
 
 
 async def test_users_page_counts_the_directory_like_the_sessions(
@@ -711,10 +716,10 @@ async def test_unrevoked_ha_token_of_a_sign_in_is_audited(fake_ha: tuple[FakeHA,
     assert [(r.tool, r.subject, r.outcome) for r in unrevoked] == [("admin:login", "u1", "error")]
 
 
-async def test_overview_and_connection_warn_about_an_admin_data_account(
+async def test_overview_and_connection_say_why_an_admin_data_account_is_refused(
     fake_ha: tuple[FakeHA, str],
 ) -> None:
-    """ADR 126 D, release N: the admin GUI warns, nothing is refused."""
+    """ADR 126 D, release N+1: the pages stay up and show the reason and the way out."""
     fake, url = fake_ha
     for registry in ("floor", "area", "label", "device", "entity"):
         fake.results[f"config/{registry}_registry/list"] = []
@@ -725,7 +730,9 @@ async def test_overview_and_connection_warn_about_an_admin_data_account(
         for path in ("/admin/", "/admin/ha"):
             page = await client.get(path)
             assert page.status_code == 200, path
-            assert "is an administrator of Home Assistant" in page.text, path
+            assert "belongs to an administrator of Home Assistant" in page.text, path
+            assert "create a user without administrator rights" in page.text, path
+            assert "refused" in page.text, path
         fake.results["auth/current_user"] = {
             "id": "x",
             "name": "xomtra",
@@ -733,7 +740,8 @@ async def test_overview_and_connection_warn_about_an_admin_data_account(
             "is_owner": False,
         }
         page = await client.get("/admin/ha")
-        assert "is an administrator of Home Assistant" not in page.text
+        assert "administrator of Home Assistant. xomtra does not" not in page.text
+        assert "create a user without administrator rights" not in page.text
 
 
 async def test_failed_check_of_the_data_account_is_unknown_not_plain(
@@ -741,18 +749,19 @@ async def test_failed_check_of_the_data_account_is_unknown_not_plain(
 ) -> None:
     """Review R2: a check that could not run is reported as unknown, not as "no admin"."""
     from xomtra_mcp.admin import status
-    from xomtra_mcp.admin.app import data_account_warning
+    from xomtra_mcp.admin.app import data_account_help
 
     fake, url = fake_ha
     for registry in ("floor", "area", "label", "device", "entity"):
         fake.results[f"config/{registry}_registry/list"] = []
     fake.errors["auth/current_user"] = ("unknown_error", "boom")
     ha = await status.ha_status(url, VALID_TOKEN)
-    assert ha["ok"]
+    assert not ha["ok"]  # fail-closed: not used without a clear answer
     assert ha["data_admin"] is None
-    assert "could not check" in data_account_warning(ha)
+    assert "did not say whether" in ha["error"]
+    assert data_account_help(ha) == ""  # nothing says the token is an administrator's
     supervisor = {"configured": True, "ok": True}  # the add-on: not checked, no note
-    assert data_account_warning(supervisor) == ""
+    assert data_account_help(supervisor) == ""
 
 
 async def test_unrevoked_token_of_an_unreadable_user_is_audited(
@@ -793,7 +802,7 @@ async def test_failed_listing_at_admin_sign_in_is_audited(fake_ha: tuple[FakeHA,
 def test_writers_and_readers_of_the_directory_are_pinned() -> None:
     """The directory (access.ha_user.directory_at) bounds connector sessions (ADR 098 O1)
     and drives the deadlines of ADR 126 C. A new writer or reader must be reviewed: this
-    list fails until it is updated. Writers: the 5-minute listing and the admin sign-in,
+    list fails until it is updated. Writers: the add-on's 5-minute listing and the admin sign-in,
     both through AdminApp._record_directory -> access.ha_directory_sync. Readers:
     access.session_ends (MCP sessions) and the page Users."""
     from pathlib import Path
