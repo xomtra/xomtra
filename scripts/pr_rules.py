@@ -16,7 +16,9 @@ gives no reason (ADR 121). Warns (does not fail) when product code changes witho
 fragment, when a removed xfail marker comes with other changes of its test file, when a
 size exception is used and when the reported rounds exceed the review budget. Fails when
 a changed workflow outside a required check's own workflow has a job that could report
-that check (S229-3).
+that check (S229-3). Fails when a release pull request gives no evidence for the accepted
+risk of prompt injection (ADR 144 point 8). Fails when it changes a file of the calculation
+of the analyses (``evaluation_criteria.toml``) without the label ``analyzy`` (ADR 134, MOST 7).
 
 Reads only the event payload, the PR's file list, the base branch's list of migrations,
 the PR's changed test files, and for a change under .github/workflows/ the base branch's
@@ -25,10 +27,12 @@ required checks and the workflow files; needs no secret.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
 import sys
+import tomllib
 import urllib.parse
 import urllib.request
 from pathlib import Path, PurePosixPath
@@ -59,6 +63,19 @@ NO_REASON = {"", "none", "no", "n/a", "na", "-", "\u2013"}
 # (branch release-X.Y.Z, docs/releasing.md) writes the changelogs themselves.
 CHANGELOGS = ("CHANGELOG.md", "addon/xomtra/CHANGELOG.md")
 RELEASE_BRANCH = re.compile(r"^release-\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?$")
+# ADR 144 point 8: a release with code of the migration phases M3, M4, M5 or M7 renews the
+# evidence for the accepted risk of prompt injection.
+RISK = re.compile(r"^[ \t]*Risk evidence:[ \t]*(\S.*)$", re.I | re.M)
+RISK_NONE = re.compile(
+    r"^no code of phases M3, M4, M5 or M7 since v\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?\.?\s*$",
+    re.I,
+)
+_REPO = r"https://github\.com/xomtra/xomtra/"
+RISK_PARTS = {
+    "the full SHA of the commit": re.compile(r"(?<![0-9a-f/])[0-9a-f]{40}\b"),
+    "the link to the CI run of the boundary tests": re.compile(_REPO + r"actions/runs/\d+"),
+    "the link to the pull request with the negative tests": re.compile(_REPO + r"pull/\d+"),
+}
 FRAGMENTS = "changelog.d/"
 FRAGMENT = re.compile(
     r"^changelog\.d/(?:([1-9]\d*)\.(?:upgrade|added|changed|deprecated|removed|fixed|security)\.md"
@@ -79,6 +96,9 @@ _KEY = re.compile(
     r"[ \t]*:(?:[ \t]+(?P<rest>.*))?$"
 )
 _COMPLEX = ("?", "<<", "&", "*", "{", "[", "-", "!", "|", ">", "%", "@", "`", "\t")
+# ADR 134 point 2C: the files of the calculation, from the base branch like this script.
+ANALYSIS_LABEL = "analyzy"
+CRITERIA = Path(__file__).resolve().parent / "evaluation_criteria.toml"
 # Product code: a change here is usually user-visible and wants a fragment.
 PRODUCT = ("services/", "packages/", "addon/", "deploy/")
 
@@ -144,6 +164,22 @@ def review_rules(body: str, lines: int) -> tuple[list[str], list[str]]:
                 f"{LINE_GOAL}: size exception given ({reason.splitlines()[0][:120]})."
             )
     return errors, warnings
+
+
+def risk_rules(pr: dict[str, Any], body: str) -> list[str]:
+    """Errors when a release pull request lacks the evidence of ADR 144 point 8. Whether the
+    evidence is true, or the release has no such code, is for the maintainer to judge."""
+    if not RELEASE_BRANCH.match((pr.get("head") or {}).get("ref") or ""):
+        return []
+    found = RISK.findall(COMMENT.sub("", body))
+    if len(found) != 1:
+        return [
+            "A release needs exactly one line 'Risk evidence: ...' of the PR template (ADR 144)."
+        ]
+    if RISK_NONE.match(found[0]):
+        return []
+    missing = [name for name, pattern in RISK_PARTS.items() if not pattern.search(found[0])]
+    return [f"The line 'Risk evidence:' lacks {name} (ADR 144)." for name in missing]
 
 
 def changelog_rules(pr: dict[str, Any], files: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
@@ -229,6 +265,20 @@ def migration_rules(files: list[dict[str, Any]], base: dict[str, set[str]]) -> l
     return errors
 
 
+def analysis_rules(labels: set[str], files: list[dict[str, Any]]) -> list[str]:
+    """Text when a file of the calculation changes, moves or goes without the label. A
+    warning while the check `evaluation` is not a required one; an error from then on."""
+    patterns = tomllib.loads(CRITERIA.read_text(encoding="utf-8"))["paths"]
+    names = {f["filename"] for f in files} | {f.get("previous_filename") or "" for f in files}
+    hit = sorted(n for n in names if any(fnmatch.fnmatchcase(n, p) for p in patterns))
+    if not hit or ANALYSIS_LABEL in labels:
+        return []
+    return [
+        f"{', '.join(hit[:5])}: part of the calculation of the analyses, add the label "
+        f"`{ANALYSIS_LABEL}` (ADR 134, scripts/evaluation_criteria.toml)."
+    ]
+
+
 def check(pr: dict[str, Any], files: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
     """(errors, warnings) for the pull request."""
     errors: list[str] = []
@@ -251,6 +301,8 @@ def check(pr: dict[str, Any], files: list[dict[str, Any]]) -> tuple[list[str], l
             "Unticked boxes in the description: the maintainer reviews PRs with the label "
             "`security` against the checklist before merge."
         )
+    errors += risk_rules(pr, body)
+    warnings += analysis_rules(labels, files)
     more_errors, more_warnings = changelog_rules(pr, files)
     errors += more_errors
     warnings += more_warnings

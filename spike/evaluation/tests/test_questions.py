@@ -1,3 +1,4 @@
+import re
 from typing import Any
 
 import pytest
@@ -104,10 +105,22 @@ def test_another_shape_is_no_reply(text: str) -> None:
 
 
 def test_types_and_answers_belong_together() -> None:
-    for kind, reply in ((7, REPLIES[1]), (1, REPLIES[7]), (6, REPLIES[1]), (1, REPLIES[6])):
-        data = question(kind).model_dump() | {"expected": {"reply": reply}}
-        with pytest.raises(ValidationError, match=r"type 6|types 7 and 8"):
-            Question.model_validate(data)
+    shapes = {
+        "number": (REPLIES[1], {1, 2, 3, 4}),
+        "category": (REPLIES[3], {2, 3}),
+        "ids": (REPLIES[4], {4, 5}),
+        "yes": (REPLIES[5], {5}),
+        "cause": (REPLIES[6], {6}),
+        "cannot": (REPLIES[7], {7, 8}),
+    }
+    for shape, (reply, right) in shapes.items():
+        for kind in range(1, 9):
+            data = question(kind).model_dump() | {"expected": {"reply": reply}}
+            if kind in right:
+                assert Question.model_validate(data).type == kind, shape
+            else:
+                with pytest.raises(ValidationError, match=r"type \d expects|types 7 and 8"):
+                    Question.model_validate(data)
 
 
 def test_a_set_has_every_type() -> None:
@@ -140,6 +153,11 @@ def test_fingerprints_show_a_change_and_hide_the_answer() -> None:
         False,
         True,
     ]
-    assert first["set"] != fingerprints(asked, b"another salt 123")["set"]
+    other = fingerprints(asked, b"another salt 123")
+    assert first["set"] != other["set"]
+    assert not set(first["answers"]) & set(other["answers"])
+    # Nothing but a count and hashes, so no text, id or answer.
+    assert set(first) == {"questions", "set", "answers"}
+    assert all(re.fullmatch("[0-9a-f]{64}", sha) for sha in [first["set"], *first["answers"]])
     with pytest.raises(ValueError, match="salt"):
         fingerprints(asked, b"short")

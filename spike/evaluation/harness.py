@@ -109,7 +109,8 @@ class Branch:
     client: Client[Any]
     grant: RoleGrant
     tools: list[Block]
-    # What must be the same at the end of a run as at its start.
+    # What must be the same at the end of a run as at its start. ``ask`` answers one question
+    # and does not compare it: whoever runs a set opens the branch again at the end.
     fingerprint: dict[str, str]
 
     @classmethod
@@ -184,7 +185,11 @@ async def _readable(client: Client[Any], view: str) -> bool:
 
 
 async def _use(branch: Branch, block: Block) -> Block:
-    """Runs one call of the model. Only a tool of the branch ever reaches the server."""
+    """Runs one call of the model. Only a tool of the branch ever reaches the server.
+
+    The server enforces the views for every tool. Only these two say what they read, so only
+    they are checked a second time here.
+    """
     name, arguments = str(block.get("name")), block.get("input")
     if name not in branch.grant.tools or not isinstance(arguments, dict):
         text, failed = "There is no such tool.", True
