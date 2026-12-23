@@ -135,3 +135,19 @@ async def test_no_ingest_label_skips_states_and_statistics(
         await ingest.sync_statistics(ha, lake, periods=("hour",), end=NOW)
     assert seen == {"sensor.t"}
     assert stat_ids == {"sensor.t"}
+
+
+async def test_backfill_asks_for_nothing_when_all_is_labelled(
+    fake_ha: tuple[FakeHA, str], lake: duckdb.DuckDBPyConnection
+) -> None:
+    """An empty list never becomes a request for everything. The labels are read once."""
+    fake, url = fake_ha
+    fake.results["config/entity_registry/list"] = [
+        {"id": "e1", "entity_id": "sensor.private", "labels": ["xomtra_no_ingest"]}
+    ]
+    fake.results["get_states"] = [{"entity_id": "sensor.private"}]
+    async with HAClient(url, VALID_TOKEN) as ha:
+        await ingest.backfill_history(ha, lake, NOW - timedelta(days=1), NOW)
+    asked = [m["type"] for m in fake.received]
+    assert "history/history_during_period" not in asked
+    assert asked.count("config/device_registry/list") == 1

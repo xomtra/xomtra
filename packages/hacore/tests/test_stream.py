@@ -644,7 +644,7 @@ async def test_nothing_is_stored_before_the_labels_are_read(
         stream._on_event({"data": event})
         refused += 1
         if answer == "none":
-            return []
+            return []  # an empty message: the command never gets a result
         if answer == "null":
             return {"id": msg["id"], "type": "result", "success": True, "result": None}
         error = {"code": "unknown_error", "message": "not now"}
@@ -691,6 +691,29 @@ async def test_a_label_added_while_disconnected_counts(
         await fake.fire("state_changed", {"new_state": state_obj("sensor.a", "x", now)})
         await wait_for(lambda: bool(stream._buffer))
         await fake.drop_connections()
+        await wait_for(lambda: not stream._buffer)
+    finally:
+        await finish(stream, task)
+    assert values(lake) == set()
+
+
+async def test_nothing_is_stored_when_reading_the_labels_again_fails(
+    fake_ha: tuple[FakeHA, str], lake: duckdb.DuckDBPyConnection
+) -> None:
+    """The last write of the connection does not go by the old labels."""
+    fake, url = fake_ha
+    now = datetime.now(UTC)
+    fake.results[REGISTRY] = [{"entity_id": "sensor.a"}]
+    settings = StreamSettings(
+        flush_interval=60, exclusions_refresh=0.5, reconnect_min=0.05, reconnect_max=0.1
+    )
+    stream = StateStream(url, VALID_TOKEN, lake.cursor, settings)
+    task = asyncio.create_task(stream.run())
+    try:
+        await wait_for(lambda: stream._caught_up)
+        fake.errors[REGISTRY] = ("unknown_error", "not now")
+        await fake.fire("state_changed", {"new_state": state_obj("sensor.a", "x", now)})
+        await wait_for(lambda: bool(stream._buffer))
         await wait_for(lambda: not stream._buffer)
     finally:
         await finish(stream, task)

@@ -119,7 +119,8 @@ class StateStream:
         self._lake_lock = asyncio.Lock()
         self._stop = asyncio.Event()
         self._exclude: frozenset[str] = frozenset()
-        # Whether this connection read the no-ingest labels: nothing is stored before.
+        # Whether this connection knows the no-ingest labels: nothing is stored before,
+        # nor when reading them again failed.
         self._labels_read = False
         self._labels_at = 0.0  # time.monotonic of the last reading
         # Everything before the buffered events is stored: they may be stored as live.
@@ -236,6 +237,7 @@ class StateStream:
         return time.monotonic() - self._labels_at >= self._settings.exclusions_refresh
 
     async def _refresh_exclusions(self, ha: HAClient) -> None:
+        self._labels_read = False
         exclude = await fetch_no_ingest(ha, self._settings.labels)
         if exclude != self._exclude:
             logger.info("Entities labelled %s: %d", self._settings.labels.no_ingest, len(exclude))

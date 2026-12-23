@@ -161,13 +161,14 @@ keeps it when the label is renamed later; after changing a setting restart the
 
 `xomtra_no_ingest` implies `xomtra_no_analysis`. The stream reads the labels after every
 connect, stores nothing before it knows them, and re-reads them every 5 minutes, also
-during a long catch-up; the correlations on every run (from `silver.entities`, i.e.
-after the next hourly ingest). Removing `xomtra_no_ingest` later backfills only what the
-HA recorder still keeps (its retention, 10 days by default). Who sees what over MCP
-stays with `policy.yaml`.
+during a long catch-up. A manual `backfill` reads them once, at its start; the
+correlations on every run (from `silver.entities`, i.e. after the next hourly ingest).
+Removing `xomtra_no_ingest` later backfills only what the HA recorder still keeps (its
+retention, 10 days by default). Who sees what over MCP stays with `policy.yaml`.
 
 Whether states of a labelled entity are stored shows this query (an administrator over
-MCP, `query_sql`):
+MCP, `query_sql`). `label_ids` holds the labels of the entity and of its device; with
+another `XOMTRA_LABEL_NO_INGEST` put that id into the query:
 
 ```sql
 SELECT s.entity_id, count(*) AS states, max(s.last_updated) AS newest
