@@ -100,6 +100,21 @@ def state(high: int = 0) -> list[dict[str, Any]]:
     return [{"title": "xomtra-review-state", "message": f"high={high} medium=0 low=0"}]
 
 
+def with_key(notes: Any, pull: dict[str, Any]) -> Any:
+    """The counts of a run with the key of its verdict (ADR 134 point 2E), given for the
+    pull request as it is: each test then breaks only what it names. The key itself:
+    test_ai_review_verdict_key.py."""
+    if not isinstance(notes, list):
+        return notes
+    key = ai.verdict_key(pull, "+x\n")
+    return [
+        {**n, "message": f"{n['message']} {key}"}
+        if isinstance(n, dict) and isinstance(n.get("message"), str)
+        else n
+        for n in notes
+    ]
+
+
 class Fake:
     def __init__(self, **kw: Any) -> None:
         self.labels: list[str] = kw.get("labels", [])
@@ -131,14 +146,7 @@ class Fake:
             return "+x\n"
         page = int(path.rsplit("page=", 1)[1]) if "page=" in path else 1
         if path == f"/repos/{REPO}/pulls/{NUMBER}":
-            return {
-                "title": "t",
-                "body": "",
-                "labels": [{"name": n} for n in self.labels],
-                "head": {"sha": HEAD},
-                "base": {"ref": "main"},
-                "user": {"login": "xomtra-bot"},
-            }
+            return self.pull()
         if f"/pulls/{NUMBER}/files?" in path:
             if self.many_files:
                 return [{"filename": f"app/f{page}_{i}.py"} for i in range(100)]
@@ -149,10 +157,12 @@ class Fake:
             return {"total_count": len(runs), "check_runs": runs}
         if "/annotations" in path:
             cid = int(path.split("/check-runs/")[1].split("/", 1)[0])
-            return self.notes.get(cid, []) if page == 1 else []
+            return with_key(self.notes.get(cid, []), self.pull()) if page == 1 else []
         if "/actions/runs/" in path and "/jobs" in path:
             rid = int(path.split("/actions/runs/")[1].split("/", 1)[0])
             return {"jobs": self.jobs.get(rid, [{"id": rid, "name": "ai-review"}])}
+        if "/pulls?" in path:  # no other pull request of the branch
+            return []
         if "/actions/runs/" in path:
             rid = int(path.rsplit("/", 1)[1])
             return self.runs.get(rid, this_workflow())
@@ -166,6 +176,17 @@ class Fake:
             return []
         raise UnexpectedCallError(f"{method} {path}")
 
+    def pull(self) -> dict[str, Any]:
+        return {
+            "title": "t",
+            "body": "",
+            "labels": [{"name": n} for n in self.labels],
+            "head": {"sha": HEAD, "ref": "feature", "label": "o:feature"},
+            "created_at": "2026-12-01T09:00:00Z",
+            "base": {"ref": "main"},
+            "user": {"login": "xomtra-bot"},
+        }
+
 
 def this_workflow(number: int = NUMBER, base: str = "main", path: str = WORKFLOW) -> dict:
     return {
@@ -173,6 +194,8 @@ def this_workflow(number: int = NUMBER, base: str = "main", path: str = WORKFLOW
         "event": "pull_request",
         "head_sha": HEAD,
         "pull_requests": [{"number": number, "base": {"ref": base}, "head": {"sha": HEAD}}],
+        "created_at": "2026-12-01T09:00:00Z",
+        "head_branch": "feature",
     }
 
 
@@ -223,7 +246,8 @@ def drive(
         return {**ai.parse(json.dumps(answer)), "model": "fake", "tokens": (1, 1)}
 
     monkeypatch.setattr(ai, "github", api)
-    monkeypatch.setattr(ai, "review", fake_review)
+    # These tests count reviews, not their readers (ADR 143): test_ai_review_verdict_key.py.
+    monkeypatch.setattr(ai, "reviews", lambda pr, diff, _n: fake_review(ai.prompt(pr, diff)))
     status = ai.main()
     return status, capsys.readouterr().out
 
@@ -243,6 +267,9 @@ STRICT_CASES = {
     "files-unreadable": {"broken": (f"/pulls/{NUMBER}/files",)},
     "over-3000-files": {"many_files": True},
 }
+
+# Only these keep no verdict (ADR 143): the pull request may have written it itself.
+UNKEPT = ("workflow", "codeowners", "renamed-out-of-github", "files-unreadable", "over-3000-files")
 
 
 # --- 1. XOMTRA_REVIEW_OFF ----------------------------------------------------------------
@@ -309,7 +336,7 @@ def test_switch_ignores_a_review_by_another_account_on_a_strict_pr(
     monkeypatch, capsys, tmp_path
 ) -> None:
     # A finished green full run exists, but the switch path decides first and fails.
-    api = Fake(labels=["security"], checks=[check_run(1)], notes={1: state()})
+    api = Fake(**STRICT_CASES["workflow"], checks=[check_run(1)], notes={1: state()})
     status, _ = drive(monkeypatch, capsys, tmp_path, api, off="true", event="pull_request_review")
     assert (status, api.model) == (1, 0)
 
@@ -318,7 +345,7 @@ def test_switch_ignores_the_maintainers_review_on_a_strict_pr(
     monkeypatch, capsys, tmp_path
 ) -> None:
     # The maintainer's review on a strict PR reviews again; the switch does not pass it.
-    api = Fake(labels=["security"], checks=[check_run(1)], notes={1: state()})
+    api = Fake(**STRICT_CASES["workflow"], checks=[check_run(1)], notes={1: state()})
     status, _ = drive(
         monkeypatch,
         capsys,
@@ -461,8 +488,15 @@ def test_a_full_red_run_is_kept_red(monkeypatch, capsys, tmp_path) -> None:
     assert (status, api.model) == (1, 0)
 
 
-@pytest.mark.parametrize("case", list(STRICT_CASES))
-def test_on_a_strict_pr_nothing_is_kept(monkeypatch, capsys, tmp_path, case) -> None:
+@pytest.mark.parametrize("case", [c for c in STRICT_CASES if c not in UNKEPT])
+def test_a_strict_pr_outside_github_keeps_a_full_run(monkeypatch, capsys, tmp_path, case) -> None:
+    api = full_green(**STRICT_CASES[case])
+    status, _ = review(monkeypatch, capsys, tmp_path, api)
+    assert (status, api.model) == (0, 0)
+
+
+@pytest.mark.parametrize("case", UNKEPT)
+def test_on_a_pr_that_changes_github_nothing_is_kept(monkeypatch, capsys, tmp_path, case) -> None:
     api = full_green(**STRICT_CASES[case])
     status, _ = review(monkeypatch, capsys, tmp_path, api)
     assert (status, api.model) == (1, 0)

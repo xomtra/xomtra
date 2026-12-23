@@ -199,5 +199,6 @@ def test_an_outage_still_passes_an_ordinary_pr(
 ) -> None:
     monkeypatch.setattr(ai, "strict", lambda *_a: None)
     monkeypatch.setattr(ai, "post", lambda *_a: None)
+    monkeypatch.setattr(ai, "github", lambda *_a: {"check_runs": []})  # no earlier review
     pr = {"head": {"sha": "a" * 40}, "labels": []}
     assert ai.failed("o/r", 1, pr, ApiError(status, text)) == 0

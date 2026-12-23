@@ -1,4 +1,4 @@
-"""Mutation check of test_ai_review_keep_verdict_negative.py (MOST 1.5.0, 17.11).
+"""Mutation check of the tests of a kept verdict (MOST 1.5.0, 17.11): TESTS below.
 
 Each mutation breaks one fail-closed path of the maintainer's review that keeps the
 model's verdict (PR #306) in ``scripts/ai_review.py``; the negative tests must catch every
@@ -19,32 +19,32 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-TEST = "test_ai_review_keep_verdict_negative.py"
+TESTS = ("test_ai_review_keep_verdict_negative.py", "test_ai_review_verdict_key.py")
 
 # (name, original text, mutated text); the original must occur exactly once.
 MUTATIONS = [
     (
         "decision labels ignored",
-        "    if has(labels, ACK_LABEL) or has(labels, SKIP_LABEL) or is_strict(",
-        "    if is_strict(",
+        "    if has(labels, ACK_LABEL) or has(labels, SKIP_LABEL) or changes_github(",
+        "    if changes_github(",
     ),
     (
         "only risk-ack counts",
-        " or has(labels, SKIP_LABEL) or is_strict(",
-        " or is_strict(",
+        " or has(labels, SKIP_LABEL) or changes_github(",
+        " or changes_github(",
     ),
     ("an unfinished run is kept", 'done = last.get("status") == "completed"', "done = True"),
     # "any conclusion is kept" left out since the counts must agree with the conclusion
     # (7dce6c6+): a cancelled run is then kept only as red, never as green (fail-closed).
     (
         "a run of any workflow is kept",
-        "        if not of_this_workflow(repo, last, number, base):\n            return None\n",
-        "",
+        "if not of_this_workflow(repo, last, number, base) or foreign_base(",
+        "if foreign_base(",
     ),
     (
         "a run without a model answer is kept",
-        "if highs is None or (",
-        "if (highs or 0) and (",
+        "        if found is None or (",
+        "        found = found or (0, key)\n        if (",
     ),
     (
         "workflow file compared by suffix",
@@ -73,8 +73,9 @@ MUTATIONS = [
     ),
     (
         "the counts are not checked",
-        "        if m:\n            return int(m.group(1))\n    return None",
-        "        return int(m.group(1)) if m else 0\n    return None",
+        "        if m:\n            return int(m.group(1)), m.string[m.end() :].strip()\n",
+        "        if m or True:\n"
+        "            return (int(m.group(1)) if m else 0), (a.get('message') or '')[-420:]\n",
     ),
     (
         "an unreadable run keeps a green",
@@ -83,7 +84,7 @@ MUTATIONS = [
     ),
     (
         "a kept verdict is always green",
-        "{who}: the verdict of run {last['id']} stands.\")\n"
+        "{who}: the verdict of run {last['id']} stands. Same key: {key}\")\n"
         '    return 0 if last["conclusion"] == "success" else 1',
         "{who}: the verdict of run {last['id']} stands.\")\n    return 0",
     ),
@@ -94,19 +95,19 @@ MUTATIONS = [
     ),
     (
         "a run of any app is kept",
-        'if (r.get("app") or {}).get("slug") == "github-actions"\n        and own',
-        "if own",
+        'if (r.get("app") or {}).get("slug") == "github-actions"\n    ]\n',
+        "]\n",
     ),
     (
         "the job's own run counts",
-        'and own not in (r.get("details_url") or "")\n    ]\n',
+        ' if own not in (r.get("details_url") or "")]\n',
         "]\n",
     ),
     (
         "any review keeps the model's verdict, also of others",
-        "            return own_review(repo, number, pr, labels)\n",
-        "            return own_review(repo, number, pr, labels)\n"
-        "        return own_review(repo, number, pr, labels)\n",
+        "            return own_review(repo, number, pr, labels, key)\n",
+        "            return own_review(repo, number, pr, labels, key)\n"
+        "        return own_review(repo, number, pr, labels, key)\n",
     ),
     (
         "a push keeps the verdict too",
@@ -127,8 +128,8 @@ MUTATIONS = [
     ),
     (
         "N306-3: an acknowledged green is kept",
-        'if highs is None or (last["conclusion"] == "success") != (highs == 0):',
-        'if highs is None or (last["conclusion"] == "failure" and highs == 0):',
+        'if found is None or (last["conclusion"] == "success") != (found[0] == 0):',
+        'if found is None or (last["conclusion"] == "failure" and found[0] == 0):',
     ),
     (
         "a check run that is no job of its run is kept",
@@ -141,9 +142,113 @@ MUTATIONS = [
         " for j",
     ),
     (
-        "a strict PR keeps the verdict",
-        " or has(labels, SKIP_LABEL) or is_strict(repo, number, labels):",
+        "a PR that changes .github/ keeps the verdict",
+        " or has(labels, SKIP_LABEL) or changes_github(repo, number):",
         " or has(labels, SKIP_LABEL):",
+    ),
+    (
+        "a file moved out of .github/ is not seen",
+        'for name in (f["filename"], f.get("previous_filename") or ""):\n'
+        '                if name.startswith(".github/"):',
+        'for name in (f["filename"],):\n                if name.startswith(".github/"):',
+    ),
+    (
+        "an unreadable list of files keeps the verdict",
+        'return f"the list of its files could not be read ({type(err).__name__})"',
+        "return None",
+    ),
+    # Two readers of a strict pull request (ADR 143) and an outage (N344-1).
+    (
+        "a strict PR has one reader",
+        "reads = STRICT_READS if is_strict(repo, number, labels) else 1",
+        "reads = 1",
+    ),
+    (
+        "only the findings of the first reader count",
+        "**{name: [item for r in results for item in r[name]] for name in lists},",
+        "**{name: first[name] for name in lists},",
+    ),
+    (
+        "one line acknowledges any number of findings",
+        "                lines.remove(m)\n",
+        "",
+    ),
+    (
+        "a line covers what another reader found elsewhere in the file",
+        'place = (f["file"], f.get("finding_class"), f["line"], f["title"])',
+        'place = (f["file"], f.get("finding_class"))',
+    ),
+    (
+        "an earlier attempt of this run is not known in an outage",
+        'runs = check_runs(repo, pr["head"]["sha"])\n        for',
+        "own = f\"/runs/{os.environ['GITHUB_RUN_ID']}/\"\n"
+        '        runs = [r for r in check_runs(repo, pr["head"]["sha"])'
+        ' if own not in r["details_url"]]\n        for',
+    ),
+    ("only the jobs of the latest attempt", "/jobs?filter=all&", "/jobs?"),
+    (
+        "a base changed by hand is not seen",
+        'changes = ("base_ref_changed", ',
+        "changes = (",
+    ),
+    (
+        "a base changed by GitHub is not seen",
+        '"automatic_base_change_succeeded")',
+        ")",
+    ),
+    (
+        "a run older than the pull request is kept",
+        'actions["created_at"] < pr["created_at"] or ',
+        "",
+    ),
+    (
+        "a run of another branch with the same head is kept",
+        ' or actions["head_branch"] != pr["head"]["ref"]',
+        "",
+    ),
+    (
+        "another pull request of the branch is not seen",
+        'p["number"] != number and p["head"]',
+        'False and p["head"]',
+    ),
+    (
+        "only open pull requests of the branch are seen",
+        "/pulls?state=all&",
+        "/pulls?",
+    ),
+    (
+        "a green run of another base hides a high finding in an outage",
+        "if found and (found[0] or not foreign_base(repo, number, pr, run)):",
+        "if found:",
+    ),
+    (
+        "an outage passes a commit with a high finding",
+        "blocked = blocked or known_high(repo, number, pr)",
+        "blocked = blocked or None",
+    ),
+    # The key of the verdict (ADR 134 point 2E, ADR 143).
+    ("the key is not compared", "        if changed:\n", "        if False:\n"),
+    (
+        "a missing or malformed key matches",
+        '        return ["what it was given for is not known"]',
+        "        return []",
+    ),
+    ("the script is not in the key", '"script": digest(files),', '"script": digest(""),'),
+    (
+        "the lock file is not in the key",
+        '("ai_review.py", "ai_review.py.lock", "pr_rules.py")',
+        '("ai_review.py", "pr_rules.py")',
+    ),
+    ("the model is not in the key", "digest(settings())", "digest(settings()[1])"),
+    ("the effort is not in the key", "digest(settings())", "digest(settings()[0])"),
+    ("the title is not in the key", 'digest([pr.get("title") or "", ', "digest(["),
+    ("the description is not in the key", 'pr.get("body") or "", labels]', "labels]"),
+    ("the labels are not in the key", 'pr.get("body") or "", labels]', 'pr.get("body") or ""]'),
+    ("the diff is not in the key", '"diff": digest(diff),', '"diff": digest(""),'),
+    (
+        "one changed part is not enough",
+        "for part, text in KEY_PARTS.items() if was[part] != now[part]]",
+        "for part, text in KEY_PARTS.items() if was[part] != now[part]][1:]",
     ),
 ]
 
@@ -155,9 +260,9 @@ def run(tree: Path) -> tuple[list[str], str | None]:
     report = tree / "report.xml"
     report.unlink(missing_ok=True)
     cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
-    test = tree / "scripts" / "tests" / TEST
+    tests = [str(tree / "scripts" / "tests" / name) for name in TESTS]
     subprocess.run(  # noqa: S603 - fixed command, own temporary tree
-        [*cmd, f"--junitxml={report}", str(test)], cwd=tree, capture_output=True, check=False
+        [*cmd, f"--junitxml={report}", *tests], cwd=tree, capture_output=True, check=False
     )
     if not report.exists():
         return [], "no report (collection failed)"
@@ -186,10 +291,13 @@ def main() -> int:
         tree = Path(tmp)
         (tree / "scripts" / "tests").mkdir(parents=True)
         (tree / ".github" / "workflows").mkdir(parents=True)
-        shutil.copy(REPO / "scripts" / "tests" / TEST, tree / "scripts" / "tests" / TEST)
+        for name in TESTS:
+            shutil.copy(REPO / "scripts" / "tests" / name, tree / "scripts" / "tests" / name)
         shutil.copy(
             REPO / ".github/workflows/ai-review.yml", tree / ".github/workflows/ai-review.yml"
         )
+        # The key of the verdict covers the lock file (REVIEW_FILES).
+        shutil.copy(REPO / "scripts" / "ai_review.py.lock", tree / "scripts" / "ai_review.py.lock")
         # The reviewer loads pr_rules.py from its own folder (PR #229).
         shutil.copy(REPO / "scripts" / "pr_rules.py", tree / "scripts" / "pr_rules.py")
         shutil.copy(REPO / "scripts" / "xfail_rules.py", tree / "scripts" / "xfail_rules.py")
