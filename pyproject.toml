@@ -63,7 +63,7 @@ python_version = "3.13"
 strict = true
 files = [
   "packages/hacore/src", "services/mcp-server/src", "services/ingest/src", "scripts/release.py",
-  "scripts/evaluation.py", "scripts/evaluation_run.py",
+  "scripts/evaluation.py", "scripts/evaluation_cover.py", "scripts/evaluation_run.py",
   "testing/xomtra_testing",
 ]
 warn_unused_ignores = true

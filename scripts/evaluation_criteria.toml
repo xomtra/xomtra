@@ -64,6 +64,36 @@ ignore = []
 key = ["detected_at", "entity_id", "drift_type", "field"]
 ignore = []
 may_be_empty = true  # the first run of a database records none
+[tables.known]
+key = ["finding_type", "window_days", "finding_id"]
+ignore = []
+may_be_empty = true  # households that run once
 [tables.report]
 key = ["path"]
 ignore = []
+
+# What covers a difference when a pull request changes the results on purpose (ADR 145
+# point 13, ADR 157 point 1; scripts/evaluation_cover.py). A column, a flag or a value of
+# the report that is not listed is covered by nothing: the check fails.
+[cover]
+# measured against the known truth
+measured = [
+  "score", "q_value", "p_value", "n_eff", "lag_hours", "entity_group", "related_group",
+  "explained_by", "observed", "expected",
+]
+measured_flags = ["indirect", "common_factor", "weather"]
+# computed again from the measured ones with the formulas of the base branch
+derived = [
+  "strength", "evidence", "nontriviality", "usefulness", "trivial_rule",
+  "action_category", "hidden", "rank",
+]
+derived_flags = ["same_area", "house_context", "trivial"]
+# an anomaly and a change point have a period of their own, a correlation has the window
+measured_of_events = ["period_start", "period_end"]
+# regular expressions of whole paths of the report, after the run they belong to
+report = [
+  'correlations\.\d+\.(findings|significance\..+)',
+  'anomalies\.(anomalies|change_points|significance\..+)',
+  'snapshot\.(findings|by_type\..+)',
+  'settings\.(correlation|anomal|changepoint)(?!.*window)\w+',
+]
