@@ -3,7 +3,7 @@
 The harness is the only client: it gives the model the tools of the branch and nothing
 else, runs the calls itself and stops when the server offers more than the branch may have.
 It runs on synthetic data only. The way to real data (consent of the maintainer for the
-source, frozen criteria) and the client of a paid API are not written yet.
+source, frozen criteria) is not written yet.
 """
 
 import asyncio

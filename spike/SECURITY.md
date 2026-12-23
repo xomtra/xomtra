@@ -20,6 +20,8 @@ they protect and must be tested before real data is read.
 | Writing to a source | read only accounts; the connector only sends `GET` to a fixed list of paths | planned |
 | A stolen token starts operations | an account that may only read the chosen reports, checked in a lab before real data | planned |
 | Forged or damaged answers of a source | checked against a contract: an unknown column or a wrong type is refused, size and rows are limited | planned |
+| The key of the model reaches another host, a log or a transcript | read from a file only its owner can read, one fixed address, no proxy, no redirect, errors without the text of the API | in place |
+| A model spends more than allowed | one request for each booking and no silent repeat; an answer of another model or with another price stops the run | in place |
 | Text of a source steers a model (prompt injection) | texts are data in marked fields, instructions come only from the server; no tool acts on them | planned |
 | Access across the sources | a joined result needs access to both sources | planned |
 | Secrets among the data | columns next to secrets are never read; a column without a confirmed meaning is shown to nobody | planned |
