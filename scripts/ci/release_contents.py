@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import ast
 import csv
+import hashlib
 import json
 import posixpath
 import re
@@ -354,6 +355,31 @@ def owners(files: Mapping[str, Any], read: Any) -> dict[str, str]:
     return owner
 
 
+def library(path: str, files: Mapping[str, Any], owner: dict[str, str], known: set[str]) -> bool:
+    """A file of a package from PyPI in its own place, also compiled: no RECORD names those."""
+    source = source_of(path)
+    package = owner.get(path) or (owner.get(source) if source in files else None)
+    return package in known and bool(PACKAGES_DIR.match(path))
+
+
+def unchanged(paths: list[str], files: Mapping[str, Any], read: Any) -> set[str]:
+    """Which of the paths are still what their Debian package brought: its checksums, those of
+    the settings in the record of all packages. /bin and /usr/bin count as one."""
+    sums = set()
+    for path in files:
+        if re.fullmatch(r"var/lib/dpkg/info/[^/]+\.md5sums", path):
+            sums |= set(re.findall(r"^([0-9a-f]{32}) +(\S.*)$", read(path).decode(), re.MULTILINE))
+        elif path == "var/lib/dpkg/status":
+            found = re.findall(r"^ /(\S+) ([0-9a-f]{32})\b", read(path).decode(), re.MULTILINE)
+            sums |= {(checksum, name) for name, checksum in found}
+    known = {(checksum, merged(name)) for checksum, name in sums}
+    return {
+        path
+        for path in paths
+        if (hashlib.md5(read(path), usedforsecurity=False).hexdigest(), merged(path)) in known
+    }
+
+
 def scan(files: Mapping[str, Any], read: Any, lock: str) -> tuple[list[str], dict[str, Items]]:
     """(violations, found items by package) of a file system: ``files`` are its paths
     without the leading slash, ``read`` returns the bytes of one. Loose files that belong
@@ -384,9 +410,14 @@ def scan(files: Mapping[str, Any], read: Any, lock: str) -> tuple[list[str], dic
             and (match or not (merged(path) in system or brought(source, read(path))))
         ):
             loose.add("/" + path)
-    for path in files:
-        others = owner.get(path) in known or merged(path) in system
-        if not (others or path.startswith("var/lib/dpkg/")) and forbidden(read(path), CONNECTOR):
+    named = [path for path in files if forbidden(read(path), CONNECTOR)]
+    debian = unchanged(named, files, read)
+    for path in named:
+        if not (
+            library(path, files, owner, known)
+            or path in debian
+            or re.fullmatch(r"var/lib/dpkg/(?:status|available)(?:-old)?", path)
+        ):
             wrong.append(f"/{path}: names what is forbidden")
     ours = {re.split(r"[/.]", name)[0] for name in own.values()}
     for path, name in own.items():
