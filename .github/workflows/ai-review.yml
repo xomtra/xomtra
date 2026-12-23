@@ -53,7 +53,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  UV_VERSION: "0.13.13"
+  UV_VERSION: "0.14.0"
 
 jobs:
   ai-review:
