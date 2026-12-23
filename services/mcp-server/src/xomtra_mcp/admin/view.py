@@ -21,7 +21,9 @@ class View:
     sign_out: bool = True  # no own session behind Ingress, HA signs the user in
     endpoint: str | None = None  # MCP endpoint guessed from the request (Ingress)
     lang: str = "en"  # GUI language (cs, de, en, nl, pl), see i18n.py
-    admin: bool = True  # the signed-in user is an admin; others see only their tokens
+    # The signed-in user is an admin (others see only their tokens). Only the route
+    # wrapper sets it, from the role; a view built without it is no admin (fail closed).
+    admin: bool = False
     # Causes of out-of-date data for the banner on every page (ADR 135 point 8).
     stale: tuple[str, ...] = ()
 

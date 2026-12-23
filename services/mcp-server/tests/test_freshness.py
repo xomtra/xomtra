@@ -680,7 +680,7 @@ def test_banner_only_for_admins_with_stale_data() -> None:
     from xomtra_mcp.admin import view
     from xomtra_mcp.admin.html import page
 
-    token = view.current.set(replace(view.View(), stale=("processing", "analysis")))
+    token = view.current.set(replace(view.View(), admin=True, stale=("processing", "analysis")))
     try:
         html = page("Overview", "<p>x</p>", "admin")
     finally:
