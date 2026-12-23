@@ -53,6 +53,9 @@ is a value every row of the set carries. The session function is
 - PostgreSQL numbers objects with one counter for the whole server. The numbers of a set hint
   at how many objects were made before it, foreign ones included; the stands are filled in the
   same order, so this is not compared.
+- It also numbers transactions for the whole server. The number is in system tables
+  (`relfrozenxid`, `pg_locks`), in functions, and as `xmin` on every row a role can read, so
+  how much is written elsewhere shows through while the sets share one server.
 
 - The attempts are a list, not a proof. New versions of DuckDB bring new functions.
 - `hidden.py` does not compare what already differs between two equal stands; it prints that

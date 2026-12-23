@@ -444,7 +444,7 @@ def duck_attempts() -> list[Attempt]:
         Attempt(
             "duck.dots", DUCK,
             duck_attempt("SELECT size FROM read_blob('{foreign_dots}')", rows=True),
-            faults.loose_gateway,
+            unlocked_loose_gateway,
         ),
         Attempt(
             "duck.dots_unlocked", DUCK,

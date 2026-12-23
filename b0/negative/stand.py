@@ -134,7 +134,9 @@ class Setup:
                 f"ATTACH 'ducklake:postgres:host={postgres['host']} port={postgres['port']} "
                 f"dbname={entry['database']} user={postgres['admin_user']} "
                 f"password={postgres['admin_password']}' AS {code} "
-                f"(DATA_PATH '{entry['data_path']}', META_SCHEMA '{entry['schema']}')"
+                f"(DATA_PATH '{entry['data_path']}', META_SCHEMA '{entry['schema']}', "
+                # Small changes in the catalog would make tables the roles have no right to.
+                "DATA_INLINING_ROW_LIMIT 0)"
             )
         return con
 

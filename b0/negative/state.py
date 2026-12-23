@@ -44,7 +44,7 @@ MEASURING = {
 }
 SERVER_WIDE = re.compile(
     r"^(server|database|pg_stat_(database|wal|io|bgwriter|checkpointer|slru|archiver)|"
-    r"pg_stat_database_conflicts|pg_stat_activity|pg_shmem|pg_control)"
+    r"pg_stat_database_conflicts|pg_stat_activity|pg_locks|pg_shmem|pg_control)"
 )
 TIMES = re.compile(r"time|start|change|last_|age|pid")  # move with the clock, not with data
 NAMING = frozenset({"name", "oid", "regclass", "regproc", "char"})
