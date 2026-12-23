@@ -1,0 +1,220 @@
+"""How old the data are that a role reads (ADR 135)."""
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import duckdb
+import pytest
+
+from hacore.lake import connect_local
+from xomtra_mcp.brief import MAX_SENTENCES, compose
+from xomtra_mcp.data import DataAccess
+from xomtra_mcp.freshness import (
+    STATES_QUIET_AFTER,
+    STATISTICS_AFTER,
+    Freshness,
+    Part,
+    describe,
+    judge,
+)
+from xomtra_mcp.policy import Access
+
+from .conftest import EXT, NOW
+from .test_data_tools import READER, call, server
+
+ALL_VIEWS = frozenset(
+    {"states", "statistics", "catalog_entity", "catalog_finding", "catalog_finding_weekly"}
+)
+
+
+def _access(views: frozenset[str] = ALL_VIEWS, deny: tuple[str, ...] = ()) -> Access:
+    return Access(
+        roles=("custom",),
+        tools=frozenset({"query_sql"}),
+        views=views,
+        max_rows=100,
+        known_views=ALL_VIEWS | {"entities", "catalog_drift"},
+        deny_entities=deny,
+    )
+
+
+def _at(shift: timedelta) -> Any:
+    return lambda: NOW + shift
+
+
+# ---- thresholds (point 2) --------------------------------------------------------
+
+
+def test_quiet_home_with_current_statistics_is_not_stale() -> None:
+    now = NOW
+    raw = {
+        "states": Part("ok", now - timedelta(hours=6)),
+        "statistics": Part("ok", now - timedelta(hours=2)),
+    }
+    parts = judge(raw, now)
+    assert parts["states"].status == "ok"
+    assert parts["statistics"].status == "ok"
+    raw["states"] = Part("ok", now - STATES_QUIET_AFTER - timedelta(minutes=1))
+    assert judge(raw, now)["states"].status == "stale"
+
+
+def test_states_stale_after_two_hours_when_statistics_lag() -> None:
+    now = NOW
+    raw = {
+        "states": Part("ok", now - timedelta(hours=3)),
+        "statistics": Part("ok", now - STATISTICS_AFTER - timedelta(minutes=1)),
+    }
+    parts = judge(raw, now)
+    assert parts["statistics"].status == "stale"
+    assert parts["states"].status == "stale"
+
+
+def test_one_missed_hourly_run_is_not_stale() -> None:
+    # period_start is the start of the hour; one missed run at :07 is about 3 h 7 min.
+    raw = {"statistics": Part("ok", NOW - timedelta(hours=3, minutes=7))}
+    assert judge(raw, NOW)["statistics"].status == "ok"
+
+
+def test_describe_is_fixed_text_rounded() -> None:
+    parts = {
+        "statistics": Part("stale", NOW - timedelta(hours=5, minutes=20)),
+        "states": Part("stale", NOW - timedelta(days=14), beyond=True),
+        "analysis": Part("ok", NOW - timedelta(hours=3)),
+    }
+    out = describe(parts, NOW)
+    assert out["status"] == "stale"
+    assert out["parts"]["statistics"] == {"status": "stale", "age": "5 hours"}
+    assert out["parts"]["states"]["age"] == "more than 14 days"
+    assert out["note"] == (
+        "Data may be out of date: no new state change was stored for more than 14 days; "
+        "no new hourly statistics were stored for 5 hours."
+    )
+    assert "T" not in str(out["parts"])  # no timestamps, only rounded ages
+
+
+def test_describe_unknown_and_not_yet() -> None:
+    out = describe({"states": Part("unknown"), "analysis": Part("not_yet")}, NOW)
+    assert out["status"] == "unknown"
+    assert out["note"] == "How current the data are could not be checked."
+    assert describe({"analysis": Part("not_yet")}, NOW) == {
+        "status": "ok",
+        "parts": {"analysis": {"status": "not_yet"}},
+    }
+
+
+# ---- reading through the role's views (point 3) ----------------------------------
+
+
+def test_fresh_lake_is_ok_and_no_field(data: DataAccess) -> None:
+    fresh = Freshness(data, clock=_at(timedelta(minutes=1)))
+    parts = fresh.parts(_access())
+    assert set(parts) == {"states", "statistics", "analysis", "catalog", "weekly"}
+    assert {p.status for p in parts.values()} == {"ok"}
+    assert fresh.field(_access(), ("states", "statistics", "analysis")) is None
+
+
+def test_times_come_only_from_rows_the_role_sees(data: DataAccess) -> None:
+    clock = _at(timedelta(minutes=1))
+    everything = Freshness(data, clock=clock).parts(_access())["states"]
+    hidden = Freshness(data, clock=clock).parts(_access(deny=("binary_sensor.*", "person.*")))[
+        "states"
+    ]
+    # The door (hidden here) changed at NOW; the role sees only sensor.temp an hour earlier.
+    assert everything.last == NOW
+    assert hidden.last == NOW - timedelta(hours=1)
+
+
+def test_times_of_views_outside_the_role_are_left_out(data: DataAccess) -> None:
+    fresh = Freshness(data, clock=_at(timedelta(days=3)))
+    parts = fresh.parts(_access(views=frozenset({"states"})))
+    assert set(parts) == {"states"}
+    field = fresh.field(_access(views=frozenset({"states"})), ("states", "analysis"))
+    assert field is not None
+    assert set(field["parts"]) == {"states"}
+
+
+def test_lagging_lake_fills_the_field(data: DataAccess) -> None:
+    fresh = Freshness(data, clock=_at(timedelta(hours=40)))
+    field = fresh.field(_access(), ("analysis",))
+    assert field is not None
+    assert field["status"] == "stale"
+    assert field["note"].startswith("Data may be out of date: the daily analysis has not run")
+
+
+def test_values_from_the_future_are_ignored(data: DataAccess) -> None:
+    clock = _at(timedelta(days=-1))
+    states = Freshness(data, clock=clock).parts(_access())["states"]
+    assert states.last is not None
+    assert states.last <= clock() + timedelta(minutes=5)
+
+
+def test_empty_lake_is_not_yet(tmp_path: Path) -> None:
+    catalog, path = str(tmp_path / "c.ducklake"), str(tmp_path / "data") + "/"
+    connect_local(catalog, path, extension_dir=EXT).close()
+    empty = DataAccess.local(catalog, path, extension_dir=EXT)
+    try:
+        parts = Freshness(empty).parts(_access())
+    finally:
+        empty.close()
+    assert {p.status for p in parts.values()} == {"not_yet"}
+    assert describe(parts, NOW)["status"] == "ok"
+
+
+class _Broken:
+    @contextmanager
+    def role_cursor(self, access: Access) -> Iterator[Any]:
+        raise duckdb.IOException("storage down")
+        yield  # pragma: no cover
+
+
+def test_read_failure_is_unknown_and_cached() -> None:
+    fresh = Freshness(_Broken())
+    field = fresh.field(_access(), ("states",))
+    assert field is not None
+    assert field["status"] == "unknown"
+
+
+# ---- MCP (point 5) and get_brief (point 6) ---------------------------------------
+
+
+async def test_server_info_carries_freshness_of_the_role(data: DataAccess) -> None:
+    result = await call(server(data, READER), "server_info")
+    assert result["data_freshness"]["status"] == "ok"
+    assert "states" in result["data_freshness"]["parts"]
+
+
+async def test_data_tool_has_no_field_while_current(data: DataAccess) -> None:
+    result = await call(server(data, READER), "query_sql", sql="SELECT 1 AS x")
+    assert "data_freshness" not in result
+
+
+def test_brief_warnings_always_fit() -> None:
+    findings = [{"finding_type": "anomaly", "entity_name": f"E{i}", "score": 3.0} for i in range(5)]
+    sentences = compose(
+        findings,
+        {"anomaly": 5},
+        period="day",
+        last_run=NOW - timedelta(days=3),
+        now=NOW,
+        states_age=timedelta(hours=5),
+    )
+    assert len(sentences) <= MAX_SENTENCES
+    assert sentences[-2] == "The last analysis ran 3 days ago, so this may be out of date."
+    assert sentences[-1] == "Home data may be out of date: nothing new was stored for 5 hours."
+
+
+def test_brief_without_warnings_unchanged() -> None:
+    sentences = compose([], {}, period="day", last_run=NOW, now=NOW)
+    assert sentences == ["Nothing new or unusual in the last day."]
+
+
+@pytest.mark.parametrize("hours", [1, 49])
+def test_brief_states_age_units(hours: int) -> None:
+    sentences = compose(
+        None, {}, period="day", last_run=None, now=NOW, states_age=timedelta(hours=hours)
+    )
+    unit = "1 hour" if hours == 1 else "2 days"
+    assert sentences[-1].endswith(f"for {unit}.")

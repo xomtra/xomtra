@@ -273,6 +273,11 @@ class DataAccess:
 
     # ---- per-call cursor -----------------------------------------------------------
 
+    def role_cursor(self, access: Access) -> Any:
+        """A cursor with only the caller's views, for fixed internal SQL that must not
+        see more than the role (ADR 135)."""
+        return self._cursor(access)
+
     @contextmanager
     def _cursor(self, access: Access) -> Iterator[duckdb.DuckDBPyConnection]:
         cur = self._con.cursor()
@@ -831,7 +836,14 @@ class DataAccess:
 
             return self._timed(cur, run)
 
-    def get_brief(self, access: Access, *, period: str = "day", now: datetime | None = None) -> Row:
+    def get_brief(
+        self,
+        access: Access,
+        *,
+        period: str = "day",
+        now: datetime | None = None,
+        states_age: timedelta | None = None,
+    ) -> Row:
         """Spoken briefing (ADR 126 point H): what the analysis found new in the period,
         read only from the caller's filtered views. Without the view catalog_finding the
         briefing mentions no finding (H3); the rows read are capped by the role."""
@@ -865,7 +877,9 @@ class DataAccess:
             findings, counts = self._timed(cur, run)
         # The time of the last run only accompanies findings the role may read.
         last_run = self._last_run_at() if findings is not None else None
-        sentences = brief.compose(findings, counts, period=period, last_run=last_run, now=now)
+        sentences = brief.compose(
+            findings, counts, period=period, last_run=last_run, now=now, states_age=states_age
+        )
         return {
             "period": period,
             "since": since.isoformat(),
