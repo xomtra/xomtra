@@ -111,11 +111,25 @@ def test_a_value_that_many_have_proves_nothing(db: duckdb.DuckDBPyConnection) ->
     assert link(db) == []
 
 
+def test_a_value_that_many_of_the_cmdb_have_proves_nothing(db: duckdb.DuckDBPyConnection) -> None:
+    small(
+        db,
+        [(1, "host.example.org", "127.0.0.1")],
+        [(f"CI{n}", f"other-{n}.example.org", None, "127.0.0.1") for n in range(6)],
+    )
+    assert link(db) == []
+
+
 def test_an_address_as_a_name_is_no_name(db: duckdb.DuckDBPyConnection) -> None:
     small(
         db,
-        [(1, "192.0.2.1", None), (2, None, None), (3, "", " ")],
-        [("CI1", None, "192.0.2.77", None), ("CI2", None, None, None), ("CI3", "", "", "")],
+        [(1, "192.0.2.1", None), (2, None, None), (3, "", " "), (4, "::ffff:192.0.2.1", None)],
+        [
+            ("CI1", None, "192.0.2.77", None),
+            ("CI2", None, None, None),
+            ("CI3", "", "", ""),
+            ("CI4", None, "::ffff:192.0.2.77", None),
+        ],
     )
     assert link(db) == []
 
