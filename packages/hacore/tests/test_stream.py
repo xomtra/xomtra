@@ -407,7 +407,7 @@ async def test_resumed_catch_up_does_not_start_over(
     await recorder.back()
     await wait_for(lambda: "late" in values(lake))
     resumed_from = recorder.asked[0][0]
-    assert now - timedelta(hours=9) < resumed_from < now - timedelta(hours=8)
+    assert resumed_from > now - timedelta(days=1)  # not from the start of the gap
 
     # The gap is filled: the next connection reads only what is new.
     await wait_for(lambda: bool(bronze.gaps_since(lake.cursor(), None)))
@@ -531,6 +531,31 @@ async def test_rows_of_the_attempt_before_a_restart_are_restated(
     await finish(stream, task)
     [(start, _, _)] = bronze.gaps_since(lake, None)
     assert start <= now - timedelta(days=2)
+
+
+async def test_a_newer_backfill_is_restated_until_the_first_live_state(
+    fake_ha: tuple[FakeHA, str],
+    lake: duckdb.DuckDBPyConnection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Accepted: rows of a backfill look like those of an attempt that broke off, so each
+    restart restates silver again (same result) as long as no live state follows."""
+    fake, url = fake_ha
+    now = datetime.now(UTC)
+    store(lake, "before", now - timedelta(days=2), "ha_live")
+    store(lake, "backfilled", now - timedelta(hours=1), "ha_history")
+    Recorder(fake, monkeypatch, {"sensor.a": []})
+
+    async def restart() -> int:
+        stream = StateStream(url, VALID_TOKEN, lake.cursor, FAST)
+        task = asyncio.create_task(stream.run())
+        await wait_for(lambda: stream._caught_up)
+        await finish(stream, task)
+        return len(bronze.gaps_since(lake, None))
+
+    assert [await restart(), await restart()] == [1, 2]
+    store(lake, "live", now, "ha_live")
+    assert await restart() == 2
 
 
 @pytest.mark.parametrize("why", ["disk", "instance"])

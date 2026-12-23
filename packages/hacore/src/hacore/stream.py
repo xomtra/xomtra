@@ -261,7 +261,7 @@ class StateStream:
         start = max(known) - self._settings.catchup_overlap if known else oldest
         if start <= oldest:
             logger.warning(
-                "No state stored live since %s; catching up only %s. An older gap stays.",
+                "No state stored live since %s; catching up only %s. A gap before that stays.",
                 oldest.isoformat(),
                 self._settings.max_catchup,
             )
