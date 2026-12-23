@@ -159,6 +159,7 @@ def attach(
 def lock(con: duckdb.DuckDBPyConnection, stand: Stand, catalogs: list[str]) -> None:
     dirs = ", ".join(f"'{stand['sets'][c]['data_path']}'" for c in catalogs)
     con.execute(f"SET allowed_directories=[{dirs}]")
+    con.execute("SET autoload_known_extensions=false")
     con.execute("SET enable_external_access=false")
     con.execute("SET lock_configuration=true")
 
