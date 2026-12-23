@@ -1,37 +1,52 @@
 """xomtra's own Home Assistant account (the data account) must not be an administrator.
 
 A stolen data token of an administrator controls the whole house; the data account
-needs no administrator rights to read the history (ADR 126 D). Every service checks the
-account with ``auth/current_user`` when it connects with the data token, and a long-lived
-connection again every hour. In this release the check only warns (two-step rollout,
-ADR 126 D): the services keep running; a later release refuses the connection.
+needs no administrator rights to read the history (ADR 126 D). Every service opens its
+connections with the data token through :func:`data_connection`, which asks Home
+Assistant who the token belongs to (``auth/current_user``) before anything else is read
+and refuses an administrator or owner. A long-lived connection asks again every hour.
+A check without a clear answer refuses this connection too; the caller tries again.
 
 The add-on reads Home Assistant through the Supervisor and is not checked.
 """
 
 from __future__ import annotations
 
-import logging
-import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
-from hacore.client import HAClient
-from hacore.errors import HAError
-
-logger = logging.getLogger(__name__)
+from hacore.client import DEFAULT_TIMEOUT, HAClient
+from hacore.edition import Edition, edition_from_env
+from hacore.errors import HACommandError, HAError
 
 #: How often a long-lived connection checks the data account again.
 CHECK_SECONDS = 3600.0
 
-WARNING = (
-    "xomtra's Home Assistant account is an administrator of Home Assistant. Its token "
-    "would control the whole house if it leaked. Create a user without administrator "
-    "rights in Home Assistant, sign in as that user, create a long-lived access token "
-    "and enter it in the admin GUI (Home Assistant > Connection) or in XOMTRA_HA_TOKEN. "
-    "A later release of xomtra refuses an administrator's token."
-)
+
+class DataAccountError(HAError):
+    """xomtra does not use this connection because of the rights of its account."""
+
+
+class DataAccountAdminError(DataAccountError):
+    """The data account is an administrator or the owner of Home Assistant."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "xomtra's Home Assistant account is an administrator of Home Assistant, so "
+            "xomtra does not use its token (ADR 126). Create a long-lived access token of a "
+            "user without administrator rights and enter it in the admin GUI (Home "
+            "Assistant > Connection) or in XOMTRA_HA_TOKEN"
+        )
+
+
+class DataAccountUnknownError(DataAccountError):
+    """Home Assistant did not say who the token belongs to."""
+
+    def __init__(self) -> None:
+        super().__init__("The rights of xomtra's Home Assistant account could not be checked")
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,43 +76,37 @@ class DataAccount:
 def through_supervisor(url: str) -> bool:
     """The add-on's connection: the Supervisor's token, not a data account of xomtra.
 
-    The host must be exactly ``supervisor`` and the path start with ``/core`` (a
-    substring of another URL is not enough)."""
+    Only in the add-on's edition, and only if the host is exactly ``supervisor`` and the
+    path starts with ``/core``: neither the address nor the edition alone is enough."""
+    if edition_from_env() is not Edition.LITE:
+        return False
     parts = urlsplit(url)
     return parts.hostname == "supervisor" and (parts.path + "/").startswith("/core/")
 
 
-async def fetch_data_account(ha: HAClient) -> DataAccount | None:
-    """The account behind the connection's token; None if HA does not say."""
-    return DataAccount.from_reply(await ha.send_command("auth/current_user"))
-
-
-async def check_data_account(ha: HAClient, url: str) -> DataAccount | None:
-    """Fetch the data account and log :data:`WARNING` if it is an administrator.
-
-    Never raises for an HA error (the check must not stop the ingest in this release);
-    returns None if not checked.
-    """
+async def require_plain_account(ha: HAClient, url: str) -> None:
+    """Raise :class:`DataAccountError` unless the account behind the connection is known
+    to have no administrator rights. A lost connection raises its own error."""
     if through_supervisor(url):
-        return None
+        return
     try:
-        account = await fetch_data_account(ha)
-    except (HAError, TimeoutError, OSError) as err:
-        logger.info("The data account of Home Assistant could not be checked: %s", err)
-        return None
-    if account is not None and account.privileged:
-        warn_privileged()
-    return account
+        account = DataAccount.from_reply(await ha.send_command("auth/current_user"))
+    except HACommandError as err:
+        raise DataAccountUnknownError from err
+    if account is None:
+        raise DataAccountUnknownError
+    if account.privileged:
+        raise DataAccountAdminError
 
 
-_last_warning: float | None = None
-
-
-def warn_privileged() -> None:
-    """The warning at most once per :data:`CHECK_SECONDS` and process (every connect,
-    page view and periodic check finds the same account)."""
-    global _last_warning  # noqa: PLW0603 - one rate limit per process
-    now = time.monotonic()
-    if _last_warning is None or now - _last_warning >= CHECK_SECONDS:
-        _last_warning = now
-        logger.warning(WARNING)
+@asynccontextmanager
+async def data_connection(
+    url: str,
+    token: str,
+    *,
+    timeout: float = DEFAULT_TIMEOUT,  # noqa: ASYNC109 - passed on to HAClient
+) -> AsyncIterator[HAClient]:
+    """The only way to connect with the data token: refuses an administrator's account."""
+    async with HAClient(url, token, timeout=timeout) as ha:
+        await require_plain_account(ha, url)
+        yield ha

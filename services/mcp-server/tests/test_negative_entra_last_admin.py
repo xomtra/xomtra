@@ -449,13 +449,15 @@ def _renewed(pg: Pg) -> bool:
 async def _sync(pg: Pg, monkeypatch: pytest.MonkeyPatch, reply: Any) -> Any:
     """The admin GUI's own path: AdminApp.sync_directory with its HAUserDirectory and
     list_ha_users against a fake HA reply, into the real PostgresAccessStore."""
-    monkeypatch.setattr(ha_auth, "HAClient", FakeHAClient)
+    # Only behind Ingress the 5-minute listing runs (ADR 126 D, release N+1).
+    monkeypatch.setattr(ha_auth, "data_connection", FakeHAClient)
     FakeHAClient.reply = reply
 
     async def connection() -> tuple[str, str]:
         return "http://ha.invalid", "t"
 
-    app = AdminApp(_ha_settings(), data=None, audit=MemoryAuditSink(), access=_stale(pg))
+    settings = _ha_settings(auth_mode="ingress")
+    app = AdminApp(settings, data=None, audit=MemoryAuditSink(), access=_stale(pg))
     app._directory = ha_auth.HAUserDirectory(connection, cache_seconds=0)
     return await app.sync_directory()
 

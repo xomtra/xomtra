@@ -31,7 +31,12 @@ import duckdb
 
 from hacore import bronze
 from hacore.client import HAClient
-from hacore.data_account import CHECK_SECONDS, check_data_account
+from hacore.data_account import (
+    CHECK_SECONDS,
+    DataAccountAdminError,
+    data_connection,
+    require_plain_account,
+)
 from hacore.errors import HAAuthError, HAError
 from hacore.exclusions import DEFAULT_LABELS, ExclusionLabels, fetch_no_ingest
 from hacore.ha_instance import (
@@ -125,7 +130,12 @@ class StateStream:
             except DiskLowError:
                 logger.warning("Stream paused: the lake's disk is too full")
                 continue
-            except (InstanceMismatchError, DataResetError, InstanceStoreError) as err:
+            except (
+                InstanceMismatchError,
+                DataResetError,
+                InstanceStoreError,
+                DataAccountAdminError,
+            ) as err:
                 # Nothing is written until the connection is fixed or the data reset.
                 logger.warning("Stream paused: %s", err)
                 self._buffer.clear()
@@ -169,10 +179,9 @@ class StateStream:
         """One connection lifetime: subscribe, catch up, flush until disconnect/stop."""
         if self._resolve is not None:
             self._url, self._token = await asyncio.to_thread(self._resolve)
-        async with HAClient(self._url, self._token) as ha:
+        async with data_connection(self._url, self._token) as ha:
             if self._gate is not None:
                 await verify_connection(self._gate, ha, self._url)
-            await check_data_account(ha, self._url)
             unsubscribe = await ha.subscribe_events(self._on_event, "state_changed")
             try:
                 await self._refresh_exclusions(ha)
@@ -262,7 +271,7 @@ class StateStream:
                 await self._refresh_exclusions(ha)
                 last_refresh = now
             if now - last_account >= s.account_check:
-                await check_data_account(ha, self._url)
+                await require_plain_account(ha, self._url)
                 last_account = now
             if len(self._buffer) >= s.max_buffer or now - last_flush >= s.flush_interval:
                 await self._flush()

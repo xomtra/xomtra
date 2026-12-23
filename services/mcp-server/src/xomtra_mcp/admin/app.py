@@ -54,7 +54,6 @@ from hacore.analysis_settings import (
     Value,
 )
 from hacore.confidence import NO_PRESENCE
-from hacore.data_account import warn_privileged
 from hacore.ha_connection import HAConnection, StoreError, normalize_url, seal, unseal
 from hacore.ha_connection import save as save_connection
 from hacore.ha_instance import Identity, InstanceStoreError
@@ -258,26 +257,18 @@ def connection_error(ha: dict[str, Any]) -> str:
     )
 
 
-def data_account_warning(ha: dict[str, Any]) -> str:
-    """ADR 126 D: xomtra's own HA account must not be an administrator (warned for now,
-    refused by a later release); empty when it is not or was not checked."""
-    if "data_admin" in ha and ha["data_admin"] is None:
-        return (
-            "<p class=warn>xomtra could not check the rights of its Home Assistant "
-            "account (it must have no administrator rights).</p>"
-        )
+def data_account_help(ha: dict[str, Any]) -> str:
+    """ADR 126 D: the way out when xomtra refused an administrator's token (the reason
+    is the connection's error); empty otherwise."""
     if not ha.get("data_admin"):
         return ""
     return (
-        "<p class=bad>xomtra's Home Assistant account is an administrator of Home "
-        "Assistant. Its token would control the whole house if it leaked, and xomtra "
-        "needs no administrator rights to read the history. A later release refuses "
-        "this token.</p>"
         "<p>In Home Assistant, create a user without administrator rights, sign in as "
-        "that user, create a long-lived access token in its profile (Security) and "
-        "enter it here instead (Home Assistant &gt; Connection, or "
-        "<code>XOMTRA_HA_TOKEN</code> in .env). The list of Home Assistant users is "
-        "then refreshed when an administrator of Home Assistant signs in here.</p>"
+        "that user and create a long-lived access token in its profile (Security). Enter "
+        "it on the page Home Assistant, Connection; if the connection is set in .env, "
+        "change XOMTRA_HA_TOKEN there and restart xomtra. Until then xomtra collects "
+        "nothing new; the stored data stay. Afterwards it loads what Home Assistant "
+        "still has in its history (10 days by default).</p>"
     )
 
 
@@ -1076,7 +1067,11 @@ class AdminApp:
         elif ha.get("ok"):
             ha_card = ("Home Assistant", ha_host(conn.url if conn else None), "ok")
         else:
-            ha_card = ("Home Assistant", "unreachable", "bad")
+            ha_card = (
+                "Home Assistant",
+                "refused" if ha.get("data_admin") else "unreachable",
+                "bad",
+            )
         disk = self._disk()
         body = cards(
             [
@@ -1097,7 +1092,7 @@ class AdminApp:
         )
         if ha.get("error"):
             body += connection_error(ha)
-        body += data_account_warning(ha)
+        body += data_account_help(ha)
         body += await self._directory_age_warning()
         body = self._instance_banner(await self.reset.state()) + body
         if disk and disk[1]:
@@ -1134,7 +1129,7 @@ class AdminApp:
         elif ha.get("ok"):
             state = ("Home Assistant", "reachable", "ok")
         else:
-            state = ("Home Assistant", "unreachable", "bad")
+            state = ("Home Assistant", "refused" if ha.get("data_admin") else "unreachable", "bad")
         body = cards(
             [
                 state,
@@ -1144,7 +1139,7 @@ class AdminApp:
         )
         if ha.get("error"):
             body += connection_error(ha)
-        body += data_account_warning(ha)
+        body += data_account_help(ha)
         if self.ingress:
             body += (
                 "<p class=muted>The add-on reaches this Home Assistant through the "
@@ -2428,8 +2423,7 @@ class AdminApp:
         return (
             "<p class=muted>xomtra reads the users of Home Assistant whenever an "
             "administrator of Home Assistant signs in here: removed or deactivated users "
-            "and changed administrator rights take effect then (while xomtra's own Home "
-            "Assistant account is still an administrator, also every 5 minutes). Last read: "
+            "and changed administrator rights take effect then. Last read: "
             f"<strong>{e(str(read))}</strong>.</p>"
             if listed
             else "<p class=warn>xomtra does not see the users of Home Assistant: no "
@@ -3074,7 +3068,7 @@ class AdminApp:
         return (
             (f"<p class=bad>{e(error)}</p>" if error else "")
             + "<p>xomtra reads your Home Assistant with a long-lived access token of its own"
-            " user. In Home Assistant, create a user for xomtra (it does not need to be an"
+            " user. In Home Assistant, create a user for xomtra (it must not be an"
             " administrator), sign in as that user and create a long-lived access token on"
             " its profile page (Security tab).</p>"
             f"<form class=filters method=post action='{prefix()}{setup.PATH}'>"
@@ -3184,11 +3178,13 @@ class AdminApp:
             body = self._setup_form(code, current, error)
             return HTMLResponse(page(title, body, who), 400, headers=self.headers)
         ha = await status.ha_status(url, token)
-        if not ha.get("ok") and not stored and (with_port := _default_ha_port(url)):
+        if not (ha.get("ok") or ha.get("data_admin") or stored) and (
+            with_port := _default_ha_port(url)
+        ):
             # Without a port the address means 80/443, where often something else answers
             # (and may even refuse the token); Home Assistant itself listens on 8123.
             retry = await status.ha_status(with_port, token)
-            if retry.get("ok"):
+            if retry.get("ok") or retry.get("data_admin"):
                 url, ha = with_port, retry
             else:
                 ha["hint"] = (
@@ -3196,8 +3192,11 @@ class AdminApp:
                     "8123, for example http://192.168.1.10:8123."
                 )
         if not ha.get("ok"):
-            await self._setup_refused(user, url, "error", str(ha.get("error") or "not reached"))
-            body = connection_error(ha) + self._setup_form(code, current, None)
+            outcome = "denied" if ha.get("data_admin") else "error"
+            await self._setup_refused(user, url, outcome, str(ha.get("error") or "not reached"))
+            body = (
+                connection_error(ha) + data_account_help(ha) + self._setup_form(code, current, None)
+            )
             return HTMLResponse(page(title, body, who), 400, headers=self.headers)
         actor = self._setup_actor(user)
         refused = await self._setup_instance(url, token, ha, actor, code=code, current=current)
@@ -3225,7 +3224,6 @@ class AdminApp:
         )
         body = (
             "<p class=ok>Home Assistant is connected.</p>"
-            + data_account_warning(ha)
             + cards(
                 [
                     ("Home Assistant", ha_host(url), "ok"),
@@ -3731,15 +3729,16 @@ class AdminApp:
     async def sync_directory(self) -> int | None:
         """Record HA's users for the MCP server, which holds no HA token (ADR 098).
 
-        Needs xomtra's HA connection to be an administrator (``config/auth/list``);
-        otherwise (or with HA unreachable) nothing changes and None is returned.
+        Only behind Ingress, where the Supervisor's token lists them; elsewhere xomtra's
+        own account is no administrator (ADR 126 D) and the list comes from the sign-ins
+        of HA's administrators. Otherwise (or with HA unreachable) nothing changes and
+        None is returned.
         """
+        if not self.ingress:
+            return None
         users = await self._directory.users()
         if not users:
             return None
-        if self.settings.auth_mode == "ha":
-            # Only an administrator's token lists the users (ADR 126 D, warned for now).
-            warn_privileged()
         return await self._record_directory(users)
 
     async def _record_directory(self, users: dict[str, DirectoryUser]) -> int | None:
