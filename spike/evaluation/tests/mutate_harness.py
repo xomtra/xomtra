@@ -1,4 +1,4 @@
-"""Seeded faults of the ledger and the harness: does an independent test see each one?
+"""Seeded faults of the client, the ledger and the harness: does an independent test see each one?
 
     uv run python spike/evaluation/tests/mutate_harness.py
 
@@ -13,8 +13,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).parents[3]
+CLIENT = "spike/evaluation/anthropic_api.py"
 BUDGET, HARNESS = "spike/evaluation/budget.py", "spike/evaluation/harness.py"
 TESTS = {
+    CLIENT: "spike/evaluation/tests/test_anthropic_api_negative.py",
     BUDGET: "spike/evaluation/tests/test_budget_negative.py",
     HARNESS: "spike/evaluation/tests/test_harness_negative.py",
 }
@@ -24,6 +26,78 @@ TOTAL = " or self.spent() + more > self._total"
 WHOLE = "whole = type(number) is int and type(amount) is int"
 NEW_PRICE = "self._entries[number][::2] == (phase, False)"
 FAULTS = [
+    (CLIENT, "mode & 0o077", "mode & 0o044"),
+    (CLIENT, "mode & 0o077", "mode & 0o066"),
+    (CLIENT, "os.fstat(file.fileno())", "os.lstat(path)"),
+    (
+        CLIENT,
+        '    if not KEY.fullmatch(key):\n        raise RunInvalid("the file does',
+        '    if not KEY.match(key):\n        raise RunInvalid("the file does',
+    ),
+    (
+        CLIENT,
+        '        if not KEY.fullmatch(key):\n            raise RunInvalid("not a',
+        '        if not KEY.search(key):\n            raise RunInvalid("not a',
+    ),
+    (
+        CLIENT,
+        '"the file does not hold a key of the Messages API"',
+        'f"the file does not hold a key: {key}"',
+    ),
+    (CLIENT, "if HEADERS in os.environ:", "if os.environ.get(HEADERS):"),
+    (CLIENT, "setLevel(logging.WARNING)", "setLevel(logging.DEBUG)"),
+    (CLIENT, "trust_env=False", "trust_env=True"),
+    (CLIENT, "follow_redirects=False", "follow_redirects=True"),
+    (CLIENT, "base_url=ADDRESS", "base_url=None"),
+    (CLIENT, "max_retries=0", "max_retries=1"),
+    (CLIENT, "            api_key=key,\n", "            api_key=None,\n"),
+    (
+        CLIENT,
+        "        self._client = anthropic",
+        "        self.key = key\n        self._client = anthropic",
+    ),
+    (
+        CLIENT,
+        "self._client.messages.count_tokens(**_prompt(request))",
+        "self._client.messages.count_tokens(**_prompt(request) | {'system': ''})",
+    ),
+    (CLIENT, "max_tokens=request.max_output", "max_tokens=request.max_output * 2"),
+    (CLIENT, '            service_tier="standard_only",\n', ""),
+    (CLIENT, '            inference_geo="global",  # another place has another price\n', ""),
+    (CLIENT, "if not isinstance(message, anthropic.types.Message):", "if False:"),
+    (CLIENT, 'answer.get("model") != MODEL', 'answer.get("model") == "claude-opus-5-6"'),
+    (
+        CLIENT,
+        'answer.get("model") != MODEL',
+        'not str(answer.get("model")).startswith("claude-haiku")',
+    ),
+    (CLIENT, 'answer.get("model") != MODEL', 'str(answer.get("model")).lower() != MODEL'),
+    (CLIENT, '"model": MODEL,', '"model": os.environ.get("ANTHROPIC_MODEL", MODEL),'),
+    (CLIENT, '{"type": "ephemeral"}', '{"type": "ephemeral", "ttl": "1h"}'),
+    (
+        CLIENT,
+        '{None, "standard"},\n        "another speed"',
+        '{None, "standard", "batch"},\n        "another speed"',
+    ),
+    (CLIENT, '{None, "global", "not_available"}', '{None, "global", "not_available", "eu"}'),
+    (
+        CLIENT,
+        'any((usage.get("server_tool_use") or {}).values())',
+        '(usage.get("server_tool_use") or {}).get("web_search_requests")',
+    ),
+    (CLIENT, "if any(type(count) is not int for count in counts.values()):", "if False:"),
+    (
+        CLIENT,
+        'error = ConnectionError("no connection to the API")',
+        'error = RunInvalid("no connection to the API")',
+    ),
+    (CLIENT, "_word(err.request_id)", "err.request_id"),
+    (CLIENT, "_word(err.type)", "err.type"),
+    (CLIENT, "{408, 429}", "{408}"),
+    (CLIENT, "SERVER_ERROR = {408, 429}, 500", "SERVER_ERROR = {408, 429}, 501"),
+    (CLIENT, "SERVER_ERROR = {408, 429}, 500", "SERVER_ERROR = {408, 429}, 400"),
+    (CLIENT, "\\w{1,64}", ".{1,64}"),
+    (CLIENT, ", ValueError, TypeError) as err", ", TypeError) as err"),
     (BUDGET, LIMIT, "self.spent(phase) + more > self._total"),
     (BUDGET, LIMIT, "self.spent(phase) + more >= self._limits[phase]"),
     (BUDGET, LIMIT, "self.spent(phase) > self._limits[phase]"),
