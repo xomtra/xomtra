@@ -34,7 +34,7 @@ or of computed results for the new sources, and a result holds only for the meas
 - Test questions come from the maintainer, never from a query an AI wrote. They are not in
   this repository and no AI session has them. Before the first run their fingerprints are
   published here: SHA-256 over a secret salt and the canonical form (UTF-8 JSON, sorted
-  keys, LF), one for the set and one for each verified answer. The salt
+  keys, no spaces, LF), one for the set and one for each verified answer. The salt
   comes from a random generator (`openssl rand -hex 32`), never from a phrase.
 - A machine grades: a number with unit and tolerance, a category, a set of identifiers,
   yes or no, a cause (what, which event, when), or "cannot". Free text is not graded, so
