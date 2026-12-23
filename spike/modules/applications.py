@@ -1,0 +1,82 @@
+"""Which applications have no valid backup: the CMDB says what an application needs, the
+backup server says what is backed up.
+
+Works on ``applications``, ``application_items`` and ``items`` of the CMDB and on the results
+of ``links.link`` and ``jobs``. The state of a server at one moment:
+
+- ``met``: linked to a client whose recovery point is as fresh as its plan asks;
+- ``no_link``, ``no_backup``, ``broken``: it has no valid backup;
+- ``link_to_confirm``, ``no_rpo``, ``no_ci``: not known. A person has to confirm which client
+  it is, its plan does not say how old a backup may be, or the CMDB does not have the server.
+
+An application is ``invalid`` when one of its servers has no valid backup, else ``unknown``
+when one is not known or the CMDB names no server at all, else ``valid``. It is
+``not_concerned`` when it is not active or none of its servers has to be backed up. Only
+active servers that need a backup count: a good answer must not hide that something is not
+known, and a server nobody has to back up is no finding.
+"""
+
+import duckdb
+
+from spike.modules.episodes import Row, rows
+from spike.modules.jobs import SUMMARY
+
+SERVERS = """
+CREATE OR REPLACE TEMP TABLE application_servers AS
+WITH proof AS (
+    -- One CI can have several proposed clients, but only one that is linked.
+    SELECT ci_id, any_value(client_id) FILTER (WHERE state = 'linked') AS client_id
+    FROM links GROUP BY ci_id
+)
+SELECT a.app_id, m.ci_id, s.client_id,
+    CASE
+        WHEN i.ci_id IS NULL THEN 'no_ci'
+        WHEN p.ci_id IS NULL THEN 'no_link'
+        WHEN p.client_id IS NULL THEN 'link_to_confirm'
+        ELSE s.rpo
+    END AS state
+FROM applications a
+JOIN application_items m USING (app_id)
+LEFT JOIN items i ON i.ci_id = m.ci_id
+LEFT JOIN proof p ON p.ci_id = m.ci_id
+LEFT JOIN client_state s ON s.client_id = p.client_id
+WHERE a.status = 'active'
+    AND (i.ci_id IS NULL OR (i.status = 'active' AND i.backup_required))
+"""
+
+STATES = """
+SELECT a.app_id,
+    CASE
+        WHEN a.status IS DISTINCT FROM 'active' THEN 'not_concerned'
+        WHEN bool_or(s.state IN ('no_link', 'no_backup', 'broken')) THEN 'invalid'
+        WHEN bool_or(s.state <> 'met') THEN 'unknown'
+        WHEN bool_or(s.state = 'met') THEN 'valid'
+        WHEN a.app_id NOT IN (SELECT app_id FROM application_items) THEN 'unknown'
+        ELSE 'not_concerned'
+    END AS state,
+    count(s.ci_id) AS servers,
+    count(s.ci_id) FILTER (WHERE s.state = 'met') AS servers_met
+FROM applications a LEFT JOIN application_servers s USING (app_id)
+GROUP BY a.app_id, a.status ORDER BY a.app_id
+"""
+
+REASONS = """
+SELECT app_id, ci_id, client_id, state FROM application_servers
+WHERE state <> 'met' ORDER BY app_id, ci_id
+"""
+
+
+def application_states(
+    db: duckdb.DuckDBPyConnection, until: int, since: int = 0, grace_hours: float = 12
+) -> list[Row]:
+    """The state of every application at ``until``, after ``links.link``. The times are those
+    of ``jobs.client_summary``: a backup before ``since`` does not count."""
+    values = {"since": since, "until": until, "grace_hours": grace_hours}
+    db.execute(f"CREATE OR REPLACE TEMP TABLE client_state AS {SUMMARY}", values)
+    db.execute(SERVERS)
+    return rows(db.execute(STATES))
+
+
+def application_reasons(db: duckdb.DuckDBPyConnection) -> list[Row]:
+    """The servers behind it that are not ``met``, after ``application_states``."""
+    return rows(db.execute(REASONS))

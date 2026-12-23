@@ -415,6 +415,14 @@ def test_a_table_is_a_schema_and_a_name(server: Server, report: str) -> None:
         server.open().pull(Dataset("ci", report, "id", (column("id", who=NONE),)))
 
 
+def test_a_key_of_two_columns(server: Server) -> None:
+    both = Dataset("twice", "cmdb.twice", ("id", "note"), (column("id"), column("note", TEXT)))
+    rows = server.open().pull(both).rows
+    assert sorted(r["note"] for r in rows) == ["a", "b"]
+    with pytest.raises(SourceError, match="a key is there twice"):
+        server.open().pull(dataclasses.replace(both, key="id"))
+
+
 def test_no_setting_shows_the_password_when_it_cannot_be_encoded(server: Server) -> None:
     for name in ("\udcff", "a\0b"):
         with pytest.raises(ValueError, match="not allowed") as caught:

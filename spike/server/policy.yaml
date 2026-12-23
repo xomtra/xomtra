@@ -14,9 +14,22 @@ roles:
     max_rows: 1000
   xomtra.Reader-CMDB:
     tools: [describe_source, describe_dataset, describe_column, query_sql]
-    views: [cmdb_ci]
+    views: [cmdb_ci, cmdb_applications, cmdb_application_items]
     max_rows: 1000
   xomtra.Reader-both:
-    tools: [describe_source, describe_dataset, describe_column, query_sql, get_reconciliation]
-    views: [commvault_clients, commvault_plans, commvault_jobs, commvault_storage, cmdb_ci]
+    tools:
+      - describe_source
+      - describe_dataset
+      - describe_column
+      - query_sql
+      - get_reconciliation
+      - get_application_backup
+    views:
+      - commvault_clients
+      - commvault_plans
+      - commvault_jobs
+      - commvault_storage
+      - cmdb_ci
+      - cmdb_applications
+      - cmdb_application_items
     max_rows: 1000

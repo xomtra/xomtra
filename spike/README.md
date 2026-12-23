@@ -18,7 +18,8 @@ image, add-on or archive contains it and nothing of the product imports it
   deletes both when they are too old.
 - `modules/` calculates over the tables of a source, in DuckDB: runs of a bad state
   (`episodes.py`), success and RPO of backup jobs (`jobs.py`), links between clients and the
-  CMDB and what differs (`links.py`), the columns of an unknown source and how its tables
+  CMDB and what differs (`links.py`), applications without a valid backup
+  (`applications.py`), the columns of an unknown source and how its tables
   hang together (`profile.py`), hints which columns hold personal data or a secret
   (`sensitivity.py`).
 - `server/` answers over MCP from the stored rows: views made from the contracts, one role

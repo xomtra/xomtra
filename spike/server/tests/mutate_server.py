@@ -36,7 +36,7 @@ FAULTS = [
     (DATA, "for view in access.allowed_views:", "for view in self.views:"),
     (DATA, "        access.require_view(view)\n        stored", "        stored"),
     (DATA, "        access.require_view(view)\n        columns", "        columns"),
-    (DATA, "if stored.dataset.key in {c.name for c in columns} else None", ""),
+    (DATA, "if names.issuperset(stored.dataset.keys) else None", ""),
     (
         DATA,
         '"columns_not_shown": len(stored.dataset.columns) - len(columns)',
@@ -52,8 +52,8 @@ FAULTS = [
     (DATA, "fetchmany(access.max_rows + 1)", "fetchmany(access.max_rows)"),
     (DATA, "rows[: access.max_rows]", "rows"),
     (DATA, "        for view in BOTH:\n            access.require_view(view)\n", ""),
-    (DATA, "        for view in BOTH:\n", "        for view in BOTH[:1]:\n"),
-    (DATA, "        for view in BOTH:\n", "        for view in BOTH[1:]:\n"),
+    (DATA, "        for view in BOTH:\n", "        for view in list(BOTH)[:1]:\n"),
+    (DATA, "        for view in BOTH:\n", "        for view in list(BOTH)[1:]:\n"),
     (DATA, "chosen[: access.max_rows]", "chosen"),
     (DATA, '"truncated": len(chosen) > access.max_rows', '"truncated": False'),
     (SERVER, "if ident.idp not in TRUSTED_ROLE_IDPS:", "if False:"),
@@ -73,10 +73,15 @@ FAULTS = [
         "    mcp.add_middleware(SourcePolicy(rules, audit, identity, frozenset(sources.views)))\n",
         "",
     ),
-    (POLICY, "views: [cmdb_ci]", "views: [cmdb_ci, commvault_clients]"),
     (
         POLICY,
-        "describe_column, query_sql]\n    views: [cmdb_ci]",
+        "views: [cmdb_ci, cmdb_applications, cmdb_application_items]",
+        "views: [cmdb_ci, commvault_clients]",
+    ),
+    (
+        POLICY,
+        "describe_column, query_sql]\n"
+        "    views: [cmdb_ci, cmdb_applications, cmdb_application_items]",
         "query_sql, get_reconciliation]\n    views: ['*']",
     ),
     (
@@ -102,7 +107,7 @@ FAULTS = [
         'if not pivot.args.get("unpivot"):',
         'if not pivot.args.get("unpivot") and pivot.args.get("group"):',
     ),
-    (DATA, "stored.time if stored.time in {c.name for c in columns} else None", "stored.time"),
+    (DATA, "stored.time if stored.time in names else None", "stored.time"),
     (DATA, "> MAX_ANSWER:", "> MAX_ANSWER * 2:"),
     (
         DATA,

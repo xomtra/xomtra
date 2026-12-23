@@ -18,7 +18,7 @@ from sqlglot import exp
 from hacore.lake import LAKE_ALIAS
 from spike.common.contract import Column, Sensitivity
 from spike.common.store import LOADED, PULLS, TO, Stored, quoted
-from spike.modules import links
+from spike.modules import applications, links
 from spike.modules.profile import profile
 from xomtra_mcp.data import QueryFailed, jsonable
 from xomtra_mcp.policy import Access
@@ -39,8 +39,15 @@ BOTH = {
         ("ci_id", "fqdn", "name", "ip", "os", "owner", "status", "backup_required"),
     ),
 }
-# Errors about the text of the query. Any other could quote a value of the source.
+APPLICATIONS = BOTH | {
+    "commvault_clients": ("clients", (*BOTH["commvault_clients"][1], "plan_id")),
+    "commvault_plans": ("plans", ("plan_id", "rpo_hours")),
+    "commvault_jobs": ("jobs", ("job_id", "client_id", "status", "start_utc", "end_utc")),
+    "cmdb_applications": ("applications", ("app_id", "status")),
+    "cmdb_application_items": ("application_items", ("app_id", "ci_id")),
+}
 MAX_ANSWER = 5_000_000  # characters of the rows as JSON
+# Errors about the text of the query. Any other could quote a value of the source.
 SPEAKING = (duckdb.BinderException, duckdb.ParserException, duckdb.CatalogException)
 
 
@@ -168,10 +175,11 @@ class Sources:
         access.require_view(view)
         stored = self.views[view]
         columns = self._columns(view, set(access.columns_hidden_in(view)))
+        names = {c.name for c in columns}
         return {
             "view": view,
-            "key": stored.dataset.key if stored.dataset.key in {c.name for c in columns} else None,
-            "time": stored.time if stored.time in {c.name for c in columns} else None,
+            "key": list(stored.dataset.keys) if names.issuperset(stored.dataset.keys) else None,
+            "time": stored.time if stored.time in names else None,
             "columns": [
                 {
                     "name": c.name,
@@ -249,7 +257,43 @@ class Sources:
             "links_to_confirm": sum(p["state"] == "proposed" for p in pairs),
         }
 
+    def get_application_backup(self, access: Access, state: str | None = None) -> Answer:
+        """Which applications have a valid backup, at the time of the last pull of the jobs."""
+        for view in APPLICATIONS:
+            access.require_view(view)
+        if state is not None and state not in STATES:
+            raise ValueError(f"The state must be one of {', '.join(STATES)}")
+        jobs = self.views["commvault_jobs"]
+        with self._cursor() as cursor:
+            pulled = cursor.execute(
+                f"SELECT max({LOADED}), epoch(max({LOADED}))::BIGINT "
+                f"FROM {LAKE_ALIAS}.bronze.{PULLS} WHERE source = ? AND dataset = ?",
+                [jobs.source, jobs.dataset.name],
+            ).fetchone()
+            if pulled is None or pulled[0] is None:
+                raise ValueError("The backup jobs were never pulled")
+            self._join(cursor, access, APPLICATIONS)
+            links.link(cursor)
+            found = applications.application_states(cursor, pulled[1])
+            because: dict[str, list[Answer]] = {}
+            for reason in applications.application_reasons(cursor):
+                server = {"ci_id": reason["ci_id"], "state": reason["state"]}
+                because.setdefault(reason["app_id"], []).append(server)
+        chosen = [f for f in found if state in (None, f["state"])]
+        return {
+            # Not now: a backup after the last pull is not known here.
+            "as_of": jsonable(pulled[0]),
+            "counts": {s: sum(f["state"] == s for f in found) for s in STATES},
+            "untrusted_text": self._texts(("cmdb_applications", "app_id"), ("cmdb_ci", "ci_id")),
+            "applications": [
+                f | {"because": because.get(f["app_id"], [])} for f in chosen[: access.max_rows]
+            ],
+            "row_count": min(len(chosen), access.max_rows),
+            "truncated": len(chosen) > access.max_rows,
+        }
 
+
+STATES = ("invalid", "unknown", "valid", "not_concerned")
 KINDS = ("client_without_ci", "ci_without_backup", "attribute_differs")
 PLAIN = {
     *("BOOLEAN", "TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "FLOAT", "DOUBLE"),

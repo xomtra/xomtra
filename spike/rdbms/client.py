@@ -209,7 +209,7 @@ class Database:
                         if exact != row[name]:
                             raise SourceError(f"{dataset.name}.{name}: too large to be exact")
                         row[name] = exact
-                    seen.add(row[dataset.key])
+                    seen.add(dataset.key_of(row))
                     rows.append(row)
                 if len(rows) > self._limits.rows or size > self._limits.pull_bytes:
                     raise SourceError(f"{dataset.name}: more data than allowed")

@@ -12,6 +12,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -526,6 +527,13 @@ def test_no_other_part_of_the_dataset_may_change_during_the_pull(
     change_definition(api, monkeypatch, later)
     with pytest.raises(SourceError, match="replaced during the pull"):
         client(api.url).pull(CLIENTS)
+
+
+def test_a_report_is_ordered_by_one_column(api: FakeApi) -> None:
+    two = replace(CLIENTS, key=("client_id", "plan_id"))
+    with pytest.raises(ValueError, match="must be one column"):
+        client(api.url).pull(two)
+    assert api.requests == []
 
 
 def test_a_list_that_nobody_signed_is_not_taken() -> None:

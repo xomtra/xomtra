@@ -80,3 +80,20 @@ CI = Dataset(
         Column("description", TEXT),
     ),
 )
+APPLICATIONS = Dataset(
+    "applications",
+    "cmdb.applications",
+    "app_id",
+    (
+        column("app_id", TEXT),
+        column("name", TEXT, untrusted=True),
+        column("owner", TEXT, PII, optional=True, untrusted=True),
+        column("status", TEXT),
+    ),
+)
+APPLICATION_ITEMS = Dataset(
+    "application_items",
+    "cmdb.application_items",
+    ("app_id", "ci_id"),
+    (column("app_id", TEXT), column("ci_id", TEXT)),
+)

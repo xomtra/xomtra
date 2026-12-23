@@ -97,6 +97,12 @@ def number(con: duckdb.DuckDBPyConnection, sql: str) -> int:
     return int(row[0]) if row and row[0] is not None else 0
 
 
+def key_sql(stored: Stored, table: str = "") -> str:
+    """The key as one value to compare: of more than one column, a row of them."""
+    names = quoted(stored.dataset.keys, table)
+    return names if len(stored.dataset.keys) == 1 else f"row({names})"
+
+
 def ensure(con: duckdb.DuckDBPyConnection, stored: Stored, alias: str = LAKE_ALIAS) -> None:
     """Create the tables, add new columns. Any other difference is for a person: data of a
     column that must not be kept any more would stay in the old files."""
@@ -164,8 +170,9 @@ def write(
     ensure(con, stored, alias)
     stage(con, stored, rows)
     try:
-        key = f'"{stored.dataset.key}"'
-        if number(con, f"SELECT count(*) - count(DISTINCT {key}) FROM _pull"):
+        some = " AND ".join(f'"{name}" IS NOT NULL' for name in stored.dataset.keys)
+        different = f"count(DISTINCT {key_sql(stored)}) FILTER (WHERE {some})"
+        if number(con, f"SELECT count(*) - {different} FROM _pull"):
             raise StoreError(f"{name}: a key is missing or there twice")
         return with_conflict_retry(functools.partial(commit, con, stored, loaded_at, alias))
     finally:
@@ -190,7 +197,8 @@ def merge(
 ) -> Written:
     bronze, silver = stored.table("bronze", alias), stored.table("silver", alias)
     pulls = f"{alias}.bronze.{PULLS}"
-    names, key, at = list(stored.columns), f'"{stored.dataset.key}"', stamp(loaded_at)
+    names, key, at = list(stored.columns), key_sql(stored), stamp(loaded_at)
+    one = quoted(stored.dataset.keys[:1])  # no key is ever NULL, so one column tells
     pulled = number(con, "SELECT count(*) FROM _pull")
     # Not from the rows: the newest pull can be empty, or its rows expired.
     dataset = f"{sql_literal(stored.source)}, {sql_literal(stored.dataset.name)}"
@@ -221,9 +229,10 @@ def merge(
     # Keys that need a new line, and whether the store knows them already.
     con.execute(
         "CREATE OR REPLACE TEMP TABLE _diff AS "
-        f"SELECT p.{key} AS key, c.{key} IS NOT NULL AS known "
-        f"FROM _pull p LEFT JOIN (SELECT * FROM {current}) c ON p.{key} = c.{key} "
-        f"WHERE c.{key} IS NULL "
+        f"SELECT {key_sql(stored, 'p.')} AS key, c.{one} IS NOT NULL AS known "
+        f"FROM _pull p LEFT JOIN (SELECT * FROM {current}) c "
+        f"ON {key_sql(stored, 'p.')} = {key_sql(stored, 'c.')} "
+        f"WHERE c.{one} IS NULL "
         f"OR row({quoted(names, 'p.')}) IS DISTINCT FROM row({quoted(names, 'c.')})"
     )
     changed = number(con, "SELECT count(*) FROM _diff WHERE known")

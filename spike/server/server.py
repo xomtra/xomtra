@@ -16,7 +16,7 @@ from pydantic import Field
 
 from hacore.lake import LAKE_ALIAS
 from spike.common.store import Stored
-from spike.server.data import KINDS, Sources
+from spike.server.data import KINDS, STATES, Sources
 from xomtra_mcp.audit import AuditSink
 from xomtra_mcp.guard import TRUSTED_ROLE_IDPS, PolicyMiddleware
 from xomtra_mcp.identity import Identity, caller
@@ -116,5 +116,15 @@ def build(
         need a backup and have none, and pairs whose attribute differs (which, not how).
         links_to_confirm are pairs that a person has to decide; they are no findings."""
         return await asyncio.to_thread(sources.get_reconciliation, current_access(), kind)
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def get_application_backup(
+        state: Annotated[str | None, Field(description=f"One of {', '.join(STATES)}")] = None,
+    ) -> dict[str, Any]:
+        """Which applications of the CMDB have no valid backup, as of the last pull of the jobs.
+        invalid: a server that needs a backup has none fresh enough for its plan. unknown: for
+        a server it is not known, because says why; do not call it valid or invalid.
+        not_concerned: retired, or no server needs a backup."""
+        return await asyncio.to_thread(sources.get_application_backup, current_access(), state)
 
     return mcp
