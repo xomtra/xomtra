@@ -669,10 +669,13 @@ class HomeAssistantProvider(ClientRules, OAuthProxy):
     ) -> None:
         # FastMCP only logs it when a refresh token used twice ends the sign-in. Read the
         # stored tokens first: they name the session and are deleted with the grant.
-        rotated = await self._rotated_refresh_store.get(key=token_hash)
-        tokens = None
-        if rotated is not None and rotated.client_id == client.client_id:
-            tokens = await self._upstream_token_store.get(key=rotated.upstream_token_id)
+        rotated = tokens = None
+        try:
+            rotated = await self._rotated_refresh_store.get(key=token_hash)
+            if rotated is not None and rotated.client_id == client.client_id:
+                tokens = await self._upstream_token_store.get(key=rotated.upstream_token_id)
+        except Exception:  # these reads serve only the record: FastMCP still ends the grant
+            logger.warning("The sign-in of a reused refresh token could not be read")
         await super()._end_grant_on_refresh_reuse(client, token_hash)
         if rotated is None or tokens is None:
             return  # another client's token, or the grant had ended before

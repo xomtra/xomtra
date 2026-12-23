@@ -121,6 +121,31 @@ async def test_the_grant_ends_without_the_audit(
     assert await provider.load_access_token(second.access_token) is None
 
 
+@pytest.mark.parametrize("store", ["_rotated_refresh_store", "_upstream_token_store"])
+async def test_the_grant_ends_when_a_read_for_the_record_fails(
+    provider: HomeAssistantProvider, monkeypatch: pytest.MonkeyPatch, store: str
+) -> None:
+    first = await _sign_in(provider)
+    second = await _refresh(provider, first.refresh_token)
+    assert second is not None
+    target = getattr(provider, store)
+    read, calls = target.get, 0
+
+    async def fails_once(**kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("store down")
+        return await read(**kwargs)
+
+    monkeypatch.setattr(fastmcp_proxy, "_REFRESH_REUSE_GRACE_SECONDS", -1.0)
+    with monkeypatch.context() as patch:
+        patch.setattr(target, "get", fails_once)
+        assert await _refresh(provider, first.refresh_token) is None
+    assert calls > 1
+    assert await provider.load_access_token(second.access_token) is None
+
+
 async def test_a_retried_refresh_does_not_end_the_grant(provider: HomeAssistantProvider) -> None:
     first = await _sign_in(provider)
     second = await _refresh(provider, first.refresh_token)

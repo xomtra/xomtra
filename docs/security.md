@@ -140,7 +140,9 @@ are checked on staging (ADR 126).
 Entra ID only Claude's callbacks; with the Home Assistant sign-in any `https` or loopback
 callback that the registration rules accept, and the connector is confirmed only from a
 host on **Allowed platforms** (ADR 126 E, O14). `XOMTRA_ALLOWED_CLIENT_REDIRECT_URIS`, when
-set, limits both to its list. The consent screen
+set, limits both to its list: an entry without a wildcard has to match the callback exactly,
+its query and root path included (`https://app.example/` is not the whole host), and a
+callback with a fragment is refused. The consent screen
 before the sign-in is always on (ADR 098): it names the client, against links that would
 connect someone else's Claude account. With the Home Assistant sign-in an access token
 lives `XOMTRA_ACCESS_TOKEN_MINUTES` (60 by default, 15–60); Claude renews it with its
