@@ -196,8 +196,8 @@ call `whoami` (`test_roles_are_never_merged`).
 (admin only) keeps the exact callback hosts whose OAuth connectors may be confirmed
 (`access.platform`; prefilled claude.ai, claude.com, grok.com, chatgpt.com and
 deepseek.com, local apps on 127.0.0.1 and [::1] off). No subdomains or wildcards;
-removing a host stops new confirmations, existing access stays. The list takes effect
-once connectors are confirmed (a later release). Every change is audited as
+removing a host stops new confirmations, existing access stays. The list is checked when
+a connector is confirmed (below). Every change is audited as
 `admin:platform_attempt` before it is made (with the audit down nothing changes) and as
 `admin:platform` with its result (if only that record fails, the attempt stays and the
 page answers 503); a refused form (not a host or action) as
@@ -570,7 +570,11 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
 - The MCP server refuses to start when it can read a secrets file next to its own
   (`XOMTRA_SECRETS_FILE`), for example after a wrong `user:` override; it checks every
   known name, also where it cannot list the directory (the add-on's is 0711). Without `XOMTRA_SECRETS_FILE` (development, the VM) there is nothing to check.
-- Dagster's web UI is bound to `127.0.0.1` by default and sits behind the admin sign-in.
+- Dagster's web UI has no sign-in of its own. Through Caddy (`/admin/dagster/`) it is
+  reachable only from `ADMIN_CIDR` and only with an admin's session in the admin GUI
+  (`forward_auth`, ADR 041). Compose also publishes its port 3000 directly, as a fallback
+  over an SSH tunnel: this way **nobody is asked to sign in**, and the UI can launch jobs.
+  The port is bound to `127.0.0.1` (`XOMTRA_DAGSTER_BIND`); never set another address.
 
 ## 10. Supply chain
 

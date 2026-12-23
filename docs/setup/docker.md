@@ -300,9 +300,11 @@ themselves.
 
 ## Access from the internet (optional)
 
-Only for claude.ai on the web and on the phone. It replaces the local access (personal
-tokens stop working) and needs your own domain at Cloudflare, a port forward and
-Claude's IP ranges; it is switched in `.env`, not in the admin GUI. Step by step:
+Only for claude.ai, Grok and other AI platforms on the web and on the phone. It replaces
+the local access and needs your own domain at Cloudflare and a port forward; it is
+switched in `.env`, not in the admin GUI. With the Home Assistant sign-in personal tokens
+keep working, also from the internet; with Entra ID they stop working and only Claude's
+IP ranges reach `/mcp`. Step by step:
 [Claude connector](claude-connector.md).
 
 ## Disk space
