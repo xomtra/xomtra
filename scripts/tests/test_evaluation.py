@@ -284,28 +284,20 @@ def test_workflow_keeps_the_code_of_the_pull_request_apart() -> None:
         for s in j["steps"]
         if s.get("with", {}).get("sparse-checkout") == "scripts"
     ]
-    assert refs == ["${{ needs.base.outputs.scripts }}"] * 2
+    assert refs == ["${{ needs.base.outputs.sha }}"] * 2
 
 
 def test_an_empty_list_in_a_report_is_a_value() -> None:
     assert list(runner._leaves("", {"a": [], "b": {"c": [1]}})) == [("a", []), ("b.c.0", 1)]
 
 
-@pytest.mark.parametrize(
-    ("number", "scripts"), [("355", "merge"), ("main", "merge"), ("356", "base"), ("3550", "base")]
-)
-def test_only_the_adding_pull_request_and_main_use_their_own_scripts(
-    number: str, scripts: str
-) -> None:
-    jobs = yaml.safe_load((ROOT / ".github/workflows/evaluation.yml").read_text())["jobs"]
+def test_no_pull_request_uses_its_own_scripts() -> None:
+    text = (ROOT / ".github/workflows/evaluation.yml").read_text()
+    jobs = yaml.safe_load(text)["jobs"]
     step = next(s for s in jobs["base"]["steps"] if s.get("id") == "base")
-    assert step["env"] == {"PR": "${{ github.event.pull_request.number || 'main' }}"}
-    choice = step["run"].split("scripts=$sha\n")[1].split("esac")[0]
-    text = f'sha=base merge=merge PR={number}\nscripts=$sha\n{choice}esac\necho "$scripts"'
-    done = subprocess.run(  # noqa: S603
-        ["/bin/bash", "-c", text], check=True, capture_output=True, text=True
-    )
-    assert done.stdout.strip() == scripts
+    assert "env" not in step
+    assert 'git show "$sha:scripts/$file"' in step["run"]
+    assert "case" not in step["run"].split()
 
 
 # The analysis with one constant changed. It is not among the limits compared by value, so

@@ -480,6 +480,7 @@ requires = [
   "sqlglot",
 ]
 libraries = [
+  "anyio",
   "duckdb",
   "fastmcp",
   "httpx2",

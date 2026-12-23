@@ -1,11 +1,11 @@
 """Reads ``docs/evaluation/llm-answers-criteria.yaml`` and applies its rules (ADR 138).
 
-An unknown or missing key is refused: a criterion with a typing error must not be ignored.
+An unknown, missing or repeated key is refused: a criterion with a typing error must not be ignored.
 """
 
 import math
 from pathlib import Path
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -32,7 +32,7 @@ class Model(Strict):
 class SetRule(Strict):
     questions: Count
     development: Count
-    branches: list[Branch]
+    branches: Annotated[list[Branch], Field(min_length=1)]
 
 
 class QuestionTypes(Strict):
@@ -144,5 +144,19 @@ class Criteria(Strict):
         return not estimate > self.signals[name].at_most
 
 
+def _repeated(node: Any) -> list[str]:
+    """Keys given twice in one mapping. YAML keeps the last of them and says nothing."""
+    if isinstance(node, yaml.SequenceNode):
+        return [key for item in node.value for key in _repeated(item)]
+    if not isinstance(node, yaml.MappingNode):
+        return []
+    keys = [str(key.value) for key, _ in node.value]
+    below = [key for _, value in node.value for key in _repeated(value)]
+    return [key for key in keys if keys.count(key) > 1] + below
+
+
 def load(path: Path = PATH) -> Criteria:
-    return Criteria.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+    text = path.read_text(encoding="utf-8")
+    if repeated := _repeated(yaml.compose(text, Loader=yaml.SafeLoader)):
+        raise ValueError(f"repeated keys: {sorted(set(repeated))}")
+    return Criteria.model_validate(yaml.safe_load(text))

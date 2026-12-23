@@ -331,6 +331,10 @@ OWN_RULES: dict[str, Callable[[Workflow], None]] = {
     "runner": lambda f: f.replace(
         "scripts/evaluation_run.py", "json.dumps(answer)", f"json.dumps({result()!r})"
     ),
+    # would give main the results of the pull request
+    "runner of the base": lambda f: f.replace(
+        "scripts/evaluation_run.py", "json.dumps(answer)", f"json.dumps({result(q=0.002)!r})"
+    ),
 }
 
 
@@ -376,11 +380,12 @@ def test_workflow_a_pull_request_older_than_the_check_sets_no_rules(flow: Workfl
     assert flow.check() == "failure"
 
 
-@pytest.mark.parametrize(("number", "verdict"), [("900", "failure"), ("355", "success")])
-def test_workflow_without_the_check_on_the_base_only_its_own_pull_request_runs(
-    flow: Workflow, number: str, verdict: str
+@pytest.mark.parametrize("number", ["900", "355", ""])
+def test_workflow_without_the_check_on_the_base_nobody_brings_it(
+    flow: Workflow, number: str
 ) -> None:
-    """A base branch without the scripts: nobody else brings their own."""
+    """A base branch without the scripts: neither a pull request, the one that added the
+    check (355) included, nor a push on main (no number) brings its own."""
     flow.git("checkout", "-q", "main")
     flow.git("rm", "-q", "-r", "scripts")
     flow.commit("no check")
@@ -389,7 +394,7 @@ def test_workflow_without_the_check_on_the_base_only_its_own_pull_request_runs(
         flow.write(f"scripts/{name}", (SCRIPTS / name).read_text(encoding="utf-8"))
     flow.write("scripts/evaluation_run.py", RUNNER)
     flow.commit("pr")
-    assert flow.check(number) == verdict, flow.log
+    assert flow.check(number) == "failure"
 
 
 def test_workflow_runs_again_when_the_base_branch_changes() -> None:
@@ -429,6 +434,14 @@ def test_workflow_on_main_two_equal_changes_that_differ_together_are_red(flow: W
     assert flow.check_main() == "success", flow.log
     flow.results(result(q=0.002))
     flow.commit("the second one")
+    assert flow.check_main() == "failure"
+
+
+def test_workflow_on_main_a_commit_does_not_set_its_own_rules(flow: Workflow) -> None:
+    loosen(flow)
+    flow.results(result(q=0.002))
+    flow.commit("rules and results")
+    flow.git("branch", "-f", "main", "HEAD")
     assert flow.check_main() == "failure"
 
 
