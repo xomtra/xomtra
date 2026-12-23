@@ -31,6 +31,7 @@ from xomtra_mcp.answer_sets import PostgresActiveSource
 from xomtra_mcp.audit import AuditSink, LogAuditSink, PostgresAuditSink
 from xomtra_mcp.config import CLAUDE_REDIRECT_URIS, Settings
 from xomtra_mcp.data import DataAccess, parse_time
+from xomtra_mcp.freshness import Freshness, for_brief
 from xomtra_mcp.guard import PolicyMiddleware
 from xomtra_mcp.guidelines import (
     PROTOCOL,
@@ -286,6 +287,7 @@ def create_server(
     guidelines: Guidelines | None = None,
     access: AccessStore | None = None,
     reader_filter: CachedReaderFilter | None = None,
+    freshness: Freshness | None = None,
 ) -> FastMCP:
     guidelines = guidelines or build_guidelines(settings)
     with_guidelines = guidelines_attacher(guidelines)
@@ -310,6 +312,8 @@ def create_server(
     )
 
     ha_status = HAStatusSource(settings)
+    if freshness is None and data is not None:
+        freshness = Freshness(data)
 
     @mcp.custom_route("/healthz", methods=["GET"], include_in_schema=False)
     async def healthz(_: Request) -> JSONResponse:
@@ -358,6 +362,9 @@ def create_server(
         ends = current_identity().session_expires_at
         if ends and (warning := expiry_warning(datetime.fromisoformat(ends))):
             info["sign_in_notice"] = warning
+        if freshness is not None:
+            # ADR 135: only times from views the role may read.
+            info["data_freshness"] = await asyncio.to_thread(freshness.summary, current_access())
         return await with_guidelines(info)
 
     if data is not None:
@@ -375,14 +382,24 @@ def create_server(
             )
 
     if data is not None:
-        register_data_tools(mcp, data, guidelines)
+        register_data_tools(mcp, data, guidelines, freshness)
     return mcp
 
 
-def register_data_tools(mcp: FastMCP, data: DataAccess, guidelines: Guidelines) -> None:
+def register_data_tools(
+    mcp: FastMCP, data: DataAccess, guidelines: Guidelines, freshness: Freshness | None = None
+) -> None:
     """Catalog and data tools; each runs under the caller's policy (current_access)."""
     with_rules = rules_decorator()
     with_guidelines = guidelines_attacher(guidelines)
+    fresh = freshness or Freshness(data)
+
+    async def stamp(result: dict[str, Any], *parts: str) -> dict[str, Any]:
+        # ADR 135 point 5: a top-level field only when one of the parts lags.
+        field = await asyncio.to_thread(fresh.field, current_access(), parts)
+        if field is not None:
+            result["data_freshness"] = field
+        return result
 
     async def run(fn: Any, *args: Any, **kwargs: Any) -> Any:
         # The DuckDB work runs in a thread; the access context is copied along.
@@ -414,7 +431,7 @@ def register_data_tools(mcp: FastMCP, data: DataAccess, guidelines: Guidelines) 
             include_disabled=include_disabled,
             limit=limit,
         )
-        return await with_guidelines(result)
+        return await with_guidelines(await stamp(result, "catalog", "states"))
 
     @mcp.tool(annotations=READ_ONLY)
     @with_rules
@@ -424,7 +441,7 @@ def register_data_tools(mcp: FastMCP, data: DataAccess, guidelines: Guidelines) 
         """Everything known about one entity: metadata, 30-day profile (value range,
         missing share, top states, stale), latest state, statistics metadata and drift."""
         result: dict[str, Any] = await run(data.describe_entity, entity_id)
-        return await with_guidelines(result)
+        return await with_guidelines(await stamp(result, "catalog", "states"))
 
     @mcp.tool(annotations=READ_ONLY)
     @with_rules
@@ -455,6 +472,13 @@ def register_data_tools(mcp: FastMCP, data: DataAccess, guidelines: Guidelines) 
         result: dict[str, Any] = await run(
             data.get_timeseries, entity_id, start=start_ts, end=end_ts, resolution=resolution
         )
+        # Only the source the values came from (ADR 135 point 5); a closed period that
+        # ends before its last stored data needs no warning, a source older than the
+        # read window always gets one.
+        name = "statistics" if str(result.get("source", "")).startswith("statistics") else "states"
+        part = (await asyncio.to_thread(fresh.parts, current_access())).get(name)
+        if end_ts is None or part is None or part.last is None or part.beyond or end_ts > part.last:
+            result = await stamp(result, name)
         return await with_guidelines(result)
 
     @mcp.tool(annotations=READ_ONLY)
@@ -515,7 +539,7 @@ def register_data_tools(mcp: FastMCP, data: DataAccess, guidelines: Guidelines) 
             new_since=since,
             limit=limit,
         )
-        return await with_guidelines(result)
+        return await with_guidelines(await stamp(result, "analysis"))
 
     @mcp.tool(annotations=READ_ONLY)
     @with_rules
@@ -534,6 +558,8 @@ def register_data_tools(mcp: FastMCP, data: DataAccess, guidelines: Guidelines) 
         except ValueError as err:
             raise ValueError(f"Invalid week {week!r}: use YYYY-MM-DD") from err
         result: dict[str, Any] = await run(data.get_weekly_summary, week=day, top=top)
+        if day is None:  # only the latest week can be missing
+            result = await stamp(result, "weekly")
         return await with_guidelines(result)
 
     @mcp.tool(annotations=READ_ONLY)
@@ -549,7 +575,16 @@ def register_data_tools(mcp: FastMCP, data: DataAccess, guidelines: Guidelines) 
         identifiers. Read `speech` out in the user's language, keep it short and do not
         add numbers or names that are not in it; for details call get_findings or
         get_weekly_summary."""
-        result: dict[str, Any] = await run(data.get_brief, period=period)
+        # ADR 135 point 6: the warning goes into speech, no extra field.
+        parts = await asyncio.to_thread(fresh.parts, current_access())
+        age, beyond, unchecked = for_brief(parts, fresh.now())
+        result: dict[str, Any] = await run(
+            data.get_brief,
+            period=period,
+            states_age=age,
+            states_beyond=beyond,
+            states_unknown=unchecked,
+        )
         # The guidelines travel with the briefing: their voice section shapes how it is said.
         return await with_guidelines(result)
 
@@ -566,4 +601,4 @@ def register_data_tools(mcp: FastMCP, data: DataAccess, guidelines: Guidelines) 
     ) -> dict[str, Any]:
         """Run a read-only SQL query over the data views."""
         result: dict[str, Any] = await run(data.query_sql, sql)
-        return await with_guidelines(result)
+        return await with_guidelines(await stamp(result, "states", "statistics", "analysis"))

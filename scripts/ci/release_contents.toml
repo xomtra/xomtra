@@ -468,6 +468,7 @@ files = [
   "xomtra_mcp/desktop/icon.png",
   "xomtra_mcp/desktop/manifest.json",
   "xomtra_mcp/desktop/server/index.js",
+  "xomtra_mcp/freshness.py",
   "xomtra_mcp/guard.py",
   "xomtra_mcp/guidelines.py",
   "xomtra_mcp/ha_auth.py",
