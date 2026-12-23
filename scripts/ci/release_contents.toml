@@ -474,6 +474,7 @@ files = [
 requires = [
   "fastmcp",
   "hacore",
+  "joserfc",
   "psycopg2-binary",
   "pydantic-settings",
   "pyyaml",

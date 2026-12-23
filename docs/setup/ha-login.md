@@ -98,7 +98,9 @@ You connect again when:
 * an administrator disconnects it on the page AI assistants, removes your role on the page Users, or removes
   or deactivates your HA user,
 * `XOMTRA_JWT_SIGNING_KEY` changes or the `/data` volume of the MCP server is lost,
-* you disconnect the connector in Claude or sign in with another Claude account.
+* you disconnect the connector in Claude or sign in with another Claude account,
+* an old refresh token of the connector is used again more than a minute after it was
+  exchanged: xomtra takes it as stolen and ends the sign-in.
 
 Claude then shows that the connector needs to be connected again. Nothing is lost.
 
@@ -119,6 +121,7 @@ Claude then shows that the connector needs to be connected again. Nothing is los
   an administrator disconnects them on the page Users.
 * Audit records carry `idp = ha`, the HA user id as subject and the HA display name.
   Every sign-in of the connector is recorded as `connector:sign_in` (allowed or denied,
-  with `ha_token_revoked`), a refused session as `connector:session_refused`, role
+  with `ha_token_revoked`), a refused session as `connector:session_refused`, a sign-in
+  ended because an old refresh token was used again as `connector:refresh_reused`, role
   changes and disconnects on the page Users as `admin:access_role` and
   `admin:access_disconnect`.

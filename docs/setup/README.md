@@ -29,7 +29,7 @@ next to ha-mcp or the built-in MCP server of Home Assistant in the same AI clien
 
 ## B. Access from the internet (advanced, optional)
 
-Only for claude.ai on the web and on the phone. It replaces A on the same installation
+Only for claude.ai, Grok and other AI platforms on the web and on the phone. It replaces A on the same installation
 (one access mode at a time, switched in `.env`).
 
 1. A working installation from A (step 1).
