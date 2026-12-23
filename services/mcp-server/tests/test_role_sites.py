@@ -15,19 +15,22 @@ from xomtra_mcp.ha_auth import HAUser, RoleMap, roles_for
 from xomtra_mcp.identity import Identity
 
 SITE = re.compile(
-    r"\"roles\"(:|\] ?\+?=[^=])"
-    r"|(^|[^_.a-z])roles(: [^=]+)? ?\+?=[^=]"
-    r"|(^|[^_.a-z])roles\.(append|extend|insert)\("
+    r"[\"']roles[\"'](:|\] ?\+?=[^=]|, )"
+    r"|(^|[^_a-z])roles(: [^=]+)? ?\+?=[^=]"
+    r"|(^|[^_a-z])roles\.(append|extend|insert)\("
 )
 
-#: (file, line of code) -> how often. policy.py is left out: it reads the roles.
+#: (file, line of code) -> how often. Left out: policy.py reads the roles, and
+#: admin/ gives them only to a session of the admin GUI, never to a caller of the MCP server.
 SITES = {
     ("access.py", "roles = (role,) if role else ()"): 1,
     ("audit.py", "roles: list[str] = field(default_factory=list)"): 1,
     ("guard.py", "ident = replace(ident, roles=())"): 1,
     ("guard.py", "ident = replace(ident, roles=roles)"): 1,
+    ("guard.py", "record.roles = list(ident.roles)"): 1,
     ("guard.py", "replace(ident, roles=(READER,)), KNOWN_VIEWS"): 1,
     ("guard.py", "return ident, Access(roles=ident.roles, known_views=KNOWN_VIEWS)"): 1,
+    ("guard.py", "roles=list(ident.roles) if ident.idp in TRUSTED_ROLE_IDPS else [],"): 1,
     (
         "guard.py",
         "roles = await self.entra_roles(ident) if self.entra_roles is not None else ()",
@@ -50,10 +53,11 @@ SITES = {
 
 
 def test_role_composition_sites_pinned() -> None:
+    root = Path(xomtra_mcp.__file__).parent
     found = Counter(
-        (path.name, line.strip())
-        for path in Path(xomtra_mcp.__file__).parent.glob("*.py")
-        if path.name != "policy.py"
+        (path.relative_to(root).as_posix(), line.strip())
+        for path in root.rglob("*.py")
+        if path.name != "policy.py" and path.relative_to(root).parts[0] != "admin"
         for line in path.read_text("utf-8").splitlines()
         if SITE.search(line)
     )
@@ -71,6 +75,10 @@ def test_role_composition_sites_pinned() -> None:
         "Identity(roles=(a, b))",
         '{"roles": [a, b]}',
         'claims["roles"] = [a, b]',
+        "{'roles': [a, b]}",
+        "self.roles = (a, b)",
+        "ident.roles += (b,)",
+        'setattr(ident, "roles", (a, b))',
     ],
 )
 def test_the_pin_sees_every_way_to_give_roles(line: str) -> None:

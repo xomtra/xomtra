@@ -81,7 +81,7 @@ class _AuditedCall:
         self.record.outcome, self.record.error = "error", error
         try:
             await self.finish()
-        except ToolError:
+        except Exception:  # whatever the store raises must not replace the cancellation
             logger.exception("A cancelled call was not stored in the audit")
 
 
@@ -201,6 +201,8 @@ class PolicyMiddleware(Middleware):
                 username=ident.username,
                 client_id=_client_id(),
                 idp=ident.idp,
+                # Until the access check ends: only roles xomtra itself gave.
+                roles=list(ident.roles) if ident.idp in TRUSTED_ROLE_IDPS else [],
             ),
         )
         record, finish = call.record, call.finish

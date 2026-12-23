@@ -7,8 +7,9 @@
 #   hide_columns   per view, columns the role never sees (removed from the view itself)
 #   max_rows       upper bound of rows returned by one call
 #
-# A user has exactly one role (ADR 126, 127); roles are never merged. A user with no listed
-# role, or with more than one, can only call `whoami`. Replace this file with XOMTRA_POLICY_FILE to adapt it.
+# A user has exactly one role (ADR 126, 127); roles are never merged. A user with no
+# listed role, or with more than one, can only call `whoami`. Replace this file with
+# XOMTRA_POLICY_FILE to adapt it.
 roles:
   xomtra.Admin:
     tools: ["*"]

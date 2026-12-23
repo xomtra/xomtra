@@ -120,7 +120,7 @@ async def test_a_call_cancelled_during_the_access_check_is_audited(
     (record,) = audit.records
     assert (record.tool, record.decision, record.outcome) == ("query_sql", "denied", "error")
     assert record.error == "cancelled before the access check"
-    assert (record.subject, record.idp, record.roles) == ("dev", "dev", [])
+    assert (record.subject, record.idp, record.roles) == ("dev", "dev", ["xomtra.Reader"])
     assert record.arguments == {"sql": "SELECT 1"}
     assert not data.started.is_set()
 
@@ -166,6 +166,18 @@ async def test_a_cancelled_call_with_the_audit_down_keeps_the_session() -> None:
             assert await client.list_tools()
     finally:
         data.release.set()
+
+
+async def test_no_error_of_the_store_replaces_the_cancellation(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class Odd(MemoryAuditSink):
+        async def write(self, record: AuditRecord) -> None:
+            raise RuntimeError("driver")
+
+    call = guard._AuditedCall(Odd(), AuditRecord("query_sql", "allowed", "ok", {}))
+    await call.finish_cancelled("cancelled")
+    assert "A cancelled call was not stored in the audit" in caplog.text
 
 
 async def test_an_audit_that_hangs_refuses_the_call(monkeypatch: pytest.MonkeyPatch) -> None:
