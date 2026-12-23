@@ -11,7 +11,8 @@ import re
 
 from hacore.news.minisign import SignatureError, public_key, verify
 
-LINE = re.compile(r"([0-9a-f]{64})  ([^\x00-\x20][^\x00-\x1f]{0,199})")
+# A name in printable ASCII and without a space at its ends: whoever signs sees what they sign.
+LINE = re.compile(r"([0-9a-f]{64})  ([!-~](?:[ -~]{0,198}[!-~])?)")
 # The purpose, so that no other file signed by the key passes, and the number of the list.
 COMMENT = re.compile(r"xomtra-reports-v1 ([1-9][0-9]{0,8})", re.ASCII)
 LIST_LIMIT = 1_000_000  # bytes
