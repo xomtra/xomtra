@@ -744,6 +744,23 @@ def test_nightly_a_small_fault_of_the_calculation_is_red(
 
 
 @pytest.mark.parametrize(
+    ("rule", "old"),
+    [
+        ("T1", '"same_device" in flags or _same(a.parent, b.parent)'),
+        ("T3", "a.derived != b.derived and lag <= 1 and _same(a.family, b.family)"),
+        ("T4", "_same(a.group, b.group) and _same(a.kind, b.kind)"),
+        ("T5", "rulebook.linked(a.family, b.family)"),
+        ("T6", "missing_overlap >= MISSING_OVERLAP"),
+    ],
+)
+def test_nightly_a_lost_rule_of_trivial_relations_is_red(
+    nightly: Callable[..., int], rule: str, old: str
+) -> None:
+    """Every rule has a pair of entities it alone applies to."""
+    assert nightly("one", rule, f"{HACORE}usefulness.py", old, "False") == 1
+
+
+@pytest.mark.parametrize(
     ("name", "file", "old", "new"),
     [
         ("first_seen", f"{HACORE}correlations.py", "coalesce(o.first_detected_at, $now) AS",

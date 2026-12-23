@@ -111,6 +111,56 @@ def _edge_cases(con: duckdb.DuckDBPyConnection) -> None:
     )
 
 
+# Two sensors that follow each other, for each reason why such a relation is trivial
+# (``usefulness.trivial_rule``; T2, one quantity measured twice, the generator makes
+# itself): name, device class, platform, device, area of the two.
+TRIVIAL_PAIRS: dict[str, tuple[tuple[str | None, ...], tuple[str | None, ...]]] = {
+    "T1": (("pump_flow", None, None, "pump", None), ("pump_head", None, None, "pump", None)),
+    "T3": (("soil", None, "mqtt", None, None), ("soil_smooth", None, "filter", None, None)),
+    "T4": (
+        ("cellar_air_1", "humidity", None, None, "cellar"),
+        ("cellar_air_2", "humidity", None, None, "cellar"),
+    ),
+    "T5": (("solar_power", "power", None, None, None), ("grid_export", "power", None, None, None)),
+    "T6": (("tank_level", None, "modbus", None, None), ("well_level", None, "modbus", None, None)),
+}
+
+
+def _trivial_pairs(con: duckdb.DuckDBPyConnection, hours: Any, seed: int) -> None:
+    """The entities of ``TRIVIAL_PAIRS`` with a history that no other entity shares. The
+    pair of T6 has no data every tenth day."""
+    rng = np.random.default_rng(seed)
+    con.execute(
+        "INSERT INTO silver.registry_current VALUES ('areas', 'cellar', $payload, NULL)",
+        {"payload": json.dumps({"name": "cellar"})},
+    )
+    for rule, pair in TRIVIAL_PAIRS.items():
+        common = rng.normal(size=len(hours))
+        kept = np.arange(len(hours)) // 24 % 10 != 0 if rule == "T6" else np.full(len(hours), True)
+        for name, device_class, platform, device, area in pair:
+            value = 20 + common + rng.normal(scale=0.4, size=len(hours))
+            con.execute(
+                "INSERT INTO silver.entities (entity_id, domain, name, platform, device_id, "
+                "area_id, label_ids, device_class, state_class, in_registry, has_statistics) "
+                "VALUES ($id, 'sensor', $name, $platform, $device, $area, [], $class, "
+                "'measurement', TRUE, TRUE)",
+                {
+                    "id": f"sensor.{name}",
+                    "name": str(name).replace("_", " "),
+                    "platform": platform,
+                    "device": device,
+                    "area": area,
+                    "class": device_class,
+                },
+            )
+            rows = {"h": hours[kept], "v": value[kept]}  # noqa: F841 - scanned by DuckDB
+            con.execute(
+                "INSERT INTO silver.statistics (statistic_id, period, period_start, mean) "
+                "SELECT $id, 'hour', h::TIMESTAMPTZ, v FROM rows",
+                {"id": f"sensor.{name}"},
+            )
+
+
 def _write_household(path: Path, spec: tuple[str, int, int, datetime, int, bool]) -> dict[str, Any]:
     from hacore.synthetic.generator import HouseholdSpec, generate  # noqa: PLC0415
 
@@ -206,6 +256,7 @@ def _write_household(path: Path, spec: tuple[str, int, int, datetime, int, bool]
                 {"id": s.entity_id, "domain": domain},
             )
         _edge_cases(con)
+        _trivial_pairs(con, hours, seed)
     finally:
         con.close()
     end = hours[-1].astype(datetime).replace(tzinfo=UTC) + timedelta(hours=1, minutes=30)
