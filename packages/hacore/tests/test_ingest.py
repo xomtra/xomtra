@@ -2,8 +2,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import duckdb
+import pytest
 
 from hacore import HAClient, ingest
+from hacore.errors import HACommandError
+from hacore.history import Period
 from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA
 
 NOW = datetime(2026, 3, 1, 12, tzinfo=UTC)
@@ -174,3 +177,46 @@ async def test_backfill_reads_the_labels_once(
         asked.clear()
         await ingest.backfill_history(ha, lake, NOW - timedelta(days=2), NOW)
     assert asked == []
+
+
+@pytest.mark.parametrize("period", ["5minute", "hour"])
+async def test_interrupted_statistics_leave_no_gap(
+    fake_ha: tuple[FakeHA, str],
+    lake: duckdb.DuckDBPyConnection,
+    monkeypatch: pytest.MonkeyPatch,
+    period: Period,
+) -> None:
+    """Statistics are read in batches of 100: the first batch alone would move the newest
+    stored period past the hours the second one is still missing."""
+    fake, url = fake_ha
+    ids = [f"sensor.s{i:03}" for i in range(150)]
+    fake.results["config/entity_registry/list"] = []
+    fake.results["config/device_registry/list"] = []
+    fake.results["recorder/list_statistic_ids"] = [{"statistic_id": i} for i in ids]
+    step = timedelta(minutes=5) if period == "5minute" else timedelta(hours=1)
+    since = NOW - 60 * step
+
+    def stats(msg: dict[str, Any]) -> dict[str, Any]:
+        lower, upper = (datetime.fromisoformat(msg[k]) for k in ("start_time", "end_time"))
+        times = [t for i in range(60) if lower <= (t := since + i * step) < upper]
+        return {i: [{"start": t.timestamp() * 1000} for t in times] for i in msg["statistic_ids"]}
+
+    fake.handlers["recorder/statistics_during_period"] = stats
+    reply = fake.reply
+
+    def second_batch_fails(msg: dict[str, Any]) -> Any:
+        if ids[-1] in msg.get("statistic_ids", []) and stats(msg)[ids[-1]]:
+            error = {"code": "unknown_error", "message": "Home Assistant stops"}
+            return {"id": msg["id"], "type": "result", "success": False, "error": error}
+        return reply(msg)
+
+    async with HAClient(url, VALID_TOKEN) as ha:
+        with monkeypatch.context() as broken:
+            broken.setattr(fake, "reply", second_batch_fails)
+            with pytest.raises(HACommandError):
+                await ingest.sync_statistics(ha, lake, periods=(period,), end=NOW)
+        await ingest.sync_statistics(ha, lake, periods=(period,), end=NOW)
+    rows = lake.execute(
+        "SELECT statistic_id, count(*) FROM lake.bronze.ha_statistics GROUP BY ALL"
+    ).fetchall()
+    assert dict(rows) == dict.fromkeys(ids, 60)

@@ -135,14 +135,20 @@ def sync_registries() -> dict[str, int]:
     return _with_ha(ingest.sync_registries).written
 
 
-def sync_statistics(settings: IngestSettings | None = None) -> dict[str, int]:
+def sync_statistics(
+    settings: IngestSettings | None = None, start: datetime | None = None
+) -> dict[str, int]:
+    """Statistics newer than what is stored, or everything Home Assistant still has since
+    ``start`` (rows already stored are skipped)."""
     s = settings or IngestSettings()
     # First run: fetch what HA still has, but nothing the retention would delete again.
     lookback = {
         period: min(ingest.DEFAULT_LOOKBACK[period], s.retention.statistics[period])
         for period in ingest.DEFAULT_LOOKBACK
     }
-    fetch = functools.partial(ingest.sync_statistics, lookback=lookback, labels=s.labels)
+    fetch = functools.partial(
+        ingest.sync_statistics, start=start, lookback=lookback, labels=s.labels
+    )
     return _with_ha(fetch, s).written
 
 

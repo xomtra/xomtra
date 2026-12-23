@@ -57,6 +57,12 @@ STATISTICS_OVERLAP: dict[Period, timedelta] = {
     "hour": timedelta(hours=3),
 }
 
+# What one commit covers; all of it is staged in DuckDB first.
+STATISTICS_WINDOW: dict[Period, timedelta] = {
+    "5minute": timedelta(days=1),
+    "hour": timedelta(days=10),
+}
+
 
 @dataclass(slots=True)
 class SyncResult:
@@ -130,11 +136,24 @@ async def sync_statistics(
                 lower = now - (lookback or DEFAULT_LOOKBACK)[period]
             else:
                 lower = us_to_datetime(watermark) - STATISTICS_OVERLAP[period]
-        async for rows in iter_statistics(client, lower, now, ids, period):
-            written = await asyncio.to_thread(
-                bronze.write_statistics, lake, rows, source=SOURCE_API, alias=alias
-            )
-            result.add(period, len(rows), written)
+        step = STATISTICS_WINDOW[period]
+        for begin, until in windows(lower, now, step):
+            # All statistics of a window are stored at once: the next sync starts from the
+            # newest stored period, so a part of them would hide the rest for good.
+            staged = 0
+            async for rows in iter_statistics(client, begin, until, ids, period, window=step):
+                staged += await asyncio.to_thread(
+                    bronze.stage_statistics, lake, rows, append=staged > 0
+                )
+            if staged:
+                written = await asyncio.to_thread(
+                    bronze.insert_statistics_from_stage,
+                    lake,
+                    "_stage_stats",
+                    source=SOURCE_API,
+                    alias=alias,
+                )
+                result.add(period, staged, written)
         logger.info(
             "Statistics %s from %s: read %d, written %d",
             period,
