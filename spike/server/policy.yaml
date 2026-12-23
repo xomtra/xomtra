@@ -1,0 +1,22 @@
+# Who may see what of the sources (ADR 137). The format is that of xomtra_mcp/policy.yaml.
+#
+# No role, Admin neither, gets a column that is personal, unclassified or beside a secret:
+# the views do not have it. A tool that joins the sources also asks for the views of both;
+# it compares the owner, which is personal, and says only whether it differs.
+roles:
+  xomtra.Admin:
+    tools: ["*"]
+    views: ["*"]
+    max_rows: 10000
+  xomtra.Reader-Commvault:
+    tools: [describe_source, describe_dataset, describe_column, query_sql]
+    views: [commvault_clients, commvault_plans, commvault_jobs, commvault_storage]
+    max_rows: 1000
+  xomtra.Reader-CMDB:
+    tools: [describe_source, describe_dataset, describe_column, query_sql]
+    views: [cmdb_ci]
+    max_rows: 1000
+  xomtra.Reader-both:
+    tools: [describe_source, describe_dataset, describe_column, query_sql, get_reconciliation]
+    views: [commvault_clients, commvault_plans, commvault_jobs, commvault_storage, cmdb_ci]
+    max_rows: 1000

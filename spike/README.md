@@ -16,8 +16,12 @@ image, add-on or archive contains it and nothing of the product imports it
 - `common/store.py` keeps the rows in DuckLake: every pull, the history of each row, and
   deletes both when they are too old.
 - `modules/` calculates over the tables of a source, in DuckDB: runs of a bad state
-  (`episodes.py`), success and RPO of backup jobs (`jobs.py`), hints which columns hold
-  personal data or a secret (`sensitivity.py`).
+  (`episodes.py`), success and RPO of backup jobs (`jobs.py`), links between clients and the
+  CMDB and what differs (`links.py`), the columns of an unknown source and how its tables
+  hang together (`profile.py`), hints which columns hold personal data or a secret
+  (`sensitivity.py`).
+- `server/` answers over MCP from the stored rows: views made from the contracts, one role
+  for each source and one for both, every call audited. The roles are in `policy.yaml`.
 
 Nothing here comes from a real installation: names are under `example.org`, addresses are
 documentation ranges. Report definitions and the mapping to the tables of a vendor are not

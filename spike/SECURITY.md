@@ -27,13 +27,13 @@ they protect and must be tested before real data is read.
 | A report approved for its SQL reads something else | the database, the parameters, the plan of the query and the inputs of the page join the fingerprint before real data, when the lab has shown what a server returns; until then only a change during the pull is seen | planned |
 | The account of the connector changes reports | an account without that right, checked in a lab before real data | planned |
 | The key of the model reaches another host, a log or a transcript | read from a file only its owner can read, one fixed address, no proxy, no redirect, errors without the text of the API | in place |
-| Text of a source steers a model (prompt injection) | texts are data in marked fields, instructions come only from the server; no tool acts on them | planned |
+| Text of a source steers a model (prompt injection) | fields with texts are listed in each answer, instructions come only from the server; no tool acts on them | in place, not measured with a model |
 | A model uses a tool or a view of another branch of the evaluation | the branches are roles of the server, which enforces them; the harness compares the tools and views before a run and passes on no other name. `branches.yaml` is in no release and gives nobody a role. Of what a tool reads the harness sees only the views of `query_sql` and `list_views`; that a branch stayed the same during a run is for the runner to check | partly |
 | Requests to a paid model pass the budget | the highest price is booked in a locked file before a request is sent, one request for each booking and no silent repeat; an answer of another model or with another price stops the run, so does a missing or damaged file. A mark next to it, or in another folder, shows a file that went back to an older copy. Not seen: both brought back together, such as with the whole machine; the limit set on the key at the provider is the last stop | partly |
-| Access across the sources | a joined result needs access to both sources | planned |
+| Access across the sources | a joined result needs access to both sources, checked in the role and again in the tool | in place |
 | The password of a database reaches another host | TLS with a verified certificate and name, only SCRAM, no setting from the environment weakens it | in place |
 | Secrets among the data | a column next to a secret is dropped when a report is read, and never asked of a database | in place |
-| A column nobody understands is shown | a column without a confirmed meaning is shown to nobody; the contract marks it, the server has to follow | planned |
+| A column nobody understands is shown | a column without a confirmed meaning is shown to nobody; the views of the server have only confirmed columns that are no personal data | in place |
 | Data kept too long | raw 30 days, cleaned 365 days, from the tables and the files (ADR 140) | planned: the deletion is written and tested, nothing runs it daily yet |
 | Data left after the spike | the whole lake is deleted within 30 days of the decision (ADR 140) | planned |
 | Mixing with a home installation | an installation of its own with its own lake, secrets and tokens, no public access | planned |
