@@ -28,6 +28,7 @@ DECLARE
   r record;
   head int;
   stop int;
+  text_at int;
   body text;
 BEGIN
   FOR r IN
@@ -46,10 +47,17 @@ BEGIN
       INSERT INTO freshness_review VALUES (r.set_id, 'no section Basic rules');
       CONTINUE;
     END IF;
-    -- From the line end of the heading itself, so an empty section ends at once; any
-    -- heading level (# to ######) ends the section.
-    stop := regexp_instr(r.body, '\r?\n[ \t\r]*(\n|[ \t]*#{1,6}[ \t])',
-                         greatest(head - 1, 1));
+    -- The first line with text after the heading: another heading (any level, # to
+    -- ######) means an empty section, the rule goes right under the heading line.
+    -- Otherwise the section ends at the first blank line or heading after that text.
+    text_at := regexp_instr(r.body, '[^ \t\r\n]', head);
+    IF text_at = 0 THEN
+      stop := 0;
+    ELSIF substr(r.body, text_at) ~ '^#{1,6}[ \t]' THEN
+      stop := greatest(head - 1, 1);
+    ELSE
+      stop := regexp_instr(r.body, '\r?\n[ \t\r]*(\n|[ \t]*#{1,6}[ \t])', text_at);
+    END IF;
     IF stop = 0 THEN
       body := rtrim(r.body, E' \t\r\n') || E'\n' || rule;
     ELSE

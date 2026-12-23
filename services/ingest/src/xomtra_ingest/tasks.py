@@ -414,7 +414,7 @@ def find_anomalies(settings: IngestSettings | None = None) -> dict[str, Any]:
             with open_lake() as con:
                 _anomalies_done(con, s)
         except Exception as err:
-            logger.warning("Run of the switched-off anomalies not recorded: %s", err)
+            logger.warning("Run of the switched-off anomalies not recorded: %s", type(err).__name__)
         return {"skipped": "XOMTRA_ANOMALIES_ENABLED is off"}
     params = anomalies.AnomalyParams(
         baseline_days=s.anomaly_baseline_days,
