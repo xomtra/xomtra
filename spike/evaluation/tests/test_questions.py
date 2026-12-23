@@ -1,3 +1,4 @@
+import re
 from typing import Any
 
 import pytest
@@ -140,6 +141,11 @@ def test_fingerprints_show_a_change_and_hide_the_answer() -> None:
         False,
         True,
     ]
-    assert first["set"] != fingerprints(asked, b"another salt 123")["set"]
+    other = fingerprints(asked, b"another salt 123")
+    assert first["set"] != other["set"]
+    assert not set(first["answers"]) & set(other["answers"])
+    # Nothing but a count and hashes, so no text, id or answer.
+    assert set(first) == {"questions", "set", "answers"}
+    assert all(re.fullmatch("[0-9a-f]{64}", sha) for sha in [first["set"], *first["answers"]])
     with pytest.raises(ValueError, match="salt"):
         fingerprints(asked, b"short")

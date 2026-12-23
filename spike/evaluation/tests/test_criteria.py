@@ -69,12 +69,19 @@ def test_frozen_needs_the_number_the_rule_gives() -> None:
         {"budget_usd": {"total": 50.0, "pilot": 1.0, "test_runs": 3.5, "reserve": 0.5}},
         {"thresholds": {"x": {"statistic": "low95", "minimum": 0.6, "repeats": 1, "blocks": True}}},
         {"state": "done"},
-        {"sets": {"E-CV": {"questions": 35, "development": 14, "branches": []}}},
     ],
 )
 def test_a_damaged_file_is_refused(change: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         Criteria.model_validate(raw() | change)
+
+
+def test_a_set_without_a_branch_is_refused() -> None:
+    """It would cost nothing and allow more repetitions than the budget has."""
+    data = raw()
+    data["sets"]["E-CV"]["branches"] = []
+    with pytest.raises(ValidationError, match="at least 1 item"):
+        Criteria.model_validate(data)
 
 
 @pytest.mark.parametrize(
