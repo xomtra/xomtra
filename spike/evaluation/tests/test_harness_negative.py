@@ -226,7 +226,7 @@ async def test_changed_instructions_change_the_fingerprint(fake: Fake) -> None:
 
 
 async def test_a_role_that_grew_is_seen_at_the_next_check(fake: Fake) -> None:
-    """The check at the end of a run asks the server again, not the cache of a client."""
+    """Opening the branch again asks the server, not the cache of a client."""
     fake.tools.add("delete_all")
     fake.calls.hidden = {"delete_all"}
     async with Client(fake.server(), cache=True) as client:
