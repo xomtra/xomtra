@@ -7,7 +7,10 @@ requires-python = ">=3.13"
 license = "Apache-2.0"
 dependencies = [
   "hacore",
-  "fastmcp>=3.0",
+  # 4.2.11: a replayed refresh token ends the whole grant (docs/security.md, section 2).
+  "fastmcp>=4.2.11",
+  # The admin sign-in with Entra ID verifies ID tokens with it (admin/oidc.py).
+  "joserfc>=1.7.6",
   "pydantic-settings>=2.10",
   "psycopg2-binary>=2.9",
   "pyyaml>=6.0",

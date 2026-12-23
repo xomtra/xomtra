@@ -345,6 +345,7 @@ def test_the_test_store_that_confirms_every_connector_is_pinned() -> None:
     assert users == [
         "test_access.py",
         "test_negative_effective_role.py",
+        "test_negative_refresh_grant.py",
         "test_pending_connectors.py",
     ]
 
