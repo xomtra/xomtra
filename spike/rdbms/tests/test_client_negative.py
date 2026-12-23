@@ -500,7 +500,8 @@ def test_a_message_of_the_database_stays_there(db: Server) -> None:
 
 @pytest.mark.parametrize("change", [{"password": "wrong"}, {"user": "nobody_here"}])
 def test_a_refused_sign_in_does_not_say_what_was_wrong(db: Server, change: dict[str, Any]) -> None:
-    text = refused(lambda: db.open(**({"user": "plain"} | change)).pull(THINGS))
+    asked: dict[str, Any] = {"user": "plain"} | change
+    text = refused(lambda: db.open(**asked).pull(THINGS))
     assert text == "things: no connection (address, certificate, account or time)"
 
 

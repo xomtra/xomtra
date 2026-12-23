@@ -295,9 +295,24 @@ def insert_states_from_stage(
     return with_conflict_retry(lambda: _inserted(con.execute(sql)))
 
 
-def state_watermark_us(con: duckdb.DuckDBPyConnection, alias: str = LAKE_ALIAS) -> int | None:
-    """Latest stored ``last_updated`` (epoch microseconds), or None if empty."""
-    row = con.execute(f"SELECT epoch_us(max(last_updated)) FROM {table(STATES, alias)}").fetchone()
+def state_watermark_us(
+    con: duckdb.DuckDBPyConnection,
+    alias: str = LAKE_ALIAS,
+    *,
+    source: str | None = None,
+    since: datetime | None = None,
+) -> int | None:
+    """Latest stored ``last_updated`` (epoch microseconds), or None if there is none;
+    optionally only of ``source`` and not older than ``since`` (prunes the files read)."""
+    sql = f"SELECT epoch_us(max(last_updated)) FROM {table(STATES, alias)} WHERE true"
+    params = []
+    if source is not None:
+        sql += " AND source = ?"
+        params.append(source)
+    if since is not None:
+        sql += " AND last_updated >= ?::TIMESTAMPTZ"
+        params.append(since.isoformat())
+    row = con.execute(sql, params).fetchone()
     return int(row[0]) if row and row[0] is not None else None
 
 

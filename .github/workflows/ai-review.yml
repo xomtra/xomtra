@@ -25,8 +25,8 @@ name: AI review
 # The maintainer's decisions (ADR 120, 121): labels `risk-ack` and `review-skip` count only
 # with the maintainer's own comment for the head commit, and on a strict PR only with the
 # maintainer's approval of that commit. A submitted or dismissed review therefore runs the
-# check again. The job never has an `if:` on who reviewed: a skipped job would count as a
-# passed check. A review by another account (anyone may review a public PR) keeps the
+# check again. The job never has an `if:`: a skipped job would count as a passed check, so
+# a draft fails instead. A review by another account (anyone may review a public PR) keeps the
 # verdict of the latest run on the head only when it was a full review by the model of
 # this workflow and the PR does not change `.github/` (`checks: read`, `actions: read`);
 # otherwise the check fails until the push job is re-run; it never calls the model
@@ -58,8 +58,7 @@ env:
 jobs:
   ai-review:
     name: ai-review
-    # Drafts cannot be merged; marking one ready for review starts the review.
-    if: github.event.pull_request.draft == false
+    # No `if:` here: a skipped job would count as a passed check (see the first step).
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
@@ -69,6 +68,19 @@ jobs:
       checks: read # the verdict of the latest run, for a review
       actions: read # the workflow file of that run, for the maintainer's review
     steps:
+      # A draft is not sent to the model and its check fails; marking it ready for review
+      # starts the review. The state comes from the API, not from the event, so the check
+      # judges the pull request as it is now. An unreadable state fails too.
+      - name: A draft is not reviewed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
+        run: |
+          draft="$(gh api "$PR_URL" --jq .draft)" || draft=unknown
+          if [ "$draft" != false ]; then
+            echo "::error::No review of a draft (draft: $draft). Mark the pull request ready for review; if it is ready, re-run this job."
+            exit 1
+          fi
       - name: Pull requests from forks get no secrets
         if: github.event.pull_request.head.repo.full_name != github.repository
         run: |

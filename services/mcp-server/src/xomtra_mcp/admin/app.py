@@ -3243,18 +3243,25 @@ class AdminApp:
         return HTMLResponse(page(title, body, who), headers=self.headers)
 
     async def _setup_refused(
-        self, user: dict[str, Any] | None, url: str, outcome: str, error: str
+        self,
+        user: dict[str, Any] | None,
+        url: str,
+        outcome: str,
+        error: str,
+        *,
+        action: str = "setup",
+        **arguments: Any,
     ) -> None:
         """Audits a connection that was not saved (the address, never the token); an
         unavailable audit only logs, the page still refuses."""
         try:
             await self._audit(
-                "setup",
+                action,
                 self._setup_actor(user),
                 decision="denied" if outcome == "denied" else "allowed",
                 outcome=outcome,
                 error=error[:200],
-                arguments={"url": url},
+                arguments={"url": url, **arguments},
             )
         except AuditError:
             logger.warning("A refused Home Assistant connection was not audited")
@@ -3450,6 +3457,15 @@ class AdminApp:
         try:
             identity: Identity | None = await status.ha_identity(url, token)
         except DataAccountError as err:
+            outcome = "denied" if isinstance(err, DataAccountAdminError) else "error"
+            await self._setup_refused(
+                user,
+                url,
+                outcome,
+                status.explain(err),
+                action="instance_reset",
+                step=form.get("step", "ask")[:20],
+            )
             return show(data_account_refused(err) + "<p>Nothing changed.</p>", 502)
         state = await self.reset.state()
         if identity is None or state is None:

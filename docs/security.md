@@ -44,7 +44,8 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
     its next command, also in the middle of a catch-up or a long backfill, and is closed
     if the account was promoted meanwhile (`hacore/data_account.py`, ADR 126 D).
     A check without a clear answer refuses the connection too and is retried. A refused
-    token is not saved (audited as `admin:setup`, denied); a token stored before, or set
+    token is not saved (audited as `admin:setup`, denied; at a reset of the instance as
+    `admin:instance_reset`); a token stored before, or set
     in `.env`, stays unused, and the admin GUI, the diagnostics and the logs say why.
     Every place that connects without this check is pinned by
     `test_unchecked_connections_are_pinned`. The token still carries the rights of its
@@ -680,6 +681,9 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   maintainer's account checked through the API for the exact head commit (comments not
   edited since, to the second), on strict pull requests also with the maintainer's
   approval of that commit (ADR 120, 121). The maintainer's credentials can pass it.
+- The job `ai-review` has no condition, because GitHub counts a skipped job as a passed
+  check. On a draft it fails before the model is called; so does a state that cannot be
+  read. It judges the state of the pull request at the time of the run, not of the event.
 - `ai-review` and `pr-rules` cancel only an older run of the same event (push or review):
   a cancelled latest run of either blocks the merge, so a review cannot cancel the run of
   a push. The review rounds `ai-review` shows come from annotations of earlier runs; a

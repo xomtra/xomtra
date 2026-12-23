@@ -26,12 +26,13 @@ from hacore.history import (
     iter_statistics,
     list_statistic_ids,
     us_to_datetime,
+    windows,
 )
 from hacore.lake import LAKE_ALIAS
 from hacore.registry import REGISTRY_COMMANDS
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import Callable, Collection
 
     import duckdb
 
@@ -164,20 +165,26 @@ async def backfill_history(
     exclude: Collection[str] | None = None,
     labels: ExclusionLabels = DEFAULT_LABELS,
     alias: str = LAKE_ALIAS,
+    on_window: Callable[[datetime], None] | None = None,
 ) -> SyncResult:
     """Copy the recorded state history of ``start``..``end`` into bronze, without the
-    entities in ``exclude`` (by default those labelled ``labels.no_ingest``)."""
+    entities in ``exclude`` (by default those labelled ``labels.no_ingest``).
+
+    ``on_window`` is told the end of every time window whose states are all stored."""
     result = SyncResult()
     skip = await fetch_no_ingest(client, labels) if exclude is None else exclude
     ids = entity_ids if entity_ids is not None else await known_entity_ids(client)
     ids = [i for i in ids if i not in skip]
     if not ids:
         return result
-    async for rows in iter_history(client, start, end, ids, window=window):
-        written = await asyncio.to_thread(
-            bronze.write_states, lake, rows, source=SOURCE_HISTORY, alias=alias
-        )
-        result.add("states", len(rows), written)
+    for lower, upper in windows(start, end, window):
+        async for rows in iter_history(client, lower, upper, ids, window=window):
+            written = await asyncio.to_thread(
+                bronze.write_states, lake, rows, source=SOURCE_HISTORY, alias=alias
+            )
+            result.add("states", len(rows), written)
+        if on_window is not None:
+            on_window(upper)
     logger.info(
         "History %s .. %s for %d entities: read %d, written %d",
         start.isoformat(),
