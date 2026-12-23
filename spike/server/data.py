@@ -40,8 +40,13 @@ BOTH = {
         ("ci_id", "fqdn", "name", "ip", "os", "owner", "status", "backup_required"),
     ),
 }
-APPLICATIONS = BOTH | {
-    "commvault_clients": ("clients", (*BOTH["commvault_clients"][1], "plan_id")),
+# A link needs names and addresses only: no owner, no OS.
+APPLICATIONS = {
+    "commvault_clients": (
+        "clients",
+        ("client_id", "host_name", "display_name", "ip", "plan_id"),
+    ),
+    "cmdb_ci": ("items", ("ci_id", "fqdn", "name", "ip", "status", "backup_required")),
     "commvault_plans": ("plans", ("plan_id", "rpo_hours")),
     "commvault_jobs": ("jobs", ("job_id", "client_id", "status", "start_utc", "end_utc")),
     "cmdb_applications": ("applications", ("app_id", "status")),

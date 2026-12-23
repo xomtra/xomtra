@@ -462,11 +462,11 @@ def test_the_module_gets_what_the_question_needs_and_no_more() -> None:
     """A column that is added has to be thought about here too."""
     assert {view: set(names) for view, (_, names) in NEEDS.items()} == {
         "commvault_clients": {
-            "client_id", "host_name", "display_name", "ip", "os", "owner", "plan_id"
+            "client_id", "host_name", "display_name", "ip", "plan_id"
         },
         "commvault_plans": {"plan_id", "rpo_hours"},
         "commvault_jobs": {"job_id", "client_id", "status", "start_utc", "end_utc"},
-        "cmdb_ci": {"ci_id", "fqdn", "name", "ip", "os", "owner", "status", "backup_required"},
+        "cmdb_ci": {"ci_id", "fqdn", "name", "ip", "status", "backup_required"},
         "cmdb_applications": {"app_id", "status"},
         "cmdb_application_items": {"app_id", "ci_id"},
     }  # fmt: skip
@@ -478,9 +478,8 @@ def test_the_module_gets_what_the_question_needs_and_no_more() -> None:
         (*pair, kind)
         for pair in USED
         for kind in (Sensitivity.UNCLASSIFIED, PII, Sensitivity.SECRET_ADJACENT)
-        # The contract refuses a key or a time that is not loaded; the owner may be personal.
+        # The contract refuses a key or a time that is not loaded.
         if not (kind is Sensitivity.SECRET_ADJACENT and pair in KEYS | {TIME})
-        and not (kind is PII and pair[1] == "owner")
     ],
 )
 def test_no_state_from_a_column_that_nobody_sees(

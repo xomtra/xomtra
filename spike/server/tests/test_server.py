@@ -465,14 +465,17 @@ def test_no_lake_at_all_is_not_served(audit: MemoryAuditSink) -> None:
 def test_the_owner_is_the_only_personal_column_that_is_read() -> None:
     """A new one, or a new reader of it, is a decision (ADR 140), not a detail."""
     contracts = {f"{d.source}_{d.dataset.name}": d.dataset.columns for d in DATASETS}
-    personal = {
-        (view, column.name)
-        for needs in (BOTH, APPLICATION_VIEWS)
+    personal = [
+        (tool, view, column.name)
+        for tool, needs in (("reconciliation", BOTH), ("applications", APPLICATION_VIEWS))
         for view, (_, needed) in needs.items()
         for column in contracts[view]
         if column.name in needed and column.sensitivity is not Sensitivity.NONE
-    }
-    assert personal == {("commvault_clients", "owner"), ("cmdb_ci", "owner")}
+    ]
+    assert personal == [
+        ("reconciliation", "commvault_clients", "owner"),
+        ("reconciliation", "cmdb_ci", "owner"),
+    ]
     server = Path(data.__file__).parent
     code = "".join(file.read_text(encoding="utf-8") for file in sorted(server.glob("*.py")))
     assert code.count("Sensitivity.") - code.count("Sensitivity.NONE") == 1

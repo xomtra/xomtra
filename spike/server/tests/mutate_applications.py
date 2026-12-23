@@ -67,8 +67,8 @@ FAULTS = [
     (STATES, "grace_hours: float = 12", "grace_hours: float = 11.999"),
     (
         SERVER,
-        '(*BOTH["commvault_clients"][1], "plan_id")',
-        '(*BOTH["commvault_clients"][1], "plan_id", "nothing")',
+        '("client_id", "host_name", "display_name", "ip", "plan_id")',
+        '("client_id", "host_name", "display_name", "ip", "plan_id", "owner")',
     ),
     (
         SERVER,
