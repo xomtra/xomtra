@@ -12,7 +12,7 @@ from fastmcp.server.middleware import Middleware
 
 from spike.evaluation.budget import BudgetExceeded, Ledger
 from spike.evaluation.criteria import load
-from spike.evaluation.development import development
+from spike.evaluation.development import Generated, generated
 from spike.evaluation.harness import (
     Branch,
     FakeModel,
@@ -23,16 +23,17 @@ from spike.evaluation.harness import (
     branches,
 )
 from spike.evaluation.questions import Question
-from spike.evaluation.runner import Setup, dumps, run
+from spike.evaluation.runner import KNOWN, Setup, dumps, run
 from spike.evaluation.tests.test_harness import data, ledger, say, server  # noqa: F401
 from xomtra_mcp.data import KNOWN_VIEWS, DataAccess
 
 CRITERIA = load()
-BACKUPS = development()["E-CV"]
+BACKUPS = generated("E-CV").questions
 # The same questions under another name: a set for the home comes later.
 HOME = [q.model_copy(update={"source": "E-HA"}) for q in BACKUPS]
 REAL = [q.model_copy(update={"origin": "asked in the console"}) for q in BACKUPS]
 PRICE = 0.001
+INSTANCE = {"version": "1", "data": generated("E-CV").data, "policy": "p"}
 type Opened = Callable[..., Any]
 
 
@@ -65,7 +66,7 @@ async def opened(data: DataAccess) -> AsyncIterator[Opened]:  # noqa: F811
             for name in names:
                 client = await stack.enter_async_context(Client(server(data, f"evaluation.{name}")))
                 found[name] = await Branch.open(client, branches()[name], KNOWN_VIEWS)
-            plain = Setup(questions, found, KNOWN_VIEWS, lambda: {"snapshot": "1"}, "abc", seed=7)
+            plain = Setup(questions, found, KNOWN_VIEWS, lambda: INSTANCE, "abc", seed=7)
             return replace(plain, **changed)
 
         yield setup
@@ -95,7 +96,12 @@ async def test_a_run_and_its_record(opened: Opened, ledger: Ledger) -> None:  # 
     assert other.asked != model.asked
 
 
-async def test_the_difference_of_two_branches(opened: Opened, ledger: Ledger) -> None:  # noqa: F811
+async def test_the_difference_of_two_branches(
+    opened: Opened,
+    ledger: Ledger,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(KNOWN, "E-HA", lambda: Generated(HOME, INSTANCE["data"]))
     setup = await opened(HOME, "A0", "A2")
     record = await run(setup, Oracle(HOME, {"A0": '{"cannot": true}'}), CRITERIA, ledger, PRICE)
     raw, findings = record["results"]["A0"], record["results"]["A2"]
@@ -166,7 +172,7 @@ async def test_a_run_that_does_not_fit_the_budget_does_not_start(
 
 async def test_the_limit_makes_a_running_run_invalid(opened: Opened, ledger: Ledger) -> None:  # noqa: F811
     ledger.reserve("pilot", 996_000_000)
-    record = await run(await opened(BACKUPS, "A3"), Oracle(BACKUPS), CRITERIA, ledger, 0.0)
+    record = await run(await opened(BACKUPS, "A3"), Oracle(BACKUPS), CRITERIA, ledger, 1e-9)
     assert record["valid"] is False
     assert record["problem"].startswith("BudgetExceeded")
     assert record["results"] == {}
@@ -220,8 +226,8 @@ async def test_a_change_during_the_run_makes_it_invalid(
     ledger: Ledger,  # noqa: F811
     data: DataAccess,  # noqa: F811
 ) -> None:
-    snapshots = iter(["1", "2"])
-    setup = await opened(BACKUPS, "A3", instance=lambda: {"snapshot": next(snapshots)})
+    versions = iter(["1", "1", "2"])
+    setup = await opened(BACKUPS, "A3", instance=lambda: INSTANCE | {"version": next(versions)})
     record = await run(setup, Oracle(BACKUPS), CRITERIA, ledger, PRICE)
     assert record["valid"] is False
     assert "changed" in record["problem"]

@@ -242,5 +242,5 @@ async def test_the_budget_stops_the_run_before_the_request(
 async def test_a_lost_server_is_no_answer(data: DataAccess, ledger: Ledger) -> None:
     async with opened(data) as branch:
         pass
-    with pytest.raises(RuntimeError):
+    with pytest.raises(ConnectionError, match="no session"):
         await ask("?", branch, FakeModel([[COUNT]]), limits=LIMITS, ledger=ledger)

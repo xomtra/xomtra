@@ -66,14 +66,14 @@ class Ledger:
 
     def __init__(self, path: Path, budget: Budget) -> None:
         self._path = path
+        self.budget = budget
         self._limits: dict[str, int] = {
             "pilot": round(budget.pilot * NANO),
             "test_runs": round(budget.test_runs * NANO),
         }
         self._total = round((budget.total - budget.reserve) * NANO)
         self._entries: list[Entry] = []
-        with self._open():
-            pass
+        self.refresh()
 
     @classmethod
     def create(cls, path: Path, budget: Budget) -> Self:
@@ -81,6 +81,11 @@ class Ledger:
         with path.open("x", encoding="utf-8") as file:
             _append(file, HEADER)
         return cls(path, budget)
+
+    def refresh(self) -> None:
+        """What other runs have booked in the meantime."""
+        with self._open():
+            pass
 
     @contextmanager
     def _open(self) -> Iterator[TextIO]:

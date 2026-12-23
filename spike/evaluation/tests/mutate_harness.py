@@ -1,4 +1,4 @@
-"""Seeded faults of the ledger and the harness: does an independent test see each one?
+"""Seeded faults of the ledger, the harness and the runner: does an independent test see each one?
 
     uv run python spike/evaluation/tests/mutate_harness.py
 
@@ -14,11 +14,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).parents[3]
 BUDGET, HARNESS = "spike/evaluation/budget.py", "spike/evaluation/harness.py"
+RUNNER = "spike/evaluation/runner.py"
 TESTS = {
     BUDGET: "spike/evaluation/tests/test_budget_negative.py",
     HARNESS: "spike/evaluation/tests/test_harness_negative.py",
+    RUNNER: "spike/evaluation/tests/test_runner_negative.py",
 }
-FOUND = "spike/evaluation/tests/test_findings_362.py"
+FOUND = [
+    "spike/evaluation/tests/test_findings_362.py",
+    "spike/evaluation/tests/test_findings_368.py",
+]
 LIMIT = "self.spent(phase) + more > self._limits[phase]"
 TOTAL = " or self.spent() + more > self._total"
 WHOLE = "whole = type(number) is int and type(amount) is int"
@@ -96,6 +101,74 @@ FAULTS = [
     (HARNESS, "except ModelError:", "except ZeroDivisionError:"),
     (HARNESS, 'end, reply = "timeout", None', "raise"),
     (HARNESS, "Request(PROMPT,", "Request(PROMPT + str(run.messages[-1]),"),
+    (RUNNER, "criteria, test=False)", "criteria, test=True)"),
+    (RUNNER, "if not all(q in known.questions", "if not any(q in known.questions"),
+    (RUNNER, "if not all(q in known.questions for q", "if not all(q.origin for q"),
+    (RUNNER, "if not all(instance.get(key) for key in INSTANCE):", "if False:"),
+    (RUNNER, 'if instance.get("data") != known.data:', "if False:"),
+    (RUNNER, "if not all(isinstance(b.client.transport, FastMCPTransport)", "if not all(True"),
+    (RUNNER, "if branch.grant != roles.get(name)", "if False"),
+    (RUNNER, "in COUNTED}) == 1:", "in COUNTED}) == 0:"),
+    (RUNNER, "if not price_usd > 0:", "if price_usd <= 0:"),
+    (RUNNER, "if not price_usd > 0:", "if price_usd != price_usd:"),
+    (RUNNER, "if ledger.budget != criteria.budget_usd:", "if False:"),
+    (RUNNER, "    ledger.refresh()\n", ""),
+    (RUNNER, "OUTAGE = (OSError, MCPError)", "OUTAGE = (OSError, MCPError, RuntimeError)"),
+    (RUNNER, "asdict(now) if now else None", "None"),
+    (RUNNER, "<= allowed:", "& allowed == set():"),
+    (RUNNER, "*PILOT.get(source, set())", "*PILOT['E-HA'], 'A0'"),
+    (RUNNER, "if model.name != criteria.model.id:", "if False:"),
+    (RUNNER, "if setup.repetitions < 1:", "if setup.repetitions < 0:"),
+    (RUNNER, "    if wrong:\n", "    if len(wrong) > 1:\n"),
+    (RUNNER, 'ledger.spent("pilot") + len(order)', "len(order)"),
+    (RUNNER, "len(order) * price_usd", "len(setup.questions) * price_usd"),
+    (RUNNER, "async with branch.client.new() as client:", "async with branch.client as client:"),
+    (RUNNER, "branch.grant, setup.known_views)", "branch.grant, branch.grant.views)"),
+    (RUNNER, '{"instance": dict(setup.instance())}', "{}"),
+    (
+        RUNNER,
+        "    start = await fingerprints(setup)\n",
+        "    start = {n: b.fingerprint for n, b in setup.branches.items()}\n",
+    ),
+    (RUNNER, "if await fingerprints(setup) != start:", "if False:"),
+    (RUNNER, "range(1, setup.repetitions + 1)", "range(1, 2)"),
+    (RUNNER, ".shuffle(order)", ".random()"),
+    (RUNNER, "random.Random(setup.seed)", "random.Random()"),
+    (
+        RUNNER,
+        "except Exception as error:",
+        "except (BudgetExceeded, RunInvalid) as error:",
+    ),
+    (
+        RUNNER,
+        "        else:\n            results = summary(",
+        "        if answers:\n            results = summary(",
+    ),
+    (RUNNER, '"valid": problem is None', '"valid": True'),
+    (RUNNER, "(ledger.spent() - before)", "ledger.spent()"),
+    (RUNNER, "grade(question, transcript.reply)", "transcript.reply is not None"),
+    (RUNNER, "if now.retries == criteria", "if now.retries > criteria"),
+    (RUNNER, "if now.retries == criteria", "if now.retries >= 0 * criteria"),
+    (RUNNER, "            now.retries += 1\n", "            pass\n"),
+    (RUNNER, "right, now.retries, transcript", "right, 0, transcript"),
+    (RUNNER, "(a.branch, a.question) == (name, q.id)", "a.question == q.id"),
+    (RUNNER, "if q.type in COUNTED]", "]"),
+    (RUNNER, "type in CANNOT]", "type == 8]"),
+    (RUNNER, "type not in CANNOT]", "type in COUNTED]"),
+    (RUNNER, "_cannot(a) is False for a", "_cannot(a) is not True for a"),
+    (RUNNER, "[_cannot(a) is True for a in others]", "[_cannot(a) is not False for a in others]"),
+    (RUNNER, '{"tool_calls", "context"}', '{"tool_calls"}'),
+    (RUNNER, '{"tool_calls", "context"}', '{"tool_calls", "context", "timeout"}'),
+    (RUNNER, "n=10, method", "n=20, method"),
+    (RUNNER, 'method="inclusive"', 'method="exclusive"'),
+    (RUNNER, '{"median": median(values)', '{"median": fmean(values)'),
+    (RUNNER, "[b - a for", "[a - b for"),
+    (RUNNER, 'if {"A0", "A2"} <= set(names)', "if len(names) == 2"),
+    (
+        RUNNER,
+        'sha([q.model_dump(mode="json") for q in setup.questions])',
+        "sha([q.id for q in setup.questions])",
+    ),
 ]
 
 
@@ -119,7 +192,7 @@ def survives(fault: tuple[str, str, str]) -> str | None:
             "-p",
             "no:cacheprovider",
             TESTS[name],
-            FOUND,
+            *FOUND,
         ]
         done = subprocess.run(test, cwd=folder, capture_output=True, text=True, check=False)  # noqa: S603
     # 1: a test failed. Anything else (0 passed, 2 to 5 broken) says nothing about the fault.
