@@ -378,7 +378,9 @@ def page(title: str, body: str, user: str | None) -> str:
             links += f'<a href="{v.prefix}{shown_tabs[0][0]}"{here}>{escape(name)}</a>'
     heading, browser_title, tab_bar = title, title, ""
     if current:
-        heading = current[0] if v.admin else OTHER_ROLES_ITEM
+        # A section the user has no item of (the reset with a setup code) keeps its name.
+        own = not v.admin and any(_visible(t[0], v) for t in current[1])
+        heading = OTHER_ROLES_ITEM if own else current[0]
         own_tabs = [t for t in current[1] if t[2] and _visible(t[0], v)]
         if not v.admin:
             browser_title = heading

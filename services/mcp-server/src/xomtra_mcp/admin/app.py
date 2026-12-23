@@ -3151,7 +3151,11 @@ class AdminApp:
             user = await self.user(request)
         except AccessStoreError:
             return None
-        return user if user is not None and ADMIN in (user.get("roles") or []) else None
+        if user is None or ADMIN not in (user.get("roles") or []):
+            return None
+        # These routes have no role wrapper: the role checked here gives the admin menu.
+        view.current.set(replace(view.current.get(), admin=True))
+        return user
 
     async def _setup_code_ok(self, code: str) -> bool:
         """A valid one-time setup code (ADR 098 N4); slows down guessing."""
