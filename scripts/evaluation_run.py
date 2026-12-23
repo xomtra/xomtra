@@ -232,8 +232,9 @@ def _plain(value: Any) -> Any:
 
 
 def _leaves(path: str, value: Any) -> Iterator[tuple[str, Any]]:
-    """``a.b.0.c`` -> value for every value of nested dicts and lists."""
-    if isinstance(value, dict | list):
+    """``a.b.0.c`` -> value for every value of nested dicts and lists; an empty one is a
+    value too, so filling or removing it is seen."""
+    if isinstance(value, dict | list) and value:
         for key, item in value.items() if isinstance(value, dict) else enumerate(value):
             yield from _leaves(f"{path}.{key}" if path else str(key), item)
     else:

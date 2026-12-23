@@ -47,7 +47,7 @@ compares every row of the result tables and the statistics the tasks report.
 
 What it does not see: the SQLMesh models that build silver from bronze (the inputs are
 silver tables; `services/ingest/tests/test_transform.py` tests the models), and an
-internal limit no household comes near, unless it is one of the five whose value is
+internal limit no household comes near, unless it is one of those whose value is
 compared (`LIMITS` in the runner, such as the cap of 2,000 series), and findings a user
 dismissed. It runs the defaults
 of the full edition only, not those of the lite one. Equal results on this set are
