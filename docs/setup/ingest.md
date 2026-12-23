@@ -49,7 +49,7 @@ XOMTRA_STATES_RETENTION_DAYS=365            # state history
 XOMTRA_STATISTICS_5MIN_RETENTION_DAYS=365   # 5-minute statistics
 XOMTRA_STATISTICS_HOUR_RETENTION_DAYS=1825  # hourly statistics (5 years)
 # XOMTRA_TIMEZONE=Europe/Prague         # only to override Home Assistant's (ADR 108)
-XOMTRA_DAGSTER_BIND=127.0.0.1           # Dagster UI on loopback only
+XOMTRA_DAGSTER_BIND=127.0.0.1           # Dagster UI, no sign-in on this port: keep loopback
 ```
 
 Verify the image signature like the others (README, `cosign verify`) and pin the digest.
@@ -117,7 +117,7 @@ it, `migrate` brings the tables of the databases to the schema of the new versio
 
 Open `https://<public-host>/admin/dagster/` from the admin network after signing in to
 the [admin GUI](admin-gui.md). As a fallback the UI is also published on the VM's
-loopback:
+loopback, where it asks for no sign-in (keep `XOMTRA_DAGSTER_BIND` at `127.0.0.1`):
 
 ```bash
 ssh -L 3000:127.0.0.1:3000 <admin>@<vm-ip>
