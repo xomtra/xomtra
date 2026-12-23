@@ -54,9 +54,10 @@ TABLES = ("finding", "analysis_run", "finding_weekly", "entity", "drift")
 # result the same on every machine; the budget stays at its default, which is under test.
 HOST_MIB = 16384
 PARALLEL = 3  # households at a time
-# These get a second run on the same database a week later: what a run does with stored
-# results (replaced findings, the next weekly snapshot) counts too.
-TWO_RUNS = ("apartment", "heating_starts_2")
+# These run on the same database three times: a week before with another window, an hour
+# before and now. What a run does with stored results (findings replaced or of a window no
+# longer used, the next weekly snapshot and the same one again, drift) counts too.
+MORE_RUNS = ("apartment", "heating_starts_2")
 # Limits no household comes near and the defaults of the analysis settings, compared by
 # their value (module of the analysis, name; prefix of the setting).
 LIMITS = (
@@ -73,7 +74,8 @@ SETTINGS = ("analysis_", "anomal", "catalog_", "changepoint_", "correlation", "f
 
 def _edge_cases(con: duckdb.DuckDBPyConnection) -> None:
     """Entities the generator has none of, at the limits of the cleaning: a state with five
-    values, a sensor whose data end 66 hours before the run (the limit is 72), one with 24
+    values, a sensor whose data end 66 hours before the run (the limit is 72; silent for the
+    catalog after 48), one with 24
     of every 40 hours, 27 with the filled ones (the limit is 70 %), and a number known from
     its states only."""
     con.execute(
@@ -92,6 +94,10 @@ def _edge_cases(con: duckdb.DuckDBPyConnection) -> None:
           FROM source;
         INSERT INTO silver.statistics (statistic_id, period, period_start, mean)
           SELECT 'sensor.stopped', 'hour', h, v * 2 + hour(h) % 3 FROM source
+          WHERE h <= last - INTERVAL 66 HOUR;
+        INSERT INTO silver.states
+            (entity_id, domain, state, state_value, is_missing, last_updated)
+          SELECT 'sensor.stopped', 'sensor', (v * 2)::VARCHAR, v * 2, FALSE, h FROM source
           WHERE h <= last - INTERVAL 66 HOUR;
         INSERT INTO silver.statistics (statistic_id, period, period_start, mean)
           SELECT 'sensor.patchy', 'hour', h, v * 3 + hour(h) % 5 FROM source
@@ -244,15 +250,18 @@ def _leaves(path: str, value: Any) -> Iterator[tuple[str, Any]]:
 @contextmanager
 def _later_rows_held_back(con: duckdb.DuckDBPyConnection, end: datetime) -> Iterator[None]:
     """The silver tables as they were at ``end``, whole again afterwards; until then one
-    entity is unknown and one has another unit, so the second run records a drift."""
-    held = {"statistics": "period_start", "states": "last_updated"}
-    for table, column in held.items():
+    entity is unknown and one has another unit, so the next run records a drift."""
+    held = {
+        "statistics": "period_start >= $end",
+        "states": "(last_updated >= $end OR entity_id = 'sensor.number')",
+    }
+    for table, later in held.items():
         con.execute(
             f"CREATE TEMP TABLE held_{table} AS SELECT * FROM lake.silver.{table} "  # noqa: S608
-            f"WHERE {column} >= $end",
+            f"WHERE {later}",
             {"end": end},
         )
-        con.execute(f"DELETE FROM lake.silver.{table} WHERE {column} >= $end", {"end": end})  # noqa: S608
+        con.execute(f"DELETE FROM lake.silver.{table} WHERE {later}", {"end": end})  # noqa: S608
     con.execute(
         """CREATE TEMP TABLE held_entities AS SELECT * FROM lake.silver.entities
           WHERE entity_id IN ('sensor.number', 'sensor.patchy');
@@ -303,7 +312,7 @@ def _nightly(path: Path, meta: dict[str, str]) -> dict[str, list[dict[str, Any]]
 
     settings = tasks.IngestSettings()
 
-    def night() -> dict[str, Any]:
+    def night(settings: Any = settings) -> dict[str, Any]:
         # What the tasks report too: the histograms of p and q and the counts of held and
         # merged findings change before a finding does.
         return {
@@ -314,10 +323,13 @@ def _nightly(path: Path, meta: dict[str, str]) -> dict[str, list[dict[str, Any]]
         }
 
     report: dict[str, Any] = {}
-    if path.stem in TWO_RUNS:
+    if path.stem in MORE_RUNS:
         clock["now"] = now - timedelta(days=7)
         with _later_rows_held_back(con, clock["now"]):
-            report["week_before"] = night()
+            other = settings.model_copy(update={"correlation_windows_days": [365, 60]})
+            report["week_before"] = night(other)
+        clock["now"] = now - timedelta(hours=1)
+        report["hour_before"] = night()
         clock["now"] = now
     report |= night()
     modules = {
