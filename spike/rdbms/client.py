@@ -4,9 +4,11 @@
   that off.
 - The session is read only, and an account with a right to write is refused before the first
   row is read: it owns nothing, may create nothing and change no row. Not seen: what a function
-  does with the rights of its owner, and ``nextval`` of a sequence it may use.
+  does with the rights of its owner, ``nextval`` of a sequence it may use, a right to change a
+  setting of the server or a large object.
 - It names the columns of the contract one by one: a column beside a secret, or one that the
   contract does not know, never leaves the database.
+- A ``numeric`` comes as a float of about 15 digits. An integer is exact or refused.
 - One snapshot, limited in rows, size and time. A pull is all or nothing.
 - No error holds the password, an address or text of the server.
 """
@@ -117,7 +119,8 @@ class Database:
             raise ValueError("the host of the database is not one name or address")
         if not (name and user and password):
             raise ValueError("the database needs a name, a user and a password")
-        if any("\0" in text or not is_unicode(text) for text in (name, user, password)):
+        texts = (name, user, password, str(ca_file))
+        if any("\0" in text or not is_unicode(text) for text in texts):
             # The error of the driver would quote all the settings.
             raise ValueError("a setting of the database holds a character that is not allowed")
         if "=" in name or "://" in name:
