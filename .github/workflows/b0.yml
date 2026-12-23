@@ -81,6 +81,9 @@ jobs:
           sudo -u b0query env HOME=/tmp/q B0_WORK=/tmp/q/work PYTHONPATH=/tmp/q/b0 $B0_PYTHON /tmp/q/b0/egress_check.py try blocked
           sudo cat /tmp/q/work/results.jsonl >> "$B0_WORK/results.jsonl"
           kill %1
+      - name: Network rule in Docker
+        if: matrix.part == 'data' && !cancelled()
+        run: b0/net_check.sh
       - name: K5 format
         if: matrix.part == 'format'
         run: |

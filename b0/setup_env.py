@@ -33,7 +33,7 @@ DO $$ DECLARE f record; v record; BEGIN
              AND relkind = 'v' AND relname LIKE 'pg\_stat%' AND relname NOT LIKE 'pg\_stats%'
   LOOP EXECUTE format('REVOKE SELECT ON pg_catalog.%I FROM PUBLIC', v.relname); END LOOP;
 END $$;
-REVOKE SELECT ON pg_catalog.pg_locks, pg_catalog.pg_prepared_xacts FROM PUBLIC;
+REVOKE SELECT ON pg_catalog.pg_locks, pg_catalog.pg_prepared_xacts, pg_catalog.pg_shdepend FROM PUBLIC;
 -- Transaction numbers count the writes of the whole server. A right to a whole table includes
 -- its hidden column xmin, so PUBLIC gets the system tables by columns, without these numbers.
 DO $$ DECLARE t record; BEGIN
@@ -41,6 +41,7 @@ DO $$ DECLARE t record; BEGIN
            FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
            WHERE c.relnamespace = 'pg_catalog'::regnamespace AND c.relkind = 'r'
              AND EXISTS (SELECT FROM aclexplode(c.relacl) x WHERE x.grantee = 0 AND x.privilege_type = 'SELECT')
+             AND c.relname <> 'pg_shdepend' -- one row per object of every database
              AND a.attname NOT IN ('relfrozenxid', 'relminmxid', 'reltuples', 'datfrozenxid', 'datminmxid',
                                    'attoptions') -- the version of a column is a position in the WAL
            GROUP BY c.oid
