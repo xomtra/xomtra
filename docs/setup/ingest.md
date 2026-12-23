@@ -30,9 +30,9 @@ Layers in the lake (DuckLake, schema per layer):
 ## 1. Home Assistant user and network
 
 The ingest uses the same `XOMTRA_HA_URL` / `XOMTRA_HA_TOKEN` as the MCP server: a
-long-lived token of a dedicated **non-admin** user. xomtra only reads (registries,
-history, statistics) and never calls services; the contract tests in CI verify that a
-non-admin user is enough on every pull request. Home Assistant has no read-only tokens,
+long-lived token of a dedicated **non-admin** user (an administrator's is refused).
+xomtra only reads (registries, history, statistics) and never calls services; the
+contract tests in CI verify that a non-admin user is enough on every pull request. Home Assistant has no read-only tokens,
 so a non-admin user can still control devices (it only cannot administer Home
 Assistant); the read-only guarantee is xomtra's code. A dedicated user lets you revoke
 xomtra's access at any time without touching your own account. The VM needs TCP 8123 to Home Assistant (firewall rule from
@@ -49,7 +49,7 @@ XOMTRA_STATES_RETENTION_DAYS=365            # state history
 XOMTRA_STATISTICS_5MIN_RETENTION_DAYS=365   # 5-minute statistics
 XOMTRA_STATISTICS_HOUR_RETENTION_DAYS=1825  # hourly statistics (5 years)
 # XOMTRA_TIMEZONE=Europe/Prague         # only to override Home Assistant's (ADR 108)
-XOMTRA_DAGSTER_BIND=127.0.0.1           # Dagster UI on loopback only
+XOMTRA_DAGSTER_BIND=127.0.0.1           # Dagster UI, no sign-in on this port: keep loopback
 ```
 
 Verify the image signature like the others (README, `cosign verify`) and pin the digest.
@@ -117,7 +117,7 @@ it, `migrate` brings the tables of the databases to the schema of the new versio
 
 Open `https://<public-host>/admin/dagster/` from the admin network after signing in to
 the [admin GUI](admin-gui.md). As a fallback the UI is also published on the VM's
-loopback:
+loopback, where it asks for no sign-in (keep `XOMTRA_DAGSTER_BIND` at `127.0.0.1`):
 
 ```bash
 ssh -L 3000:127.0.0.1:3000 <admin>@<vm-ip>

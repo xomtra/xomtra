@@ -216,6 +216,8 @@ def test_the_database_of_the_lake_has_no_port_outside() -> None:
     assert "postgres" in compose
     published = {name for name, service in compose.items() if service.get("ports")}
     assert published == {"caddy", "dagster-webserver"}
+    # No sign-in on this port (docs/security.md, section 9): loopback unless .env says else.
+    assert compose["dagster-webserver"]["ports"] == ["${XOMTRA_DAGSTER_BIND:-127.0.0.1}:3000:3000"]
     assert compose["postgres"]["networks"] == ["backend"]
     assert "network_mode" not in compose["postgres"]
     addon = yaml.safe_load((ROOT / "addon/xomtra/config.yaml").read_text("utf-8"))

@@ -69,18 +69,24 @@ Assistant, see [xomtra with ha-mcp](setup/with-ha-mcp.md).
 ## AI assistants
 
 - **Tested:** Claude Desktop and Claude Code on a computer in your network, and
-  claude.ai when the Docker installation is reachable from the internet. Other MCP
-  clients with Streamable HTTP and a token header should work but are not tested yet
+  claude.ai and Grok when the Docker installation is reachable from the internet with the
+  Home Assistant sign-in. Other MCP clients with Streamable HTTP and a token header should work but are not tested yet
   ([choose-edition.md](setup/choose-edition.md)).
-- **ChatGPT is not supported.** In the public mode Caddy lets `/mcp` through only from
-  Claude's IP ranges.
+- **ChatGPT and other cloud assistants are not tested yet.** With the Home Assistant
+  sign-in and `XOMTRA_PUBLIC_REACH=direct`, any platform that supports remote MCP servers
+  with OAuth and dynamic client registration should work; it gets data only after you
+  confirm the connector with its pairing code
+  ([claude-connector.md](setup/claude-connector.md#other-platforms)).
+- **With Entra ID only Claude can connect from the internet:** Caddy lets `/mcp` through
+  only from Claude's IP ranges (`CLAUDE_IP_RANGES`). The same holds for an older
+  installation that still has `XOMTRA_ACCESS_MODE=public` in `.env`.
 - **The add-on serves the local network only, over plain HTTP** (port 8000, personal
   token). claude.ai and other cloud assistants cannot reach it; away from home use a
   VPN and never forward the port. Optional TLS for the add-on is not decided yet
   (ADR 076).
 - Access from the internet (Docker only) needs your own domain with its DNS at
-  Cloudflare, a public IPv4 address (not CGNAT), port 443 and a Claude plan with custom
-  connectors ([claude-connector.md](setup/claude-connector.md)).
+  Cloudflare, a public IPv4 address (not CGNAT), port 443 and an assistant whose plan
+  allows custom connectors ([claude-connector.md](setup/claude-connector.md)).
 - The answering guidelines guide the model; they are not a security boundary
   ([security.md](security.md#11-data-and-ai-clients)). What the AI client fetches goes
   to its provider under your account.

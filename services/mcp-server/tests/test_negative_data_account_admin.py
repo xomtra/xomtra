@@ -1,10 +1,11 @@
-"""Independent negative tests of ADR 126 D, release N, in the admin GUI (RM-043 PR 1, #261).
+"""Independent negative tests of ADR 126 D in the admin GUI (RM-043 PR 1, #261).
 
 Written by another session than the change (ADR 104), from ADR 126 D, docs/security.md
 and docs/setup/ha-login.md:
 
-- an administrator's or owner's data token is only warned about when it is saved and
-  whenever the connection is checked; nothing is refused (two-step rollout);
+- an administrator's or owner's data token is refused when it is saved and whenever the
+  connection is checked (written for release N, which only warned; the author of the
+  enforcing change, release N+1, switched the expected result);
 - ``config/auth/list`` is sent only with the token of an HA administrator who signs in,
   and only before that token is revoked; the token is used for nothing after revocation;
 - a sign-in whose HA token stayed unrevoked is written to the audit, without the token.
@@ -41,7 +42,7 @@ REFRESH = "refresh-secret-1"
 TWO_FACTOR = {"mfa_modules": [{"id": "totp", "name": "Authenticator app", "enabled": True}]}
 ADMIN = {"id": "u1", "name": "Admin One", "is_admin": True, **TWO_FACTOR}
 OWNER_ONLY = {"id": "u0", "name": "Owner", "is_owner": True, "is_admin": False, **TWO_FACTOR}
-WARNED = "is an administrator of Home Assistant"
+REFUSED = "belongs to an administrator of Home Assistant"
 UNREVOKED = "Home Assistant token not revoked"
 REGISTRIES = ("floor", "area", "label", "device", "entity")
 
@@ -140,7 +141,7 @@ def unrevoked(audit: MemoryAuditSink) -> list[Any]:
     return [r for r in audit.records if r.error == UNREVOKED]
 
 
-# ---- D1: the data token is warned about, never refused ---------------------------------
+# ---- D1: an administrator's data token is refused ---------------------------------------
 
 
 class Resolver:
@@ -196,7 +197,7 @@ def setup_app(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, str, list[dict[str,
     ],
     ids=["owner-only", "owner-and-admin"],
 )
-async def test_setup_stores_an_owner_token_and_warns(
+async def test_setup_refuses_an_owner_token(
     fake_ha: tuple[FakeHA, str],
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -210,11 +211,12 @@ async def test_setup_stores_an_owner_token_and_warns(
             done = await client.post(
                 "/admin/setup", data={"code": code, "url": url, "token": VALID_TOKEN}
             )
-    assert done.status_code == 200, done.text
-    assert "is connected" in done.text
-    assert WARNED in done.text
-    assert [s["token"] for s in saved] == [VALID_TOKEN]  # stored, not refused
-    assert VALID_TOKEN not in xomtra_logs(caplog)  # the warning carries no token
+    assert done.status_code == 400, done.text
+    assert "is connected" not in done.text
+    assert REFUSED in done.text
+    assert saved == []
+    assert VALID_TOKEN not in done.text
+    assert VALID_TOKEN not in xomtra_logs(caplog)
 
 
 @pytest.mark.parametrize(
@@ -222,10 +224,10 @@ async def test_setup_stores_an_owner_token_and_warns(
     ["error", "list", "none"],
     ids=["ha-error", "malformed-reply", "no-reply"],
 )
-async def test_setup_stores_the_token_when_the_check_fails(
+async def test_setup_stores_nothing_when_the_check_fails(
     fake_ha: tuple[FakeHA, str], monkeypatch: pytest.MonkeyPatch, broken: str
 ) -> None:
-    """A failed check must not refuse in release N (and must not pretend a warning)."""
+    """Fail-closed, and the page does not claim that the token is an administrator's."""
     fake, url = fake_ha
     if broken == "error":
         fake.errors["auth/current_user"] = ("unauthorized", "Unauthorized")
@@ -238,15 +240,15 @@ async def test_setup_stores_the_token_when_the_check_fails(
         done = await client.post(
             "/admin/setup", data={"code": code, "url": url, "token": VALID_TOKEN}
         )
-    assert done.status_code == 200, done.text
-    assert "is connected" in done.text
-    assert WARNED not in done.text
-    assert len(saved) == 1
+    assert done.status_code == 400, done.text
+    assert "is connected" not in done.text
+    assert REFUSED not in done.text
+    assert saved == []
 
 
 async def test_connection_page_checks_on_every_view(fake_ha: tuple[FakeHA, str]) -> None:
-    """The check runs at every connection check, not once: a demoted account stops
-    being warned about, a promoted one starts; the page is never refused."""
+    """The check runs at every connection check, not once: a demoted account is used
+    again, a promoted one is refused; the page itself always answers."""
     fake, url = fake_ha
     fake.results["auth/current_user"] = ADMIN
     # The data token and the sign-in share the fake's token: revocation must not end it.
@@ -263,11 +265,11 @@ async def test_connection_page_checks_on_every_view(fake_ha: tuple[FakeHA, str])
             fake.results["auth/current_user"] = account
             page = await client.get("/admin/ha")
             assert page.status_code == 200
-            seen.append(WARNED in page.text)
+            seen.append(REFUSED in page.text)
         fake.errors["auth/current_user"] = ("unknown_error", "boom")
         page = await client.get("/admin/ha")
         assert page.status_code == 200
-        assert WARNED not in page.text
+        assert REFUSED not in page.text
     assert seen == [False, True, False]
 
 

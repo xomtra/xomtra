@@ -88,6 +88,8 @@ ENGINE = {
     ("freshness.py", "duckdb.DuckDBPyConnection"),
     ("freshness.py", "hacore.lake.LAKE_ALIAS"),
     ("ha_auth.py", "hacore.HAClient"),
+    # The checked connection with the data token (ADR 126 D), an HAClient of Home Assistant.
+    ("ha_auth.py", "hacore.data_account.data_connection"),
     ("ha_auth.py", "hacore.errors.HAAuthError"),
     ("ha_auth.py", "hacore.errors.HAError"),
 }

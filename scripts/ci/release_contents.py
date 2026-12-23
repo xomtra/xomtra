@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""What a published image contains, compared with the maintainer's list (ADR 144 point 3).
+"""What a published image contains, compared with the maintainer's list (ADR 144, 156).
 
     python3 scripts/ci/release_contents.py xomtra-mcp <image reference> [...]
 
-Until Gate β no image contains the package ``commvault``, not even turned off, and its data
-sources and MCP tools are exactly those of ``release_contents.toml``. An item that is not on
-the list fails, an item of the list that is missing too, and so does everything that cannot
-be read. The finished image is examined, not the repository: its file system from
-``docker export``, and the tools the MCP server in it registers.
+No image contains the packages ``commvault`` and ``rdbms``, not even turned off: they belong
+to another product. Until Gate β the data sources and MCP tools are exactly those of
+``release_contents.toml``. An item that is not on the list fails, an item of the list that is
+missing too, and so does everything that cannot be read. The finished image is examined,
+not the repository: its file system from ``docker export``, and the tools the MCP
+server in it registers.
 
 A data source shows as a package, a file of ours, a dependency or library, a client of a
 network or database, or a table. Files outside our packages count when neither another
@@ -26,7 +27,7 @@ import sys
 import tarfile
 import tempfile
 import tomllib
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +36,9 @@ LIST = Path(__file__).with_suffix(".toml")
 PYPI = "https://pypi.org/simple"
 # cvpysdk is the vendor's own library.
 FORBIDDEN = re.compile(rb"comm[\W_]*vault|cvpysdk", re.IGNORECASE)
+# A word libraries and the distribution use in their texts: refused in every path, and in
+# the content of every file that is neither a library's nor under [rdbms] of the list.
+CONNECTOR = re.compile(rb"rdbms|(?<![a-z0-9])r[\W_]{1,3}dbms", re.IGNORECASE)
 # Imports that can bring data in; any other library outside the standard one is listed by name.
 CLIENTS = frozenset(
     """
@@ -153,9 +157,16 @@ def normal(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def forbidden(content: bytes) -> bool:
+def forbidden(content: bytes, name: re.Pattern[bytes] = FORBIDDEN) -> bool:
     """Also in UTF-16 and UTF-32."""
-    return bool(FORBIDDEN.search(content) or FORBIDDEN.search(content.replace(b"\0", b"")))
+    return bool(name.search(content) or name.search(content.replace(b"\0", b"")))
+
+
+def banned(paths: Iterable[str]) -> list[str]:
+    names = (FORBIDDEN, CONNECTOR)
+    return [
+        f"/{p}: forbidden in a release" for p in paths if any(n.search(p.encode()) for n in names)
+    ]
 
 
 def third_party(lock: str) -> set[str]:
@@ -350,11 +361,24 @@ def owners(files: Mapping[str, Any], read: Any) -> dict[str, str]:
     return owner
 
 
+def library(path: str, files: Mapping[str, Any], owner: dict[str, str], known: set[str]) -> bool:
+    """A file of a package from PyPI in its own place, also compiled: no RECORD names those.
+    A folder of ours is never such a place, whatever a RECORD in the image says."""
+    source = source_of(path)
+    package = owner.get(path) or (owner.get(source) if source in files else None)
+    match = PACKAGES_DIR.match(path)
+    # Python runs a .pth at its start.
+    if package not in known or not match or path.endswith(".pth"):
+        return False
+    folder = f"{match[1]}/{match[2].split('/')[0]}/"
+    return not any(p.startswith(folder) and owner[p] not in known for p in owner)
+
+
 def scan(files: Mapping[str, Any], read: Any, lock: str) -> tuple[list[str], dict[str, Items]]:
     """(violations, found items by package) of a file system: ``files`` are its paths
     without the leading slash, ``read`` returns the bytes of one. Loose files that belong
     to no package are under the package name ""."""
-    wrong = [f"/{p}: forbidden until Gate β" for p in files if FORBIDDEN.search(p.encode())]
+    wrong = banned(files)
     wrong += [f"/{p}: names what is forbidden" for p in files if forbidden(read(p))]
     known, owner = third_party(lock), owners(files, read)
     system, loose = distribution(files, read), set()
@@ -379,6 +403,8 @@ def scan(files: Mapping[str, Any], read: Any, lock: str) -> tuple[list[str], dic
             and (match or not (merged(path) in system or brought(source, read(path))))
         ):
             loose.add("/" + path)
+    named = [path for path in files if forbidden(read(path), CONNECTOR)]
+    word = {"/" + path for path in named if not library(path, files, owner, known)}
     ours = {re.split(r"[/.]", name)[0] for name in own.values()}
     for path, name in own.items():
         items = found[owner[path]]
@@ -393,7 +419,7 @@ def scan(files: Mapping[str, Any], read: Any, lock: str) -> tuple[list[str], dic
             scan_module(module, read(path).decode(), ours, items)
         elif name.endswith(".sql"):
             scan_text(name, read(path).decode(), items)
-    return wrong, found | {"": {"loose": loose}}
+    return wrong, found | {"": {"loose": loose, "word": word}}
 
 
 def matches(item: str, pattern: str) -> bool:
@@ -423,6 +449,9 @@ def check(
     expected = listed["images"][image]
     wrong = list(compare("package", set(found) - {""}, expected["packages"]))
     wrong += compare("loose file", found[""]["loose"], expected["loose"])
+    # Exact paths, for all images: not every image has each of them.
+    word = found[""]["word"] - set(listed["rdbms"]["files"])
+    wrong += [f"{path}: names what is forbidden" for path in sorted(word)]
     for name in sorted(set(found) & set(expected["packages"])):
         for kind in KINDS:
             wrong += compare(f"{name}, {kind}", found[name][kind], listed["packages"][name][kind])
@@ -477,7 +506,8 @@ def examine(reference: str) -> tuple[list[str], dict[str, Items], dict[str, list
             archive = f"{folder}/image.tar"
             docker("export", "--output", archive, container)
             with tarfile.open(archive) as tar:
-                files = {m.name.removeprefix("./"): m for m in tar if not m.isdir()}
+                members = {m.name.removeprefix("./"): m for m in tar}
+                files = {p: m for p, m in members.items() if not m.isdir()}
 
                 def read(path: str) -> bytes:
                     member = files[path]
@@ -493,9 +523,11 @@ def examine(reference: str) -> tuple[list[str], dict[str, Items], dict[str, list
                     return content.read()
 
                 wrong, found = scan(files, read, lock)
+                wrong += banned(p for p, m in members.items() if m.isdir())
     finally:
         docker("rm", "--force", container)
-    if FORBIDDEN.search(docker("image", "inspect", reference).encode()):
+    settings = docker("image", "inspect", reference).encode()
+    if FORBIDDEN.search(settings) or CONNECTOR.search(settings):
         wrong.append("the settings of the image name what is forbidden")
     if not files:
         raise UnreadableError("the image has no files")

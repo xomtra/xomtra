@@ -17,7 +17,16 @@ type Handler = Callable[[dict[str, Any]], Any]
 class FakeHA:
     def __init__(self, token: str = VALID_TOKEN) -> None:
         self.token = token
-        self.results: dict[str, Any] = {}
+        # By default the token belongs to a user without administrator rights, as xomtra's
+        # own account must (ADR 126 D).
+        self.results: dict[str, Any] = {
+            "auth/current_user": {
+                "id": "data-account",
+                "name": "xomtra",
+                "is_admin": False,
+                "is_owner": False,
+            }
+        }
         # Computed results: command type -> function of the request message.
         self.handlers: dict[str, Handler] = {}
         self.errors: dict[str, tuple[str, str]] = {}
