@@ -472,11 +472,13 @@ def register_data_tools(
         result: dict[str, Any] = await run(
             data.get_timeseries, entity_id, start=start_ts, end=end_ts, resolution=resolution
         )
-        # A closed period that ends before the last stored data needs no warning.
-        parts = await asyncio.to_thread(fresh.parts, current_access())
-        newest = [p.last for n in ("states", "statistics") if (p := parts.get(n)) and p.last]
-        if end_ts is None or not newest or end_ts > min(newest):
-            result = await stamp(result, "states", "statistics")
+        # Only the source the values came from (ADR 135 point 5); a closed period that
+        # ends before its last stored data needs no warning, a source older than the
+        # read window always gets one.
+        name = "statistics" if str(result.get("source", "")).startswith("statistics") else "states"
+        part = (await asyncio.to_thread(fresh.parts, current_access())).get(name)
+        if end_ts is None or part is None or part.last is None or part.beyond or end_ts > part.last:
+            result = await stamp(result, name)
         return await with_guidelines(result)
 
     @mcp.tool(annotations=READ_ONLY)
@@ -579,7 +581,11 @@ def register_data_tools(
         if states is not None and states.status == "stale" and states.last is not None:
             age, beyond = fresh.now() - states.last, states.beyond
         result: dict[str, Any] = await run(
-            data.get_brief, period=period, states_age=age, states_beyond=beyond
+            data.get_brief,
+            period=period,
+            states_age=age,
+            states_beyond=beyond,
+            states_unknown=states is not None and states.status == "unknown",
         )
         # The guidelines travel with the briefing: their voice section shapes how it is said.
         return await with_guidelines(result)

@@ -208,17 +208,110 @@ class _Stuck:
 
 
 def test_waiting_for_a_stuck_read_is_bounded() -> None:
+    # Stuck before the query (preparing the cursor): the first caller and every later
+    # one get unknown within the limit; the read fills the cache when it ends.
     source = _Stuck()
     fresh = Freshness(source, timeout=0.2)
-    first = threading.Thread(target=fresh.parts, args=(_access(),))
-    first.start()
+    for _ in range(2):
+        started = time.monotonic()
+        parts = fresh.parts(_access())
+        assert time.monotonic() - started < 2
+        assert {p.status for p in parts.values()} == {"unknown"}
     assert source.entered.wait(5)
-    started = time.monotonic()
-    parts = fresh.parts(_access())
-    assert time.monotonic() - started < 2
-    assert {p.status for p in parts.values()} == {"unknown"}
     source.release.set()
-    first.join(5)
+
+
+class _Cursor:
+    """Answers the fixed statements of Freshness._one from a table of times."""
+
+    def __init__(self, newest: dict[str, Any], past: bool = True) -> None:
+        self.newest = newest
+        self.past = past
+        self.row: Any = None
+
+    def execute(self, sql: str, params: Any = None) -> "_Cursor":
+        if "duckdb_views" in sql:
+            self.row = (1,)
+            return self
+        source = next(
+            v
+            for v in (
+                "statistics",
+                "analysis_run",
+                "catalog_finding_weekly",
+                "catalog_entity",
+                "states",
+            )
+            if v in sql
+        )
+        value = self.newest.get(source)
+        if isinstance(value, Exception):
+            raise value
+        if sql.startswith("SELECT max("):
+            self.row = (value,)
+        elif "<= $until" in sql:
+            self.row = (1,) if self.past else None
+        else:
+            self.row = (1,)
+        return self
+
+    def fetchone(self) -> Any:
+        return self.row
+
+    def interrupt(self) -> None:
+        pass
+
+
+class _Fake:
+    def __init__(self, cursor: _Cursor) -> None:
+        self.cursor = cursor
+
+    @contextmanager
+    def role_cursor(self, access: Access) -> Iterator[Any]:
+        yield self.cursor
+
+
+def test_one_failing_part_keeps_the_others() -> None:
+    old = NOW - timedelta(days=2)
+    cursor = _Cursor({"states": old, "statistics": duckdb.IOException("x"), "analysis_run": old})
+    parts = Freshness(_Fake(cursor), clock=_at(timedelta(0))).parts(_access())
+    assert parts["statistics"].status == "unknown"
+    assert parts["states"] == Part("stale", old)
+    assert parts["analysis"] == Part("stale", old)
+
+
+def test_only_future_times_read_unknown() -> None:
+    cursor = _Cursor({"states": None}, past=False)
+    parts = Freshness(_Fake(cursor), clock=_at(timedelta(0))).parts(_access())
+    assert parts["states"].status == "unknown"
+
+
+def test_missing_time_column_is_unknown_except_in_the_run_record() -> None:
+    cursor = _Cursor(
+        {
+            "states": duckdb.BinderException("no column"),
+            "analysis_run": duckdb.BinderException("no column"),
+        }
+    )
+    parts = Freshness(_Fake(cursor), clock=_at(timedelta(0))).parts(_access())
+    assert parts["states"].status == "unknown"
+    assert parts["analysis"].status == "not_yet"
+
+
+def test_hidden_time_column_leaves_the_part_out_and_has_its_own_cache() -> None:
+    cursor = _Cursor({"states": NOW, "statistics": NOW})
+    fresh = Freshness(_Fake(cursor), clock=_at(timedelta(0)))
+    assert "states" in fresh.parts(_access())
+    hidden = Access(
+        roles=("custom",),
+        tools=frozenset({"query_sql"}),
+        views=ALL_VIEWS,
+        max_rows=100,
+        known_views=ALL_VIEWS,
+        hidden_columns=frozenset({("states", "last_updated")}),
+    )
+    assert "states" not in fresh.parts(hidden)
+    assert "statistics" in fresh.parts(hidden)
 
 
 def test_older_run_record_without_the_column_is_not_yet(tmp_path: Path) -> None:
@@ -274,6 +367,11 @@ def test_brief_warnings_always_fit() -> None:
 def test_brief_without_warnings_unchanged() -> None:
     sentences = compose([], {}, period="day", last_run=NOW, now=NOW)
     assert sentences == ["Nothing new or unusual in the last day."]
+
+
+def test_brief_says_when_freshness_is_unknown() -> None:
+    sentences = compose(None, {}, period="day", last_run=None, now=NOW, states_unknown=True)
+    assert sentences[-1] == "It could not be checked how current the home data are."
 
 
 def test_brief_says_more_than_beyond_the_window() -> None:

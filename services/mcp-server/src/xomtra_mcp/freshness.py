@@ -63,16 +63,16 @@ _SQL: dict[str, tuple[str, str, str, str, int]] = {
     "statistics": ("statistics", "statistics", "period_start", "period = 'hour'", 14),
     # The time of a run is a schedule, not activity of entities; it accompanies only
     # findings the role may read (as in get_brief).
-    "analysis": (
-        "catalog_finding",
-        f"{LAKE_ALIAS}.catalog.analysis_run",
-        "run_at",
-        "finding_type = 'correlation'",
-        60,
-    ),
+    "analysis": ("catalog_finding", "", "run_at", "finding_type = 'correlation'", 60),
     "catalog": ("catalog_entity", "catalog_entity", "profiled_at", "", 60),
     "weekly": ("catalog_finding_weekly", "catalog_finding_weekly", "snapshot_at", "", 60),
 }
+
+
+def run_record() -> str:
+    """The run record of the analysis, the one table read outside the role's views: an
+    aggregate time (pinned in test_negative_brief.py)."""
+    return f"{LAKE_ALIAS}.catalog.analysis_run"
 
 
 def judge(raw: dict[str, Part], now: datetime) -> dict[str, Part]:
@@ -164,44 +164,78 @@ class Freshness:
         self._timeout = timeout
         self._clock = clock
         self._lock = threading.Lock()
-        self._locks: dict[tuple[Any, ...], threading.Lock] = {}
+        self._flights: dict[tuple[Any, ...], threading.Event] = {}
         self._cache: dict[tuple[Any, ...], tuple[float, dict[str, Part]]] = {}
 
     @staticmethod
     def _key(access: Access) -> tuple[Any, ...]:
+        # Everything that changes what the role's cursor shows (views, rows, columns).
         return (
             tuple(access.allowed_views),
             tuple(sorted(access.deny_entities)),
             tuple(sorted(access.allow_entities)),
+            tuple(sorted(access.hidden_columns)),
         )
 
     def now(self) -> datetime:
         return self._clock()
 
-    def parts(self, access: Access) -> dict[str, Part]:
-        """The judged parts the role may see; read at most once per TTL per access. A
-        caller waits for a read in progress at most the read's own limit; then its parts
-        read ``unknown`` (a read stuck where the interrupt does not reach)."""
-        key = self._key(access)
-        with self._lock:
+    def _fresh(self, key: tuple[Any, ...]) -> dict[str, Part] | None:
+        hit = self._cache.get(key)
+        return hit[1] if hit is not None and hit[0] > time.monotonic() else None
+
+    def _start(self, key: tuple[Any, ...], access: Access) -> threading.Event:
+        """The read in progress for ``key``, or a new one in its own thread (call with
+        the lock held): one read at a time per access."""
+        flight = self._flights.get(key)
+        if flight is None:
             now = time.monotonic()
             if len(self._cache) > MAX_KEYS:  # drop expired entries of other accesses
                 for k in [k for k, (until, _) in self._cache.items() if until <= now]:
                     del self._cache[k]
-                    self._locks.pop(k, None)
-            lock = self._locks.setdefault(key, threading.Lock())
-        if not lock.acquire(timeout=self._timeout):
-            return {n: Part("unknown") for n in self._names(access)}
+            flight = threading.Event()
+            self._flights[key] = flight
+            threading.Thread(target=self._run, args=(key, access, flight), daemon=True).start()
+        return flight
+
+    def _run(self, key: tuple[Any, ...], access: Access, flight: threading.Event) -> None:
         try:
-            hit = self._cache.get(key)
-            if hit is not None and hit[0] > time.monotonic():
-                raw = hit[1]
-            else:
-                raw = self._read(access)
-                self._cache[key] = (time.monotonic() + self._ttl, raw)
-        finally:
-            lock.release()
+            raw = self._read(access)
+        except Exception as err:
+            logger.info("Data freshness not read: %s", type(err).__name__)
+            raw = {n: Part("unknown") for n in self._names(access)}
+        with self._lock:
+            self._cache[key] = (time.monotonic() + self._ttl, raw)
+            self._flights.pop(key, None)
+        flight.set()
+
+    def parts(self, access: Access) -> dict[str, Part]:
+        """The judged parts the role may see; read at most once per TTL per access. No
+        caller waits longer than the limit: a read that takes longer (also one stuck
+        before the query, where the interrupt does not reach) reads ``unknown`` and
+        fills the cache when it ends."""
+        key = self._key(access)
+        with self._lock:
+            raw = self._fresh(key)
+            flight = None if raw is not None else self._start(key, access)
+        if flight is not None:
+            flight.wait(self._timeout)
+            with self._lock:
+                raw = self._fresh(key)
+        if raw is None:
+            raw = {n: Part("unknown") for n in self._names(access)}
         return judge(raw, self._clock())
+
+    def peek(self, access: Access) -> dict[str, Part] | None:
+        """The cached parts without waiting (pages of the admin GUI, ADR 135 point 4):
+        None until a first read finished; an expired entry is refreshed in the
+        background."""
+        key = self._key(access)
+        with self._lock:
+            hit = self._cache.get(key)
+            if hit is None or hit[0] <= time.monotonic():
+                self._start(key, access)
+        return judge(hit[1], self._clock()) if hit is not None else None
 
     def field(self, access: Access, names: Iterable[str]) -> dict[str, Any] | None:
         """``data_freshness`` for a data tool: only when one of ``names`` is stale or
@@ -218,28 +252,39 @@ class Freshness:
 
     @staticmethod
     def _names(access: Access) -> list[str]:
-        return [n for n in PARTS if access.can_view(_SQL[n][0])]
+        """Parts whose view the role may read and whose time column it may see."""
+        return [
+            n
+            for n in PARTS
+            if access.can_view(_SQL[n][0])
+            and _SQL[n][2] not in access.columns_hidden_in(_SQL[n][0])
+        ]
 
     def _read(self, access: Access) -> dict[str, Part]:
         names = self._names(access)
         if not names:
             return {}
         now = self._clock()
-        try:
-            with self._data.role_cursor(access) as cur:
-                timer = threading.Timer(self._timeout, cur.interrupt)
-                timer.start()
-                try:
-                    return {n: self._one(cur, n, now) for n in names}
-                finally:
-                    timer.cancel()
-        except Exception as err:
-            logger.info("Data freshness not read: %s", type(err).__name__)
-            return {n: Part("unknown") for n in names}
+        out: dict[str, Part] = {}
+        with self._data.role_cursor(access) as cur:
+            timer = threading.Timer(self._timeout, cur.interrupt)
+            timer.start()
+            try:
+                for n in names:
+                    # One part failing (or cancelled by the limit) keeps the others.
+                    try:
+                        out[n] = self._one(cur, n, now)
+                    except Exception as err:
+                        logger.info("Data freshness of %s not read: %s", n, type(err).__name__)
+                        out[n] = Part("unknown")
+            finally:
+                timer.cancel()
+        return out
 
     @staticmethod
     def _one(cur: duckdb.DuckDBPyConnection, name: str, now: datetime) -> Part:
         view, source, column, extra, days = _SQL[name]
+        source = source or run_record()
         exists = cur.execute(
             "SELECT 1 FROM duckdb_views() WHERE temporary AND view_name = ?", [view]
         ).fetchone()
@@ -248,22 +293,24 @@ class Freshness:
         # Fixed names from _SQL only; values go as parameters.
         cond = f" AND {extra}" if extra else ""
         newest = f"SELECT max({column}) FROM {source} WHERE {column} >= $since AND {column} <= $until{cond}"  # noqa: E501, S608
-        anything_sql = f"SELECT 1 FROM {source}{' WHERE ' + extra if extra else ''} LIMIT 1"  # noqa: S608
+        past = f"SELECT 1 FROM {source} WHERE {column} <= $until{cond} LIMIT 1"  # noqa: S608
+        anything = f"SELECT 1 FROM {source}{' WHERE ' + extra if extra else ''} LIMIT 1"  # noqa: S608
+        until = {"until": now + FUTURE_TOLERANCE}
         try:
             # Values from the future (a wrong clock) never silence the warning.
-            row = cur.execute(
-                newest,
-                {"since": now - timedelta(days=days), "until": now + FUTURE_TOLERANCE},
-            ).fetchone()
+            row = cur.execute(newest, {"since": now - timedelta(days=days), **until}).fetchone()
             last = row[0] if row else None
             if last is None:
-                anything = cur.execute(anything_sql).fetchone()
-                if anything is None:
-                    return Part("not_yet")
-                return Part("stale", now - timedelta(days=days), beyond=True)
-        except (duckdb.CatalogException, duckdb.BinderException):
-            # A run record or column that an older lake does not have yet.
-            return Part("not_yet")
+                if cur.execute(past, until).fetchone() is not None:
+                    return Part("stale", now - timedelta(days=days), beyond=True)
+                # Only times in the future: a wrong clock, the age is not known.
+                return Part("unknown" if cur.execute(anything).fetchone() else "not_yet")
+        except duckdb.BinderException:
+            # Only the run record of an older lake may lack a column; elsewhere it is
+            # an error, and the age must not silently stop being watched.
+            return Part("not_yet" if name == "analysis" else "unknown")
+        except duckdb.CatalogException:
+            return Part("not_yet")  # a table an older lake does not have yet
         if last.tzinfo is None:
             last = last.replace(tzinfo=UTC)
         return Part("ok", last)

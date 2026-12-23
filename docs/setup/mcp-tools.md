@@ -57,14 +57,20 @@ A result carries a top-level field `data_freshness` with `status` (`stale` or
 `unknown`), the parts with their status and age (hours, over 48 hours days) and a
 fixed sentence in `note`. `server_info` always carries it (also `ok`); a data tool only
 when a part it relies on lags: `query_sql` states, statistics and analysis;
-`get_timeseries` states and statistics, only when the period asked for ends after the
-last stored data; `get_findings` analysis; `get_weekly_summary` weekly, only for the
+`get_timeseries` the source its values came from (states or statistics), only when the
+period asked for ends after the last stored data; `get_findings` analysis; `get_weekly_summary` weekly, only for the
 latest week; `search_catalog` and `describe_entity` catalog and states. `ha_overview`,
 `whoami` and `list_views` carry none. A part with nothing yet (a new installation) reads
 `not_yet` and gives no warning; a read that fails or takes over 2 seconds reads
 `unknown` and never fails the tool. The times are cached for 60 seconds per role. The
 field is a fact; a rule in the start profiles that tells the assistant to mention it
 follows with an upgrade of the audit database (ADR 135, part 2).
+
+A part whose time column the role may not see is left out like one whose view it may
+not read. One part that cannot be read reads `unknown` and keeps the others; times only
+in the future (a wrong clock) read `unknown` too. `get_brief` says when the age of the
+states could not be checked. `weekly` is the newest weekly snapshot of the findings the
+role sees: a role with no finding in the last snapshot reads it as older.
 
 Limit: once data flow again, the field disappears, although the hours of the outage
 may be missing. The stream catches up from Home Assistant's history only as far as its

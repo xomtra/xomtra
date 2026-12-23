@@ -51,6 +51,9 @@ SENDERS = {
     ("data.py", "DataAccess.search_catalog"): {"execute": 1},
     ("data.py", "DataAccess.trusted_cursor"): {"cursor": 1},
     ("data.py", "lockdown"): {"execute": 5},
+    # ADR 135: fixed statements over the role's own temporary views (and the aggregate
+    # time of the run record): the newest time, whether a past row exists, whether any.
+    ("freshness.py", "Freshness._one"): {"execute": 4},
     ("reader_filter.py", "_Postgres._run"): {"cursor": 1, "execute": 1},
     ("server.py", "HAStatusSource._stored"): {"cursor": 1, "execute": 1},
     ("sqlguard.py", "_check_tables"): {"sql": 1},
@@ -78,6 +81,12 @@ ENGINE = {
     ("data.py", "hacore.lake.connect"),
     ("data.py", "hacore.lake.connect_local"),
     ("data.py", "hacore.lake.sql_literal"),
+    # ADR 135: how current the data are, read through DataAccess.role_cursor.
+    ("freshness.py", "duckdb"),
+    ("freshness.py", "duckdb.BinderException"),
+    ("freshness.py", "duckdb.CatalogException"),
+    ("freshness.py", "duckdb.DuckDBPyConnection"),
+    ("freshness.py", "hacore.lake.LAKE_ALIAS"),
     ("ha_auth.py", "hacore.HAClient"),
     ("ha_auth.py", "hacore.errors.HAAuthError"),
     ("ha_auth.py", "hacore.errors.HAError"),
@@ -166,7 +175,15 @@ CALLER_TEXT = {
     "describe_entity": {
         "entity_id": ["[entity_id]", "access.require_entity(entity_id)", "{entity_id}"]
     },
-    "get_brief": {"now": [], "period": ["BRIEF_PERIODS[period]", "period=period", "result"]},
+    # ADR 135 point 6: the age of the role's states, computed by the server, never text
+    # of the caller.
+    "get_brief": {
+        "now": [],
+        "period": ["BRIEF_PERIODS[period]", "period=period", "result"],
+        "states_age": ["states_age=states_age"],
+        "states_beyond": [],
+        "states_unknown": [],
+    },
     "get_findings": {
         "entity_id": ["[entity_id]", "access.require_entity(entity_id)", "tested"],
         "finding_type": ["params.append(finding_type)", "tested"],
@@ -200,6 +217,8 @@ CALLER_TEXT = {
     "ha_overview": {},
     "list_views": {},
     "query_sql": {"sql": ["sqlguard.check(sql, allowed, max_rows=access.max_rows)"]},
+    # ADR 135: the cursor of the role for fixed internal statements; no caller text.
+    "role_cursor": {},
     "search_catalog": {
         "area": ["[area, area]", "tested"],
         "domain": ["params.append(domain)", "tested"],

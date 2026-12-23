@@ -495,6 +495,9 @@ ANALYSIS_RUN_SQL = {
     "DataAccess._last_runs": "SELECT {columns} FROM lake.catalog.analysis_run "
     "WHERE finding_type = 'correlation' ORDER BY window_days DESC",
     "DataAccess._last_run_at": "SELECT max(run_at) FROM lake.catalog.analysis_run",
+    # ADR 135: the name of the run record for the aggregate max(run_at) of the
+    # correlations in freshness.py, only for a role that may read catalog_finding.
+    "run_record": "{columns}.catalog.analysis_run",
 }
 
 

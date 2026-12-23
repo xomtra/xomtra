@@ -844,6 +844,7 @@ class DataAccess:
         now: datetime | None = None,
         states_age: timedelta | None = None,
         states_beyond: bool = False,
+        states_unknown: bool = False,
     ) -> Row:
         """Spoken briefing (ADR 126 point H): what the analysis found new in the period,
         read only from the caller's filtered views. Without the view catalog_finding the
@@ -886,6 +887,7 @@ class DataAccess:
             now=now,
             states_age=states_age,
             states_beyond=states_beyond,
+            states_unknown=states_unknown,
         )
         return {
             "period": period,

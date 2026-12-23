@@ -39,6 +39,7 @@ def compose(
     now: datetime,
     states_age: timedelta | None = None,
     states_beyond: bool = False,
+    states_unknown: bool = False,
 ) -> list[str]:
     """Sentences of the briefing. ``findings`` is None when the role may not read the
     findings or the analysis has not written any yet."""
@@ -70,6 +71,8 @@ def compose(
         )
         more = "more than " if states_beyond else ""
         warnings.append(f"Home data may be out of date: nothing new was stored for {more}{span}.")
+    if states_unknown:
+        warnings.append("It could not be checked how current the home data are.")
     if not warnings and findings and sum(counts.values()) > len(sentences) - 1:
         sentences.append("Ask for details to hear the rest.")
     return sentences[: MAX_SENTENCES - len(warnings)] + warnings
