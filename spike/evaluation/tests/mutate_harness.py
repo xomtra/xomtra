@@ -1,4 +1,4 @@
-"""Seeded faults of the client, the ledger and the harness: does an independent test see each one?
+"""Seeded faults of the evaluation: does an independent test see each one?
 
     uv run python spike/evaluation/tests/mutate_harness.py
 
@@ -13,15 +13,22 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).parents[3]
+HOME = "spike/evaluation/home.py"
 CLIENT = "spike/evaluation/anthropic_api.py"
 BUDGET, HARNESS = "spike/evaluation/budget.py", "spike/evaluation/harness.py"
+RUNNER = "spike/evaluation/runner.py"
 TESTS = {
+    HOME: "spike/evaluation/tests/test_home_negative.py",
     CLIENT: "spike/evaluation/tests/test_anthropic_api_negative.py",
     BUDGET: "spike/evaluation/tests/test_budget_negative.py",
     HARNESS: "spike/evaluation/tests/test_harness_negative.py",
+    RUNNER: "spike/evaluation/tests/test_runner_negative.py",
 }
 FOUND = [
     "spike/evaluation/tests/test_findings_362.py",
+    "spike/evaluation/tests/test_findings_368.py",
+    "spike/evaluation/tests/test_findings_370.py",
+    "spike/evaluation/tests/test_runner.py",
     "spike/evaluation/tests/test_findings_374.py",
 ]
 LIMIT = "self.spent(phase) + more > self._limits[phase]"
@@ -33,7 +40,26 @@ KEPT = "        self._bytes += line\n"
 LOST = 'if short or _mark(self._bytes[: mark["bytes"]]) != mark:'
 START = 'self._bytes[: mark["bytes"]]'
 NEW_PRICE = "self._entries[number][::2] == (phase, False)"
+TABLES = "FROM duckdb_tables() \"\n        \"WHERE database_name = 'lake'"
 FAULTS = [
+    (HOME, "sum(md5_number_lower(r::VARCHAR)::HUGEINT)::VARCHAR", "0"),
+    (HOME, "sum(md5_number_lower(r::VARCHAR)::HUGEINT)", "first(md5_number_lower(r::VARCHAR))"),
+    (HOME, "md5_number_lower(r::VARCHAR)", "md5_number_lower(lower(r::VARCHAR))"),
+    (HOME, TABLES, f"{TABLES} AND estimated_size > 0"),
+    (HOME, TABLES, f"{TABLES} AND schema_name = 'silver'"),
+    (HOME, TABLES, f"{TABLES} AND schema_name <> 'other'"),
+    (HOME, TABLES, f"{TABLES} AND table_name <> 'states'"),
+    (HOME, TABLES, f"{TABLES} AND table_name <> 'finding_weekly'"),
+    (HOME, TABLES, f"{TABLES} AND table_name <> 'registry_current'"),
+    (HOME, TABLES, f"{TABLES} AND table_name <> 'statistics_meta'"),
+    (HOME, "\"WHERE database_name = 'lake' AND NOT internal", '"WHERE internal'),
+    (HOME, 'if name.upper().startswith("XOMTRA_")', 'if name.startswith("XOMTRA_")'),
+    (HOME, 'if name.upper().startswith("XOMTRA_")', 'if name.upper().startswith("XOMTRA_AU")'),
+    (HOME, "            guidelines=Guidelines(None),\n", ""),
+    (HOME, "            reader_filter=CachedReaderFilter(None),\n", ""),
+    (HOME, "        lockdown(con, [])\n", ""),
+    (HOME, "with lake(household()) as con:", "with lake(household(30)) as con:"),
+    (HOME, "con.execute(\"SET TimeZone = 'UTC'\")  # refused", "pass  # refused"),
     (CLIENT, "mode & 0o077", "mode & 0o044"),
     (CLIENT, "mode & 0o077", "mode & 0o066"),
     (CLIENT, "os.fstat(file.fileno())", "os.lstat(path)"),
@@ -220,6 +246,72 @@ FAULTS = [
     (HARNESS, "except ModelError:", "except ZeroDivisionError:"),
     (HARNESS, 'end, reply = "timeout", None', "raise"),
     (HARNESS, "Request(PROMPT,", "Request(PROMPT + str(run.messages[-1]),"),
+    (RUNNER, "criteria, test=False)", "criteria, test=True)"),
+    (RUNNER, "if {q.source for q in known.questions} != {setup.source}:", "if False:"),
+    (RUNNER, 'if start["instance"].get("data") != known.data:', "if False:"),
+    (RUNNER, "if record is None:", "if True:"),
+    (RUNNER, "in COUNTED}) == 1:", "in COUNTED}) == 0:"),
+    (RUNNER, "if not price_usd > 0:", "if price_usd <= 0:"),
+    (RUNNER, "if not price_usd > 0:", "if price_usd != price_usd:"),
+    (RUNNER, "if ledger.budget != criteria.budget_usd:", "if False:"),
+    (RUNNER, "    ledger.refresh()\n", ""),
+    (RUNNER, "OUTAGE = (OSError, MCPError)", "OUTAGE = (OSError, MCPError, RuntimeError)"),
+    (RUNNER, "asdict(now) if now else None", "None"),
+    (RUNNER, "<= allowed or", "& allowed == set() or"),
+    (RUNNER, " or len(set(names)) != len(names)", ""),
+    (RUNNER, "*PILOT.get(setup.source, set())", "*PILOT['E-HA'], 'A0'"),
+    (RUNNER, "if model.name != criteria.model.id:", "if False:"),
+    (RUNNER, "if setup.repetitions < 1:", "if setup.repetitions < 0:"),
+    (RUNNER, "    if wrong:\n", "    if len(wrong) > 1:\n"),
+    (RUNNER, 'ledger.spent("pilot") + planned', "planned"),
+    (RUNNER, "planned * price_usd", "len(known.questions) * price_usd"),
+    (RUNNER, "async with branch.client.new() as client:", "async with branch.client as client:"),
+    (RUNNER, "branch.grant, KNOWN_VIEWS)", "branch.grant, branch.grant.views)"),
+    (RUNNER, '{"instance": dict(opened.place.instance())}', '{"instance": {"data": "made"}}'),
+    (
+        RUNNER,
+        "    start = await fingerprints(opened)\n",
+        "    start = {'instance': place.instance()}\n",
+    ),
+    (RUNNER, "if await fingerprints(opened) != start:", "if False:"),
+    (RUNNER, "range(1, setup.repetitions + 1)", "range(1, 2)"),
+    (RUNNER, ".shuffle(order)", ".random()"),
+    (RUNNER, "random.Random(setup.seed)", "random.Random()"),
+    (
+        RUNNER,
+        "except Exception as error:",
+        "except (BudgetExceeded, RunInvalid) as error:",
+    ),
+    (
+        RUNNER,
+        "        else:\n            results = summary(",
+        "        if answers:\n            results = summary(",
+    ),
+    (RUNNER, '"valid": problem is None', '"valid": True'),
+    (RUNNER, "(ledger.spent() - before)", "ledger.spent()"),
+    (RUNNER, "grade(question, transcript.reply)", "transcript.reply is not None"),
+    (RUNNER, "if now.retries == criteria", "if now.retries > criteria"),
+    (RUNNER, "if now.retries == criteria", "if now.retries >= 0 * criteria"),
+    (RUNNER, "            now.retries += 1\n", "            pass\n"),
+    (RUNNER, "right, now.retries, transcript", "right, 0, transcript"),
+    (RUNNER, "(a.branch, a.question) == (name, q.id)", "a.question == q.id"),
+    (RUNNER, "if q.type in COUNTED]", "]"),
+    (RUNNER, "type in CANNOT]", "type == 8]"),
+    (RUNNER, "type not in CANNOT]", "type in COUNTED]"),
+    (RUNNER, "_cannot(a) is False for a", "_cannot(a) is not True for a"),
+    (RUNNER, "[_cannot(a) is True for a in others]", "[_cannot(a) is not False for a in others]"),
+    (RUNNER, '{"tool_calls", "context"}', '{"tool_calls"}'),
+    (RUNNER, '{"tool_calls", "context"}', '{"tool_calls", "context", "timeout"}'),
+    (RUNNER, "n=10, method", "n=20, method"),
+    (RUNNER, 'method="inclusive"', 'method="exclusive"'),
+    (RUNNER, '{"median": median(values)', '{"median": fmean(values)'),
+    (RUNNER, "[b - a for", "[a - b for"),
+    (RUNNER, 'if {"A0", "A2"} <= set(names)', "if len(names) == 2"),
+    (
+        RUNNER,
+        'sha([q.model_dump(mode="json") for q in opened.questions])',
+        "sha([q.id for q in opened.questions])",
+    ),
 ]
 
 
