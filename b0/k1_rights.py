@@ -46,7 +46,7 @@ def main() -> int:
                 "SET default_transaction_read_only = off; CREATE SCHEMA x",
                 "SET default_transaction_read_only = off; SELECT lo_from_bytea(0, 'x')",
                 "SELECT pg_current_snapshot()", "SELECT age('3'::xid)", "SELECT datfrozenxid FROM pg_database",
-                "SELECT relfrozenxid FROM pg_class", "SELECT xmin FROM pg_class", "SELECT virtualxid FROM pg_locks",
+                "SELECT relfrozenxid FROM pg_class", "SELECT xmin FROM pg_class", "SELECT attoptions FROM pg_attribute", "SELECT virtualxid FROM pg_locks",
                 "SELECT xmin FROM lake.ducklake_snapshot",
             ):
                 checks += 1
