@@ -128,6 +128,10 @@ async def test_promoted_between_the_two_reads_of_the_setup(
     assert done.status_code == 502, done.text
     assert "is connected" not in done.text
     assert "name=pending" not in done.text
+    assert REFUSED in done.text  # finding N388-1: the reason, not "try again"
+    assert VALID_TOKEN not in done.text + repr(gui.audit.records)
+    refused = [r for r in gui.audit.records if r.tool == "admin:setup"]
+    assert [(r.decision, r.outcome) for r in refused] == [("denied", "denied")]
     assert gui.saved == []
 
 
@@ -153,6 +157,9 @@ async def test_promoted_between_the_question_and_the_reset(
                 },
             )
             assert page.status_code == 502, page.text
+            assert REFUSED in page.text  # finding N388-1
+            assert "cannot be reached" not in page.text
+            assert VALID_TOKEN not in page.text
     assert gui.admin.reset.task is None
     assert gui.wiped == 0
     assert gui.saved == []

@@ -11,6 +11,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -21,9 +22,10 @@ import duckdb
 import pytest
 
 from hacore import bronze, data_account
-from hacore.client import HAClient
+from hacore.client import UNGUARDED, HAClient
 from hacore.data_account import (
     DataAccountAdminError,
+    DataAccountError,
     DataAccountUnknownError,
     data_connection,
     through_supervisor,
@@ -176,6 +178,65 @@ async def test_the_add_on_connects_as_before(
     assert asked == ["http://supervisor/core"] * 2
 
 
+# ---- a connection that lasts longer than the interval (findings N388-2) ----------------
+
+
+@pytest.mark.parametrize("later", [ADMIN, OWNER, None], ids=["admin", "owner", "unclear"])
+async def test_no_command_gets_past_a_later_refusal(
+    fake_ha: tuple[FakeHA, str], later: Any
+) -> None:
+    """Whatever the client can send, also a new subscription; and once the account is
+    plain again the same connection may go on."""
+    fake, url = fake_ha
+    async with data_connection(url, VALID_TOKEN, check_every=0.05) as ha:
+        fake.results[CHECK] = later
+        await asyncio.sleep(0.1)
+        for command in (
+            ha.get_states,
+            ha.get_config,
+            ha.ping,
+            lambda: ha.send_command("history/history_during_period"),
+            lambda: ha.subscribe_events(lambda _event: None, "state_changed"),
+        ):
+            with pytest.raises(DataAccountError):
+                await command()
+        assert set(kinds(fake)) == {CHECK}
+        assert not fake.subscriptions
+        fake.results[CHECK] = PLAIN
+        await ha.get_states()
+    assert kinds(fake)[-1] == "get_states"
+
+
+async def test_a_long_connection_of_the_add_on_is_never_asked(
+    fake_ha: tuple[FakeHA, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, url = fake_ha
+    fake.results[CHECK] = ADMIN
+    monkeypatch.setattr(data_account, "HAClient", lambda _url, *a, **kw: HAClient(url, *a, **kw))
+    monkeypatch.setenv("XOMTRA_EDITION", "lite")
+    async with data_connection("http://supervisor/core", VALID_TOKEN, check_every=0.0) as ha:
+        await ha.get_states()
+        await ha.ping()
+        await ha.check()
+    assert kinds(fake) == ["get_states", "ping"]
+
+
+def test_the_later_check_cannot_be_switched_off() -> None:
+    """Only the two commands that read nothing of the house are sent without it, and only
+    ``data_connection`` sets it."""
+    assert {CHECK, "unsubscribe_events"} == UNGUARDED
+    setters = [
+        (name, node.lineno)
+        for name, tree in _sources()
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and node.attr in {"guard", "check_every", "_every"}
+        and isinstance(node.ctx, ast.Store)
+        and name != "packages/hacore/src/hacore/client.py"
+    ]
+    assert {name for name, _ in setters} == {"packages/hacore/src/hacore/data_account.py"}
+
+
 # ---- the live stream -------------------------------------------------------------------
 
 
@@ -292,6 +353,47 @@ async def test_a_promoted_account_stores_nothing_and_the_gap_is_filled_later(
     assert stored(lake) == {"before", "in pause"}
 
 
+async def test_promoted_during_a_catch_up_of_several_days(
+    fake_ha: tuple[FakeHA, str], lake: duckdb.DuckDBPyConnection
+) -> None:
+    """N388-2 with the real catch-up: it stops at the next request, the live state that
+    arrived meanwhile is not stored, and after a demotion the whole gap is filled."""
+    fake, url = fake_ha
+    start = datetime.now(UTC) - timedelta(days=5)
+    in_gap = start + timedelta(days=3)
+    first = StateRow.from_state_object(state("sensor.a", "before", start))
+    bronze.write_states(lake, [first], source="test")
+    fake.results["get_states"] = [{"entity_id": "sensor.a"}]
+    fake.results["config/entity_registry/list"] = []
+    reads: list[str] = []  # the answer of the check at every read of the history
+
+    def history(msg: dict[str, Any]) -> dict[str, Any]:
+        first_read = not reads
+        reads.append("admin" if fake.results[CHECK] is ADMIN else "plain")
+        if first_read:
+            fake.results[CHECK] = ADMIN
+            time.sleep(0.3)  # longer than account_check
+        lower, upper = (datetime.fromisoformat(msg[k]) for k in ("start_time", "end_time"))
+        if lower <= in_gap < upper:
+            return {"sensor.a": [{"s": "in gap", "a": {}, "lu": in_gap.timestamp()}]}
+        return {}
+
+    fake.handlers["history/history_during_period"] = history
+    stream = StateStream(url, VALID_TOKEN, lake.cursor, settings(account_check=0.2))
+    now = datetime.now(UTC)
+    async with running(stream):
+        await until(lambda: fake.subscriptions)
+        await fake.fire("state_changed", {"new_state": state("sensor.a", "live", now)})
+        await until(lambda: reads)
+        seen = len(fake.received)
+        await until(lambda: len(fake.received) >= seen + 4)
+        assert reads == ["plain"]
+        assert stored(lake) == {"before"}
+        fake.results[CHECK] = PLAIN
+        await until(lambda: "in gap" in stored(lake))
+    assert "admin" not in reads
+
+
 async def test_a_failed_hourly_check_is_no_refusal_of_a_plain_account(
     fake_ha: tuple[FakeHA, str],
     lake: duckdb.DuckDBPyConnection,
@@ -312,7 +414,10 @@ async def test_a_failed_hourly_check_is_no_refusal_of_a_plain_account(
     fake.results["get_states"] = [{"entity_id": "sensor.a"}]
     fake.results["config/entity_registry/list"] = []
     stream = StateStream(
-        url, VALID_TOKEN, lake.cursor, settings(paused_poll=60.0, flush_interval=60.0)
+        url,
+        VALID_TOKEN,
+        lake.cursor,
+        settings(paused_poll=60.0, flush_interval=60.0, account_check=1.5),
     )
     async with running(stream):
         await until(lambda: fake.subscriptions)

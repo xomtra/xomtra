@@ -7,6 +7,8 @@ Assistant, with the token from ``XOMTRA_HA_TOKEN`` (D2), and the running analysi
 from __future__ import annotations
 
 import asyncio
+import functools
+import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -59,6 +61,30 @@ async def test_no_task_reads_after_an_unclear_answer(env_ha: FakeHA, task: str) 
     with pytest.raises(DataAccountUnknownError):
         await asyncio.to_thread(TASKS[task])
     assert [m["type"] for m in env_ha.received] == [CHECK]
+
+
+async def test_a_long_backfill_stops_when_the_account_is_promoted(
+    env_ha: FakeHA, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Finding N388-2: the job, not only the stream, asks again (here every 0.05 s)."""
+    history = "history/history_during_period"
+    env_ha.results["get_states"] = [{"entity_id": "sensor.a"}]
+    env_ha.results["config/entity_registry/list"] = []
+
+    def promoted(_msg: dict[str, Any]) -> dict[str, Any]:
+        env_ha.results[CHECK] = {"id": "x", "is_admin": True, "is_owner": False}
+        time.sleep(0.1)
+        return {}
+
+    env_ha.handlers[history] = promoted
+    monkeypatch.setattr(
+        tasks, "data_connection", functools.partial(tasks.data_connection, check_every=0.05)
+    )
+    with pytest.raises(DataAccountAdminError):
+        await asyncio.to_thread(tasks.backfill_history, datetime.now(UTC) - timedelta(days=9))
+    seen = [m["type"] for m in env_ha.received]
+    assert seen.count(history) == 1
+    assert seen[-1] == CHECK
 
 
 @pytest.mark.parametrize(
