@@ -193,30 +193,68 @@ async def test_interrupted_statistics_leave_no_gap(
     fake.results["config/entity_registry/list"] = []
     fake.results["config/device_registry/list"] = []
     fake.results["recorder/list_statistic_ids"] = [{"statistic_id": i} for i in ids]
-    step = timedelta(minutes=5) if period == "5minute" else timedelta(hours=1)
-    since = NOW - 60 * step
+    # 72 values over one and a half windows and more: the last window breaks off.
+    step = timedelta(minutes=30) if period == "5minute" else timedelta(hours=5)
+    since = NOW - 72 * step
+    last = since + 71 * step
 
     def stats(msg: dict[str, Any]) -> dict[str, Any]:
         lower, upper = (datetime.fromisoformat(msg[k]) for k in ("start_time", "end_time"))
-        times = [t for i in range(60) if lower <= (t := since + i * step) < upper]
+        times = [t for i in range(72) if lower <= (t := since + i * step) < upper]
         return {i: [{"start": t.timestamp() * 1000} for t in times] for i in msg["statistic_ids"]}
 
     fake.handlers["recorder/statistics_during_period"] = stats
     reply = fake.reply
 
     def second_batch_fails(msg: dict[str, Any]) -> Any:
-        if ids[-1] in msg.get("statistic_ids", []) and stats(msg)[ids[-1]]:
+        if ids[-1] in msg.get("statistic_ids", []) and (
+            datetime.fromisoformat(msg["start_time"])
+            <= last
+            < datetime.fromisoformat(msg["end_time"])
+        ):
             error = {"code": "unknown_error", "message": "Home Assistant stops"}
             return {"id": msg["id"], "type": "result", "success": False, "error": error}
         return reply(msg)
+
+    def counts() -> dict[str, int]:
+        sql = "SELECT statistic_id, count(*) FROM lake.bronze.ha_statistics GROUP BY ALL"
+        return dict(lake.execute(sql).fetchall())
 
     async with HAClient(url, VALID_TOKEN) as ha:
         with monkeypatch.context() as broken:
             broken.setattr(fake, "reply", second_batch_fails)
             with pytest.raises(HACommandError):
                 await ingest.sync_statistics(ha, lake, periods=(period,), end=NOW)
+        # The windows before stay; of the one that broke off nothing is stored.
+        [stored] = set(counts().values())
+        assert 0 < stored < 72
+        assert set(counts()) == set(ids)
         await ingest.sync_statistics(ha, lake, periods=(period,), end=NOW)
-    rows = lake.execute(
-        "SELECT statistic_id, count(*) FROM lake.bronze.ha_statistics GROUP BY ALL"
-    ).fetchall()
-    assert dict(rows) == dict.fromkeys(ids, 60)
+    assert counts() == dict.fromkeys(ids, 72)
+
+
+async def test_statistics_from_a_start_fill_an_older_hole(
+    fake_ha: tuple[FakeHA, str], lake: duckdb.DuckDBPyConnection
+) -> None:
+    """``sync --start``: an ordinary sync starts from the newest stored value."""
+    fake, url = fake_ha
+    setup_registries(fake)
+    hours = [NOW - timedelta(hours=h) for h in range(1, 31)]
+    missing = set(hours[10:20])
+
+    def stats(msg: dict[str, Any]) -> dict[str, Any]:
+        lower, upper = (datetime.fromisoformat(msg[k]) for k in ("start_time", "end_time"))
+        times = [t for t in hours if lower <= t < upper and t not in missing]
+        return {"sensor.t": [{"start": t.timestamp() * 1000, "mean": 1.0} for t in times]}
+
+    fake.handlers["recorder/statistics_during_period"] = stats
+
+    async def sync(start: datetime | None = None) -> int:
+        async with HAClient(url, VALID_TOKEN) as ha:
+            result = await ingest.sync_statistics(ha, lake, periods=("hour",), start=start, end=NOW)
+        return result.written.get("hour", 0)
+
+    assert await sync() == 20
+    missing.clear()
+    assert await sync() == 0
+    assert await sync(NOW - timedelta(days=2)) == 10

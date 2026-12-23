@@ -5,6 +5,8 @@ from typing import Any
 
 import pytest
 
+from hacore import ingest
+from hacore.ingest import SyncResult
 from xomtra_ingest import __main__ as cli
 from xomtra_ingest import tasks
 
@@ -20,3 +22,20 @@ def test_sync(monkeypatch: pytest.MonkeyPatch, again: bool) -> None:
     assert cli.main(["sync", *(["--start", since.isoformat()] if again else [])]) == 0
     expected = [("registries",), ("stats", since if again else None), ("transform",)]
     assert calls == expected + ([("restate", since)] if again else [])
+
+
+@pytest.mark.parametrize("start", [None, datetime(2026, 11, 1, tzinfo=UTC)])
+def test_the_start_reaches_the_reading(
+    monkeypatch: pytest.MonkeyPatch, start: datetime | None
+) -> None:
+    seen: list[Any] = []
+
+    def with_ha(fetch: Any, _settings: Any) -> SyncResult:
+        seen.append(fetch)
+        return SyncResult(written={"hour": 3})
+
+    monkeypatch.setattr(tasks, "_with_ha", with_ha)
+    assert tasks.sync_statistics(start=start) == {"hour": 3}
+    [fetch] = seen
+    assert fetch.func is ingest.sync_statistics
+    assert fetch.keywords["start"] == start
