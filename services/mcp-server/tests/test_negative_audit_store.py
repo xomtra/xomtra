@@ -166,14 +166,14 @@ def store() -> Iterator[tuple[str, Any]]:
 
 
 # What a caller sends, and what the record keeps of it.
-ODD = {
-    "SELECT 1 -- \0": "SELECT 1 -- \ufffd",
-    "SELECT 1 -- \ud800": "SELECT 1 -- \ufffd",
-    "SELECT 1 -- \udfff": "SELECT 1 -- \ufffd",
-    "SELECT 1 -- \udc00\ud800": "SELECT 1 -- \ufffd\ufffd",
-    "SELECT 1 -- \\\0": "SELECT 1 -- \\\ufffd",
-    r"SELECT 1 -- \u0000 \ud800": r"SELECT 1 -- \u0000 \ud800",
-}
+ODD = [
+    ("SELECT 1 -- \0", "SELECT 1 -- \ufffd"),
+    ("SELECT 1 -- \ud800", "SELECT 1 -- \ufffd"),
+    ("SELECT 1 -- \udfff", "SELECT 1 -- \ufffd"),
+    ("SELECT 1 -- \udc00\ud800", "SELECT 1 -- \ufffd\ufffd"),
+    ("SELECT 1 -- \\\0", "SELECT 1 -- \\\ufffd"),
+    (r"SELECT 1 -- \u0000 \ud800", r"SELECT 1 -- \u0000 \ud800"),
+]
 
 
 @pytest.mark.skipif(not os.environ.get("XOMTRA_TEST_PG_DSN"), reason="needs XOMTRA_TEST_PG_DSN")
@@ -184,7 +184,7 @@ async def test_no_text_of_a_caller_keeps_a_call_out_of_postgres(store: tuple[str
     data.release.set()
     expected = []
     async with Client(server(data, sink)) as client:
-        for sql, kept in ODD.items():
+        for sql, kept in ODD:
             result = await client.call_tool("query_sql", {"sql": sql}, raise_on_error=False)
             assert not result.is_error, repr(sql)
             expected.append(("query_sql", "ok", kept))
