@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  UV_VERSION: "0.13.13"
+  UV_VERSION: "0.14.0"
 
 jobs:
   base:
@@ -39,7 +39,6 @@ jobs:
       contents: read
     outputs:
       sha: ${{ steps.base.outputs.sha }}
-      scripts: ${{ steps.base.outputs.scripts }}
     steps:
       # The merge commit and its first parent, the base branch it was merged into (the
       # event's own base commit can be older). On main: the commit and the one before it.
@@ -48,25 +47,21 @@ jobs:
           path: base
           fetch-depth: 2
           persist-credentials: false
-      # Only the pull request that adds the check (#355) may use its own scripts; on any
-      # other one a base branch without them fails here. A commit of main uses its own.
+      # The scripts are those of the base branch, without an exception: when it has none,
+      # this fails.
       - name: Commit of the base branch
         id: base
         working-directory: base
-        env:
-          PR: ${{ github.event.pull_request.number || 'main' }}
         run: |
-          merge=$(git rev-parse HEAD) sha=$(git rev-parse HEAD^1)
-          scripts=$sha
-          case "$PR" in 355 | main) scripts=$merge ;; esac
+          sha=$(git rev-parse HEAD^1)
           mkdir ../scripts
           for file in evaluation.py evaluation_run.py evaluation_criteria.toml; do
-            git show "$scripts:scripts/$file" > "../scripts/$file"
+            git show "$sha:scripts/$file" > "../scripts/$file"
           done
           git checkout --detach "$sha"
-          echo "base $sha, scripts of $scripts"
-          { echo "sha=$sha"; echo "scripts=$scripts"; } >> "$GITHUB_OUTPUT"
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+          echo "base $sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
           python-version: "3.13"
@@ -105,7 +100,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.base.outputs.scripts }}
+          ref: ${{ needs.base.outputs.sha }}
           path: base
           persist-credentials: false
           sparse-checkout: scripts
@@ -113,7 +108,7 @@ jobs:
         with:
           name: evaluation-inputs
           path: inputs
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
           python-version: "3.13"
@@ -151,7 +146,7 @@ jobs:
           [ "$BASE" = success ] && [ "$HEAD" = success ]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.base.outputs.scripts }}
+          ref: ${{ needs.base.outputs.sha }}
           path: base
           persist-credentials: false
           sparse-checkout: scripts
