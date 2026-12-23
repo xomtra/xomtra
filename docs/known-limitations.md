@@ -78,7 +78,8 @@ Assistant, see [xomtra with ha-mcp](setup/with-ha-mcp.md).
   confirm the connector with its pairing code
   ([claude-connector.md](setup/claude-connector.md#other-platforms)).
 - **With Entra ID only Claude can connect from the internet:** Caddy lets `/mcp` through
-  only from Claude's IP ranges (`CLAUDE_IP_RANGES`).
+  only from Claude's IP ranges (`CLAUDE_IP_RANGES`). The same holds for an older
+  installation that still has `XOMTRA_ACCESS_MODE=public` in `.env`.
 - **The add-on serves the local network only, over plain HTTP** (port 8000, personal
   token). claude.ai and other cloud assistants cannot reach it; away from home use a
   VPN and never forward the port. Optional TLS for the add-on is not decided yet
