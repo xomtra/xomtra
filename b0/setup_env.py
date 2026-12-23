@@ -24,7 +24,8 @@ DO $$ DECLARE f record; v record; BEGIN
                               'pg_xact_commit_timestamp_origin', 'pg_last_committed_xact',
                               'pg_get_multixact_members', 'pg_current_snapshot', 'pg_xact_status',
                               'pg_describe_object', 'pg_identify_object', 'pg_identify_object_as_address',
-                              'has_database_privilege') -- they name or count foreign databases by number
+                              'has_database_privilege', 'pg_tablespace_databases',
+                              'pg_database_collation_actual_version') -- they name or count foreign databases by number
                OR proname LIKE 'txid\_%' OR proname LIKE 'pg\_current\_xact\_id%'
                OR proname LIKE 'pg\_stat\_%' OR proname LIKE 'pg\_current\_wal\_%'
                OR proname LIKE 'pg\_last\_wal\_%' OR proname LIKE 'pg\_control\_%'
