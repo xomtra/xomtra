@@ -123,9 +123,9 @@ async def test_other_instructions_of_the_server_change_the_fingerprint(data: Dat
 
 async def test_a_tool_the_server_does_not_list_is_refused(data: DataAccess) -> None:
     grant = branches()["A0"]
+    wide = replace(grant, tools=grant.tools | {"missing"})
     async with Client(server(data, "evaluation.A0")) as client:
         with pytest.raises(RunInvalid, match="tools"):
-            wide = replace(grant, tools=grant.tools | {"missing"})
             await Branch.open(client, wide, KNOWN_VIEWS)
 
 
