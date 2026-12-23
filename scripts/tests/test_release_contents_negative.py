@@ -454,6 +454,54 @@ def test_only_the_files_a_distribution_names_are_its_own(docker: Docker, refused
     assert not {f"/{name}" for name in names} & lines
 
 
+PYTHON = "usr/local/lib/python3.13"
+
+
+@pytest.mark.parametrize(
+    ("path", "content"),
+    [
+        (f"{PYTHON}/sitecustomize.py", b""),
+        (f"{PYTHON}/usercustomize.py", b""),
+        (f"{PYTHON}/backups/__init__.py", b""),
+        (f"{PYTHON}/__pycache__/backups.cpython-313.pyc", b""),
+        (f"{PYTHON}/json2.py", b""),
+        (f"{PYTHON}/lib-dynload/backups.cpython-313-x86_64-linux-gnu.so", b""),
+        (f"{PYTHON}/lib-dynload/__hello__.py", b""),
+        ("usr/local/bin/python-sync", b""),
+        ("usr/local/bin/python3.13-sync", b""),
+        ("usr/local/lib/libpython-sync.so", b""),
+        ("etc/collect.py", b""),
+        ("etc/collect.sh", b""),
+        ("etc/collect", b"#!/bin/sh\n"),
+        ("etc/rc2.d/S01collect", b"#!/bin/sh\n"),
+        ("etc/ssl/collect", b"\x7fELF\x02"),
+        ("root/.collect", b"#!/bin/sh\n"),
+        ("var/cache/collect.pth", b""),
+        ("var/log/collect.so.1", b""),
+        ("var/spool/collect.js", b""),
+        ("usr/share/man/man1/collect.1", b"\x7fELF\x02"),
+        ("var/lib/dpkg/collect", b"#!/bin/sh\n"),
+        ("var/lib/postgresql/17/main/collect", b"\x00asm\x01"),
+    ],
+)
+def test_code_where_the_system_writes_is_refused(
+    docker: Docker, refused: Any, path: str, content: bytes
+) -> None:
+    docker.image[path] = content
+    refused(f"loose file: /{path} is not on the list")
+
+
+def test_settings_and_records_of_the_system_are_no_loose_files(
+    docker: Docker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The baseline of the refusals above: the same places without code."""
+    names = ("etc/collect", "etc/ssl/collect", "root/.collect", "usr/share/man/man1/collect.1")
+    docker.image |= dict.fromkeys((*names, "var/cache/collect", "var/log/collect"), b"text #!\n")
+    docker.image[f"{PYTHON}/json/__init__.py"] = docker.image["usr/local/bin/python3"] = b"#!"
+    docker.image["var/lib/dpkg/info/tar.postinst"] = b"#!/bin/sh\n"
+    assert verdict(monkeypatch, "xomtra-mcp", REFERENCE) == 0
+
+
 @pytest.mark.parametrize(
     "name", ["backups.py", "backups.sql", "backups.pyc", "backups.so", "data.zip", "a/b.yaml"]
 )
@@ -555,6 +603,10 @@ MODULES = [
         "import urllib\nurllib.request.urlopen(x)\n",
         "clients: xomtra_mcp.more: urllib.request is not",
     ),
+    ("import os\nos.execvp('x', [])\n", "clients: xomtra_mcp.more: execvp is not"),
+    ("import os\nos.posix_spawn('x', [], {})\n", "clients: xomtra_mcp.more: posix_spawn is not"),
+    ("s = \"attach 'x' as a\"\n", "clients: xomtra_mcp.more: SQL attach is not"),
+    ("s = \"SELECT * FROM read_json('gcs://b/a')\"\n", "clients: xomtra_mcp.more: SQL gcs is not"),
     ("from fastmcp import Client\n", "clients: xomtra_mcp.more: fastmcp.Client is not"),
     (
         "from importlib import import_module as load\nload('os')\n",

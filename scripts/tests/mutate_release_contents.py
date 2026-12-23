@@ -35,6 +35,56 @@ VERIFY = 'scripts/ci/verify-signature.sh "$GH_REPO" "$REGISTRY/$image@$digest" "
 
 # (file, name, original text, faulty text); the original must occur exactly once.
 FAULTS = [
+    (
+        SCRIPT,
+        "every module name of Python's directory",
+        "return module[2] in sys.stdlib_module_names or bool(more.fullmatch(module[2]))",
+        "return True",
+    ),
+    (
+        SCRIPT,
+        "the start of a module name is enough",
+        "bool(more.fullmatch(module[2]))",
+        'module[2].startswith("json")',
+    ),
+    (
+        SCRIPT,
+        "the names of Python count for its libraries",
+        "more = DYNLOAD_MORE if module[1] else STDLIB_MORE",
+        "more = STDLIB_MORE",
+    ),
+    (
+        SCRIPT,
+        "code of the system by its place only",
+        "return bool(SYSTEM.match(path)) and not (CODE.match(content) or CODE_NAME.search(path))",
+        "return bool(SYSTEM.match(path))",
+    ),
+    (
+        SCRIPT,
+        "code by its name only",
+        "not (CODE.match(content) or CODE_NAME.search(path))",
+        "not CODE_NAME.search(path)",
+    ),
+    (
+        SCRIPT,
+        "code by its content only",
+        "not (CODE.match(content) or CODE_NAME.search(path))",
+        "not CODE.match(content)",
+    ),
+    (SCRIPT, "scripts are no code", 'rb"#!|\\x7fELF|\\x00asm"', 'rb"\\x7fELF|\\x00asm"'),
+    (SCRIPT, "programs are no code", 'rb"#!|\\x7fELF|\\x00asm"', 'rb"#!|\\x00asm"'),
+    (SCRIPT, "wasm is no code", 'rb"#!|\\x7fELF|\\x00asm"', 'rb"#!|\\x7fELF"'),
+    (SCRIPT, "every script of dpkg's directory", 'r"var/lib/dpkg/info/|', 'r"var/lib/dpkg/|'),
+    (
+        SCRIPT,
+        "any program that starts like Python",
+        'pydoc)3?(?:\\.\\d+)?(?:-config)?$)"',
+        'pydoc))"',
+    ),
+    (SCRIPT, "attach in capitals only", "|(?i:\\b(attach)\\s+['\"])", ""),
+    (SCRIPT, "other clouds are not seen", "s3|gcs|gs|", "s3|gs|"),
+    (SCRIPT, "exec in place is not seen", "execve execvp execvpe", "execve execvpe"),
+    (SCRIPT, "spawn is not seen", "popen posix_spawn posix_spawnp", "popen posix_spawnp"),
     (SCRIPT, "the scan's violations are dropped", "    wrong += check(", "    wrong = check("),
     (
         SCRIPT,
