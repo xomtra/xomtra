@@ -27,6 +27,7 @@ from xomtra_mcp.policy import Policy, RoleGrant
 
 FILES = resources.files("spike.evaluation")
 PROMPT = FILES.joinpath("prompt.txt").read_text("utf-8")
+BRANCHES = FILES.joinpath("branches.yaml").read_text("utf-8")
 MAX_OUTPUT = 4000  # tokens of one response, with its thinking
 ANSWER_SECONDS = 300.0
 ALWAYS_LISTED = "whoami"  # the server lists it for every role
@@ -89,8 +90,7 @@ class _Run:
 
 def branches(text: str | None = None) -> dict[str, RoleGrant]:
     """The roles ``evaluation.<branch>`` by branch."""
-    text = text or FILES.joinpath("branches.yaml").read_text("utf-8")
-    roles = Policy.parse(yaml.safe_load(text)).roles
+    roles = Policy.parse(yaml.safe_load(text or BRANCHES)).roles
     return {name.removeprefix("evaluation."): grant for name, grant in roles.items()}
 
 
@@ -128,8 +128,7 @@ class Branch:
         ]
         others = branches()["A3"].tools - grant.tools
         for tool in tools:
-            words = set(re.findall(r"\w+", str(tool["description"])))
-            if words & others:
+            if others & set(re.findall(r"\w+", str(tool["description"]))):
                 raise RunInvalid(f"{tool['name']} names a tool the branch does not have")
         views = {v["name"] for v in (await _call(client, "list_views", {}))["views"]}
         if not views or not views <= grant.views:
@@ -199,8 +198,8 @@ async def _converse(  # noqa: PLR0917
         run.messages.append({"role": "assistant", "content": response.content})
         uses = [b for b in response.content if b.get("type") == "tool_use"]
         if not uses:
-            text = "".join(b["text"] for b in response.content if b.get("type") == "text")
-            reply = parse_reply(text.strip())
+            texts = [b["text"] for b in response.content if b.get("type") == "text"]
+            reply = parse_reply("".join(texts))
             return ("answered" if reply else "shape"), reply
         if run.calls + len(uses) > limits.tool_calls:
             return "tool_calls", None
@@ -232,8 +231,8 @@ async def ask(
         end, reply = "timeout", None
     except ModelError:
         end, reply = "model_error", None
-    took = time.monotonic() - started
-    return Transcript(end, reply, run.messages, run.calls, run.tokens, run.nano_usd, took)
+    spent = (run.calls, run.tokens, run.nano_usd, time.monotonic() - started)
+    return Transcript(end, reply, run.messages, *spent)
 
 
 class FakeModel:

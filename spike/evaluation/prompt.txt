@@ -10,6 +10,5 @@ Your last message is the answer and nothing else, as one JSON object:
 - one of the options the question names: {"category": "higher"}
 - a list of names or ids: {"ids": ["a", "b"]}, empty when there is none
 - yes or no: {"yes": true}
-- a cause: {"cause": {"entity": "...", "event": "...", "time_utc": 1767225600}}, the time
-  in unix seconds
+- a cause: {"cause": {"entity": "...", "event": "...", "time_utc": 1767225600}} (unix seconds)
 - no answer possible: {"cannot": true}
