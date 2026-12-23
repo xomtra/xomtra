@@ -66,6 +66,7 @@ with *Run workflow* (`tag`, `soak_minutes`).
 ```bash
 git switch -c release-0.2.0 origin/main
 uv run python scripts/release.py prepare 0.2.0   # versions, compose defaults, CHANGELOG, uv.lock
+# stops unless HEAD is the tip of main with a green CI (below); prints the run for the PR
 # merges changelog.d/ into CHANGELOG.md; review it (upgrade notes!), commit,
 # open PR "Release 0.2.0" from the branch release-0.2.0 with the PR template's sections
 # (pr-rules needs "Review rounds: <n>" there too), squash-merge
@@ -74,6 +75,30 @@ git switch main && git pull
 git tag -s v0.2.0 -m "xomtra 0.2.0"
 git push origin v0.2.0
 ```
+
+### Green CI of `main` (ADR 134)
+
+`prepare` asks the GitHub API and changes no file unless all of this holds:
+
+- the checked out commit is the tip of `main` on GitHub;
+- the run of `ci.yml` for the push of that commit has finished with success and each of
+  its jobs is green, the publish jobs included (a skipped job is not green);
+- every required check of the ruleset of `main`, read at that moment, is a green job of
+  that run. The checks that run only on pull requests (`PR_ONLY_CHECKS` in
+  `scripts/release.py`) passed before the merge; a new one has to be added there.
+  `prepare` does not read their results: a commit that the maintainer merged past the
+  ruleset is not noticed here.
+
+When the API cannot be read, redirects or lists fewer runs or jobs than it counts,
+`prepare` stops too; there is no switch to skip the check.
+If GitHub never started the run or cancelled it, re-run it, or release from the next
+commit of `main`. No token is needed; `GITHUB_TOKEN` or `GH_TOKEN` raises the rate limit.
+Name the printed run in the release pull request.
+
+`prepare` runs once, before the first commit of the release branch. To repeat it, start the
+branch again from `origin/main`; a correction of the CHANGELOG is an ordinary commit. After
+a change of this check run `uv run python scripts/tests/mutate_release_green_main.py` by
+hand (about 6 minutes): the negative tests must catch every deliberate error in it.
 
 ### Canary and the stable channel (ADR 103)
 

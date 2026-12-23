@@ -122,3 +122,4 @@ A published text may cite an ADR that is only in the index below.
 | 127 | Custom roles: xomtra.Admin creates, assigns and deletes them (only when unused) | Accepted | 2026-12-07 |
 | 131 | Answer guidelines only in editable sets, no rules fixed in the code: the start sets are data, every data result carries the active set, fail-closed when it cannot be read; amends 080 and 090 | Accepted | 2026-12-11 |
 | 133 | A section "Voice answers" in the start profiles: spoken answers short, without tables or ids; added by a migration as an editable version, nothing about voice in the code; builds on 131. The migration tells a profile from before the upgrade by the start of its own connection | Implemented (#325) | 2026-12-12 |
+| 143 | The AI review runs before the approval, once per commit, with two independent readers for strict pull requests; no second review after the approval except for changes to `.github/` | Accepted | 2026-12-22 |

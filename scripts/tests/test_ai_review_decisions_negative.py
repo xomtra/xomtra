@@ -105,6 +105,21 @@ def approval(
     return {"user": {"login": who}, "commit_id": sha, "state": state, "submitted_at": ts(-age)}
 
 
+def with_key(notes: Any, pull: dict[str, Any]) -> Any:
+    """The counts of a run with the key of its verdict (ADR 134 point 2E), given for the
+    pull request as it is: each test then breaks only what it names. The key itself:
+    test_ai_review_verdict_key.py."""
+    if not isinstance(notes, list):
+        return notes
+    key = ai.verdict_key(pull, "+x\n")
+    return [
+        {**n, "message": f"{n['message']} {key}"}
+        if isinstance(n, dict) and isinstance(n.get("message"), str)
+        else n
+        for n in notes
+    ]
+
+
 class Env:
     """A fake repository; every list is what the API would return for PR 7."""
 
@@ -123,6 +138,17 @@ class Env:
         self.notes: dict[int, str] = kw.get("notes", {})
         self.posted: list[str] = []
         self.model_calls = 0
+
+    def pull(self) -> dict[str, Any]:
+        return {
+            "title": "t",
+            "body": self.body,
+            "labels": [{"name": n} for n in self.labels],
+            "head": {"sha": self.head, "ref": "feature", "label": "o:feature"},
+            "created_at": "2026-12-01T09:00:00Z",
+            "base": {"ref": "main"},
+            "user": {"login": BOT},
+        }
 
 
 def drive(
@@ -153,7 +179,7 @@ def drive(
         n = int(re.search(r"[?&]page=(\d+)", path).group(1)) if "page=" in path else 1
         return items[(n - 1) * 100 : n * 100]
 
-    def fake_github(  # noqa: PLR0911 - one branch per endpoint of the fake API
+    def fake_github(  # noqa: PLR0911, PLR0912 - one branch per endpoint
         method: str, path: str, body: Any = None, accept: str | None = None
     ) -> Any:
         if accept and "diff" in accept:
@@ -169,6 +195,8 @@ def drive(
             return page(env.comments, path)
         if "/pulls/7/reviews" in path:
             return page(env.reviews, path)
+        if "/pulls?" in path:  # no other pull request of the branch
+            return []
         if "/issues/events" in path:
             items = env.repo_events if env.repo_events is not None else env.events[::-1]
             return page(items, path)
@@ -177,18 +205,12 @@ def drive(
             runs = [r for r in env.check_runs if not name or r["name"] == name.group(1)]
             return {"total_count": len(runs), "check_runs": runs}
         if path.endswith("/pulls/7"):
-            return {
-                "title": "t",
-                "body": env.body,
-                "labels": [{"name": n} for n in env.labels],
-                "head": {"sha": env.head},
-                "base": {"ref": "main"},
-                "user": {"login": BOT},
-            }
+            return env.pull()
         found = re.search(r"/check-runs/(\d+)/annotations", path)
         if found:  # the counts of a run of the model (a full run, MOST 6.4)
             counts = env.notes.get(int(found.group(1)))
-            return [{"title": ai.STATE_TITLE, "message": counts}] if counts else []
+            notes = [{"title": ai.STATE_TITLE, "message": counts}] if counts else []
+            return with_key(notes, env.pull())
         found = re.search(r"/actions/runs/(\d+)(/jobs)?", path)
         if found:  # every run is one of this workflow for PR 7 into main
             if found.group(2):
@@ -196,6 +218,8 @@ def drive(
             return {
                 "path": ".github/workflows/ai-review.yml",
                 "pull_requests": [{"number": 7, "base": {"ref": "main"}}],
+                "created_at": "2026-12-01T09:00:00Z",
+                "head_branch": "feature",
             }
         raise AssertionError(f"unexpected call {method} {path}")
 
@@ -205,7 +229,8 @@ def drive(
         return {**answer, "model": "fake", "tokens": (1, 1)}
 
     monkeypatch.setattr(ai, "github", fake_github)
-    monkeypatch.setattr(ai, "review", fake_review)
+    # These tests count reviews, not their readers (ADR 143): test_ai_review_verdict_key.py.
+    monkeypatch.setattr(ai, "reviews", lambda pr, diff, _n: fake_review(ai.prompt(pr, diff)))
     if event:
         name, payload, where = event
         where.write_text(json.dumps(payload))
