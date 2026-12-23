@@ -41,8 +41,8 @@ repetitions:
 
 interval:
   level: 0.95
-  # Settled by a simulation before the file is frozen, see "Interval" in llm-answers.md.
-  method: cluster_bootstrap
+  # See "Interval" in llm-answers.md. The bootstrap is reported next to it.
+  method: cluster_posterior
   bootstrap_resamples: 10000
   seed: 138
 
