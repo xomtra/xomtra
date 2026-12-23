@@ -22,7 +22,9 @@ DO $$ DECLARE f record; v record; BEGIN
                               'pg_logical_emit_message', 'pg_lock_status', 'pg_prepared_xact',
                               'pg_notification_queue_usage', 'pg_xact_commit_timestamp',
                               'pg_xact_commit_timestamp_origin', 'pg_last_committed_xact',
-                              'pg_get_multixact_members', 'pg_current_snapshot', 'pg_xact_status')
+                              'pg_get_multixact_members', 'pg_current_snapshot', 'pg_xact_status',
+                              'pg_describe_object', 'pg_identify_object', 'pg_identify_object_as_address',
+                              'has_database_privilege') -- they name or count foreign databases by number
                OR proname LIKE 'txid\_%' OR proname LIKE 'pg\_current\_xact\_id%'
                OR proname LIKE 'pg\_stat\_%' OR proname LIKE 'pg\_current\_wal\_%'
                OR proname LIKE 'pg\_last\_wal\_%' OR proname LIKE 'pg\_control\_%'
@@ -33,7 +35,10 @@ DO $$ DECLARE f record; v record; BEGIN
              AND relkind = 'v' AND relname LIKE 'pg\_stat%' AND relname NOT LIKE 'pg\_stats%'
   LOOP EXECUTE format('REVOKE SELECT ON pg_catalog.%I FROM PUBLIC', v.relname); END LOOP;
 END $$;
-REVOKE SELECT ON pg_catalog.pg_locks, pg_catalog.pg_prepared_xacts, pg_catalog.pg_shdepend FROM PUBLIC;
+-- Shared by the whole server: names, number and rights of foreign databases and roles.
+REVOKE SELECT ON pg_catalog.pg_locks, pg_catalog.pg_prepared_xacts, pg_catalog.pg_shdepend, pg_catalog.pg_database,
+  pg_catalog.pg_db_role_setting, pg_catalog.pg_auth_members, pg_catalog.pg_shdescription, pg_catalog.pg_shseclabel,
+  pg_catalog.pg_roles, pg_catalog.pg_user, pg_catalog.pg_group FROM PUBLIC;
 -- Transaction numbers count the writes of the whole server. A right to a whole table includes
 -- its hidden column xmin, so PUBLIC gets the system tables by columns, without these numbers.
 DO $$ DECLARE t record; BEGIN
@@ -41,7 +46,6 @@ DO $$ DECLARE t record; BEGIN
            FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
            WHERE c.relnamespace = 'pg_catalog'::regnamespace AND c.relkind = 'r'
              AND EXISTS (SELECT FROM aclexplode(c.relacl) x WHERE x.grantee = 0 AND x.privilege_type = 'SELECT')
-             AND c.relname <> 'pg_shdepend' -- one row per object of every database
              AND a.attname NOT IN ('relfrozenxid', 'relminmxid', 'reltuples', 'datfrozenxid', 'datminmxid',
                                    'attoptions') -- the version of a column is a position in the WAL
            GROUP BY c.oid

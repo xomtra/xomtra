@@ -1,0 +1,54 @@
+name: B0 network rule
+
+# The network rule of the query process in Docker, on small data (b0/README.md).
+
+on:
+  push:
+    branches: [claude/project-thread-kozy80]
+    paths: ["b0/net_check.sh", "b0/netguard.py", "b0/forward.py", ".github/workflows/b0-net.yml"]
+
+permissions: {}
+
+concurrency:
+  group: b0-net-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  B0_WORK: /tmp/b0
+  B0_PYTHON: /tmp/v20/bin/python
+  PYTHONPATH: b0
+
+jobs:
+  network:
+    name: b0-network
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      B0_CATALOGS: "20"
+      B0_SCALE: "0.05"
+      B0_DAYS: "30"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.13"
+          enable-cache: false
+      - name: Tools
+        run: |
+          uv venv --no-config -q -p 3.13 /tmp/v20
+          uv pip install --no-config -q -p /tmp/v20 duckdb==2.0.1
+          /tmp/v20/bin/python -c "import duckdb; c = duckdb.connect(); [c.install_extension(e) for e in ('httpfs', 'postgres_scanner', 'ducklake')]"
+          psql --version || (sudo apt-get update -q && sudo apt-get install -y -q postgresql-client)
+      - name: Stand
+        run: b0/stand.sh
+      - name: Data
+        run: $B0_PYTHON b0/data.py 4 && $B0_PYTHON b0/setup_env.py grants
+      - name: Network rule in Docker
+        run: b0/net_check.sh
+      - name: Results
+        if: always()
+        run: grep -h network /tmp/b0/results.jsonl | tee -a "$GITHUB_STEP_SUMMARY"

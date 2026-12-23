@@ -56,7 +56,10 @@ def main() -> int:
                 "SET default_transaction_read_only = off; SELECT lo_from_bytea(0, 'x')",
                 "SELECT pg_current_snapshot()", "SELECT age('3'::xid)", "SELECT datfrozenxid FROM pg_database",
                 "SELECT relfrozenxid FROM pg_class", "SELECT xmin FROM pg_class", "SELECT attoptions FROM pg_attribute",
-                "SELECT count(*) FROM pg_shdepend", "SELECT virtualxid FROM pg_locks",
+                "SELECT count(*) FROM pg_shdepend", "SELECT count(*) FROM pg_roles", "SELECT count(*) FROM pg_database",
+                "SELECT count(*) FROM pg_user", "SELECT count(*) FROM pg_db_role_setting", 
+                "SELECT pg_describe_object(1262, 1, 0)", "SELECT has_database_privilege(1::oid, 'CONNECT')",
+                "SELECT virtualxid FROM pg_locks",
                 "SELECT xmin FROM lake.ducklake_snapshot",
             ):
                 checks += 1
