@@ -39,6 +39,7 @@ import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -54,6 +55,7 @@ from mcp.server.auth.provider import AuthorizationCode, RefreshToken, TokenError
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 
 from hacore import HAClient
+from hacore.data_account import data_connection
 from hacore.errors import HAAuthError, HAError
 from xomtra_mcp.access import (
     CALLBACK_MAX,
@@ -237,8 +239,9 @@ class DirectoryUser:
 class HAUserDirectory:
     """HA's users as xomtra's own HA connection sees them (``config/auth/list``).
 
-    Needs an administrator token; otherwise (or with HA unreachable) :meth:`users`
-    returns None and the state recorded at the sign-in applies.
+    Only the add-on's connection through the Supervisor may list them (ADR 126 D: any
+    other account of xomtra has no administrator rights); otherwise (or with HA
+    unreachable) :meth:`users` returns None and the state recorded at the sign-in applies.
     """
 
     def __init__(
@@ -257,17 +260,23 @@ class HAUserDirectory:
         result: dict[str, DirectoryUser] | None = None
         conn = await self._connection()
         if conn is not None:
-            result = await list_ha_users(conn[0], conn[1])
+            result = await list_ha_users(conn[0], conn[1], open_with=data_connection)
         self._cached = (now + self.cache_seconds, result)
         return result
 
 
-async def list_ha_users(ha_url: str, access_token: str) -> dict[str, DirectoryUser] | None:
+async def list_ha_users(
+    ha_url: str,
+    access_token: str,
+    *,
+    open_with: Callable[..., AbstractAsyncContextManager[HAClient]] | None = None,
+) -> dict[str, DirectoryUser] | None:
     """HA's users (``config/auth/list``, administrators only); None if HA refuses, or
     if any entry is malformed: a partial list would renew the directory's age and
-    deactivate the users it dropped (ADR 126 O13, review of #268)."""
+    deactivate the users it dropped (ADR 126 O13, review of #268). ``open_with``: how to
+    connect with xomtra's own token (the sign-in uses the administrator's)."""
     try:
-        async with HAClient(ha_url, access_token, timeout=10) as ha:
+        async with (open_with or HAClient)(ha_url, access_token, timeout=10) as ha:
             reply = await ha.send_command("config/auth/list")
         if not _well_formed(reply):
             logger.warning("Home Assistant listed its users in an unexpected form; ignored")

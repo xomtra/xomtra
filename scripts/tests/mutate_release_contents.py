@@ -254,8 +254,8 @@ FAULTS = [
     (
         SCRIPT,
         "forbidden at the start of a path only",
-        "if FORBIDDEN.search(p.encode())]",
-        "if FORBIDDEN.match(p.encode())]",
+        "any(n.search(p.encode()) for n in names)",
+        "any(n.match(p.encode()) for n in names)",
     ),
     (SCRIPT, "the content is not searched", "if forbidden(read(p))]", "if False]"),
     (
@@ -267,7 +267,7 @@ FAULTS = [
     (
         SCRIPT,
         "the settings are not searched",
-        'if FORBIDDEN.search(docker("image", "inspect", reference).encode()):',
+        "if FORBIDDEN.search(settings) or CONNECTOR.search(settings):",
         "if False:",
     ),
     (
@@ -700,6 +700,73 @@ FAULTS = [
         "if len(lines) != 1:",
         "if not lines:",
     ),
+    (
+        SCRIPT,
+        "the connector is allowed in a path",
+        "names = (FORBIDDEN, CONNECTOR)",
+        "names = (FORBIDDEN,)",
+    ),
+    (
+        SCRIPT,
+        "an empty folder has any name",
+        "                wrong += banned(p for p, m in members.items() if m.isdir())\n",
+        "",
+    ),
+    (SCRIPT, "the connector in one case only", '{1,3}dbms", re.IGNORECASE)', '{1,3}dbms")'),
+    (
+        SCRIPT,
+        "compiled libraries may not use the word",
+        "(owner.get(source) if source in files else None)\n    match",
+        "None\n    match",
+    ),
+    (
+        SCRIPT,
+        "a library speaks for every path",
+        '    if package not in known or not match or path.endswith(".pth"):\n'
+        "        return False\n",
+        "    if not match:\n        return package in known\n    if package not in known:\n"
+        "        return False\n",
+    ),
+    (
+        SCRIPT,
+        "a library speaks for a folder of ours",
+        "    return not any(p.startswith(folder) and owner[p] not in known for p in owner)\n",
+        "    return bool(folder)\n",
+    ),
+    (SCRIPT, "a library may start the connector", ' or path.endswith(".pth"):', ":"),
+    (SCRIPT, "a separator hides the connector", "|(?<![a-z0-9])r[\\W_]{1,3}dbms", ""),
+    (SCRIPT, "every r before dbms is the connector", "(?<![a-z0-9])r[", "r["),
+    (SCRIPT, "the settings may name the connector", " or CONNECTOR.search(settings)", ""),
+    (
+        SCRIPT,
+        "the connector is allowed in a file",
+        "for path in files if forbidden(read(path), CONNECTOR)]",
+        "for path in ()]",
+    ),
+    (
+        SCRIPT,
+        "libraries may not use the word",
+        " for path in named if not library(path, files, owner, known)}",
+        " for path in named}",
+    ),
+    (
+        SCRIPT,
+        "the distribution may not use the word",
+        'found[""]["word"] - set(listed["rdbms"]["files"])',
+        'found[""]["word"]',
+    ),
+    (
+        SCRIPT,
+        "every file of the distribution may use the word",
+        "in named if not library(path, files, owner, known)}",
+        "in named if not (library(path, files, owner, known) or merged(path) in system)}",
+    ),
+    (
+        SCRIPT,
+        "every file beside the list may use the word",
+        'found[""]["word"] - set(listed["rdbms"]["files"])',
+        '{p for p in found[""]["word"] if not p.startswith("/var/lib/dpkg/")}',
+    ),
 ]
 
 
@@ -710,7 +777,8 @@ def run(fault: tuple[str, str, str, str] | None) -> str:
         for name in (SCRIPT, LIST, RULES, TEST):
             (copy / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / name, copy / name)
-        shutil.copy(ROOT / "scripts/xfail_rules.py", copy / "scripts")
+        for name in ("xfail_rules.py", "evaluation_criteria.toml"):  # pr_rules.py reads them
+            shutil.copy(ROOT / "scripts" / name, copy / "scripts")
         shutil.copytree(ROOT / ".github/workflows", copy / ".github/workflows")
         if fault:
             name, _, old, new = fault

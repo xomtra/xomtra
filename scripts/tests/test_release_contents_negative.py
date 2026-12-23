@@ -8,6 +8,7 @@ publish without the check. ``mutate_release_contents.py`` next to this file plan
 deliberate errors in the script and the workflow; every one has to fail here.
 """
 
+import hashlib
 import importlib.util
 import io
 import json
@@ -57,6 +58,8 @@ name = "other-index"
 source = { registry = "https://index.example/simple" }
 """
 LIST = """
+[rdbms]
+files = ["/etc/init.d/postgresql", "/var/lib/dpkg/status"]
 [images.xomtra-mcp]
 packages = ["xomtra-mcp"]
 loose = ["/app/start.py", "/opt/tools/*"]
@@ -123,6 +126,7 @@ class Docker:
         install(self.image, "some-library", {"some_library/__init__.py": b"import socket\n"})
         self.links: list[tuple[str, str]] = []  # hard links: name, target
         self.symlinks: list[tuple[str, str]] = []
+        self.folders: list[str] = []
         self.settings = "[]"
         self.archive: bytes | None = None
         self.answer: str | None = "CONTENTS " + json.dumps(ANSWER) + "\n"
@@ -137,9 +141,10 @@ class Docker:
     def packed(self) -> bytes:
         buffer = io.BytesIO()
         with tarfile.open(fileobj=buffer, mode="w") as tar:
-            folder = tarfile.TarInfo("app")
-            folder.type = tarfile.DIRTYPE
-            tar.addfile(folder)
+            for name in ("app", *self.folders):
+                folder = tarfile.TarInfo(name)
+                folder.type = tarfile.DIRTYPE
+                tar.addfile(folder)
             for name, data in self.image.items():
                 member = tarfile.TarInfo(name)
                 member.size = len(data)
@@ -378,6 +383,200 @@ def test_no_single_answer_about_compiled_files_is_no_pass(
         verdict(monkeypatch, "xomtra-mcp", REFERENCE)
 
 
+# --- the connector rdbms (ADR 156 point 9) --------------------------------------------------
+
+WORD = b"XOMTRA_SOURCES=ha,Rdbms\n"
+DPKG = "var/lib/dpkg/info/base-files.list"
+
+
+@pytest.mark.parametrize("name", ["rdbms", "RDBMS", "CommVault"])
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"Env": ["PATH=/usr/bin", "XOMTRA_SOURCES=ha,NAME"]},
+        {"Env": ["NAME_DSN=host=db"]},
+        {"Labels": {"org.opencontainers.image.description": "xomtra with NAME"}},
+        {"Labels": {"io.NAME.enabled": "false"}},
+        {"Entrypoint": ["python", "-m", "NAME"]},
+        {"Cmd": ["--source=NAME"]},
+        {"Healthcheck": {"Test": ["CMD", "python", "-m", "NAME.health"]}},
+        {"WorkingDir": "/opt/NAME"},
+        {"Volumes": {"/var/lib/NAME": {}}},
+        {"User": "NAME"},
+        {"OnBuild": ["COPY NAME /app"]},
+    ],
+)
+def test_the_settings_of_the_image_do_not_name_a_connector(
+    docker: Docker, refused: Any, config: dict[str, Any], name: str
+) -> None:
+    docker.settings = json.dumps([{"Config": config}]).replace("NAME", name)
+    refused("the settings of the image name what is forbidden")
+
+
+def test_the_settings_of_every_image_are_searched(docker: Docker, refused: Any) -> None:
+    """Also of an image without a package of ours."""
+    docker.settings = '[{"Config": {"Labels": {"more": "rdbms"}}}]'
+    docker.image = {}
+    install(docker.image, "some-library", {"some_library/__init__.py": b""})
+    refused("the settings of the image name what is forbidden", image="xomtra-caddy")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        f"{SITE}/rdbms/__init__.py",
+        f"{SITE}/xomtra_rdbms-1.0.dist-info/METADATA.txt",
+        f"{SITE}/some_library/Rdbms.py",  # of a library too
+        "opt/tools/rdbms",
+        "etc/xomtra/rdbms.yaml",
+        "usr/share/doc/rdbms/copyright",
+        f"{DPKG.replace('base-files', 'rdbms')}",
+    ],
+)
+def test_the_connector_fails_in_every_path(docker: Docker, refused: Any, path: str) -> None:
+    docker.image[path] = b""
+    docker.image[DPKG] = f"/{path}\n".encode()
+    refused(f"/{path}: forbidden in a release")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        MORE,
+        f"{SITE}/xomtra_mcp/more.sql",
+        f"{SITE}/xomtra_mcp-1.0.dist-info/METADATA",
+        "app/start.py",
+        "opt/tools/a",
+        "etc/hostname",
+        "usr/local/lib/python3.13/json/more.py",
+    ],
+)
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16", "utf-32"])
+def test_the_connector_fails_in_files_of_ours_and_of_nobody(
+    docker: Docker, refused: Any, path: str, encoding: str
+) -> None:
+    if path.startswith(SITE):
+        encoding = "utf-8"  # Python and the lists do not read the others
+    docker.image[path] = docker.image.get(path, b"") + "\n# source: rdbms\n".encode(encoding)
+    refused(f"/{path}: names what is forbidden")
+
+
+def test_a_compiled_file_of_ours_does_not_name_the_connector(
+    docker: Docker, refused: Any, tmp_path: Path
+) -> None:
+    docker.image[MORE] = SOURCE
+    docker.image[cached(MORE)] = pyc(tmp_path, SOURCE + b"NAME = 'rdbms'\n")
+    refused(f"/{cached(MORE)}: names what is forbidden")
+
+
+def debian(image: Image, path: str, content: bytes, *, setting: bool = False) -> None:
+    """A file as its package brings it, in the records of dpkg."""
+    checksum = hashlib.md5(content, usedforsecurity=False).hexdigest()
+    records = {DPKG: f"/{path}\n"}
+    if setting:
+        records["var/lib/dpkg/status"] = f"Package: tool\nConffiles:\n /{path} {checksum}\n"
+    else:
+        records[DPKG.replace(".list", ".md5sums")] = f"{checksum}  {path}\n"
+    for name, text in records.items():
+        image[name] = image.get(name, b"") + text.encode()
+    image[path] = content
+
+
+@pytest.mark.parametrize("setting", [True, False])
+@pytest.mark.parametrize("path", ["etc/environment", "etc/default/cron", "usr/bin/tool"])
+def test_a_changed_file_of_the_distribution_does_not_name_the_connector(
+    docker: Docker, refused: Any, path: str, setting: bool
+) -> None:
+    """Our build writes over files of the distribution: the name of the file is no proof."""
+    debian(docker.image, path, b"# an RDBMS\n", setting=setting)
+    docker.image[path] += WORD
+    refused(f"/{path}: names what is forbidden")
+
+
+def test_the_checksum_of_another_file_is_no_proof(docker: Docker, refused: Any) -> None:
+    debian(docker.image, "usr/share/doc/tool/copyright", WORD)
+    docker.image["etc/environment"] = WORD
+    docker.image[DPKG] += b"/etc/environment\n"
+    refused("/etc/environment: names what is forbidden")
+
+
+@pytest.mark.parametrize(
+    "path", ["var/lib/dpkg/sources.conf", "var/lib/dpkg/info/run.sh", "var/lib/dpkg/status.d/a"]
+)
+def test_only_the_records_of_the_distribution_may_use_the_word(
+    docker: Docker, refused: Any, path: str
+) -> None:
+    docker.image[path] = WORD
+    refused(f"/{path}: names what is forbidden")
+
+
+@pytest.mark.parametrize("path", ["etc/xomtra/sources.yaml", "usr/lib/libtool.so"])
+@pytest.mark.parametrize("setting", [True, False])
+def test_a_planted_record_of_the_distribution_is_no_proof(
+    docker: Docker, refused: Any, path: str, setting: bool
+) -> None:
+    """Whoever writes the file can write its checksum: only the list counts."""
+    debian(docker.image, path, WORD, setting=setting)
+    refused(f"/{path}: names what is forbidden")
+
+
+def test_a_library_does_not_speak_for_a_folder_of_ours(docker: Docker, refused: Any) -> None:
+    record = f"{SITE}/some_library-1.0.dist-info/RECORD"
+    docker.image[record] += b"xomtra_mcp/extra.py,,\n"
+    docker.image[f"{SITE}/xomtra_mcp/extra.py"] = WORD
+    refused(f"/{SITE}/xomtra_mcp/extra.py: names what is forbidden")
+
+
+def test_a_library_does_not_start_the_connector(docker: Docker, refused: Any) -> None:
+    """Python runs a .pth at its start."""
+    docker.image[f"{SITE}/some_library-1.0.dist-info/RECORD"] += b"zz.pth,,\n"
+    docker.image[f"{SITE}/zz.pth"] = b"import rdbms\n"
+    refused(f"/{SITE}/zz.pth: names what is forbidden")
+
+
+@pytest.mark.parametrize("name", ["r_dbms", "R-DBMS", "r dbms", "xomtra.r.dbms"])
+def test_the_connector_fails_with_a_separator(docker: Docker, refused: Any, name: str) -> None:
+    docker.image["app/start.py"] = f"SOURCE = '{name}'\n".encode()
+    refused("/app/start.py: names what is forbidden")
+
+
+def test_a_word_that_ends_in_r_before_dbms_is_another_one(
+    docker: Docker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    docker.image["app/start.py"] = b"# for DBMS and other_dbms\n"
+    assert verdict(monkeypatch, "xomtra-mcp", REFERENCE) == 0
+
+
+def test_a_library_speaks_only_for_its_own_place(docker: Docker, refused: Any) -> None:
+    """The record of a library names a file outside of the packages."""
+    record = f"{SITE}/some_library-1.0.dist-info/RECORD"
+    docker.image[record] += b"../../../../../etc/xomtra/sources.yaml,,\n"
+    docker.image["etc/xomtra/sources.yaml"] = WORD
+    refused("/etc/xomtra/sources.yaml: names what is forbidden")
+
+
+def test_the_word_in_texts_of_others_passes(
+    docker: Docker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The baseline, with what real images hold: also compiled libraries, whose files no
+    RECORD names."""
+    library = f"{SITE}/some_library/__init__.py"
+    docker.image[library] = docker.image[cached(library)] = b"# any RDBMS\n"
+    docker.image[cached(library, ".opt-1")] = b"# any RDBMS\n"
+    # The start script of PostgreSQL in Debian names it.
+    debian(docker.image, "etc/init.d/postgresql", b"#!/bin/sh\n# RDBMS server\n", setting=True)
+    docker.image["var/lib/dpkg/status"] += b"Description: an RDBMS\n"
+    assert verdict(monkeypatch, "xomtra-mcp", REFERENCE) == 0
+
+
+def test_a_library_does_not_name_the_other_connector(docker: Docker, refused: Any) -> None:
+    """The exception is for one word only."""
+    library = f"{SITE}/some_library/__init__.py"
+    docker.image[library] = b"# commvault\n"
+    docker.image["var/lib/dpkg/status"] = b"commvault\n"
+    refused(f"/{library}: names what is forbidden", "/var/lib/dpkg/status: names what is")
+
+
 # --- the image and its archive ---------------------------------------------------------
 
 
@@ -501,14 +700,14 @@ def test_the_forbidden_package_fails_when_the_list_allows_it(
     listed += f'[packages.{name.lower()}]\nfiles = ["{module}/__init__.py"]\n'
     listed += "".join(f"{kind} = []\n" for kind in kinds)
     contents.LIST.write_text(listed, encoding="utf-8")
-    refused("forbidden until Gate β")
+    refused("forbidden in a release")
 
 
 def test_the_forbidden_package_fails_as_a_library_of_the_lock(docker: Docker, refused: Any) -> None:
     lock = contents.ROOT / "uv.lock"
     lock.write_text(LOCK.replace("Some.Library", "cvpysdk"), encoding="utf-8")
     install(docker.image, "cvpysdk", {"cvpysdk/__init__.py": b""})
-    refused("cvpysdk/__init__.py: forbidden until Gate β")
+    refused("cvpysdk/__init__.py: forbidden in a release")
 
 
 @pytest.mark.parametrize(
@@ -517,7 +716,7 @@ def test_the_forbidden_package_fails_as_a_library_of_the_lock(docker: Docker, re
 )
 def test_the_forbidden_name_fails_in_every_path(docker: Docker, refused: Any, path: str) -> None:
     docker.image[path] = b""
-    refused(f"/{path}: forbidden until Gate β")
+    refused(f"/{path}: forbidden in a release")
 
 
 def test_the_forbidden_name_fails_in_every_file_of_ours(docker: Docker, refused: Any) -> None:
@@ -1072,3 +1271,11 @@ def test_a_release_under_another_branch_name_fails_too(branch: str) -> None:
     pr = {"head": {"ref": branch}, "labels": [{"name": "infra"}], "body": body}
     files = [{"filename": "CHANGELOG.md", "additions": 9, "deletions": 0}]
     assert any("written by the release only" in e for e in rules.check(pr, files)[0])
+
+
+@pytest.mark.parametrize("name", ["opt/CommVault", "opt/commvault/log", "var/lib/rdbms"])
+def test_an_empty_folder_does_not_have_a_forbidden_name(
+    docker: Docker, refused: Any, name: str
+) -> None:
+    docker.folders = [name]
+    refused(f"/{name}: forbidden in a release")

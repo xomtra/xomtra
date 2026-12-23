@@ -12,6 +12,7 @@ Security problems go to private vulnerability reporting, never to a public issue
 
 | What you see | Likely cause | What to do |
 | --- | --- | --- |
+| Admin GUI: *This token belongs to an administrator of Home Assistant*; no new data after an upgrade | xomtra uses only the token of a user without administrator rights | Create such a user and a token for it, and enter the token under Home Assistant > Connection, or in `.env` and restart ([docker.md](docker.md#3-connect-home-assistant)). The gap is filled from Home Assistant's history, 10 days by default |
 | Admin GUI: *Home Assistant rejected the access token* | The token is incomplete or was revoked | Create a new long-lived access token in Home Assistant and paste it whole ([docker.md](docker.md#3-connect-home-assistant)) |
 | Admin GUI: *This server does not trust the certificate of Home Assistant* | Self-signed certificate, or issued for another name | Use the name the certificate was issued for; plain `http://` only inside a network you trust, as it carries the token unencrypted |
 | Admin GUI: Home Assistant *unreachable* (Docker) | The container cannot resolve or reach the address (`homeassistant.local` often does not resolve inside Docker; firewall) | Use the IP address of Home Assistant; `docker compose logs ingest-stream` says `Authenticated to Home Assistant` when it works |

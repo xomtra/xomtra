@@ -14,6 +14,7 @@ import httpx2
 import pytest
 
 from hacore import HAError
+from hacore.data_account import DataAccountAdminError, data_connection
 from xomtra_mcp.ha_auth import (
     HAUserDirectory,
     HomeAssistantLogin,
@@ -21,6 +22,7 @@ from xomtra_mcp.ha_auth import (
     RoleMap,
     delete_ha_session,
     fetch_current_user,
+    list_ha_users,
     session_id,
 )
 from xomtra_testing.onboarding import OnboardedTokens
@@ -167,15 +169,27 @@ async def test_session_id_mfa_flag_and_delete(ha_url: str, tokens: OnboardedToke
 
 
 async def test_user_directory_with_admin_token(ha_url: str, tokens: OnboardedTokens) -> None:
-    """ADR 081: xomtra's own (admin) HA connection lists users with active and admin flags."""
+    """ADR 081, 126 D: an administrator's token, as at a sign-in, lists users with active
+    and admin flags; as xomtra's own connection the same token is refused."""
     username, _ = await create_user(ha_url, tokens.admin_token, admin=False)
 
     async def connection() -> tuple[str, str]:
         return ha_url, tokens.admin_token
 
-    users = await HAUserDirectory(connection).users()
+    assert await HAUserDirectory(connection).users() is None
+    users = await list_ha_users(ha_url, tokens.admin_token)
     assert users is not None
     assert any(u.is_admin for u in users.values())
     plain = next(u for u in users.values() if u.name == username)
     assert plain.is_active
     assert not plain.is_admin
+
+
+async def test_data_account_of_a_real_home_assistant(ha_url: str, tokens: OnboardedTokens) -> None:
+    """ADR 126 D: Home Assistant answers ``auth/current_user`` with both flags as booleans,
+    so a plain user connects and an administrator is refused."""
+    async with data_connection(ha_url, tokens.user_token) as ha:
+        assert await ha.get_states()
+    with pytest.raises(DataAccountAdminError):
+        async with data_connection(ha_url, tokens.admin_token):
+            pytest.fail("an administrator's connection was handed out")
