@@ -33,10 +33,11 @@ SURE = 3
 # A name with a dot is a full name, but not when it is an address.
 MACROS = """
 CREATE OR REPLACE TEMP MACRO clean(t) AS nullif(rtrim(lower(trim(t)), '.'), '');
+CREATE OR REPLACE TEMP MACRO is_address(t) AS regexp_full_match(clean(t), '[0-9.]+|.*:.*:.*');
 CREATE OR REPLACE TEMP MACRO full_name(t) AS
-    CASE WHEN clean(t) LIKE '%.%' AND NOT regexp_full_match(clean(t), '[0-9.]+') THEN clean(t) END;
+    CASE WHEN clean(t) LIKE '%.%' AND NOT is_address(t) THEN clean(t) END;
 CREATE OR REPLACE TEMP MACRO short_name(t) AS
-    CASE WHEN NOT regexp_full_match(clean(t), '[0-9.]+') THEN split_part(clean(t), '.', 1) END;
+    CASE WHEN NOT is_address(t) THEN split_part(clean(t), '.', 1) END;
 """
 
 LINKS = """

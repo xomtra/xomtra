@@ -24,11 +24,13 @@ SELECT count(*) AS rows, count(*) - count({column}) AS missing,
 FROM {table}
 """
 
+# Without a named part (WITH): a table of the source could have the same name.
 INCLUDED = """
-WITH child AS (SELECT DISTINCT {child_column} AS v FROM {child_table} WHERE v IS NOT NULL),
-parent AS (SELECT DISTINCT {parent_column} AS v FROM {parent_table} WHERE v IS NOT NULL)
-SELECT count(p.v) / nullif(count(*), 0) AS found, count(p.v) / (SELECT count(*) FROM parent) AS used
-FROM child c LEFT JOIN parent p USING (v)
+SELECT count(p.v) / nullif(count(c.v), 0) AS found,
+    count(p.v) / (SELECT count(DISTINCT {parent_column}) FROM {parent_table}) AS used
+FROM (SELECT DISTINCT {child_column} AS v FROM {child_table} WHERE v IS NOT NULL) c
+LEFT JOIN (SELECT DISTINCT {parent_column} AS v FROM {parent_table} WHERE v IS NOT NULL) p
+    ON c.v = p.v
 """
 
 NUMBERS = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "DOUBLE", "FLOAT", "DECIMAL")

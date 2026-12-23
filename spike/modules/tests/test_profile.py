@@ -83,3 +83,15 @@ def test_an_empty_table_has_no_key_and_no_relation(db: duckdb.DuckDBPyConnection
     columns = profile(db, ["a", "b"])
     assert not any(c["key"] for c in columns)
     assert relations(db, columns) == []
+
+
+def test_a_table_may_have_any_name(db: duckdb.DuckDBPyConnection) -> None:
+    db.execute("CREATE TABLE child (id INTEGER, note INTEGER)")
+    db.execute("INSERT INTO child VALUES (7, 1), (8, 1)")
+    db.execute("CREATE TABLE parent (id INTEGER)")
+    db.execute("INSERT INTO parent VALUES (7), (7), (9)")
+    # 9 is not in the table: a query with a "child" of its own would find it there.
+    assert relations(db, profile(db, ["child", "parent"])) == []
+    db.execute("UPDATE parent SET id = 8 WHERE id = 9")
+    [found] = relations(db, profile(db, ["child", "parent"]))
+    assert (found.child, found.parent, found.used) == (("parent", "id"), ("child", "id"), 1)
