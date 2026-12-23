@@ -177,6 +177,13 @@ def open_session(
     return con
 
 
+def ask(con: duckdb.DuckDBPyConnection, sql: str) -> list[tuple[Any, ...]]:
+    """The only way foreign SQL gets into the query process: as the argument of ``query()``,
+    which takes a single SELECT. DuckDB itself then refuses ATTACH, CREATE SECRET, COPY, SET
+    and every second statement; a locked configuration alone lets the first two through."""
+    return con.execute("FROM query(?)", [sql]).fetchall()
+
+
 def open_writer(stand: Stand, catalogs: list[str] | None = None) -> duckdb.DuckDBPyConnection:
     con = bare(stand, WRITER)
     for c in catalogs if catalogs is not None else list(stand["sets"]):

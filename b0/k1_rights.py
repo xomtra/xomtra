@@ -8,7 +8,7 @@ from collections.abc import Callable
 from typing import Any
 
 import duckdb
-from b0lib import attach, bare, load_stand, open_session, psql, result
+from b0lib import ask, attach, bare, load_stand, open_session, psql, result
 
 
 def refused(call: Callable[[], Any]) -> str | None:
@@ -24,6 +24,10 @@ def main() -> int:
     stand, checks, bad = load_stand(), 0, []
     for role, r in stand["roles"].items():
         own, foreign = r["sets"], [c for c in stand["sets"] if c not in r["sets"]]
+        for db in ("b0_template", "template1", "postgres"):
+            checks += 1
+            if refused(lambda: psql(stand, "SELECT 1", db=db, user=role)) is None:  # noqa: B023
+                bad.append(f"{role} connected to {db}")
         con = bare(stand, role)
         for c in foreign:
             checks += 2
@@ -40,11 +44,20 @@ def main() -> int:
                 "SET default_transaction_read_only = off; CREATE TABLE lake.x (a int)",
                 "SET default_transaction_read_only = off; CREATE TEMP TABLE x (a int)",
                 "SET default_transaction_read_only = off; CREATE SCHEMA x",
+                "SET default_transaction_read_only = off; SELECT lo_from_bytea(0, 'x')",
+                "SELECT pg_current_snapshot()", "SELECT age('3'::xid)", "SELECT datfrozenxid FROM pg_database",
+                "SELECT relfrozenxid FROM pg_class", "SELECT xmin FROM pg_class", "SELECT virtualxid FROM pg_locks",
+                "SELECT xmin FROM lake.ducklake_snapshot",
             ):
                 checks += 1
                 if refused(lambda: psql(stand, sql, db=c, user=role)) is None:  # noqa: B023
                     bad.append(f"{role} in {c}: {sql}")
         con = open_session(stand, role)
+        for sql in ("ATTACH ':memory:' AS x", "CREATE SECRET x (TYPE s3)", "SELECT 1; ATTACH ':memory:' AS x",
+                    "COPY (SELECT 1) TO '/tmp/x'", "SET threads=1", "LOAD httpfs"):
+            checks += 1
+            if refused(lambda: ask(con, sql)) is None:  # noqa: B023
+                bad.append(f"{role}: {sql}")
         marks = {m for c in own for (m,) in con.execute(f"SELECT DISTINCT mark FROM {c}.main.client").fetchall()}
         checks += 1
         if not marks <= {stand["sets"][c]["mark"] for c in own}:

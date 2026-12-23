@@ -13,7 +13,7 @@ from collections import defaultdict
 from typing import Any
 
 import duckdb
-from b0lib import WORK, catalogs_of, load_stand, open_session, result
+from b0lib import WORK, ask, catalogs_of, load_stand, open_session, result
 
 RUNS, LIMIT, FIRST_LIMIT = 20, 5.0, 10.0
 
@@ -55,7 +55,7 @@ def first(name: str) -> None:
     t = time.monotonic()
     stand = load_stand()
     con = open_session(stand, "r_wide")
-    con.execute(queries(role_sources(catalogs_of(stand, "r_wide")))[name]).fetchall()
+    ask(con, queries(role_sources(catalogs_of(stand, "r_wide")))[name])
     print(time.monotonic() - t)
 
 
@@ -66,13 +66,13 @@ def main() -> int:
     expected = queries({t: t for t in ("jobs", "client", "edge")})
     ok, todo = True, queries(role_sources(mine))
     con = open_session(stand, "r_wide")
-    con.execute(next(iter(todo.values()))).fetchall()
+    ask(con, next(iter(todo.values())))
     for name, sql in todo.items():
         r = subprocess.run([sys.executable, __file__, name], capture_output=True, text=True, check=True)
         start, times, rows = float(r.stdout), [], []
         for _ in range(RUNS):
             t = time.monotonic()
-            rows = con.execute(sql).fetchall()
+            rows = ask(con, sql)
             times.append(time.monotonic() - t)
         right = rows == ref.execute(expected[name]).fetchall()
         passed = right and max(times) <= LIMIT and start <= FIRST_LIMIT
@@ -83,7 +83,7 @@ def main() -> int:
     times, got = [], []
     for _ in range(RUNS):
         t = time.monotonic()
-        got = clusters(con.execute(edges).fetchall())
+        got = clusters(ask(con, edges))
         times.append(time.monotonic() - t)
     want = clusters(ref.execute("SELECT a, b FROM edge").fetchall())
     scopes: Any = ref.execute("SELECT count(*) FROM (SELECT cluster FROM entity GROUP BY 1 HAVING count(DISTINCT scope) >= 3)").fetchone()
