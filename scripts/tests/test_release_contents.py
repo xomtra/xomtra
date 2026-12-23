@@ -103,12 +103,16 @@ def register(mcp):
 @pytest.mark.parametrize(
     ("plant", "message"),
     [
-        (package("commvault"), "forbidden until Gate β"),
-        (package("cvpysdk"), "forbidden until Gate β"),
-        (add("hacore/sources/commvault.py", "ENABLED = False\n"), "forbidden until Gate β"),
+        (package("commvault"), "forbidden in a release"),
+        (package("cvpysdk"), "forbidden in a release"),
+        (package("rdbms"), "forbidden in a release"),
+        (add("hacore/sources/rdbms.py", "ENABLED = False\n"), "forbidden in a release"),
+        (add("hacore/more.py", 'SOURCE = "rdbms"\n'), "more.py: names what is forbidden"),
+        (loose("etc/more", "source: RDBMS\n"), "/etc/more: names what is forbidden"),
+        (add("hacore/sources/commvault.py", "ENABLED = False\n"), "forbidden in a release"),
         (add("hacore/backup.py", "NAME = 'CommVault'\n"), "names what is forbidden"),
         (loose("etc/s6-overlay/run", "python -m x --source commvault\n"), "names what is"),
-        (loose("opt/commvault/client.js"), "forbidden until Gate β"),
+        (loose("opt/commvault/client.js"), "forbidden in a release"),
         (package("backups"), "package: backups is not on the list"),
         (add("hacore/cmdb.py", "import pyodbc\n"), "libraries: pyodbc is not"),
         (add("hacore/cmdb.py", "from urllib import request\n"), "hacore.cmdb: urllib.request"),
@@ -207,6 +211,14 @@ def test_the_limits_the_docs_name(image: Image) -> None:
     image["usr/local/lib/python3.13/json/more.py"] = b"import socket"
     image["etc/more.conf"] = b"x = 1"
     assert not [line for line in differences(image) if "more" in line or "tar" in line]
+
+
+def test_libraries_and_the_distribution_may_use_the_word_rdbms(image: Image) -> None:
+    install(image, "httpx2", {"httpx2/more.py": b"# any RDBMS"})
+    image["usr/bin/tar"] = b"any RDBMS"
+    image["var/lib/dpkg/info/tar.list"] = b"/usr/bin/tar\n"
+    image["var/lib/dpkg/status"] = b"an RDBMS"
+    assert differences(image) == []
 
 
 def test_a_command_of_a_package_of_ours_is_listed(image: Image) -> None:

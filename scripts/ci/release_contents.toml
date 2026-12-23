@@ -1,7 +1,7 @@
-# What the published images may contain until Gate β (ADR 144 point 3). The maintainer owns
+# What the published images may contain (ADR 144 point 3, ADR 156 point 9). The maintainer owns
 # this file (CODEOWNERS): a new line lets a new data source, library or MCP tool into the
 # releases. scripts/ci/release_contents.py compares it with every image and fails on any
-# difference in either direction. `commvault` is refused whatever this file says.
+# difference in either direction. `commvault` and `rdbms` are refused whatever this file says.
 
 # packages: our own Python packages in the image. loose: files that belong to no package,
 # neither ours nor another one, nor to the distribution or Python. `*` stands for a part of

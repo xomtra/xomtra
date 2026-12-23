@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""What a published image contains, compared with the maintainer's list (ADR 144 point 3).
+"""What a published image contains, compared with the maintainer's list (ADR 144, 156).
 
     python3 scripts/ci/release_contents.py xomtra-mcp <image reference> [...]
 
-Until Gate β no image contains the package ``commvault``, not even turned off, and its data
-sources and MCP tools are exactly those of ``release_contents.toml``. An item that is not on
-the list fails, an item of the list that is missing too, and so does everything that cannot
-be read. The finished image is examined, not the repository: its file system from
-``docker export``, and the tools the MCP server in it registers.
+No image contains the packages ``commvault`` and ``rdbms``, not even turned off: they belong
+to another product. Until Gate β the data sources and MCP tools are exactly those of
+``release_contents.toml``. An item that is not on the list fails, an item of the list that is
+missing too, and so does everything that cannot be read. The finished image is examined,
+not the repository: its file system from ``docker export``, and the tools the MCP
+server in it registers.
 
 A data source shows as a package, a file of ours, a dependency or library, a client of a
 network or database, or a table. Files outside our packages count when neither another
@@ -35,6 +36,9 @@ LIST = Path(__file__).with_suffix(".toml")
 PYPI = "https://pypi.org/simple"
 # cvpysdk is the vendor's own library.
 FORBIDDEN = re.compile(rb"comm[\W_]*vault|cvpysdk", re.IGNORECASE)
+# A word libraries and the distribution use in their texts: refused in every path, and in
+# the content of every other file.
+CONNECTOR = re.compile(rb"rdbms", re.IGNORECASE)
 # Imports that can bring data in; any other library outside the standard one is listed by name.
 CLIENTS = frozenset(
     """
@@ -153,9 +157,9 @@ def normal(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def forbidden(content: bytes) -> bool:
+def forbidden(content: bytes, name: re.Pattern[bytes] = FORBIDDEN) -> bool:
     """Also in UTF-16 and UTF-32."""
-    return bool(FORBIDDEN.search(content) or FORBIDDEN.search(content.replace(b"\0", b"")))
+    return bool(name.search(content) or name.search(content.replace(b"\0", b"")))
 
 
 def third_party(lock: str) -> set[str]:
@@ -354,7 +358,8 @@ def scan(files: Mapping[str, Any], read: Any, lock: str) -> tuple[list[str], dic
     """(violations, found items by package) of a file system: ``files`` are its paths
     without the leading slash, ``read`` returns the bytes of one. Loose files that belong
     to no package are under the package name ""."""
-    wrong = [f"/{p}: forbidden until Gate β" for p in files if FORBIDDEN.search(p.encode())]
+    wrong = [f"/{p}: forbidden in a release" for p in files if FORBIDDEN.search(p.encode())]
+    wrong += [f"/{p}: forbidden in a release" for p in files if CONNECTOR.search(p.encode())]
     wrong += [f"/{p}: names what is forbidden" for p in files if forbidden(read(p))]
     known, owner = third_party(lock), owners(files, read)
     system, loose = distribution(files, read), set()
@@ -379,6 +384,10 @@ def scan(files: Mapping[str, Any], read: Any, lock: str) -> tuple[list[str], dic
             and (match or not (merged(path) in system or brought(source, read(path))))
         ):
             loose.add("/" + path)
+    for path in files:
+        others = owner.get(path) in known or merged(path) in system
+        if not (others or path.startswith("var/lib/dpkg/")) and forbidden(read(path), CONNECTOR):
+            wrong.append(f"/{path}: names what is forbidden")
     ours = {re.split(r"[/.]", name)[0] for name in own.values()}
     for path, name in own.items():
         items = found[owner[path]]
@@ -495,7 +504,8 @@ def examine(reference: str) -> tuple[list[str], dict[str, Items], dict[str, list
                 wrong, found = scan(files, read, lock)
     finally:
         docker("rm", "--force", container)
-    if FORBIDDEN.search(docker("image", "inspect", reference).encode()):
+    settings = docker("image", "inspect", reference).encode()
+    if FORBIDDEN.search(settings) or CONNECTOR.search(settings):
         wrong.append("the settings of the image name what is forbidden")
     if not files:
         raise UnreadableError("the image has no files")
