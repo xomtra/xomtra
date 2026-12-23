@@ -171,17 +171,17 @@ class ReportApi:
         own = guid(found[0], report)
         definition = self._get(f"/reports/{own}")
         try:
-            named = definition.get("report", {}).get("customReportName", report)
-            if (definition.get("guid", own), named) != (own, report):
+            if (definition["guid"], definition["report"]["customReportName"]) != (own, report):
                 raise SourceError(f"{report}: the server gave the definition of another report")
             sets = [d for page in definition["pages"] for d in page["dataSets"]["dataSet"]]
             datasets = [(d["dataSet"]["dataSetGuid"], d["GetOperation"]["sqlText"]) for d in sets]
-        except (AttributeError, KeyError, TypeError):
-            datasets = []
+            ids = [d["guid"] for d in sets]
+        except (KeyError, TypeError):
+            raise SourceError(f"{report}: its definition is not complete") from None
         if len(datasets) != 1:
             raise SourceError(f"{report}: {len(datasets)} datasets with SQL, expected one")
         dataset, sql = datasets[0]
-        if sets[0].get("guid", dataset) != dataset:
+        if ids[0] != dataset:
             raise SourceError(f"{report}: its dataset has two different ids")
         if not self._approved.allows(report, sql):
             raise SourceError(f"{report}: its SQL is not the approved one")

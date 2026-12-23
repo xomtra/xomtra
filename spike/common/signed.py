@@ -23,8 +23,8 @@ class ApprovalError(Exception):
 
 
 def fingerprint(sql: str) -> str:
-    """Of the exact text; only the kind of the line ends does not count."""
-    return hashlib.sha256(sql.replace("\r\n", "\n").encode(errors="surrogatepass")).hexdigest()
+    """Of the exact text, line ends too: inside a quoted text they change what is read."""
+    return hashlib.sha256(sql.encode(errors="surrogatepass")).hexdigest()
 
 
 class Approved:

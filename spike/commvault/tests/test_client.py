@@ -467,6 +467,66 @@ def test_a_report_changed_during_the_pull_gives_no_row(
         client(api.url).pull(CLIENTS)
 
 
+def change_definition(
+    api: FakeApi, monkeypatch: pytest.MonkeyPatch, change: Callable[[dict[str, Any]], object]
+) -> None:
+    real = api.answer
+
+    def answer(target: str) -> tuple[int, Any]:
+        status, body = real(target)
+        if isinstance(body, dict) and "pages" in body:
+            change(body)
+        return status, body
+
+    monkeypatch.setattr(api, "answer", answer)
+
+
+def only_dataset(definition: dict[str, Any]) -> Any:
+    return definition["pages"][0]["dataSets"]["dataSet"][0]
+
+
+@pytest.mark.parametrize(
+    "drop",
+    [
+        lambda d: d.pop("guid"),
+        lambda d: d.pop("report"),
+        lambda d: d["report"].pop("customReportName"),
+        lambda d: only_dataset(d).pop("guid"),
+        lambda d: only_dataset(d)["dataSet"].pop("dataSetGuid"),
+        lambda d: only_dataset(d).pop("GetOperation"),
+        lambda d: d.update(report=None),
+        lambda d: d.update(report=[]),
+    ],
+)
+def test_a_definition_that_does_not_say_what_it_is_is_refused(
+    api: FakeApi, monkeypatch: pytest.MonkeyPatch, drop: Callable[[dict[str, Any]], object]
+) -> None:
+    change_definition(api, monkeypatch, drop)
+    with pytest.raises(SourceError, match="not complete"):
+        client(api.url).pull(CLIENTS)
+    assert not any("/datasets/" in path for _, path in api.requests)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda s: s["GetOperation"].update(parameters=[{"name": "days", "value": "1"}]),
+        lambda s: s["dataSet"].update(databaseName="other"),
+        lambda s: s.update(queryPlan={"offline": True}),
+    ],
+)
+def test_no_other_part_of_the_dataset_may_change_during_the_pull(
+    api: FakeApi, monkeypatch: pytest.MonkeyPatch, change: Callable[[Any], object]
+) -> None:
+    def later(definition: dict[str, Any]) -> None:
+        if any("/datasets/" in path for _, path in api.requests):
+            change(only_dataset(definition))
+
+    change_definition(api, monkeypatch, later)
+    with pytest.raises(SourceError, match="replaced during the pull"):
+        client(api.url).pull(CLIENTS)
+
+
 def test_a_list_that_nobody_signed_is_not_taken() -> None:
     unsigned: Any = {CLIENTS.report: "0" * 64}
     with pytest.raises(TypeError, match="signed list"):

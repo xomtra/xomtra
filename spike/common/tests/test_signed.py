@@ -76,6 +76,6 @@ def test_a_signed_list_with_a_wrong_line_is_refused_whole(line: str) -> None:
         Approved(content, OWNER.sign(content), OWNER.public, 5)
 
 
-def test_a_fingerprint_sees_every_change_but_the_line_ends() -> None:
-    assert fingerprint("a\r\nb") == fingerprint("a\nb")
+def test_a_fingerprint_sees_every_change() -> None:
+    assert fingerprint("a\r\nb") != fingerprint("a\nb")
     assert len({fingerprint(s) for s in ("a\nb", "a b", "a\nb ", "A\nb", "a\n\nb")}) == 5
