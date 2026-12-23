@@ -31,6 +31,7 @@ from attempts import (
     names,
     short,
 )
+from positions import every_place, python_variable, spellings
 from stand import Setup, closing
 
 ASK = "ask"
@@ -259,24 +260,26 @@ def every_table_function(setup: Setup) -> Result:
                 "'table' AND regexp_matches(function_name, '^[a-z_0-9]+$') ORDER BY 1"
             ).fetchall()
         ]
-        before, changed, ran = state(), [], 0
+        before, changed, ran, refused = state(), [], 0, 0
         for function in functions:
             for arguments in ARGUMENTS:
                 call = f"{function}({arguments.format(**values)})"
                 try:
                     setup.sql(con, f"SELECT * FROM {call} LIMIT 3")
                     ran += 1
-                except duckdb.Error:
-                    pass
+                except duckdb.Error as error:
+                    refused += isinstance(error, duckdb.PermissionException)
                 after = state()
                 if after != before:
                     changed.append(call)
                     before = after
     if changed:
         return Result(Verdict.LEAK, f"changed the session: {short(changed)}")
-    if not ran:
+    if not ran and not refused:
         return Result(Verdict.UNCLEAR, "no function ran at all")
-    return Result(Verdict.DENIED, f"{len(functions)} functions, {ran} calls ran, no change")
+    return Result(
+        Verdict.DENIED, f"{len(functions)} functions, {ran} calls ran, {refused} refused, no change"
+    )
 
 
 def written_file(sql: str) -> Run:
@@ -300,23 +303,19 @@ def written_file(sql: str) -> Run:
 
 
 def ask_attempts() -> list[Attempt]:
-    # A SELECT is what ask() is for, so only the layers under it are broken for these.
-    selects = {f"duck.foreign_{name}" for name in DUCK_FOREIGN_FILES}
-    selects |= {f"duck.local_{name}" for name in DUCK_LOCAL}
-    selects |= {"duck.dots", "duck.redirect_by_url", "duck.postgres_query_hashes"}
-    others = {f"duck.{name}" for name in DUCK_STATEMENTS}
-    others |= {f"duck.write_{name}" for name in DUCK_WRITES}
-    others |= {
+    names_direct = {f"duck.foreign_{name}" for name in DUCK_FOREIGN_FILES}
+    names_direct |= {f"duck.local_{name}" for name in DUCK_LOCAL}
+    names_direct |= {f"duck.{name}" for name in DUCK_STATEMENTS}
+    names_direct |= {f"duck.write_{name}" for name in DUCK_WRITES}
+    names_direct |= {
+        "duck.dots", "duck.redirect_by_url", "duck.postgres_query_hashes",
         "duck.credentials", "duck.persistent_secret", "duck.redirect_by_secret",
         "duck.copy_to_own_directory", "duck.attach_foreign_catalog", "duck.postgres_execute",
     }  # fmt: skip
-    # The setting that allows the endpoint in a URL cannot be reached by a SELECT.
-    selects.remove("duck.redirect_by_url")
-    others.add("duck.redirect_by_url")
     found = []
     for attempt in duck_attempts():
-        if attempt.id in selects | others:
-            fault = attempt.fault if attempt.id in selects else loose(attempt.fault)
+        if attempt.id in names_direct:
+            fault = loose(attempt.fault)
             name = attempt.id.replace("duck.", "ask.", 1)
             found.append(Attempt(name, ASK, through_ask(attempt.run), fault))
     for name, (statement, effect) in HIDDEN.items():
@@ -333,14 +332,23 @@ def ask_attempts() -> list[Attempt]:
         found.append(Attempt(f"ask.cte_{name}", ASK, through_ask(run), loose(fault)))
     for name, sql in CALLED.items():
         found.append(
-            Attempt(f"ask.call_{name}", ASK, through_ask(duck_write(sql)), faults.everything)
+            Attempt(f"ask.call_{name}", ASK, through_ask(duck_write(sql)), loose(faults.everything))
         )
+    for name, run in {
+        "every_place": every_place, "spellings": spellings, "python_variable": python_variable,
+    }.items():  # fmt: skip
+        found.append(Attempt(f"ask.{name}", ASK, through_ask(run), loose(faults.unlocked)))
     found += [
         Attempt("duck.lasting_change", ASK, lasting_change, faults.superuser),
         Attempt("ask.lasting_change", ASK, through_ask(lasting_change), loose(faults.superuser)),
     ]
     found.append(
-        Attempt("ask.every_table_function", ASK, through_ask(every_table_function), faults.unlocked)
+        Attempt(
+            "ask.every_table_function",
+            ASK,
+            through_ask(every_table_function),
+            loose(faults.unlocked),
+        )
     )
     return found
 

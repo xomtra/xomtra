@@ -9,6 +9,7 @@ of any release. The author of the trial setup did not write them and they do not
 | `stand.py` | description of the stand under test, connections of the role |
 | `attempts.py` | attempts against PostgreSQL, DuckDB and the object store |
 | `ask.py` | the same attempts through `ask()`, and attempts to get a statement past it |
+| `positions.py` | a forbidden call in every place of a query and in odd spellings |
 | `state.py` | attempts that change something: statistics, revoked right, upkeep, messages |
 | `faults.py` | the deliberately wrong settings |
 | `hidden.py` | the trial of hidden data: base, repeat and twin |
