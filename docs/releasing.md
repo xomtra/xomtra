@@ -119,9 +119,10 @@ the list as its code owner.
 The list shows that something was added, not what a listed file does. A change inside a
 listed file is left to the review of the pull request unless it adds an item of a kind
 the list has. So are the content of a listed loose file, a library in `uv.lock` that
-only a library of others needs, code inside the packages of others or of Python, and
-files that a later layer of the image deletes. `aarch64` is examined only after the
-merge, before the signature.
+only a library of others needs, the packages of the distribution, code inside the
+packages of others or of Python, compressed files, settings and records where the system
+keeps its own, and files that a later layer of the image deletes. `aarch64` is examined
+only after the merge, before the signature.
 
 ### Risk evidence in the release pull request (ADR 144)
 

@@ -54,7 +54,7 @@ CALLS = frozenset(
 )
 SQL_CLIENT = re.compile(
     r"""\b(ATTACH|INSTALL|LOAD)\s+['"{\w]|(?i:\b(attach)\s+['"])|\b(\w+_scan)\s*\("""
-    r"""|(?i:\b(?:read_\w+\s*\(\s*\[?|FROM)\s*['"](https?|s3|gcs|gs|r2|azure|az|abfss?|hf)://)"""
+    r"""|(?i:\b(?:read_\w+\s*\(\s*\[?|FROM|TO)\s*['"](https?|s3|gcs|gs|r2|azure|az|abfss?|hf)://)"""
 )
 PACKAGES_DIR = re.compile(r"^(.*/(?:site|dist)-packages)/(.+)$")
 # Python itself, and the settings and records of the system. Their text is searched too.
@@ -80,7 +80,11 @@ STDLIB_MORE = re.compile(
     r"LICENSE|__hello__|__phello__|_sysconfigdata__linux_\w+-linux-gnu|config-3"
     r"|_(?:colorize|compression|opcode_metadata|pyrepl|android_support|apple_support|ios_support)"
 )
-DYNLOAD_MORE = re.compile(r"_ctypes_test|_test\w+|_xxtestfuzz|xx\w+|_interp\w+")
+DYNLOAD_MORE = re.compile(
+    r"_ctypes_test|_xxtestfuzz|xxlimited(?:_35)?|xxsubtype|_interp(?:channels|queues|reters)"
+    r"|_test(?:buffer|capi|clinic(?:_limited)?|externalinspection|importmultiple|internalcapi"
+    r"|limitedcapi|multiphase|singlephase)"
+)
 REGISTRATIONS = frozenset(
     """
     tool resource prompt add_tool add_resource add_template add_resource_template add_prompt
@@ -118,6 +122,11 @@ class UnreadableError(Exception):
 
 def normal(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def forbidden(content: bytes) -> bool:
+    """Also in UTF-16 and UTF-32."""
+    return bool(FORBIDDEN.search(content) or FORBIDDEN.search(content.replace(b"\0", b"")))
 
 
 def third_party(lock: str) -> set[str]:
@@ -309,7 +318,7 @@ def scan(files: Mapping[str, Any], read: Any, lock: str) -> tuple[list[str], dic
     without the leading slash, ``read`` returns the bytes of one. Loose files that belong
     to no package are under the package name ""."""
     wrong = [f"/{p}: forbidden until Gate β" for p in files if FORBIDDEN.search(p.encode())]
-    wrong += [f"/{p}: names what is forbidden" for p in files if FORBIDDEN.search(read(p))]
+    wrong += [f"/{p}: names what is forbidden" for p in files if forbidden(read(p))]
     known, owner = third_party(lock), owners(files, read)
     system, loose = distribution(files, read), set()
     found: dict[str, Items] = {
@@ -325,6 +334,8 @@ def scan(files: Mapping[str, Any], read: Any, lock: str) -> tuple[list[str], dic
         package = owner.get(path) or (owner.get(source) if source in files else None)
         if path in owner and package in found and match:
             own[path] = match[2]
+        elif path in owner and package in found:
+            loose.add("/" + path)  # what a package of ours puts elsewhere, such as a command
         elif (
             not package
             and not (source != path and source in files)

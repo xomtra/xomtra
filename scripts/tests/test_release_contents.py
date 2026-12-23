@@ -136,6 +136,8 @@ def register(mcp):
         (loose("usr/local/lib/python3.13/sitecustomize.py"), "sitecustomize.py is not"),
         (loose("usr/local/lib/python3.13/lib-dynload/sync.cpython-313.so"), "sync.cpython"),
         (loose("usr/local/bin/python-sync"), "python-sync is not"),
+        (loose("usr/local/lib/python3.13/lib-dynload/xxsync.so"), "xxsync.so is not"),
+        (add("hacore/m/9.sql", "COPY t TO 's3://x/a'"), "SQL s3 is not"),
         (loose("etc/sync", "#!/bin/sh"), "/etc/sync is not"),
         (loose("var/cache/x/sync.pyc"), "sync.pyc is not"),
         (loose("usr/share/man/man1/sync", "\x7fELF"), "man1/sync is not"),
@@ -148,6 +150,18 @@ def register(mcp):
 def test_an_unknown_item_fails(image: Image, plant: Callable[[Image], None], message: str) -> None:
     plant(image)
     assert [line for line in differences(image) if message in line]
+
+
+def test_a_command_of_a_package_of_ours_is_listed(image: Image) -> None:
+    image["app/.venv/bin/sync"] = b"#!python"
+    image[f"{SITE}/hacore-1.0.dist-info/RECORD"] += b"../../../bin/sync,,\n"
+    assert differences(image) == ["loose file: /app/.venv/bin/sync is not on the list"]
+
+
+def test_the_forbidden_name_is_found_in_wide_characters(image: Image) -> None:
+    for encoding in ("utf-16", "utf-32"):
+        image["etc/x"] = "commvault".encode(encoding)
+        assert differences(image) == ["/etc/x: names what is forbidden"]
 
 
 def test_files_of_the_distribution_are_no_loose_files(image: Image) -> None:

@@ -257,12 +257,12 @@ FAULTS = [
         "if FORBIDDEN.search(p.encode())]",
         "if FORBIDDEN.match(p.encode())]",
     ),
-    (SCRIPT, "the content is not searched", "if FORBIDDEN.search(read(p))]", "if False]"),
+    (SCRIPT, "the content is not searched", "if forbidden(read(p))]", "if False]"),
     (
         SCRIPT,
         "the content of packages only",
-        "if FORBIDDEN.search(read(p))]",
-        "if PACKAGES_DIR.match(p) and FORBIDDEN.search(read(p))]",
+        "if forbidden(read(p))]",
+        "if PACKAGES_DIR.match(p) and forbidden(read(p))]",
     ),
     (
         SCRIPT,
