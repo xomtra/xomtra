@@ -598,9 +598,10 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   known name, also where it cannot list the directory (the add-on's is 0711). Without `XOMTRA_SECRETS_FILE` (development, the VM) there is nothing to check.
 - Dagster's web UI has no sign-in of its own. Through Caddy (`/admin/dagster/`) it is
   reachable only from `ADMIN_CIDR` and only with an admin's session in the admin GUI
-  (`forward_auth`, ADR 041). Compose also publishes its port 3000 directly, as a fallback
-  over an SSH tunnel: this way **nobody is asked to sign in**, and the UI can launch jobs.
-  The port is bound to `127.0.0.1` (`XOMTRA_DAGSTER_BIND`); never set another address.
+  (`forward_auth`, ADR 041). No port of it is published, and it is connected only to two
+  internal networks: `admin` with Caddy and the admin GUI, and `dagster` with Postgres
+  (ADR 161). The MCP server shares neither network with it, and its database roles may not
+  connect to Dagster's database. Whoever controls the server itself reaches it anyway.
 
 ## 10. Supply chain
 

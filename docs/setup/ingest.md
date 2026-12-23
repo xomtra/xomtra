@@ -50,7 +50,6 @@ XOMTRA_STATES_RETENTION_DAYS=365            # state history
 XOMTRA_STATISTICS_5MIN_RETENTION_DAYS=365   # 5-minute statistics
 XOMTRA_STATISTICS_HOUR_RETENTION_DAYS=1825  # hourly statistics (5 years)
 # XOMTRA_TIMEZONE=Europe/Prague         # only to override Home Assistant's (ADR 108)
-XOMTRA_DAGSTER_BIND=127.0.0.1           # Dagster UI, no sign-in on this port: keep loopback
 ```
 
 Verify the image signature like the others (README, `cosign verify`) and pin the digest.
@@ -117,12 +116,29 @@ it, `migrate` brings the tables of the databases to the schema of the new versio
 ## 4. Dagster UI
 
 Open `https://<public-host>/admin/dagster/` from the admin network after signing in to
-the [admin GUI](admin-gui.md). As a fallback the UI is also published on the VM's
-loopback, where it asks for no sign-in (keep `XOMTRA_DAGSTER_BIND` at `127.0.0.1`):
+the [admin GUI](admin-gui.md). The UI has no port of its own on the host (ADR 161).
+
+When Caddy or the admin GUI does not run, use the `dagster` command on the server, in the
+[stack directory](docker.md#find-the-stack-directory):
 
 ```bash
-ssh -L 3000:127.0.0.1:3000 <admin>@<vm-ip>
-# then open http://127.0.0.1:3000/admin/dagster/
+docker compose exec dagster-daemon dagster run list --limit 10
+docker compose exec dagster-daemon dagster job launch \
+  -w /app/dagster/workspace.yaml -j ingest_hourly
+docker compose exec dagster-daemon dagster schedule list -w /app/dagster/workspace.yaml
+```
+
+With Docker Engine on Linux (not tested with Docker Desktop or rootless Docker) the UI
+itself also opens over an SSH tunnel to the address of its container. This way it asks for
+no sign-in, so close the tunnel afterwards. The address changes when the container is
+created again:
+
+```bash
+# on the server: prints the address
+docker inspect -f '{{(index .NetworkSettings.Networks "xomtra_dagster").IPAddress}}' \
+  "$(docker compose ps -q dagster-webserver)"
+# on your computer, then open http://127.0.0.1:3000/admin/dagster/
+ssh -L 3000:<address>:3000 <admin>@<vm-ip>
 ```
 
 The schedules `ingest_hourly`, `retention_daily` and `catalog_daily` are active from the

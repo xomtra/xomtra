@@ -23,7 +23,6 @@ PEERS = {
     "ducklake-init",
     "ingest-stream",
     "dagster-daemon",
-    "dagster-webserver",
     "admin",
 }
 

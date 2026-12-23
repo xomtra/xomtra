@@ -212,17 +212,42 @@ def test_nothing_else_reads_the_settings_from_the_environment() -> None:
 
 
 def test_the_database_of_the_lake_has_no_port_outside() -> None:
-    compose = yaml.safe_load((ROOT / "deploy/compose/compose.yaml").read_text("utf-8"))["services"]
+    stack = yaml.safe_load((ROOT / "deploy/compose/compose.yaml").read_text("utf-8"))
+    compose = stack["services"]
     assert "postgres" in compose
     published = {name for name, service in compose.items() if service.get("ports")}
-    assert published == {"caddy", "dagster-webserver"}
-    # No sign-in on this port (docs/security.md, section 9): loopback unless .env says else.
-    assert compose["dagster-webserver"]["ports"] == ["${XOMTRA_DAGSTER_BIND:-127.0.0.1}:3000:3000"]
-    assert compose["postgres"]["networks"] == ["backend"]
+    assert published == {"caddy"}
+    assert compose["postgres"]["networks"] == ["backend", "dagster"]
+    assert all(stack["networks"][n]["internal"] is True for n in compose["postgres"]["networks"])
     assert "network_mode" not in compose["postgres"]
     addon = yaml.safe_load((ROOT / "addon/xomtra/config.yaml").read_text("utf-8"))
     assert set(addon["ports"]) == {"8000/tcp"}
     assert not addon.get("host_network")
+
+
+def test_the_dagster_ui_is_reachable_only_through_caddy() -> None:
+    """It has no sign-in of its own (ADR 161, docs/security.md section 9)."""
+    stack = yaml.safe_load((ROOT / "deploy/compose/compose.yaml").read_text("utf-8"))
+    services, networks = stack["services"], stack["networks"]
+    ui = services["dagster-webserver"]
+    assert not {"ports", "network_mode"} & set(ui)
+    assert set(ui["networks"]) == {"admin", "dagster"}
+    assert all((networks[n] or {}).get("internal") is True for n in ui["networks"])
+    members = {
+        net: {name for name, s in services.items() if net in s.get("networks", [])}
+        for net in networks
+    }
+    assert members["dagster"] == {"dagster-webserver", "postgres"}
+    assert members["admin"] == {"dagster-webserver", "admin", "caddy"}
+    assert not any("dagster-webserver" in str(s.get("network_mode", "")) for s in services.values())
+    # Services outside the internal networks; a new one here needs a sign-in of its own.
+    outside = {
+        n
+        for net, names in members.items()
+        if not (networks[net] or {}).get("internal")
+        for n in names
+    }
+    assert outside == {"caddy", "mcp", "admin", "ingest-stream", "dagster-daemon", "ddns"}
 
 
 MARK = "caller'value"

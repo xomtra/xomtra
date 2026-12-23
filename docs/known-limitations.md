@@ -121,6 +121,9 @@ Assistant, see [xomtra with ha-mcp](setup/with-ha-mcp.md).
   secrets. In the add-on this separation is by user and file rights inside one
   container, not by network, kernel or container; the worker and the admin GUI share
   one user ([security.md](security.md#9-containers)).
+- In the Dagster UI (Docker) the button *Test* of a schedule or sensor does not work: the
+  UI has no connection to Home Assistant or the lake. Schedules, the sensor and jobs
+  launched by hand run as usual ([ingest.md](setup/ingest.md#4-dagster-ui)).
 - Role *Reader* hides people, locations, cameras, locks and alarms only inside xomtra.
   Another MCP server in the same AI client can still show them
   ([with-ha-mcp.md](setup/with-ha-mcp.md)).

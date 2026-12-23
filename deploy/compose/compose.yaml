@@ -11,7 +11,7 @@
 # OAuth; needs .env, see docs/setup/claude-connector.md).
 # Only Caddy is published (HTTPS); the MCP server is reachable only through it and
 # audits every tool call into the Postgres DB "audit" (INSERT-only role). The
-# Dagster UI is published on loopback only (SSH tunnel, see docs/setup/ingest.md).
+# Dagster UI is reachable only through Caddy as well (ADR 161).
 
 name: xomtra
 
@@ -138,7 +138,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
-    networks: [backend]
+    networks: [backend, dagster]
 
   postgres-init:
     image: postgres:17-trixie@sha256:223efeb196329b55b3b9a13db144956411dbc18e727e59f681c3e0aede6475cf
@@ -373,8 +373,9 @@ services:
     networks: [backend, egress]
 
   # Dagster UI under /admin/dagster/ through Caddy (admin network + Entra Admin role,
-  # ADR 041). Also on loopback as a fallback: ssh -L 3000:127.0.0.1:3000 <vm>, then
-  # http://127.0.0.1:3000/admin/dagster/
+  # ADR 041). It has no sign-in of its own, so no port is published and only Caddy's
+  # admin network and Postgres are connected, both internal (ADR 161). Without Caddy:
+  # the dagster command in dagster-daemon, see docs/setup/ingest.md.
   dagster-webserver:
     <<: *hardening
     image: ${XOMTRA_INGEST_IMAGE:-ghcr.io/xomtra/xomtra-ingest:0.17.0}
@@ -386,8 +387,6 @@ services:
     environment: *ingest-env
     mem_limit: ${XOMTRA_DAGSTER_WEBSERVER_MEM_LIMIT:-1g}
     memswap_limit: ${XOMTRA_DAGSTER_WEBSERVER_MEM_LIMIT:-1g}
-    ports:
-      - "${XOMTRA_DAGSTER_BIND:-127.0.0.1}:3000:3000"
     volumes:
       - ingest-data:/data
       - secrets:/secrets:ro
@@ -402,7 +401,7 @@ services:
       start_period: 60s
     depends_on:
       ducklake-init: { condition: service_completed_successfully }
-    networks: [backend, egress, admin]
+    networks: [admin, dagster]
 
   # Admin GUI under /admin (ADR 041): Home Assistant and ingest status, catalog,
   # retention, audit; guards the Dagster UI for Caddy (forward_auth).
@@ -563,6 +562,9 @@ networks:
   # Caddy -> admin GUI and Dagster UI only.
   admin:
     internal: true
-  # Outbound for ingest (Home Assistant on the LAN) and the loopback-published
-  # Dagster UI; kept apart from the public frontend.
+  # Dagster UI -> Postgres only (ADR 161).
+  dagster:
+    internal: true
+  # Outbound for ingest and the admin GUI (Home Assistant on the LAN); kept apart from
+  # the public frontend.
   egress:
