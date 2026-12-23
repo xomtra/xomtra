@@ -322,6 +322,14 @@ the choice is appended to `setup.time_zone_change` and written to the audit log.
 
 ## 4. `query_sql` in three layers (ADR 039)
 
+The layers keep different things, so they do not all stand in for one another:
+
+| Layer | What it keeps |
+|---|---|
+| 1. SQL guard | the query names only the views of the caller's role: **the boundary between roles** |
+| 2. Engine | no writing, no files, no network, no change of the configuration; it does not know roles |
+| 3. Policy views | which rows and columns those views show; they protect only queries that name them |
+
 1. **SQL guard** (`sqlguard.py`, sqlglot): exactly one statement, only `SELECT`, set
    operations and CTEs, only views the role may read, no functions that read files or the
    network, run SQL from a string or expose configuration and secrets; the query is
@@ -339,6 +347,29 @@ the choice is appended to `setup.time_zone_change` and written to the audit log.
 3. **Policy views:** the query can only name the per-call views from section 3.
 
 Each query has a timeout (`XOMTRA_QUERY_TIMEOUT_SECONDS`).
+
+### One layer between roles (accepted risk)
+
+The maintainer accepted on 2026-12-23 for the data of Home Assistant: that a role reads
+only its own rows and columns through `query_sql` rests on the SQL guard alone. No way
+around it is known.
+
+Limit of impact: only a signed-in caller whose role has the tool `query_sql` can reach
+it. A fault in the guard could show such a caller what the role hides: history of the
+same household and details of the read only connection to the lake. Writing to the lake
+and reaching other files or the network stay refused by the engine and by the rights of
+the MCP server, and every call is in the audit with its SQL.
+To take the risk away for a role, leave `query_sql` out of its tools. Fuzz and property
+tests of the guard are planned (ADR 103).
+
+The places in the MCP server that read the lake for a caller.
+`test_the_places_that_run_sql_for_a_caller_are_pinned` fails when another one appears:
+
+| Place | What it runs | Test |
+|---|---|---|
+| `DataAccess.query_sql` | the caller's SQL, only as the guard returned it | `test_guard_refuses`, `test_reader_never_reaches_the_lake_tables` |
+| the other data tools | fixed SQL over the same policy views; the caller's values are parameters | `test_reader_answers_never_name_a_hidden_entity` |
+| `DataAccess._last_runs`, `DataAccess._last_run_at` | fixed SQL over the run record of the analyses: counts and times, no entities | `test_pin_who_opens_the_trusted_cursor`, `test_pin_analysis_run_reads_of_mcp_code` |
 
 ## 5. Audit (ADR 040)
 
