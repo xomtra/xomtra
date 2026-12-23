@@ -223,6 +223,49 @@ def test_an_older_pull_is_refused_after_the_newest_expired(
         store.write(lake, stored, rows, T0 + DAY)
 
 
+def test_what_nobody_lists_any_more_is_deleted_too(lake: duckdb.DuckDBPyConnection) -> None:
+    store.write(lake, HOSTS, [host(1), host(2)], T0)
+    store.write(lake, HOSTS, [host(1)], T0 + DAY)
+    store.write(lake, RUNS, [run(1, T0 + 9999 * DAY)], T0)
+
+    def left() -> list[int]:
+        return [count(lake, s, layer) for s in (HOSTS, RUNS) for layer in ("bronze", "silver")]
+
+    # The ended row goes a year after its end, a current one a year after the last pull.
+    store.expire(lake, [], T0 + 366 * DAY)
+    assert left() == [0, 2, 0, 0]
+    store.expire(lake, [], T0 + 366 * DAY + timedelta(hours=1))
+    assert left() == [0, 0, 0, 0]
+
+
+def test_a_current_row_stays_while_it_is_pulled(lake: duckdb.DuckDBPyConnection) -> None:
+    store.write(lake, HOSTS, [host(1)], T0)
+    store.write(lake, HOSTS, [host(1)], T0 + 300 * DAY)
+    assert store.expire(lake, [HOSTS], T0 + 500 * DAY)["silver.synth__hosts"] == 0
+
+
+def test_a_contract_that_changed_does_not_stop_the_deletion(
+    lake: duckdb.DuckDBPyConnection,
+) -> None:
+    store.write(lake, HOSTS, [host(1)], T0)
+    store.write(lake, RUNS, [run(1)], T0)
+    other = dataclasses.replace(HOSTS, dataset=dataset("hosts", "id", column("id")))
+    late = dataclasses.replace(
+        RUNS, dataset=dataset("runs", "id", column("id"), column("at_utc")), time="at_utc"
+    )
+    deleted = store.expire(lake, [other, late], T0 + 400 * DAY)
+    assert deleted == {
+        "bronze.synth__hosts": 1,
+        "bronze.synth__runs": 1,
+        "silver.synth__hosts": 1,
+        "silver.synth__runs": 1,
+    }
+
+
+def test_an_empty_lake_can_be_cleaned(lake: duckdb.DuckDBPyConnection) -> None:
+    assert store.expire(lake, [HOSTS, RUNS], T0) == {}
+
+
 def test_an_event_from_the_future_does_not_stay_for_ever(lake: duckdb.DuckDBPyConnection) -> None:
     store.write(lake, RUNS, [run(1, T0 + 9999 * DAY)], T0)
     assert store.expire(lake, [RUNS], T0 + 364 * DAY)["silver.synth__runs"] == 0
@@ -266,7 +309,7 @@ def test_a_secret_column_has_no_place(
         assert "secret-value" not in str(lake.sql(f"FROM {stored.table(layer)}").fetchall())
 
 
-def test_nothing_reads_the_store_yet() -> None:
+def test_only_the_daily_run_uses_the_store() -> None:
     """The tables hold personal data. Who reads them is decided with the first reader."""
     spike = Path(store.__file__).parents[1]
     readers = {
@@ -275,7 +318,7 @@ def test_nothing_reads_the_store_yet() -> None:
         if "tests" not in file.parts
         and any(w in file.read_text(encoding="utf-8") for w in ("common.store", "import store"))
     }
-    assert readers == set()
+    assert readers == {"daily.py"}  # stores and deletes, gives rows to nobody
 
 
 @pytest.mark.parametrize(

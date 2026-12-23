@@ -15,6 +15,7 @@ image, add-on or archive contains it and nothing of the product imports it
   write. Its tests start a server of their own and need its programs (`initdb`).
 - `common/store.py` keeps the rows in DuckLake: every pull, the history of each row, and
   deletes both when they are too old.
+- `daily.py` is the run of a day: delete what is too old, then pull and store each dataset.
 - `modules/` calculates over the tables of a source, in DuckDB: runs of a bad state
   (`episodes.py`), success and RPO of backup jobs (`jobs.py`), hints which columns hold
   personal data or a secret (`sensitivity.py`).
