@@ -115,6 +115,20 @@ def test_the_same_pull_again_changes_nothing(
         store.write(lake, stored, rows, T0 - DAY)
 
 
+def test_another_pull_with_the_same_time_is_refused(lake: duckdb.DuckDBPyConnection) -> None:
+    first = [host(1), host(2, size=None)]
+    store.write(lake, HOSTS, first, T0)
+    # As many rows, but not the same ones: silence would lose them.
+    for other in ([host(1), host(3)], [host(1, "b"), host(2, size=None)], [host(1), host(2)]):
+        with pytest.raises(StoreError, match="another pull"):
+            store.write(lake, HOSTS, other, T0)
+    assert store.write(lake, HOSTS, first[::-1], T0) == Written(2, 0, 0, 0)
+    assert count(lake, HOSTS, "bronze") == count(lake, HOSTS, "silver") == 2
+    # The rows of the pull are gone, only their number is known.
+    store.expire(lake, [HOSTS], T0 + 40 * DAY)
+    assert store.write(lake, HOSTS, first, T0) == Written(2, 0, 0, 0)
+
+
 def test_an_empty_snapshot_does_not_end_every_row(lake: duckdb.DuckDBPyConnection) -> None:
     assert store.write(lake, HOSTS, [], T0) == Written(0, 0, 0, 0)
     with pytest.raises(StoreError, match="another pull with this time"):

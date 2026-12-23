@@ -197,7 +197,11 @@ def merge(
         raise StoreError(f"{stored.dataset.name}: a newer pull is already stored")
     if number(con, f"SELECT count(*) WHERE {last} = {at}"):
         before = f"SELECT pulled FROM {pulls} WHERE (source, dataset, {LOADED}) = ({dataset}, {at})"
-        if number(con, before) != pulled:
+        mine = f"FROM {bronze} WHERE {LOADED} = {at}"
+        # Once its rows have expired only their number is left to compare.
+        other = f"SELECT {quoted(names)} FROM _pull EXCEPT SELECT {quoted(names)} {mine}"
+        differs = number(con, f"SELECT count(*) FROM ({other}) WHERE EXISTS (SELECT 1 {mine})")
+        if number(con, before) != pulled or differs:
             raise StoreError(f"{stored.dataset.name}: another pull with this time is stored")
         return Written(pulled, 0, 0, 0)
 
