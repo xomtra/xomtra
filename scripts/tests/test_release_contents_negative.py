@@ -58,6 +58,8 @@ name = "other-index"
 source = { registry = "https://index.example/simple" }
 """
 LIST = """
+[rdbms]
+files = ["/etc/init.d/postgresql", "/var/lib/dpkg/status"]
 [images.xomtra-mcp]
 packages = ["xomtra-mcp"]
 loose = ["/app/start.py", "/opt/tools/*"]
@@ -508,6 +510,36 @@ def test_only_the_records_of_the_distribution_may_use_the_word(
     refused(f"/{path}: names what is forbidden")
 
 
+@pytest.mark.parametrize("path", ["etc/xomtra/sources.yaml", "usr/lib/libtool.so"])
+@pytest.mark.parametrize("setting", [True, False])
+def test_a_planted_record_of_the_distribution_is_no_proof(
+    docker: Docker, refused: Any, path: str, setting: bool
+) -> None:
+    """Whoever writes the file can write its checksum: only the list counts."""
+    debian(docker.image, path, WORD, setting=setting)
+    refused(f"/{path}: names what is forbidden")
+
+
+def test_a_library_does_not_speak_for_a_folder_of_ours(docker: Docker, refused: Any) -> None:
+    record = f"{SITE}/some_library-1.0.dist-info/RECORD"
+    docker.image[record] += b"xomtra_mcp/extra.py,,\n"
+    docker.image[f"{SITE}/xomtra_mcp/extra.py"] = WORD
+    refused(f"/{SITE}/xomtra_mcp/extra.py: names what is forbidden")
+
+
+@pytest.mark.parametrize("name", ["r_dbms", "R-DBMS", "r dbms", "xomtra.r.dbms"])
+def test_the_connector_fails_with_a_separator(docker: Docker, refused: Any, name: str) -> None:
+    docker.image["app/start.py"] = f"SOURCE = '{name}'\n".encode()
+    refused("/app/start.py: names what is forbidden")
+
+
+def test_a_word_that_ends_in_r_before_dbms_is_another_one(
+    docker: Docker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    docker.image["app/start.py"] = b"# for DBMS and other_dbms\n"
+    assert verdict(monkeypatch, "xomtra-mcp", REFERENCE) == 0
+
+
 def test_a_library_speaks_only_for_its_own_place(docker: Docker, refused: Any) -> None:
     """The record of a library names a file outside of the packages."""
     record = f"{SITE}/some_library-1.0.dist-info/RECORD"
@@ -524,9 +556,6 @@ def test_the_word_in_texts_of_others_passes(
     library = f"{SITE}/some_library/__init__.py"
     docker.image[library] = docker.image[cached(library)] = b"# any RDBMS\n"
     docker.image[cached(library, ".opt-1")] = b"# any RDBMS\n"
-    debian(docker.image, "usr/share/doc/tool/copyright", b"any RDBMS\n")
-    debian(docker.image, "usr/lib/libtool.so", b"\x7fELF any RDBMS\n")
-    docker.image["lib/libtool.so"] = docker.image.pop("usr/lib/libtool.so")  # one directory
     # The start script of PostgreSQL in Debian names it.
     debian(docker.image, "etc/init.d/postgresql", b"#!/bin/sh\n# RDBMS server\n", setting=True)
     docker.image["var/lib/dpkg/status"] += b"Description: an RDBMS\n"

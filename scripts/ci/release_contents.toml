@@ -7,6 +7,15 @@
 # neither ours nor another one, nor to the distribution or Python. `*` stands for a part of
 # one name, `**` for any path.
 
+# Files of the distribution that hold the word "rdbms" in their own text, by exact path and
+# whatever records the image has. A file here may say it, so no file of ours belongs here.
+[rdbms]
+files = [
+  "/etc/init.d/postgresql",
+  "/var/lib/dpkg/status",
+  "/var/lib/dpkg/status-old",
+]
+
 [images.xomtra-mcp]
 packages = ["hacore", "xomtra-mcp"]
 loose = [

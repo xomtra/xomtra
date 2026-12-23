@@ -104,7 +104,7 @@ hand (about 6 minutes): the negative tests must catch every deliberate error in 
 
 No image contains the packages `commvault` and `rdbms`, not even turned off: they belong
 to another product (ADR 156). The word `rdbms` alone may stand in files of libraries and in
-unchanged files of the distribution (by the checksums of dpkg). Until Gate β the data
+the files of the distribution under `[rdbms]` of the list. Until Gate β the data
 sources and MCP tools are exactly those of
 [`release_contents.toml`](../scripts/ci/release_contents.toml).
 `scripts/ci/release_contents.py` examines the finished images: in `build` and

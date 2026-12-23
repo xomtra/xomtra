@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import ast
 import csv
-import hashlib
 import json
 import posixpath
 import re
@@ -38,8 +37,8 @@ PYPI = "https://pypi.org/simple"
 # cvpysdk is the vendor's own library.
 FORBIDDEN = re.compile(rb"comm[\W_]*vault|cvpysdk", re.IGNORECASE)
 # A word libraries and the distribution use in their texts: refused in every path, and in
-# the content of every other file.
-CONNECTOR = re.compile(rb"rdbms", re.IGNORECASE)
+# the content of every file that is neither a library's nor under [rdbms] of the list.
+CONNECTOR = re.compile(rb"rdbms|(?<![a-z0-9])r[\W_]{1,3}dbms", re.IGNORECASE)
 # Imports that can bring data in; any other library outside the standard one is listed by name.
 CLIENTS = frozenset(
     """
@@ -363,28 +362,15 @@ def owners(files: Mapping[str, Any], read: Any) -> dict[str, str]:
 
 
 def library(path: str, files: Mapping[str, Any], owner: dict[str, str], known: set[str]) -> bool:
-    """A file of a package from PyPI in its own place, also compiled: no RECORD names those."""
+    """A file of a package from PyPI in its own place, also compiled: no RECORD names those.
+    A folder of ours is never such a place, whatever a RECORD in the image says."""
     source = source_of(path)
     package = owner.get(path) or (owner.get(source) if source in files else None)
-    return package in known and bool(PACKAGES_DIR.match(path))
-
-
-def unchanged(paths: list[str], files: Mapping[str, Any], read: Any) -> set[str]:
-    """Which of the paths are still what their Debian package brought: its checksums, those of
-    the settings in the record of all packages. /bin and /usr/bin count as one."""
-    sums = set()
-    for path in files:
-        if re.fullmatch(r"var/lib/dpkg/info/[^/]+\.md5sums", path):
-            sums |= set(re.findall(r"^([0-9a-f]{32}) +(\S.*)$", read(path).decode(), re.MULTILINE))
-        elif path == "var/lib/dpkg/status":
-            found = re.findall(r"^ /(\S+) ([0-9a-f]{32})\b", read(path).decode(), re.MULTILINE)
-            sums |= {(checksum, name) for name, checksum in found}
-    known = {(checksum, merged(name)) for checksum, name in sums}
-    return {
-        path
-        for path in paths
-        if (hashlib.md5(read(path), usedforsecurity=False).hexdigest(), merged(path)) in known
-    }
+    match = PACKAGES_DIR.match(path)
+    if package not in known or not match:
+        return False
+    folder = f"{match[1]}/{match[2].split('/')[0]}/"
+    return not any(p.startswith(folder) and owner[p] not in known for p in owner)
 
 
 def scan(files: Mapping[str, Any], read: Any, lock: str) -> tuple[list[str], dict[str, Items]]:
@@ -417,14 +403,7 @@ def scan(files: Mapping[str, Any], read: Any, lock: str) -> tuple[list[str], dic
         ):
             loose.add("/" + path)
     named = [path for path in files if forbidden(read(path), CONNECTOR)]
-    debian = unchanged(named, files, read)
-    for path in named:
-        if not (
-            library(path, files, owner, known)
-            or path in debian
-            or re.fullmatch(r"var/lib/dpkg/(?:status|available)(?:-old)?", path)
-        ):
-            wrong.append(f"/{path}: names what is forbidden")
+    word = {"/" + path for path in named if not library(path, files, owner, known)}
     ours = {re.split(r"[/.]", name)[0] for name in own.values()}
     for path, name in own.items():
         items = found[owner[path]]
@@ -439,7 +418,7 @@ def scan(files: Mapping[str, Any], read: Any, lock: str) -> tuple[list[str], dic
             scan_module(module, read(path).decode(), ours, items)
         elif name.endswith(".sql"):
             scan_text(name, read(path).decode(), items)
-    return wrong, found | {"": {"loose": loose}}
+    return wrong, found | {"": {"loose": loose, "word": word}}
 
 
 def matches(item: str, pattern: str) -> bool:
@@ -469,6 +448,9 @@ def check(
     expected = listed["images"][image]
     wrong = list(compare("package", set(found) - {""}, expected["packages"]))
     wrong += compare("loose file", found[""]["loose"], expected["loose"])
+    # Exact paths, for all images: not every image has each of them.
+    word = found[""]["word"] - set(listed["rdbms"]["files"])
+    wrong += [f"{path}: names what is forbidden" for path in sorted(word)]
     for name in sorted(set(found) & set(expected["packages"])):
         for kind in KINDS:
             wrong += compare(f"{name}, {kind}", found[name][kind], listed["packages"][name][kind])

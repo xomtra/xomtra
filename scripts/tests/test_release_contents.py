@@ -2,7 +2,6 @@
 item that is not on it fails. The file system of an image is given as a dict; the finished
 images themselves are examined in ci.yml."""
 
-import hashlib
 import importlib.util
 import json
 import py_compile
@@ -216,12 +215,20 @@ def test_the_limits_the_docs_name(image: Image) -> None:
 
 def test_libraries_and_the_distribution_may_use_the_word_rdbms(image: Image) -> None:
     install(image, "httpx2", {"httpx2/more.py": b"# any RDBMS"})
-    image["usr/bin/tar"] = b"any RDBMS"
-    image["var/lib/dpkg/info/tar.list"] = b"/usr/bin/tar\n"
-    checksum = hashlib.md5(image["usr/bin/tar"], usedforsecurity=False).hexdigest()
-    image["var/lib/dpkg/info/tar.md5sums"] = f"{checksum}  usr/bin/tar\n".encode()
     image["var/lib/dpkg/status"] = b"an RDBMS"
     assert differences(image) == []
+    image["usr/bin/tar"] = b"any RDBMS"
+    image["var/lib/dpkg/info/tar.list"] = b"/usr/bin/tar\n"
+    assert differences(image) == ["/usr/bin/tar: names what is forbidden"]
+
+
+def test_only_files_of_the_distribution_are_listed_for_the_word() -> None:
+    """A file of ours on this list could name the connector unseen."""
+    loose = {path for image in LISTED["images"].values() for path in image["loose"]}
+    assert set(LISTED) == {"images", "mcp", "packages", "rdbms"}
+    for path in LISTED["rdbms"]["files"]:
+        assert re.match(r"/(etc/init\.d|usr/share|var/lib/dpkg)/", path)
+        assert not any(contents.matches(path, pattern) for pattern in loose)
 
 
 def test_a_command_of_a_package_of_ours_is_listed(image: Image) -> None:
