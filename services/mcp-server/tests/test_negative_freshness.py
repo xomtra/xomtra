@@ -301,7 +301,7 @@ async def test_two_roles_learn_nothing(houses: dict[str, House]) -> None:
         for tool, args in ALL_TOOLS:
             with pytest.raises(ToolError) as refused:
                 await call(srv, tool, **args)
-            assert "hour" not in str(refused.value)
+            assert str(refused.value) == f"Access denied: your roles do not allow {tool}"
 
 
 # ---- views the role may not read ----------------------------------------------------
@@ -416,6 +416,9 @@ def assert_fixed(field: dict[str, Any]) -> None:
     assert field["status"] in {"ok", "stale", "unknown"}
     assert NOTE.fullmatch(field.get("note", "How current the data are could not be checked."))
     assert set(field["parts"]) <= set(PART_VIEW)
+    # Every part that could not be read is admitted, and only then.
+    unread = "unknown" in {p["status"] for p in field["parts"].values()}
+    assert ("could not be checked" in field.get("note", "")) == unread
     for part in field["parts"].values():
         assert set(part) <= {"status", "age"}
         assert part["status"] in {"ok", "stale", "not_yet", "unknown"}
@@ -696,8 +699,10 @@ async def test_one_unreadable_part_keeps_the_known_warning_of_others(
 
     with houses["idle"].open() as data:
         srv = server(Wrapped(data, fail), READER)  # type: ignore[arg-type]
-        parts = (await call(srv, "server_info"))["data_freshness"]["parts"]
+        field = (await call(srv, "server_info"))["data_freshness"]
         speech = (await call(srv, "get_brief"))["speech"]
+    assert_fixed(field)
+    parts = field["parts"]
     assert parts.pop("catalog") == {"status": "unknown"}
     assert {p["status"] for p in parts.values()} == {"stale"}
     assert "Home data may be out of date" in speech
@@ -751,10 +756,12 @@ async def test_only_future_times_are_unknown_not_an_invented_age(tmp_path: Path)
     [
         ("silver.states", "last_updated", "states", "unknown"),
         ("silver.statistics", "period_start", "statistics", "unknown"),
+        ("catalog.entity", "profiled_at", "catalog", "unknown"),
+        ("catalog.finding_weekly", "snapshot_at", "weekly", "unknown"),
         ("catalog.analysis_run", "finding_type", "analysis", "not_yet"),
     ],
 )
-async def test_a_missing_column_is_silent_only_for_the_run_record(
+async def test_a_missing_column_is_silent_only_for_an_older_run_record(
     tmp_path: Path, table: str, column: str, part: str, status: str
 ) -> None:
     """N389-10: a renamed time column must not end the watch without a word."""
