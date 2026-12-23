@@ -15,7 +15,7 @@ docker network connect b0-query "b0-s3-$name"
 ip() { docker inspect -f "{{(index .NetworkSettings.Networks \"$2\").IPAddress}}" "$1"; }
 python=$(readlink -f "$B0_PYTHON")
 venv=$(dirname "$(dirname "$B0_PYTHON")")
-root=$(dirname "$(dirname "$python")")
+root=$(dirname "$(dirname "$(dirname "$python")")") # the links between the versions too
 # The canary listens on the open network, and on the host like any server of the company.
 docker run -d --name b0-canary --network b0-open -v "$root:$root:ro" --entrypoint "$python" "$image" \
   -u -m http.server 9911 >/dev/null
@@ -28,8 +28,8 @@ s["s3"]["endpoint"] = sys.argv[3] + ":8333"
 json.dump(s, open(sys.argv[1] + "/stand.json", "w"))
 P
 start() { # name, network
-  docker run -d --name "$1" --network "$2" --user "$(id -u)" --read-only --tmpfs /tmp:mode=1777 --cap-drop ALL \
-    -e HOME=/home/q -e B0_WORK=/work -e PYTHONPATH=/b0 -e PYTHONDONTWRITEBYTECODE=1 \
+  docker run -d --name "$1" --network "$2" --user "$(id -u)" --read-only --tmpfs /scratch:mode=1777 --cap-drop ALL \
+    -e TMPDIR=/scratch -e HOME=/home/q -e B0_WORK=/work -e PYTHONPATH=/b0 -e PYTHONDONTWRITEBYTECODE=1 \
     -v "$HOME/.duckdb:/home/q/.duckdb:ro" -v "$work:/work:ro" -v "$here:/b0:ro" -v "$root:$root:ro" -v "$venv:$venv:ro" \
     --entrypoint "$B0_PYTHON" "$image" /b0/netguard.py "$canary" >/dev/null
 }
