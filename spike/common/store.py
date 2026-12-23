@@ -33,6 +33,7 @@ SQL_TYPES = {
     Type.BOOLEAN: "BOOLEAN",
 }
 LAYERS = ("bronze", "silver")
+PULLS = "_pulls"  # which pull was stored when; holds no value of a row and is not expired
 LOADED, FROM, TO = "_loaded_at", "_valid_from", "_valid_to"
 
 
@@ -99,6 +100,11 @@ def number(con: duckdb.DuckDBPyConnection, sql: str) -> int:
 def ensure(con: duckdb.DuckDBPyConnection, stored: Stored, alias: str = LAKE_ALIAS) -> None:
     """Create the tables, add new columns. Any other difference is for a person: data of a
     column that must not be kept any more would stay in the old files."""
+    con.execute(f"CREATE SCHEMA IF NOT EXISTS {alias}.bronze")
+    con.execute(
+        f"CREATE TABLE IF NOT EXISTS {alias}.bronze.{PULLS} "
+        f"(source VARCHAR, dataset VARCHAR, {LOADED} TIMESTAMPTZ, pulled BIGINT)"
+    )
     for layer in LAYERS:
         own = {LOADED: "TIMESTAMP WITH TIME ZONE"}
         if layer == "silver" and stored.time is None:
@@ -181,12 +187,18 @@ def merge(
     con: duckdb.DuckDBPyConnection, stored: Stored, loaded_at: datetime, alias: str
 ) -> Written:
     bronze, silver = stored.table("bronze", alias), stored.table("silver", alias)
+    pulls = f"{alias}.bronze.{PULLS}"
     names, key, at = list(stored.columns), f'"{stored.dataset.key}"', stamp(loaded_at)
     pulled = number(con, "SELECT count(*) FROM _pull")
-    last = f"(SELECT max({LOADED}) FROM {bronze})"
+    # Not from the rows: the newest pull can be empty, or its rows expired.
+    dataset = f"{sql_literal(stored.source)}, {sql_literal(stored.dataset.name)}"
+    last = f"(SELECT max({LOADED}) FROM {pulls} WHERE (source, dataset) = ({dataset}))"
     if number(con, f"SELECT count(*) WHERE {last} > {at}"):
         raise StoreError(f"{stored.dataset.name}: a newer pull is already stored")
     if number(con, f"SELECT count(*) WHERE {last} = {at}"):
+        before = f"SELECT pulled FROM {pulls} WHERE (source, dataset, {LOADED}) = ({dataset}, {at})"
+        if number(con, before) != pulled:
+            raise StoreError(f"{stored.dataset.name}: another pull with this time is stored")
         return Written(pulled, 0, 0, 0)
 
     snapshot = stored.time is None
@@ -195,6 +207,7 @@ def merge(
         # A source that lost its rights or its data looks the same as one with nothing.
         raise StoreError(f"{stored.dataset.name}: an empty snapshot would end every row")
 
+    con.execute(f"INSERT INTO {pulls} VALUES ({dataset}, {at}, {pulled})")
     con.execute(
         f"INSERT INTO {bronze} ({quoted(names)}, {LOADED}) "
         f"SELECT {quoted(names)}, {at} FROM _pull ORDER BY {key}"
