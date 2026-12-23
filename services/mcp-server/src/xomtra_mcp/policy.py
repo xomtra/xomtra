@@ -8,6 +8,7 @@ through :class:`xomtra_mcp.guard.PolicyMiddleware`, which resolves the caller's
 from __future__ import annotations
 
 import fnmatch
+import logging
 import re
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -18,6 +19,8 @@ from typing import Any
 import yaml
 
 from xomtra_mcp.identity import Identity
+
+logger = logging.getLogger(__name__)
 
 ALL = "*"
 # Tools every authenticated caller may use, whatever the roles.
@@ -49,7 +52,7 @@ class RoleGrant:
 
 @dataclass(frozen=True, slots=True)
 class Access:
-    """What one caller may do: the union of the grants of all of their roles."""
+    """What one caller may do: the grant of their one role."""
 
     roles: tuple[str, ...] = ()
     tools: frozenset[str] = ALWAYS_ALLOWED
@@ -169,22 +172,24 @@ class Policy:
         return Policy(roles={**self.roles, role: grant})
 
     def access_for(self, identity: Identity, known_views: frozenset[str]) -> Access:
-        grants = [self.roles[r] for r in identity.roles if r in self.roles]
-        if not identity.authenticated or not grants:
+        # A user and every access of theirs has exactly one role (ADR 126, 127). Roles are
+        # never merged: a merge could show what one of them hides. More than one role is
+        # an error of the caller's identity and gives nothing (fail closed).
+        roles = set(identity.roles)
+        grant = self.roles.get(next(iter(roles))) if len(roles) == 1 else None
+        if len(roles) > 1:
+            logger.warning("An identity with %d roles gets no access", len(roles))
+        if not identity.authenticated or grant is None:
             return Access(roles=identity.roles, known_views=known_views)
-        denied = frozenset.intersection(*(g.deny_entities for g in grants))
-        hidden = frozenset.intersection(*(g.hide_columns for g in grants))
-        # An entity a role shows is not hidden by every role any more.
-        allowed = frozenset().union(*(g.allow_entities for g in grants))
         return Access(
             roles=identity.roles,
-            tools=frozenset().union(*(g.tools for g in grants)) | ALWAYS_ALLOWED,
-            views=frozenset().union(*(g.views for g in grants)),
-            deny_entities=tuple(sorted(denied)),
-            max_rows=max(g.max_rows for g in grants),
+            tools=grant.tools | ALWAYS_ALLOWED,
+            views=grant.views,
+            deny_entities=tuple(sorted(grant.deny_entities)),
+            max_rows=grant.max_rows,
             known_views=known_views,
-            hidden_columns=hidden,
-            allow_entities=tuple(sorted(allowed)),
+            hidden_columns=grant.hide_columns,
+            allow_entities=tuple(sorted(grant.allow_entities)),
         )
 
 

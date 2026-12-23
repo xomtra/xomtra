@@ -19,8 +19,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
@@ -64,6 +66,29 @@ def clip_arguments(arguments: dict[str, Any] | None) -> dict[str, Any]:
     return out
 
 
+# What Postgres does not store in text or jsonb: NUL and half of a surrogate pair.
+_UNSTORABLE = re.compile("[\\x00\\ud800-\\udfff]")
+# The same as JSON escapes. Escaped backslashes and whole pairs match first and stay.
+_UNSTORABLE_JSON = re.compile(
+    r"(\\\\|\\ud[89ab][0-9a-f]{2}\\ud[c-f][0-9a-f]{2})|\\u0000|\\ud[89a-f][0-9a-f]{2}"
+)
+
+
+def storable_text(value: str | None) -> str | None:
+    """``value`` with every character Postgres refuses replaced by U+FFFD: a caller must
+    not be able to keep a call out of the audit with one of them."""
+    return None if value is None else _UNSTORABLE.sub("\ufffd", value)
+
+
+def storable_json(value: Any) -> str:
+    """JSON of ``value`` that jsonb accepts: also NaN and Infinity as strings."""
+    try:
+        text = json.dumps(value, default=str, allow_nan=False)
+    except ValueError:
+        text = json.dumps(json.loads(json.dumps(value, default=str), parse_constant=str))
+    return _UNSTORABLE_JSON.sub(lambda m: m[1] or "\\ufffd", text)
+
+
 class AuditError(RuntimeError):
     """The audit record could not be stored."""
 
@@ -78,7 +103,9 @@ class LogAuditSink:
     async def write(self, record: AuditRecord) -> None:
         data = asdict(record)
         data["ts"] = record.ts.isoformat()
-        logger.info(json.dumps(data, default=str, ensure_ascii=False))
+        line = json.dumps(data, default=str, ensure_ascii=False)
+        # Half of a surrogate pair cannot be written as UTF-8 and would lose the line.
+        logger.info(line.encode("utf-8", "backslashreplace").decode("utf-8"))
 
 
 class MemoryAuditSink(LogAuditSink):
@@ -116,6 +143,9 @@ class PostgresAuditSink(LogAuditSink):
         self._conn: Any = None
         self._lock = threading.Lock()
         self._last_purge: float | None = None
+        # A thread of its own: queries (also cancelled ones, until their time limit) fill
+        # the shared pool, and a record must not wait behind them.
+        self._pool = ThreadPoolExecutor(1, thread_name_prefix="xomtra-audit")
 
     def _purge_if_due(self) -> None:
         import psycopg2  # noqa: PLC0415
@@ -148,16 +178,16 @@ class PostgresAuditSink(LogAuditSink):
                             INSERT_SQL,
                             (
                                 record.ts,
-                                record.subject,
-                                record.username,
-                                record.roles,
-                                record.client_id,
-                                record.idp,
-                                record.tool,
-                                json.dumps(record.arguments, default=str),
+                                storable_text(record.subject),
+                                storable_text(record.username),
+                                [storable_text(r) for r in record.roles],
+                                storable_text(record.client_id),
+                                storable_text(record.idp),
+                                storable_text(record.tool),
+                                storable_json(record.arguments),
                                 record.decision,
                                 record.outcome,
-                                record.error,
+                                storable_text(record.error),
                                 record.row_count,
                                 record.duration_ms,
                             ),
@@ -173,7 +203,7 @@ class PostgresAuditSink(LogAuditSink):
     async def write(self, record: AuditRecord) -> None:
         await super().write(record)
         try:
-            await asyncio.to_thread(self._insert, record)
+            await asyncio.get_running_loop().run_in_executor(self._pool, self._insert, record)
         except AuditError:
             logger.exception("Audit record not stored")
             raise
