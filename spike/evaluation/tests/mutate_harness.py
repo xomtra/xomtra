@@ -17,12 +17,14 @@ HOME = "spike/evaluation/home.py"
 CLIENT = "spike/evaluation/anthropic_api.py"
 BUDGET, HARNESS = "spike/evaluation/budget.py", "spike/evaluation/harness.py"
 RUNNER = "spike/evaluation/runner.py"
+PILOT = "spike/evaluation/pilot.py"
 TESTS = {
     HOME: "spike/evaluation/tests/test_home_negative.py",
     CLIENT: "spike/evaluation/tests/test_anthropic_api_negative.py",
     BUDGET: "spike/evaluation/tests/test_budget_negative.py",
     HARNESS: "spike/evaluation/tests/test_harness_negative.py",
     RUNNER: "spike/evaluation/tests/test_runner_negative.py",
+    PILOT: "spike/evaluation/tests/test_pilot_negative.py",
 }
 FOUND = [
     "spike/evaluation/tests/test_findings_362.py",
@@ -30,6 +32,8 @@ FOUND = [
     "spike/evaluation/tests/test_findings_370.py",
     "spike/evaluation/tests/test_runner.py",
     "spike/evaluation/tests/test_findings_374.py",
+    "spike/evaluation/tests/test_findings_410.py",
+    "spike/evaluation/tests/test_pilot.py",
 ]
 LIMIT = "self.spent(phase) + more > self._limits[phase]"
 TOTAL = " or self.spent() + more > self._total"
@@ -42,6 +46,60 @@ START = 'self._bytes[: mark["bytes"]]'
 NEW_PRICE = "self._entries[number][::2] == (phase, False)"
 TABLES = "FROM duckdb_tables() \"\n        \"WHERE database_name = 'lake'"
 FAULTS = [
+    (PILOT, 'if overlooked or git("status", "--porcelain", "--untracked-files=all"):', "if False:"),
+    (PILOT, "if overlooked or git(", "if git("),
+    (PILOT, "--untracked-files=all", "--untracked-files=no"),
+    (PILOT, ', "--untracked-files=all"', ""),
+    (PILOT, '"status", "--porcelain", "--untracked-files=all"', '"diff", "--name-only"'),
+    (PILOT, "            cwd=ROOT,\n", ""),
+    (PILOT, "            env=clean,\n", ""),
+    (PILOT, 'if line[0] != "H"', "if line[0].islower()"),
+    (PILOT, 'if line[0] != "H"', 'if line[0] == "S"'),
+    (PILOT, "        if done.returncode:\n", "        if False:\n"),
+    (PILOT, "path.expanduser().resolve()", "path.expanduser().absolute()"),
+    (PILOT, "path.expanduser().resolve()", "path.resolve()"),
+    (PILOT, "for folder in (found, *found.parents)", "for folder in found.parents"),
+    (PILOT, "for folder in (found, *found.parents)", "for folder in (found, *found.parents[:1])"),
+    (PILOT, '(folder / ".git").exists() or ', ""),
+    (PILOT, '(folder / ".git").exists()', '(folder / ".git").is_dir()'),
+    (PILOT, " or (folder.exists() and folder.samefile(ROOT))", ""),
+    (PILOT, "folder.samefile(ROOT)", "folder == ROOT"),
+    (PILOT, "ledger.parent == mark.parent", "False"),
+    (PILOT, "outside(given.key), outside(given.record)", "given.key, outside(given.record)"),
+    (PILOT, "outside(given.key), outside(given.record)", "outside(given.key), given.record"),
+    (PILOT, "outside(given.ledger), outside(given.mark)", "given.ledger, outside(given.mark)"),
+    (PILOT, "outside(given.ledger), outside(given.mark)", "outside(given.ledger), given.mark"),
+    (PILOT, "Haiku(read_key(key))", "Haiku(key.read_text().strip())"),
+    (PILOT, "if not given.pay:", "if False:"),
+    (
+        PILOT,
+        "        if not given.pay:",
+        "        os.close(os.open(record_file, os.O_CREAT))\n        if not given.pay:",
+    ),
+    (PILOT, "| os.O_EXCL", "| os.O_TRUNC"),
+    (PILOT, "0o600)", "0o666)"),
+    (PILOT, "            path.unlink()\n", "            pass\n"),
+    (PILOT, "and not path.stat().st_size", "and path.name"),
+    (PILOT, "                    line(dumps(", "                    str(dumps("),
+    (PILOT, "given.price, keep)", "given.price)"),
+    (PILOT, "        partial.unlink(missing_ok=True)\n", ""),
+    (PILOT, "            if record is None:\n                raise\n", "            raise\n"),
+    (PILOT, "whole(dumps(record))", 'whole(dumps(record | {"key": read_key(key)}))'),
+    (PILOT, 'print("nothing was sent;', 'print(key.read_text(), "nothing was sent;'),
+    (PILOT, 'return bool(record["valid"])', "return True"),
+    (PILOT, "given.repetitions)", "1)"),
+    (PILOT, "criteria.budget_usd, given.mark)\n    async", "criteria.budget_usd)\n    async"),
+    (PILOT, "BudgetExceeded, OSError, ValueError)", "BudgetExceeded, ValueError)"),
+    (PILOT, "BudgetExceeded, OSError, ValueError)", "OSError, ValueError)"),
+    (PILOT, 'if any("sk-ant-" in word for word in words):', "if False:"),
+    (PILOT, '"allow_abbrev": False', '"allow_abbrev": True'),
+    (RUNNER, "            keep(answers[-1])\n", ""),
+    (RUNNER, "    except (Exception, asyncio.CancelledError):\n", "    except Exception:\n"),
+    (RUNNER, "except (Exception, asyncio.CancelledError) as", "except Exception as"),
+    (RUNNER, "(ledger.own - before)", "(ledger.spent() - before)"),
+    (RUNNER, "json.dumps(record, indent", "json.dumps(record, ensure_ascii=False, indent"),
+    (BUDGET, "self.own += amount - booked", "self.own += amount"),
+    (BUDGET, 'type(mark.get("bytes")) is not int', "False"),
     (HOME, "sum(md5_number_lower(r::VARCHAR)::HUGEINT)::VARCHAR", "0"),
     (HOME, "sum(md5_number_lower(r::VARCHAR)::HUGEINT)", "first(md5_number_lower(r::VARCHAR))"),
     (HOME, "md5_number_lower(r::VARCHAR)", "md5_number_lower(lower(r::VARCHAR))"),
@@ -279,7 +337,7 @@ FAULTS = [
     (RUNNER, "random.Random(setup.seed)", "random.Random()"),
     (
         RUNNER,
-        "except Exception as error:",
+        "except (Exception, asyncio.CancelledError) as error:",
         "except (BudgetExceeded, RunInvalid) as error:",
     ),
     (
@@ -288,7 +346,7 @@ FAULTS = [
         "        if answers:\n            results = summary(",
     ),
     (RUNNER, '"valid": problem is None', '"valid": True'),
-    (RUNNER, "(ledger.spent() - before)", "ledger.spent()"),
+    (RUNNER, "(ledger.own - before)", "ledger.own"),
     (RUNNER, "grade(question, transcript.reply)", "transcript.reply is not None"),
     (RUNNER, "if now.retries == criteria", "if now.retries > criteria"),
     (RUNNER, "if now.retries == criteria", "if now.retries >= 0 * criteria"),

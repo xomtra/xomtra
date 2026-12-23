@@ -148,9 +148,15 @@ async def test_the_findings_help_with_what_was_inserted(access: DataAccess) -> N
             assert abs(began - cause.time_utc) <= question.expected.tolerance_seconds
 
 
-async def test_nobody_sees_the_person(raw: Client[Any]) -> None:
+@pytest.mark.parametrize("name", ["A0", "A2", "A3"])
+async def test_nobody_sees_the_person(
+    con: duckdb.DuckDBPyConnection, access: DataAccess, name: str
+) -> None:
+    there = "SELECT count(*) > 0 FROM lake.silver.states WHERE entity_id = 'person.resident'"
+    assert con.execute(there).fetchone() == (True,)
     sql = "SELECT count(*) AS n FROM states WHERE entity_id = 'person.resident'"
-    result = await raw.call_tool("query_sql", {"sql": sql})
+    async with Client(server(access, f"evaluation.{name}")) as client:
+        result = await client.call_tool("query_sql", {"sql": sql})
     assert result.structured_content is not None
     assert result.structured_content["rows"] == [{"n": 0}]
 

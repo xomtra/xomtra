@@ -80,6 +80,7 @@ class Ledger:
         self._total = round((budget.total - budget.reserve) * NANO)
         self._entries: list[Entry] = []
         self._bytes = b""
+        self.own = 0  # nano USD booked through this ledger alone, without other runs
         self.refresh()
 
     @classmethod
@@ -129,6 +130,8 @@ class Ledger:
         It may be longer: a crash between the two files leaves the newest line without a mark.
         """
         mark = json.loads(self._mark.read_bytes())
+        if not isinstance(mark, dict) or type(mark.get("bytes")) is not int:
+            raise ValueError("a damaged mark")
         short = mark["bytes"] < len(_line(HEADER))  # it would fit any ledger
         if short or _mark(self._bytes[: mark["bytes"]]) != mark:
             raise ValueError("a ledger that lost what was booked")
@@ -146,7 +149,9 @@ class Ledger:
             raise ValueError("damaged ledger")
 
     def _write(self, file: BinaryIO, number: int, phase: str, amount: int) -> None:
+        booked = self._entries[number][1] if number < len(self._entries) else 0
         self._apply(number, phase, amount)
+        self.own += amount - booked
         line = _line({"id": number, "phase": phase, "nano_usd": amount})
         _append(file, line)
         self._bytes += line

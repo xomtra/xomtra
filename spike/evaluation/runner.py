@@ -5,6 +5,7 @@ not written yet, so a caller only names a source and its branches: the questions
 and the server of every branch are made here, and nothing real can take their place.
 """
 
+import asyncio
 import json
 import random
 from collections.abc import Callable, Mapping, Sequence
@@ -138,11 +139,17 @@ async def _open(
     return opened, start
 
 
-async def run(
-    setup: Setup, model: Model, criteria: Criteria, ledger: Ledger, price_usd: float
+async def run(  # noqa: PLR0917
+    setup: Setup,
+    model: Model,
+    criteria: Criteria,
+    ledger: Ledger,
+    price_usd: float,
+    keep: Callable[[Answer], None] = lambda _: None,
 ) -> dict[str, Any]:
     """The record of one run, also of an invalid one. ``price_usd`` is the expected price
-    of an answer: a run that would not fit into the rest of the pilot does not start."""
+    of an answer: a run that would not fit into the rest of the pilot does not start.
+    ``keep`` is given every answer at once, so that a crash does not lose what was paid for."""
     if not price_usd > 0:  # also of a NaN
         raise RunInvalid("the expected price of an answer has to be above zero")
     if ledger.budget != criteria.budget_usd:
@@ -158,9 +165,9 @@ async def run(
         with SOURCES[setup.source].place(names) as place:
             async with AsyncExitStack() as stack:
                 opened, start = await _open(stack, known, place, names)
-                record = await _ask_all(setup, opened, start, model, criteria, ledger)
-    except Exception:
-        if record is None:  # an error while closing does not lose what was paid for
+                record = await _ask_all(setup, opened, start, model, criteria, ledger, keep)
+    except (Exception, asyncio.CancelledError):
+        if record is None:  # an error, or Ctrl+C, while closing does not lose what was paid for
             raise
     return record
 
@@ -172,10 +179,11 @@ async def _ask_all(  # noqa: PLR0917
     model: Model,
     criteria: Criteria,
     ledger: Ledger,
+    keep: Callable[[Answer], None],
 ) -> dict[str, Any]:
     order = list(product(opened.questions, opened.branches, range(1, setup.repetitions + 1)))
     random.Random(setup.seed).shuffle(order)  # noqa: S311 (an order, not a secret)
-    before = ledger.spent()
+    before = ledger.own
     answers: list[Answer] = []
     problem = None
     now: _Try | None = None
@@ -187,12 +195,14 @@ async def _ask_all(  # noqa: PLR0917
             transcript = await _answer(setup, question, branch, now, model, criteria, ledger)
             right = grade(question, transcript.reply)
             answers.append(Answer(question.id, name, repetition, right, now.retries, transcript))
+            keep(answers[-1])
         now = None
         if await fingerprints(opened) != start:
             problem = "the instance or a branch changed during the run"
         else:
             results = summary(opened.questions, answers, criteria)
-    except Exception as error:  # whatever it is, what was paid for is kept
+    # Whatever it is, also Ctrl+C, what was paid for is kept.
+    except (Exception, asyncio.CancelledError) as error:
         problem = f"{type(error).__name__}: {error}"
     return {
         "valid": problem is None,
@@ -209,7 +219,7 @@ async def _ask_all(  # noqa: PLR0917
         "seconds": setup.seconds,
         "planned": len(order),
         "fingerprints": start,
-        "usd": (ledger.spent() - before) / NANO,
+        "usd": (ledger.own - before) / NANO,
         "results": results,
         "answers": [asdict(a) for a in answers],
     }
@@ -302,6 +312,9 @@ def summary(
     return found
 
 
-def dumps(record: Mapping[str, Any]) -> str:
-    """For a file of its own; the transcripts hold text of the source."""
-    return json.dumps(record, ensure_ascii=False, indent=1, default=lambda v: v.model_dump())
+def dumps(record: Mapping[str, Any], indent: int | None = 1) -> str:
+    """For a file of its own; the transcripts hold text of the source.
+
+    In ASCII: a model can answer with half a character, which UTF-8 does not have.
+    """
+    return json.dumps(record, indent=indent, default=lambda v: v.model_dump())
