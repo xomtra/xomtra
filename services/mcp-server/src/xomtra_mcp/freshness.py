@@ -79,12 +79,16 @@ def run_record() -> str:
 
 def oldest_run() -> str:
     """The oldest of the last runs per required part, as a source with ``run_at``: an
-    aggregate of the run record, no entity (ADR 135 point 1). A lake whose run record
-    has no ``finding_type`` yet reads ``not_yet``."""
+    aggregate of the run record, no entity (ADR 135 point 1). No run at all gives no row
+    (``not_yet``); a required part without a run gives NULL (``unknown``), so a part that
+    never finishes cannot hide behind the other. A lake whose run record has no
+    ``finding_type`` yet reads ``not_yet``."""
     return (
-        "(SELECT min(last_run) AS run_at FROM (SELECT max(run_at) AS last_run FROM "  # noqa: S608 - fixed table name
+        "(SELECT CASE WHEN count(*) = 2 THEN min(last_run) END AS run_at FROM "  # noqa: S608 - fixed table name
+        "(SELECT max(run_at) AS last_run FROM "
         + run_record()
-        + " WHERE finding_type IN ('correlation', 'anomaly') GROUP BY finding_type))"
+        + " WHERE finding_type IN ('correlation', 'anomaly') GROUP BY finding_type)"
+        " HAVING count(*) > 0)"
     )
 
 

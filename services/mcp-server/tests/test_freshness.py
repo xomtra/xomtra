@@ -699,3 +699,48 @@ def test_peek_never_waits_and_fills_the_cache_in_the_background() -> None:
         assert time.monotonic() < deadline
         time.sleep(0.01)
     assert parts["states"].status == "ok"
+
+
+def test_a_required_part_without_a_run_is_unknown(tmp_path: Path) -> None:
+    """Only the correlations ran: the anomalies cannot hide behind them."""
+    from hacore import correlations
+
+    catalog, path = str(tmp_path / "c.ducklake"), str(tmp_path / "data") + "/"
+    con = connect_local(catalog, path, extension_dir=EXT)
+    try:
+        correlations.ensure_schema(con)
+        con.execute(
+            "INSERT INTO lake.catalog.analysis_run (finding_type, window_days, run_at) "
+            "VALUES ('correlation', 365, ?)",
+            [NOW - timedelta(hours=1)],
+        )
+    finally:
+        con.close()
+    lake = DataAccess.local(catalog, path, extension_dir=EXT)
+    try:
+        part = Freshness(lake, clock=_at(timedelta(0))).parts(_access())["analysis"]
+    finally:
+        lake.close()
+    assert part.status == "unknown"
+
+
+def test_stale_causes_only_for_admins() -> None:
+    from types import SimpleNamespace
+
+    from xomtra_mcp.admin.app import ADMIN, AdminApp
+
+    class Peeks:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def peek(self, access: Any) -> dict[str, Part]:
+            self.calls += 1
+            return {"states": Part("stale", NOW), "catalog": Part("stale", NOW)}
+
+    fresh = Peeks()
+    app: Any = SimpleNamespace(freshness=fresh)
+    for role in (None, "xomtra.Reader", "xomtra.Assistant"):
+        assert AdminApp._stale_causes(app, role) == ()
+    assert fresh.calls == 0  # other roles start no read
+    assert AdminApp._stale_causes(app, ADMIN) == ("processing", "analysis")
+    assert AdminApp._stale_causes(SimpleNamespace(freshness=None), ADMIN) == ()

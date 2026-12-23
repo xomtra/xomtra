@@ -408,9 +408,13 @@ def find_anomalies(settings: IngestSettings | None = None) -> dict[str, Any]:
     """Anomalies and change points of single entities (ADR 046) into catalog.finding."""
     s = analysis_store.with_overrides(settings or IngestSettings())
     if not s.anomalies_enabled:
-        # Recorded as done, so a switched-off part never reads as a stale analysis.
-        with open_lake() as con:
-            _anomalies_done(con, s)
+        # Recorded as done, so a switched-off part never reads as a stale analysis; a
+        # lake that cannot be opened does not fail a part that is switched off.
+        try:
+            with open_lake() as con:
+                _anomalies_done(con, s)
+        except Exception as err:
+            logger.warning("Run of the switched-off anomalies not recorded: %s", err)
         return {"skipped": "XOMTRA_ANOMALIES_ENABLED is off"}
     params = anomalies.AnomalyParams(
         baseline_days=s.anomaly_baseline_days,

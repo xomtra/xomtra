@@ -140,6 +140,18 @@ def test_anomalies_can_be_switched_off(monkeypatch: pytest.MonkeyPatch) -> None:
     assert recorded == ["anomaly"]
 
 
+def test_switched_off_anomalies_skip_without_a_lake(monkeypatch: pytest.MonkeyPatch) -> None:
+    @contextmanager
+    def open_lake() -> Iterator[object]:
+        raise OSError("lake down")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(tasks, "open_lake", open_lake)
+    assert tasks.find_anomalies(IngestSettings(anomalies_enabled=False)) == {
+        "skipped": "XOMTRA_ANOMALIES_ENABLED is off"
+    }
+
+
 def test_label_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     assert IngestSettings().labels.analysis == ["xomtra_no_analysis", "xomtra_no_ingest"]
     monkeypatch.setenv("XOMTRA_LABEL_NO_INGEST", " private ")

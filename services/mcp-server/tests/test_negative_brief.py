@@ -649,9 +649,9 @@ def test_pin_get_brief_trusted_read_is_only_the_last_run_time(
     data, filtered, trusted = _spied(monkeypatch)
     data.get_brief(_access({"catalog_finding", "catalog_entity"}), period="week")
     assert trusted == [
-        "SELECT run_at FROM (SELECT min(last_run) AS run_at FROM (SELECT max(run_at) AS "
-        "last_run FROM lake.catalog.analysis_run WHERE finding_type IN ('correlation', "
-        "'anomaly') GROUP BY finding_type))"
+        "SELECT run_at FROM (SELECT CASE WHEN count(*) = 2 THEN min(last_run) END AS run_at "
+        "FROM (SELECT max(run_at) AS last_run FROM lake.catalog.analysis_run WHERE "
+        "finding_type IN ('correlation', 'anomaly') GROUP BY finding_type) HAVING count(*) > 0)"
     ]
     # Findings only through the filtered view, never the lake table itself.
     assert not any("lake." in sql for sql in filtered)

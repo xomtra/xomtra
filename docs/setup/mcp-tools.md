@@ -72,7 +72,9 @@ A part whose time column the role may not see is left out like one whose view it
 not read. One part that cannot be read reads `unknown` and keeps the others; times only
 in the future (a wrong clock) read `unknown` too. `get_brief` says when the age of the
 states could not be checked. `weekly` is the newest weekly snapshot of the findings the
-role sees: a role with no finding in the last snapshot reads it as older. In the same
+role sees: a role with no finding in the last snapshot reads it as older. `analysis`
+reads `unknown` while one of its required parts has no run yet (after the upgrade to
+this version, until the anomalies first run at night). In the same
 way, a role that sees only entities that rarely change, and no statistics, reads its
 states as out of date after 12 quiet hours although the rest of the house is current.
 Statistics that cannot be read show as `unknown`; `get_brief` then says that it could

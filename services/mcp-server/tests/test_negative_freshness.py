@@ -163,6 +163,8 @@ class House:
             result=correlations.CorrelationResult(window_days=30, series_used=2, findings=2),
             conf=confidence.assess([VISIBLE, HIDDEN], Context(groups={})),
         )
+        # ADR 135 part 1b: the age of the analysis is the oldest required part.
+        correlations.record_done(con, finding_type="anomaly", window_days=28, now=run)
         for eid in (VISIBLE, HIDDEN):
             con.execute(
                 "UPDATE lake.catalog.entity SET profiled_at = ? WHERE entity_id = ?",
@@ -787,9 +789,9 @@ def test_only_the_run_record_is_read_outside_the_views(houses: dict[str, House])
     outside = {s for s in sent if "lake." in s}
     # ADR 135 part 1b: the oldest of the last runs per required part (oldest_run).
     runs = (
-        "(SELECT min(last_run) AS run_at FROM (SELECT max(run_at) AS last_run FROM "
-        "lake.catalog.analysis_run WHERE finding_type IN ('correlation', 'anomaly') "
-        "GROUP BY finding_type))"
+        "(SELECT CASE WHEN count(*) = 2 THEN min(last_run) END AS run_at FROM (SELECT "
+        "max(run_at) AS last_run FROM lake.catalog.analysis_run WHERE finding_type IN "
+        "('correlation', 'anomaly') GROUP BY finding_type) HAVING count(*) > 0)"
     )
     assert f"SELECT max(run_at) FROM {runs} WHERE run_at >= $since AND run_at <= $until" in (
         outside

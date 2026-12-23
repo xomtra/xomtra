@@ -343,8 +343,15 @@ hourly statistic, catalog profile and weekly snapshot come from the caller's own
 temporary views, so a role learns nothing about entities it may not see, and a time
 whose view the role may not read is left out. The time of the last analysis run is a
 schedule, not activity of entities, and only accompanies a role that may read
-`catalog_finding`. The field `data_freshness` holds rounded ages and a fixed sentence,
-never data of the house.
+`catalog_finding`. It is the oldest of the last runs of the required parts
+(correlations, anomalies with change points), read as one aggregate of the run record of
+the lake, which holds only a type, a window and a time; it reads `unknown` while a
+required part has no run yet. The field `data_freshness` holds rounded ages and a fixed
+sentence, never data of the house. The admin GUI shows the same times on the Overview and
+a banner on every page only to `xomtra.Admin`, read only from the cache; other roles
+start no read. The start profiles carry a rule that tells the assistant to mention the
+field (audit migration 0019); it adds no data to the prompt, and own profiles are not
+changed.
 
 ## 4. `query_sql` in three layers (ADR 039)
 
