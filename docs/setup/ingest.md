@@ -159,11 +159,26 @@ label's id from its name when the label is created (lower case, spaces become `_
 keeps it when the label is renamed later; after changing a setting restart the
 `ingest-stream` and `dagster-daemon` containers.
 
-`xomtra_no_ingest` implies `xomtra_no_analysis`. The stream re-reads the labels every
-5 minutes; the correlations on every run (from `silver.entities`, i.e. after the next
-hourly ingest). Removing `xomtra_no_ingest` later backfills only what the HA recorder
-still keeps (its retention, 10 days by default). Who sees what over MCP stays with
-`policy.yaml`.
+`xomtra_no_ingest` implies `xomtra_no_analysis`. The stream reads the labels after every
+connect, stores nothing before it knows them, and re-reads them every 5 minutes, also
+during a long catch-up. A manual `backfill` reads them once, at its start; the
+correlations on every run (from `silver.entities`, i.e. after the next hourly ingest).
+Removing `xomtra_no_ingest` later backfills only what the HA recorder still keeps (its
+retention, 10 days by default). Who sees what over MCP stays with `policy.yaml`.
+
+Whether states of a labelled entity are stored shows this query (an administrator over
+MCP, `query_sql`). `label_ids` holds the labels of the entity and of its device; with
+another `XOMTRA_LABEL_NO_INGEST` put that id into the query:
+
+```sql
+SELECT s.entity_id, count(*) AS states, max(s.last_updated) AS newest
+FROM states s JOIN entities e USING (entity_id)
+WHERE list_contains(e.label_ids, 'xomtra_no_ingest')
+GROUP BY 1
+```
+
+States from before you set the label are expected. The data of a single entity cannot be
+deleted; the rows leave with the retention of the states.
 
 ## 6. Operations
 

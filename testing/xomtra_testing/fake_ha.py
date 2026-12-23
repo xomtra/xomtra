@@ -25,7 +25,10 @@ class FakeHA:
                 "name": "xomtra",
                 "is_admin": False,
                 "is_owner": False,
-            }
+            },
+            # Home Assistant always answers these with a list.
+            "config/entity_registry/list": [],
+            "config/device_registry/list": [],
         }
         # Computed results: command type -> function of the request message.
         self.handlers: dict[str, Handler] = {}

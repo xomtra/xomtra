@@ -614,3 +614,136 @@ async def test_states_dropped_by_a_pause_are_read_again(
         await wait_for(lambda: {"dropped", "late"} <= values(lake))
     finally:
         await finish(stream, task)
+
+
+# ---- the no-ingest labels are not known yet -----------------------------------------
+
+REGISTRY = "config/entity_registry/list"
+
+
+@pytest.mark.parametrize("answer", ["none", "null", "error"])
+async def test_nothing_is_stored_before_the_labels_are_read(
+    fake_ha: tuple[FakeHA, str],
+    lake: duckdb.DuckDBPyConnection,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: str,
+) -> None:
+    """The connection ends before Home Assistant said which entities are left out."""
+    fake, url = fake_ha
+    now = datetime.now(UTC)
+    reply = fake.reply
+    broken = True
+    refused = 0
+    event = {"new_state": state_obj("sensor.secret", "x", now)}
+    stream = StateStream(url, VALID_TOKEN, lake.cursor, FAST)
+
+    def answers(msg: dict[str, Any]) -> Any:
+        nonlocal refused
+        if msg["type"] != REGISTRY or not broken:
+            return reply(msg)
+        stream._on_event({"data": event})
+        refused += 1
+        if answer == "none":
+            return []  # an empty message: the command never gets a result
+        if answer == "null":
+            return {"id": msg["id"], "type": "result", "success": True, "result": None}
+        error = {"code": "unknown_error", "message": "not now"}
+        return {"id": msg["id"], "type": "result", "success": False, "error": error}
+
+    monkeypatch.setattr(fake, "reply", answers)
+    fake.results[REGISTRY] = [
+        {"entity_id": "sensor.a"},
+        {"entity_id": "sensor.secret", "labels": ["xomtra_no_ingest"]},
+    ]
+    task = asyncio.create_task(stream.run())
+    try:
+        await wait_for(lambda: refused > 0)
+        broken = False
+        if answer == "none":  # the other answers end the connection themselves
+            await fake.drop_connections()
+        await wait_for(lambda: stream._labels_read and bool(fake.subscriptions))
+        await fake.fire("state_changed", event)
+        await fake.fire("state_changed", {"new_state": state_obj("sensor.a", "1", now)})
+        await wait_for(lambda: "1" in values(lake))
+    finally:
+        await finish(stream, task)
+    assert values(lake) == {"1"}
+
+
+async def test_the_labels_of_the_last_connection_do_not_count(
+    fake_ha: tuple[FakeHA, str],
+    lake: duckdb.DuckDBPyConnection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """They may be old: nothing gets through before this connection has read its own."""
+    fake, url = fake_ha
+    now = datetime.now(UTC)
+    fake.results[REGISTRY] = [{"entity_id": "sensor.a"}]
+    stream = StateStream(url, VALID_TOKEN, lake.cursor, FAST)
+    task = asyncio.create_task(stream.run())
+    try:
+        await wait_for(lambda: stream._caught_up)
+        reply = fake.reply
+        monkeypatch.setattr(fake, "reply", lambda m: [] if m["type"] == REGISTRY else reply(m))
+        seen = len(fake.received)
+        await fake.drop_connections()
+        await wait_for(lambda: any(m["type"] == REGISTRY for m in fake.received[seen:]))
+        await fake.fire("state_changed", {"new_state": state_obj("sensor.a", "x", now)})
+        await wait_for(lambda: bool(stream._buffer))
+        await fake.drop_connections()
+        await wait_for(lambda: not stream._buffer)
+    finally:
+        await finish(stream, task)
+    assert values(lake) == set()
+
+
+async def test_nothing_is_stored_when_reading_the_labels_again_fails(
+    fake_ha: tuple[FakeHA, str], lake: duckdb.DuckDBPyConnection
+) -> None:
+    """The last write of the connection does not go by the old labels."""
+    fake, url = fake_ha
+    now = datetime.now(UTC)
+    fake.results[REGISTRY] = [{"entity_id": "sensor.a"}]
+    settings = StreamSettings(
+        flush_interval=60, exclusions_refresh=0.5, reconnect_min=0.05, reconnect_max=0.1
+    )
+    stream = StateStream(url, VALID_TOKEN, lake.cursor, settings)
+    task = asyncio.create_task(stream.run())
+    try:
+        await wait_for(lambda: stream._caught_up)
+        fake.errors[REGISTRY] = ("unknown_error", "not now")
+        await fake.fire("state_changed", {"new_state": state_obj("sensor.a", "x", now)})
+        # The second reading after the error belongs to the next connection.
+        seen = len(fake.received)
+        await wait_for(
+            lambda: sum(m["type"] == REGISTRY for m in fake.received[seen:]) >= 2,
+        )
+    finally:
+        await finish(stream, task)
+    assert values(lake) == set()
+
+
+async def test_a_label_counts_from_the_next_reading(
+    fake_ha: tuple[FakeHA, str], lake: duckdb.DuckDBPyConnection
+) -> None:
+    """The limit: a label added on a live connection counts once the labels are read
+    again (``exclusions_refresh``, 5 minutes by default), not before."""
+    assert StreamSettings().exclusions_refresh == 300
+    fake, url = fake_ha
+    now = datetime.now(UTC)
+    fake.results[REGISTRY] = [{"entity_id": "sensor.a"}]
+    stream = StateStream(url, VALID_TOKEN, lake.cursor, FAST)
+    task = asyncio.create_task(stream.run())
+    try:
+        await wait_for(lambda: stream._caught_up)
+        fake.results[REGISTRY] = [{"entity_id": "sensor.a", "labels": ["xomtra_no_ingest"]}]
+        await fake.fire("state_changed", {"new_state": state_obj("sensor.a", "before", now)})
+        await wait_for(lambda: "before" in values(lake))
+        stream._labels_at -= 300
+        await wait_for(lambda: "sensor.a" in stream._exclude)
+        later = state_obj("sensor.a", "after", now + timedelta(seconds=1))
+        await fake.fire("state_changed", {"new_state": later})
+        await asyncio.sleep(0.3)
+    finally:
+        await finish(stream, task)
+    assert values(lake) == {"before"}

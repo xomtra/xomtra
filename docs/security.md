@@ -76,7 +76,8 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   keep the data (the new connection is refused), or drop them and start over after a
   typed confirmation.
 - Labels in Home Assistant keep entities out of storage (`xomtra_no_ingest`) or out of the
-  analysis (`xomtra_no_analysis`), ADR 044.
+  analysis (`xomtra_no_analysis`), ADR 044. The live stream stores nothing until it has
+  read the labels after a connect, and an answer without them ends the connection.
 
 ## 2. Who may call MCP
 

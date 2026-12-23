@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import logging
 import random
 import time
@@ -118,6 +119,10 @@ class StateStream:
         self._lake_lock = asyncio.Lock()
         self._stop = asyncio.Event()
         self._exclude: frozenset[str] = frozenset()
+        # Whether this connection knows the no-ingest labels: nothing is stored before,
+        # nor when reading them again failed.
+        self._labels_read = False
+        self._labels_at = 0.0  # time.monotonic of the last reading
         # Everything before the buffered events is stored: they may be stored as live.
         self._caught_up = False
         # Of an unfinished catch-up: where its gap starts. Read up to: this process need
@@ -192,7 +197,7 @@ class StateStream:
 
     async def run_once(self) -> None:
         """One connection lifetime: subscribe, catch up, flush until disconnect/stop."""
-        self._caught_up = False
+        self._caught_up = self._labels_read = False
         if self._resolve is not None:
             self._url, self._token = await asyncio.to_thread(self._resolve)
         async with data_connection(
@@ -228,11 +233,17 @@ class StateStream:
         except (KeyError, ValueError, TypeError):
             logger.warning("Ignoring malformed state_changed event")
 
+    def _labels_due(self) -> bool:
+        return time.monotonic() - self._labels_at >= self._settings.exclusions_refresh
+
     async def _refresh_exclusions(self, ha: HAClient) -> None:
+        self._labels_read = False
         exclude = await fetch_no_ingest(ha, self._settings.labels)
         if exclude != self._exclude:
             logger.info("Entities labelled %s: %d", self._settings.labels.no_ingest, len(exclude))
         self._exclude = exclude
+        self._labels_read = True
+        self._labels_at = time.monotonic()
         # Drop buffered states of entities that were just labelled.
         self._buffer = [r for r in self._buffer if r.entity_id not in exclude]
 
@@ -275,7 +286,7 @@ class StateStream:
             now,
             exclude=self._exclude,
             alias=self._alias,
-            on_window=self._window_read,
+            on_window=functools.partial(self._window_read, ha),
         )
         written = result.written.get("states", 0)
         self.written += written
@@ -307,12 +318,16 @@ class StateStream:
         live = bronze.state_watermark_us(con, self._alias, source=SOURCE_LIVE, since=oldest)
         return us_to_datetime(newest), None if live is None else us_to_datetime(live)
 
-    def _window_read(self, until: datetime) -> None:
+    async def _window_read(self, ha: HAClient, until: datetime) -> frozenset[str]:
+        """After every window of the catch-up: what is stored, and the current labels."""
         self._read_until = until
+        if self._labels_due():
+            await self._refresh_exclusions(ha)
+        return self._exclude
 
     async def _pump(self, ha: HAClient) -> None:
         s = self._settings
-        last_flush = last_ping = last_refresh = time.monotonic()
+        last_flush = last_ping = time.monotonic()
         while not self._stop.is_set():
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._stop.wait(), timeout=1.0)
@@ -323,9 +338,8 @@ class StateStream:
             if now - last_ping >= s.ping_interval:
                 await ha.ping()
                 last_ping = now
-            if now - last_refresh >= s.exclusions_refresh:
+            if self._labels_due():
                 await self._refresh_exclusions(ha)
-                last_refresh = now
             if len(self._buffer) >= s.max_buffer or now - last_flush >= s.flush_interval:
                 await self._flush()
                 last_flush = now
@@ -339,6 +353,11 @@ class StateStream:
 
     async def _flush(self) -> None:
         if not self._buffer:
+            return
+        if not self._labels_read:
+            # The labels are unknown or may have changed since the last connection. Dropped:
+            # the next catch-up reads the states of the entities that may be stored.
+            self._buffer.clear()
             return
         if not self._may_write():
             # Dropped: the catch-up after the pause reads them from Home Assistant.
