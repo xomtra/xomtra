@@ -4,7 +4,8 @@
 # difference in either direction. `commvault` is refused whatever this file says.
 
 # packages: our own Python packages in the image. loose: files that belong to no package,
-# neither ours nor another one, nor to the distribution or Python (`*`: any text).
+# neither ours nor another one, nor to the distribution or Python. `*` stands for a part of
+# one name, `**` for any path.
 
 [images.xomtra-mcp]
 packages = ["hacore", "xomtra-mcp"]
@@ -30,9 +31,12 @@ loose = [
   "/app/.venv/bin/xomtra-migrate",
   "/app/.venv/lib64",
   "/app/.venv/pyvenv.cfg",
-  "/app/duckdb_extensions/*/ducklake.duckdb_extension*",
-  "/app/duckdb_extensions/*/httpfs.duckdb_extension*",
-  "/app/duckdb_extensions/*/postgres_scanner.duckdb_extension*",
+  "/app/duckdb_extensions/*/*/ducklake.duckdb_extension",
+  "/app/duckdb_extensions/*/*/ducklake.duckdb_extension.info",
+  "/app/duckdb_extensions/*/*/httpfs.duckdb_extension",
+  "/app/duckdb_extensions/*/*/httpfs.duckdb_extension.info",
+  "/app/duckdb_extensions/*/*/postgres_scanner.duckdb_extension",
+  "/app/duckdb_extensions/*/*/postgres_scanner.duckdb_extension.info",
   "/usr/local/lib/python3.13/site-packages/README.txt",
 ]
 
@@ -62,9 +66,12 @@ loose = [
   "/app/.venv/pyvenv.cfg",
   "/app/dagster/dagster.yaml",
   "/app/dagster/workspace.yaml",
-  "/app/duckdb_extensions/*/ducklake.duckdb_extension*",
-  "/app/duckdb_extensions/*/httpfs.duckdb_extension*",
-  "/app/duckdb_extensions/*/postgres_scanner.duckdb_extension*",
+  "/app/duckdb_extensions/*/*/ducklake.duckdb_extension",
+  "/app/duckdb_extensions/*/*/ducklake.duckdb_extension.info",
+  "/app/duckdb_extensions/*/*/httpfs.duckdb_extension",
+  "/app/duckdb_extensions/*/*/httpfs.duckdb_extension.info",
+  "/app/duckdb_extensions/*/*/postgres_scanner.duckdb_extension",
+  "/app/duckdb_extensions/*/*/postgres_scanner.duckdb_extension.info",
   "/usr/local/lib/python3.13/site-packages/README.txt",
 ]
 
@@ -93,9 +100,12 @@ loose = [
   "/app/.venv/bin/xomtra-migrate",
   "/app/.venv/lib64",
   "/app/.venv/pyvenv.cfg",
-  "/app/duckdb_extensions/*/ducklake.duckdb_extension*",
-  "/app/duckdb_extensions/*/httpfs.duckdb_extension*",
-  "/app/duckdb_extensions/*/postgres_scanner.duckdb_extension*",
+  "/app/duckdb_extensions/*/*/ducklake.duckdb_extension",
+  "/app/duckdb_extensions/*/*/ducklake.duckdb_extension.info",
+  "/app/duckdb_extensions/*/*/httpfs.duckdb_extension",
+  "/app/duckdb_extensions/*/*/httpfs.duckdb_extension.info",
+  "/app/duckdb_extensions/*/*/postgres_scanner.duckdb_extension",
+  "/app/duckdb_extensions/*/*/postgres_scanner.duckdb_extension.info",
   # s6-overlay.
   "/command/s6-*", "/command/background", "/command/backtick", "/command/case", "/command/cd",
   "/command/define", "/command/dollarat", "/command/elgetopt", "/command/elgetpositionals",
@@ -142,27 +152,27 @@ loose = [
   "/etc/s6-overlay/scripts/init-xomtra",
   "/init",
   "/package/admin/execline",
-  "/package/admin/execline-[0-9]*/*",
+  "/package/admin/execline-[0-9]*/**",
   "/package/admin/s6",
-  "/package/admin/s6-[0-9]*/*",
+  "/package/admin/s6-[0-9]*/**",
   "/package/admin/s6-linux-init",
-  "/package/admin/s6-linux-init-[0-9]*/*",
+  "/package/admin/s6-linux-init-[0-9]*/**",
   "/package/admin/s6-linux-utils",
-  "/package/admin/s6-linux-utils-[0-9]*/*",
+  "/package/admin/s6-linux-utils-[0-9]*/**",
   "/package/admin/s6-overlay",
-  "/package/admin/s6-overlay-[0-9]*/*",
+  "/package/admin/s6-overlay-[0-9]*/**",
   "/package/admin/s6-overlay-helpers",
-  "/package/admin/s6-overlay-helpers-[0-9]*/*",
+  "/package/admin/s6-overlay-helpers-[0-9]*/**",
   "/package/admin/s6-portable-utils",
-  "/package/admin/s6-portable-utils-[0-9]*/*",
+  "/package/admin/s6-portable-utils-[0-9]*/**",
   "/package/admin/s6-rc",
-  "/package/admin/s6-rc-[0-9]*/*",
+  "/package/admin/s6-rc-[0-9]*/**",
   "/package/net/s6-networking",
-  "/package/net/s6-networking-[0-9]*/*",
+  "/package/net/s6-networking-[0-9]*/**",
   "/package/prog/skalibs",
-  "/package/prog/skalibs-[0-9]*/*",
+  "/package/prog/skalibs-[0-9]*/**",
   "/package/web/s6-dns",
-  "/package/web/s6-dns-[0-9]*/*",
+  "/package/web/s6-dns-[0-9]*/**",
   "/usr/local/bin/xomtra-env",
   "/usr/local/lib/python3.13/site-packages/README.txt",
   "/usr/local/lib/xomtra/ensure-databases.sh",
@@ -390,6 +400,7 @@ libraries = [
 ]
 clients = [
   "xomtra_ingest.analysis_store: psycopg2",
+  "xomtra_ingest.isolated: multiprocessing.connection",
   "xomtra_ingest.worker: psycopg2",
 ]
 tables = [

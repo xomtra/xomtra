@@ -3,7 +3,11 @@ item that is not on it fails. The file system of an image is given as a dict; th
 images themselves are examined in ci.yml."""
 
 import importlib.util
+import json
+import py_compile
 import re
+import subprocess
+import sys
 import tomllib
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -136,6 +140,14 @@ def register(mcp):
         (loose("usr/local/lib/python3.13/sitecustomize.py"), "sitecustomize.py is not"),
         (loose("usr/local/lib/python3.13/lib-dynload/sync.cpython-313.so"), "sync.cpython"),
         (loose("usr/local/bin/python-sync"), "python-sync is not"),
+        (loose("usr/local/lib/python3.13/json.sh"), "json.sh is not"),
+        (loose("usr/local/lib/python3.13/json.sync.py"), "json.sync.py is not"),
+        (loose("usr/local/lib/python3.13/lib-dynload/_ssl.sync.so"), "_ssl.sync.so is not"),
+        (loose("app/duckdb_extensions/v1/x/y/httpfs.duckdb_extension"), "x/y/httpfs"),
+        (loose("app/duckdb_extensions/v1/x/httpfs.duckdb_extension.py"), "extension.py"),
+        (add("hacore/m/9.sql", "install httpfs"), "SQL install is not"),
+        (add("hacore/cmdb.py", "from http.server import HTTPServer"), "http.server is not"),
+        (add("hacore/cmdb.py", "x = asyncio.start_server(f)"), "start_server is not"),
         (loose("usr/local/lib/python3.13/lib-dynload/xxsync.so"), "xxsync.so is not"),
         (add("hacore/m/9.sql", "COPY t TO 's3://x/a'"), "SQL s3 is not"),
         (loose("etc/sync", "#!/bin/sh"), "/etc/sync is not"),
@@ -150,6 +162,44 @@ def register(mcp):
 def test_an_unknown_item_fails(image: Image, plant: Callable[[Image], None], message: str) -> None:
     plant(image)
     assert [line for line in differences(image) if message in line]
+
+
+def test_a_compiled_file_is_what_its_source_compiles_to(image: Image, tmp_path: Path) -> None:
+    folder = f"{SITE}/hacore"
+    for name in ("__init__", "missing"):
+        image[f"{folder}/__pycache__/{name}.cpython-313.pyc"] = b""
+    _, found = contents.scan(image, image.__getitem__, LOCK)
+    beside = (f"/{folder}/__pycache__/__init__.cpython-313.pyc", f"/{folder}/__init__.py")
+    assert contents.compiled(image, found) == [beside]
+    assert any("missing.cpython-313.pyc is not" in line for line in differences(image))
+
+    source, other = tmp_path / "a.py", tmp_path / "b.py"
+    source.write_text("def f():\n    assert x\n", encoding="utf-8")
+    other.write_text("def f():\n    assert y\n", encoding="utf-8")
+    pairs = []
+    for name, text, level in (("a", source, 0), ("a.opt-1", source, 1), ("b", other, 0)):
+        path = str(tmp_path / f"{name}.pyc")
+        py_compile.compile(str(text), cfile=path, optimize=level)
+        pairs.append((path, str(source)))
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-I", "-S", "-c", contents.BYTECODE],
+        input=json.dumps(pairs),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert done.stdout == f"BYTECODE {json.dumps([str(tmp_path / 'b.pyc')])}\n"
+
+
+def test_the_limits_the_docs_name(image: Image) -> None:
+    """Kept on purpose (docs/releasing.md); a change here needs a change there."""
+    image[f"{SITE}/other-1.0.dist-info/METADATA"] = b"Name: httpx2"
+    image[f"{SITE}/other-1.0.dist-info/RECORD"] = b"httpx2/more.py,,\n"
+    image[f"{SITE}/httpx2/more.py"] = image["usr/bin/tar"] = b"import socket"
+    image["var/lib/dpkg/info/tar.list"] = b"/usr/bin/tar\n"
+    image["usr/local/lib/python3.13/json/more.py"] = b"import socket"
+    image["etc/more.conf"] = b"x = 1"
+    assert not [line for line in differences(image) if "more" in line or "tar" in line]
 
 
 def test_a_command_of_a_package_of_ours_is_listed(image: Image) -> None:

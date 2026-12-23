@@ -27,7 +27,6 @@ import tarfile
 import tempfile
 import tomllib
 from collections.abc import Iterator, Mapping
-from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
@@ -39,22 +38,26 @@ FORBIDDEN = re.compile(rb"comm[\W_]*vault|cvpysdk", re.IGNORECASE)
 # Imports that can bring data in; any other library outside the standard one is listed by name.
 CLIENTS = frozenset(
     """
-    socket http.client urllib.request ftplib imaplib poplib smtplib xmlrpc.client sqlite3
-    subprocess httpx httpx2 requests urllib3 aiohttp websockets psycopg psycopg2 asyncpg
-    pyodbc pymssql sqlalchemy fastmcp.Client fastmcp.client mcp.client
+    socket _socket ctypes socketserver http.server http.client urllib.request ftplib imaplib
+    poplib smtplib xmlrpc.client sqlite3 multiprocessing.connection subprocess httpx httpx2
+    requests urllib3 aiohttp websockets psycopg psycopg2 asyncpg pyodbc pymssql sqlalchemy
+    fastmcp.Client fastmcp.client mcp.client
     """.split()  # noqa: SIM905 - one word per name reads better
 )
 # Calls that reach out without such an import, and statements DuckDB reads elsewhere with.
 CALLS = frozenset(
     """
-    open_connection open_unix_connection create_connection create_subprocess_exec
-    create_subprocess_shell popen posix_spawn posix_spawnp execv execve execvp execvpe execl
-    execle execlp execlpe spawnv spawnve spawnvp spawnvpe spawnl spawnle spawnlp spawnlpe
+    open_connection open_unix_connection create_connection create_datagram_endpoint
+    create_subprocess_exec start_server start_unix_server create_subprocess_shell popen
+    posix_spawn posix_spawnp execv execve execvp execvpe execl execle execlp execlpe spawnv
+    spawnve spawnvp spawnvpe spawnl spawnle spawnlp spawnlpe
     """.split()  # noqa: SIM905 - one word per name reads better
 )
 SQL_CLIENT = re.compile(
     r"""\b(ATTACH|INSTALL|LOAD)\s+['"{\w]|(?i:\b(attach)\s+['"])|\b(\w+_scan)\s*\("""
-    r"""|(?i:\b(?:read_\w+\s*\(\s*\[?|FROM|TO)\s*['"](https?|s3|gcs|gs|r2|azure|az|abfss?|hf)://)"""
+    r"""|(?i:\b(install|load)\s+['"]?(?:httpfs|postgres|mysql|sqlite|aws|azure|iceberg|delta))"""
+    r"""|(?i:\b(?:read_\w+\s*\(\s*\[?|FROM|TO)\s*['"]"""
+    r"""(https?|s3|gcs|gs|r2|azure|az|abfss?|hf)://)"""
 )
 PACKAGES_DIR = re.compile(r"^(.*/(?:site|dist)-packages)/(.+)$")
 # Python itself, and the settings and records of the system. Their text is searched too.
@@ -74,10 +77,13 @@ SYSTEM_CODE = re.compile(
     r"var/lib/dpkg/info/|usr/sbin/policy-rc\.d$|usr/local/(?:lib/libpython3(?:\.\d+)?\.so(?:\.1\.0)?$"
     r"|bin/(?:python|idle|pydoc)3?(?:\.\d+)?(?:-config)?$)"
 )
-STDLIB = re.compile(r"usr/local/lib/python3\.\d+/((?:lib-dynload/)?)([^/.]+)")
+STDLIB = re.compile(
+    r"usr/local/lib/python3\.\d+/(?:(lib-dynload)/([^/.]+)\.cpython-3\d+-\w+-linux-gnu\.so"
+    r"|([^/.]+)(?:\.py|/.+)|(LICENSE)\.txt|(config-3)\.\d+-\w+-linux-gnu/.+)"
+)
 # In the directory of Python and not among the names of its modules.
 STDLIB_MORE = re.compile(
-    r"LICENSE|__hello__|__phello__|_sysconfigdata__linux_\w+-linux-gnu|config-3"
+    r"__hello__|__phello__|_sysconfigdata__linux_\w+-linux-gnu"
     r"|_(?:colorize|compression|opcode_metadata|pyrepl|android_support|apple_support|ios_support)"
 )
 DYNLOAD_MORE = re.compile(
@@ -108,9 +114,28 @@ async def main():
     found = {}
     for kind in ("tools", "resources", "resource_templates", "prompts"):
         items = await getattr(server, "list_" + kind)(run_middleware=False)
-        found[kind] = [str(getattr(i, "uri", None) or i.name) for i in items]
+        found[kind] = [
+            str(getattr(i, "uri", None) or getattr(i, "uri_template", None) or i.name)
+            for i in items
+        ]
     print("CONTENTS " + json.dumps(found))
 asyncio.run(main())
+"""
+# Runs in the image as well, only its Python can read them: the compiled files that differ
+# from what their source compiles to. Python would load them in its place.
+BYTECODE = """
+import importlib.util, json, marshal, re, sys
+different = []
+for compiled, source in json.load(sys.stdin):
+    level = re.search(r"\\.opt-(\\d)\\.pyc$", compiled)
+    with open(compiled, "rb") as file, open(source, "rb") as text:
+        data = file.read()
+        code = compile(
+            text.read(), source, "exec", dont_inherit=True, optimize=int(level[1]) if level else 0
+        )
+    if data[:4] != importlib.util.MAGIC_NUMBER or marshal.loads(data[16:]) != code:
+        different.append(compiled)
+print("BYTECODE " + json.dumps(different))
 """
 KINDS = ("files", "requires", "libraries", "clients", "tables", "registrations")
 type Items = dict[str, set[str]]
@@ -282,15 +307,20 @@ def distribution(files: Mapping[str, Any], read: Any) -> set[str]:
 def brought(path: str, content: bytes) -> bool:
     """Whether Python or the system put this file there without a package: by its place, and
     outside the places of their own code only while it is no code."""
-    module = STDLIB.match(path)
+    module = STDLIB.fullmatch(path)
     if module:
+        name = module[2] or module[3]
         more = DYNLOAD_MORE if module[1] else STDLIB_MORE
-        return module[2] in sys.stdlib_module_names or bool(more.fullmatch(module[2]))
+        return not name or name in sys.stdlib_module_names or bool(more.fullmatch(name))
     # On Alpine the install script of busybox makes the links to it, no record names them.
     busybox = content == b"/bin/busybox" and re.fullmatch(r"(?:usr/)?s?bin/[^/]+", path)
     if busybox or SYSTEM_CODE.match(path):
         return True
     return bool(SYSTEM.match(path)) and not (CODE.match(content) or CODE_NAME.search(path))
+
+
+def source_of(path: str) -> str:
+    return re.sub(r"__pycache__/([^/]+?)\.cpython-\d+(\.opt-\d)?\.pyc$", r"\1.py", path)
 
 
 def merged(path: str) -> str:
@@ -330,7 +360,7 @@ def scan(files: Mapping[str, Any], read: Any, lock: str) -> tuple[list[str], dic
     for path in files:
         match = PACKAGES_DIR.match(path)
         # Compiled files count as the source they stand for.
-        source = re.sub(r"__pycache__/([^/]+?)\.cpython-\d+(\.opt-\d)?\.pyc$", r"\1.py", path)
+        source = source_of(path)
         package = owner.get(path) or (owner.get(source) if source in files else None)
         if path in owner and package in found and match:
             own[path] = match[2]
@@ -359,11 +389,17 @@ def scan(files: Mapping[str, Any], read: Any, lock: str) -> tuple[list[str], dic
     return wrong, found | {"": {"loose": loose}}
 
 
+def matches(item: str, pattern: str) -> bool:
+    parts = {"**": ".*", "*": "[^/]*", "[0-9]": "[0-9]"}
+    regex = "".join(parts.get(p) or re.escape(p) for p in re.split(r"(\*\*?|\[0-9\])", pattern))
+    return bool(re.fullmatch(regex, item, re.DOTALL))
+
+
 def compare(what: str, found: set[str], allowed: list[str]) -> Iterator[str]:
-    """An entry with ``*`` is a pattern."""
+    """An entry with ``*`` is a pattern: ``*`` is a part of one name, ``**`` any path."""
     patterns = [a for a in allowed if "*" in a]
-    covered = {f for f in found if any(fnmatchcase(f, a) for a in patterns)}
-    used = {a for a in patterns if any(fnmatchcase(f, a) for f in found)}
+    covered = {f for f in found if any(matches(f, a) for a in patterns)}
+    used = {a for a in patterns if any(matches(f, a) for f in found)}
     for item in sorted(found - covered - set(allowed)):
         yield f"{what}: {item} is not on the list"
     for item in sorted(set(allowed) - found - used):
@@ -403,6 +439,29 @@ def docker(*args: str, **kwargs: Any) -> str:
     return str(done.stdout)
 
 
+def compiled(files: Mapping[str, Any], found: dict[str, Items]) -> list[tuple[str, str]]:
+    """The compiled files beside a source of ours, each with that source."""
+    modules = {name for items in found.values() for name in items.get("files", ())}
+    pairs = []
+    for path in files:
+        source = source_of(path)
+        match = PACKAGES_DIR.match(source)
+        listed = "/" + source in found[""]["loose"] or bool(match and match[2] in modules)
+        if source != path and source in files and listed:
+            pairs.append((f"/{path}", f"/{source}"))
+    return pairs
+
+
+def ask(reference: str, word: str, *python: str, **kwargs: Any) -> Any:
+    """What a program prints that runs with the Python of the image, without a network."""
+    run = ("run", "--rm", "--network", "none", "--entrypoint", "python")
+    answer = docker(*run, *(["--interactive"] if kwargs else []), reference, *python, **kwargs)
+    lines = [x for x in answer.splitlines() if x.startswith(word)]
+    if len(lines) != 1:
+        raise UnreadableError(f"no answer of the image ({word.strip()})")
+    return json.loads(lines[0].removeprefix(word))
+
+
 def examine(reference: str) -> tuple[list[str], dict[str, Items], dict[str, list[str]] | None]:
     lock = (ROOT / "uv.lock").read_text(encoding="utf-8")
     container = docker("create", reference, "none").strip()
@@ -433,13 +492,13 @@ def examine(reference: str) -> tuple[list[str], dict[str, Items], dict[str, list
         wrong.append("the settings of the image name what is forbidden")
     if not files:
         raise UnreadableError("the image has no files")
+    if pairs := compiled(files, found):
+        python = ("-I", "-S", "-c", BYTECODE)
+        different = ask(reference, "BYTECODE ", *python, input=json.dumps(pairs), timeout=300)
+        wrong += [f"{path}: compiled from another source" for path in different]
     if "xomtra-mcp" not in found:
         return wrong, found, None
-    run = ("run", "--rm", "--network", "none", "--entrypoint", "python", reference, "-c", PROBE)
-    lines = [x for x in docker(*run, timeout=120).splitlines() if x.startswith("CONTENTS ")]
-    if len(lines) != 1:
-        raise UnreadableError("the MCP server did not say what it registers")
-    return wrong, found, json.loads(lines[0].removeprefix("CONTENTS "))
+    return wrong, found, ask(reference, "CONTENTS ", "-c", PROBE, timeout=120)
 
 
 def main() -> int:

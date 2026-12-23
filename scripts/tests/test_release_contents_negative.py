@@ -467,6 +467,7 @@ PYTHON = "usr/local/lib/python3.13"
         (f"{PYTHON}/json2.py", b""),
         (f"{PYTHON}/lib-dynload/backups.cpython-313-x86_64-linux-gnu.so", b""),
         (f"{PYTHON}/lib-dynload/__hello__.py", b""),
+        (f"{PYTHON}/lib-dynload/__hello__.cpython-313-x86_64-linux-gnu.so", b""),
         ("usr/local/bin/python-sync", b""),
         ("usr/local/bin/python3.13-sync", b""),
         ("usr/local/lib/libpython-sync.so", b""),

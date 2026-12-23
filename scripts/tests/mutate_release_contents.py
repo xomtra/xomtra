@@ -38,14 +38,14 @@ FAULTS = [
     (
         SCRIPT,
         "every module name of Python's directory",
-        "return module[2] in sys.stdlib_module_names or bool(more.fullmatch(module[2]))",
+        "return not name or name in sys.stdlib_module_names or bool(more.fullmatch(name))",
         "return True",
     ),
     (
         SCRIPT,
         "the start of a module name is enough",
-        "bool(more.fullmatch(module[2]))",
-        'module[2].startswith("json")',
+        "bool(more.fullmatch(name))",
+        'name.startswith("json")',
     ),
     (
         SCRIPT,
@@ -84,7 +84,7 @@ FAULTS = [
     (SCRIPT, "attach in capitals only", "|(?i:\\b(attach)\\s+['\"])", ""),
     (SCRIPT, "other clouds are not seen", "s3|gcs|gs|", "s3|gs|"),
     (SCRIPT, "exec in place is not seen", "execve execvp execvpe", "execve execvpe"),
-    (SCRIPT, "spawn is not seen", "popen posix_spawn posix_spawnp", "popen posix_spawnp"),
+    (SCRIPT, "spawn is not seen", "    posix_spawn posix_spawnp", "    posix_spawnp"),
     (SCRIPT, "the scan's violations are dropped", "    wrong += check(", "    wrong = check("),
     (
         SCRIPT,
@@ -160,8 +160,8 @@ FAULTS = [
         'if function in ("import_module", "__import__"):',
         'if function in ("import_module",):',
     ),
-    (SCRIPT, "sockets are no client", "    socket http.client", "    http.client"),
-    (SCRIPT, "other programs are no client", "    subprocess httpx httpx2", "    httpx httpx2"),
+    (SCRIPT, "sockets are no client", "    socket _socket", "    _socket"),
+    (SCRIPT, "other programs are no client", "connection subprocess httpx", "connection httpx"),
     (
         SCRIPT,
         "tables in f-strings are not seen",
@@ -205,10 +205,10 @@ FAULTS = [
     (
         SCRIPT,
         "a missing answer is empty",
-        '        raise UnreadableError("the MCP server did not say what it registers")',
+        '        raise UnreadableError(f"no answer of the image ({word.strip()})")',
         (
             '        kinds = ("tools", "resources", "resource_templates", "prompts")\n'
-            "        return wrong, found, dict.fromkeys(kinds, [])"
+            "        return dict.fromkeys(kinds, [])"
         ),
     ),
     (
@@ -327,19 +327,19 @@ FAULTS = [
     (
         SCRIPT,
         "one pattern covers everything",
-        "covered = {f for f in found if any(fnmatchcase(f, a) for a in patterns)}",
+        "covered = {f for f in found if any(matches(f, a) for a in patterns)}",
         "covered = found if patterns else set()",
     ),
     (
         SCRIPT,
         "a pattern anywhere in the path",
-        "covered = {f for f in found if any(fnmatchcase(f, a) for a in patterns)}",
-        'covered = {f for f in found if any(fnmatchcase(f, "*" + a) for a in patterns)}',
+        "covered = {f for f in found if any(matches(f, a) for a in patterns)}",
+        'covered = {f for f in found if any(matches(f, "**" + a) for a in patterns)}',
     ),
     (
         SCRIPT,
         "a pattern without a file is fine",
-        "used = {a for a in patterns if any(fnmatchcase(f, a) for f in found)}",
+        "used = {a for a in patterns if any(matches(f, a) for f in found)}",
         "used = set(patterns)",
     ),
     (

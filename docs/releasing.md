@@ -116,13 +116,15 @@ The tag `main` moves only after the check and the signature. When the check stop
 wanted change, for example a new module, add the line it prints; the maintainer approves
 the list as its code owner.
 
-The list shows that something was added, not what a listed file does. A change inside a
+A compiled file of ours must be what the Python of the image compiles its source to. The
+list shows that something was added, not what a listed file does. A change inside a
 listed file is left to the review of the pull request unless it adds an item of a kind
 the list has. So are the content of a listed loose file, a library in `uv.lock` that
 only a library of others needs, the packages of the distribution, code inside the
 packages of others or of Python, compressed files, settings and records where the system
 keeps its own, and files that a later layer of the image deletes. `aarch64` is examined
-only after the merge, before the signature.
+only after the merge, before the signature. Each such change is a change of a
+Dockerfile, of `uv.lock` or of a listed file, in a pull request the maintainer approves.
 
 ### Risk evidence in the release pull request (ADR 144)
 

@@ -781,6 +781,7 @@ jobs:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
+      # One digest per image name: the two architectures of the add-on have a name each.
       - name: Tag the examined digest
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
