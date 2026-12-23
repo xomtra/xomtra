@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).parents[3]
+Fault = tuple[str, str, str]  # the file, its text and what stands there instead
 CLIENT, CONTRACT = "spike/commvault/client.py", "spike/common/contract.py"
 SIGNED = "spike/common/signed.py"
 TESTS = [
@@ -164,7 +165,7 @@ FAULTS = [
 ]
 
 
-def run(fault: tuple[str, str, str] | None) -> str:
+def run(fault: Fault | None, tests: list[str]) -> str:
     """'' when the tests saw the fault (or passed without one), else what went wrong."""
     with tempfile.TemporaryDirectory() as folder:
         copy = Path(folder)
@@ -176,7 +177,9 @@ def run(fault: tuple[str, str, str] | None) -> str:
             if old not in text:
                 return "does not apply"
             (copy / name).write_text(text.replace(old, new, 1))
-        command = [sys.executable, "-m", "pytest", "-x", "-q", "-o", "pythonpath=.", *TESTS]
+        # A folder of its own: runs at once change the rights of the one they would share.
+        own = f"--basetemp={copy / 'tmp'}"
+        command = [sys.executable, "-m", "pytest", "-x", "-q", own, "-o", "pythonpath=.", *tests]
         result = subprocess.run(command, cwd=copy, capture_output=True, text=True, check=False)  # noqa: S603
         if fault is None:
             return "" if result.returncode == 0 else result.stdout
@@ -185,18 +188,18 @@ def run(fault: tuple[str, str, str] | None) -> str:
         return "" if result.returncode == 1 else "survives"
 
 
-def main() -> int:
-    if broken := run(None):
+def main(faults: list[Fault], tests: list[str]) -> int:
+    if broken := run(None, tests):
         print(broken)
         return 1
     with ThreadPoolExecutor(4) as pool:
-        results = list(pool.map(run, FAULTS))
-    for (name, old, new), result in zip(FAULTS, results, strict=True):
+        results = list(pool.map(lambda fault: run(fault, tests), faults))
+    for (name, old, new), result in zip(faults, results, strict=True):
         if result:
             print(f"{result}: {name}: {old!r} -> {new!r}")
-    print(f"{results.count('')} of {len(FAULTS)} faults seen")
+    print(f"{results.count('')} of {len(faults)} faults seen")
     return 0 if not any(results) else 1
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(FAULTS, TESTS))
