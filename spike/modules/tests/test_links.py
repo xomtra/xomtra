@@ -1,0 +1,132 @@
+"""M17 and D10 against the planted links and differences, and against hard cases."""
+
+import json
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import duckdb
+import pytest
+
+from spike.modules.links import link, reconcile
+from spike.synth import Shape, make
+
+
+@pytest.fixture
+def db() -> Iterator[duckdb.DuckDBPyConnection]:
+    with duckdb.connect() as connection:
+        yield connection
+
+
+def small(db: duckdb.DuckDBPyConnection, clients: list[Any], items: list[Any]) -> None:
+    """Clients as (id, host name, address), items as (id, full name, name, address)."""
+    db.execute(
+        "CREATE TABLE clients (client_id BIGINT, host_name VARCHAR, ip VARCHAR, "
+        "display_name VARCHAR, os VARCHAR, owner VARCHAR)"
+    )
+    db.execute(
+        "CREATE TABLE items (ci_id VARCHAR, fqdn VARCHAR, name VARCHAR, ip VARCHAR, "
+        "os VARCHAR, owner VARCHAR, status VARCHAR, backup_required BOOLEAN)"
+    )
+    for row in clients:
+        db.execute("INSERT INTO clients VALUES (?, ?, ?, NULL, 'x', 'somebody')", row)
+    for row in items:
+        db.execute("INSERT INTO items VALUES (?, ?, ?, ?, ' X', 'other', 'active', true)", row)
+
+
+def pairs(found: list[dict[str, Any]], state: str) -> set[tuple[int, str]]:
+    return {(r["client_id"], r["ci_id"]) for r in found if r["state"] == state}
+
+
+@pytest.mark.parametrize("seed", range(1, 9))
+def test_planted_links_and_differences(
+    db: duckdb.DuckDBPyConnection, tmp_path: Path, seed: int
+) -> None:
+    data = make(Shape(seed=seed))
+    for name, rows in (
+        ("clients", data["commcell"]["clients"]),
+        ("items", data["cmdb"]["items"]),
+    ):
+        file = tmp_path / f"{name}.json"
+        file.write_text("\n".join(map(json.dumps, rows)))
+        db.execute(f"CREATE TABLE {name} AS SELECT * FROM read_json('{file}', sample_size=-1)")
+    truth = data["truth"]
+    by_address = {(t["client_id"], t["ci_id"]) for t in truth["links"] if t["key"] == "ip"}
+    everything = {(t["client_id"], t["ci_id"]) for t in truth["links"]}
+
+    found = link(db)
+    assert pairs(found, "linked") == everything - by_address
+    assert pairs(found, "proposed") == by_address
+
+    planted = {
+        (f["kind"], f.get("client_id"), f.get("ci_id"), f.get("attribute"))
+        for f in truth["findings"]
+    }
+    assert {tuple(r.values()) for r in reconcile(db)} == planted
+
+    confirmed = link(db, [(client, ci, True) for client, ci in by_address])
+    assert pairs(confirmed, "linked") == everything
+    assert {tuple(r.values()) for r in reconcile(db)} == planted
+
+
+def test_the_same_short_name_in_another_domain_is_another_server(
+    db: duckdb.DuckDBPyConnection,
+) -> None:
+    small(
+        db,
+        [(1, "web.a.example.org", "192.0.2.1")],
+        [("CI1", "web.b.example.org", None, "192.0.2.2")],
+    )
+    assert link(db) == []
+    assert {r["kind"] for r in reconcile(db)} == {"client_without_ci", "ci_without_backup"}
+
+
+def test_two_that_fit_as_well_are_left_to_a_person(db: duckdb.DuckDBPyConnection) -> None:
+    small(
+        db,
+        [(1, "Web.example.org.", "192.0.2.1"), (2, "db.example.org", "192.0.2.2")],
+        [
+            ("CI1", "web.example.org", None, None),
+            ("CI2", "WEB.example.org ", None, None),
+            ("CI3", "db.example.org", None, None),
+        ],
+    )
+    found = link(db)
+    assert pairs(found, "proposed") == {(1, "CI1"), (1, "CI2")}
+    assert pairs(found, "linked") == {(2, "CI3")}
+    assert {r["kind"] for r in reconcile(db)} == {"attribute_differs"}
+
+    found = link(db, [(1, "CI1", False)])
+    assert pairs(found, "linked") == {(1, "CI2"), (2, "CI3")}
+    found = link(db, [(1, "CI1", True)])
+    assert pairs(found, "linked") == {(1, "CI1"), (2, "CI3")}
+
+
+def test_a_value_that_many_have_proves_nothing(db: duckdb.DuckDBPyConnection) -> None:
+    small(
+        db,
+        [(n, f"host-{n}.example.org", "127.0.0.1") for n in range(6)],
+        [("CI1", "other.example.org", None, "127.0.0.1")],
+    )
+    assert link(db) == []
+
+
+def test_an_address_as_a_name_is_no_name(db: duckdb.DuckDBPyConnection) -> None:
+    small(
+        db,
+        [(1, "192.0.2.1", None), (2, None, None), (3, "", " ")],
+        [("CI1", None, "192.0.2.77", None), ("CI2", None, None, None), ("CI3", "", "", "")],
+    )
+    assert link(db) == []
+
+
+def test_a_finding_names_the_attribute_and_no_value(db: duckdb.DuckDBPyConnection) -> None:
+    small(
+        db,
+        [(1, "a.example.org", None)],
+        [("CI1", "a.example.org", None, "192.0.2.1")],
+    )
+    link(db)
+    assert reconcile(db) == [
+        {"kind": "attribute_differs", "client_id": 1, "ci_id": "CI1", "attribute": "owner"}
+    ]
