@@ -17,6 +17,8 @@ image, add-on or archive contains it and nothing of the product imports it
   (`episodes.py`), success and RPO of backup jobs (`jobs.py`), links between clients and the
   CMDB and what differs (`links.py`), the columns of an unknown source and how its tables
   hang together (`profile.py`).
+- `server/` answers over MCP from the stored rows: views made from the contracts, one role
+  for each source and one for both, every call audited. The roles are in `policy.yaml`.
 
 Nothing here comes from a real installation: names are under `example.org`, addresses are
 documentation ranges. Report definitions and the mapping to the tables of a vendor are not

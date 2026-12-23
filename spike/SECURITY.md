@@ -24,11 +24,11 @@ they protect and must be tested before real data is read.
 | A stolen token starts operations | an account that may only read the chosen reports, checked in a lab before real data | planned |
 | Forged or damaged answers of a source | checked against a contract: a missing column or a wrong type refuses the whole pull, an unknown column is dropped and reported; size, time and rows are limited | in place |
 | A report changed on the server | its definition is compared with a signed list before it is read | planned |
-| Text of a source steers a model (prompt injection) | texts are data in marked fields, instructions come only from the server; no tool acts on them | planned |
-| Access across the sources | a joined result needs access to both sources | planned |
+| Text of a source steers a model (prompt injection) | fields with texts are listed in each answer, instructions come only from the server; no tool acts on them | in place, not measured with a model |
+| Access across the sources | a joined result needs access to both sources, checked in the role and again in the tool | in place |
 | The password of a database reaches another host | TLS with a verified certificate and name, only SCRAM, no setting from the environment weakens it | in place |
 | Secrets among the data | a column next to a secret is dropped when a report is read, and never asked of a database | in place |
-| A column nobody understands is shown | a column without a confirmed meaning is shown to nobody; the contract marks it, the server has to follow | planned |
+| A column nobody understands is shown | a column without a confirmed meaning is shown to nobody; the views of the server have only confirmed columns that are no personal data | in place |
 | Data kept too long | raw 30 days, cleaned 365 days, from the tables and the files (ADR 140) | in place, the daily run is planned |
 | Data left after the spike | the whole lake is deleted within 30 days of the decision (ADR 140) | planned |
 | Mixing with a home installation | an installation of its own with its own lake, secrets and tokens, no public access | planned |
