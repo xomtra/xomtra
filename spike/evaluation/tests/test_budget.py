@@ -1,8 +1,9 @@
+import json
 from pathlib import Path
 
 import pytest
 
-from spike.evaluation.budget import NANO, BudgetExceeded, Ledger, Usage, cost
+from spike.evaluation.budget import HEADER, NANO, BudgetExceeded, Ledger, Usage, cost
 from spike.evaluation.criteria import load
 
 HAIKU = "claude-haiku-5-5"
@@ -22,7 +23,7 @@ def test_cost_by_the_price_list() -> None:
 
 
 def test_the_limit_of_a_phase_and_of_all(tmp_path: Path) -> None:
-    ledger = Ledger(tmp_path / "ledger", BUDGET)
+    ledger = Ledger.create(tmp_path / "ledger", BUDGET)
     first = ledger.reserve("pilot", 1 * NANO)
     with pytest.raises(BudgetExceeded):
         ledger.reserve("pilot", 1)
@@ -36,7 +37,7 @@ def test_the_limit_of_a_phase_and_of_all(tmp_path: Path) -> None:
 
 def test_a_request_without_an_answer_stays_at_its_highest_price(tmp_path: Path) -> None:
     path = tmp_path / "ledger"
-    Ledger(path, BUDGET).reserve("pilot", 600_000_000)
+    Ledger.create(path, BUDGET).reserve("pilot", 600_000_000)
     again = Ledger(path, BUDGET)  # after a crash
     assert again.spent("pilot") == 600_000_000
     with pytest.raises(BudgetExceeded):
@@ -55,6 +56,6 @@ def test_a_request_without_an_answer_stays_at_its_highest_price(tmp_path: Path) 
 )
 def test_a_damaged_ledger_stops_the_run(tmp_path: Path, line: str) -> None:
     path = tmp_path / "ledger"
-    path.write_text(line + "\n", encoding="utf-8")
+    path.write_text(json.dumps(HEADER) + "\n" + line + "\n", encoding="utf-8")
     with pytest.raises((ValueError, KeyError)):
         Ledger(path, BUDGET)

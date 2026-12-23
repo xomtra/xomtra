@@ -8,7 +8,16 @@ from typing import Any
 
 import pytest
 
-from spike.evaluation.budget import LONG_PROMPT, NANO, PRICES, BudgetExceeded, Ledger, Usage, cost
+from spike.evaluation.budget import (
+    HEADER,
+    LONG_PROMPT,
+    NANO,
+    PRICES,
+    BudgetExceeded,
+    Ledger,
+    Usage,
+    cost,
+)
 from spike.evaluation.criteria import load
 from spike.evaluation.harness import MAX_OUTPUT
 
@@ -28,7 +37,7 @@ def lines(path: Path) -> list[dict[str, Any]]:
 
 def test_the_limits_are_those_of_the_decision(path: Path) -> None:
     """5 USD in all, 1 for the pilot, 3.50 for the test runs; half a dollar is never spent."""
-    ledger = Ledger(path, BUDGET)
+    ledger = Ledger.create(path, BUDGET)
     with pytest.raises(BudgetExceeded):
         ledger.reserve("pilot", NANO + 1)
     with pytest.raises(BudgetExceeded):
@@ -42,7 +51,7 @@ def test_the_limits_are_those_of_the_decision(path: Path) -> None:
 
 
 def test_what_one_phase_leaves_is_not_for_the_other(path: Path) -> None:
-    ledger = Ledger(path, BUDGET)
+    ledger = Ledger.create(path, BUDGET)
     ledger.reserve("test_runs", 7 * NANO // 2)
     with pytest.raises(BudgetExceeded):
         ledger.reserve("test_runs", 1)
@@ -54,7 +63,7 @@ def test_what_one_phase_leaves_is_not_for_the_other(path: Path) -> None:
 
 def test_the_total_holds_when_the_phases_would_allow_more(path: Path) -> None:
     wide = BUDGET.model_copy(update={"pilot": 5.0, "test_runs": 5.0})
-    ledger = Ledger(path, wide)
+    ledger = Ledger.create(path, wide)
     ledger.reserve("pilot", 4 * NANO)
     with pytest.raises(BudgetExceeded):
         ledger.reserve("test_runs", NANO // 2 + 1)
@@ -62,7 +71,7 @@ def test_the_total_holds_when_the_phases_would_allow_more(path: Path) -> None:
 
 
 def test_a_refused_request_leaves_no_trace(path: Path) -> None:
-    ledger = Ledger(path, BUDGET)
+    ledger = Ledger.create(path, BUDGET)
     ledger.reserve("pilot", NANO)
     before = path.read_bytes()
     with pytest.raises(BudgetExceeded):
@@ -81,20 +90,28 @@ def test_the_booking_is_on_disk_before_the_number_is_given(
         real(number)
         synced.append(path.read_bytes())
 
+    ledger = Ledger.create(path, BUDGET)
     monkeypatch.setattr(os, "fsync", fsync)
-    Ledger(path, BUDGET).reserve("pilot", 7)
-    assert [json.loads(data) for data in synced] == [{"id": 0, "phase": "pilot", "nano_usd": 7}]
+    ledger.reserve("pilot", 7)
+    assert [json.loads(data.splitlines()[-1]) for data in synced] == [
+        {"id": 0, "phase": "pilot", "nano_usd": 7}
+    ]
 
 
-def test_a_disk_that_fails_gives_no_number(path: Path) -> None:
-    ledger = Ledger(path, BUDGET)
-    path.mkdir()  # the file cannot be opened
-    with pytest.raises(OSError, match="directory"):
+def test_a_disk_that_fails_gives_no_number(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger = Ledger.create(path, BUDGET)
+
+    def full(_number: int) -> None:
+        raise OSError("no space left")
+
+    monkeypatch.setattr(os, "fsync", full)
+    with pytest.raises(OSError, match="no space"):
         ledger.reserve("pilot", 7)
     assert ledger.spent() == 7  # never less than what may have been booked
 
 
 def test_a_request_without_an_answer_counts_after_every_restart(path: Path) -> None:
+    Ledger.create(path, BUDGET)
     for n in range(5):
         ledger = Ledger(path, BUDGET)
         assert ledger.spent("pilot") == n * NANO // 5
@@ -106,7 +123,7 @@ def test_a_request_without_an_answer_counts_after_every_restart(path: Path) -> N
 def test_restarts_change_nothing(path: Path) -> None:
     """Any order of bookings and prices, with a restart at any point, gives the same sum."""
     chance = random.Random(362)  # noqa: S311 - not for security
-    ledger, want = Ledger(path, BUDGET), dict[int, tuple[str, int]]()
+    ledger, want = Ledger.create(path, BUDGET), dict[int, tuple[str, int]]()
     open_numbers: list[int] = []
     for _ in range(300):
         if chance.random() < 0.3:
@@ -127,12 +144,12 @@ def test_restarts_change_nothing(path: Path) -> None:
     again = Ledger(path, BUDGET)
     for phase in ("pilot", "test_runs"):
         expected = sum(amount for name, amount in want.values() if name == phase)
-        assert again.spent(phase) == expected  # type: ignore[arg-type]
+        assert again.spent(phase) == expected
 
 
 def test_a_file_cut_at_any_byte_never_forgets_an_older_booking(path: Path) -> None:
     """A crash while writing: the run stops, or it knows at least what was booked before."""
-    ledger = Ledger(path, BUDGET)
+    ledger = Ledger.create(path, BUDGET)
     first = ledger.reserve("pilot", 900)
     ledger.settle(first, 400)
     start = path.stat().st_size
@@ -172,7 +189,7 @@ def test_a_file_cut_at_any_byte_never_forgets_an_older_booking(path: Path) -> No
     ],
 )
 def test_other_damage_stops_the_run(path: Path, content: bytes) -> None:
-    path.write_bytes(content)
+    path.write_bytes(json.dumps(HEADER).encode() + b"\n" + content)
     with pytest.raises((ValueError, KeyError, TypeError, OverflowError)):
         Ledger(path, BUDGET)
 

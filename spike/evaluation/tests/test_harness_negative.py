@@ -125,7 +125,7 @@ def fake() -> Fake:
 
 @pytest.fixture
 def ledger(tmp_path: Path) -> Ledger:
-    return Ledger(tmp_path / "ledger", CRITERIA.budget_usd)
+    return Ledger.create(tmp_path / "ledger", CRITERIA.budget_usd)
 
 
 async def answer(fake: Fake, model: FakeModel, ledger: Ledger, **more: Any) -> Transcript:
@@ -141,9 +141,9 @@ async def answer(fake: Fake, model: FakeModel, ledger: Ledger, **more: Any) -> T
 async def test_the_fake_server_is_a_branch(fake: Fake) -> None:
     async with fake.branch() as branch:
         assert {tool["name"] for tool in branch.tools} == A0.tools
-    # The check itself tried every view the branch must not read, and no other.
+    # The check itself tried every view, also those the branch may read.
     asked = {word for _, sql in fake.seen for word in sql.split()} & KNOWN_VIEWS
-    assert asked == KNOWN_VIEWS - A0.views
+    assert asked == KNOWN_VIEWS
 
 
 @pytest.mark.parametrize(
