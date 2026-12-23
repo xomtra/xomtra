@@ -27,7 +27,7 @@ from hacore import (
     weather,
 )
 from hacore.client import HAClient
-from hacore.data_account import check_data_account
+from hacore.data_account import DataAccountError, data_connection
 from hacore.edition import edition_from_env
 from xomtra_ingest import analysis_store, transform
 from xomtra_ingest.settings import IngestSettings
@@ -123,10 +123,9 @@ def _with_ha[T](
 
     async def run() -> T:
         with open_lake() as con:
-            async with HAClient(url, token) as ha:
+            async with data_connection(url, token) as ha:
                 # Nothing of another Home Assistant instance reaches the lake (ADR 096).
                 await ha_instance.verify_connection(gate, ha, url)
-                await check_data_account(ha, url)
                 return await fn(ha, con)
 
     return asyncio.run(run())
@@ -238,7 +237,7 @@ def sync_outside_temperature(settings: IngestSettings | None = None) -> dict[str
         with open_lake() as con:
             days = max(s.correlation_windows_days) + 1
             result = weather.sync(con, lat, lon, days=days, fetch=fetch)
-    except (OSError, ValueError, KeyError) as err:  # network, HTTP, JSON, config
+    except (OSError, ValueError, KeyError, DataAccountError) as err:  # network, JSON, config
         logger.warning("Open-Meteo archive not updated: %s", err)
         return {"error": str(err)}
     return result.as_dict()

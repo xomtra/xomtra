@@ -5,16 +5,6 @@ from collections.abc import Collection
 
 import pytest
 
-from hacore import data_account
-
-
-@pytest.fixture(autouse=True)
-def _data_account_warning_not_rate_limited(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The data-account warning is logged at most once an hour per process (ADR 126 D);
-    each test starts as a fresh process would."""
-    monkeypatch.setattr(data_account, "_last_warning", None)
-
-
 # Seconds of the slowest test files in CI (2026-12); every other file counts as 4. Only
 # the balance of the parts depends on them: a missing or old number loses no test.
 SLOW_FILES = {

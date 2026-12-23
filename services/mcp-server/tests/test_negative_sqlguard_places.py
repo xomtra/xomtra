@@ -79,6 +79,8 @@ ENGINE = {
     ("data.py", "hacore.lake.connect_local"),
     ("data.py", "hacore.lake.sql_literal"),
     ("ha_auth.py", "hacore.HAClient"),
+    # The checked connection with the data token (ADR 126 D), an HAClient of Home Assistant.
+    ("ha_auth.py", "hacore.data_account.data_connection"),
     ("ha_auth.py", "hacore.errors.HAAuthError"),
     ("ha_auth.py", "hacore.errors.HAError"),
 }

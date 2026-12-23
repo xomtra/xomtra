@@ -85,6 +85,11 @@ SIGN_IN_COMMAND = "auth/delete_refresh_token"
 SUBSCRIBABLE_EVENTS: frozenset[str] = frozenset({"state_changed"})
 
 
+#: Commands sent without asking the guard of the connection first: the question the guard
+#: itself asks, and the end of a subscription, which reads nothing.
+UNGUARDED: frozenset[str] = frozenset({"auth/current_user", "unsubscribe_events"})
+
+
 def check_command(message: JSON, *, sign_in: bool = False) -> None:
     """Raise :class:`HACommandNotAllowedError` unless ``message`` is an allowed read (or,
     with ``sign_in``, the revocation of the session of the person signing in)."""
@@ -163,6 +168,9 @@ class HAClient:
         self._subscriptions: dict[int, EventCallback] = {}
         self._background: set[asyncio.Task[None]] = set()
         self.ha_version: str | None = None
+        #: Awaited before every command except :data:`UNGUARDED`; an error it raises keeps
+        #: the command from being sent (hacore.data_account).
+        self.guard: Callable[[], Awaitable[None]] | None = None
 
     # -- lifecycle -------------------------------------------------------------------
 
@@ -307,6 +315,8 @@ class HAClient:
         self._check_command(message, sign_in=sign_in)
         if not self.connected or self._ws is None:
             raise HAConnectionError("Not connected to Home Assistant")
+        if message["type"] not in UNGUARDED:
+            await self.check()
         msg_id = next(self._ids)
         if subscription is not None:
             # Register before sending so that no early event is lost.
@@ -328,6 +338,11 @@ class HAClient:
             # Only the command name: a payload could hold anything.
             logger.warning("Refused to send %r to Home Assistant (read only)", message.get("type"))
             raise
+
+    async def check(self) -> None:
+        """Run the guard of the connection, if it has one."""
+        if self.guard is not None:
+            await self.guard()
 
     async def send_command(self, command_type: str, **payload: Any) -> Any:
         """Send a command and return its ``result`` payload."""
