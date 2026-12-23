@@ -29,7 +29,8 @@ they protect and must be tested before real data is read.
 | Access across the sources | a joined result needs access to both sources | planned |
 | Secrets among the data | a column next to a secret is dropped when a report is read | in place |
 | A column nobody understands is shown | a column without a confirmed meaning is shown to nobody; the contract marks it, the server has to follow | planned |
-| Data kept too long | raw 30 days, cleaned 365 days, deleted after the spike (ADR 140) | planned |
+| Data kept too long | raw 30 days, cleaned 365 days, from the tables and the files (ADR 140) | planned: the deletion is written and tested, nothing runs it daily yet |
+| Data left after the spike | the whole lake is deleted within 30 days of the decision (ADR 140) | planned |
 | Mixing with a home installation | an installation of its own with its own lake, secrets and tokens, no public access | planned |
 
 ## Rules for changes
