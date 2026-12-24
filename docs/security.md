@@ -360,8 +360,8 @@ The layers keep different things, so they do not all stand in for one another:
 
 1. **SQL guard** (`sqlguard.py`, sqlglot): exactly one statement, only `SELECT`, set
    operations and CTEs, only views the role may read, no functions that read files or the
-   network, run SQL from a string or expose configuration and secrets; the query is
-   re-rendered with a row limit. A CTE name counts only where the CTE is in scope (its
+   network, run or plan SQL from a string, or expose configuration, secrets, the engine's
+   catalog or the statistics of a whole table; the query is re-rendered with a row limit. A CTE name counts only where the CTE is in scope (its
    query's body, later CTEs of the same `WITH`, the recursive part of `WITH RECURSIVE`);
    any other use of that name must be a permitted view, and CTEs cannot take the names of
    DuckDB's catalog views (`duckdb_*`, `sqlite_*`, `pg_*`, `information_schema`).
@@ -379,8 +379,10 @@ Each query has a timeout (`XOMTRA_QUERY_TIMEOUT_SECONDS`).
 ### One layer between roles (accepted risk)
 
 The maintainer accepted on 2026-12-23 for the data of Home Assistant: that a role reads
-only its own rows and columns through `query_sql` rests on the SQL guard alone. No way
-around it is known.
+only its own rows and columns through `query_sql` rests on the SQL guard alone. Up to
+0.18.0 the guard let through functions that went around it: `json_serialize_plan`,
+`pg_get_viewdef`, `stats` and `bitstring_agg` (fixed in 0.18.1, see the changelog). No other
+way around it is known.
 
 Limit of impact: only a signed-in caller whose role has the tool `query_sql` can reach
 it. A fault in the guard could show such a caller what the role hides: with the role
@@ -421,7 +423,7 @@ show them only through the engine:
 | Place | What keeps them from a caller | Test |
 |---|---|---|
 | `build_data`, which reads them from the environment | no tool returns them; who reads them is pinned, and no module reads the environment past it | `test_who_reads_the_settings_and_calls_query_sql_is_pinned`, `test_nothing_else_reads_the_settings_from_the_environment` |
-| the open connection in DuckDB | the guard refuses every table function of the installed DuckDB, and each other function with a risky name is refused or reviewed, also after an update of DuckDB | `test_every_table_function_is_refused_in_from`, `test_core_functions_with_risky_names_are_denied_or_reviewed`, `test_lake_connection_functions_are_denied_or_reviewed` |
+| the open connection in DuckDB | the guard refuses every table function of the installed DuckDB, and each other function with a risky name is refused or reviewed, also after an update of DuckDB; an independent test runs the accepted functions with arguments of many types in two installations that differ only in what the role may not see, and none answers differently | `test_no_accepted_function_depends_on_what_is_hidden` (independent), `test_macros_that_read_the_catalog_are_refused`, `test_every_table_function_is_refused_in_from`, `test_core_functions_with_risky_names_are_denied_or_reviewed`, `test_lake_connection_functions_are_denied_or_reviewed` |
 
 The admin GUI is another service behind the admin sign-in, not reachable through MCP and not
 part of this risk. The same tests pin which of its functions open the lake. Those that take
