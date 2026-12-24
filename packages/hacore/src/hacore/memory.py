@@ -40,6 +40,13 @@ DEFAULT_JOB_RESERVE_MIB = 1344
 # A machine sold as 8 GB shows about 7.6-7.8 GiB in MemTotal.
 MIN_HOST_MIB = {"full": 7500, "lite": 3600}
 
+# DuckDB in the nightly analysis (ADR 164): its own limit, and what the process needs on
+# top of it (largest measured excess over the limit, 631 MiB, + 25 %).
+ANALYSIS_DUCKDB_ENV = "XOMTRA_ANALYSIS_DUCKDB_MEMORY_LIMIT"
+DEFAULT_ANALYSIS_DUCKDB = "1GiB"
+ANALYSIS_OVERHEAD_MIB = 832
+MIN_ANALYSIS_DUCKDB_MIB = 512
+
 _reported: set[tuple[str, int]] = set()  # lowered DuckDB limits already logged
 
 
@@ -154,6 +161,46 @@ def cap_lake_settings[S](settings: S, edition: str) -> S:
     if capped == configured:
         return settings
     return dataclasses.replace(settings, memory_limit=capped)  # type: ignore[type-var]
+
+
+class AnalysisMemoryError(RuntimeError):
+    """The container's limit is too small for the nightly analysis (ADR 164 point 4)."""
+
+
+def _size_mib(value: str) -> float:
+    """Unknown sizes count as unlimited, so that any bound applies (fail closed)."""
+    try:
+        return parse_size_mib(value, minimum=0)
+    except ValueError:
+        return float("inf")
+
+
+def analysis_duckdb_limit(general: str, own: str, process_mib: int | None) -> str:
+    """The DuckDB ``memory_limit`` of the nightly analysis (ADR 164 points 1 and 4): its
+    own setting, never above the ``general`` one and, when the process has a limit, at
+    most that limit less :data:`ANALYSIS_OVERHEAD_MIB`. A value that nothing lowers is
+    returned as it was written."""
+    chosen = min(own, general, key=_size_mib)
+    if process_mib is None:
+        return chosen
+    room = process_mib - ANALYSIS_OVERHEAD_MIB
+    if room < MIN_ANALYSIS_DUCKDB_MIB:
+        raise AnalysisMemoryError(
+            f"the nightly analysis does not run: its process may use {process_mib} MiB, but "
+            f"needs {MIN_ANALYSIS_DUCKDB_MIB + ANALYSIS_OVERHEAD_MIB} MiB; raise the memory "
+            "limit of the container (XOMTRA_DAGSTER_MEM_LIMIT, at least 2688m)"
+        )
+    if _size_mib(chosen) <= room:
+        return chosen
+    logger.warning(
+        "DuckDB memory limit of the nightly analysis lowered from %s to %sMiB: its process "
+        "may use %s MiB and keeps %s MiB for the rest (ADR 164)",
+        chosen,
+        room,
+        process_mib,
+        ANALYSIS_OVERHEAD_MIB,
+    )
+    return f"{room}MiB"
 
 
 def startup_warnings(

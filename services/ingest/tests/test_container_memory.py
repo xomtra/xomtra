@@ -138,3 +138,106 @@ def test_shipped_dagster_limit_keeps_budget_and_duckdb(monkeypatch: pytest.Monke
     assert choice.budget_mib == 2048
     assert memory.capped_duckdb_limit("2GB", shipped, memory.reserve_mib("full")) == "2GB"
     assert memory.job_rss_limit_mib(shipped, memory.job_reserve_mib()) > 1441
+
+
+# ---- the DuckDB limit of the nightly analysis (ADR 164) ------------------------------
+
+
+def _analysis_settings(
+    monkeypatch: pytest.MonkeyPatch, edition: str, container: int | None, general: str, own: str
+) -> Any:
+    base = lake.LakeSettings(
+        pg_host="db",
+        pg_db="d",
+        pg_user="u",
+        pg_password="p",
+        local_data_path="/data/lake",
+        memory_limit=general,
+    )
+    monkeypatch.setattr(lake.LakeSettings, "from_env", staticmethod(lambda *_: base))
+    monkeypatch.setenv("XOMTRA_EDITION", edition)
+    monkeypatch.setenv(memory.ANALYSIS_DUCKDB_ENV, own)
+    monkeypatch.delenv(memory.JOB_RESERVE_ENV, raising=False)
+    limit(monkeypatch, container)
+    return tasks.analysis_lake_settings
+
+
+@pytest.mark.parametrize(
+    ("container", "general", "own", "expected"),
+    [
+        (3584, "2GB", "", "1GiB"),
+        (None, "2GB", "", "1GiB"),
+        (3008, "2GB", "", "832MiB"),
+        (2752, "2GB", "", "576MiB"),
+        (2688, "2GB", "", "512MiB"),  # the smallest supported limit
+        (3584, "768MB", "", "768MB"),  # a lower general limit still applies
+        (3584, "2GB", "600MiB", "600MiB"),
+        (3584, "2GB", "300MB", "300MB"),  # never raised to the minimum
+        (3584, "2GB", "4GB", "1408MiB"),
+        (3584, "2GB", "nonsense", "1408MiB"),  # unknown: only the bounds apply
+    ],
+)
+def test_analysis_duckdb_limit(
+    monkeypatch: pytest.MonkeyPatch, container: int | None, general: str, own: str, expected: str
+) -> None:
+    settings = _analysis_settings(monkeypatch, "full", container, general, own)
+    assert settings().memory_limit == expected
+
+
+@pytest.mark.parametrize("container", [2687, 2560, 2048, 1984])
+def test_analysis_does_not_run_in_a_small_container(
+    monkeypatch: pytest.MonkeyPatch, container: int
+) -> None:
+    settings = _analysis_settings(monkeypatch, "full", container, "2GB", "")
+    with pytest.raises(memory.AnalysisMemoryError, match="at least 2688m"):
+        settings()
+
+
+@pytest.mark.parametrize("container", [None, 2048])
+def test_addon_keeps_its_duckdb_limit(
+    monkeypatch: pytest.MonkeyPatch, container: int | None
+) -> None:
+    settings = _analysis_settings(monkeypatch, "lite", container, "512MB", "")
+    assert settings().memory_limit == "512MB"
+
+
+def test_shipped_limits_leave_the_analysis_its_overhead(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The condition ADR 125 asked for and no test checked: what DuckDB may use and the
+    rest of the process fit the limit the parent stops the process at."""
+    (shipped,) = _shipped_dagster_limit_mib()
+    compose = (Path(__file__).resolve().parents[3] / "deploy/compose/compose.yaml").read_text()
+    (own,) = re.findall(r"XOMTRA_ANALYSIS_DUCKDB_MEMORY_LIMIT:-(\w+)\}", compose)
+    assert own == memory.DEFAULT_ANALYSIS_DUCKDB
+    settings = _analysis_settings(monkeypatch, "full", shipped, "2GB", own)
+    assert settings().memory_limit == own  # the shipped container does not lower it
+    process = memory.job_rss_limit_mib(shipped, memory.job_reserve_mib())
+    assert process is not None
+    assert memory.parse_size_mib(own) + memory.ANALYSIS_OVERHEAD_MIB <= process
+
+
+@pytest.mark.parametrize("task", ["profile_catalog", "find_correlations", "find_anomalies"])
+def test_every_analysis_step_connects_with_its_limit(
+    monkeypatch: pytest.MonkeyPatch, task: str
+) -> None:
+    _analysis_settings(monkeypatch, "full", 3584, "2GB", "")
+    seen: list[str] = []
+
+    class Gate:
+        def resetting(self) -> bool:
+            return False
+
+    def connect(settings: lake.LakeSettings, **_: Any) -> Any:
+        seen.append(settings.memory_limit)
+        raise RuntimeError("stop after connect")
+
+    monkeypatch.setattr(tasks, "instance_gate", Gate)
+    monkeypatch.setattr(tasks, "_has_silver_entities", lambda: True)
+    monkeypatch.setattr(tasks.analysis_store, "with_overrides", lambda s: s)
+    monkeypatch.setattr(tasks.lake, "connect", connect)
+    with pytest.raises(RuntimeError, match="stop after connect"):
+        getattr(tasks, task)(IngestSettings(edition="full"))
+    assert seen == ["1GiB"]
+    # The other jobs of the same process keep the general limit.
+    with pytest.raises(RuntimeError, match="stop after connect"), tasks.open_lake():
+        pass
+    assert seen == ["1GiB", "2GB"]

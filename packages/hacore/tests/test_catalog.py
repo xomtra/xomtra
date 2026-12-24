@@ -1,7 +1,9 @@
 import contextlib
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import duckdb
+import pytest
 
 from hacore import catalog
 
@@ -147,3 +149,46 @@ def test_drift_between_profiles(lake: duckdb.DuckDBPyConnection) -> None:
     again = catalog.profile(lake, now=later + timedelta(minutes=1))
     assert "metadata_change" not in again.drift
     assert "range_shift" not in again.drift
+
+
+def test_profile_by_groups_equals_the_profile_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR 164 point 3: the grouping changes the memory, not the profile. The rows are few
+    enough for the approximate quantiles to be exact."""
+    profiles = []
+    for groups in (1, 8):
+        monkeypatch.setattr(catalog, "PROFILE_GROUPS", groups)
+        con = duckdb.connect()
+        con.execute("ATTACH ':memory:' AS lake")
+        ids = [f"sensor.s{i}" for i in range(40)]
+        make_silver(con, [(e, e, "A", "W", "power", "measurement") for e in ids[:30]])
+        for i, e in enumerate(ids[5:]):  # some without states, some not in the registry
+            add_states(con, e, [str(i), str(i + 1), "unavailable"], NOW, timedelta(hours=1))
+        assert catalog.profile(con, now=NOW).entities == 40
+        profiles.append(con.execute("SELECT * FROM lake.catalog.entity ORDER BY ALL").fetchall())
+        con.close()
+    assert profiles[0] == profiles[1]
+
+
+def test_all_groups_read_the_same_snapshot(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Rows committed between two groups by the hourly ingest are not in the profile."""
+    con = duckdb.connect()
+    con.execute(f"ATTACH '{tmp_path}/lake.duckdb' AS lake")
+    ids = [f"sensor.s{i}" for i in range(20)]
+    make_silver(con, [(e, e, "A", "W", "power", "measurement") for e in ids])
+    for e in ids:
+        add_states(con, e, ["1", "2"], NOW, timedelta(hours=1))
+    writer = con.cursor()
+    sql = catalog._profile_sql
+    written = []
+
+    def between(alias: str, group: int) -> str:
+        if group == 1:
+            for e in ids:
+                add_states(writer, e, ["3"], NOW - timedelta(hours=5), timedelta(hours=1))
+            written.append(group)
+        return sql(alias, group)
+
+    monkeypatch.setattr(catalog, "_profile_sql", between)
+    catalog.profile(con, now=NOW)
+    assert written == [1]
+    assert con.execute("SELECT DISTINCT changes FROM lake.catalog.entity").fetchall() == [(2,)]
