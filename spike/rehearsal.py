@@ -125,6 +125,7 @@ def nights(
     approved = approve({d.dataset.report: made_up_sql(d.dataset.name) for d in COMMVAULT})
     cert, key = certificate(folder, "api")
     tls = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    tls.minimum_version = ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain(cert, key)
     needed = {m["ci_id"] for m in made["cmdb"]["application_items"]}
     late = [i for i in made["cmdb"]["items"] if i["ci_id"] not in needed][:LATE]
