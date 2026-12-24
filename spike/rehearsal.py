@@ -277,6 +277,7 @@ def rehearse(
     states = {a["app_id"]: a["state"] for a in applications}
     planted = {a["app_id"]: a["state"] for a in made["truth"]["applications"]}
     checks["the state of every application is the planted one"] = states == planted
+    checks["every tool answered"] = all(told.values())
     checks["every call of a tool was audited"] = len(audit.records) == len(told)
 
     judged = {name: share.judged(criteria, name) for name, share in shares.items()}

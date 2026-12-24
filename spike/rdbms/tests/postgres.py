@@ -2,6 +2,7 @@
 
 import os
 import pwd
+import secrets
 import shutil
 import socket
 import subprocess
@@ -14,7 +15,7 @@ import psycopg2
 
 from spike.rdbms.client import Database, Limits
 
-PASSWORD = "synthetic-password"
+PASSWORD = secrets.token_hex(16)  # another one in each process, only for this server
 
 
 @dataclass(frozen=True)

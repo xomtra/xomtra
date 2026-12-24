@@ -14,6 +14,7 @@ from spike.evaluation.criteria import load
 from spike.rehearsal import Share, rehearse, summary
 from spike.synth import Shape, Tables, make
 from spike.synth.api import FakeApi
+from xomtra_mcp.identity import Identity
 
 type Run = Callable[..., dict[str, Any]]
 JUDGED = {
@@ -45,8 +46,13 @@ def test_good_data_pass_and_the_report_says_what_was_not_measured(run: Run) -> N
     assert set(report["thresholds"]) == JUDGED
     open_ones = {name for names in report["not_measured"].values() for name in names}
     assert open_ones | JUDGED == set(load().thresholds)
-    # The CI that came later are new on the second night, and nothing else of the CMDB is.
-    assert [n["new"]["cmdb.ci"] for n in report["nights"]][1] == rehearsal.LATE
+    # Of the CMDB only the CI that came later are new on the second night.
+    second = {n: new for n, new in report["nights"][1]["new"].items() if n.startswith("cmdb.")}
+    assert second == {
+        "cmdb.ci": rehearsal.LATE,
+        "cmdb.applications": 0,
+        "cmdb.application_items": 0,
+    }
     assert report["nights"][-1]["at"] == Shape(clients=60, days=21).end.isoformat()
     json.dumps(report, allow_nan=False)
     text = summary(report)
@@ -78,6 +84,7 @@ def test_a_report_that_fails_every_night(run: Run, monkeypatch: pytest.MonkeyPat
     report = run()
     assert failed(report) == {
         "every night was stored",
+        "every tool answered",
         "the state of every application is the planted one",
     }
     assert "**Failed**" in summary(report)
@@ -97,6 +104,14 @@ def test_a_wrong_link_and_a_wrong_finding_are_noticed(
 
     monkeypatch.setattr(rehearsal, "make", other)
     assert failed(run()) >= JUDGED - {"ingest_agreement"}
+
+
+def test_a_refused_tool_is_no_success(run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    def nobody(*args: Any, **more: Any) -> Identity:
+        return Identity(True, subject="rehearsal", idp="dev", roles=())
+
+    monkeypatch.setattr(rehearsal, "Identity", nobody)
+    assert "every tool answered" in failed(run())
 
 
 def test_nothing_to_count_is_no_success() -> None:
