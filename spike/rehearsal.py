@@ -1,6 +1,7 @@
 """The whole of step S1 in one run: nights of synthetic data through everything that is there.
 
-Each night the sources show what they would have had then. The connectors read it (HTTPS and
+Each night the sources show what they would have had then; in some, chosen in the criteria, one
+of them fails or shows what it did not show before. The connectors read it (HTTPS and
 PostgreSQL with TLS), ``daily`` stores it in a lake, and at the end a server that may only read
 answers over MCP. What it says is compared with the tables of the generator and with what was
 planted there, by the thresholds of ``docs/evaluation/llm-answers-criteria.yaml``. The data are
@@ -20,10 +21,10 @@ import ssl
 import tempfile
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import duckdb
 from fastmcp import Client
@@ -31,9 +32,9 @@ from fastmcp.exceptions import ToolError
 
 from hacore.lake import connect_local, install_extensions
 from spike.common.store import TO, Stored, Written
-from spike.commvault.client import ReportApi
+from spike.commvault.client import Limits, ReportApi
 from spike.daily import Job, daily
-from spike.evaluation.criteria import Criteria, load
+from spike.evaluation.criteria import Criteria, Kind, load
 from spike.evaluation.intervals import exact_share
 from spike.modules import jobs, links
 from spike.rdbms.tests.postgres import PASSWORD, Server, certificate, running
@@ -64,10 +65,20 @@ TOKEN = "synthetic-token"  # noqa: S105 (of the fake)
 VOLUME = 0.01  # how far the volume of a day may be off (ADR 138, annex P)
 SAMPLE = 20  # CI whose attributes are compared
 LATE = 5  # CI that come to the CMDB in the middle of the nights
+# What is not stored in a night with this trouble; the others only change what the source shows.
+OUTAGES = {
+    "slow_answer": {"commvault.jobs"},
+    "short_page": {"commvault.jobs"},
+    "expired_token": {n for n, d in NAMES.items() if d.source == "commvault"},
+    "cmdb_down": {n for n, d in NAMES.items() if d.source == "cmdb"},
+}
+SLOW = 3.0  # seconds before the answer in a night with ``slow_answer``, where one is allowed
 OPEN = {
     "no model was asked": ["e_cv_accuracy_a3", "e_cmdb_accuracy_a3"],
     "there is no mapping of a vendor to compare with": ["e_map_columns"],
+    "the part of another session is not there yet": ["e_link_independent_precision"],
     "needs a real installation": [
+        "ingest_agreement",
         "e_link_real_precision",
         "e_rec_real_completeness",
         "e_rec_real_precision",
@@ -123,14 +134,50 @@ def lake(
     return connect_local(catalog, files, extension_dir=extensions, read_only=read_only)
 
 
+def earlier(tables: Tables, troubles: Mapping[int, str], night: int, times: list[int]) -> Tables:
+    """The tables as they were before the changes of the later nights.
+
+    The last state is always the one of the generator, so nothing planted there moves."""
+    due = {kind: n for n, kind in troubles.items() if n > night}
+    clients, jobs = tables["clients"], tables["jobs"]
+    old = [j for j in jobs if j.get("read_bytes", 0) > 1]
+    if "late_job" in due:  # it ended before the last night in which it was still missing
+        late = [j for j in old if j["end_utc"] <= times[due["late_job"] - 3]][-1]
+        jobs = [j for j in jobs if j is not late]
+    if "changed_job" in due:
+        changed = [j for j in old if j["end_utc"] <= times[0]][-1]
+        jobs = [j | {"read_bytes": 1} if j is changed else j for j in jobs]
+    if "renamed_client" in due:
+        first = clients[0] | {"display_name": f"before-{clients[0]['display_name']}"}
+        clients = [first, *clients[1:]]
+    return tables | {"clients": clients, "jobs": jobs}
+
+
+def by_key(stored: Stored, found: Iterable[Row]) -> dict[tuple[Any, ...], Row]:
+    return {tuple(r[k] for k in stored.dataset.keys): r for r in found}
+
+
+def expected(before: Mapping[Any, Row], now: Mapping[Any, Row]) -> Written:
+    """What the daily run has to say of a pull; no row ever goes in the rehearsal."""
+    changed = sum(now[key] != row for key, row in before.items())
+    return Written(len(now), len(now.keys() - before.keys()), changed, 0)
+
+
 def nights(
     con: duckdb.DuckDBPyConnection,
     made: Mapping[str, Tables],
     shape: Shape,
     count: int,
     folder: Path,
+    *,
+    troubles: Mapping[int, str] | None = None,
 ) -> list[dict[str, Any]]:
-    """One daily run after each of the last ``count`` nights, the last one at ``shape.end``."""
+    """One daily run after each of the last ``count`` nights, the last one at ``shape.end``.
+
+    ``troubles``: from the number of a night, the first is 1, to what goes wrong in it."""
+    troubles = troubles or {}
+    if unknown := set(troubles.values()) - set(get_args(Kind)):
+        raise ValueError(f"unknown troubles: {sorted(unknown)}")
     approved = approve({d.dataset.report: made_up_sql(d.dataset.name) for d in COMMVAULT})
     cert, key = certificate(folder, "api")
     tls = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
@@ -140,31 +187,49 @@ def nights(
     late = [i for i in made["cmdb"]["items"] if i["ci_id"] not in needed][:LATE]
     first = made["cmdb"] | {"items": [i for i in made["cmdb"]["items"] if i not in late]}
     setup = f"CREATE ROLE {READER} LOGIN PASSWORD '{PASSWORD}';\n" + to_sql(first)
-    done, seen = [], {name: set[tuple[Any, ...]]() for name in NAMES}
+    done, seen = [], {name: dict[tuple[Any, ...], Row]() for name in NAMES}
+    ends = [shape.end - timedelta(days=count - n) for n in range(1, count + 1)]
+    times = [int(at.timestamp()) for at in ends]
     postgres = folder / "postgres"
     postgres.mkdir()
     with serve(FakeApi(made["commcell"], TOKEN), tls) as api, running(postgres, setup) as server:
         backups = ReportApi(api.url, TOKEN, approved, ca_file=cert)
-        cmdb = server.open(READER)
-        work = [Job(backups, s) for s in COMMVAULT] + [Job(cmdb, s) for s in CMDB]
-        for night in range(count):
-            at = shape.end - timedelta(days=count - 1 - night)
-            then = until(made["commcell"], int(at.timestamp()))
-            for name, rows in then.items():
-                api.reports[name].rows = rows
-            if night == count // 2:
+        short = Limits(seconds=SLOW / 3, tries=2, wait=0)
+        impatient = ReportApi(api.url, TOKEN, approved, ca_file=cert, limits=short)
+        cmdb, gone = server.open(READER), replace(server, port=1).open(READER)
+        for night, at in enumerate(ends, 1):
+            trouble = troubles.get(night)
+            then = until(earlier(made["commcell"], troubles, night, times), times[night - 1])
+            for name, rows_ in then.items():
+                api.reports[name].rows = rows_
+            slow = SLOW if trouble == "slow_answer" else 0
+            of_jobs = api.reports["jobs"].trouble
+            of_jobs.delay, of_jobs.short = slow, trouble == "short_page"
+            api.token = "a newer token" if trouble == "expired_token" else TOKEN
+            if night == count // 2 + 1:
                 add(server, late)
+            work = [
+                Job(impatient if slow and s.dataset.name == "jobs" else backups, s)
+                for s in COMMVAULT
+            ] + [Job(gone if trouble == "cmdb_down" else cmdb, s) for s in CMDB]
             report = daily(con, work, lambda at=at: at)  # type: ignore[misc]
-            there = {"commcell": then, "cmdb": first if night < count // 2 else made["cmdb"]}
+            there = {"commcell": then, "cmdb": first if night <= count // 2 else made["cmdb"]}
+            out = OUTAGES.get(trouble or "", set())
             wrong = []
             for name, stored in NAMES.items():
-                keys = {tuple(r[k] for k in stored.dataset.keys) for r in source(there, stored)}
-                if report.written.get(name) != Written(len(keys), len(keys - seen[name]), 0, 0):
+                now = by_key(stored, source(there, stored))
+                if name in report.written:
+                    whole = report.written[name] == expected(seen[name], now)
+                    seen[name] = now
+                else:  # nothing of the night may be there, only what was there before
+                    whole = name in out and by_key(stored, rows(con, stored)) == seen[name]
+                if not whole:
                     wrong.append(name)
-                seen[name] = keys
             done.append(
-                {"at": at.isoformat(), "failed": report.failed, "not_whole": wrong}
+                {"at": at.isoformat(), "trouble": trouble, "failed": report.failed}
+                | {"as_planned": report.failed.keys() == out, "not_whole": wrong}
                 | {"new": {n: w.new for n, w in report.written.items()}}
+                | {"changed": {n: w.changed for n, w in report.written.items()}}
             )
     return done
 
@@ -319,16 +384,20 @@ def fresh(told: Mapping[str, Any], made: Mapping[str, Tables], end: datetime) ->
 
 
 def rehearse(
-    shape: Shape, count: int, folder: Path, extensions: str | None = None
+    shape: Shape,
+    count: int,
+    folder: Path,
+    extensions: str | None = None,
+    troubles: Mapping[int, str] | None = None,
 ) -> dict[str, Any]:
     """The report. ``folder`` must be empty; everything of the run lies in it."""
     if not 1 <= count <= shape.days:
         raise ValueError("between one night and all days of the shape")
     criteria, made = load(), make(shape)
     con = lake(folder, extensions)
-    done = nights(con, made, shape, count, folder)
+    done = nights(con, made, shape, count, folder, troubles=troubles)
     checks = {
-        "every night was stored": not any(n["failed"] for n in done),
+        "every night was stored, or failed as planned": all(n["as_planned"] for n in done),
         "every night brought all that the sources had then": not any(n["not_whole"] for n in done),
         "the planted streaks of failures were found": streaks(con, made, shape),
     }
@@ -336,9 +405,9 @@ def rehearse(
     checks["every row of the lake is the one of its source"] = not any(wrong.values())
     by_source = ingest(con, made, shape.seed)
     both = Share(sum(s.right for s in by_source.values()), sum(s.total for s in by_source.values()))
-    shares = {"ingest_agreement": both}
+    shares = {"ingest_synthetic": both}
     # The jobs are nearly all that is counted there: without this an empty CMDB would pass.
-    ingested = {n: s.judged(criteria, "ingest_agreement") for n, s in by_source.items()}
+    ingested = {n: s.judged(criteria, "ingest_synthetic") for n, s in by_source.items()}
     checks["the ingest agrees for each source alone"] = all(s["passed"] for s in ingested.values())
     precision, recall = linked(con, made)
     shares |= {"e_link_synthetic_precision": precision, "e_link_synthetic_recall": recall}
@@ -384,7 +453,7 @@ def summary(report: Mapping[str, Any]) -> str:
         "",
         f"{'Passed' if report['ok'] else '**Failed**'}: {len(report['nights'])} nights, "
         f"{shape['clients']} clients, seed {shape['seed']}. "
-        "This is not the gate of the spike (ADR 138).",
+        "This is not the gate of the spike (ADR 138, 166).",
         "",
         "| Threshold | Right | Estimate | Lower bound | Needed | Passed |",
         "|---|---|---|---|---|---|",
@@ -403,6 +472,8 @@ def summary(report: Mapping[str, Any]) -> str:
         *(f"- {'yes' if ok else '**no**'}: {name}" for name, ok in report["checks"].items()),
     ]
     for night in report["nights"]:
+        if night["trouble"]:
+            lines.append(f"- {night['at']}: planned trouble: `{night['trouble']}`")
         lines += [f"- {night['at']}: {name}: {why}" for name, why in night["failed"].items()]
         lines += [f"- {night['at']}: {name}: not all rows" for name in night["not_whole"]]
     lines += [f"- {name}: {n} rows differ" for name, n in report["differing_rows"].items() if n]
@@ -417,12 +488,16 @@ def main() -> int:
     parser.add_argument("--summary", type=Path, help="a file to add the summary to")
     parser.add_argument("--seed", type=int, default=Shape.seed)
     parser.add_argument("--clients", type=int, default=Shape.clients)
-    parser.add_argument("--nights", type=int, default=14)
+    planned = load().nights
+    parser.add_argument("--nights", type=int, default=planned.count)
     args = parser.parse_args()
+    # The troubles belong to the nights of the criteria: another number of them runs without.
+    whole = args.nights == planned.count
+    troubles = {t.night: t.kind for t in planned.troubles} if whole else {}
     args.out.unlink(missing_ok=True)  # a crash must not leave the report of another run
     install_extensions()
     with tempfile.TemporaryDirectory(prefix="xomtra-rehearsal-") as folder:
-        report = rehearse(Shape(args.seed, args.clients), args.nights, Path(folder))
+        report = rehearse(Shape(args.seed, args.clients), args.nights, Path(folder), None, troubles)
     args.out.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
     text = summary(report)
     print(text)
