@@ -3,13 +3,13 @@ signal.signal(signal.SIGINT, signal.default_int_handler)
 import mutate_harness as m
 from concurrent.futures import ThreadPoolExecutor
 T="spike/evaluation/tests/"
-first={m.PILOT:["test_pilot.py","test_findings_410.py"],m.RUNNER:["test_runner.py","test_findings_368.py","test_findings_410.py"],m.HARNESS:["test_findings_362.py"],
+first={m.PILOT:["test_pilot.py","test_findings_410.py"],m.RUNNER:["test_runner.py","test_findings_368.py","test_findings_410.py","test_findings_432.py","test_trial_negative.py"],m.HARNESS:["test_findings_362.py"],
  m.BUDGET:["test_findings_374.py","test_findings_410.py","test_findings_362.py"],m.CLIENT:["test_findings_374.py"],m.HOME:["test_findings_370.py","test_findings_424.py"],m.BACKUPS:["test_backups.py","test_findings_424.py"],m.SERVER:["test_backups.py"]}
 def one(x):
     name,old,new=x
     src=(m.ROOT/name).read_text()
     if src.count(old)!=1: return f"does not apply {old!r}"
-    order=[m.TESTS[name],*(T+f for f in first[name])]
+    order=[m.TESTS[name],*(T+f for f in first.get(name,["test_trial.py","test_findings_432.py"]))]
     order+= [f for f in m.FOUND if f not in order]
     c=m.tested(name,src.replace(old,new),order)
     return "seen" if c==1 else f"exit {c}: {old!r} -> {new!r}"
