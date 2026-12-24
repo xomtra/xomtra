@@ -1,6 +1,5 @@
 import contextlib
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import duckdb
 import pytest
@@ -169,11 +168,13 @@ def test_profile_by_groups_equals_the_profile_at_once(monkeypatch: pytest.Monkey
     assert profiles[0] == profiles[1]
 
 
-def test_all_groups_read_the_same_snapshot(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Rows committed between two groups by the hourly ingest are not in the profile."""
-    con = duckdb.connect()
-    con.execute(f"ATTACH '{tmp_path}/lake.duckdb' AS lake")
-    ids = [f"sensor.s{i}" for i in range(20)]
+def test_all_groups_read_the_same_snapshot(
+    monkeypatch: pytest.MonkeyPatch, lake: duckdb.DuckDBPyConnection
+) -> None:
+    """Rows committed to DuckLake between two groups by the hourly ingest are not in the
+    profile."""
+    con = lake
+    ids = [f"sensor.s{i}" for i in range(6)]
     make_silver(con, [(e, e, "A", "W", "power", "measurement") for e in ids])
     for e in ids:
         add_states(con, e, ["1", "2"], NOW, timedelta(hours=1))
@@ -185,6 +186,8 @@ def test_all_groups_read_the_same_snapshot(monkeypatch: pytest.MonkeyPatch, tmp_
         if group == 1:
             for e in ids:
                 add_states(writer, e, ["3"], NOW - timedelta(hours=5), timedelta(hours=1))
+            seen = writer.execute("SELECT count(*) FROM lake.silver.states").fetchone()
+            assert seen == (18,)  # committed and visible to others
             written.append(group)
         return sql(alias, group)
 
@@ -192,3 +195,29 @@ def test_all_groups_read_the_same_snapshot(monkeypatch: pytest.MonkeyPatch, tmp_
     catalog.profile(con, now=NOW)
     assert written == [1]
     assert con.execute("SELECT DISTINCT changes FROM lake.catalog.entity").fetchall() == [(2,)]
+
+
+def test_a_failed_group_keeps_the_previous_profile(
+    monkeypatch: pytest.MonkeyPatch, lake: duckdb.DuckDBPyConnection
+) -> None:
+    make_silver(lake, [("sensor.a", "a", "A", "W", "power", "measurement")])
+    add_states(lake, "sensor.a", ["1", "2"], NOW, timedelta(hours=1))
+    catalog.profile(lake, now=NOW)
+    before = lake.execute("SELECT * FROM lake.catalog.entity").fetchall()
+    assert len(before) == 1
+    add_states(lake, "sensor.a", ["3"], NOW, timedelta(hours=1))
+    sql = catalog._profile_sql
+
+    def broken(alias: str, group: int) -> str:
+        if group == 5:
+            raise RuntimeError("group failed")
+        return sql(alias, group)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(catalog, "_profile_sql", broken)
+        with pytest.raises(RuntimeError, match="group failed"):
+            catalog.profile(lake, now=NOW)
+    assert lake.execute("SELECT * FROM lake.catalog.entity").fetchall() == before
+    # No transaction and no temporary table is left: the next run works.
+    catalog.profile(lake, now=NOW)
+    assert lake.execute("SELECT * FROM lake.catalog.entity").fetchall() != before
