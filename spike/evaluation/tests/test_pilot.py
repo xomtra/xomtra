@@ -4,6 +4,7 @@ import asyncio
 import json
 import signal
 import subprocess
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, ClassVar, Self
@@ -87,13 +88,19 @@ def test_a_paid_run_leaves_a_record_only_its_owner_reads(start: Command, tmp_pat
     assert len(Fake.sent) == len(record["answers"])
 
 
+@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
 def test_ctrl_c_keeps_the_answers_that_were_paid(
-    start: Command, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    start: Command, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, number: signal.Signals
 ) -> None:
+    """Also a terminal that is closed and a job that is stopped."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    if number != signal.SIGINT:  # the tests can run under nohup
+        signal.signal(number, signal.SIG_DFL)
+
     async def respond(self: Fake, request: Request) -> Response:
         self.sent.append(request)
         if len(self.sent) == 3:
-            signal.raise_signal(signal.SIGINT)
+            signal.raise_signal(number)
         await asyncio.sleep(0)
         return await Oracle.respond(self, request)
 
@@ -104,6 +111,17 @@ def test_ctrl_c_keeps_the_answers_that_were_paid(
     assert (record["valid"], len(record["answers"])) == (False, 2)
     assert record["problem"].startswith("CancelledError")
     assert len(Fake.sent) == 3
+    assert list(tmp_path.glob("xomtra-evaluation-*")) == []
+
+
+def test_a_signal_that_is_ignored_stays_ignored() -> None:
+    """As by nohup."""
+    before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        pilot.as_ctrl_c()
+        assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGHUP, before)
 
 
 @pytest.mark.parametrize("name", ["ledger", "mark", "key", "record"])

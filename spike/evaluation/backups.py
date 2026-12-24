@@ -5,7 +5,6 @@ of the server, not from ``branches.yaml``. The lake has one pull of everything, 
 the questions call now.
 """
 
-import tempfile
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from importlib.metadata import version
@@ -18,7 +17,7 @@ from spike.common import store
 from spike.common.store import Stored
 from spike.evaluation.development import ROLE, Generated, development
 from spike.evaluation.harness import sha
-from spike.evaluation.home import Place, fingerprint, not_installed
+from spike.evaluation.home import Place, fingerprint, not_installed, scratch
 from spike.server.server import POLICY, build
 from spike.synth import Shape, make
 from spike.synth.tests import contracts
@@ -54,15 +53,19 @@ def write(con: duckdb.DuckDBPyConnection, shape: Shape) -> None:
 
 @contextmanager
 def lake(shape: Shape) -> Iterator[duckdb.DuckDBPyConnection]:
-    """Read only and locked, as the server wants it, so in a file: it goes at the end."""
-    with tempfile.TemporaryDirectory(prefix="xomtra-evaluation-") as folder:
-        file = sql_literal(str(Path(folder) / "lake.db"))
-        with duckdb.connect() as con:
+    """Read only and locked, as the server wants it, so in a file.
+
+    The file loses its name as soon as it is open: a process that is killed leaves none."""
+    with scratch() as folder:
+        path = Path(folder) / "lake.db"
+        file = sql_literal(str(path))
+        with duckdb.connect(config={"temp_directory": folder}) as con:
             con.execute("SET TimeZone = 'UTC'")
             con.execute(f"ATTACH {file} AS lake")
             write(con, shape)
             con.execute("DETACH lake")
             con.execute(f"ATTACH {file} AS lake (READ_ONLY)")
+            path.unlink()
             lockdown(con, [])
             yield con
 
@@ -85,4 +88,5 @@ def place(names: Sequence[str]) -> Iterator[Place]:
             lambda: {**about, "data": fingerprint(con)},
             {BRANCH: grant},
             frozenset(f"{d.source}_{d.dataset.name}" for d in DATASETS),
+            {BRANCH: ROLE},
         )

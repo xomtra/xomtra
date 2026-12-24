@@ -13,6 +13,7 @@ beside it that ends in ``.partial``, one JSON a line: a crash or a full disk lea
 import argparse
 import asyncio
 import os
+import signal
 import subprocess
 import sys
 from collections.abc import Callable, Iterator, Sequence
@@ -149,12 +150,20 @@ def parser() -> argparse.ArgumentParser:
     return top
 
 
+def as_ctrl_c() -> None:
+    """A closed terminal or a stopped job ends a run like Ctrl+C: with a record, no files left."""
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(number) is signal.SIG_DFL:  # nohup stays what it is
+            signal.signal(number, lambda *_: signal.raise_signal(signal.SIGINT))
+
+
 def main(words: Sequence[str] | None = None) -> int:
     words = sys.argv[1:] if words is None else words
     if any("sk-ant-" in word for word in words):  # before anything repeats it
         print("refused: a key is no argument. Revoke it: the shell keeps it", file=sys.stderr)
         return 2
     given = parser().parse_args(words)
+    as_ctrl_c()
     criteria = load()
     try:
         given.ledger, given.mark = outside(given.ledger), outside(given.mark)

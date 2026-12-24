@@ -122,7 +122,9 @@ async def fingerprints(opened: _Opened) -> dict[str, Any]:
     found: dict[str, Any] = {"instance": dict(opened.place.instance())}
     for name, branch in sorted(opened.branches.items()):
         async with branch.client.new() as client:
-            again = await Branch.open(client, branch.grant, opened.place.views)
+            again = await Branch.open(
+                client, branch.grant, opened.place.views, opened.place.roles[name]
+            )
         found[name] = again.fingerprint
     return found
 
@@ -133,7 +135,7 @@ async def _open(
     found = {}
     for name in names:
         client = await stack.enter_async_context(Client(place.servers[name]))
-        found[name] = await Branch.open(client, place.grants[name], place.views)
+        found[name] = await Branch.open(client, place.grants[name], place.views, place.roles[name])
     opened = _Opened(known.questions, place, found)
     start = await fingerprints(opened)
     # A second check of what ``place`` made, should it ever read anything else.

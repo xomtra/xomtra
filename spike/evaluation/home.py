@@ -7,6 +7,7 @@ differ by the findings, so those are not planted: the real analyses make them.
 import hashlib
 import json
 import os
+import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -168,9 +169,15 @@ def analyse(con: duckdb.DuckDBPyConnection, home: Household) -> None:
     findings.snapshot_week(con, timezone=zone, now=now)
 
 
-def lake(home: Household) -> duckdb.DuckDBPyConnection:
-    """In memory; every view of the server is there."""
-    con = duckdb.connect()
+def scratch() -> tempfile.TemporaryDirectory[str]:
+    """For the files of a lake. DuckDB would put what does not fit into the memory into the
+    current folder, which is the public repository."""
+    return tempfile.TemporaryDirectory(prefix="xomtra-evaluation-")
+
+
+def lake(home: Household, spill: str = "") -> duckdb.DuckDBPyConnection:
+    """In memory; every view of the server is there. Without ``spill`` it writes no file."""
+    con = duckdb.connect(config={"temp_directory": spill})
     con.execute("SET TimeZone = 'UTC'")
     con.execute("ATTACH ':memory:' AS lake")
     write(con, home)
@@ -188,6 +195,9 @@ class Place:
     instance: Callable[[], dict[str, str]]
     grants: Mapping[str, RoleGrant] = field(default_factory=branches)
     views: frozenset[str] = KNOWN_VIEWS  # all that the server knows
+    roles: Mapping[str, str] = field(
+        default_factory=lambda: {name: f"evaluation.{name}" for name in branches()}
+    )
 
 
 def not_installed() -> None:
@@ -201,7 +211,7 @@ def not_installed() -> None:
 def place(names: Sequence[str]) -> Iterator[Place]:
     """The home, made anew in memory. Nobody else has the connection to write to it."""
     not_installed()
-    with lake(household()) as con:
+    with scratch() as folder, lake(household(), folder) as con:
         lockdown(con, [])
         yield served(con, names)
 

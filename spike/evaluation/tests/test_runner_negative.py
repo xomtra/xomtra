@@ -37,7 +37,8 @@ type Opened = Callable[..., Any]
 def home(name: str) -> Fake:
     """A server that offers what the branch may have."""
     fake, grant = Fake(), branches()[name]
-    fake.tools, fake.views, fake.readable = set(grant.tools), sorted(grant.views), set(grant.views)
+    fake.tools, fake.role = {*grant.tools, "whoami"}, f"evaluation.{name}"
+    fake.views, fake.readable = sorted(grant.views), set(grant.views)
     return fake
 
 

@@ -117,9 +117,16 @@ class Branch:
 
     @classmethod
     async def open(
-        cls, client: Client[Any], grant: RoleGrant, known_views: frozenset[str]
+        cls,
+        client: Client[Any],
+        grant: RoleGrant,
+        known_views: frozenset[str],
+        role: str | None = None,
     ) -> "Branch":
-        """Refuses a server that offers another set of tools or a view too many."""
+        """Refuses a server that offers another set of tools or a view too many.
+
+        Also one where the caller has another role than ``role``: it can have the same tools
+        and views and still be given more rows."""
         if "*" in grant.tools | grant.views:
             raise RunInvalid("a branch names its tools and views, never all of them")
         listed = {tool.name: tool for tool in await client.list_tools(cache_mode="bypass")}
@@ -139,6 +146,10 @@ class Branch:
         for tool in tools:
             if named := foreign & set(re.findall(r"\w+", json.dumps(tool))):
                 raise RunInvalid(f"{tool['name']} names a tool or view of others: {sorted(named)}")
+        if role is not None:
+            who = await _call(client, ALWAYS_LISTED, {})
+            if who.get("roles") != [role]:
+                raise RunInvalid("the role at the server is not that of the branch")
         listing = [name for name in LISTINGS if name in grant.tools]
         if len(listing) != 1:
             raise RunInvalid("a branch has one tool that names its views")
@@ -149,6 +160,7 @@ class Branch:
             if await _readable(client, view) != (view in grant.views):
                 raise RunInvalid(f"what the server lets the branch read is wrong: {view}")
         fingerprint = {
+            "role": str(role),
             "prompt": sha(PROMPT),
             "tools": sha(tools),
             "instructions": sha(client.instructions),
@@ -176,7 +188,10 @@ async def _call(client: Client[Any], name: str, arguments: dict[str, Any]) -> di
 
 def _names(tool: str, listed: dict[str, Any]) -> frozenset[str]:
     rows, name = LISTINGS[tool]
-    return frozenset(row[name] for row in listed[rows])
+    try:
+        return frozenset(row[name] for row in listed[rows])
+    except (KeyError, TypeError) as err:
+        raise RunInvalid(f"{tool} gave a list in another shape") from err
 
 
 async def _readable(client: Client[Any], view: str) -> bool:
@@ -212,6 +227,8 @@ async def _use(branch: Branch, block: Block) -> Block:
                 read = result.get("views", {None})
             if not set(read) <= branch.grant.views:
                 raise RunInvalid("a query read a view the branch does not have")
+            if name == "query_sql" and len(result.get("rows", ())) > branch.grant.max_rows:
+                raise RunInvalid("a query gave more rows than the branch may have")
             text, failed = json.dumps(result, ensure_ascii=False), False
     return {
         "type": "tool_result",

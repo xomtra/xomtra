@@ -83,6 +83,11 @@ class Fake:
         self.failing = ""  # a view whose queries fail for another reason
         self.wait = 0.0
         self.instructions = "Ask me."
+        self.role = "evaluation.A0"
+
+    def whoami(self) -> dict[str, Any]:
+        self.seen.append(("whoami", None))
+        return {"authenticated": True, "roles": [self.role]}
 
     def list_views(self) -> dict[str, Any]:
         return {"views": [{"name": view} for view in self.views]}
@@ -108,6 +113,7 @@ class Fake:
         known: dict[str, Callable[..., Any]] = {
             "list_views": self.list_views,
             "query_sql": self.query_sql,
+            "whoami": self.whoami,
         }
         server.add_middleware(self.calls)
         for name in sorted(self.tools):

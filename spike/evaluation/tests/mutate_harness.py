@@ -42,6 +42,7 @@ FOUND = [
     "spike/evaluation/tests/test_findings_410.py",
     "spike/evaluation/tests/test_pilot.py",
     "spike/evaluation/tests/test_backups.py",
+    "spike/evaluation/tests/test_findings_424.py",
 ]
 LIMIT = "self.spent(phase) + more > self._limits[phase]"
 TOTAL = " or self.spent() + more > self._total"
@@ -54,6 +55,26 @@ START = 'self._bytes[: mark["bytes"]]'
 NEW_PRICE = "self._entries[number][::2] == (phase, False)"
 TABLES = "FROM duckdb_tables() \"\n        \"WHERE database_name = 'lake'"
 FAULTS = [
+    (HARNESS, 'if who.get("roles") != [role]:', 'if role not in who.get("roles", []):'),
+    (HARNESS, "        if role is not None:\n", "        if False:\n"),
+    (HARNESS, '            "role": str(role),\n', ""),
+    (HARNESS, "    except (KeyError, TypeError) as err:", "    except KeyError as err:"),
+    (HARNESS, "    except (KeyError, TypeError) as err:", "    except TypeError as err:"),
+    (HARNESS, "> branch.grant.max_rows:", "> 10 * branch.grant.max_rows:"),
+    (HARNESS, "> branch.grant.max_rows:", ">= branch.grant.max_rows:"),
+    (
+        RUNNER,
+        "place.grants[name], place.views, place.roles[name]",
+        "place.grants[name], place.views",
+    ),
+    (HOME, 'config={"temp_directory": spill}', ""),
+    (HOME, "lake(household(), folder)", "lake(household())"),
+    (BACKUPS, 'config={"temp_directory": folder}', ""),
+    (BACKUPS, "            path.unlink()\n", ""),
+    (BACKUPS, "{BRANCH: ROLE}", '{BRANCH: "xomtra.Admin"}'),
+    (PILOT, "    as_ctrl_c()\n", ""),
+    (PILOT, "(signal.SIGTERM, signal.SIGHUP)", "(signal.SIGTERM,)"),
+    (PILOT, "signal.getsignal(number) is signal.SIG_DFL", "True"),
     (SERVER, '            "views": sorted(query.views),\n', ""),
     (SERVER, "sorted(query.views)", "sorted(query.views)[:1]"),
     (SERVER, "sorted(query.views)", "sorted(access.allowed_views)"),
@@ -67,7 +88,7 @@ FAULTS = [
     (BACKUPS, "    not_installed()\n", ""),
     (BACKUPS, "            lockdown(con, [])\n", ""),
     (BACKUPS, " (READ_ONLY)", ""),
-    (BACKUPS, "tempfile.TemporaryDirectory(", "tempfile.TemporaryDirectory(delete=False, "),
+    (HOME, "tempfile.TemporaryDirectory(p", "tempfile.TemporaryDirectory(delete=False, p"),
     (BACKUPS, "in tables[stored.dataset.name]\n", "in tables[stored.dataset.name][1:]\n"),
     (
         BACKUPS,
@@ -165,7 +186,7 @@ FAULTS = [
     (HOME, "            guidelines=Guidelines(None),\n", ""),
     (HOME, "            reader_filter=CachedReaderFilter(None),\n", ""),
     (HOME, "        lockdown(con, [])\n", ""),
-    (HOME, "with lake(household()) as con:", "with lake(household(30)) as con:"),
+    (HOME, "lake(household(), folder)", "lake(household(30), folder)"),
     (HOME, "con.execute(\"SET TimeZone = 'UTC'\")  # refused", "pass  # refused"),
     (CLIENT, "mode & 0o077", "mode & 0o044"),
     (CLIENT, "mode & 0o077", "mode & 0o066"),
@@ -373,7 +394,7 @@ FAULTS = [
     (RUNNER, 'ledger.spent("pilot") + planned', "planned"),
     (RUNNER, "planned * price_usd", "len(known.questions) * price_usd"),
     (RUNNER, "async with branch.client.new() as client:", "async with branch.client as client:"),
-    (RUNNER, "branch.grant, opened.place.views)", "branch.grant, branch.grant.views)"),
+    (RUNNER, "branch.grant, opened.place.views, ", "branch.grant, branch.grant.views, "),
     (RUNNER, '{"instance": dict(opened.place.instance())}', '{"instance": {"data": "made"}}'),
     (
         RUNNER,
