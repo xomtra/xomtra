@@ -28,6 +28,8 @@ Only the maintainer runs it, on their own computer: it takes the key, and the cl
 proxy. No `XOMTRA_*` may be in the environment, no change in the repository, and all files lie
 outside of any git repository. Put the ledger and its mark into two folders on a local disk and never copy them
 back from a backup. The key is one of a workspace of its own with a limit of 5 USD.
+That limit is for a month and starts again with the next one: only the ledger holds the total, so
+revoke the key when the measurement is done.
 
 ```bash
 uv run python -m spike.evaluation.pilot create --ledger ~/llm/ledger --mark ~/llm-mark/mark
