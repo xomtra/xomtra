@@ -42,6 +42,32 @@ def test_the_plan_is_the_one_of_the_decision() -> None:
     assert {s.seed for s in specs().values()} == set(range(1000, 1040))
 
 
+def test_the_limits_are_those_of_the_decisions() -> None:
+    """ADR 145 points 14 and 15, ADR 157 point 4. A new ADR changes this test with them."""
+    assert CRITERIA["reference"] == "8b4a28431299cb2202b9f4538941cd9fc047e685"
+    assert WINDOWS == [365, 30]
+    assert CRITERIA["correlations"] == {
+        "fdr_strict": 0.015,
+        "base": {
+            "fdr_gate": 0.005,
+            "recall_strong": 0.01,
+            "recall": 0.02,
+            "direct_overflagged": 0.01,
+            "score_error": 0.005,
+            "lag_error": 0.01,
+        },
+        "reference": {
+            "fdr_gate": 0.01,
+            "recall_strong": 0.01,
+            "recall": 0.04,
+            "direct_overflagged": 0.01,
+            "score_error": 0.005,
+            "lag_error": 0.01,
+        },
+    }
+    assert CRITERIA["anomalies"] == {"pooled": 1.5, "upper": 2.0, "cell": 2.0, "recall_loss": 0.05}
+
+
 def test_shards_hold_every_household_once_and_keep_twins_together() -> None:
     names = list(specs())
     parts = [measure.shard(names, f"{i}/7") for i in range(1, 8)]
@@ -242,6 +268,14 @@ def test_anomalies_over_their_limits_fail() -> None:
             one["head"]["spike >=6"] = [8.4, 10]
     assert failed(result) == ["anomalies: recall of spike >=6 worse by"]
 
+    result = scores()
+    for name, one in result.items():  # smaller events are reported, not limited
+        if name.startswith("planted-"):
+            one["base"]["spike <6"], one["head"]["spike <6"] = [5, 10], [0, 10]
+    lines = measure.judge(result, CRITERIA, WINDOWS, 200)
+    assert [x["value"] for x in lines if x["metric"] == "recall of spike <6 worse by"] == [0.5]
+    assert all(x["ok"] for x in lines)
+
 
 def test_a_metric_that_is_not_a_number_fails() -> None:
     result = scores()
@@ -267,6 +301,15 @@ def full() -> dict[str, Any]:
     }
 
 
+def test_the_result_of_other_seeds_says_it_is_a_trial(tmp_path: Path) -> None:
+    names = [n for n, _ in measure.plan(20, 40, 20)]
+    part, out = tmp_path / "part.json", tmp_path / "r.json"
+    part.write_text(json.dumps(dict(zip(names, full().values(), strict=True))), encoding="utf-8")
+    assert measure.main(["judge", str(part), "--out", str(out), "--first-seed", "20"]) == 0
+    trial = json.loads(out.read_text(encoding="utf-8"))
+    assert (trial["first_seed"], trial["trial"]) == (20, True)
+
+
 def judged(tmp_path: Path, *parts: dict[str, Any]) -> int:
     files = []
     for i, part in enumerate(parts):
@@ -280,6 +323,7 @@ def test_the_result_names_what_was_measured(tmp_path: Path) -> None:
     result = json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))
     assert (result["head"], result["households"], result["passed"]) == ("abc", 1000, True)
     assert len(result["criteria"]) == 64
+    assert (result["reference"], result["trial"]) == (CRITERIA["reference"], False)
 
 
 def test_a_condition_that_does_not_hold_is_red(
