@@ -24,6 +24,7 @@ PILOT = "spike/evaluation/pilot.py"
 BACKUPS = "spike/evaluation/backups.py"
 SERVER = "spike/server/data.py"
 TRIAL = "spike/evaluation/trial.py"
+MEASURE = "spike/evaluation/measure.py"
 TESTS = {
     HOME: "spike/evaluation/tests/test_home_negative.py",
     CLIENT: "spike/evaluation/tests/test_anthropic_api_negative.py",
@@ -34,6 +35,7 @@ TESTS = {
     BACKUPS: "spike/evaluation/tests/test_backups_negative.py",
     SERVER: "spike/evaluation/tests/test_backups_negative.py",
     TRIAL: "spike/evaluation/tests/test_trial.py",
+    MEASURE: "spike/evaluation/tests/test_measure.py",
 }
 FOUND = [
     "spike/evaluation/tests/test_findings_362.py",
@@ -471,6 +473,24 @@ FAULTS = [
     ),
     (RUNNER, 'if int(a.question.split("-")[-2]) in COUNTED]', "]"),
     (RUNNER, 'low95=found["low"]', 'low95=found["estimate"]'),
+    (MEASURE, 'os.environ.pop(name, "")', 'os.environ.get(name, "")'),
+    (MEASURE, 'text = text.replace(word, "[secret]")', "pass"),
+    (MEASURE, "if not given.pay:", "if False:"),
+    (MEASURE, "print(json.dumps(shown, indent=2))", "print(shown, secret)"),
+    (MEASURE, "return trial.public(record)", "return record"),
+    (MEASURE, "{type(error).__name__}", "{error}"),
+    (MEASURE, 'raise RunInvalid("the seed is chosen after the freeze")', "pass"),
+    (MEASURE, "secrets.randbits(63)", "secrets.randbits(16)"),
+    (MEASURE, "    if given.price is not None or", "    if"),
+    (MEASURE, '            raise RunInvalid("a pilot needs --price")', "            return 0.001"),
+    (
+        MEASURE,
+        "criteria.repetitions.chosen,\n        trial=drawn(secret),",
+        "criteria.repetitions.chosen,",
+    ),
+    (MEASURE, "sorted(branches | PILOT.get(given.source, set()))", "sorted(branches)"),
+    (MEASURE, "                line(clean(", "                str(clean("),
+    (MEASURE, "            whole(clean(dumps(record)))", "            whole(dumps(record, None))"),
 ]
 
 
@@ -480,6 +500,7 @@ def tested(name: str, text: str, tests: Sequence[str]) -> int:
         ignore = shutil.ignore_patterns("__pycache__")
         shutil.copytree(ROOT / "spike", Path(folder, "spike"), ignore=ignore)
         shutil.copytree(ROOT / "docs/evaluation", Path(folder, "docs/evaluation"))
+        shutil.copytree(ROOT / ".github/workflows", Path(folder, ".github/workflows"))
         Path(folder, name).write_text(text, encoding="utf-8")
         Path(folder, "pytest.ini").write_text("[pytest]\nasyncio_mode = auto\npythonpath = .\n")
         test = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *tests]

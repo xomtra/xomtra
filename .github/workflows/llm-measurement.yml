@@ -1,0 +1,108 @@
+name: LLM measurement
+
+# The paid measurement of ADR 138 on synthetic data only (ADR 166, point 10, and ADR 167).
+# Nothing starts it but the maintainers of the repository, by hand and from main. The environment
+# holds the secrets, lets in only main and waits for the owner each time, also without `pay`.
+# Total spending is limited by the workspace of the key at Anthropic; see spike/evaluation/README.md.
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: A pilot measures the price, a test counts for the gate
+        type: choice
+        options: [pilot, test]
+        required: true
+      source:
+        description: The set of questions
+        type: choice
+        options: [E-CV, E-CMDB, E-HA]
+        required: true
+      price:
+        description: Expected USD of one answer, only for a pilot
+        required: false
+        default: ""
+      pay:
+        description: Really ask the paid API
+        type: boolean
+        default: false
+
+permissions: {}
+
+# One at a time, and a run that has paid for answers is never cut off by the next one.
+concurrency:
+  group: llm-measurement
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    name: llm-measurement
+    # A second attempt of the same run would pay again: start a new one instead.
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-26.04
+    environment: llm-measurement
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          python-version: "3.13"
+          enable-cache: false # nothing another workflow wrote runs beside the key
+      - run: uv sync --locked
+      - name: Fetch the extensions of DuckDB
+        run: uv run --no-sync python -c "from hacore.lake import install_extensions; install_extensions()"
+      - name: Make a folder for the run
+        run: install -d -m 0700 "$RUNNER_TEMP/measurement"
+      # Before anything is paid for: without it the answers could not leave the runner.
+      - name: Check the passphrase
+        env:
+          PASSPHRASE: ${{ secrets.MEASUREMENT_PASSPHRASE }}
+          PAY: ${{ inputs.pay }}
+        run: |
+          if [ "$PAY" = true ] && [ "${#PASSPHRASE}" -lt 32 ]; then
+            echo "::error::MEASUREMENT_PASSPHRASE needs at least 32 characters"; exit 1
+          fi
+      # The only step with the key.
+      - name: Ask
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MEASUREMENT_TRIAL: ${{ secrets.MEASUREMENT_TRIAL }}
+          KIND: ${{ inputs.kind }}
+          SOURCE: ${{ inputs.source }}
+          PRICE: ${{ inputs.price }}
+          PAY: ${{ inputs.pay }}
+        run: |
+          words=(--kind "$KIND" --source "$SOURCE" --seed "$GITHUB_RUN_ID")
+          words+=(--folder "$RUNNER_TEMP/measurement")
+          if [ -n "$PRICE" ]; then words+=("--price=$PRICE"); fi
+          if [ "$PAY" = true ]; then words+=(--pay); fi
+          exec .venv/bin/python -m spike.evaluation.measure run "${words[@]}"
+      # Also after a failed or a stopped run: the answers were paid for.
+      - name: Encrypt the record
+        id: encrypt
+        if: always()
+        env:
+          PASSPHRASE: ${{ secrets.MEASUREMENT_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/measurement"
+          files=()
+          for name in record.json answers.jsonl; do
+            if [ -s "$name" ]; then files+=("$name"); fi
+          done
+          if [ "${#files[@]}" -eq 0 ]; then echo "nothing was asked"; exit 0; fi
+          tar -c "${files[@]}" | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt \
+            -pass env:PASSPHRASE -out "$RUNNER_TEMP/measurement.tar.enc"
+          sha256sum "$RUNNER_TEMP/measurement.tar.enc" | cut -d' ' -f1
+          echo "made=true" >>"$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.encrypt.outputs.made == 'true'
+        with:
+          name: llm-measurement
+          path: ${{ runner.temp }}/measurement.tar.enc
+          if-no-files-found: error
+          retention-days: 90
