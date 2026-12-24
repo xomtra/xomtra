@@ -238,7 +238,7 @@ RISKY_NAME = re.compile(
     r"read|file|glob|getenv|env|setting|secret|sql|query|metadata|extension|http|s3|"
     r"pragma|scan|attach|copy|export|import|variable|config|checkpoint|load|install|"
     r"database|catalog|path|dir|log|profil|memory|temp|version|platform|current_|user|"
-    r"cache|blob|text",
+    r"cache|blob|text|plan|stats|pg_get|block",
     re.IGNORECASE,
 )
 
