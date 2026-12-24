@@ -175,7 +175,9 @@ def _analysis_settings(
         (3584, "2GB", "600MiB", "600MiB"),
         (3584, "2GB", "300MB", "300MB"),  # never raised to the minimum
         (3584, "2GB", "4GB", "1408MiB"),
-        (3584, "2GB", "nonsense", "1408MiB"),  # unknown: only the bounds apply
+        (3584, "2GB", "nonsense", "1GiB"),  # a typo gives the default, not 2 GB
+        (None, "2GB", "nonsense", "1GiB"),
+        (2752, "2GB", "nonsense", "576MiB"),
     ],
 )
 def test_analysis_duckdb_limit(
@@ -191,6 +193,18 @@ def test_analysis_does_not_run_in_a_small_container(
 ) -> None:
     settings = _analysis_settings(monkeypatch, "full", container, "2GB", "")
     with pytest.raises(memory.AnalysisMemoryError, match="at least 2688m"):
+        settings()
+
+
+def test_analysis_does_not_run_with_an_unreadable_container_limit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A limit that is there but makes no sense counts as no memory, not as no limit."""
+    broken = tmp_path / "memory.max"
+    broken.write_text("garbage\n")
+    found = memory.cgroup_limit_mib((str(broken),))
+    settings = _analysis_settings(monkeypatch, "full", found, "2GB", "")
+    with pytest.raises(memory.AnalysisMemoryError):
         settings()
 
 

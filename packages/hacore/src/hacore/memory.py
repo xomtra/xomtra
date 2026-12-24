@@ -180,7 +180,15 @@ def analysis_duckdb_limit(general: str, own: str, process_mib: int | None) -> st
     """The DuckDB ``memory_limit`` of the nightly analysis (ADR 164 points 1 and 4): its
     own setting, never above the ``general`` one and, when the process has a limit, at
     most that limit less :data:`ANALYSIS_OVERHEAD_MIB`. A value that nothing lowers is
-    returned as it was written."""
+    returned as it was written; one that is not a size gives the default, not more."""
+    if _size_mib(own) == float("inf"):
+        logger.warning(
+            "%s=%r is not a memory size; using %s",
+            ANALYSIS_DUCKDB_ENV,
+            own,
+            DEFAULT_ANALYSIS_DUCKDB,
+        )
+        own = DEFAULT_ANALYSIS_DUCKDB
     chosen = min(own, general, key=_size_mib)
     if process_mib is None:
         return chosen
