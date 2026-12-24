@@ -12,6 +12,12 @@ fragments here (ADR 105). Only the release pull request edits this file.
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-24
+
+### Security
+
+- `query_sql` refuses more functions of the engine: those that plan SQL given as text (`json_serialize_plan`), those that read the engine's catalog (`pg_get_viewdef`, `pg_get_constraintdef`, `format_type`, `get_block_size`) and those that expose the statistics of a whole table (`stats`, `bitstring_agg`). In all earlier versions a signed-in caller whose role has the tool `query_sql` could use them to learn about data the role hides: the names and types of hidden columns, the smallest and largest value of a column (texts shortened) and the patterns of hidden entities, and with `bitstring_agg` the range of a hidden column from the length of the result. Whole rows, writing, files and the network stayed refused. The guard also folds only ASCII letters of a name, as the engine does. An independent test runs the accepted functions with arguments of many types (sampled for most, and bounded for the slow functions and the collations, which have their own tests) in two installations that differ only in the hidden data and checks that none answers differently; it also shows that the engine does not resolve a name spelled with a non-ASCII letter to a refused function. (#422)
+
 ## [0.18.0] - 2026-12-23
 
 ### Upgrade notes
@@ -1232,7 +1238,8 @@ with Entra ID as before.
 - Role `HAmmond.Reader` no longer sees state attributes; audit records are kept for
   90 days (`AUDIT_RETENTION_DAYS`) (#17).
 
-[Unreleased]: https://github.com/xomtra/xomtra/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/xomtra/xomtra/compare/v0.18.1...HEAD
+[0.18.1]: https://github.com/xomtra/xomtra/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/xomtra/xomtra/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/xomtra/xomtra/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/xomtra/xomtra/compare/v0.15.0...v0.16.0
