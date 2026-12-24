@@ -81,7 +81,7 @@ def running(folder: Path, setup: str) -> Iterator[Server]:
         for path in (folder, *folder.iterdir()):
             os.chown(path, user, -1)
         for parent in below_temporary(folder):
-            parent.chmod(0o755)
+            parent.chmod(0o711)  # to pass through, not to look around
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -92,9 +92,11 @@ def running(folder: Path, setup: str) -> Iterator[Server]:
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60,
         )  # fmt: skip
 
-    run("initdb", "-D", str(data), "-U", "admin", "-A", "scram-sha-256", "-E", "UTF8",
-        "--locale=C", "--pwfile", str(password), "--no-sync")  # fmt: skip
-    password.unlink()
+    try:
+        run("initdb", "-D", str(data), "-U", "admin", "-A", "scram-sha-256", "-E", "UTF8",
+            "--locale=C", "--pwfile", str(password), "--no-sync")  # fmt: skip
+    finally:
+        password.unlink()
     options = (
         f"-p {port} -c listen_addresses=127.0.0.1 -c unix_socket_directories='' -c fsync=off "
         f"-c ssl=on -c ssl_cert_file={cert} -c ssl_key_file={key}"

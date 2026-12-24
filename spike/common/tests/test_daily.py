@@ -150,12 +150,19 @@ def imported(source: str) -> set[str]:
         elif isinstance(node, ast.ImportFrom):
             assert not node.level, "nothing here is imported by a relative name"
             found |= {str(node.module)} | {f"{node.module}.{name.name}" for name in node.names}
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            found.add(node.value)  # for import_module and the like
     return found
 
 
 @pytest.mark.parametrize(
     "source",
-    ["import spike.daily as d", "from spike import (\n daily)", "from spike.daily import daily"],
+    [
+        "import spike.daily as d",
+        "from spike import (\n daily)",
+        "from spike.daily import daily",
+        "import_module('spike.daily')",
+    ],
 )
 def test_every_form_of_the_import_is_seen(source: str) -> None:
     assert "spike.daily" in imported(source)

@@ -40,14 +40,25 @@ CREATE OR REPLACE TEMP MACRO full_name(t) AS
 CREATE OR REPLACE TEMP MACRO short_name(t) AS
     CASE WHEN NOT is_address(t) THEN split_part(clean(t), '.', 1) END;
 CREATE OR REPLACE TEMP MACRO part(t, n) AS try_cast(split_part(t, '.', n) AS BIGINT);
+CREATE OR REPLACE TEMP MACRO filled(t) AS CASE WHEN t = '' THEN '' ELSE
+    array_to_string(list_transform(string_split(t, ':'), lambda g: lpad(g, 4, '0')), '') END;
+CREATE OR REPLACE TEMP MACRO digits(t) AS CASE  -- all 32 of an IPv6 address
+    WHEN t LIKE '%::%' THEN rpad(filled(split_part(t, '::', 1)),
+        (32 - length(filled(split_part(t, '::', 2))))::INTEGER, '0')
+        || filled(split_part(t, '::', 2))
+    ELSE filled(t) END;
 CREATE OR REPLACE TEMP MACRO is_network(host, bits) AS CASE
-    WHEN host LIKE '%:%' THEN host LIKE '%::'
+    WHEN host LIKE '%:%' THEN bits < 127
+        AND regexp_full_match(substr(digits(host), bits // 4 + 2), '0*')
+        AND (strpos('0123456789abcdef', substr(digits(host), bits // 4 + 1, 1)) - 1)
+            % (1 << (4 - bits % 4)) = 0
     ELSE bits < 31 AND (part(host, 1) * 16777216 + part(host, 2) * 65536
         + part(host, 3) * 256 + part(host, 4)) % (1::BIGINT << greatest(32 - bits, 0)) = 0
     END;
 CREATE OR REPLACE TEMP MACRO address(t) AS CASE
-    WHEN regexp_full_match(clean(t), '[0-9.]+/[0-9]{1,2}|[0-9a-f:.]*:[0-9a-f:.]*/[0-9]{1,3}')
-        AND NOT is_network(split_part(clean(t), '/', 1), split_part(clean(t), '/', 2)::INTEGER)
+    WHEN regexp_full_match(clean(t), '[0-9.]+/[0-9]{1,2}|[0-9a-f:]*:[0-9a-f:]*/[0-9]{1,3}')
+        AND NOT is_network(
+            split_part(clean(t), '/', 1), try_cast(split_part(clean(t), '/', 2) AS INTEGER))
     THEN split_part(clean(t), '/', 1) ELSE clean(t) END;
 """
 
