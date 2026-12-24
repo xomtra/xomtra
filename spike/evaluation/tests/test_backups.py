@@ -81,7 +81,7 @@ def place() -> Iterator[Place]:
 @asynccontextmanager
 async def opened(place: Place) -> AsyncIterator[Branch]:
     async with Client(place.servers["A3"]) as client:
-        yield await Branch.open(client, place.grants["A3"], place.views)
+        yield await Branch.open(client, place.grants["A3"], place.views, place.roles["A3"])
 
 
 async def query(branch: Branch, sql: str) -> list[list[Any]]:
@@ -159,7 +159,7 @@ async def test_a_role_of_one_source_is_not_the_branch(
     with SOURCES["E-CMDB"].place(["A3"]) as narrow:
         async with Client(narrow.servers["A3"]) as client:
             with pytest.raises(RunInvalid, match="tools of the server"):
-                await Branch.open(client, place.grants["A3"], place.views)
+                await Branch.open(client, place.grants["A3"], place.views, place.roles["A3"])
 
 
 async def test_a_branch_has_one_tool_that_names_its_views(place: Place) -> None:
@@ -167,14 +167,15 @@ async def test_a_branch_has_one_tool_that_names_its_views(place: Place) -> None:
     async with Client(place.servers["A3"]) as client:
         less = replace(grant, views=grant.views - {"cmdb_ci"})
         with pytest.raises(RunInvalid, match="views of the server"):
-            await Branch.open(client, less, place.views - {"cmdb_ci"})
+            await Branch.open(client, less, place.views - {"cmdb_ci"}, place.roles["A3"])
     for tools in ({"query_sql"}, {"query_sql", "list_views", "describe_source"}):
         server: FastMCP = FastMCP("other")
         for name in tools:
             server.tool(name=name)(lambda: {})
+        server.tool(name="whoami")(lambda: {"roles": ["x"]})
         async with Client(server) as client:
             with pytest.raises(RunInvalid, match="one tool that names"):
-                await Branch.open(client, replace(grant, tools=frozenset(tools)), place.views)
+                await Branch.open(client, replace(grant, tools=frozenset(tools)), place.views, "x")
 
 
 @pytest.mark.parametrize(

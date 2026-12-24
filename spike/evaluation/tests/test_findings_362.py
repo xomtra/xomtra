@@ -251,7 +251,7 @@ async def test_a_parameter_that_names_a_tool_of_another_branch() -> None:
     refused = False
     async with Client(described("From search_catalog")) as client:
         try:
-            await Branch.open(client, A0, KNOWN_VIEWS)
+            await Branch.open(client, A0, KNOWN_VIEWS, "evaluation.A0")
         except RunInvalid:
             refused = True
     assert refused

@@ -57,7 +57,7 @@ def place() -> Iterator[Place]:
 @asynccontextmanager
 async def opened(place: Place) -> AsyncIterator[Branch]:
     async with Client(place.servers["A3"]) as client:
-        yield await Branch.open(client, place.grants["A3"], place.views)
+        yield await Branch.open(client, place.grants["A3"], place.views, ROLE)
 
 
 async def answers(branch: Branch, ledger: Ledger, *calls: dict[str, Any]) -> list[dict[str, Any]]:  # noqa: F811
@@ -187,6 +187,7 @@ def imitation(place: Place, changed: dict[str, Callable[..., Any]]) -> FastMCP:
     }
     tools["describe_source"] = lambda: {"datasets": [{"view": view} for view in views]}
     tools["query_sql"] = query_sql
+    tools["whoami"] = lambda: {"roles": [ROLE]}
     made: FastMCP = FastMCP("imitation")
     for name, function in (tools | changed).items():
         made.tool(name=name)(function)
@@ -200,7 +201,7 @@ def views_of(*names: str) -> dict[str, Callable[..., Any]]:
 async def test_the_imitation_is_accepted(place: Place) -> None:
     """So that what the next tests change is the only thing that is refused."""
     async with Client(imitation(place, {})) as client:
-        await Branch.open(client, place.grants["A3"], place.views)
+        await Branch.open(client, place.grants["A3"], place.views, ROLE)
 
 
 @pytest.mark.parametrize(
@@ -222,7 +223,7 @@ async def test_a_server_that_differs_is_refused(
     changed = change(sorted(place.views))
     async with Client(imitation(place, changed)) as client:
         with pytest.raises(RunInvalid):
-            await Branch.open(client, place.grants["A3"], place.views)
+            await Branch.open(client, place.grants["A3"], place.views, ROLE)
 
 
 async def test_a_tool_that_names_one_of_another_branch(place: Place) -> None:
@@ -232,7 +233,7 @@ async def test_a_tool_that_names_one_of_another_branch(place: Place) -> None:
 
     async with Client(imitation(place, {"describe_column": describe_column})) as client:
         with pytest.raises(RunInvalid, match="get_findings"):
-            await Branch.open(client, place.grants["A3"], place.views)
+            await Branch.open(client, place.grants["A3"], place.views, ROLE)
 
 
 async def test_a_view_that_comes_during_a_run_stops_it(
@@ -245,7 +246,7 @@ async def test_a_view_that_comes_during_a_run_stops_it(
         return {"datasets": [{"view": view} for view in views]}
 
     async with Client(imitation(place, {"describe_source": describe_source})) as client:
-        branch = await Branch.open(client, place.grants["A3"], place.views)
+        branch = await Branch.open(client, place.grants["A3"], place.views, ROLE)
         assert not (await answers(branch, ledger, use("describe_source")))[0]["is_error"]
         views.append("truth")
         with pytest.raises(RunInvalid, match="view the branch does not have"):
@@ -328,7 +329,7 @@ async def test_a_caller_without_the_role_is_not_the_branch(
         server = build(con, backups.DATASETS, MemoryAuditSink(), lambda: who)
         async with Client(server) as client:
             with pytest.raises(RunInvalid):
-                await Branch.open(client, place.grants["A3"], place.views)
+                await Branch.open(client, place.grants["A3"], place.views, ROLE)
 
 
 async def test_a_role_that_changes_during_a_run_makes_it_invalid(

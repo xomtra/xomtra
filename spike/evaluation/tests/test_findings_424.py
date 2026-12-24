@@ -109,7 +109,7 @@ async def test_more_rows_than_the_role_may_have(
     script = [[use("query_sql", sql=MANY)], [say('{"yes": true}')]]
     for roles, refused in (((ROLE,), False), ((ADMIN,), True)):
         async with Client(server(con, *roles)) as client:
-            branch = await Branch.open(client, place.grants["A3"], place.views)
+            branch = await Branch.open(client, place.grants["A3"], place.views, roles[0])
             asked = ask("?", branch, FakeModel(script), limits=load().limits, ledger=ledger)
             if refused:
                 with pytest.raises(RunInvalid, match="more rows"):
@@ -212,6 +212,7 @@ async def test_a_list_of_views_in_another_shape(place: Place, answer: dict[str, 
     other: FastMCP = FastMCP("other")
     for name in grant.tools:
         other.tool(name=name)(lambda: answer)
+    other.tool(name="whoami")(lambda: {"roles": [ROLE]})
     async with Client(other) as client:
         with pytest.raises(RunInvalid, match="another shape"):
-            await Branch.open(client, grant, place.views)
+            await Branch.open(client, grant, place.views, ROLE)

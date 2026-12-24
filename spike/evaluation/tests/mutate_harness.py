@@ -56,8 +56,8 @@ NEW_PRICE = "self._entries[number][::2] == (phase, False)"
 TABLES = "FROM duckdb_tables() \"\n        \"WHERE database_name = 'lake'"
 FAULTS = [
     (HARNESS, 'if who.get("roles") != [role]:', 'if role not in who.get("roles", []):'),
-    (HARNESS, "        if role is not None:\n", "        if False:\n"),
-    (HARNESS, '            "role": str(role),\n', ""),
+    (HARNESS, 'if who.get("roles") != [role]:', "if False:"),
+    (HARNESS, '            "role": role,\n', ""),
     (HARNESS, "    except (KeyError, TypeError) as err:", "    except KeyError as err:"),
     (HARNESS, "    except (KeyError, TypeError) as err:", "    except TypeError as err:"),
     (HARNESS, "> branch.grant.max_rows:", "> 10 * branch.grant.max_rows:"),

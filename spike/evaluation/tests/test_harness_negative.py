@@ -73,7 +73,7 @@ class Fake:
     """A server with the tools and views of A0; every test changes one thing."""
 
     def __init__(self) -> None:
-        self.tools = set(A0.tools)
+        self.tools = {*A0.tools, "whoami"}  # the harness asks it for the role
         self.views = sorted(A0.views)
         self.descriptions: dict[str, str] = {}
         self.readable = set(A0.views)  # what query_sql reads
@@ -124,7 +124,7 @@ class Fake:
     @asynccontextmanager
     async def branch(self) -> AsyncIterator[Branch]:
         async with Client(self.server()) as client:
-            yield await Branch.open(client, A0, KNOWN_VIEWS)
+            yield await Branch.open(client, A0, KNOWN_VIEWS, "evaluation.A0")
 
 
 @pytest.fixture
@@ -151,7 +151,9 @@ async def test_the_fake_server_is_a_branch(fake: Fake) -> None:
     async with fake.branch() as branch:
         assert {tool["name"] for tool in branch.tools} == A0.tools
     # The check itself tried every view, also those the branch may read.
-    asked = {word for _, sql in fake.seen for word in sql.split()} & KNOWN_VIEWS
+    asked = {
+        word for name, sql in fake.seen if name == "query_sql" for word in sql.split()
+    } & KNOWN_VIEWS
     assert asked == KNOWN_VIEWS
 
 
@@ -236,10 +238,10 @@ async def test_a_role_that_grew_is_seen_at_the_next_check(fake: Fake) -> None:
     fake.tools.add("delete_all")
     fake.calls.hidden = {"delete_all"}
     async with Client(fake.server(), cache=True) as client:
-        await Branch.open(client, A0, KNOWN_VIEWS)
+        await Branch.open(client, A0, KNOWN_VIEWS, "evaluation.A0")
         fake.calls.hidden = set()
         with pytest.raises(RunInvalid, match="tools"):
-            await Branch.open(client, A0, KNOWN_VIEWS)
+            await Branch.open(client, A0, KNOWN_VIEWS, "evaluation.A0")
 
 
 # ---- what a model may call ---------------------------------------------------------
@@ -339,7 +341,7 @@ async def test_hostile_text_stays_inside_one_result(lake: DataAccess, ledger: Le
     server = create_server(settings, data=lake, audit=audit, policy=Policy({"A0": A0}))
     model = FakeModel([[call("query_sql", sql="SELECT note FROM entities")], [YES]])
     async with Client(server) as client:
-        branch = await Branch.open(client, A0, KNOWN_VIEWS)
+        branch = await Branch.open(client, A0, KNOWN_VIEWS, "A0")
         before = len(audit.records)
         found = await ask("?", branch, model, limits=LIMITS, ledger=ledger)
     assert [record.tool for record in audit.records[before:]] == ["query_sql"]

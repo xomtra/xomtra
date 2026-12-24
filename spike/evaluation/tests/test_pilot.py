@@ -5,7 +5,7 @@ import json
 import signal
 import subprocess
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, ClassVar, Self
 
@@ -86,6 +86,15 @@ def test_a_paid_run_leaves_a_record_only_its_owner_reads(start: Command, tmp_pat
     # The same file is never written again.
     assert start("run", "--branch=A2", "--pay") == 2
     assert len(Fake.sent) == len(record["answers"])
+
+
+@pytest.fixture(autouse=True)
+def signals() -> Iterator[None]:
+    """The command changes them for its whole process, which here is that of all tests."""
+    before = {n: signal.getsignal(n) for n in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    yield
+    for number, handler in before.items():
+        signal.signal(number, handler)
 
 
 @pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])

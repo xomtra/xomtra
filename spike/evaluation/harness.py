@@ -121,7 +121,7 @@ class Branch:
         client: Client[Any],
         grant: RoleGrant,
         known_views: frozenset[str],
-        role: str | None = None,
+        role: str,
     ) -> "Branch":
         """Refuses a server that offers another set of tools or a view too many.
 
@@ -146,10 +146,9 @@ class Branch:
         for tool in tools:
             if named := foreign & set(re.findall(r"\w+", json.dumps(tool))):
                 raise RunInvalid(f"{tool['name']} names a tool or view of others: {sorted(named)}")
-        if role is not None:
-            who = await _call(client, ALWAYS_LISTED, {})
-            if who.get("roles") != [role]:
-                raise RunInvalid("the role at the server is not that of the branch")
+        who = await _call(client, ALWAYS_LISTED, {})
+        if who.get("roles") != [role]:
+            raise RunInvalid("the role at the server is not that of the branch")
         listing = [name for name in LISTINGS if name in grant.tools]
         if len(listing) != 1:
             raise RunInvalid("a branch has one tool that names its views")
@@ -160,7 +159,7 @@ class Branch:
             if await _readable(client, view) != (view in grant.views):
                 raise RunInvalid(f"what the server lets the branch read is wrong: {view}")
         fingerprint = {
-            "role": str(role),
+            "role": role,
             "prompt": sha(PROMPT),
             "tools": sha(tools),
             "instructions": sha(client.instructions),
