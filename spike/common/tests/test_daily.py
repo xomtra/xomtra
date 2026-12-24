@@ -140,11 +140,11 @@ def test_a_clock_without_a_zone_starts_nothing(lake: duckdb.DuckDBPyConnection) 
     assert fake.asked == 0
 
 
-def test_nothing_starts_the_run_yet() -> None:
+def test_only_the_rehearsal_starts_the_run() -> None:
     root = Path(__file__).parents[2]
     users = {
         str(path.relative_to(root))
         for path in root.rglob("*.py")
         if "tests" not in path.parts and "from spike.daily" in path.read_text(encoding="utf-8")
     }
-    assert users == set()
+    assert users == {"rehearsal.py"}

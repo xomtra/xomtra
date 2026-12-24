@@ -17,6 +17,8 @@ image, add-on or archive contains it and nothing of the product imports it
 - `common/store.py` keeps the rows in DuckLake: every pull, the history of each row, and
   deletes both when they are too old.
 - `daily.py` is the run of a day: delete what is too old, then pull and store each dataset.
+- `rehearsal.py` takes synthetic nights through all of this and compares what the server says
+  with what was planted. CI runs it and keeps the report; it is not the gate of the spike.
 - `modules/` calculates over the tables of a source, in DuckDB: runs of a bad state
   (`episodes.py`), success and RPO of backup jobs (`jobs.py`), links between clients and the
   CMDB and what differs (`links.py`), applications without a valid backup
@@ -33,4 +35,5 @@ kept in this repository. The threat model is in [SECURITY.md](SECURITY.md).
 ```bash
 uv run python -m spike.synth --out /tmp/synth            # 200 clients, 35 days
 uv run pytest -o pythonpath=. spike
+uv run python -m spike.rehearsal --out rehearsal.json    # 14 nights, needs PostgreSQL
 ```
