@@ -414,6 +414,13 @@ def find_anomalies(settings: IngestSettings | None = None) -> dict[str, Any]:
     """Anomalies and change points of single entities (ADR 046) into catalog.finding."""
     s = analysis_store.with_overrides(settings or IngestSettings())
     if not s.anomalies_enabled:
+        # Recorded as done, so a switched-off part never reads as a stale analysis; a
+        # lake that cannot be opened does not fail a part that is switched off.
+        try:
+            with open_lake() as con:
+                _anomalies_done(con, s)
+        except Exception as err:
+            logger.warning("Run of the switched-off anomalies not recorded: %s", type(err).__name__)
         return {"skipped": "XOMTRA_ANOMALIES_ENABLED is off"}
     params = anomalies.AnomalyParams(
         baseline_days=s.anomaly_baseline_days,
@@ -432,9 +439,20 @@ def find_anomalies(settings: IngestSettings | None = None) -> dict[str, Any]:
         z_cap=s.anomaly_z_cap,
     )
     with open_lake() as con:
+        # anomalies.run records its own run (ADR 135 point 1), at the time of the run.
         result = anomalies.run(con, params).as_dict()
         _dismiss(con, s)
         return result
+
+
+def _anomalies_done(con: duckdb.DuckDBPyConnection, s: IngestSettings) -> None:
+    """The run record of anomalies and change points (ADR 135 point 1)."""
+    correlations.record_done(
+        con,
+        finding_type="anomaly",
+        window_days=s.anomaly_baseline_days,
+        now=datetime.now(UTC),
+    )
 
 
 def snapshot_findings(settings: IngestSettings | None = None) -> dict[str, Any]:

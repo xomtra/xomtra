@@ -29,6 +29,7 @@ ADMIN_MENU = [
 
 
 def _render(title: str, **kwargs: object) -> str:
+    kwargs.setdefault("admin", True)  # the route wrapper sets it from the role
     token = view.current.set(view.View(**kwargs))  # type: ignore[arg-type]
     try:
         return html.page(title, "<p>body</p>", "jana")
@@ -109,7 +110,7 @@ def test_menu_is_translated() -> None:
 
 def test_data_lake_is_not_translated_as_data() -> None:
     """The short entry "Data" must not turn the heading Data Lake into "Daten Lake"."""
-    token = view.current.set(view.View(lang="de"))
+    token = view.current.set(view.View(lang="de", admin=True))
     try:
         page = html.page("Retention", "<h2>Data Lake</h2>", None)
     finally:
@@ -374,3 +375,11 @@ def test_entra_token_note_has_no_local_access_pointer() -> None:
             translated = i18n.translate(note, lang)
             assert "In the public mode" not in translated
             assert "only in the local access mode" not in translated
+
+
+def test_a_page_without_the_role_wrapper_is_not_an_admin_page() -> None:
+    """ADR 135 review: a View nobody set from a role shows only the user's own items."""
+    assert view.View().admin is False
+    assert view.current.get().admin is False
+    page = html.page("AI assistants", "<p>body</p>", "jana")
+    assert _menu(page) == ["My assistants"]
