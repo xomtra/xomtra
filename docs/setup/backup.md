@@ -80,7 +80,8 @@ I=$(docker inspect --format '{{.Image}}' "$P")
 B="$HOME/xomtra-backup/$(date +%F-%H%M)"
 mkdir -p "$B"
 chmod 700 "$HOME/xomtra-backup" "$B"
-trap 'docker compose up -d' EXIT
+# stop again first: after Ctrl+C Docker may still be stopping a service that looks up
+trap 'docker compose stop || true; docker compose up -d' EXIT
 trap 'exit 130' INT TERM HUP
 docker compose stop
 for v in secrets postgres-data seaweedfs-data caddy-data; do

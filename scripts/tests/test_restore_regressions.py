@@ -136,10 +136,16 @@ def test_cold_backup_stopped_by_a_signal_starts_xomtra_again(
             1,
         )
     )
-    result = m.run(COLD)
+    # A test run in the background ignores SIGINT and the block would inherit that.
+    before = signal.signal(sent, signal.default_int_handler)
+    try:
+        result = m.run(COLD)
+    finally:
+        signal.signal(sent, before)
     assert result.returncode != 0
     assert "Backup in" not in result.stdout
-    assert m.calls()[-1] == "compose up -d"
+    # Docker may still be stopping a service: without the stop, `up -d` takes it for running.
+    assert m.calls()[-2:] == ["compose stop", "compose up -d"]
 
 
 def test_the_list_of_a_hot_backup_covers_every_file(tmp_path: Path) -> None:

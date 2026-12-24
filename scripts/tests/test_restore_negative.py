@@ -29,7 +29,7 @@ RESTORE_COLD = "### Restore a cold backup"
 VOLUMES = ("secrets", "postgres-data", "seaweedfs-data", "caddy-data")
 S3_SECRET = "planted-s3-secret"
 SHELLS = [s for s in ("bash", "dash") if shutil.which(s)]
-ODD_HOME = "home of Jana's & co $HOME `id` č;x"
+ODD_HOME = "it's a home & co $HOME `id` č;x"
 
 DOCKER = r"""
 import json, os, shutil, subprocess, sys
@@ -201,6 +201,7 @@ class Machine:
     def backup(self, heading: str) -> str:
         result = self.run(heading)
         assert result.returncode == 0, result.stderr
+        assert "Backup in" in result.stdout  # what a failed backup must not say
         (made,) = self.backups.iterdir()
         return made.name
 
@@ -261,6 +262,8 @@ def test_backup_is_private_at_every_step(tmp_path: Path, make: str, umask: int) 
     assert seen
     assert all(mode == "0o700" for modes in seen for mode in modes), seen
     (made,) = machine.backups.iterdir()
+    for path in (machine.backups, made):
+        assert path.stat().st_mode & 0o777 == 0o700, path.name
     for path in made.iterdir():
         # The lake files are written by a container; what keeps them private is `made`.
         assert path.stat().st_mode & 0o077 == 0, path.name
@@ -272,8 +275,8 @@ def test_backup_that_fails_anywhere_never_says_it_is_there(tmp_path: Path, make:
     probe.backup(make)
     steps = probe.calls()
     for step in range(1, len(steps) + 1):
-        if make == COLD and step == len(steps):
-            continue  # the start after the copy: the backup is there by then
+        if make == COLD and step >= len(steps) - 1:
+            continue  # the stop and start after the copy: the backup is there by then
         machine = Machine(tmp_path / str(step)).install()
         before = machine.content()
         result = machine.run(make, fail_at=step)
@@ -283,7 +286,8 @@ def test_backup_that_fails_anywhere_never_says_it_is_there(tmp_path: Path, make:
         assert machine.content() == before, steps[step - 1]
         # Nothing is copied after the failure; a stopped stack is started again.
         stopped = "compose stop" in calls
-        assert after(calls, step) == (["compose up -d"] if stopped else []), steps[step - 1]
+        later = [c for c in after(calls, step) if c != "compose stop"]
+        assert later == (["compose up -d"] if stopped else []), steps[step - 1]
 
 
 @pytest.mark.parametrize("make", [HOT, COLD])
@@ -317,6 +321,20 @@ def test_keys_are_not_in_the_arguments_of_docker(tmp_path: Path, heading: str) -
         assert machine.run(RESTORE_HOT, date).returncode == 0
     assert any("sync" in c for c in machine.calls())
     assert S3_SECRET not in "\n".join(machine.calls())
+
+
+@pytest.mark.parametrize(("make", "restore"), KINDS)
+def test_keys_are_not_in_the_output(tmp_path: Path, make: str, restore: str) -> None:
+    machine = Machine(tmp_path).install()
+    machine.env_file("XOMTRA_HA_TOKEN=planted-ha-token\n")
+    made = machine.run(make)
+    (date,) = [p.name for p in machine.backups.iterdir()]
+    machine.wipe()
+    restored = machine.run(restore, date)
+    assert (made.returncode, restored.returncode) == (0, 0)
+    for result in (made, restored):
+        assert S3_SECRET not in result.stdout + result.stderr
+        assert "planted-ha-token" not in result.stdout + result.stderr
 
 
 @pytest.mark.parametrize("left", VOLUMES)
@@ -394,7 +412,9 @@ def test_restore_stops_at_a_damaged_file(
     machine.wipe()
     result = machine.run(restore, date)
     assert result.returncode != 0
-    assert "compose up -d" not in machine.calls()
+    # A hot restore needs the two stores to load the data; nothing else may run.
+    started = {c for c in machine.calls() if re.match(r"compose (up|start|restart)", c)}
+    assert started <= {"compose up -d --wait postgres seaweedfs"}
 
 
 def test_hot_restore_order(tmp_path: Path) -> None:
