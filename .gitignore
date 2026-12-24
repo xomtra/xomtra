@@ -17,6 +17,7 @@ build/
 *.env
 !*.env.example
 deploy/compose/.env
+deploy/compose/.env.before-restore-*
 data/
 *.duckdb
 *.duckdb.wal

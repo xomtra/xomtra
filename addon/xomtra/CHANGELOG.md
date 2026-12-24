@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.18.1 - 2026-12-24
+
+### Security
+
+- `query_sql` refuses more functions of the engine: those that plan SQL given as text (`json_serialize_plan`), those that read the engine's catalog (`pg_get_viewdef`, `pg_get_constraintdef`, `format_type`, `get_block_size`) and those that expose the statistics of a whole table (`stats`, `bitstring_agg`). In all earlier versions a signed-in caller whose role has the tool `query_sql` could use them to learn about data the role hides: the names and types of hidden columns, the smallest and largest value of a column (texts shortened) and the patterns of hidden entities, and with `bitstring_agg` the range of a hidden column from the length of the result. Whole rows, writing, files and the network stayed refused. The guard also folds only ASCII letters of a name, as the engine does. An independent test runs the accepted functions with arguments of many types (sampled for most, and bounded for the slow functions and the collations, which have their own tests) in two installations that differ only in the hidden data and checks that none answers differently; it also shows that the engine does not resolve a name spelled with a non-ASCII letter to a refused function. (#422)
+
 ## 0.18.0 - 2026-12-23
 
 ### Upgrade notes
@@ -167,15 +173,5 @@
 - With the Home Assistant sign-in a connector may register any `https` or loopback callback (Grok's was refused before): the platform is checked when its owner confirms it, against **Allowed platforms** (ADR 126 E, O14). With Entra ID only Claude's callbacks are accepted, as before; `XOMTRA_ALLOWED_CLIENT_REDIRECT_URIS`, when set, limits both. (#303)
 - Without `XOMTRA_PUBLIC_REACH` and `XOMTRA_ACCESS_MODE` the MCP server and the admin GUI now run local (before: public), as Caddy and the secrets already did. Compose and the add-on always set a reach, so installations do not change; a hand-made setup that relied on the old default sets `XOMTRA_PUBLIC_REACH=direct`. (#303)
 - The check `ai-review` keeps the model's verdict of the same commit when the maintainer approves, instead of reviewing it again; with `risk-ack` or `review-skip`, or without a finished review of the commit by the model in `ai-review.yml`, it reviews as before. The job token reads the workflow file of that run (`actions: read`). A red verdict stays red after approval: a new commit or `risk-ack` changes it. (#306)
-
-## 0.14.1 - 2026-12-03
-
-### Fixed
-
-- The GitHub release of a stable version is no longer marked as the latest release when it is published; only Promote marks it, after the 24-hour canary and a green staging run (ADR 103). The Staging run now starts by itself after the release workflow. (#246)
-
-### Security
-
-- Admin GUI: signing out no longer signs the browser in again at once through Entra ID (or Home Assistant with trusted networks), also not after a reload or a browser restart. Sign-out ends at a page of its own and is written to the audit; *Sign in again* lets Entra ID ask which account. (#251)
 
 Older versions: https://github.com/xomtra/xomtra/blob/main/CHANGELOG.md

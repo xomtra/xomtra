@@ -1184,5 +1184,9 @@ def run(
     )
     result.anomalies = len(anomalies)
     result.change_points = len(change_points)
+    # ADR 135 point 1: the run record of this part, at the time of the run.
+    corr.record_done(
+        con, finding_type=ANOMALY, window_days=params.baseline_days, now=now, alias=alias
+    )
     logger.info("Anomalies: %s", result.as_dict())
     return result
