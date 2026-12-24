@@ -4,7 +4,8 @@
 set -eu
 : "${S3_BUCKET:?}"
 MASTER=127.0.0.1:9333
-exists() { echo "s3.bucket.list" | weed shell -master="$MASTER" 2>/dev/null | grep -qw "$S3_BUCKET"; }
+exists() { echo "s3.bucket.list" | weed shell -master="$MASTER" 2>/dev/null |
+  awk -v b="$S3_BUCKET" '$1 == b { found = 1 } END { exit !found }'; }
 # Right after a restart the filer may not have joined the master yet: the list is empty
 # then and creating an existing bucket fails, which would keep the whole stack from
 # starting. Neither answer counts until one of them succeeds.

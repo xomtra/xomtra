@@ -13,8 +13,9 @@ set -euo pipefail
 : "${HA_IMAGE:?Home Assistant image}"
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 GUIDE=$REPO/docs/setup/backup.md
-if [ -n "$(docker ps -aq --filter label=com.docker.compose.project=xomtra)" ] ||
-  [ -n "$(docker volume ls -q --filter label=com.docker.compose.project=xomtra)" ]; then
+present=$(docker ps -aq --filter label=com.docker.compose.project=xomtra)
+present=$present$(docker volume ls -q --filter name=^xomtra_)
+if [ -n "$present" ]; then
   echo "xomtra is installed on this machine: this test would delete it" >&2
   exit 1
 fi
@@ -161,13 +162,13 @@ psql_q audit "INSERT INTO audit.tool_call (ts, tool, decision, outcome) VALUES (
 restored() { # HEADING BACKUP: deletes the installation, restores it and checks it
   docker network disconnect -f xomtra_egress "$HA"
   dc down -v
-  test -z "$(docker volume ls -q --filter label=com.docker.compose.project=xomtra)"
+  test -z "$(docker volume ls -q --filter name=^xomtra_)"
   rm -rf "$WORK/xomtra"
   unpack
   echo "XOMTRA_NEWS=false" > "$COMPOSE_DIR/.env" # settings made after the backup are kept aside
   block "$1" "$2"
   cmp "$WORK/env.before" "$COMPOSE_DIR/.env"
-  grep -qx "XOMTRA_NEWS=false" "$COMPOSE_DIR/.env.before-restore"
+  grep -qx "XOMTRA_NEWS=false" "$COMPOSE_DIR"/.env.before-restore-*
   docker network connect --alias ha xomtra_egress "$HA"
   up
   lake_check check "$before"

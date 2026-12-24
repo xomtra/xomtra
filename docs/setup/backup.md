@@ -78,8 +78,10 @@ P=$(docker compose ps -aq postgres)
 [ -n "$P" ] || { echo "No postgres container: start xomtra first (docker compose up -d in $D)" >&2; exit 1; }
 I=$(docker inspect --format '{{.Image}}' "$P")
 B="$HOME/xomtra-backup/$(date +%F-%H%M)"
-mkdir -p "$B" && chmod 700 "$HOME/xomtra-backup" "$B"
+mkdir -p "$B"
+chmod 700 "$HOME/xomtra-backup" "$B"
 trap 'docker compose up -d' EXIT
+trap 'exit 130' INT TERM HUP
 docker compose stop
 for v in secrets postgres-data seaweedfs-data caddy-data; do
   docker run --rm --network none --entrypoint sh -v "xomtra_$v":/v:ro -v "$B":/b "$I" \
@@ -98,6 +100,8 @@ download and unpack that release first with the block of [Docker Compose, step 1
 its `VERSION=` set to the version of the backup and without its last two `docker compose`
 lines, so that it does not start. On the same machine keep the stack directory: in it remove the old stack with
 `docker compose down -v` (this deletes its volumes, so check first that the backup is complete).
+An installation moved from hammond has volumes that this command leaves: list what is left with
+`docker volume ls -q | grep '^xomtra_'` and delete each with `docker volume rm <name>`.
 
 Put the name of the backup in place of `<date>`; if the stack is not in
 `~/xomtra/deploy/compose`, change `D` too. The block refuses to write over existing data
@@ -109,12 +113,19 @@ set -eu
 B="$HOME/xomtra-backup/<date>"   # the backup to restore
 D="$HOME/xomtra/deploy/compose"  # the stack directory
 [ -f "$B/postgres-data.tgz" ] || { echo "No cold backup in $B" >&2; exit 1; }
-if [ -n "$(docker volume ls -q --filter label=com.docker.compose.project=xomtra)" ]; then
+for v in secrets seaweedfs-data caddy-data; do
+  [ -f "$B/$v.tgz" ] || { echo "The backup in $B is not complete: no $v.tgz" >&2; exit 1; }
+done
+V=$(docker volume ls -q)         # by name: not every volume has the label of Compose
+if printf '%s\n' "$V" | grep -q '^xomtra_'; then
   echo "Data of an xomtra are still here (docker volume ls); delete them first, see above" >&2; exit 1
 fi
 cd "$D"
-[ ! -f .env ] || cp -p .env .env.before-restore  # the present settings, if any
-[ ! -f "$B/.env" ] || cp -p "$B/.env" .  # if the backup has one (mode 0600)
+[ ! -f .env ] || cp -p .env "$(mktemp .env.before-restore-XXXXXX)"  # the present settings, if any
+if [ -f "$B/.env" ]; then
+  cp -p "$B/.env" .
+  chmod 600 .env
+fi
 docker compose create                    # creates the containers and empty volumes
 I=$(docker inspect --format '{{.Image}}' "$(docker compose ps -aq postgres)")
 for v in secrets postgres-data seaweedfs-data caddy-data; do
@@ -149,7 +160,8 @@ case "$D" in */xomtra/deploy/compose) ;; *) echo "No xomtra installation found" 
 cd "$D"
 I=$(docker inspect --format '{{.Image}}' "$(docker compose ps -aq postgres)")  # packs the keys
 B="$HOME/xomtra-backup/$(date +%F-%H%M)"
-mkdir -p "$B/lake" && chmod 700 "$HOME/xomtra-backup" "$B"
+mkdir -p "$B/lake"
+chmod 700 "$HOME/xomtra-backup" "$B"
 RCLONE=rclone/rclone:1.71.2@sha256:3103526c506266a9ecdf064efe99bf3677d92ef6407af124d8c56b4f49cbaa51
 lake_rclone() {   # lake_rclone <rclone arguments>: rclone with the lake as "lake:"
   docker run --rm --network xomtra_backend -v xomtra_secrets:/secrets:ro -v "$B/lake":/backup \
@@ -175,6 +187,9 @@ for v in secrets caddy-data; do
     -c "umask 077 && tar czf /b/$v.tgz -C /v ."
 done
 [ ! -f .env ] || cp -p .env "$B/"   # if you have one
+# 4. last, the sizes and names of all files: the restore refuses a backup that differs
+L=$(cd "$B" && find . -type f ! -name CONTENTS -printf '%s %p\n' | LC_ALL=C sort)
+printf '%s\n' "$L" > "$B/CONTENTS"
 ls -lh "$B"
 echo "Backup in $B is complete (it holds every key: keep it like a password)"
 )
@@ -188,9 +203,20 @@ the older backup still needs them.
 ### Restore a hot backup
 
 As for the cold backup: the same version of xomtra, on a new machine the unpacked release
-without starting it, on the same machine after `docker compose down -v`. Put the name of
+without starting it, on the same machine after
+`docker compose down -v` and with no volume `xomtra_…` left. Put the name of
 the backup in place of `<date>` (and your bucket in place of `xomtra` in `lake:xomtra`, if
-you changed `S3_BUCKET`):
+you changed `S3_BUCKET`).
+
+The block first compares the backup with its list `CONTENTS` and stops if a file is missing
+or has another size. A hot backup made with an older guide has no list. If you are sure that
+it is complete, make the list in the directory of the backup first:
+
+```sh
+find . -type f ! -name CONTENTS -printf '%s %p\n' | LC_ALL=C sort > CONTENTS
+```
+
+The restore:
 
 ```bash
 (
@@ -198,7 +224,10 @@ set -eu
 B="$HOME/xomtra-backup/<date>"   # the backup to restore
 D="$HOME/xomtra/deploy/compose"  # the stack directory
 [ -f "$B/ducklake.dump" ] || { echo "No hot backup in $B" >&2; exit 1; }
-if [ -n "$(docker volume ls -q --filter label=com.docker.compose.project=xomtra)" ]; then
+(cd "$B" && find . -type f ! -name CONTENTS -printf '%s %p\n' | LC_ALL=C sort | cmp - CONTENTS) ||
+  { echo "The backup in $B is not complete, or has no list CONTENTS (see above)" >&2; exit 1; }
+V=$(docker volume ls -q)         # by name: not every volume has the label of Compose
+if printf '%s\n' "$V" | grep -q '^xomtra_'; then
   echo "Data of an xomtra are still here (docker volume ls); delete them first, see above" >&2; exit 1
 fi
 cd "$D"
@@ -212,8 +241,11 @@ lake_rclone() {   # lake_rclone <rclone arguments>: rclone with the lake as "lak
       exec rclone "$@"' rclone "$@"
 }
 
-[ ! -f .env ] || cp -p .env .env.before-restore  # the present settings, if any
-[ ! -f "$B/.env" ] || cp -p "$B/.env" .  # if the backup has one (mode 0600)
+[ ! -f .env ] || cp -p .env "$(mktemp .env.before-restore-XXXXXX)"  # the present settings, if any
+if [ -f "$B/.env" ]; then
+  cp -p "$B/.env" .
+  chmod 600 .env
+fi
 docker compose create                    # creates the containers and empty volumes
 I=$(docker inspect --format '{{.Image}}' "$(docker compose ps -aq postgres)")
 for v in secrets caddy-data; do
@@ -240,6 +272,9 @@ docker compose up -d
   stay.
 - Tokens, sign-ins, settings and answer sets are those of the backup; tokens issued
   later no longer work.
+- **Access you took away after the backup is back:** a token you revoked or a role you
+  lowered since then is valid again as it was. Go through the tokens and the access
+  settings in the admin GUI and revoke them again.
 - On a new machine with another address set `XOMTRA_LOCAL_HOST` if needed and run
   `docker compose up -d --force-recreate` ([Optional settings](docker.md#optional-settings-env)).
   With `caddy-data` restored the clients keep trusting the server.
