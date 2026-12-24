@@ -21,6 +21,7 @@ from spike.common.source import Pull, SourceError
 from spike.commvault.client import ReportApi
 from spike.rdbms.client import Database
 from spike.rdbms.tests.postgres import PASSWORD
+from spike.server.data import Sources
 from spike.synth import Row, Shape
 from spike.synth.api import FakeApi, Trouble
 from spike.tests.test_rehearsal import Run, failed, run, values
@@ -87,6 +88,23 @@ def test_a_lost_job_that_read_nothing_is_counted(run: Run, monkeypatch: pytest.M
     spoil(monkeypatch, "jobs", lambda r: r if r.get("read_bytes") else None)
     found = run()["thresholds"]["ingest_agreement"]
     assert found["right"] < found["total"]
+
+
+def test_a_threshold_that_is_missed_fails_the_run_alone(
+    run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """All rows are there and the numbers fit, but the findings are about other servers."""
+    original = Sources.get_reconciliation
+
+    def wrong(*args: Any, **more: Any) -> dict[str, Any]:
+        told = original(*args, **more)
+        moved = [f | {"ci_id": f"other-{n}"} for n, f in enumerate(told["findings"])]
+        return told | {"findings": moved}
+
+    monkeypatch.setattr(Sources, "get_reconciliation", wrong)
+    report = run()
+    assert failed(report) == {"e_rec_synthetic_precision", "e_rec_synthetic_completeness"}
+    assert not report["ok"]
 
 
 def test_one_night_that_fails_is_not_made_good_by_the_next(
