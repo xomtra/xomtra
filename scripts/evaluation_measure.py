@@ -346,7 +346,9 @@ def main(argv: list[str]) -> int:
     result = {
         **dict(n.split("=", 1) for n in args.note),
         "criteria": hashlib.sha256(ev.CRITERIA.read_bytes()).hexdigest(),
+        "reference": measure["reference"],
         "first_seed": first,
+        "trial": first != measure["first_seed"],
         "households": len(merged),
         "passed": all(x["ok"] for x in lines),
         "conditions": lines,
