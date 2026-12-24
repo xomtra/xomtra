@@ -76,6 +76,21 @@ loads the history again from what Home Assistant still holds (states for the rec
 `purge_keep_days`, long-term statistics in full). Tokens, audit and analysis settings
 (database `audit`) stay.
 
+### Back up and restore
+
+1. Back up: in Home Assistant open **Settings › System › Backups** and create a backup
+   that includes the add-on xomtra (or let the automatic backups include it). The add-on
+   stops while it is copied and starts again by itself.
+2. Restore: choose the backup there and restore the add-on xomtra. It comes back in the
+   version of the backup; update it afterwards.
+3. Check: the clients still connect with their tokens, and **Overview** in the admin GUI
+   shows Home Assistant connected and the ingest running. The history fills up again from
+   Home Assistant; what Home Assistant no longer keeps is lost.
+4. Tokens you revoked and roles you lowered after the backup are valid again as they were:
+   revoke them again in the admin GUI.
+
+To keep the whole history in a backup, use the [Docker edition](backup.md).
+
 Requirements: SSD, at least 4 GB RAM and 20 GB of free space. Home Assistant Green
 (32 GB eMMC) and SD cards are not supported; for state retention over one year run
 xomtra on its own machine with [Docker Compose](docker.md).

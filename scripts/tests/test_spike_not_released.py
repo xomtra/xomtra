@@ -113,8 +113,14 @@ def test_nothing_of_the_product_imports_the_spike() -> None:
     banned = spike_packages()
     sources = [p for top in PRODUCT for p in (ROOT / top).rglob("*.py")]
     assert len(sources) > 100
+    # A script finds the modules next to it first: `evaluation` there is scripts/evaluation.py.
+    scripts = ROOT / "scripts"
+    beside = {p.stem for p in scripts.glob("*.py")}
     wrong = {
-        str(p.relative_to(ROOT)): sorted(imports(p.read_text(encoding="utf-8")) & banned)
+        str(p.relative_to(ROOT)): sorted(
+            imports(p.read_text(encoding="utf-8"))
+            & (banned - beside if p.parent == scripts else banned)
+        )
         for p in sources
     }
     assert {k: v for k, v in wrong.items() if v} == {}

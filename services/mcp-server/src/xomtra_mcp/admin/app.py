@@ -143,9 +143,10 @@ from xomtra_mcp.admin.time_zone import TimeZoneSection
 from xomtra_mcp.admin.view import View, prefix
 from xomtra_mcp.answer_sets import AnswerSetStore, PostgresAnswerSetStore
 from xomtra_mcp.audit import AuditError, AuditRecord, AuditSink, LogAuditSink
-from xomtra_mcp.data import DataAccess
+from xomtra_mcp.data import KNOWN_VIEWS, DataAccess
 from xomtra_mcp.desktop import FILENAME as MCPB_FILENAME
 from xomtra_mcp.desktop import build_mcpb, is_ca_pem
+from xomtra_mcp.freshness import Freshness, Part
 from xomtra_mcp.ha_auth import (
     NO_TWO_FACTOR_HINT,
     DirectoryUser,
@@ -158,7 +159,7 @@ from xomtra_mcp.ha_auth import (
 from xomtra_mcp.ha_auth import LoginError as HALoginError
 from xomtra_mcp.platforms import LOOPBACK, host_name
 from xomtra_mcp.platforms import label as platform_label
-from xomtra_mcp.policy import Policy
+from xomtra_mcp.policy import Access, Policy
 from xomtra_mcp.reader_filter import (
     PostgresReaderFilterStore,
     ReaderFilterStore,
@@ -398,6 +399,33 @@ TOKEN_MODES = {("local", m) for m in ("ha", "entra", "ingress", "none")} | {("pu
 def _not_mine(sess: Any, mine: str | None) -> str:
     """The label of the disconnect button on the pending card."""
     return "Not mine" if principal(sess.idp, sess.subject) == mine else "Disconnect"
+
+
+ALL_VIEWS = Access(roles=(ADMIN,), views=KNOWN_VIEWS, known_views=KNOWN_VIEWS)
+
+
+def freshness_card(label: str, part: Part | None) -> tuple[str, Any, str]:
+    """A card of ADR 135 point 8: the time, or why there is none."""
+    if part is None or part.status == "unknown":
+        return (label, "unknown", "")
+    if part.status == "not_yet":
+        return (label, "not yet", "")
+    cls = "bad" if part.status == "stale" else "ok"
+    if part.beyond and part.last is not None:
+        days = round((datetime.now(UTC) - part.last).total_seconds() / 86400)
+        return (label, f"older than {days} days", cls)
+    return (label, part.last.isoformat() if part.last else None, cls)
+
+
+def state_change_class(last_state: str | None, parts: dict[str, Part], now: datetime) -> str:
+    """Card class of the last state change (ADR 135 point 8): 15 min without a change
+    warns, the threshold of point 2 is bad. Only a reading of the states part that is
+    ok softens it; without one yet (first visit) it stays bad."""
+    if last_state and now - datetime.fromisoformat(last_state) < timedelta(minutes=15):
+        return "ok"
+    if last_state and "states" in parts and parts["states"].status == "ok":
+        return "warn"
+    return "bad"
 
 
 class AdminApp:
@@ -722,7 +750,9 @@ class AdminApp:
             role = next(iter(user.get("roles") or []), None)
             if role not in roles:
                 return await self._role_refused(name, request, user)
-            view.current.set(replace(view.current.get(), admin=role == ADMIN))
+            view.current.set(
+                replace(view.current.get(), admin=role == ADMIN, stale=self._stale_causes(role))
+            )
             if audit:
                 try:
                     await self._audit(name, user, arguments=dict(request.query_params))
@@ -1065,10 +1095,12 @@ class AdminApp:
         if self.data is not None:
             lake = await asyncio.to_thread(status.lake_overview, self.data)
         now = datetime.now(UTC)
+        parts: dict[str, Part] = {}
+        if self.freshness is not None:
+            # ADR 135 point 4: pages read only the cache; the first visit starts a read.
+            parts = self.freshness.peek(ALL_VIEWS) or {}
         last_state = lake.get("last_state")
-        fresh_cls = "bad"
-        if last_state and now - datetime.fromisoformat(last_state) < timedelta(minutes=15):
-            fresh_cls = "ok"
+        fresh_cls = state_change_class(last_state, parts, now)
         if not ha.get("configured"):
             ha_card = ("Home Assistant", "not configured", "warn")
         elif ha.get("ok"):
@@ -1094,7 +1126,11 @@ class AdminApp:
                     else []
                 ),
                 ("Last data state change", last_state, fresh_cls),
+                freshness_card("Last processed state change", parts.get("states")),
                 ("Last hourly statistic", lake.get("last_statistic"), ""),
+                freshness_card("Last processed hourly statistic", parts.get("statistics")),
+                freshness_card("Last analysis", parts.get("analysis")),
+                freshness_card("Catalog profiled", parts.get("catalog")),
             ]
         )
         if ha.get("error"):
@@ -1116,6 +1152,24 @@ class AdminApp:
             "it.</p>"
         )
         return HTMLResponse(page("Overview", body, user.get("username")), status_code)
+
+    @functools.cached_property
+    def freshness(self) -> Freshness | None:
+        """How current the data are (ADR 135); the admin role sees every view."""
+        return Freshness(self.data) if self.data is not None else None
+
+    def _stale_causes(self, role: str | None) -> tuple[str, ...]:
+        """Causes for the banner, from the cache only: a page never waits for the lake."""
+        if role != ADMIN or self.freshness is None:
+            return ()
+        parts = self.freshness.peek(ALL_VIEWS) or {}
+        stale = {n for n, p in parts.items() if p.status == "stale"}
+        causes = []
+        if stale & {"states", "statistics"}:
+            causes.append("processing")
+        if stale & {"analysis", "catalog", "weekly"}:
+            causes.append("analysis")
+        return tuple(causes)
 
     async def download_diagnostics(self, _: Request, user: dict[str, Any]) -> Response:
         """The diagnostic bundle as a download (ADR 114); the gate audits the view."""
@@ -3097,7 +3151,11 @@ class AdminApp:
             user = await self.user(request)
         except AccessStoreError:
             return None
-        return user if user is not None and ADMIN in (user.get("roles") or []) else None
+        if user is None or ADMIN not in (user.get("roles") or []):
+            return None
+        # These routes have no role wrapper: the role checked here gives the admin menu.
+        view.current.set(replace(view.current.get(), admin=True))
+        return user
 
     async def _setup_code_ok(self, code: str) -> bool:
         """A valid one-time setup code (ADR 098 N4); slows down guessing."""

@@ -37,8 +37,11 @@ P=$(docker compose ps -aq postgres)
 [ -n "$P" ] || { echo "No postgres container: start xomtra first (docker compose up -d in $D)" >&2; exit 1; }
 I=$(docker inspect --format '{{.Image}}' "$P")
 B="$HOME/xomtra-backup/$(date +%F-%H%M)"
-mkdir -p "$B" && chmod 700 "$HOME/xomtra-backup" "$B"
-trap 'docker compose up -d' EXIT
+mkdir -p "$B"
+chmod 700 "$HOME/xomtra-backup" "$B"
+# stop again first: after Ctrl+C Docker may still be stopping a service that looks up
+trap 'docker compose stop || true; docker compose up -d' EXIT
+trap 'exit 130' INT TERM HUP
 docker compose stop
 for v in secrets postgres-data seaweedfs-data caddy-data; do
   docker run --rm --network none --entrypoint sh -v "xomtra_$v":/v:ro -v "$B":/b "$I" \

@@ -349,6 +349,23 @@ FOOTER = (
 )
 
 
+#: What the banner says per cause (ADR 135 point 8); fixed texts, translated in i18n.json.
+STALE_CAUSES = {
+    "processing": "New data from Home Assistant are not processed.",
+    "analysis": "The nightly analysis did not run.",
+}
+
+
+def _stale_banner(v: view.View) -> str:
+    if not (v.admin and v.stale):
+        return ""
+    causes = "".join(f"<span>{escape(STALE_CAUSES[c])}</span> " for c in v.stale)
+    return (
+        f'<p class="bad banner"><span>The data are not current.</span> {causes}'
+        f'<a href="{_REPO}/blob/main/docs/setup/troubleshooting.md">What to do</a></p>'
+    )
+
+
 def page(title: str, body: str, user: str | None) -> str:
     v = view.current.get()
     current = _section(title)
@@ -361,7 +378,9 @@ def page(title: str, body: str, user: str | None) -> str:
             links += f'<a href="{v.prefix}{shown_tabs[0][0]}"{here}>{escape(name)}</a>'
     heading, browser_title, tab_bar = title, title, ""
     if current:
-        heading = current[0] if v.admin else OTHER_ROLES_ITEM
+        # A section the user has no item of (the reset with a setup code) keeps its name.
+        own = not v.admin and any(_visible(t[0], v) for t in current[1])
+        heading = OTHER_ROLES_ITEM if own else current[0]
         own_tabs = [t for t in current[1] if t[2] and _visible(t[0], v)]
         if not v.admin:
             browser_title = heading
@@ -396,7 +415,7 @@ def page(title: str, body: str, user: str | None) -> str:
         f'<link rel=stylesheet href="{v.prefix}/static.css?v={ASSET_VERSION}"></head><body>'
         f'<header><a class=brand href="{v.prefix}/">{MARK}<b>xomtra</b><small>admin</small></a>'
         f"<nav>{links}</nav>{logout}</header>"
-        f"<main><h1>{shown}</h1>{tab_bar}{body}</main>{FOOTER}</body></html>",
+        f"<main>{_stale_banner(v)}<h1>{shown}</h1>{tab_bar}{body}</main>{FOOTER}</body></html>",
         v.lang,
     )
 

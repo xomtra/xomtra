@@ -108,6 +108,17 @@ def test_every_form_of_an_import_is_caught(copy: Path, line: str) -> None:
     assert failed(copy)
 
 
+def test_only_a_script_beside_a_module_of_the_same_name_may_import_it(copy: Path) -> None:
+    write(copy, "spike/twin/answers.py", "x = 1\n")
+    write(copy, "scripts/twin.py", "x = 1\n")
+    write(copy, "scripts/uses_twin.py", "import twin\n")
+    assert failed(copy) == []
+    for name in ("services/planted.py", "packages/planted.py", "scripts/ci/planted.py"):
+        write(copy, name, "import twin\n")
+        assert failed(copy) == ["test_nothing_of_the_product_imports_the_spike"], name
+        (copy / name).unlink()
+
+
 @pytest.mark.parametrize("top", ["services/ingest", "services/mcp-server/src", "scripts"])
 def test_an_import_in_every_part_of_the_product_is_caught(copy: Path, top: str) -> None:
     write(copy, f"{top}/planted.py", "import spike\n")

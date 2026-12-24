@@ -338,8 +338,7 @@ def test_a_secret_column_has_no_place(
 def test_only_the_server_reads_the_store() -> None:
     """The tables hold personal data. The server shows the confirmed columns that are none;
     another reader is a decision of its own. The daily run shows none, the rehearsal reads
-    only what it made itself, and the evaluation stores synthetic rows and reads them through
-    the server."""
+    only what it made itself, and the evaluation stores synthetic rows only."""
     spike = Path(store.__file__).parents[1]
     readers = {
         str(file.relative_to(spike))

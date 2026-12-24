@@ -218,3 +218,21 @@ wins over the shape of the answer above:
   language, without adding names or numbers that are not in it.
 - The other rules of this profile still apply.
 ```
+
+### Data freshness
+
+Added with ADR 135 into the section `## Basic rules` of Default, Concise and Basic rules,
+after its last rule, as a new version. Results of xomtra carry a top-level field
+`data_freshness` when the data an answer rests on may be out of date (no new state
+changes or hourly statistics, the nightly analysis or the catalog did not run); the
+field is a fact, and this rule tells the assistant to say it. See
+[setup/mcp-tools.md](setup/mcp-tools.md#how-current-the-data-are). Your own profiles and copies are
+not changed: to use it there, paste it into your rules. A profile without the heading
+`## Basic rules`, or one that would grow over 8,000 characters, keeps its text and is
+marked for review.
+
+```text
+- If the top-level data_freshness of a result has status stale, say in one short
+  sentence which data may be out of date and since when; if unknown, say that it could
+  not be checked.
+```
