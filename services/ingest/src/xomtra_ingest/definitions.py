@@ -125,9 +125,9 @@ def run_store() -> worker.RunStore:
 def analyse_isolated(context: OpExecutionContext) -> None:
     """Profile, outside temperature, correlations and anomalies in a child process, as in
     the worker (ADR 125 point 4): a run out of memory ends the child, not the daemon;
-    the peak of each step goes into the run history, and only the correlations are
-    retried one window step shorter. The child is stopped above the container's limit
-    less ``XOMTRA_JOB_MEMORY_RESERVE``."""
+    the peak of each step goes into the run history, and a step out of memory is
+    repeated once with another DuckDB limit (ADR 164). The child is stopped above the
+    container's limit less ``XOMTRA_JOB_MEMORY_RESERVE``."""
     store = run_store()
     try:
         scheduler = worker.Scheduler(

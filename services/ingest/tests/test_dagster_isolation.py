@@ -87,7 +87,10 @@ def test_profile_out_of_memory_stops_the_child_not_the_daemon(
     ok, store = _dagster(monkeypatch, _profile_grows, 200)
     assert not ok  # the Dagster run fails, the process running it does not
     assert time.monotonic() - started < 15  # stopped at the limit, not run out
-    assert [r.trigger for r in store.runs] == ["dagster"]  # not retried
+    # One run more, with the stored profile. This job never gets past the profile, so the
+    # night ends there instead of starting over.
+    assert [r.trigger for r in store.runs] == ["dagster", worker.STORED_CATALOG_TRIGGER]
+    assert [r.status for r in store.runs] == ["failure", "failure"]
     result = store.results[1]
     assert result["out_of_memory"] is True
     assert result["phase"] == "catalog"

@@ -13,10 +13,12 @@ when it finishes; after a kill it can miss the last second. Not ``ru_maxrss``: i
 the peak of the worker across fork and exec, so the child would report the worker's
 memory.
 
+The job can hand over the result of each finished step with :func:`report_step`, so that a
+retry need not repeat it (ADR 164 point 5).
+
 The job names its current step with :func:`set_phase` (shared memory, so the parent
-knows it also after a kill): a run that ran out of memory in the anomalies is not
-retried with a shorter correlation window. The parent also keeps the peak resident
-memory of each step (``phase_peaks_mib``, ADR 125 point 4), sampled every
+knows it also after a kill), so the retry starts at that step. The parent also keeps the
+peak resident memory of each step (``phase_peaks_mib``, ADR 125 point 4), sampled every
 ``POLL_SECONDS``, so it can miss a spike shorter than that.
 
 When the child dies (``MemoryError``, the kernel's OOM killer, any signal), the parent
@@ -44,17 +46,22 @@ from multiprocessing.connection import Connection
 from pathlib import Path
 from typing import Any
 
+import duckdb
+
 logger = logging.getLogger(__name__)
 
 POLL_SECONDS = 1.0
 PHASE_BYTES = 32
 _phase: Any = None  # the shared buffer, in the child only
+_conn: Connection | None = None  # the pipe to the parent, in the child only
+STEP = "step"  # a message with the result of one step, before the final one
 # The child finished, but its result has not arrived: wait this long before giving up.
 RESULT_GRACE_SECONDS = 30.0
 
 
 class IsolatedJobError(RuntimeError):
-    """The child failed; ``out_of_memory`` when memory was the reason."""
+    """The child failed; ``out_of_memory`` when memory was the reason, ``duckdb_memory``
+    when it was the limit of DuckDB, not of the process. ``steps``: what finished before."""
 
     def __init__(
         self,
@@ -64,12 +71,16 @@ class IsolatedJobError(RuntimeError):
         out_of_memory: bool,
         phase: str | None = None,
         phase_peaks_mib: dict[str, int] | None = None,
+        duckdb_memory: bool = False,
+        steps: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(message)
         self.peak_rss_mib = peak_rss_mib
         self.out_of_memory = out_of_memory
         self.phase = phase  # the step the job was in, None when it named none
         self.phase_peaks_mib = phase_peaks_mib or {}
+        self.duckdb_memory = duckdb_memory
+        self.steps = steps or {}
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +118,20 @@ def set_phase(name: str) -> None:
         _phase.value = name.encode("ascii", "replace")[: PHASE_BYTES - 1]
 
 
+def report_step(name: str, result: Any) -> None:
+    """Hand the result of a finished step to the parent (in the child; elsewhere nothing)."""
+    if _conn is not None:
+        _conn.send((STEP, (name, result), 0.0))
+
+
+def _duckdb_memory(err: BaseException) -> bool:
+    """Whether DuckDB reached its memory limit. It raises the same exception when its
+    temporary files reached theirs; that is the disk, which another limit does not help."""
+    return isinstance(err, duckdb.OutOfMemoryException) and "max_temp_directory_size" not in str(
+        err
+    )
+
+
 def _read_phase(buffer: Any) -> str | None:
     return buffer.value.decode("ascii") or None
 
@@ -114,8 +139,9 @@ def _read_phase(buffer: Any) -> str | None:
 def _child(
     conn: Connection, fn: Callable[..., Any], args: tuple[Any, ...], phase: Any = None
 ) -> None:
-    global _phase  # noqa: PLW0603 - one job per child process
+    global _phase, _conn  # noqa: PLW0603 - one job per child process
     _phase = phase
+    _conn = conn
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     try:
         conn.send(("ok", fn(*args), _maxrss_mib()))
@@ -124,16 +150,27 @@ def _child(
     except BaseException as err:  # everything goes back to the parent, also a result
         detail = "".join(traceback.format_exception_only(type(err), err)).strip()
         logger.exception("Isolated job failed")
-        conn.send(("error", detail, _maxrss_mib()))
+        conn.send(("duckdb" if _duckdb_memory(err) else "error", detail, _maxrss_mib()))
     finally:
         conn.close()
 
 
-def _receive(conn: Connection) -> tuple[str, Any, float] | None:
-    try:
-        return conn.recv()  # type: ignore[no-any-return]
-    except EOFError:
-        return None
+def _receive(
+    conn: Connection, steps: dict[str, Any], timeout: float = 0
+) -> tuple[bool, tuple[str, Any, float] | None]:
+    """(ended, final message) of what arrives within ``timeout``; the results of steps go
+    to ``steps``. Ended without a message: the child closed the pipe."""
+    while conn.poll(timeout):
+        try:
+            message = conn.recv()
+        except EOFError:
+            return True, None
+        if message[0] != STEP:
+            return True, message
+        name, result = message[1]
+        steps[name] = result
+        timeout = 0
+    return False, None
 
 
 def _watch(
@@ -144,9 +181,12 @@ def _watch(
     *,
     phase: Any = None,
     phase_peaks: dict[str, int] | None = None,
+    steps: dict[str, Any] | None = None,
 ) -> tuple[tuple[str, Any, float] | None, int, bool]:
     """Wait for the child's message; (message, peak VmHWM in KiB, stopped for memory).
-    ``phase_peaks`` gets the peak resident memory (KiB) of each step it saw."""
+    ``phase_peaks`` gets the peak resident memory (KiB) of each step it saw, ``steps`` the
+    results the job handed over."""
+    steps = {} if steps is None else steps
     pid = int(proc.pid)
     peak_kib = 0
     while True:
@@ -157,8 +197,9 @@ def _watch(
         step = _read_phase(phase) if phase is not None else None
         if rss is not None and step is not None and phase_peaks is not None:
             phase_peaks[step] = max(phase_peaks.get(step, 0), rss)
-        if conn.poll(0):  # a finished result wins over the limit
-            return _receive(conn), peak_kib, False
+        ended, message = _receive(conn, steps)
+        if ended:  # a finished result wins over the limit
+            return message, peak_kib, False
         if rss is not None and rss_limit_mib is not None and rss / 1024 > rss_limit_mib:
             logger.error(
                 "Analysis process uses %.0f MiB, over the limit of %.0f MiB: stopped",
@@ -167,11 +208,12 @@ def _watch(
             )
             proc.kill()
             return None, peak_kib, True
-        if conn.poll(poll_seconds):
-            return _receive(conn), peak_kib, False
+        ended, message = _receive(conn, steps, poll_seconds)
+        if ended:
+            return message, peak_kib, False
         if not proc.is_alive():
             # Ended without a message (killed); pick up one sent just before.
-            return (_receive(conn) if conn.poll(0) else None), peak_kib, False
+            return _receive(conn, steps)[1], peak_kib, False
 
 
 def run_isolated(
@@ -186,6 +228,7 @@ def run_isolated(
     phase = ctx.Array("c", PHASE_BYTES, lock=False)
     proc = ctx.Process(target=_child, args=(child, fn, args, phase), name="xomtra-analysis")
     phase_kib: dict[str, int] = {}
+    steps: dict[str, Any] = {}
     try:
         proc.start()
     except BaseException:
@@ -195,7 +238,13 @@ def run_isolated(
         child.close()
     try:
         message, peak_kib, stopped_for_memory = _watch(
-            proc, parent, rss_limit_mib, poll_seconds, phase=phase, phase_peaks=phase_kib
+            proc,
+            parent,
+            rss_limit_mib,
+            poll_seconds,
+            phase=phase,
+            phase_peaks=phase_kib,
+            steps=steps,
         )
         proc.join(RESULT_GRACE_SECONDS)
     finally:
@@ -215,6 +264,7 @@ def run_isolated(
             out_of_memory=True,
             phase=step,
             phase_peaks_mib=peaks,
+            steps=steps,
         )
     if message is None:
         code = proc.exitcode
@@ -225,6 +275,7 @@ def run_isolated(
             out_of_memory=code == -9,
             phase=step,
             phase_peaks_mib=peaks,
+            steps=steps,
         )
     kind, payload, _ = message
     if kind == "ok":
@@ -236,7 +287,14 @@ def run_isolated(
             out_of_memory=True,
             phase=step,
             phase_peaks_mib=peaks,
+            steps=steps,
         )
     raise IsolatedJobError(
-        str(payload), peak_rss_mib=peak, out_of_memory=False, phase=step, phase_peaks_mib=peaks
+        str(payload),
+        peak_rss_mib=peak,
+        out_of_memory=kind == "duckdb",
+        phase=step,
+        phase_peaks_mib=peaks,
+        duckdb_memory=kind == "duckdb",
+        steps=steps,
     )

@@ -7,10 +7,14 @@ import dataclasses
 import functools
 import logging
 import os
+import shutil
+import tempfile
+import time
 from collections.abc import Awaitable, Callable, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import duckdb
@@ -38,9 +42,18 @@ from xomtra_ingest.settings import IngestSettings
 logger = logging.getLogger(__name__)
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class AnalysisStep:
+    duckdb_limit: str | None = None  # None: the limit of the first run
+    temp_directory: str | None = None
+
+
 _gate: ha_instance.InstanceGate | None = None
 # Set while a step of the nightly analysis runs (ADR 164).
-_analysis: ContextVar[bool] = ContextVar("analysis", default=False)
+_analysis: ContextVar[AnalysisStep | None] = ContextVar("analysis", default=None)
+TEMP_PREFIX = "analysis-"
+TEMP_LEFT_SECONDS = 24 * 3600
+MAX_CATALOG_AGE = timedelta(hours=48)
 
 
 def lake_fingerprint() -> frozenset[str]:
@@ -75,17 +88,89 @@ def job_memory_limit_mib() -> int | None:
     return memory.job_rss_limit_mib(memory.cgroup_limit_mib(), memory.job_reserve_mib())
 
 
-def analysis_lake_settings() -> lake.LakeSettings:
-    """Lake settings of the nightly analysis (ADR 164). The add-on keeps its general
-    DuckDB limit: its process is bounded by the budget, not by a container's limit."""
-    s = job_lake_settings()
+def _analysis_duckdb_limits(s: lake.LakeSettings) -> tuple[str, str]:
+    """The DuckDB limit of the nightly analysis and the most a retry may use (ADR 164). The
+    add-on keeps its general limit: its process is bounded by the budget, not by a
+    container's limit."""
     if edition_from_env() is not Edition.FULL:
-        return s
-    own = os.environ.get(memory.ANALYSIS_DUCKDB_ENV, "").strip()
-    limit = memory.analysis_duckdb_limit(
-        s.memory_limit, own or memory.DEFAULT_ANALYSIS_DUCKDB, job_memory_limit_mib()
+        return s.memory_limit, s.memory_limit
+    default = memory.DEFAULT_ANALYSIS_DUCKDB
+    own = os.environ.get(memory.ANALYSIS_DUCKDB_ENV, "").strip() or default
+    limit = memory.analysis_duckdb_limit(s.memory_limit, own, job_memory_limit_mib())
+    # compose always sets the variable: its default is not a choice of the user.
+    return limit, s.memory_limit if own == default else own
+
+
+def analysis_lake_settings() -> lake.LakeSettings:
+    """Lake settings of a step of the nightly analysis (ADR 164): its DuckDB limit, or the
+    one of the retry, the temporary directory of the run and at most half of the free
+    disk for it."""
+    s = job_lake_settings()
+    step = _analysis.get() or AnalysisStep()
+    limit = step.duckdb_limit or _analysis_duckdb_limits(s)[0]
+    temp = step.temp_directory or s.temp_directory
+    size = s.max_temp_directory_size
+    if temp:
+        Path(temp).mkdir(parents=True, exist_ok=True)
+        size = memory.temp_size_limit(size, shutil.disk_usage(temp).free // 2**20)
+    return dataclasses.replace(
+        s, memory_limit=limit, temp_directory=temp, max_temp_directory_size=size
     )
-    return s if limit == s.memory_limit else dataclasses.replace(s, memory_limit=limit)
+
+
+def analysis_retry_limit(*, duckdb_ran_out: bool, process_mib: int | None) -> str | None:
+    """The DuckDB limit for the retry of a step, None when it would not help."""
+    limit, most = _analysis_duckdb_limits(job_lake_settings())
+    return memory.retry_duckdb_limit(
+        limit, duckdb_ran_out=duckdb_ran_out, most=most, process_mib=process_mib
+    )
+
+
+@contextmanager
+def analysis_temp_directory() -> Iterator[str | None]:
+    """A directory for the temporary files of one run, removed also when its process was
+    killed; None without a configured one. Removes what a stopped container left."""
+    base = os.environ.get("XOMTRA_DUCKDB_TEMP_DIR", "").strip()
+    if not base:
+        yield None
+        return
+    Path(base).mkdir(parents=True, exist_ok=True)
+    for old in Path(base).glob(f"{TEMP_PREFIX}*"):
+        if time.time() - old.stat().st_mtime > TEMP_LEFT_SECONDS:
+            shutil.rmtree(old, ignore_errors=True)
+    path = tempfile.mkdtemp(prefix=TEMP_PREFIX, dir=base)
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+@contextmanager
+def analysis_step(duckdb_limit: str | None, temp_directory: str | None) -> Iterator[None]:
+    """What :func:`open_lake` connects with in one step of the nightly analysis."""
+    token = _analysis.set(AnalysisStep(duckdb_limit, temp_directory))
+    try:
+        yield
+    finally:
+        _analysis.reset(token)
+
+
+class StoredCatalogError(RuntimeError):
+    """No entity profile recent enough for the correlations and anomalies."""
+
+
+def require_recent_catalog(now: datetime | None = None) -> None:
+    """Refuses a stored profile that is missing or older than 48 hours (ADR 164 point 6)."""
+    with open_lake() as con:
+        catalog.ensure_schema(con)
+        row = con.execute(
+            f"SELECT max(profiled_at) FROM {lake.LAKE_ALIAS}.{catalog.SCHEMA}.{catalog.ENTITY}"  # noqa: S608
+        ).fetchone()
+    profiled = row[0] if row else None
+    if profiled is None:
+        raise StoredCatalogError("there is no stored entity profile to use")
+    if (now or datetime.now(UTC)) - profiled > MAX_CATALOG_AGE:
+        raise StoredCatalogError(f"the stored entity profile is too old ({profiled:%Y-%m-%d})")
 
 
 def _analysis_step[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
@@ -93,11 +178,9 @@ def _analysis_step[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
 
     @functools.wraps(fn)
     def step(*args: P.args, **kwargs: P.kwargs) -> R:
-        token = _analysis.set(True)
-        try:
+        now = _analysis.get() or AnalysisStep()
+        with analysis_step(now.duckdb_limit, now.temp_directory):
             return fn(*args, **kwargs)
-        finally:
-            _analysis.reset(token)
 
     return step
 
@@ -313,7 +396,6 @@ def correlation_windows(
     *,
     history: Sequence[analysis_window.PastRun] = (),
     step_down: int = 0,
-    retry: bool = False,
     cgroup_mib: int | None = None,
 ) -> tuple[list[int], analysis_window.WindowChoice]:
     """Windows of this run and the choice of the long one (ADR 078).
@@ -322,9 +404,7 @@ def correlation_windows(
     never goes beyond that configured window, a fixed window is used as it is. The
     shorter configured windows stay, capped at the chosen one. In ``auto`` the past
     nights (``history``, newest first) cap the window (point 4); ``step_down`` shortens
-    it in both modes, for the nights after running out of memory. A ``retry`` that
-    cannot get shorter raises :class:`~hacore.analysis_window.NoShorterWindow` instead
-    of repeating the run that just ran out of memory. ``cgroup_mib``: the limit of the
+    it in both modes, for the nights after running out of memory. ``cgroup_mib``: the limit of the
     container, an upper bound of the safe limit (ADR 125 point 3).
     """
     b = analysis_window.budget(
@@ -349,12 +429,7 @@ def correlation_windows(
             choice = analysis_window.shorten(choice, cap, why)
     if step_down:
         shorter = analysis_window.step(choice.window_days, -step_down, allowed)
-        if retry and shorter >= analysis_window.step(choice.window_days, 1 - step_down, allowed):
-            raise analysis_window.NoShorterWindow(
-                f"the window is already {shorter} days: the retry would repeat the run"
-            )
-        why = analysis_window.RETRY_REASON if retry else analysis_window.STARTED_SHORTER_REASON
-        choice = analysis_window.shorten(choice, shorter, why)
+        choice = analysis_window.shorten(choice, shorter, analysis_window.STARTED_SHORTER_REASON)
     windows = [
         choice.window_days if d == longest else min(d, choice.window_days)
         for d in s.correlation_windows_days
@@ -368,11 +443,10 @@ def find_correlations(
     *,
     history: Sequence[analysis_window.PastRun] = (),
     step_down: int = 0,
-    retry: bool = False,
 ) -> list[dict[str, Any]]:
     """Correlations for the windows the memory budget allows (ADR 042, 078), findings in
     catalog.finding; findings of windows no longer computed are removed. ``history``
-    ``step_down`` and ``retry``: see :func:`correlation_windows`."""
+    and ``step_down``: see :func:`correlation_windows`."""
     s = analysis_store.with_overrides(settings or IngestSettings())
     out = []
     with open_lake() as con:
@@ -391,7 +465,6 @@ def find_correlations(
             analysis_window.mem_total_mib(),
             history=history,
             step_down=step_down,
-            retry=retry,
             cgroup_mib=memory.cgroup_limit_mib(),
         )
         logger.info("Correlation windows %s: %s", windows, choice.as_dict())
