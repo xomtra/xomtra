@@ -337,7 +337,8 @@ def test_a_secret_column_has_no_place(
 
 def test_only_the_server_reads_the_store() -> None:
     """The tables hold personal data. The server shows the confirmed columns that are none;
-    another reader is a decision of its own. The daily run stores and deletes, it shows none."""
+    another reader is a decision of its own. The daily run shows none, and the rehearsal
+    reads only what it made itself."""
     spike = Path(store.__file__).parents[1]
     readers = {
         str(file.relative_to(spike))
@@ -345,7 +346,7 @@ def test_only_the_server_reads_the_store() -> None:
         if "tests" not in file.parts
         and any(w in file.read_text(encoding="utf-8") for w in ("common.store", "import store"))
     }
-    assert readers == {"daily.py", "server/data.py", "server/server.py"}
+    assert readers == {"daily.py", "rehearsal.py", "server/data.py", "server/server.py"}
 
 
 @pytest.mark.parametrize(
