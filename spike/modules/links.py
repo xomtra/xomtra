@@ -56,7 +56,8 @@ CREATE OR REPLACE TEMP MACRO is_network(host, bits) AS CASE
         + part(host, 3) * 256 + part(host, 4)) % (1::BIGINT << greatest(32 - bits, 0)) = 0
     END;
 CREATE OR REPLACE TEMP MACRO address(t) AS CASE
-    WHEN regexp_full_match(clean(t), '[0-9.]+/[0-9]{1,2}|[0-9a-f:]*:[0-9a-f:]*/[0-9]{1,3}')
+    WHEN regexp_full_match(clean(t), '[0-9]{1,3}([.][0-9]{1,3}){3}/[0-9]{1,2}'
+            || '|[0-9a-f:]*:[0-9a-f:]*/[0-9]{1,3}')
         AND NOT is_network(
             split_part(clean(t), '/', 1), try_cast(split_part(clean(t), '/', 2) AS INTEGER))
     THEN split_part(clean(t), '/', 1) ELSE clean(t) END;

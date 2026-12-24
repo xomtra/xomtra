@@ -182,3 +182,14 @@ def test_an_address_of_a_host_with_the_mask_of_its_network(
     link(db, [(1, "A", True)])
     differs = [f["attribute"] for f in reconcile(db) if f["attribute"] == "ip"]
     assert differs == ([] if same else ["ip"])
+
+
+@pytest.mark.parametrize(
+    "junk", ["4000000000000.1.1.1/24", "932398517840843/0", "9223372036854775807.0.0.0/8"]
+)
+def test_one_senseless_address_does_not_stop_the_links(
+    db: duckdb.DuckDBPyConnection, junk: str
+) -> None:
+    small(db, [(1, "one", "192.0.2.5")], [("A", None, "one", "192.0.2.5"), ("B", None, "b", junk)])
+    assert [p["ci_id"] for p in link(db)] == ["A"]
+    reconcile(db)
