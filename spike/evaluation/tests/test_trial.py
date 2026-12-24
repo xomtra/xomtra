@@ -341,9 +341,7 @@ def test_when_the_independent_part_is_much_lower(right: int, much: bool) -> None
     extra = Answer("E-CV-test-a-8-1", "A3", 1, False, 0, None)  # type: ignore[arg-type]
     answers = [*half("test-a", 23, right), *half("test-b", 12, 9), extra]
     accuracy: Mapping[str, Any] = {"cluster_posterior": {"estimate": 0.9, "low": 0.6}}
-    asked = [q for q in whole() if q.type in COUNTED]
-    asked = [q.model_copy(update={"id": a.question}) for q, a in zip(asked, answers, strict=False)]
-    found = verdict("E-CV", asked, answers, {"A3": {"accuracy": accuracy}}, FROZEN)
+    found = verdict("E-CV", answers, {"A3": {"accuracy": accuracy}}, FROZEN)
     assert found["parts"] == {"author": right / 23, "independent": 9 / 12}
     assert found["independent_much_lower"] is much
     assert found["passed"] is True

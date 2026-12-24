@@ -236,7 +236,7 @@ async def _ask_all(  # noqa: PLR0917
         else:
             results = summary(opened.questions, answers, criteria)
             if setup.trial:
-                results |= verdict(setup.source, opened.questions, answers, results, criteria)
+                results |= verdict(setup.source, answers, results, criteria)
     # Whatever it is, also Ctrl+C, what was paid for is kept.
     except (Exception, asyncio.CancelledError) as error:
         problem, results = f"{type(error).__name__}: {error}", {}
@@ -351,17 +351,13 @@ def summary(
 
 
 def verdict(
-    source: str,
-    questions: Sequence[Question],
-    answers: Sequence[Answer],
-    results: Mapping[str, Any],
-    criteria: Criteria,
+    source: str, answers: Sequence[Answer], results: Mapping[str, Any], criteria: Criteria
 ) -> dict[str, Any]:
     """Whether the source meets its threshold, and how the questions of each author went.
 
     The parts are reported and carry no threshold: 12 questions are too few for one."""
-    known = {q.id for q in questions if q.type in COUNTED}
-    counted = [a for a in answers if a.question in known]
+    # ``exam.assemble`` lets no id pass that names another part or another type.
+    counted = [a for a in answers if int(a.question.split("-")[-2]) in COUNTED]
     parts = {
         name: fmean(a.right for a in counted if a.question.startswith(f"{source}-{mark}-"))
         for name, mark in (("author", "test-a"), ("independent", "test-b"))
