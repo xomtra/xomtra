@@ -43,6 +43,7 @@ class Trouble:
     wrong_type: bool = False  # text in the first number of each record
     ignore_limit: bool = False  # all rows in every answer
     padding: int = 0  # bytes of text added to each record
+    short: bool = False  # the last row is counted but never there
 
 
 @dataclass
@@ -121,12 +122,15 @@ class FakeApi:
         rows = report.rows
         if order:
             rows = sorted(rows, key=lambda r: (order in r, r.get(order, 0)))
+        total = len(rows)
+        if trouble.short:
+            rows = rows[:-1]
         page = rows if trouble.ignore_limit else rows[offset : offset + limit]
         columns = [{"name": n, "type": column_type(rows, n), "dataField": n} for n in names]
         records = [spoil(dict(row), trouble) for row in page]
         if trouble.extra_column:
             columns.append({"name": "surprise", "type": "String", "dataField": "surprise"})
-        return 200, envelope(offset, limit, len(rows), columns, records)
+        return 200, envelope(offset, limit, total, columns, records)
 
 
 def envelope(

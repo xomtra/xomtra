@@ -30,7 +30,7 @@ __all__ = ["run"]
 WORKFLOW = Path(__file__).parents[2] / ".github/workflows/spike.yml"
 STATES = "the state of every application is the planted one"
 STREAKS = "the planted streaks of failures were found"
-NIGHTS = "every night was stored"
+NIGHTS = "every night was stored, or failed as planned"
 ROWS = "every row of the lake is the one of its source"
 
 
@@ -54,11 +54,11 @@ def spoil(monkeypatch: pytest.MonkeyPatch, name: str, change: Callable[[Row], Ro
 @pytest.mark.parametrize(
     ("dataset", "change", "noticed"),
     [
-        ("jobs", lambda r: None, {"ingest_agreement", STATES}),
+        ("jobs", lambda r: None, {"ingest_synthetic", STATES}),
         ("jobs", lambda r: r | {"status": "completed"}, {STREAKS}),
-        ("jobs", lambda r: r | {"client_id": r["client_id"] + 1}, {"ingest_agreement"}),
-        ("jobs", lambda r: r | {"start_utc": r["start_utc"] - 86400}, {"ingest_agreement"}),
-        ("jobs", lambda r: r | {"read_bytes": 1}, {"ingest_agreement"}),
+        ("jobs", lambda r: r | {"client_id": r["client_id"] + 1}, {"ingest_synthetic"}),
+        ("jobs", lambda r: r | {"start_utc": r["start_utc"] - 86400}, {"ingest_synthetic"}),
+        ("jobs", lambda r: r | {"read_bytes": 1}, {"ingest_synthetic"}),
         ("plans", lambda r: r | {"rpo_hours": 100_000}, {STATES}),
         ("clients", lambda r: r | {"host_name": "x", "ip": "x"}, {"e_link_synthetic_recall"}),
         ("ci", lambda r: None, {"e_link_synthetic_precision", "e_rec_synthetic_completeness"}),
@@ -86,7 +86,7 @@ def test_a_connector_that_changes_the_data_is_noticed(
 def test_a_lost_job_that_read_nothing_is_counted(run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
     """The volume of its day stays the same, only the number of jobs shows it."""
     spoil(monkeypatch, "jobs", lambda r: r if r.get("read_bytes") else None)
-    found = run()["thresholds"]["ingest_agreement"]
+    found = run()["thresholds"]["ingest_synthetic"]
     assert found["right"] < found["total"]
 
 
