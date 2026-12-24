@@ -201,6 +201,7 @@ deleted; the rows leave with the retention of the states.
 | Task | Command (in `dagster-daemon`) |
 | --- | --- |
 | Run ingest + transformations now | `xomtra-ingest sync` |
+| Read statistics again and fill what is missing | `xomtra-ingest sync --start 10d` |
 | Recompute silver for a range | `xomtra-ingest restate --start 2026-01-01 --end 2026-02-01` |
 | Retention / maintenance now | `xomtra-ingest retention`, `xomtra-ingest maintenance` |
 | Stream status | `docker compose logs ingest-stream`, health check = flush heartbeat |

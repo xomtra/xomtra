@@ -326,16 +326,20 @@ def write_statistics(
     source: str,
     alias: str = LAKE_ALIAS,
 ) -> int:
-    if not stage_statistics(con, (r.as_record() for r in rows)):
+    if not stage_statistics(con, rows):
         return 0
     return insert_statistics_from_stage(con, "_stage_stats", source=source, alias=alias)
 
 
-def stage_statistics(con: duckdb.DuckDBPyConnection, records: Iterable[Mapping[str, Any]]) -> int:
-    """Stage statistics records (``StatisticRow.as_record`` shape) as ``_stage_stats``."""
+def stage_statistics(
+    con: duckdb.DuckDBPyConnection, rows: Iterable[StatisticRow], *, append: bool = False
+) -> int:
+    """Stage statistics as ``_stage_stats``, in place of what it held or in addition."""
+    records = (r.as_record() for r in rows)
     count = _stage(con, "_stage_stats_raw", STATISTICS_STAGE_COLUMNS, records)
+    head = "INSERT INTO _stage_stats" if append else "CREATE OR REPLACE TEMP TABLE _stage_stats AS"
     con.execute(
-        "CREATE OR REPLACE TEMP TABLE _stage_stats AS SELECT statistic_id, period, "
+        f"{head} SELECT statistic_id, period, "
         "make_timestamp(start_us)::TIMESTAMPTZ AS period_start, mean, min, max, state, sum, "
         "make_timestamp(last_reset_us)::TIMESTAMPTZ AS last_reset FROM _stage_stats_raw"
     )
