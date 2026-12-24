@@ -144,8 +144,9 @@ sleep 3
 test "$first" -gt 1 && test "$last" -gt "$first" ||
   { echo "nothing was written during the hot backup ($first, $last rows)" >&2; exit 1; }
 # Only the owner may read a backup: it holds every key.
-test "$(stat -c %a "$WORK/xomtra-backup/$hot")" = 700
-test -z "$(find "$WORK/xomtra-backup/$hot" -maxdepth 1 -type f -perm /077)"
+# The lake files below lake/ are as private as that directory.
+exposed=$(find "$WORK/xomtra-backup" -maxdepth 2 -perm /077)
+test -z "$exposed" || { echo "other users can read: $exposed" >&2; exit 1; }
 
 # 3. A cold backup in a directory of its own (the name has the minute).
 while [ "$(date +%F-%H%M)" = "$hot" ]; do sleep 2; done
@@ -192,20 +193,22 @@ PY
   dc exec -T dagster-daemon xomtra-ingest catalog
 }
 
+refused() { # HEADING BACKUP: a restore never writes over the data of an installation
+  local out
+  if out=$(block "$1" "$2" 2>&1); then
+    echo "the restore ran over existing data" >&2
+    exit 1
+  fi
+  grep -q "Data of an xomtra are still here" <<<"$out" || { echo "$out" >&2; exit 1; }
+}
+
 restored "### Restore a hot backup" "$hot"
 got=$(rows)
 echo "table written during the hot backup: $first to $last rows, $got restored"
 test "$got" -ge "$first" && test "$got" -le "$last"
-# A restore never writes over the data of an installation.
-if (block "### Restore a hot backup" "$hot"); then
-  echo "the restore ran over existing data" >&2
-  exit 1
-fi
+refused "### Restore a hot backup" "$hot"
 
 restored "### Restore a cold backup" "$cold"
 test "$(rows)" -ge "$total"
-if (block "### Restore a cold backup" "$cold"); then
-  echo "the restore ran over existing data" >&2
-  exit 1
-fi
+refused "### Restore a cold backup" "$cold"
 echo "Restore of a hot and a cold backup: OK"

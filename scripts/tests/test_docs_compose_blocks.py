@@ -87,8 +87,22 @@ def test_delete_asks_first() -> None:
 
 
 def test_backup_block_is_the_same_everywhere() -> None:
-    backups = {b for _, b in BLOCKS if "docker compose stop" in b and "xomtra-backup/" in b}
-    assert len(backups) == 1
+    making = [b for _, b in BLOCKS if "xomtra-backup/$(date" in b]
+    hot = [b for b in making if "pg_dumpall" in b]
+    assert len(hot) == 1
+    assert len(making) == 4
+    assert len(set(making) - set(hot)) == 1
+
+
+def test_a_backup_is_private_before_anything_is_written() -> None:
+    for name, block in BLOCKS:
+        if "xomtra-backup/$(date" in block:
+            private = block.index('chmod 700 "$HOME/xomtra-backup" "$B"')
+            assert private < block.index("tar czf"), name
+            assert 'sh -v "xomtra_$v"' in block, name
+            assert "umask 077 && tar czf" in block, name
+        if "pg_dumpall" in block:
+            assert block.index("umask 077\n") < block.index("mkdir -p") < block.index("pg_dumpall")
 
 
 def test_backup_and_restore_download_no_helper_image() -> None:
