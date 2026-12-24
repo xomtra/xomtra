@@ -500,7 +500,7 @@ def summary(report: Mapping[str, Any]) -> str:
         "",
         f"{'Passed' if report['ok'] else '**Failed**'}: {len(report['nights'])} nights, "
         f"{shape['clients']} clients, seed {shape['seed']}. "
-        "This is not the gate of the spike (ADR 138, 166).",
+        "Verified on synthetic data only. This is not the gate of the spike (ADR 138, 166).",
         *([] if report["nights_of_the_criteria"] else ["", f"**{OTHER_NIGHTS}**"]),
         "",
         "| Threshold | Right | Estimate | Lower bound | Needed | Passed |",

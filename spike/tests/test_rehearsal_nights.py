@@ -83,7 +83,7 @@ def test_a_part_of_a_failed_pull_is_noticed(run: Run, monkeypatch: pytest.Monkey
     def leaking(con: Any, work: Any, clock: Any) -> daily.Report:
         report = whole(con, work, clock)
         if "commvault.jobs" in report.failed:
-            table = rehearsal.COMMVAULT[2].table("silver")
+            table = rehearsal.NAMES["commvault.jobs"].table("silver")
             con.execute(
                 f"INSERT INTO {table} BY NAME SELECT * REPLACE (job_id + 1000000 AS job_id) "
                 f"FROM {table} LIMIT 1"
@@ -131,6 +131,7 @@ def test_other_nights_than_those_of_the_criteria_are_named(run: Run) -> None:
     assert report["ok"]
     assert not report["nights_of_the_criteria"]
     assert rehearsal.OTHER_NIGHTS in summary(report)
+    assert "Verified on synthetic data only" in summary(report)
 
 
 def test_the_planned_number_of_nights_without_the_troubles_is_named(run: Run) -> None:
@@ -153,7 +154,7 @@ def test_the_command_runs_the_nights_of_the_criteria(
 
 
 def test_a_row_that_goes_does_not_fit_and_stops_nothing() -> None:
-    assert rehearsal.expected({1: {"a": 1}, 2: {"a": 2}}, {1: {"a": 1}}) != Written(1, 0, 0, 1)
+    assert rehearsal.expected({1: {"a": 1}, 2: {"a": 2}}, {1: {"a": 1}}) == Written(1, 0, 1, 0)
 
 
 def test_an_unknown_trouble_is_refused(run: Run) -> None:
