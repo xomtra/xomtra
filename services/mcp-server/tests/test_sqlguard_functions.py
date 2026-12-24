@@ -138,6 +138,23 @@ def test_a_column_named_stats_stays_allowed() -> None:
     check("select count(*) as stats from states order by stats", VIEWS, max_rows=10)
 
 
+def test_a_denied_function_is_refused_in_upper_case() -> None:
+    # The guard folds the ASCII letters A to Z, so a denied name in capitals is still caught.
+    with pytest.raises(SQLRejected, match="not allowed"):
+        check("select PG_GET_VIEWDEF(1) from states", VIEWS, max_rows=10)
+
+
+def test_a_name_folds_only_ascii_letters() -> None:
+    # DuckDB folds only ASCII when it resolves a name, so the guard must too: a letter
+    # outside ASCII stays distinct and names a different function, not the denied one.
+    from xomtra_mcp.sqlguard import _ascii_lower
+
+    assert _ascii_lower("PG_GET_VIEWDEF") == "pg_get_viewdef"
+    kelvin = "get_bloc\u212a_size"  # U+212A KELVIN SIGN in place of the "k"
+    assert _ascii_lower(kelvin) == kelvin  # left distinct, as DuckDB leaves it
+    assert kelvin.lower() == "get_block_size"  # str.lower() would have matched the denied name
+
+
 SERIES = {"range", "generate_series"}  # one list of numbers per number: slow, no data
 ARGUMENTS = [
     "",

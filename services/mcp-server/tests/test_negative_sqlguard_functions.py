@@ -171,12 +171,20 @@ def test_object_numbers_show_nothing_hidden(cursors: Cursors) -> None:
     row = cursors[0].execute("SELECT max(view_oid) FROM duckdb_views()").fetchone()
     numbers = f"(SELECT unnest(range(0, {row[0] + 1})) AS i) q"
     found = []
+    ran = answered = 0
     for name in _names(cursors[0]):
         for args in ("i", "i, 1", "1, i", "i, TRUE", "i, 'states'"):
             sql = f'SELECT max(CAST("{name}"({args}) AS VARCHAR)) FROM {numbers}'
             guarded = _accepted(sql)
-            if guarded is not None and _leaks(cursors, guarded):
+            if guarded is None:
+                continue
+            ran += 1
+            answered += _answer(cursors[0], guarded).startswith("[(")
+            if _leaks(cursors, guarded):
                 found.append(sql)
+    # Neither a guard that refuses all of them nor a query that never runs may pass here.
+    assert ran > 2_000
+    assert answered > 200
     assert found == []
 
 
