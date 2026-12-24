@@ -2,13 +2,16 @@
 
     uv run python spike/evaluation/tests/mutate_harness.py
 
-Works on a copy of ``spike/``. Ends with 1 when a fault survives or no longer applies.
+Works on a copy of ``spike/``. Ends with 1 when a fault survives or no longer applies, and
+with 2 when the tests fail without a fault: then they would "see" every one.
 """
 
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -27,8 +30,8 @@ TESTS = {
     HARNESS: "spike/evaluation/tests/test_harness_negative.py",
     RUNNER: "spike/evaluation/tests/test_runner_negative.py",
     PILOT: "spike/evaluation/tests/test_pilot_negative.py",
-    BACKUPS: "spike/evaluation/tests/test_backups.py",
-    SERVER: "spike/evaluation/tests/test_backups.py",
+    BACKUPS: "spike/evaluation/tests/test_backups_negative.py",
+    SERVER: "spike/evaluation/tests/test_backups_negative.py",
 }
 FOUND = [
     "spike/evaluation/tests/test_findings_362.py",
@@ -53,7 +56,35 @@ TABLES = "FROM duckdb_tables() \"\n        \"WHERE database_name = 'lake'"
 FAULTS = [
     (SERVER, '            "views": sorted(query.views),\n', ""),
     (SERVER, "sorted(query.views)", "sorted(query.views)[:1]"),
+    (SERVER, "sorted(query.views)", "sorted(access.allowed_views)"),
+    (SERVER, "sorted(query.views)", "[view for view in access.allowed_views if view in sql]"),
+    (SERVER, "if c.sensitivity is Sensitivity.NONE]", "if c.loaded]"),
+    (
+        SERVER,
+        'AND dataset = ?) "\n                    f"FROM {stored.table(\'silver\')}"',
+        'AND dataset = ?) "\n                    f"FROM {stored.table(\'bronze\')}, range(2)"',
+    ),
     (BACKUPS, "    not_installed()\n", ""),
+    (BACKUPS, "            lockdown(con, [])\n", ""),
+    (BACKUPS, " (READ_ONLY)", ""),
+    (BACKUPS, "tempfile.TemporaryDirectory(", "tempfile.TemporaryDirectory(delete=False, "),
+    (BACKUPS, "in tables[stored.dataset.name]\n", "in tables[stored.dataset.name][1:]\n"),
+    (
+        BACKUPS,
+        'tables = made["commcell"]',
+        'made["cmdb"]["items"][0]["os"] = str(made["truth"]["faults"][0]["kind"])\n'
+        '    tables = made["commcell"]',
+    ),
+    (
+        BACKUPS,
+        'tables = made["commcell"]',
+        'made["cmdb"]["items"][0]["os"] = made["cmdb"]["items"][0]["owner"]\n'
+        '    tables = made["commcell"]',
+    ),
+    (BACKUPS, 'idp="dev"', 'idp="elsewhere"'),
+    (BACKUPS, "{BRANCH: grant}", '{BRANCH: grant, "A0": grant}'),
+    (BACKUPS, 'commvault", contracts.JOBS, "end_utc"', 'commvault", contracts.JOBS'),
+    (HARNESS, '("datasets", "view")', '("datasets", "source")'),
     (BACKUPS, "roles=(ROLE,)", 'roles=("xomtra.Admin",)'),
     (BACKUPS, ".roles[ROLE]", '.roles["xomtra.Admin"]'),
     (BACKUPS, "rows, shape.end)", "rows, shape.night(0))"),
@@ -391,34 +422,36 @@ FAULTS = [
 ]
 
 
+def tested(name: str, text: str, tests: Sequence[str]) -> int:
+    """How pytest ends in a copy where the file ``name`` has this text."""
+    with tempfile.TemporaryDirectory() as folder:
+        ignore = shutil.ignore_patterns("__pycache__")
+        shutil.copytree(ROOT / "spike", Path(folder, "spike"), ignore=ignore)
+        shutil.copytree(ROOT / "docs/evaluation", Path(folder, "docs/evaluation"))
+        Path(folder, name).write_text(text, encoding="utf-8")
+        Path(folder, "pytest.ini").write_text("[pytest]\nasyncio_mode = auto\npythonpath = .\n")
+        test = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *tests]
+        done = subprocess.run(test, cwd=folder, capture_output=True, text=True, check=False)  # noqa: S603
+    return done.returncode
+
+
 def survives(fault: tuple[str, str, str]) -> str | None:
     name, old, new = fault
     source = (ROOT / name).read_text("utf-8")
     if source.count(old) != 1:
         return f"does not apply: {old!r}"
-    with tempfile.TemporaryDirectory() as folder:
-        ignore = shutil.ignore_patterns("__pycache__")
-        shutil.copytree(ROOT / "spike", Path(folder, "spike"), ignore=ignore)
-        shutil.copytree(ROOT / "docs/evaluation", Path(folder, "docs/evaluation"))
-        Path(folder, name).write_text(source.replace(old, new), encoding="utf-8")
-        Path(folder, "pytest.ini").write_text("[pytest]\nasyncio_mode = auto\npythonpath = .\n")
-        test = [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-q",
-            "-x",
-            "-p",
-            "no:cacheprovider",
-            TESTS[name],
-            *FOUND,
-        ]
-        done = subprocess.run(test, cwd=folder, capture_output=True, text=True, check=False)  # noqa: S603
+    code = tested(name, source.replace(old, new), [TESTS[name], *FOUND])
     # 1: a test failed. Anything else (0 passed, 2 to 5 broken) says nothing about the fault.
-    return None if done.returncode == 1 else f"exit {done.returncode}: {old!r} -> {new!r}"
+    return None if code == 1 else f"exit {code}: {old!r} -> {new!r}"
 
 
 def main() -> int:
+    # A shell that starts this in the background has it ignore Ctrl+C, and so do the tests.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    tests = [*dict.fromkeys([*TESTS.values(), *FOUND])]
+    if code := tested(HOME, (ROOT / HOME).read_text("utf-8"), tests):
+        print(f"the tests fail without a fault (exit {code})")
+        return 2
     with ThreadPoolExecutor(4) as pool:
         left = [text for text in pool.map(survives, FAULTS) if text]
     print(f"{len(FAULTS) - len(left)} of {len(FAULTS)} faults seen", *left, sep="\n")
