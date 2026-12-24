@@ -14,6 +14,7 @@ SLOW_FILES = {
     "services/mcp-server/tests/test_admin_news_negative_restarts.py": 45,
     "packages/hacore/tests/test_negative_ducklake_reader.py": 43,
     "packages/hacore/tests/test_negative_session_confirm_db.py": 39,
+    "services/mcp-server/tests/test_fuzz_sqlguard.py": 35,
     "services/ingest/tests/test_isolated.py": 31,
     "services/mcp-server/tests/test_negative_admin_connectors.py": 26,
     "packages/hacore/tests/test_negative_lake_cleanup.py": 26,
