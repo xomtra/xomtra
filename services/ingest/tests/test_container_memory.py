@@ -4,6 +4,7 @@ limit that ``open_lake`` connects with."""
 
 from __future__ import annotations
 
+import inspect
 import re
 from pathlib import Path
 from typing import Any
@@ -11,7 +12,7 @@ from typing import Any
 import pytest
 
 from hacore import lake, memory
-from xomtra_ingest import tasks
+from xomtra_ingest import tasks, worker
 from xomtra_ingest.settings import IngestSettings
 
 
@@ -215,7 +216,18 @@ def test_shipped_limits_leave_the_analysis_its_overhead(monkeypatch: pytest.Monk
     assert memory.parse_size_mib(own) + memory.ANALYSIS_OVERHEAD_MIB <= process
 
 
-@pytest.mark.parametrize("task", ["profile_catalog", "find_correlations", "find_anomalies"])
+def _nightly_steps() -> list[str]:
+    """The tasks the nightly analysis calls, read from the job itself: a new step gets
+    into the test below without anyone adding it."""
+    return re.findall(r"\btasks\.(\w+)\(", inspect.getsource(worker.JOBS["catalog_daily"]))
+
+
+def test_nightly_steps_are_found() -> None:
+    assert {"profile_catalog", "sync_outside_temperature"} <= set(_nightly_steps())
+    assert {"find_correlations", "find_anomalies"} <= set(_nightly_steps())
+
+
+@pytest.mark.parametrize("task", _nightly_steps())
 def test_every_analysis_step_connects_with_its_limit(
     monkeypatch: pytest.MonkeyPatch, task: str
 ) -> None:
@@ -232,10 +244,11 @@ def test_every_analysis_step_connects_with_its_limit(
 
     monkeypatch.setattr(tasks, "instance_gate", Gate)
     monkeypatch.setattr(tasks, "_has_silver_entities", lambda: True)
+    monkeypatch.setattr(tasks, "_with_ha", lambda *_: (0.0, 0.0))
     monkeypatch.setattr(tasks.analysis_store, "with_overrides", lambda s: s)
     monkeypatch.setattr(tasks.lake, "connect", connect)
     with pytest.raises(RuntimeError, match="stop after connect"):
-        getattr(tasks, task)(IngestSettings(edition="full"))
+        getattr(tasks, task)(IngestSettings(edition="full", open_meteo_enabled=True))
     assert seen == ["1GiB"]
     # The other jobs of the same process keep the general limit.
     with pytest.raises(RuntimeError, match="stop after connect"), tasks.open_lake():

@@ -41,7 +41,8 @@ DEFAULT_JOB_RESERVE_MIB = 1344
 MIN_HOST_MIB = {"full": 7500, "lite": 3600}
 
 # DuckDB in the nightly analysis (ADR 164): its own limit, and what the process needs on
-# top of it (largest measured excess over the limit, 631 MiB, + 25 %).
+# top of it (largest measured excess over the limit, 631 MiB, + 25 %, rounded up to
+# 64 MiB).
 ANALYSIS_DUCKDB_ENV = "XOMTRA_ANALYSIS_DUCKDB_MEMORY_LIMIT"
 DEFAULT_ANALYSIS_DUCKDB = "1GiB"
 ANALYSIS_OVERHEAD_MIB = 832
