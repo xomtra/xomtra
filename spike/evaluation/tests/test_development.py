@@ -110,22 +110,25 @@ for first, second in (
     SQL[second] = SQL[first]
 
 
-@pytest.fixture(scope="module")
-def con(tmp_path_factory: pytest.TempPathFactory) -> duckdb.DuckDBPyConnection:
-    made, db = make(Shape()), duckdb.connect()
-    folder: Path = tmp_path_factory.mktemp("tables")
+def tables(shape: Shape, folder: Path) -> duckdb.DuckDBPyConnection:
+    made, db = make(shape), duckdb.connect()
     for view, (source, table) in VIEWS.items():
         path = folder / f"{view}.json"
         path.write_text("\n".join(json.dumps(row) for row in made[source][table]), "utf-8")
         db.execute(f"CREATE TABLE {view} AS FROM read_json('{path}', format = 'nd')")
-    db.execute(STATES.format(end=int(Shape().end.timestamp())))
+    db.execute(STATES.format(end=int(shape.end.timestamp())))
     return db
+
+
+@pytest.fixture(scope="module")
+def con(tmp_path_factory: pytest.TempPathFactory) -> duckdb.DuckDBPyConnection:
+    return tables(Shape(), tmp_path_factory.mktemp("tables"))
 
 
 def names(question: Question) -> dict[str, str]:
     """What the text of the question itself gives to a reader."""
     text = question.text.removeprefix("It is 2026-01-05 00:00 UTC. ")
-    name = re.search(r"application-\d{4}|CI\d{6}|(?:app|db|file|web|new)-\d{5}", text)
+    name = re.search(r"application-\d{4}|CI\d{6}|(?:app|db|file|web|new|renamed)-\d{5}", text)
     times = [*re.findall(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", text), "", ""]
     return {"name": name[0] if name else "", "time": times[0], "second": times[1]}
 

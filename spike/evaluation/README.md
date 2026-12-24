@@ -7,6 +7,9 @@ rules: [docs/evaluation/llm-answers.md](../../docs/evaluation/llm-answers.md).
 - `questions.py`: questions with a verified answer, how a reply is graded, fingerprints of a set.
 - `development.py`: 14 questions for the backup server and 14 for the CMDB with its
   applications, over the synthetic data; only for debugging and for the price of an answer.
+- `exam.py`: 23 of the 35 test questions for the backup server and for the CMDB, for any seed of
+  the synthetic data (ADR 166). A session that has not seen them writes the other 12; `assemble`
+  puts both parts together and refuses a set that breaks the rules.
 - `home.py`: a synthetic home with the nightly analyses done; `home_questions.py`: 14 questions
   about it, for the branches with and without the findings.
 - `backups.py`: the synthetic backup server and CMDB behind the server of the spike, for the
