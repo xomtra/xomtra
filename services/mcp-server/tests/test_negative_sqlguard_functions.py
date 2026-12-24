@@ -188,6 +188,82 @@ def test_object_numbers_show_nothing_hidden(cursors: Cursors) -> None:
     assert found == []
 
 
+def _run_all(cursors: Cursors, queries: list[str]) -> tuple[list[str], int]:
+    """The queries that show something hidden, and how many gave rows."""
+    found = []
+    answered = 0
+    for sql in queries:
+        guarded = _accepted(sql)
+        if guarded is None:
+            continue
+        answered += _answer(cursors[0], guarded).startswith("[(")
+        if _leaks(cursors, guarded):
+            found.append(sql)
+    return found, answered
+
+
+def _calls_of_the_slow() -> dict[str, list[str]]:
+    """The functions of SLOW with small numbers only."""
+    small = ("0", "1", "2", "3", "-1", "n")
+    texts = ("state", "entity_id")
+    calls = {
+        "repeat": [f"{v}, {k}" for v in (*texts, "tags") for k in small],
+        "bar": [f"{v}, 0, {m}, {w}" for v in ("n", "state_value") for m in "3n" for w in "13n"],
+        "sleep_ms": ["0", "1", "n"],
+        "pg_sleep": ["0", "0.01", "n / 100"],
+    }
+    for name in ("lpad", "rpad"):
+        calls[name] = [f"{v}, {k}, {p}" for v in texts for k in small for p in ("'-'", "state")]
+    for name in ("range", "generate_series"):
+        calls[name] = [
+            *small,
+            *(f"{a}, {b}" for a in small for b in small),
+            *(f"{a}, {b}, {step}" for a in small for b in small for step in "12n"),
+            "last_updated, last_updated + INTERVAL 2 DAY, INTERVAL 1 DAY",
+        ]
+    return calls
+
+
+def test_slow_functions_with_small_numbers_show_nothing_hidden(cursors: Cursors) -> None:
+    calls = _calls_of_the_slow()
+    assert set(calls) == SLOW
+    for name, arguments in calls.items():
+        queries = [f"SELECT {name}({a}) FROM states" for a in arguments]
+        found, answered = _run_all(cursors, queries)
+        assert found == []
+        assert answered == len(queries), name
+
+
+def test_collations_show_nothing_hidden(cursors: Cursors) -> None:
+    rows = cursors[0].execute(
+        "SELECT DISTINCT function_name FROM duckdb_functions() "
+        "WHERE contains(function_name, 'collate_') ORDER BY 1"
+    )
+    names = [r[0] for r in rows.fetchall()]
+    assert len(names) > 100
+    queries = [f'SELECT "{f}"({a}) FROM states' for f in names for a in ("state", "entity_id")]
+    found, answered = _run_all(cursors, queries)
+    assert found == []
+    assert answered == len(queries)
+
+
+def test_an_aggregate_named_in_a_text_shows_nothing_hidden(cursors: Cursors) -> None:
+    """``list_aggregate`` takes the name of its function as a text."""
+    rows = cursors[0].execute(
+        "SELECT DISTINCT function_name FROM duckdb_functions() "
+        "WHERE function_type = 'aggregate' ORDER BY 1"
+    )
+    queries = [
+        f"SELECT list_aggregate({values}, '{name}'{more}) FROM states"
+        for (name,) in rows.fetchall()
+        for values in ("[n]", "list(n)", "list(state)", "list(state_value)", "tags")
+        for more in ("", ", 1", ", 1, 5")
+    ]
+    found, answered = _run_all(cursors, queries)
+    assert found == []
+    assert answered > 200
+
+
 @pytest.mark.parametrize(
     "sql",
     [
@@ -263,8 +339,23 @@ def _denied_names() -> list[str]:
     return sorted(r[0] for r in rows if _DENIED_FUNCTION.match(r[0]))
 
 
+def test_the_functions_of_a_query_are_seen() -> None:
+    """The next two tests find nothing if this reading of a query finds nothing."""
+    plan = "SELECT json_serialize_plan('select 1')"
+    assert _functions_duckdb_runs(plan) == {"json_serialize_plan"}
+    # A harmless function in the same spellings: accepted, and seen.
+    unseen = []
+    for spelling in SPELLINGS:
+        guarded = _accepted(spelling.format(f="md5", F="MD5"))
+        if guarded is None or "md5" not in _functions_duckdb_runs(guarded):
+            unseen.append(spelling)
+    # Refused, replaced by the guard's own LIMIT, or a name in a text (tested above).
+    assert len(unseen) <= 4, unseen
+
+
 def test_every_spelling_of_a_refused_function_is_refused() -> None:
     passed = []
+    assert len(_denied_names()) > 50
     for name in _denied_names():
         for spelling in SPELLINGS:
             guarded = _accepted(spelling.format(f=name, F=name.upper()))
@@ -276,14 +367,17 @@ def test_every_spelling_of_a_refused_function_is_refused() -> None:
 def test_no_function_of_the_parser_turns_into_a_refused_one() -> None:
     """sqlglot renames functions when it writes the query; the new name counts."""
     passed = []
+    seen = 0
     for name in sorted(DuckDB.Parser.FUNCTIONS):
         for args in ("", "state", "state, n", "state, 'x', n", "n, n, n, n"):
             guarded = _accepted(f"SELECT {name}({args}) FROM states")
             if guarded is None:
                 continue
-            ran = {n for n in _functions_duckdb_runs(guarded) if _DENIED_FUNCTION.match(n)}
-            if ran:
+            functions = _functions_duckdb_runs(guarded)
+            seen += bool(functions)
+            if any(_DENIED_FUNCTION.match(n) for n in functions):
                 passed.append((name, guarded))
+    assert seen > 1_000
     assert passed == []
 
 

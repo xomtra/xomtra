@@ -8,7 +8,7 @@ import pytest
 # Seconds of the slowest test files in CI (2026-12); every other file counts as 4. Only
 # the balance of the parts depends on them: a missing or old number loses no test.
 SLOW_FILES = {
-    "services/mcp-server/tests/test_negative_sqlguard_functions.py": 210,
+    "services/mcp-server/tests/test_negative_sqlguard_functions.py": 260,
     "packages/hacore/tests/test_anomaly_eval.py": 104,
     "scripts/tests/test_spike_not_released_negative.py": 75,
     "services/ingest/tests/test_transform.py": 52,

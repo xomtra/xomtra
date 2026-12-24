@@ -155,6 +155,61 @@ def test_a_name_folds_only_ascii_letters() -> None:
     assert kelvin.lower() == "get_block_size"  # str.lower() would have matched the denied name
 
 
+def _ascii_folding_lookalikes() -> dict[str, str]:
+    # Letters outside ASCII whose ``str.lower()`` is a single ASCII letter a to z: the only
+    # one is U+212A KELVIN SIGN -> "k". The old ``str.lower()`` guard folded such a letter
+    # onto a denied name; the ASCII-only guard leaves it distinct. These are the spellings
+    # that could tell the two apart.
+    return {
+        chr(cp): chr(cp).lower()
+        for cp in range(0x80, 0x30000)
+        if len(chr(cp).lower()) == 1 and "a" <= chr(cp).lower() <= "z"
+    }
+
+
+def test_the_engine_folds_only_ascii_so_a_denied_name_stays_out_of_reach() -> None:
+    # The ASCII-only folding is safe only because DuckDB resolves names the same way. For
+    # every denied function whose name holds a letter with a non-ASCII lookalike, the engine
+    # must not resolve that spelling to the denied function.
+    folds = _ascii_folding_lookalikes()
+    assert folds  # at least U+212A -> "k"; an empty map would make the loop below vacuous
+    con = duckdb.connect()
+    try:
+        denied = sorted(
+            r[0]
+            for r in con.execute(
+                "SELECT DISTINCT lower(function_name) FROM duckdb_functions()"
+            ).fetchall()
+            if _DENIED_FUNCTION.match(r[0])
+        )
+        assert denied  # the denylist matches real functions of this DuckDB
+        checked = 0
+        for name in denied:
+            for ch, low in folds.items():
+                if low not in name:
+                    continue
+                bad = name.replace(low, ch, 1)  # a non-ASCII spelling of a denied name
+                with pytest.raises(duckdb.Error, match=r"(?i)does not exist|not found|catalog"):
+                    con.execute(f'SELECT "{bad}"(1)')
+                checked += 1
+        assert checked  # some denied name held a letter with a non-ASCII lookalike
+    finally:
+        con.close()
+
+
+def test_the_guard_passes_a_non_ascii_name_the_engine_will_not_run() -> None:
+    # The guard leaves the Kelvin spelling distinct, so it is accepted; the test above shows
+    # the engine resolves it to nothing, so the denied function is not reached.
+    guarded = check('SELECT "get_bloc\u212a_size"(1) from states', VIEWS, max_rows=10)
+    assert guarded.sql
+    con = duckdb.connect()
+    try:
+        with pytest.raises(duckdb.Error, match=r"(?i)does not exist"):
+            con.execute('SELECT "get_bloc\u212a_size"(1)')
+    finally:
+        con.close()
+
+
 SERIES = {"range", "generate_series"}  # one list of numbers per number: slow, no data
 ARGUMENTS = [
     "",

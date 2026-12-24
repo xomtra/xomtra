@@ -380,8 +380,10 @@ Each query has a timeout (`XOMTRA_QUERY_TIMEOUT_SECONDS`).
 
 That a role reads only its own rows and columns through `query_sql` rests on the SQL guard
 alone, for the data of Home Assistant. Up to 0.18.0 the guard let through functions that
-went around it: `json_serialize_plan`, `pg_get_viewdef`, `stats` and `bitstring_agg`; 0.18.1
-refuses them (see the changelog). No other way around it is known. The maintainer accepted
+went around it: `json_serialize_plan`, `pg_get_viewdef`, `stats` and `bitstring_agg`, with
+related functions that read the catalog (`pg_get_constraintdef`, `format_type`,
+`get_block_size`); 0.18.1 refuses them all (see the changelog for the full list). No other
+way around it is known. The maintainer accepted
 this risk on 2026-12-23, when no way around the guard was known; with these bypasses now
 recorded that acceptance no longer holds, and a new assessment of this risk is before the
 maintainer.
@@ -425,7 +427,7 @@ show them only through the engine:
 | Place | What keeps them from a caller | Test |
 |---|---|---|
 | `build_data`, which reads them from the environment | no tool returns them; who reads them is pinned, and no module reads the environment past it | `test_who_reads_the_settings_and_calls_query_sql_is_pinned`, `test_nothing_else_reads_the_settings_from_the_environment` |
-| the open connection in DuckDB | the guard refuses every table function of the installed DuckDB, and each other function with a risky name is refused or reviewed, also after an update of DuckDB; an independent test runs the accepted functions (bar the collations and a few slow ones) with arguments of many types, sampled, in two installations that differ only in what the role may not see, and none answers differently | `test_no_accepted_function_depends_on_what_is_hidden` (independent), `test_macros_that_read_the_catalog_are_refused`, `test_every_table_function_is_refused_in_from`, `test_core_functions_with_risky_names_are_denied_or_reviewed`, `test_lake_connection_functions_are_denied_or_reviewed` |
+| the open connection in DuckDB | the guard refuses every table function of the installed DuckDB, and each other function with a risky name is refused or reviewed, also after an update of DuckDB; an independent test runs the accepted functions with arguments of many types (sampled for most, and bounded for the slow functions and the collations, which have their own tests) in two installations that differ only in what the role may not see, and none answers differently | `test_no_accepted_function_depends_on_what_is_hidden` (independent), `test_macros_that_read_the_catalog_are_refused`, `test_every_table_function_is_refused_in_from`, `test_core_functions_with_risky_names_are_denied_or_reviewed`, `test_lake_connection_functions_are_denied_or_reviewed` |
 
 The admin GUI is another service behind the admin sign-in, not reachable through MCP and not
 part of this risk. The same tests pin which of its functions open the lake. Those that take
