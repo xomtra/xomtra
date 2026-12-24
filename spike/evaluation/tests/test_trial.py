@@ -1,6 +1,7 @@
 """A test run: only what was frozen and published, over the lake of the whole chain."""
 
 import json
+import logging
 import os
 import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -125,6 +126,25 @@ async def test_the_record_does_not_give_the_seed_away(
         assert secret not in shown
     assert json.loads(shown)["results"] == json.loads(dumps(record))["results"]
     assert (json.loads(shown)["answered"], json.loads(shown)["problem"]) == (36, None)
+
+
+def test_nothing_else_is_shown(capsys: pytest.CaptureFixture[str]) -> None:
+    """Also what goes to a stream that was opened before."""
+    told: list[str] = []
+    handler = logging.Handler()
+    handler.emit = lambda record: told.append(record.getMessage())  # type: ignore[method-assign]
+    log = logging.getLogger("fastmcp.test")
+    log.addHandler(handler)
+    try:
+        with trial.quiet():
+            log.critical("client-7")
+            print("client-7")
+            print("client-7", file=sys.stderr)
+        assert (told, *capsys.readouterr()) == ([], "", "")
+        log.critical("again")
+        assert told == ["again"]
+    finally:
+        log.removeHandler(handler)
 
 
 def test_a_problem_is_shown_without_its_words() -> None:
@@ -321,7 +341,9 @@ def test_when_the_independent_part_is_much_lower(right: int, much: bool) -> None
     extra = Answer("E-CV-test-a-8-1", "A3", 1, False, 0, None)  # type: ignore[arg-type]
     answers = [*half("test-a", 23, right), *half("test-b", 12, 9), extra]
     accuracy: Mapping[str, Any] = {"cluster_posterior": {"estimate": 0.9, "low": 0.6}}
-    found = verdict("E-CV", answers, {"A3": {"accuracy": accuracy}}, FROZEN)
+    asked = [q for q in whole() if q.type in COUNTED]
+    asked = [q.model_copy(update={"id": a.question}) for q, a in zip(asked, answers, strict=False)]
+    found = verdict("E-CV", asked, answers, {"A3": {"accuracy": accuracy}}, FROZEN)
     assert found["parts"] == {"author": right / 23, "independent": 9 / 12}
     assert found["independent_much_lower"] is much
     assert found["passed"] is True

@@ -10,7 +10,7 @@ import asyncio
 import json
 import random
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import AbstractContextManager, AsyncExitStack
+from contextlib import AbstractContextManager, AsyncExitStack, nullcontext
 from dataclasses import asdict, dataclass
 from functools import partial
 from itertools import product
@@ -124,8 +124,13 @@ def check(setup: Setup, model: Model, criteria: Criteria) -> Generated:
     names = list(setup.branches)
     if setup.trial is None:
         allowed.update(PILOT.get(setup.source, set()))
-    elif setup.repetitions != criteria.repetitions.chosen:
-        wrong.append(f"the frozen number of repetitions is {criteria.repetitions.chosen}")
+    else:
+        if setup.repetitions != criteria.repetitions.chosen:
+            wrong.append(f"the frozen number of repetitions is {criteria.repetitions.chosen}")
+        if setup.seconds != ANSWER_SECONDS:
+            wrong.append(f"an answer has {ANSWER_SECONDS:.0f} seconds")
+        if setup.seed == setup.trial.seed:  # the log shows the one of the order
+            wrong.append("the order needs another seed")
     if not names or not set(names) <= allowed or len(set(names)) != len(names):
         wrong.append(f"the branches of {setup.source} are {sorted(allowed)}, each once")
     if model.name != criteria.model.id:
@@ -187,12 +192,16 @@ async def run(  # noqa: PLR0917
     names = list(setup.branches)  # once: what was checked is what is opened
     record: dict[str, Any] | None = None
     try:
-        with setup.of(criteria).place(names) as place:
+        quiet = trial.quiet() if setup.trial else nullcontext()
+        with quiet, setup.of(criteria).place(names) as place:
             async with AsyncExitStack() as stack:
                 opened, start = await _open(stack, known, place, names)
                 record = await _ask_all(setup, opened, start, model, criteria, ledger, keep)
-    except (Exception, asyncio.CancelledError):
+    except (Exception, asyncio.CancelledError) as error:
         if record is None:  # an error, or Ctrl+C, while closing does not lose what was paid for
+            if setup.trial and not isinstance(error, (RunInvalid, asyncio.CancelledError)):
+                # Its words can hold a name of the data.
+                raise RunInvalid(f"the run did not open: {type(error).__name__}") from None
             raise
     return record
 
@@ -227,10 +236,10 @@ async def _ask_all(  # noqa: PLR0917
         else:
             results = summary(opened.questions, answers, criteria)
             if setup.trial:
-                results |= verdict(setup.source, answers, results, criteria)
+                results |= verdict(setup.source, opened.questions, answers, results, criteria)
     # Whatever it is, also Ctrl+C, what was paid for is kept.
     except (Exception, asyncio.CancelledError) as error:
-        problem = f"{type(error).__name__}: {error}"
+        problem, results = f"{type(error).__name__}: {error}", {}
     return {
         "valid": problem is None,
         "problem": problem,
@@ -342,12 +351,17 @@ def summary(
 
 
 def verdict(
-    source: str, answers: Sequence[Answer], results: Mapping[str, Any], criteria: Criteria
+    source: str,
+    questions: Sequence[Question],
+    answers: Sequence[Answer],
+    results: Mapping[str, Any],
+    criteria: Criteria,
 ) -> dict[str, Any]:
     """Whether the source meets its threshold, and how the questions of each author went.
 
     The parts are reported and carry no threshold: 12 questions are too few for one."""
-    counted = [a for a in answers if int(a.question.split("-")[-2]) in COUNTED]
+    known = {q.id for q in questions if q.type in COUNTED}
+    counted = [a for a in answers if a.question in known]
     parts = {
         name: fmean(a.right for a in counted if a.question.startswith(f"{source}-{mark}-"))
         for name, mark in (("author", "test-a"), ("independent", "test-b"))

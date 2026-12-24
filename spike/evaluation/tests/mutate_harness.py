@@ -24,6 +24,7 @@ PILOT = "spike/evaluation/pilot.py"
 BACKUPS = "spike/evaluation/backups.py"
 SERVER = "spike/server/data.py"
 TRIAL = "spike/evaluation/trial.py"
+EXAM = "spike/evaluation/exam.py"
 TESTS = {
     HOME: "spike/evaluation/tests/test_home_negative.py",
     CLIENT: "spike/evaluation/tests/test_anthropic_api_negative.py",
@@ -34,6 +35,7 @@ TESTS = {
     BACKUPS: "spike/evaluation/tests/test_backups_negative.py",
     SERVER: "spike/evaluation/tests/test_backups_negative.py",
     TRIAL: "spike/evaluation/tests/test_trial.py",
+    EXAM: "spike/evaluation/tests/test_exam.py",
 }
 FOUND = [
     "spike/evaluation/tests/test_findings_362.py",
@@ -46,7 +48,9 @@ FOUND = [
     "spike/evaluation/tests/test_backups.py",
     "spike/evaluation/tests/test_findings_424.py",
     "spike/evaluation/tests/test_trial.py",
+    "spike/evaluation/tests/test_findings_432.py",
 ]
+CAUGHT = "except (Exception, asyncio.CancelledError) as error:"
 LIMIT = "self.spent(phase) + more > self._limits[phase]"
 TOTAL = " or self.spent() + more > self._total"
 WHOLE = "whole = type(number) is int and type(amount) is int"
@@ -168,8 +172,12 @@ FAULTS = [
     (PILOT, 'if any("sk-ant-" in word for word in words):', "if False:"),
     (PILOT, '"allow_abbrev": False', '"allow_abbrev": True'),
     (RUNNER, "            keep(answers[-1])\n", ""),
-    (RUNNER, "    except (Exception, asyncio.CancelledError):\n", "    except Exception:\n"),
-    (RUNNER, "except (Exception, asyncio.CancelledError) as", "except Exception as"),
+    (
+        RUNNER,
+        f"    {CAUGHT}\n        if record",
+        "    except Exception as error:\n        if record",
+    ),
+    (RUNNER, f"    {CAUGHT}\n        problem", "    except Exception as error:\n        problem"),
     (RUNNER, "(ledger.own - before)", "(ledger.spent() - before)"),
     (RUNNER, "json.dumps(record, indent", "json.dumps(record, ensure_ascii=False, indent"),
     (BUDGET, "self.own += amount - booked", "self.own += amount"),
@@ -411,8 +419,8 @@ FAULTS = [
     (RUNNER, "random.Random(setup.seed)", "random.Random()"),
     (
         RUNNER,
-        "except (Exception, asyncio.CancelledError) as error:",
-        "except (BudgetExceeded, RunInvalid) as error:",
+        f"{CAUGHT}\n        problem",
+        "except (BudgetExceeded, RunInvalid) as error:\n        problem",
     ),
     (
         RUNNER,
@@ -460,7 +468,7 @@ FAULTS = [
     (BUDGET, "(budget.test_runs - budget.reserved_for_later)", "budget.test_runs"),
     (BUDGET, "return min(self._limits[phase] - self.spent(phase),", "return max(0,"),
     (RUNNER, "test=setup.trial is not None", "test=False"),
-    (RUNNER, "elif setup.repetitions != criteria.repetitions.chosen:", "elif False:"),
+    (RUNNER, "if setup.repetitions != criteria.repetitions.chosen:", "if False:"),
     (RUNNER, 'return "test_runs" if self.trial else "pilot"', 'return "pilot"'),
     (RUNNER, "phase=setup.phase", 'phase="pilot"'),
     (RUNNER, "MUCH_LOWER = 0.20", "MUCH_LOWER = 0.30"),
@@ -469,8 +477,17 @@ FAULTS = [
         '(("author", "test-a"), ("independent", "test-b"))',
         '(("author", "test-a"), ("independent", "test-a"))',
     ),
-    (RUNNER, 'if int(a.question.split("-")[-2]) in COUNTED]', "]"),
+    (RUNNER, "for a in answers if a.question in known]", "for a in answers]"),
     (RUNNER, 'low95=found["low"]', 'low95=found["estimate"]'),
+    (RUNNER, "if setup.seconds != ANSWER_SECONDS:", "if False:"),
+    (RUNNER, "if setup.seed == setup.trial.seed:", "if False:"),
+    (RUNNER, "trial.quiet() if setup.trial else nullcontext()", "nullcontext()"),
+    (RUNNER, "the run did not open: {type(error).__name__}", "the run did not open: {error}"),
+    (RUNNER, 'problem, results = f"{type(error).__name__}: {error}", {}', 'problem = f"{error}"'),
+    (TRIAL, "if trial.seed == SHAPE.seed:", "if False:"),
+    (TRIAL, "    logging.disable(logging.CRITICAL)\n", ""),
+    (EXAM, "-{q.type}-[1-9]", "-.*[1-9]"),
+    (EXAM, "for text, n in texts.items() if n > 1]", "for text, n in texts.items() if n > 2]"),
 ]
 
 
