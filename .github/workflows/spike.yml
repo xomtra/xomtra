@@ -5,10 +5,22 @@ name: Spike
 
 on:
   pull_request:
-    paths: ["spike/**", "packages/hacore/**", "uv.lock", ".github/workflows/spike.yml"]
+    paths:
+      - "spike/**"
+      - "packages/hacore/**"
+      - "services/mcp-server/**"
+      - "docs/evaluation/llm-answers-criteria.yaml"
+      - "uv.lock"
+      - ".github/workflows/spike.yml"
   push:
     branches: [main]
-    paths: ["spike/**", "packages/hacore/**", "uv.lock", ".github/workflows/spike.yml"]
+    paths:
+      - "spike/**"
+      - "packages/hacore/**"
+      - "services/mcp-server/**"
+      - "docs/evaluation/llm-answers-criteria.yaml"
+      - "uv.lock"
+      - ".github/workflows/spike.yml"
 
 permissions: {}
 

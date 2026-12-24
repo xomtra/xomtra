@@ -31,8 +31,9 @@ class Server:
         return Database(host, "cmdb", user, password, ca_file=ca, port=self.port, limits=limits)
 
     def admin(self, database: str = "cmdb") -> psycopg2.extensions.connection:
-        con = psycopg2.connect(host="127.0.0.1", port=self.port, user="admin", dbname=database,
-                               password=PASSWORD, sslmode="verify-full",
+        con = psycopg2.connect(host="127.0.0.1", hostaddr="", port=self.port, user="admin",
+                               dbname=database, password=PASSWORD, options="",
+                               sslmode="verify-full",
                                sslrootcert=str(self.ca))  # fmt: skip
         con.autocommit = True
         return con

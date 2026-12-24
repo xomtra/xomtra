@@ -144,3 +144,29 @@ def test_a_finding_names_the_attribute_and_no_value(db: duckdb.DuckDBPyConnectio
     assert reconcile(db) == [
         {"kind": "attribute_differs", "client_id": 1, "ci_id": "CI1", "attribute": "owner"}
     ]
+
+
+@pytest.mark.parametrize(
+    ("client", "ci", "same"),
+    [
+        ("192.0.2.5", "192.0.2.5/24", True),
+        ("192.0.2.5/32", "192.0.2.5", True),
+        ("192.0.2.4", "192.0.2.4/31", True),
+        ("2001:db8::5", "2001:DB8::5/64", True),
+        ("192.0.2.0", "192.0.2.0/24", False),
+        ("192.0.2.128", "192.0.2.128/25", False),
+        ("2001:db8::", "2001:db8::/64", False),
+        ("192.0.2.5", "192.0.2.6/24", False),
+        ("192.0.2.5", "192.0.2.5/x", False),
+        ("192.0.2.5", "192.0.2.5/24/24", False),
+        ("192.0.2.5", "somebody/24", False),
+    ],
+)
+def test_an_address_of_a_host_with_the_mask_of_its_network(
+    db: duckdb.DuckDBPyConnection, client: str, ci: str, same: bool
+) -> None:
+    small(db, [(1, "one", client)], [("A", None, "one", ci)])
+    assert pairs(link(db), "linked" if same else "proposed") == {(1, "A")}
+    link(db, [(1, "A", True)])
+    differs = [f["attribute"] for f in reconcile(db) if f["attribute"] == "ip"]
+    assert differs == ([] if same else ["ip"])

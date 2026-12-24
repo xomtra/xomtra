@@ -7,10 +7,12 @@ from spike.commvault.tests.mutate_connector import Fault, main
 
 TESTS = [
     "spike/tests/test_rehearsal_negative.py",
+    "spike/tests/test_rehearsal_complete.py",
     "spike/tests/test_rehearsal.py",
     "spike/rdbms/tests/test_address_negative.py",
 ]
 REHEARSAL, SERVER = "spike/rehearsal.py", "spike/rdbms/tests/postgres.py"
+LINKS = "spike/modules/links.py"
 CLIENT, FLOW = "spike/rdbms/client.py", ".github/workflows/spike.yml"
 FAULTS: list[Fault] = [
     (FLOW, "  pull_request:\n", "  pull_request_target:\n"),
@@ -48,8 +50,8 @@ FAULTS: list[Fault] = [
     (REHEARSAL, 'and all(j["passed"] for j in judged.values())', ""),
     (
         REHEARSAL,
-        "for day in source.keys() | stored.keys()",
-        "for day in source.keys() & stored.keys()",
+        "for day in there_all.keys() | here_all.keys()",
+        "for day in there_all.keys() & here_all.keys()",
     ),
     (REHEARSAL, "jobs_there == jobs_here", "True"),
     (REHEARSAL, "abs(there - here) <= VOLUME * there", "True"),
@@ -67,6 +69,18 @@ FAULTS: list[Fault] = [
         '"nights": done, "clients": made["commcell"]["clients"][:1],',
     ),
     (REHEARSAL, "found[tool] = {}\n", 'found[tool] = {"applications": []}\n'),
+    # Of the author of the rehearsal: the checks that came after the findings.
+    (REHEARSAL, "not any(wrong.values())", "True"),
+    (REHEARSAL, 'not any(n["not_whole"] for n in done)', "True"),
+    (REHEARSAL, 'all(s["passed"] for s in ingested.values())', "True"),
+    (REHEARSAL, "    checks |= fresh(told, made, shape.end)\n", ""),
+    (REHEARSAL, "datetime.fromisoformat(t) == end", "True"),
+    (REHEARSAL, "len(found) == len(set(found))", "True"),
+    (REHEARSAL, 'differences.get("counts") == kinds', "True"),
+    (REHEARSAL, "args.out.unlink(missing_ok=True)", "pass"),
+    (REHEARSAL, "except duckdb.CatalogException", "except ZeroDivisionError"),
+    (SERVER, 'hostaddr=""', "connect_timeout=9"),
+    (LINKS, "THEN split_part(clean(t), '/', 1) ELSE", "THEN clean(t) ELSE"),
 ]
 
 if __name__ == "__main__":

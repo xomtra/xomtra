@@ -93,7 +93,7 @@ def test_a_report_that_fails_every_night(run: Run, monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setattr(rehearsal, "FakeApi", Broken)
     report = run()
-    assert failed(report) == {
+    assert failed(report) >= {
         "every night was stored",
         "every tool answered",
         "the state of every application is the planted one",

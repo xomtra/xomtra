@@ -30,7 +30,8 @@ from spike.modules.episodes import Row, rows
 MAX_SHARED = 5
 SURE = 3
 
-# A name with a dot is a full name, but not when it is an address.
+# A name with a dot is a full name, but not when it is an address. An address of a host can
+# come with the mask of its network (192.0.2.5/24); the address of a network keeps it.
 MACROS = """
 CREATE OR REPLACE TEMP MACRO clean(t) AS nullif(rtrim(lower(trim(t)), '.'), '');
 CREATE OR REPLACE TEMP MACRO is_address(t) AS regexp_full_match(clean(t), '[0-9.]+|.*:.*:.*');
@@ -38,17 +39,27 @@ CREATE OR REPLACE TEMP MACRO full_name(t) AS
     CASE WHEN clean(t) LIKE '%.%' AND NOT is_address(t) THEN clean(t) END;
 CREATE OR REPLACE TEMP MACRO short_name(t) AS
     CASE WHEN NOT is_address(t) THEN split_part(clean(t), '.', 1) END;
+CREATE OR REPLACE TEMP MACRO part(t, n) AS try_cast(split_part(t, '.', n) AS BIGINT);
+CREATE OR REPLACE TEMP MACRO is_network(host, bits) AS CASE
+    WHEN host LIKE '%:%' THEN host LIKE '%::'
+    ELSE bits < 31 AND (part(host, 1) * 16777216 + part(host, 2) * 65536
+        + part(host, 3) * 256 + part(host, 4)) % (1::BIGINT << greatest(32 - bits, 0)) = 0
+    END;
+CREATE OR REPLACE TEMP MACRO address(t) AS CASE
+    WHEN regexp_full_match(clean(t), '[0-9.]+/[0-9]{1,2}|[0-9a-f:.]*:[0-9a-f:.]*/[0-9]{1,3}')
+        AND NOT is_network(split_part(clean(t), '/', 1), split_part(clean(t), '/', 2)::INTEGER)
+    THEN split_part(clean(t), '/', 1) ELSE clean(t) END;
 """
 
 LINKS = """
 CREATE OR REPLACE TEMP TABLE links AS
 WITH c AS (
     SELECT client_id, full_name(host_name) AS fqdn,
-        coalesce(short_name(host_name), short_name(display_name)) AS name, clean(ip) AS ip
+        coalesce(short_name(host_name), short_name(display_name)) AS name, address(ip) AS ip
     FROM clients
 ), i AS (
     SELECT ci_id, full_name(fqdn) AS fqdn,
-        coalesce(short_name(fqdn), short_name(name)) AS name, clean(ip) AS ip
+        coalesce(short_name(fqdn), short_name(name)) AS name, address(ip) AS ip
     FROM items
 ), client_keys AS (
     SELECT client_id, key, value FROM c UNPIVOT (value FOR key IN (fqdn, name, ip))
@@ -102,7 +113,7 @@ FROM (
     SELECT client_id, ci_id, unnest([
         if(clean(c.os) <> clean(i.os), 'os', NULL),
         if(clean(c.owner) <> clean(i.owner), 'owner', NULL),
-        if(clean(c.ip) <> clean(i.ip), 'ip', NULL)
+        if(address(c.ip) <> address(i.ip), 'ip', NULL)
     ]) AS attribute
     FROM links JOIN clients c USING (client_id) JOIN items i USING (ci_id)
     WHERE state = 'linked'

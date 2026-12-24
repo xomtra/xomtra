@@ -3,7 +3,8 @@
 Each night the sources show what they would have had then. The connectors read it (HTTPS and
 PostgreSQL with TLS), ``daily`` stores it in a lake, and at the end a server that may only read
 answers over MCP. What it says is compared with the tables of the generator and with what was
-planted there, by the thresholds of ``docs/evaluation/llm-answers-criteria.yaml``.
+planted there, by the thresholds of ``docs/evaluation/llm-answers-criteria.yaml``. The data are
+ours, so on top of that every row of every table has to be there, each night.
 
 It does not decide the gate of the spike. No model is asked, and what only a real installation
 can show stays open; the report names both.
@@ -20,7 +21,7 @@ import tempfile
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +30,7 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
 from hacore.lake import connect_local, install_extensions
-from spike.common.store import Stored
+from spike.common.store import TO, Stored, Written
 from spike.commvault.client import ReportApi
 from spike.daily import Job, daily
 from spike.evaluation.criteria import Criteria, load
@@ -58,6 +59,7 @@ CMDB = [
     Stored("cmdb", contracts.APPLICATION_ITEMS),
 ]
 DATASETS = COMMVAULT + CMDB
+NAMES = {f"{d.source}.{d.dataset.name}": d for d in DATASETS}
 TOKEN = "synthetic-token"  # noqa: S105 (of the fake)
 VOLUME = 0.01  # how far the volume of a day may be off (ADR 138, annex P)
 SAMPLE = 20  # CI whose attributes are compared
@@ -107,6 +109,13 @@ def until(tables: Tables, moment: int) -> Tables:
     }
 
 
+def source(made: Mapping[str, Tables], stored: Stored) -> list[Row]:
+    """What the generator has for a dataset: the columns the connector loads, with a value."""
+    side, name = made["cmdb" if stored.source == "cmdb" else "commcell"], stored.dataset.name
+    found = side["items" if name == "ci" else name]
+    return [{n: r[n] for n in stored.columns if r.get(n) is not None} for r in found]
+
+
 def lake(
     folder: Path, extensions: str | None = None, *, read_only: bool = False
 ) -> duckdb.DuckDBPyConnection:
@@ -131,7 +140,7 @@ def nights(
     late = [i for i in made["cmdb"]["items"] if i["ci_id"] not in needed][:LATE]
     first = made["cmdb"] | {"items": [i for i in made["cmdb"]["items"] if i not in late]}
     setup = f"CREATE ROLE {READER} LOGIN PASSWORD '{PASSWORD}';\n" + to_sql(first)
-    done = []
+    done, seen = [], {name: set[tuple[Any, ...]]() for name in NAMES}
     postgres = folder / "postgres"
     postgres.mkdir()
     with serve(FakeApi(made["commcell"], TOKEN), tls) as api, running(postgres, setup) as server:
@@ -140,13 +149,21 @@ def nights(
         work = [Job(backups, s) for s in COMMVAULT] + [Job(cmdb, s) for s in CMDB]
         for night in range(count):
             at = shape.end - timedelta(days=count - 1 - night)
-            for name, rows in until(made["commcell"], int(at.timestamp())).items():
+            then = until(made["commcell"], int(at.timestamp()))
+            for name, rows in then.items():
                 api.reports[name].rows = rows
             if night == count // 2:
                 add(server, late)
             report = daily(con, work, lambda at=at: at)  # type: ignore[misc]
+            there = {"commcell": then, "cmdb": first if night < count // 2 else made["cmdb"]}
+            wrong = []
+            for name, stored in NAMES.items():
+                keys = {tuple(r[k] for k in stored.dataset.keys) for r in source(there, stored)}
+                if report.written.get(name) != Written(len(keys), len(keys - seen[name]), 0, 0):
+                    wrong.append(name)
+                seen[name] = keys
             done.append(
-                {"at": at.isoformat(), "failed": report.failed}
+                {"at": at.isoformat(), "failed": report.failed, "not_whole": wrong}
                 | {"new": {n: w.new for n, w in report.written.items()}}
             )
     return done
@@ -162,10 +179,20 @@ def add(server: Server, items: Sequence[Row]) -> None:
     con.close()
 
 
+def present(con: duckdb.DuckDBPyConnection, stored: Stored) -> str:
+    """The present rows for a FROM; none for a dataset that never came, so there is a report."""
+    table = stored.table("silver")
+    try:
+        con.execute(f"SELECT 1 FROM {table} LIMIT 0")  # noqa: S608
+    except duckdb.CatalogException:
+        nothing = ", ".join(f'NULL::{kind} AS "{name}"' for name, kind in stored.columns.items())
+        return f"(SELECT {nothing} WHERE false)"
+    return table if stored.time else f"(SELECT * FROM {table} WHERE {TO} IS NULL)"  # noqa: S608
+
+
 def rows(con: duckdb.DuckDBPyConnection, stored: Stored) -> list[Row]:
     """The present rows as the source gave them: without a value there is no field."""
-    present = "" if stored.time else " WHERE _valid_to IS NULL"
-    result = con.execute(f"SELECT * FROM {stored.table('silver')}{present}")  # noqa: S608
+    result = con.execute(f"SELECT * FROM {present(con, stored)}")  # noqa: S608
     names = [d[0] for d in result.description or []]
     return [
         {n: v for n, v in zip(names, row, strict=True) if v is not None and n[0] != "_"}
@@ -184,36 +211,50 @@ def per_day(found: Sequence[Row]) -> dict[tuple[int, int], tuple[int, int]]:
     return {day: (count[day], volume[day]) for day in count}
 
 
-def ingest(con: duckdb.DuckDBPyConnection, made: Mapping[str, Tables], seed: int) -> Share:
-    """Part A1 of ADR 138: the lake against the source, not against what was pulled."""
-    source, stored = per_day(made["commcell"]["jobs"]), per_day(rows(con, COMMVAULT[2]))
+def differing(con: duckdb.DuckDBPyConnection, made: Mapping[str, Tables]) -> dict[str, int]:
+    """How many rows of each dataset are missing in the lake, are there too much or differ."""
+    found = {}
+    for name, stored in NAMES.items():
+        there, here = (
+            Counter(frozenset(row.items()) for row in side)
+            for side in (source(made, stored), rows(con, stored))
+        )
+        found[name] = max((there - here).total(), (here - there).total())
+    return found
+
+
+def ingest(
+    con: duckdb.DuckDBPyConnection, made: Mapping[str, Tables], seed: int
+) -> dict[str, Share]:
+    """Part A1 of ADR 138, by source: the lake against the source, not against what was pulled."""
+    there_all, here_all = per_day(made["commcell"]["jobs"]), per_day(rows(con, COMMVAULT[2]))
     same = []
-    for day in source.keys() | stored.keys():
-        (jobs_there, there), (jobs_here, here) = source.get(day, (0, 0)), stored.get(day, (0, 0))
+    for day in there_all.keys() | here_all.keys():
+        jobs_there, there = there_all.get(day, (0, 0))
+        jobs_here, here = here_all.get(day, (0, 0))
         same += [jobs_there == jobs_here, abs(there - here) <= VOLUME * there]
+    found = {"commvault": Share(sum(same), len(same))}
     items = {i["ci_id"]: i for i in made["cmdb"]["items"]}
     kept = {i["ci_id"]: i for i in rows(con, CMDB[0])}
     states = [Counter(i["status"] for i in side.values()) for side in (items, kept)]
-    same += [states[0][name] == states[1][name] for name in states[0] | states[1]]
+    same = [states[0][name] == states[1][name] for name in states[0] | states[1]]
     chosen = random.Random(f"sample-{seed}").sample(sorted(items), min(SAMPLE, len(items)))  # noqa: S311
     for ci in chosen:
         there_, here_ = items[ci], kept.get(ci, {})
         same += [there_.get(n) == here_.get(n) for n in there_.keys() | here_.keys()]
-    return Share(sum(same), len(same))
+    return found | {"cmdb": Share(sum(same), len(same))}
 
 
 def linked(con: duckdb.DuckDBPyConnection, made: Mapping[str, Tables]) -> tuple[Share, Share]:
     """Only what is linked without a person counts, for the recall too."""
-    con.execute(f"CREATE TEMP VIEW clients AS SELECT * FROM {COMMVAULT[0].table('silver')} "  # noqa: S608
-                "WHERE _valid_to IS NULL")  # fmt: skip
-    con.execute(f"CREATE TEMP VIEW items AS SELECT * FROM {CMDB[0].table('silver')} "  # noqa: S608
-                "WHERE _valid_to IS NULL")  # fmt: skip
+    con.execute(f"CREATE TEMP VIEW clients AS SELECT * FROM {present(con, COMMVAULT[0])}")  # noqa: S608
+    con.execute(f"CREATE TEMP VIEW items AS SELECT * FROM {present(con, CMDB[0])}")  # noqa: S608
     found = [(p["client_id"], p["ci_id"]) for p in links.link(con) if p["state"] == "linked"]
     return overlap(found, [(t["client_id"], t["ci_id"]) for t in made["truth"]["links"]])
 
 
 def streaks(con: duckdb.DuckDBPyConnection, made: Mapping[str, Tables], shape: Shape) -> bool:
-    con.execute(f"CREATE TEMP VIEW jobs AS SELECT * FROM {COMMVAULT[2].table('silver')}")  # noqa: S608
+    con.execute(f"CREATE TEMP VIEW jobs AS SELECT * FROM {present(con, COMMVAULT[2])}")  # noqa: S608
     end = int(shape.end.timestamp())
     found = {r["entity"] for r in jobs.failure_streaks(con, 0, end)}
     planted = {f["client_id"] for f in made["truth"]["faults"] if f["kind"] == "failure_streak"}
@@ -246,6 +287,37 @@ def difference(row: Row) -> tuple[Any, ...]:
     return tuple(row.get(n) for n in ("kind", "client_id", "ci_id", "attribute"))
 
 
+def fresh(told: Mapping[str, Any], made: Mapping[str, Tables], end: datetime) -> dict[str, bool]:
+    """Whether the server says how much there is and how old it is, once and as it was."""
+
+    def at_end(times: Iterable[str | None]) -> bool:
+        return all(t and datetime.fromisoformat(t) == end for t in times)
+
+    datasets = told["describe_source"].get("datasets", [])
+    differences, backup = told["get_reconciliation"], told["get_application_backup"]
+    kinds = Counter(f["kind"] for f in made["truth"]["findings"])
+    states = Counter(a["state"] for a in made["truth"]["applications"])
+    pulls = backup.get("last_pulls", {})
+    return {
+        "the server knows every row of every dataset": sorted(
+            (d["view"], d["rows"]) for d in datasets
+        )
+        == sorted((n.replace(".", "_"), len(source(made, d))) for n, d in NAMES.items()),
+        "the server tells the time of the last night": bool(datasets and pulls)
+        and at_end([d["last_pull"] for d in datasets])
+        and at_end([backup.get("as_of"), *pulls.values()]),
+        "the counts of the answers are the planted ones": differences.get("counts") == kinds
+        and Counter(backup.get("counts", {})) == states,
+        "nothing is told twice": all(
+            len(found) == len(set(found))
+            for found in (
+                [difference(f) for f in differences.get("findings", [])],
+                [a["app_id"] for a in backup.get("applications", [])],
+            )
+        ),
+    }
+
+
 def rehearse(
     shape: Shape, count: int, folder: Path, extensions: str | None = None
 ) -> dict[str, Any]:
@@ -257,9 +329,17 @@ def rehearse(
     done = nights(con, made, shape, count, folder)
     checks = {
         "every night was stored": not any(n["failed"] for n in done),
+        "every night brought all that the sources had then": not any(n["not_whole"] for n in done),
         "the planted streaks of failures were found": streaks(con, made, shape),
     }
-    shares = {"ingest_agreement": ingest(con, made, shape.seed)}
+    wrong = differing(con, made)
+    checks["every row of the lake is the one of its source"] = not any(wrong.values())
+    by_source = ingest(con, made, shape.seed)
+    both = Share(sum(s.right for s in by_source.values()), sum(s.total for s in by_source.values()))
+    shares = {"ingest_agreement": both}
+    # The jobs are nearly all that is counted there: without this an empty CMDB would pass.
+    ingested = {n: s.judged(criteria, "ingest_agreement") for n, s in by_source.items()}
+    checks["the ingest agrees for each source alone"] = all(s["passed"] for s in ingested.values())
     precision, recall = linked(con, made)
     shares |= {"e_link_synthetic_precision": precision, "e_link_synthetic_recall": recall}
     con.close()
@@ -279,6 +359,7 @@ def rehearse(
     checks["the state of every application is the planted one"] = states == planted
     checks["every tool answered"] = all(told.values())
     checks["every call of a tool was audited"] = len(audit.records) == len(told)
+    checks |= fresh(told, made, shape.end)
 
     judged = {name: share.judged(criteria, name) for name, share in shares.items()}
     return {
@@ -286,6 +367,8 @@ def rehearse(
         "shape": {"seed": shape.seed, "clients": shape.clients, "days": shape.days},
         "nights": done,
         "rows": {d["view"]: d["rows"] for d in told["describe_source"].get("datasets", [])},
+        "differing_rows": wrong,
+        "ingest_by_source": ingested,
         "checks": checks,
         "thresholds": judged,
         "not_measured": OPEN,
@@ -321,6 +404,8 @@ def summary(report: Mapping[str, Any]) -> str:
     ]
     for night in report["nights"]:
         lines += [f"- {night['at']}: {name}: {why}" for name, why in night["failed"].items()]
+        lines += [f"- {night['at']}: {name}: not all rows" for name in night["not_whole"]]
+    lines += [f"- {name}: {n} rows differ" for name, n in report["differing_rows"].items() if n]
     for reason, names in report["not_measured"].items():
         lines.append(f"- not measured, {reason}: {', '.join(f'`{n}`' for n in names)}")
     return "\n".join(lines) + "\n"
@@ -334,6 +419,7 @@ def main() -> int:
     parser.add_argument("--clients", type=int, default=Shape.clients)
     parser.add_argument("--nights", type=int, default=14)
     args = parser.parse_args()
+    args.out.unlink(missing_ok=True)  # a crash must not leave the report of another run
     install_extensions()
     with tempfile.TemporaryDirectory(prefix="xomtra-rehearsal-") as folder:
         report = rehearse(Shape(args.seed, args.clients), args.nights, Path(folder))

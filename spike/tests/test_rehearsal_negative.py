@@ -30,6 +30,7 @@ WORKFLOW = Path(__file__).parents[2] / ".github/workflows/spike.yml"
 STATES = "the state of every application is the planted one"
 STREAKS = "the planted streaks of failures were found"
 NIGHTS = "every night was stored"
+ROWS = "every row of the lake is the one of its source"
 
 
 def spoil(monkeypatch: pytest.MonkeyPatch, name: str, change: Callable[[Row], Row | None]) -> None:
@@ -61,7 +62,7 @@ def spoil(monkeypatch: pytest.MonkeyPatch, name: str, change: Callable[[Row], Ro
         ("clients", lambda r: r | {"host_name": "x", "ip": "x"}, {"e_link_synthetic_recall"}),
         ("ci", lambda r: None, {"e_link_synthetic_precision", "e_rec_synthetic_completeness"}),
         ("ci", lambda r: r | {"owner": "x"}, {"e_rec_synthetic_precision"}),
-        ("ci", lambda r: r | {"ip": f"{r['ip']}/32"}, {"e_rec_synthetic_precision"}),
+        ("ci", lambda r: r | {"ip": f"{r['ip']}/32"}, {ROWS}),
         ("ci", lambda r: r | {"backup_required": False}, {"e_rec_synthetic_completeness", STATES}),
         ("applications", lambda r: None, {STATES}),
         ("applications", lambda r: r | {"status": "retired"}, {STATES}),
@@ -103,7 +104,7 @@ def test_one_night_that_fails_is_not_made_good_by_the_next(
     monkeypatch.setattr(ReportApi, "pull", pull)
     report = run()
     assert [bool(night["failed"]) for night in report["nights"]] == [True, False]
-    assert failed(report) == {NIGHTS}
+    assert failed(report) == {NIGHTS, "every night brought all that the sources had then"}
     assert not report["ok"]
 
 
