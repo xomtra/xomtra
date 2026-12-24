@@ -32,7 +32,7 @@ jobs:
   spike-tests:
     name: spike-tests
     runs-on: ubuntu-26.04
-    timeout-minutes: 25
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
