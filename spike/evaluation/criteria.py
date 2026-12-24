@@ -1,11 +1,11 @@
-"""Reads ``docs/evaluation/llm-answers-criteria.yaml`` and applies its rules (ADR 138).
+"""Reads ``docs/evaluation/llm-answers-criteria.yaml`` and applies its rules (ADR 138, 166).
 
 An unknown, missing or repeated key is refused: a criterion with a typing error must not be ignored.
 """
 
 import math
 from pathlib import Path
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Literal, Self, get_args
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -18,6 +18,12 @@ Count = Annotated[int, Field(ge=1)]
 Adr = Annotated[str, Field(pattern=r"^ADR-\d{3}$")]
 Statistic = Literal["low95", "point"]
 Branch = Literal["A0", "A1", "A2", "A3"]
+# What needs it: the gate of the spike, the start of the core, the first release for companies.
+Gate = Literal["spike", "core", "enterprise"]
+Kind = Literal[
+    "slow_answer", "short_page", "expired_token", "cmdb_down",
+    "late_job", "changed_job", "renamed_client",
+]  # fmt: skip
 
 
 class Strict(BaseModel):
@@ -33,6 +39,13 @@ class SetRule(Strict):
     questions: Count
     development: Count
     branches: Annotated[list[Branch], Field(min_length=1)]
+    independent: Annotated[int, Field(ge=0)] = 0  # of ``questions``, by another session
+
+    @model_validator(mode="after")
+    def part_of_the_set(self) -> Self:
+        if self.independent > self.questions:
+            raise ValueError("more independent questions than questions")
+        return self
 
 
 class QuestionTypes(Strict):
@@ -51,9 +64,12 @@ class Budget(Strict):
     pilot: Usd
     test_runs: Usd
     reserve: Usd
+    reserved_for_later: Usd  # of test_runs, for the sets that run after the gate
 
     @model_validator(mode="after")
     def adds_up(self) -> Self:
+        if self.reserved_for_later >= self.test_runs:
+            raise ValueError("reserved_for_later must leave something of test_runs")
         if not math.isclose(self.pilot + self.test_runs + self.reserve, self.total):
             raise ValueError("pilot, test_runs and reserve must add up to total")
         return self
@@ -72,8 +88,35 @@ class Interval(Strict):
     seed: int
 
 
+class Trouble(Strict):
+    night: Count
+    kind: Kind
+
+
+class Nights(Strict):
+    """The nights of the rehearsal and what goes wrong in them, chosen before the freeze."""
+
+    count: Count
+    attempts: Count
+    troubles: Annotated[list[Trouble], Field(min_length=5)]
+
+    @model_validator(mode="after")
+    def can_be_planned(self) -> Self:
+        planned = [t.night for t in self.troubles]
+        if len(set(planned)) != len(planned):
+            raise ValueError("two troubles in one night")
+        # A late or changed row needs nights before it, and every trouble a good night after it.
+        if min(planned) < 3 or max(planned) >= self.count:
+            raise ValueError("a trouble in the first two nights or in the last one")
+        if {t.kind for t in self.troubles} != set(get_args(Kind)):
+            raise ValueError("a kind of trouble is missing")
+        return self
+
+
 class Threshold(Strict):
     adr: Adr
+    gates: Annotated[list[Gate], Field(min_length=1)]
+    apart: Literal["source", "part"] | None = None  # each source or author's part alone
     statistic: Statistic
     minimum: Share
     repeats: Annotated[int, Field(ge=0)]
@@ -82,24 +125,27 @@ class Threshold(Strict):
 
 class Signal(Strict):
     adr: Adr
+    gates: Annotated[list[Gate], Field(min_length=1)]
     statistic: Literal["point"]
     at_most: float
 
 
 class Condition(Strict):
     adr: Adr
+    gates: Annotated[list[Gate], Field(min_length=1)]
     text: str
 
 
 class Criteria(Strict):
     version: Count
-    decision: Adr
+    decisions: Annotated[list[Adr], Field(min_length=1)]
     state: Literal["open", "frozen"]
     model: Model
     sets: dict[str, SetRule]
     question_types: QuestionTypes
     questions_per_client: Count
     limits: Limits
+    nights: Nights
     budget_usd: Budget
     repetitions: Repetitions
     interval: Interval

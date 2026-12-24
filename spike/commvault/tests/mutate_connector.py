@@ -169,7 +169,8 @@ def run(fault: Fault | None, tests: list[str]) -> str:
     """'' when the tests saw the fault (or passed without one), else what went wrong."""
     with tempfile.TemporaryDirectory() as folder:
         copy = Path(folder)
-        shutil.copytree(ROOT / "spike", copy / "spike")
+        for part in ("spike", "docs/evaluation", ".github/workflows"):
+            shutil.copytree(ROOT / part, copy / part)
         shutil.copy(ROOT / "pyproject.toml", copy)
         if fault:
             name, old, new = fault

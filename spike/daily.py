@@ -2,7 +2,8 @@
 
 Deleting comes first and does not depend on a source: a pull that fails or never ends must not
 keep old data. A dataset that fails does not stop the others, and the run says so at the end.
-Nothing starts this yet. The list of jobs is made where the approved reports are kept.
+Only the rehearsal on synthetic data starts this (``rehearsal.py``). For a real source the list
+of jobs is made where the approved reports are kept.
 """
 
 import logging
