@@ -30,9 +30,10 @@ class Server:
         ca = Path(str(settings["ca_file"]))
         return Database(host, "cmdb", user, password, ca_file=ca, port=self.port, limits=limits)
 
-    def admin(self) -> psycopg2.extensions.connection:
-        con = psycopg2.connect(host="127.0.0.1", port=self.port, user="admin", dbname="cmdb",
-                               password=PASSWORD)  # fmt: skip
+    def admin(self, database: str = "cmdb") -> psycopg2.extensions.connection:
+        con = psycopg2.connect(host="127.0.0.1", port=self.port, user="admin", dbname=database,
+                               password=PASSWORD, sslmode="verify-full",
+                               sslrootcert=str(self.ca))  # fmt: skip
         con.autocommit = True
         return con
 
@@ -46,6 +47,7 @@ def certificate(folder: Path, name: str) -> tuple[Path, Path]:
         check=True,
         capture_output=True,
     )
+    key.chmod(0o600)
     return cert, key
 
 
@@ -79,7 +81,6 @@ def running(folder: Path, setup: str) -> Iterator[Server]:
             os.chown(path, user, -1)
         for parent in below_temporary(folder):
             parent.chmod(0o755)
-    key.chmod(0o600)
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -92,6 +93,7 @@ def running(folder: Path, setup: str) -> Iterator[Server]:
 
     run("initdb", "-D", str(data), "-U", "admin", "-A", "scram-sha-256", "-E", "UTF8",
         "--locale=C", "--pwfile", str(password), "--no-sync")  # fmt: skip
+    password.unlink()
     options = (
         f"-p {port} -c listen_addresses=127.0.0.1 -c unix_socket_directories='' -c fsync=off "
         f"-c ssl=on -c ssl_cert_file={cert} -c ssl_key_file={key}"
@@ -99,10 +101,7 @@ def running(folder: Path, setup: str) -> Iterator[Server]:
     run("pg_ctl", "-D", str(data), "-w", "-o", options, "-l", str(folder / "log"), "start")
     try:
         started = Server(port, cert)
-        con = psycopg2.connect(
-            host="127.0.0.1", port=port, user="admin", dbname="postgres", password=PASSWORD
-        )
-        con.autocommit = True
+        con = started.admin("postgres")
         con.cursor().execute("CREATE DATABASE cmdb")
         con.close()
         con = started.admin()

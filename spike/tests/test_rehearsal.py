@@ -42,11 +42,11 @@ def failed(report: dict[str, Any]) -> set[str]:
 
 
 def values() -> set[str]:
-    """Every text of the sources: names, addresses, people. Not the short words of a state."""
+    """Every text of the sources: names, addresses, people. Not the words of a state."""
     made = make(Shape(clients=60, days=21))
     tables = [rows for side in ("commcell", "cmdb") for rows in made[side].values()]
     found = {v for rows in tables for row in rows for v in row.values() if isinstance(v, str)}
-    return {v for v in found if not v.isalpha()}
+    return found - {"full", "incremental", "completed", "failed", "active", "retired"}
 
 
 def test_good_data_pass_and_the_report_says_what_was_not_measured(run: Run) -> None:
