@@ -294,7 +294,7 @@ class Generated:
     """A set and the fingerprint of the synthetic data it asks about."""
 
     questions: list[Question]
-    data: str
+    data: str | None  # none: ``place`` compares its data itself
 
 
 def development(shape: Shape | None = None) -> dict[str, list[Question]]:

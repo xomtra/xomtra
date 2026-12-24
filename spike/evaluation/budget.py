@@ -75,7 +75,7 @@ class Ledger:
         self._mark = mark or path.with_name(f"{path.name}.mark")
         self._limits: dict[str, int] = {
             "pilot": round(budget.pilot * NANO),
-            "test_runs": round(budget.test_runs * NANO),
+            "test_runs": round((budget.test_runs - budget.reserved_for_later) * NANO),
         }
         self._total = round((budget.total - budget.reserve) * NANO)
         self._entries: list[Entry] = []
@@ -163,6 +163,10 @@ class Ledger:
     def spent(self, phase: str | None = None) -> int:
         """As of the last booking or price of this ledger."""
         return sum(amount for name, amount, _ in self._entries if phase in (None, name))
+
+    def left(self, phase: Phase) -> int:
+        """What this phase may still spend, as of the last booking or price."""
+        return min(self._limits[phase] - self.spent(phase), self._total - self.spent())
 
     def reserve(self, phase: Phase, highest: int) -> int:
         """Books the highest price of a request, or refuses it; gives its number."""

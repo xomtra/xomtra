@@ -23,6 +23,7 @@ RUNNER = "spike/evaluation/runner.py"
 PILOT = "spike/evaluation/pilot.py"
 BACKUPS = "spike/evaluation/backups.py"
 SERVER = "spike/server/data.py"
+TRIAL = "spike/evaluation/trial.py"
 TESTS = {
     HOME: "spike/evaluation/tests/test_home_negative.py",
     CLIENT: "spike/evaluation/tests/test_anthropic_api_negative.py",
@@ -32,6 +33,7 @@ TESTS = {
     PILOT: "spike/evaluation/tests/test_pilot_negative.py",
     BACKUPS: "spike/evaluation/tests/test_backups_negative.py",
     SERVER: "spike/evaluation/tests/test_backups_negative.py",
+    TRIAL: "spike/evaluation/tests/test_trial.py",
 }
 FOUND = [
     "spike/evaluation/tests/test_findings_362.py",
@@ -43,6 +45,7 @@ FOUND = [
     "spike/evaluation/tests/test_pilot.py",
     "spike/evaluation/tests/test_backups.py",
     "spike/evaluation/tests/test_findings_424.py",
+    "spike/evaluation/tests/test_trial.py",
 ]
 LIMIT = "self.spent(phase) + more > self._limits[phase]"
 TOTAL = " or self.spent() + more > self._total"
@@ -441,6 +444,33 @@ FAULTS = [
         'sha([q.model_dump(mode="json") for q in opened.questions])',
         "sha([q.id for q in opened.questions])",
     ),
+    (TRIAL, 'if criteria.state != "frozen":', "if False:"),
+    (TRIAL, "if fingerprints(found, trial.salt) != trial.published.get(source):", "if False:"),
+    (TRIAL, "!= sum(exam.INDEPENDENT.values())", "> sum(exam.INDEPENDENT.values())"),
+    (TRIAL, "other.questions(source, make(shape), shape)", "other.questions(source, made, shape)"),
+    (TRIAL, "{type(err).__name__}", "{err}"),
+    (TRIAL, "if not all(n[", "if not any(n["),
+    (TRIAL, 'n["as_planned"] and not n["not_whole"]', 'n["as_planned"]'),
+    (TRIAL, "if any(rehearsal.differing(con, made).values()):", "if False:"),
+    (TRIAL, 'problem and str(problem).partition(":")[0]', "problem"),
+    (TRIAL, '"repetitions", "planned",', '"repetitions", "planned", "set",'),
+    (TRIAL, "hmac.new(trial.salt,", 'hmac.new(b"",'),
+    (TRIAL, "seed: int = field(repr=False)", "seed: int"),
+    (TRIAL, "salt: bytes = field(repr=False)", "salt: bytes"),
+    (BUDGET, "(budget.test_runs - budget.reserved_for_later)", "budget.test_runs"),
+    (BUDGET, "return min(self._limits[phase] - self.spent(phase),", "return max(0,"),
+    (RUNNER, "test=setup.trial is not None", "test=False"),
+    (RUNNER, "elif setup.repetitions != criteria.repetitions.chosen:", "elif False:"),
+    (RUNNER, 'return "test_runs" if self.trial else "pilot"', 'return "pilot"'),
+    (RUNNER, "phase=setup.phase", 'phase="pilot"'),
+    (RUNNER, "MUCH_LOWER = 0.20", "MUCH_LOWER = 0.30"),
+    (
+        RUNNER,
+        '(("author", "test-a"), ("independent", "test-b"))',
+        '(("author", "test-a"), ("independent", "test-a"))',
+    ),
+    (RUNNER, 'if int(a.question.split("-")[-2]) in COUNTED]', "]"),
+    (RUNNER, 'low95=found["low"]', 'low95=found["estimate"]'),
 ]
 
 
