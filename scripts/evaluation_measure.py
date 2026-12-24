@@ -230,9 +230,10 @@ def _resamples(groups: list[str], count: int) -> Any:
 
 
 def _rates(weights: Any, pairs: list[Pair]) -> Any:
+    """Without anything to count there is no rate, and what is not a number fails."""
     a = np.array(pairs, dtype=np.float64)
     total = weights @ a[:, 1]
-    return np.divide(weights @ a[:, 0], total, out=np.zeros(len(total)), where=total > 0)
+    return np.divide(weights @ a[:, 0], total, out=np.full(len(total), np.nan), where=total > 0)
 
 
 def _interval(values: Any) -> list[float]:
@@ -300,6 +301,8 @@ def _anomalies(
                 found[side][size] += hits
         all_.update({size: n for size, (_, n) in scores[name]["base"].items()})
     # the events no rule may lose (ADR 079); the smaller ones are reported
+    if not any(size.endswith(">=6") for size in all_):
+        raise ev.OutputError("no planted event of at least 6 deviations was measured")
     for size in sorted(all_):
         rate = [found[side][size] / all_[size] for side in SIDES]
         limit = limits["recall_loss"] if size.endswith(">=6") else 1.0
@@ -328,7 +331,14 @@ def main(argv: list[str]) -> int:
         return 0
     merged: dict[str, Any] = {}
     for f in args.files:
-        merged |= ev.load(f)
+        part = ev.load(f)
+        if twice := merged.keys() & part.keys():
+            print(f"::error::evaluation: {len(twice)} households are in two parts")
+            return 2
+        merged |= part
+    if other := merged.keys() - specs.keys():
+        print(f"::error::evaluation: {len(other)} households are not in the plan")
+        return 2
     if missing := specs.keys() - merged.keys():
         print(f"::error::evaluation: {len(missing)} households were not measured")
         return 2

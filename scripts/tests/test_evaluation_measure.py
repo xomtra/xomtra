@@ -9,6 +9,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+import duckdb
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
@@ -258,15 +259,97 @@ def test_judge_needs_every_household(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert not (tmp_path / "r.json").exists()
 
 
-def test_the_result_names_what_was_measured(tmp_path: Path) -> None:
-    full = {}
+def full() -> dict[str, Any]:
     small = scores()
-    for name in specs():
-        kind = name.split("-")[0]
-        full[name] = next(v for n, v in small.items() if n.startswith(kind))
-    part, out = tmp_path / "part.json", tmp_path / "r.json"
-    part.write_text(json.dumps(full), encoding="utf-8")
-    assert measure.main(["judge", str(part), "--out", str(out), "--note", "head=abc"]) == 0
-    result = json.loads(out.read_text(encoding="utf-8"))
+    return {
+        name: next(v for n, v in small.items() if n.startswith(name.split("-")[0]))
+        for name in specs()
+    }
+
+
+def judged(tmp_path: Path, *parts: dict[str, Any]) -> int:
+    files = []
+    for i, part in enumerate(parts):
+        files.append(str(tmp_path / f"part-{i}.json"))
+        Path(files[-1]).write_text(json.dumps(part), encoding="utf-8")
+    return measure.main(["judge", *files, "--out", str(tmp_path / "r.json"), "--note", "head=abc"])
+
+
+def test_the_result_names_what_was_measured(tmp_path: Path) -> None:
+    assert judged(tmp_path, full()) == 0
+    result = json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))
     assert (result["head"], result["households"], result["passed"]) == ("abc", 1000, True)
     assert len(result["criteria"]) == 64
+
+
+def test_a_condition_that_does_not_hold_is_red(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    result = copy.deepcopy(full())
+    for name, one in result.items():
+        if name.startswith("null-"):
+            one["head"]["false"] = [1.6, 100.0]
+    assert judged(tmp_path, result) == 1
+    assert json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))["passed"] is False
+    assert "FAIL anomalies: false per 100 series-weeks" in capsys.readouterr().out
+
+
+def test_judge_takes_no_household_from_elsewhere_or_twice(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    good = full()
+    name = "null-apartment-20250106-1000"
+    assert judged(tmp_path, good | {"null-apartment-20250106-20": good[name]}) == 2
+    assert "not in the plan" in capsys.readouterr().out
+    assert judged(tmp_path, good, {name: good[name]}) == 2
+    assert "in two parts" in capsys.readouterr().out
+    assert not (tmp_path / "r.json").exists()
+
+
+def test_nothing_to_count_is_not_a_good_result() -> None:
+    result = scores()
+    for one in result.values():
+        if "reference" in one:
+            one["head"]["365"]["lag_error"] = [0, 0]
+    assert failed(result) == [
+        f"correlations, 365 days: lag_error worse than {v} by" for v in ("base", "reference")
+    ]
+
+    result = scores()
+    for name, one in result.items():
+        if name.startswith("planted-"):
+            for version in one:
+                one[version] = {"spike <6": [9, 10]}
+    with pytest.raises(ev.OutputError, match="at least 6 deviations"):
+        failed(result)
+
+
+def test_from_the_household_to_the_score_through_the_nightly_job(tmp_path: Path) -> None:
+    names = ("correlations-apartment-20", "null-apartment-20250106-20")
+    names += (names[1].replace("null", "planted"),)
+    some = {n: s for n, s in measure.plan(20, 1, 1) if n in names}
+    measure.build(some, tmp_path / "in")
+    for name in names:
+        with duckdb.connect(str(tmp_path / "in" / f"{name}.duckdb"), read_only=True) as con:
+            found = con.execute(
+                "SELECT count(*) FROM silver.registry_current "
+                "WHERE payload::VARCHAR LIKE '%xomtra_no_analysis%'"
+            ).fetchone()
+        assert found == (0,)  # every series of the truth is analysed
+
+    measure.runner.run(tmp_path / "in", tmp_path / "all.json", ["finding"])
+    measure.runner.run(tmp_path / "in", tmp_path / "some.json", ["finding"], "correlations-")
+    output, reference = ev.load(tmp_path / "all.json"), ev.load(tmp_path / "some.json")
+    assert {n: set(tables) for n, tables in output.items()} == {n: {"finding"} for n in names}
+    assert reference == {names[0]: output[names[0]]}
+
+    versions = {"base": output, "head": output, "reference": reference}
+    result = measure.score(some, versions, WINDOWS)
+    for window in WINDOWS:
+        one = result[names[0]]["head"][str(window)]
+        assert one == result[names[0]]["reference"][str(window)]
+        assert one["recall_strong"][0] > 0.5
+        assert one["score_error"][1] > 0
+    direct = ae.score_null(generate(some[names[1]]))
+    assert result[names[1]]["head"]["false"] == [direct.anomalies, direct.weeks_scanned]
+    assert any(size.endswith(">=6") for size in result[names[2]]["head"])
