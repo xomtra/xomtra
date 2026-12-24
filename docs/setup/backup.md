@@ -113,6 +113,7 @@ if [ -n "$(docker volume ls -q --filter label=com.docker.compose.project=xomtra)
   echo "Data of an xomtra are still here (docker volume ls); delete them first, see above" >&2; exit 1
 fi
 cd "$D"
+[ ! -f .env ] || cp -p .env .env.before-restore  # the present settings, if any
 [ ! -f "$B/.env" ] || cp -p "$B/.env" .  # if the backup has one (mode 0600)
 docker compose create                    # creates the containers and empty volumes
 I=$(docker inspect --format '{{.Image}}' "$(docker compose ps -aq postgres)")
@@ -203,7 +204,7 @@ fi
 cd "$D"
 RCLONE=rclone/rclone:1.71.2@sha256:3103526c506266a9ecdf064efe99bf3677d92ef6407af124d8c56b4f49cbaa51
 lake_rclone() {   # lake_rclone <rclone arguments>: rclone with the lake as "lake:"
-  docker run --rm --network xomtra_backend -v xomtra_secrets:/secrets:ro -v "$B/lake":/backup \
+  docker run --rm --network xomtra_backend -v xomtra_secrets:/secrets:ro -v "$B/lake":/backup:ro \
     -e RCLONE_CONFIG_LAKE_TYPE=s3 -e RCLONE_CONFIG_LAKE_PROVIDER=SeaweedFS \
     -e RCLONE_CONFIG_LAKE_ENDPOINT=http://seaweedfs:8333 \
     --entrypoint sh "$RCLONE" -c '. /secrets/seaweedfs.env &&
@@ -211,6 +212,7 @@ lake_rclone() {   # lake_rclone <rclone arguments>: rclone with the lake as "lak
       exec rclone "$@"' rclone "$@"
 }
 
+[ ! -f .env ] || cp -p .env .env.before-restore  # the present settings, if any
 [ ! -f "$B/.env" ] || cp -p "$B/.env" .  # if the backup has one (mode 0600)
 docker compose create                    # creates the containers and empty volumes
 I=$(docker inspect --format '{{.Image}}' "$(docker compose ps -aq postgres)")

@@ -143,17 +143,16 @@ dc exec -T dagster-daemon touch /tmp/restore-writer.stop
 sleep 3
 test "$first" -gt 1 && test "$last" -gt "$first" ||
   { echo "nothing was written during the hot backup ($first, $last rows)" >&2; exit 1; }
-# Only the owner may read a backup: it holds every key.
-# The lake files below lake/ are as private as that directory.
-exposed=$(find "$WORK/xomtra-backup" -maxdepth 2 -perm /077)
-test -z "$exposed" || { echo "other users can read: $exposed" >&2; exit 1; }
-
 # 3. A cold backup in a directory of its own (the name has the minute).
 while [ "$(date +%F-%H%M)" = "$hot" ]; do sleep 2; done
 total=$(rows)
 block "## Cold backup (simplest)"
 cold=$(newest)
 test "$cold" != "$hot"
+# Only the owner may read the two backups: they hold every key.
+# The lake files below lake/ are as private as that directory.
+exposed=$(find "$WORK/xomtra-backup" -maxdepth 2 -perm /077)
+test -z "$exposed" || { echo "other users can read: $exposed" >&2; exit 1; }
 # What the restored installations must not have: it shows that they come from the backup.
 up
 lake_sql "CREATE TABLE lake.main.after_backup AS SELECT 1 AS x"
@@ -165,8 +164,10 @@ restored() { # HEADING BACKUP: deletes the installation, restores it and checks 
   test -z "$(docker volume ls -q --filter label=com.docker.compose.project=xomtra)"
   rm -rf "$WORK/xomtra"
   unpack
+  echo "XOMTRA_NEWS=false" > "$COMPOSE_DIR/.env" # settings made after the backup are kept aside
   block "$1" "$2"
   cmp "$WORK/env.before" "$COMPOSE_DIR/.env"
+  grep -qx "XOMTRA_NEWS=false" "$COMPOSE_DIR/.env.before-restore"
   docker network connect --alias ha xomtra_egress "$HA"
   up
   lake_check check "$before"
