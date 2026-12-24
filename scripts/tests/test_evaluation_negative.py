@@ -63,6 +63,7 @@ def result(q: float = 0.001) -> Output:
         "analysis_run": [{"finding_type": "correlation", "window_days": 30, "series": 9}],
         "entity": [{"entity_id": "sensor.a", "kind": "counter", "top": [{"state": "x", "n": 2}]}],
         "report": [{"path": "anomalies.held", "value": 3}],
+        "known": [],
         "drift": [
             {"detected_at": "x", "entity_id": "sensor.a", "drift_type": "new_entity", "field": None}
         ],
