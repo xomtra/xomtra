@@ -138,8 +138,9 @@ sources are shares of independent cases and get the exact (Clopper-Pearson) inte
 5. **Seed:** only now that session chooses the one seed of the test data and publishes the
    fingerprints. To choose among several is not allowed. Each run on it counts as an attempt,
    also one that costs nothing, and each further attempt has a new seed.
-6. **Test runs**, started by the maintainer. All paid runs together stop at 5 USD; of the 3.50
-   for the test runs 1.75 are reserved for E-HA. Seed and transcripts are published after the
+6. **Test runs**, started by the maintainer. All paid runs together stop at 5 USD: that is the
+   limit of a workspace of their own at the provider, and the key is deleted after the
+   measurement (ADR 167). Of the 3.50 for the test runs 1.75 are reserved for E-HA. Seed and transcripts are published after the
    last measurement of the attempt. For real data the consent of the maintainer for each source
    is needed on top.
 
