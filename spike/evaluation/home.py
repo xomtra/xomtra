@@ -7,9 +7,9 @@ differ by the findings, so those are not planted: the real analyses make them.
 import hashlib
 import json
 import os
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import version
 
@@ -20,12 +20,12 @@ from fastmcp import FastMCP
 
 from hacore import anomalies, catalog, correlations, findings
 from hacore.synthetic.generator import Household, HouseholdSpec, generate
-from spike.evaluation.harness import BRANCHES, RunInvalid, sha
+from spike.evaluation.harness import BRANCHES, RunInvalid, branches, sha
 from xomtra_mcp.audit import MemoryAuditSink
 from xomtra_mcp.config import Settings
-from xomtra_mcp.data import VIEWS, DataAccess, lockdown
+from xomtra_mcp.data import KNOWN_VIEWS, VIEWS, DataAccess, lockdown
 from xomtra_mcp.guidelines import Guidelines
-from xomtra_mcp.policy import Policy
+from xomtra_mcp.policy import Policy, RoleGrant
 from xomtra_mcp.reader_filter import CachedReaderFilter
 from xomtra_mcp.server import create_server
 
@@ -186,17 +186,21 @@ class Place:
 
     servers: dict[str, FastMCP]
     instance: Callable[[], dict[str, str]]
+    grants: Mapping[str, RoleGrant] = field(default_factory=branches)
+    views: frozenset[str] = KNOWN_VIEWS  # all that the server knows
+
+
+def not_installed() -> None:
+    """Refused in the environment of an installation: the server would read its settings, and
+    with them the texts and filters in its database."""
+    if found := sorted(name for name in os.environ if name.upper().startswith("XOMTRA_")):
+        raise RunInvalid(f"the environment has settings of an installation: {found}")
 
 
 @contextmanager
 def place(names: Sequence[str]) -> Iterator[Place]:
-    """The home, made anew in memory. Nobody else has the connection to write to it.
-
-    Refused in the environment of an installation: the server would read its settings, and
-    with them the texts and filters in its database.
-    """
-    if found := sorted(name for name in os.environ if name.upper().startswith("XOMTRA_")):
-        raise RunInvalid(f"the environment has settings of an installation: {found}")
+    """The home, made anew in memory. Nobody else has the connection to write to it."""
+    not_installed()
     with lake(household()) as con:
         lockdown(con, [])
         yield served(con, names)

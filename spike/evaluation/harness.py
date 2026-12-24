@@ -32,6 +32,8 @@ MAX_OUTPUT = 4000  # tokens of one response, with its thinking
 ANSWER_SECONDS = 300.0
 ALWAYS_LISTED = "whoami"  # the server lists it for every role
 ADMIN_TOOL = "ha_overview"  # in no branch
+# The tool that names the views a role may read, and where in its answer they are.
+LISTINGS = {"list_views": ("views", "name"), "describe_source": ("datasets", "view")}
 REFUSAL = "not permitted view"  # how the server says that a role may not read a view
 BLOCKS = {"text", "thinking", "redacted_thinking", "tool_use"}
 
@@ -137,7 +139,10 @@ class Branch:
         for tool in tools:
             if named := foreign & set(re.findall(r"\w+", json.dumps(tool))):
                 raise RunInvalid(f"{tool['name']} names a tool or view of others: {sorted(named)}")
-        views = _names(await _call(client, "list_views", {}))
+        listing = [name for name in LISTINGS if name in grant.tools]
+        if len(listing) != 1:
+            raise RunInvalid("a branch has one tool that names its views")
+        views = _names(listing[0], await _call(client, listing[0], {}))
         if views != grant.views:
             raise RunInvalid("the views of the server are not those of the branch")
         for view in sorted(known_views | grant.views):
@@ -169,8 +174,9 @@ async def _call(client: Client[Any], name: str, arguments: dict[str, Any]) -> di
     return result.structured_content
 
 
-def _names(listed: dict[str, Any]) -> frozenset[str]:
-    return frozenset(view["name"] for view in listed["views"])
+def _names(tool: str, listed: dict[str, Any]) -> frozenset[str]:
+    rows, name = LISTINGS[tool]
+    return frozenset(row[name] for row in listed[rows])
 
 
 async def _readable(client: Client[Any], view: str) -> bool:
@@ -200,8 +206,8 @@ async def _use(branch: Branch, block: Block) -> Block:
             text, failed = str(err), True
         else:
             read: Any = ()
-            if name == "list_views":
-                read = _names(result)
+            if name in LISTINGS:
+                read = _names(name, result)
             elif name == "query_sql":  # one that does not say what it read, read too much
                 read = result.get("views", {None})
             if not set(read) <= branch.grant.views:

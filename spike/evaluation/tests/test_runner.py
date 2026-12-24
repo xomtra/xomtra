@@ -92,7 +92,7 @@ def test_a_caller_names_what_runs_and_brings_nothing() -> None:
         "repetitions": int,
         "seconds": float,
     }
-    assert set(SOURCES) == {"E-HA"}
+    assert set(SOURCES) == {"E-HA", "E-CV", "E-CMDB"}
 
 
 async def test_a_run_and_its_record(opened: Opened, ledger: Ledger) -> None:  # noqa: F811
@@ -149,7 +149,7 @@ async def test_invented_answers_and_another_shape(opened: Opened, ledger: Ledger
 @pytest.mark.parametrize(
     ("changed", "match"),
     [
-        ({"source": "E-CMDB"}, "no synthetic instance"),
+        ({"source": "E-REC"}, "no synthetic instance"),
         ({"source": "a lake"}, "no synthetic instance"),
         ({"branches": ()}, "branches of E-CV"),
         ({"branches": ("A3", "A3")}, "branches of E-CV"),

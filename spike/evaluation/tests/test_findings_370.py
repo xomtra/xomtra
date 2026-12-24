@@ -109,12 +109,12 @@ def test_the_place_of_the_runner_is_the_home_of_the_generator() -> None:
         assert place.instance()["data"] == generated().data
 
 
-@pytest.mark.parametrize("source", ["E-CV", "E-CMDB", ""])
+@pytest.mark.parametrize("source", ["E-LINK", "E-REC", ""])
 async def test_a_source_without_an_instance_does_not_start(
     ledger: Ledger,  # noqa: F811
     source: str,
 ) -> None:
-    """N370-2: for the backup server and the CMDB nothing makes the instance yet."""
+    """N370-2: nothing makes an instance for another source."""
     model = Curious("SELECT 1")
     with pytest.raises(RunInvalid, match="no synthetic instance"):
         await run(Setup(source, ("A3",), "c", seed=1), model, load(), ledger, 0.001)

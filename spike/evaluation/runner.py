@@ -11,6 +11,7 @@ import random
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, AsyncExitStack
 from dataclasses import asdict, dataclass
+from functools import partial
 from itertools import product
 from statistics import fmean, median, quantiles
 from typing import Any
@@ -18,7 +19,7 @@ from typing import Any
 from fastmcp import Client
 from mcp.shared.exceptions import MCPError
 
-from spike.evaluation import home, home_questions
+from spike.evaluation import backups, home, home_questions
 from spike.evaluation.budget import NANO, BudgetExceeded, Ledger
 from spike.evaluation.criteria import Criteria
 from spike.evaluation.development import Generated
@@ -29,12 +30,10 @@ from spike.evaluation.harness import (
     RunInvalid,
     Transcript,
     ask,
-    branches,
     sha,
 )
 from spike.evaluation.intervals import cluster_bootstrap, cluster_posterior
 from spike.evaluation.questions import CANNOT, COUNTED, Question, check_set, grade
-from xomtra_mcp.data import KNOWN_VIEWS
 
 # The pilot also runs A3 on the synthetic home, to measure the price of its answers.
 PILOT = {"E-HA": {"A3"}}
@@ -48,8 +47,12 @@ class Source:
     place: Callable[[Sequence[str]], AbstractContextManager[home.Place]]
 
 
-# Nothing else may run. The backup server and the CMDB have questions but no instance yet.
-SOURCES = {"E-HA": Source(home_questions.generated, home.place)}
+# Nothing else may run.
+SOURCES = {
+    "E-HA": Source(home_questions.generated, home.place),
+    "E-CV": Source(partial(backups.generated, "E-CV"), backups.place),
+    "E-CMDB": Source(partial(backups.generated, "E-CMDB"), backups.place),
+}
 # The connection or the instance, not the model: OSError has timeouts and lost connections.
 OUTAGE = (OSError, MCPError)
 
@@ -119,7 +122,7 @@ async def fingerprints(opened: _Opened) -> dict[str, Any]:
     found: dict[str, Any] = {"instance": dict(opened.place.instance())}
     for name, branch in sorted(opened.branches.items()):
         async with branch.client.new() as client:
-            again = await Branch.open(client, branch.grant, KNOWN_VIEWS)
+            again = await Branch.open(client, branch.grant, opened.place.views)
         found[name] = again.fingerprint
     return found
 
@@ -130,7 +133,7 @@ async def _open(
     found = {}
     for name in names:
         client = await stack.enter_async_context(Client(place.servers[name]))
-        found[name] = await Branch.open(client, branches()[name], KNOWN_VIEWS)
+        found[name] = await Branch.open(client, place.grants[name], place.views)
     opened = _Opened(known.questions, place, found)
     start = await fingerprints(opened)
     # A second check of what ``place`` made, should it ever read anything else.

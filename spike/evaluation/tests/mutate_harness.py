@@ -18,6 +18,8 @@ CLIENT = "spike/evaluation/anthropic_api.py"
 BUDGET, HARNESS = "spike/evaluation/budget.py", "spike/evaluation/harness.py"
 RUNNER = "spike/evaluation/runner.py"
 PILOT = "spike/evaluation/pilot.py"
+BACKUPS = "spike/evaluation/backups.py"
+SERVER = "spike/server/data.py"
 TESTS = {
     HOME: "spike/evaluation/tests/test_home_negative.py",
     CLIENT: "spike/evaluation/tests/test_anthropic_api_negative.py",
@@ -25,6 +27,8 @@ TESTS = {
     HARNESS: "spike/evaluation/tests/test_harness_negative.py",
     RUNNER: "spike/evaluation/tests/test_runner_negative.py",
     PILOT: "spike/evaluation/tests/test_pilot_negative.py",
+    BACKUPS: "spike/evaluation/tests/test_backups.py",
+    SERVER: "spike/evaluation/tests/test_backups.py",
 }
 FOUND = [
     "spike/evaluation/tests/test_findings_362.py",
@@ -34,6 +38,7 @@ FOUND = [
     "spike/evaluation/tests/test_findings_374.py",
     "spike/evaluation/tests/test_findings_410.py",
     "spike/evaluation/tests/test_pilot.py",
+    "spike/evaluation/tests/test_backups.py",
 ]
 LIMIT = "self.spent(phase) + more > self._limits[phase]"
 TOTAL = " or self.spent() + more > self._total"
@@ -46,6 +51,19 @@ START = 'self._bytes[: mark["bytes"]]'
 NEW_PRICE = "self._entries[number][::2] == (phase, False)"
 TABLES = "FROM duckdb_tables() \"\n        \"WHERE database_name = 'lake'"
 FAULTS = [
+    (SERVER, '            "views": sorted(query.views),\n', ""),
+    (SERVER, "sorted(query.views)", "sorted(query.views)[:1]"),
+    (BACKUPS, "    not_installed()\n", ""),
+    (BACKUPS, "roles=(ROLE,)", 'roles=("xomtra.Admin",)'),
+    (BACKUPS, ".roles[ROLE]", '.roles["xomtra.Admin"]'),
+    (BACKUPS, "rows, shape.end)", "rows, shape.night(0))"),
+    (BACKUPS, "development(SHAPE)[source]", 'development(SHAPE)["E-CV"]'),
+    (BACKUPS, "for d in DATASETS),", "for d in DATASETS[1:]),"),
+    (BACKUPS, '"data": fingerprint(con)}', '"data": ""}'),
+    (HARNESS, "        if len(listing) != 1:\n", "        if not listing:\n"),
+    (HARNESS, "        if len(listing) != 1:\n", "        if len(listing) > 1:\n"),
+    (HARNESS, "            if name in LISTINGS:\n", '            if name == "list_views":\n'),
+    (HARNESS, "            if name in LISTINGS:\n", '            if name == "describe_source":\n'),
     (PILOT, 'if overlooked or git("status", "--porcelain", "--untracked-files=all"):', "if False:"),
     (PILOT, "if overlooked or git(", "if git("),
     (PILOT, "--untracked-files=all", "--untracked-files=no"),
@@ -277,7 +295,7 @@ FAULTS = [
     (HARNESS, "in sorted(known_views | grant.views):", "in sorted(known_views - grant.views)[1:]:"),
     (HARNESS, "if REFUSAL not in str(err):", "if False:"),
     (HARNESS, 'result.get("views", {None})', 'result.get("views", [])'),
-    (HARNESS, "read = _names(result)", "pass"),
+    (HARNESS, "read = _names(name, result)", "pass"),
     (HARNESS, "if kind not in BLOCKS:", "if False:"),
     (HARNESS, 'not isinstance(block.get("text"), str)', "False"),
     (HARNESS, 'if response.stop not in {"end_turn", "tool_use"}:', "if False:"),
@@ -324,7 +342,7 @@ FAULTS = [
     (RUNNER, 'ledger.spent("pilot") + planned', "planned"),
     (RUNNER, "planned * price_usd", "len(known.questions) * price_usd"),
     (RUNNER, "async with branch.client.new() as client:", "async with branch.client as client:"),
-    (RUNNER, "branch.grant, KNOWN_VIEWS)", "branch.grant, branch.grant.views)"),
+    (RUNNER, "branch.grant, opened.place.views)", "branch.grant, branch.grant.views)"),
     (RUNNER, '{"instance": dict(opened.place.instance())}', '{"instance": {"data": "made"}}'),
     (
         RUNNER,
