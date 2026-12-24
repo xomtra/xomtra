@@ -17,6 +17,8 @@ rules: [docs/evaluation/llm-answers.md](../../docs/evaluation/llm-answers.md).
   written by hand; a real call takes a key with a limit and the word of the maintainer.
 - `pilot.py`: the command that starts the pilot. Without `--pay` it sends nothing.
 - `budget.py`: the price of every request, booked before it is sent, and the stop at the limit.
+- `repo_ledger.py`: the one ledger of all paid runs, a branch of the repository with a commit for
+  each record (ADR 166). A run books its highest price there before it may ask anything.
 
 Everything here runs on synthetic data; no test and no CI job calls a paid API.
 
