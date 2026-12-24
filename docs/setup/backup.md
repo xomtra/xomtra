@@ -104,7 +104,8 @@ An installation moved from hammond has volumes that this command leaves: list wh
 `docker volume ls -q | grep '^xomtra_'` and delete each with `docker volume rm <name>`.
 
 Put the name of the backup in place of `<date>`; if the stack is not in
-`~/xomtra/deploy/compose`, change `D` too. The block refuses to write over existing data
+`~/xomtra/deploy/compose`, change `D` too. The block refuses to write over existing data,
+keeps a present `.env` as `.env.before-restore-…` (it stays in use if the backup has none)
 and starts xomtra at the end:
 
 ```bash
@@ -121,7 +122,7 @@ if printf '%s\n' "$V" | grep -q '^xomtra_'; then
   echo "Data of an xomtra are still here (docker volume ls); delete them first, see above" >&2; exit 1
 fi
 cd "$D"
-[ ! -f .env ] || cp -p .env "$(mktemp .env.before-restore-XXXXXX)"  # the present settings, if any
+[ ! -f .env ] || cp .env "$(mktemp .env.before-restore-XXXXXX)"  # the present settings, if any
 if [ -f "$B/.env" ]; then
   cp -p "$B/.env" .
   chmod 600 .env
@@ -241,7 +242,7 @@ lake_rclone() {   # lake_rclone <rclone arguments>: rclone with the lake as "lak
       exec rclone "$@"' rclone "$@"
 }
 
-[ ! -f .env ] || cp -p .env "$(mktemp .env.before-restore-XXXXXX)"  # the present settings, if any
+[ ! -f .env ] || cp .env "$(mktemp .env.before-restore-XXXXXX)"  # the present settings, if any
 if [ -f "$B/.env" ]; then
   cp -p "$B/.env" .
   chmod 600 .env

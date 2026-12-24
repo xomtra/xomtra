@@ -86,6 +86,8 @@ loads the history again from what Home Assistant still holds (states for the rec
 3. Check: the clients still connect with their tokens, and **Overview** in the admin GUI
    shows Home Assistant connected and the ingest running. The history fills up again from
    Home Assistant; what Home Assistant no longer keeps is lost.
+4. Tokens you revoked and roles you lowered after the backup are valid again as they were:
+   revoke them again in the admin GUI.
 
 To keep the whole history in a backup, use the [Docker edition](backup.md).
 

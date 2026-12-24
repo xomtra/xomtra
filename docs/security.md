@@ -563,6 +563,8 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   readable only by the user who made it and root; it is not encrypted. Up to 0.18.0 the
   hot backup of the guide was readable by every user of the machine: run
   `chmod 700 ~/xomtra-backup ~/xomtra-backup/*` once.
+- A restore, of Docker and of the add-on, also brings back access taken away after the
+  backup: revoked tokens and lowered roles are valid again as they were. Revoke them again.
 
 ## 9. Containers
 

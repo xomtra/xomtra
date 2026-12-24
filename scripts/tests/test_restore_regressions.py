@@ -99,8 +99,11 @@ def test_restored_env_is_private(tmp_path: Path, make: str, restore: str) -> Non
     date = m.backup(make)
     (m.backups / date / ".env").chmod(0o644)
     m.wipe()
+    (m.stack / ".env").chmod(0o644)
     assert m.run(restore, date).returncode == 0
-    assert (m.stack / ".env").stat().st_mode & 0o077 == 0
+    files = list(m.stack.glob(".env*"))
+    assert len(files) == 2
+    assert not [p for p in files if p.stat().st_mode & 0o077]
 
 
 @pytest.mark.parametrize("make", [COLD])
