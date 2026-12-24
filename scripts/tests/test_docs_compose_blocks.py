@@ -40,10 +40,10 @@ BLOCKS = _blocks()
 
 
 def test_guides_have_the_blocks() -> None:
-    # install, address, upgrade, backup (x3), stop, delete, diagnostics, log, switch to Entra
-    # and back to Home Assistant,
+    # install, address, upgrade, cold backup (x3), hot backup, restore of each, stop, delete,
+    # diagnostics, log, switch to Entra and back to Home Assistant,
     # Cloudflare token, Claude's IP ranges
-    assert len(BLOCKS) == 14
+    assert len(BLOCKS) == 17
 
 
 @pytest.mark.parametrize(("name", "block"), BLOCKS)
@@ -63,6 +63,8 @@ def test_block_is_a_strict_subshell(name: str, block: str) -> None:
 def test_block_finds_the_installation_or_creates_it(name: str, block: str) -> None:
     if "tar -xzf" in block and '-C "$HOME"' in block:
         assert 'cd "$HOME/xomtra/deploy/compose"' in block  # the install
+    elif "docker compose create" in block:  # a restore: there is no installation to find
+        assert 'D="$HOME/xomtra/deploy/compose"' in block, name
     else:
         assert FIND in block, name
         assert 'case "$D" in */xomtra/deploy/compose)' in block, name
@@ -85,7 +87,7 @@ def test_delete_asks_first() -> None:
 
 
 def test_backup_block_is_the_same_everywhere() -> None:
-    backups = {b for _, b in BLOCKS if "xomtra-backup/" in b}
+    backups = {b for _, b in BLOCKS if "docker compose stop" in b and "xomtra-backup/" in b}
     assert len(backups) == 1
 
 
