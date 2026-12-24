@@ -39,9 +39,11 @@ def at(seconds: float) -> str:
 class QuestionSet:
     """Numbers the questions of one source by their type."""
 
-    def __init__(self, source: Any, origin: str, role: str) -> None:
+    def __init__(
+        self, source: Any, origin: str, role: str, part: str = "dev", verified: str = "2026-12-23"
+    ) -> None:
         self.source, self.questions = source, list[Question]()
-        self.origin, self.role = origin, role
+        self.origin, self.role, self.part, self.verified = origin, role, part, verified
 
     def add(
         self,
@@ -56,7 +58,7 @@ class QuestionSet:
         number = 1 + sum(q.type == kind for q in self.questions)
         self.questions.append(
             Question(
-                id=f"{self.source}-dev-{kind}-{number}",
+                id=f"{self.source}-{self.part}-{kind}-{number}",
                 source=self.source,
                 type=kind,
                 cluster=cluster,
@@ -66,7 +68,7 @@ class QuestionSet:
                     reply=Reply(**reply), tolerance=tolerance, tolerance_seconds=seconds
                 ),
                 origin=self.origin,
-                verified="2026-12-23",
+                verified=self.verified,
             )
         )
 
@@ -80,7 +82,7 @@ def top(counts: Counter[str]) -> list[str]:
     return sorted(name for name, count in counts.items() if count == most)
 
 
-class _Backups:
+class Backups:
     """What the questions ask of the jobs, with ``end`` as now."""
 
     def __init__(self, made: dict[str, Tables], shape: Shape) -> None:
@@ -118,7 +120,7 @@ class _Backups:
 
 
 def backup_questions(made: dict[str, Tables], shape: Shape) -> list[Question]:
-    data, new = _Backups(made, shape), QuestionSet("E-CV", f"spike.synth {shape}", ROLE)
+    data, new = Backups(made, shape), QuestionSet("E-CV", f"spike.synth {shape}", ROLE)
     end, week, before = data.end, data.end - 7 * DAY, data.end - 14 * DAY
     now = f"It is {at(end)}. "
     span = f"from {at(week)} to now"
@@ -187,7 +189,7 @@ def backup_questions(made: dict[str, Tables], shape: Shape) -> list[Question]:
     return new.questions
 
 
-class _Cmdb:
+class Cmdb:
     def __init__(self, made: dict[str, Tables]) -> None:
         self.items = {i["ci_id"]: i for i in made["cmdb"]["items"]}
         self.apps = {a["app_id"]: a for a in made["cmdb"]["applications"]}
@@ -200,7 +202,7 @@ class _Cmdb:
         self.running = [a for a, row in self.apps.items() if row["status"] == "active"]
 
 
-def compare_applications(new: QuestionSet, data: _Backups, cmdb: _Cmdb) -> None:
+def compare_applications(new: QuestionSet, data: Backups, cmdb: Cmdb) -> None:
     """Two applications with different answers, so that not every one is "equal"."""
     found: dict[str, str] = {}
     weeks = [data.end - n * 7 * DAY for n in range(3)]
@@ -218,7 +220,7 @@ def compare_applications(new: QuestionSet, data: _Backups, cmdb: _Cmdb) -> None:
         new.add(3, app, text, category=answer)
 
 
-def explain_applications(new: QuestionSet, data: _Backups, cmdb: _Cmdb) -> None:
+def explain_applications(new: QuestionSet, data: Backups, cmdb: Cmdb) -> None:
     """Applications with a single server to blame, each with another one."""
     events = {"failure_streak": "failing", "backup_stopped": "stopped"}
     planted = {f["client_id"]: events.get(f["kind"]) for f in data.faults if f["open"]}
@@ -241,8 +243,8 @@ def explain_applications(new: QuestionSet, data: _Backups, cmdb: _Cmdb) -> None:
 
 def cmdb_questions(made: dict[str, Tables], shape: Shape) -> list[Question]:
     data, cmdb, new = (
-        _Backups(made, shape),
-        _Cmdb(made),
+        Backups(made, shape),
+        Cmdb(made),
         QuestionSet("E-CMDB", f"spike.synth {shape}", ROLE),
     )
     now = f"It is {at(data.end)}. "
@@ -292,7 +294,7 @@ class Generated:
     """A set and the fingerprint of the synthetic data it asks about."""
 
     questions: list[Question]
-    data: str
+    data: str | None  # none: ``place`` compares its data itself
 
 
 def development(shape: Shape | None = None) -> dict[str, list[Question]]:

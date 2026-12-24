@@ -24,6 +24,7 @@ from spike.evaluation.home import Place
 from spike.evaluation.questions import Question
 from spike.evaluation.runner import SOURCES, Setup, Source, dumps, run
 from spike.evaluation.tests.test_harness import data, ledger, say, server  # noqa: F401
+from spike.evaluation.trial import Trial
 from xomtra_mcp.data import DataAccess
 
 CRITERIA = load()
@@ -91,6 +92,7 @@ def test_a_caller_names_what_runs_and_brings_nothing() -> None:
         "seed": int,
         "repetitions": int,
         "seconds": float,
+        "trial": Trial | None,
     }
     assert set(SOURCES) == {"E-HA", "E-CV", "E-CMDB"}
 

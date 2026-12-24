@@ -194,6 +194,24 @@ pull request edits [CHANGELOG.md](../CHANGELOG.md) (ADR 105).
   connection to the registry does not fail them. Locally: `scripts/ci/upgrade-compose.sh` and
   `scripts/ci/upgrade-addon.sh` (see their headers).
 
+### The restore test
+
+The CI jobs `restore (compose)` and `restore (add-on)` restore a backup of this commit's
+version on every pull request (ADR 103):
+
+- `scripts/ci/restore-compose.sh` runs the blocks of [backup.md](setup/backup.md) as they
+  are written there: a hot backup while the lake is written to, a cold backup, and each
+  restored into an empty machine. It then compares the content of every table with the
+  original, reads every file the restored catalog names, and checks a token, the audit,
+  the settings, the stored Home Assistant connection and the local CA.
+- `scripts/ci/restore-addon.sh` packs `/data` of the add-on without `backup_exclude` of
+  its `config.yaml`, as the Supervisor does, and starts the add-on on the unpacked copy:
+  tokens and settings are kept, the lake starts anew. Loading the history from Home
+  Assistant again is not part of it.
+
+They do not restore a backup of an older version: a backup is restored on its own version
+and then upgraded, which the upgrade tests cover.
+
 ## Installing a release
 
 ```bash

@@ -1,5 +1,6 @@
 """The daily run: old rows go first and always, and one bad source does not stop the others."""
 
+import ast
 import logging
 from collections.abc import Callable, Iterator, Sequence
 from datetime import datetime, timedelta
@@ -140,11 +141,38 @@ def test_a_clock_without_a_zone_starts_nothing(lake: duckdb.DuckDBPyConnection) 
     assert fake.asked == 0
 
 
-def test_nothing_starts_the_run_yet() -> None:
+def imported(source: str) -> set[str]:
+    """The modules and the names that ``source`` imports, in any form."""
+    found = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found |= {name.name for name in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            assert not node.level, "nothing here is imported by a relative name"
+            found |= {str(node.module)} | {f"{node.module}.{name.name}" for name in node.names}
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            found.add(node.value)  # for import_module and the like
+    return found
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import spike.daily as d",
+        "from spike import (\n daily)",
+        "from spike.daily import daily",
+        "import_module('spike.daily')",
+    ],
+)
+def test_every_form_of_the_import_is_seen(source: str) -> None:
+    assert "spike.daily" in imported(source)
+
+
+def test_only_the_rehearsal_starts_the_run() -> None:
     root = Path(__file__).parents[2]
     users = {
         str(path.relative_to(root))
         for path in root.rglob("*.py")
-        if "tests" not in path.parts and "from spike.daily" in path.read_text(encoding="utf-8")
+        if "tests" not in path.parts and "spike.daily" in imported(path.read_text(encoding="utf-8"))
     }
-    assert users == set()
+    assert users == {"rehearsal.py"}

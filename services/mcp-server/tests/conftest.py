@@ -164,6 +164,8 @@ def _seed(catalog_path: str, data_path: str) -> None:
                 mode="auto", reason="longer windows exceed the budget", series_dropped=2
             ),
         )
+        # The anomalies finished too (ADR 135 point 1: the age is the oldest part).
+        correlations.record_done(con, finding_type="anomaly", window_days=28, now=NOW)
         week = datetime.combine(
             findings_mod.last_week_start(NOW, TZ), datetime.min.time(), ZoneInfo(TZ)
         )

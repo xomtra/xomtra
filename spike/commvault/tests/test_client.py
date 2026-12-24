@@ -339,18 +339,19 @@ def test_an_ipv6_address_keeps_its_last_part() -> None:
     assert (connection.host, connection.port) == ("2001:db8::1", 443)
 
 
-def test_nothing_reads_the_rows_yet() -> None:
+def test_only_the_rehearsal_reads_the_rows() -> None:
     """They hold personal and unclassified columns. Who adds a reader adds its check of
-    access (ADR 137, 140) and the reader to this list."""
+    access (ADR 137, 140) and the reader to this list. The rehearsal makes its own sources, and
+    a test run asks the lake of the rehearsal; what it imports by name are questions."""
     root = Path(__file__).parents[2]
-    readers = [
+    readers = {
         str(file.relative_to(root))
         for file in root.rglob("*.py")
         if "tests" not in file.parts
         and file.parent != root / "commvault"
         and re.search(r"import.*commvault|commvault.*import|import_module", file.read_text())
-    ]
-    assert readers == []
+    }
+    assert readers == {"evaluation/trial.py", "rehearsal.py"}
 
 
 def test_a_proxy_of_the_environment_gets_nothing(

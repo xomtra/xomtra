@@ -375,6 +375,7 @@ def _nightly(path: Path, meta: dict[str, str]) -> dict[str, list[dict[str, Any]]
         }
 
     report: dict[str, Any] = {}
+    known: list[Any] = []
     if path.stem in MORE_RUNS:
         clock["now"] = now - timedelta(days=7)
         with _later_rows_held_back(con, clock["now"]):
@@ -382,6 +383,10 @@ def _nightly(path: Path, meta: dict[str, str]) -> dict[str, list[dict[str, Any]]
             report["week_before"] = night(other)
         clock["now"] = now - timedelta(hours=1)
         report["hour_before"] = night()
+        known = con.execute(
+            "SELECT finding_type, window_days, finding_id, first_detected_at "
+            "FROM lake.catalog.finding"
+        ).fetchall()
         clock["now"] = now
     report |= night()
     modules = {
@@ -396,7 +401,12 @@ def _nightly(path: Path, meta: dict[str, str]) -> dict[str, list[dict[str, Any]]
         k: v for k, v in settings.model_dump(mode="json").items() if k.startswith(SETTINGS)
     }
     out: dict[str, list[dict[str, Any]]] = {
-        "report": [{"path": k, "value": v} for k, v in _leaves("", _plain(report))]
+        "report": [{"path": k, "value": v} for k, v in _leaves("", _plain(report))],
+        # what the last run found stored
+        "known": [
+            {"finding_type": t, "window_days": w, "finding_id": i, "first_detected_at": first}
+            for t, w, i, first in _plain(known)
+        ],
     }
     for table in TABLES:
         cur = con.execute(f"SELECT * FROM lake.catalog.{table}")  # noqa: S608 - fixed names

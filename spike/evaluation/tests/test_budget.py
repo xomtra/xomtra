@@ -29,10 +29,12 @@ def test_the_limit_of_a_phase_and_of_all(tmp_path: Path) -> None:
         ledger.reserve("pilot", 1)
     ledger.settle(first, NANO // 2)
     ledger.reserve("pilot", NANO // 2)
-    ledger.reserve("test_runs", 3 * NANO)
+    ledger.reserve("test_runs", NANO)
     with pytest.raises(BudgetExceeded):
-        ledger.reserve("test_runs", NANO // 2 + 1)
-    assert ledger.spent() == 4 * NANO
+        ledger.reserve("test_runs", 3 * NANO // 4 + 1)
+    assert ledger.spent() == 2 * NANO
+    assert ledger.left("pilot") == 0
+    assert ledger.left("test_runs") == 3 * NANO // 4
 
 
 def test_a_request_without_an_answer_stays_at_its_highest_price(tmp_path: Path) -> None:
