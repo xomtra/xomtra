@@ -148,7 +148,7 @@ def test_a_crash_leaves_no_report_of_another_run(tmp_path: Path, monkeypatch: Pa
     out = tmp_path / "rehearsal.json"
     out.write_text('{"ok": true}')
 
-    def crash(*_: Any) -> None:
+    def crash(*_: Any, **__: Any) -> None:
         raise RuntimeError
 
     monkeypatch.setattr(rehearsal, "install_extensions", lambda: None)

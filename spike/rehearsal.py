@@ -16,6 +16,7 @@ can show stays open; the report names both.
 import argparse
 import asyncio
 import importlib
+import importlib.util
 import json
 import random
 import ssl
@@ -40,7 +41,7 @@ from spike.evaluation.intervals import exact_share
 from spike.modules import jobs, links
 from spike.rdbms.tests.postgres import PASSWORD, Server, certificate, running
 from spike.server.server import build
-from spike.synth import CASES, Plant, Row, Shape, Tables, make
+from spike.synth import Plant, Row, Shape, Tables, make
 from spike.synth.api import FakeApi, made_up_sql, serve
 from spike.synth.testbed import READER, to_sql
 from spike.synth.tests import contracts
@@ -73,7 +74,9 @@ OUTAGES = {
     "expired_token": {n for n, d in NAMES.items() if d.source == "commvault"},
     "cmdb_down": {n for n, d in NAMES.items() if d.source == "cmdb"},
 }
+INDEPENDENT = "spike.synth.independent"  # comes after the freeze (ADR 166)
 SLOW = 3.0  # seconds before the answer in a night with ``slow_answer``, where one is allowed
+OTHER_NIGHTS = "Not the nights of the criteria: this run cannot count for the gate."
 ALONE = "judged in the run without the errors of another session"
 LATER = {"judged in the run with the errors of another": ["e_link_independent_precision"]}
 OPEN = {
@@ -160,8 +163,8 @@ def by_key(stored: Stored, found: Iterable[Row]) -> dict[tuple[Any, ...], Row]:
 
 
 def expected(before: Mapping[Any, Row], now: Mapping[Any, Row]) -> Written:
-    """What the daily run has to say of a pull; no row ever goes in the rehearsal."""
-    changed = sum(now[key] != row for key, row in before.items())
+    """What the daily run has to say of a pull. No row ever goes: one that does will not fit."""
+    changed = sum(now.get(key) != row for key, row in before.items())
     return Written(len(now), len(now.keys() - before.keys()), changed, 0)
 
 
@@ -414,6 +417,9 @@ def rehearse(
         raise ValueError("between one night and all days of the shape")
     criteria, made = load(), make(shape, plant)
     cases = made["truth"].get("independent", [])
+    kinds = Counter(c["kind"] for c in cases)
+    plan = criteria.nights
+    whole = (count, troubles or {}) == (plan.count, {t.night: t.kind for t in plan.troubles})
     con = lake(folder, extensions)
     done = nights(con, made, shape, count, folder, troubles=troubles)
     checks = {
@@ -457,9 +463,8 @@ def rehearse(
         checks["the reconciliation is right in the part of the other session"] = all(
             s["passed"] for s in independent.values()
         )
-        kinds = Counter(c["kind"] for c in cases)
         checks["the other session has enough cases of each kind"] = (
-            bool(kinds) and min(kinds.values()) >= CASES
+            bool(kinds) and min(kinds.values()) >= criteria.cases_per_kind
         )
     applications = told["get_application_backup"].get("applications", [])
     states = {a["app_id"]: a["state"] for a in applications}
@@ -474,10 +479,12 @@ def rehearse(
         "data": "synthetic, development",
         "shape": {"seed": shape.seed, "clients": shape.clients, "days": shape.days},
         "nights": done,
+        "nights_of_the_criteria": whole,
         "rows": {d["view"]: d["rows"] for d in told["describe_source"].get("datasets", [])},
         "differing_rows": wrong,
         "ingest_by_source": ingested,
         "independent": independent,
+        "independent_cases": dict(kinds),
         "checks": checks,
         "thresholds": judged,
         "not_measured": OPEN | {ALONE: ["e_link_synthetic_recall"]} if plant else OPEN | LATER,
@@ -494,6 +501,7 @@ def summary(report: Mapping[str, Any]) -> str:
         f"{'Passed' if report['ok'] else '**Failed**'}: {len(report['nights'])} nights, "
         f"{shape['clients']} clients, seed {shape['seed']}. "
         "This is not the gate of the spike (ADR 138, 166).",
+        *([] if report["nights_of_the_criteria"] else ["", f"**{OTHER_NIGHTS}**"]),
         "",
         "| Threshold | Right | Estimate | Lower bound | Needed | Passed |",
         "|---|---|---|---|---|---|",
@@ -516,6 +524,10 @@ def summary(report: Mapping[str, Any]) -> str:
             lines.append(f"- {night['at']}: planned trouble: `{night['trouble']}`")
         lines += [f"- {night['at']}: {name}: {why}" for name, why in night["failed"].items()]
         lines += [f"- {night['at']}: {name}: not all rows" for name in night["not_whole"]]
+    lines += [
+        f"- errors of the other session: {n} of `{kind}`"
+        for kind, n in report["independent_cases"].items()
+    ]
     lines += [f"- {name}: {n} rows differ" for name, n in report["differing_rows"].items() if n]
     for reason, names in report["not_measured"].items():
         lines.append(f"- not measured, {reason}: {', '.join(f'`{n}`' for n in names)}")
@@ -537,7 +549,9 @@ def main() -> int:
     troubles = {t.night: t.kind for t in planned.troubles} if whole else {}
     plant = None
     if args.independent:
-        plant = importlib.import_module("spike.synth.independent").plant
+        if importlib.util.find_spec(INDEPENDENT) is None:
+            parser.error(f"{INDEPENDENT} is not here yet: another session adds it after the freeze")
+        plant = importlib.import_module(INDEPENDENT).plant
     args.out.unlink(missing_ok=True)  # a crash must not leave the report of another run
     install_extensions()
     with tempfile.TemporaryDirectory(prefix="xomtra-rehearsal-") as folder:

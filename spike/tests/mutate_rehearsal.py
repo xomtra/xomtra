@@ -15,6 +15,7 @@ TESTS = [
 ]
 REHEARSAL, SERVER = "spike/rehearsal.py", "spike/rdbms/tests/postgres.py"
 LINKS = "spike/modules/links.py"
+API, SYNTH = "spike/synth/api.py", "spike/synth/__init__.py"
 CLIENT, FLOW = "spike/rdbms/client.py", ".github/workflows/spike.yml"
 FAULTS: list[Fault] = [
     (FLOW, "  pull_request:\n", "  pull_request_target:\n"),
@@ -91,7 +92,7 @@ FAULTS: list[Fault] = [
     ),
     (REHEARSAL, 'all(s["passed"] for s in ingested.values())', "True"),
     (REHEARSAL, 's["passed"] for s in independent.values()', "True for s in independent.values()"),
-    (REHEARSAL, "min(kinds.values()) >= CASES", "sum(kinds.values()) > 0"),
+    (REHEARSAL, "min(kinds.values()) >= criteria.cases_per_kind", "sum(kinds.values()) > 0"),
     (REHEARSAL, 'or row.get("ci_id") in items].append', "and False].append"),
     (REHEARSAL, "    checks |= fresh(told, made, shape.end)\n", ""),
     (REHEARSAL, "datetime.fromisoformat(t) == end", "True"),
@@ -99,6 +100,22 @@ FAULTS: list[Fault] = [
     (REHEARSAL, 'differences.get("counts") == kinds', "True"),
     (REHEARSAL, "args.out.unlink(missing_ok=True)", "pass"),
     (REHEARSAL, "except duckdb.CatalogException", "except ZeroDivisionError"),
+    (REHEARSAL, "whole = (count, troubles or {}) ==", "whole = True or"),
+    (
+        REHEARSAL,
+        "whole = (count, troubles or {}) == (plan.count,",
+        "whole = (count, {}) == (count,",
+    ),
+    (REHEARSAL, "now.get(key) != row", "now[key] != row"),
+    (REHEARSAL, "if importlib.util.find_spec(INDEPENDENT) is None", "if False"),
+    # The fake with a page that is short, and what the errors of another session may change.
+    (API, "rows = rows[:-1]", "pass"),
+    (API, "envelope(offset, limit, total, columns", "envelope(offset, limit, len(rows), columns"),
+    (SYNTH, '[c["client_id"] for c in commcell["clients"]] != before or ', ""),
+    (SYNTH, ' or commcell["jobs"] != jobs', ""),
+    (SYNTH, "jobs = [dict(j) for j in", "jobs = [j for j in"),
+    (SYNTH, "if len(set(items)) != len(items)", "if False"),
+    (SYNTH, 'faults | {"independent": cases}', "faults"),
     (SERVER, 'hostaddr=""', "connect_timeout=9"),
     (LINKS, "THEN split_part(clean(t), '/', 1) ELSE", "THEN clean(t) ELSE"),
 ]

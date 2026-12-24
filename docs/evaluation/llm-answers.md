@@ -128,8 +128,8 @@ sources are shares of independent cases and get the exact (Clopper-Pearson) inte
 1. **Open** (now): harness with a fake model, development questions, no cost.
 2. **Pilot:** the 14 development questions in A0, A2 and A3, once each, at most 1 USD. The
    average price of an answer sets the number of repetitions: the highest of 3, 2 and 1
-   whose 140 answers for each repetition cost no more than 3.50 USD. If not even one fits,
-   the runs do not start.
+   whose 140 answers for each repetition cost no more than 3.50 USD, 70 of E-HA and 70 of the
+   two others no more than 1.75 each. If not even one fits, the runs do not start.
 3. **Frozen:** the number and the price are merged with `state: frozen`, before the first test
    question. After that neither the criteria, nor the generator, the connectors, the analyses,
    the server, the prompt, nor the descriptions of the tools change.

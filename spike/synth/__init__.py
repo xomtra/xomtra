@@ -12,14 +12,13 @@ from spike.synth.cmdb import make_cmdb
 from spike.synth.commcell import Row, Shape, Tables, make_commcell
 
 __all__ = [
-    "CASES", "Plant", "Row", "Shape", "Tables",
+    "Plant", "Row", "Shape", "Tables",
     "make", "make_applications", "make_cmdb", "make_commcell",
 ]  # fmt: skip
 
 # Changes ``commcell``, ``cmdb`` and ``truth`` where they are, and gives its cases back: rows
 # with ``kind`` and with the ``client_id``, the ``ci_id`` or both that belong to the case.
 Plant = Callable[[dict[str, Tables], int], list[Row]]
-CASES = 20  # the fewest of each kind (ADR 166)
 
 
 def make(shape: Shape, plant: Plant | None = None) -> dict[str, Tables]:

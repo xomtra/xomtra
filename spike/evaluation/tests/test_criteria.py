@@ -48,6 +48,25 @@ def test_the_price_alone_sets_the_repetitions(price: float, repetitions: int | N
     assert load().repetitions_for(price) == repetitions
 
 
+@pytest.mark.parametrize(
+    ("reserved", "repetitions"),
+    [(1.75, 2), (3.0, None), (0.5, None), (2.45, 1), (1.05, 1)],
+)
+def test_neither_part_of_the_test_runs_pays_for_the_other(
+    reserved: float, repetitions: int | None
+) -> None:
+    """At this price two repetitions cost 1.68 for E-HA and as much for the two others."""
+    data = raw()
+    data["budget_usd"]["reserved_for_later"] = reserved
+    assert Criteria.model_validate(data).repetitions_for(0.012) == repetitions
+
+
+def test_only_home_assistant_runs_later() -> None:
+    criteria = load()
+    assert [name for name, rule in criteria.sets.items() if rule.later] == ["E-HA"]
+    assert criteria.cases_per_kind == 20
+
+
 @pytest.mark.parametrize("price", [0.0, -1.0, float("nan"), float("inf")])
 def test_an_impossible_price_is_refused(price: float) -> None:
     with pytest.raises(ValueError, match="price"):
