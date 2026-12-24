@@ -207,7 +207,8 @@ refused() { # HEADING BACKUP: a restore never writes over the data of an install
 restored "### Restore a hot backup" "$hot"
 got=$(rows)
 echo "table written during the hot backup: $first to $last rows, $got restored"
-test "$got" -ge "$first" && test "$got" -le "$last"
+test "$got" -ge "$first"
+test "$got" -le "$last"
 refused "### Restore a hot backup" "$hot"
 
 restored "### Restore a cold backup" "$cold"
