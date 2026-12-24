@@ -68,11 +68,14 @@ each needs a test, a new frozen commit and a new seed.
   that wrote neither the generator, nor a connector, nor the rule for links, and saw no code of
   the last two. Their result is also reported alone; it has no threshold, 12 questions cannot
   carry one, but if it is 20 points or more below the rest the maintainer decides in writing.
-  The same session plants its own kinds of errors for the links and the reconciliation. The
+  The same session plants its own kinds of errors for the links and the reconciliation, at least
+  20 cases of each, judged apart in a run of its own (`--independent`; the recall of the links
+  is judged in the run without them). The
   templates are public: what keeps the questions unknown is the seed, chosen after the freeze.
-- Before the first run the fingerprints of each set are published here: SHA-256 over a secret salt and the canonical form (UTF-8 JSON, sorted
-  keys, no spaces, LF), one for the set and one for each verified answer. The salt
-  comes from a random generator (`openssl rand -hex 32`), never from a phrase.
+- Before the first run the fingerprints of each set are published here: SHA-256 over a secret
+  salt and the canonical form (UTF-8 JSON, sorted keys, no spaces, LF), one for the set and one
+  for each verified answer. The salt comes from a random generator (`openssl rand -hex 32`),
+  never from a phrase.
 - A machine grades: a number with unit and tolerance, a category, a set of identifiers,
   yes or no, a cause (what, which event, when), or "cannot". Free text is not graded, so
   the quality of an explanation is not measured.

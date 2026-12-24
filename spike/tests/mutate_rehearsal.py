@@ -10,6 +10,7 @@ TESTS = [
     "spike/tests/test_rehearsal_complete.py",
     "spike/tests/test_rehearsal.py",
     "spike/tests/test_rehearsal_nights.py",
+    "spike/tests/test_rehearsal_parts.py",
     "spike/rdbms/tests/test_address_negative.py",
 ]
 REHEARSAL, SERVER = "spike/rehearsal.py", "spike/rdbms/tests/postgres.py"
@@ -89,6 +90,9 @@ FAULTS: list[Fault] = [
         "if unknown := set()",
     ),
     (REHEARSAL, 'all(s["passed"] for s in ingested.values())', "True"),
+    (REHEARSAL, 's["passed"] for s in independent.values()', "True for s in independent.values()"),
+    (REHEARSAL, "min(kinds.values()) >= CASES", "sum(kinds.values()) > 0"),
+    (REHEARSAL, 'or row.get("ci_id") in items].append', "and False].append"),
     (REHEARSAL, "    checks |= fresh(told, made, shape.end)\n", ""),
     (REHEARSAL, "datetime.fromisoformat(t) == end", "True"),
     (REHEARSAL, "len(found) == len(set(found))", "True"),

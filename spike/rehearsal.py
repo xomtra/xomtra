@@ -15,6 +15,7 @@ can show stays open; the report names both.
 
 import argparse
 import asyncio
+import importlib
 import json
 import random
 import ssl
@@ -39,7 +40,7 @@ from spike.evaluation.intervals import exact_share
 from spike.modules import jobs, links
 from spike.rdbms.tests.postgres import PASSWORD, Server, certificate, running
 from spike.server.server import build
-from spike.synth import Row, Shape, Tables, make
+from spike.synth import CASES, Plant, Row, Shape, Tables, make
 from spike.synth.api import FakeApi, made_up_sql, serve
 from spike.synth.testbed import READER, to_sql
 from spike.synth.tests import contracts
@@ -73,10 +74,11 @@ OUTAGES = {
     "cmdb_down": {n for n, d in NAMES.items() if d.source == "cmdb"},
 }
 SLOW = 3.0  # seconds before the answer in a night with ``slow_answer``, where one is allowed
+ALONE = "judged in the run without the errors of another session"
+LATER = {"judged in the run with the errors of another": ["e_link_independent_precision"]}
 OPEN = {
     "no model was asked": ["e_cv_accuracy_a3", "e_cmdb_accuracy_a3"],
     "there is no mapping of a vendor to compare with": ["e_map_columns"],
-    "the part of another session is not there yet": ["e_link_independent_precision"],
     "needs a real installation": [
         "ingest_agreement",
         "e_link_real_precision",
@@ -310,12 +312,21 @@ def ingest(
     return found | {"cmdb": Share(sum(same), len(same))}
 
 
-def linked(con: duckdb.DuckDBPyConnection, made: Mapping[str, Tables]) -> tuple[Share, Share]:
+def linked(con: duckdb.DuckDBPyConnection) -> list[Row]:
     """Only what is linked without a person counts, for the recall too."""
     con.execute(f"CREATE TEMP VIEW clients AS SELECT * FROM {present(con, COMMVAULT[0])}")  # noqa: S608
     con.execute(f"CREATE TEMP VIEW items AS SELECT * FROM {present(con, CMDB[0])}")  # noqa: S608
-    found = [(p["client_id"], p["ci_id"]) for p in links.link(con) if p["state"] == "linked"]
-    return overlap(found, [(t["client_id"], t["ci_id"]) for t in made["truth"]["links"]])
+    return [p for p in links.link(con) if p["state"] == "linked"]
+
+
+def parts(rows_: Iterable[Row], cases: Sequence[Row]) -> tuple[list[Row], list[Row]]:
+    """(of the author of the generator, of the other session): by the client and the CI."""
+    clients = {c["client_id"] for c in cases if "client_id" in c}
+    items = {c["ci_id"] for c in cases if "ci_id" in c}
+    split: tuple[list[Row], list[Row]] = ([], [])
+    for row in rows_:
+        split[row.get("client_id") in clients or row.get("ci_id") in items].append(row)
+    return split
 
 
 def streaks(con: duckdb.DuckDBPyConnection, made: Mapping[str, Tables], shape: Shape) -> bool:
@@ -346,6 +357,10 @@ async def answers(con: duckdb.DuckDBPyConnection, audit: MemoryAuditSink) -> dic
             if found[tool].get("truncated"):
                 raise ValueError(f"{tool}: the answer is not whole, choose fewer clients")
     return found
+
+
+def pair(row: Row) -> tuple[Any, ...]:
+    return row["client_id"], row["ci_id"]
 
 
 def difference(row: Row) -> tuple[Any, ...]:
@@ -389,11 +404,16 @@ def rehearse(
     folder: Path,
     extensions: str | None = None,
     troubles: Mapping[int, str] | None = None,
+    *,
+    plant: Plant | None = None,
 ) -> dict[str, Any]:
-    """The report. ``folder`` must be empty; everything of the run lies in it."""
+    """The report. ``folder`` must be empty; everything of the run lies in it.
+
+    ``plant``: the errors of another session, judged apart from those of the generator."""
     if not 1 <= count <= shape.days:
         raise ValueError("between one night and all days of the shape")
-    criteria, made = load(), make(shape)
+    criteria, made = load(), make(shape, plant)
+    cases = made["truth"].get("independent", [])
     con = lake(folder, extensions)
     done = nights(con, made, shape, count, folder, troubles=troubles)
     checks = {
@@ -409,19 +429,38 @@ def rehearse(
     # The jobs are nearly all that is counted there: without this an empty CMDB would pass.
     ingested = {n: s.judged(criteria, "ingest_synthetic") for n, s in by_source.items()}
     checks["the ingest agrees for each source alone"] = all(s["passed"] for s in ingested.values())
-    precision, recall = linked(con, made)
-    shares |= {"e_link_synthetic_precision": precision, "e_link_synthetic_recall": recall}
+    found, truth = parts(linked(con), cases), parts(made["truth"]["links"], cases)
+    precision, recall = overlap(map(pair, found[0]), map(pair, truth[0]))
+    shares["e_link_synthetic_precision"] = precision
+    if not plant:  # which pairs another session took is no chance, so what is left is not fair
+        shares["e_link_synthetic_recall"] = recall
+    if plant:
+        shares["e_link_independent_precision"] = overlap(map(pair, found[1]), map(pair, truth[1]))[
+            0
+        ]
     con.close()
 
     con = served(folder, extensions)
     audit = MemoryAuditSink()
     told = asyncio.run(answers(con, audit))
     con.close()
-    precision, recall = overlap(
-        map(difference, told["get_reconciliation"].get("findings", [])),
-        map(difference, made["truth"]["findings"]),
+    found = parts(told["get_reconciliation"].get("findings", []), cases)
+    truth = parts(made["truth"]["findings"], cases)
+    names = ("e_rec_synthetic_precision", "e_rec_synthetic_completeness")
+    own, theirs = (
+        dict(zip(names, overlap(map(difference, f), map(difference, t)), strict=True))
+        for f, t in zip(found, truth, strict=True)
     )
-    shares |= {"e_rec_synthetic_precision": precision, "e_rec_synthetic_completeness": recall}
+    shares |= own
+    independent = {n: s.judged(criteria, n) for n, s in theirs.items()} if plant else {}
+    if plant:
+        checks["the reconciliation is right in the part of the other session"] = all(
+            s["passed"] for s in independent.values()
+        )
+        kinds = Counter(c["kind"] for c in cases)
+        checks["the other session has enough cases of each kind"] = (
+            bool(kinds) and min(kinds.values()) >= CASES
+        )
     applications = told["get_application_backup"].get("applications", [])
     states = {a["app_id"]: a["state"] for a in applications}
     planted = {a["app_id"]: a["state"] for a in made["truth"]["applications"]}
@@ -438,9 +477,10 @@ def rehearse(
         "rows": {d["view"]: d["rows"] for d in told["describe_source"].get("datasets", [])},
         "differing_rows": wrong,
         "ingest_by_source": ingested,
+        "independent": independent,
         "checks": checks,
         "thresholds": judged,
-        "not_measured": OPEN,
+        "not_measured": OPEN | {ALONE: ["e_link_synthetic_recall"]} if plant else OPEN | LATER,
         "ok": all(checks.values()) and all(j["passed"] for j in judged.values()),
     }
 
@@ -488,16 +528,22 @@ def main() -> int:
     parser.add_argument("--summary", type=Path, help="a file to add the summary to")
     parser.add_argument("--seed", type=int, default=Shape.seed)
     parser.add_argument("--clients", type=int, default=Shape.clients)
+    parser.add_argument("--independent", action="store_true", help="with the errors of another")
     planned = load().nights
     parser.add_argument("--nights", type=int, default=planned.count)
     args = parser.parse_args()
     # The troubles belong to the nights of the criteria: another number of them runs without.
     whole = args.nights == planned.count
     troubles = {t.night: t.kind for t in planned.troubles} if whole else {}
+    plant = None
+    if args.independent:
+        plant = importlib.import_module("spike.synth.independent").plant
     args.out.unlink(missing_ok=True)  # a crash must not leave the report of another run
     install_extensions()
     with tempfile.TemporaryDirectory(prefix="xomtra-rehearsal-") as folder:
-        report = rehearse(Shape(args.seed, args.clients), args.nights, Path(folder), None, troubles)
+        report = rehearse(
+            Shape(args.seed, args.clients), args.nights, Path(folder), None, troubles, plant=plant
+        )
     args.out.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
     text = summary(report)
     print(text)

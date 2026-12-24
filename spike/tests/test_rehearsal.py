@@ -106,7 +106,7 @@ def test_a_report_that_fails_every_night(run: Run, monkeypatch: pytest.MonkeyPat
 def test_a_wrong_link_and_a_wrong_finding_are_noticed(
     run: Run, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def other(shape: Shape) -> dict[str, Tables]:
+    def other(shape: Shape, *_: Any) -> dict[str, Tables]:
         made = make(shape)
         for row in made["truth"]["links"][:10]:
             row["ci_id"] = "CI999999"
