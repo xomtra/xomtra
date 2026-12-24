@@ -18,14 +18,19 @@ from sqlglot.errors import ParseError
 
 MAX_SQL_LENGTH = 20_000
 
-# Functions that read files or the network, run SQL from a string, or expose the
-# engine's configuration and secrets. External access is also disabled in the engine;
-# this list keeps the error early and explicit.
+# Functions that read files or the network, run or plan SQL from a string, or expose the
+# engine's configuration, secrets, catalog (pg_get_*, format_type and get_block_size are
+# macros over duckdb_*() and pragma_*()) or the statistics of a whole table. The last are
+# kept from a caller only by this list: `stats` returns them directly, and `bitstring_agg`
+# without an explicit min and max sizes its result from the column's min/max statistics,
+# so the length of the result tells the range of the rows a policy view leaves out.
+# External access is also disabled in the engine.
 _DENIED_FUNCTION = re.compile(
     r"^(read_\w*|\w*_scan|glob|query|query_table|sniff_csv|parquet_\w*|iceberg_\w*|"
     r"delta_\w*|ducklake_\w*|duckdb_\w*|pragma_\w*|postgres_\w*|sqlite_\w*|mysql_\w*|"
-    r"getenv|current_setting|which_secret|json_execute_serialized_sql|"
-    r"json_serialize_sql|json_deserialize_sql|from_substrait\w*|get_substrait\w*|"
+    r"getenv|current_setting|which_secret|json_execute_\w*|json_serialize_\w*|"
+    r"json_deserialize_\w*|pg_get_\w*|format_type|get_block_size|stats|bitstring_agg|"
+    r"from_substrait\w*|get_substrait\w*|"
     r"load_aws_credentials|checkpoint|force_checkpoint|enable_\w*|disable_\w*|"
     r"sql_auto_complete|test_\w*|http_\w*|\w*_secret\w*)$"
 )
@@ -44,10 +49,20 @@ class GuardedQuery:
     views: frozenset[str]
 
 
+def _ascii_lower(value: str) -> str:
+    """Lower-case ASCII ``A`` to ``Z`` only. DuckDB folds only ASCII when it resolves a name,
+    so a letter outside ASCII (e.g. U+212A KELVIN SIGN, which Python would fold to ``k``)
+    must stay distinct here, or the guard would treat a name as one DuckDB reads otherwise."""
+    return value.translate(_ASCII_LOWER)
+
+
+_ASCII_LOWER = {c: c + 32 for c in range(ord("A"), ord("Z") + 1)}
+
+
 def _function_name(node: exp.Func) -> str:
     if isinstance(node, exp.Anonymous):
-        return str(node.name).lower()
-    return node.sql_name().lower()
+        return _ascii_lower(str(node.name))
+    return _ascii_lower(node.sql_name())
 
 
 def check(sql: str, allowed_views: frozenset[str], *, max_rows: int) -> GuardedQuery:
@@ -106,7 +121,7 @@ def _check_tables(root: exp.Expression, allowed_views: frozenset[str]) -> set[st
 
 
 def _name(value: str) -> str:
-    return str(value).lower()
+    return _ascii_lower(str(value))
 
 
 def _refers_to_cte(table: exp.Table, name: str) -> bool:
