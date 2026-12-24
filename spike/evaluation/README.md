@@ -46,11 +46,15 @@ bypass for administrators, and three secrets of the environment, never of the re
 
 | Secret | What |
 |---|---|
-| `ANTHROPIC_API_KEY` | the key of a workspace that only this measurement uses, with a limit of 5 USD |
+| `MEASUREMENT_API_KEY` | the key of a workspace that only this measurement uses, with a limit of 5 USD |
 | `MEASUREMENT_PASSPHRASE` | at least 32 random characters; without it the record is lost |
 | `MEASUREMENT_TRIAL` | the file `measure draw` wrote for this attempt; not needed for a pilot |
 
-Without `pay` the run only shows its plan and still waits for the approval. The limit of the
+Do it in this order: the environment with its rules, a run without `pay`, and only then the
+secrets. GitHub makes a missing environment by itself and without a rule; the run therefore ends
+when nobody approved it.
+
+Without `pay` the run only shows its plan, has no key and still waits for the approval. The limit of the
 workspace starts again every month: do the pilot and the test runs in one month and revoke the key
 after them. Before a new key in another month, set the limit to what is left of the 5 USD.
 
@@ -64,8 +68,8 @@ The log is public, so it has only totals. The record is an encrypted artifact, k
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in measurement.tar.enc
 ```
 
-It asks for the passphrase and gives a `tar` with `record.json` and, one JSON a line,
-`answers.jsonl`, which is there after a stopped run too.
+It asks for the passphrase and gives a `tar` with `record.json`, `log.txt` with what the libraries
+said, and, one JSON a line, `answers.jsonl`, which is there after a stopped run too.
 
 ## The pilot
 

@@ -1,6 +1,7 @@
 """A test run: only what was frozen and published, over the lake of the whole chain."""
 
 import json
+import logging
 import os
 import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -125,6 +126,25 @@ async def test_the_record_does_not_give_the_seed_away(
         assert secret not in shown
     assert json.loads(shown)["results"] == json.loads(dumps(record))["results"]
     assert (json.loads(shown)["answered"], json.loads(shown)["problem"]) == (36, None)
+
+
+def test_nothing_else_is_shown(capsys: pytest.CaptureFixture[str]) -> None:
+    """Also what goes to a stream that was opened before."""
+    told: list[str] = []
+    handler = logging.Handler()
+    handler.emit = lambda record: told.append(record.getMessage())  # type: ignore[method-assign]
+    log = logging.getLogger("fastmcp.test")
+    log.addHandler(handler)
+    try:
+        with trial.quiet():
+            log.critical("client-7")
+            print("client-7")
+            print("client-7", file=sys.stderr)
+        assert (told, *capsys.readouterr()) == ([], "", "")
+        log.critical("again")
+        assert told == ["again"]
+    finally:
+        log.removeHandler(handler)
 
 
 def test_a_problem_is_shown_without_its_words() -> None:

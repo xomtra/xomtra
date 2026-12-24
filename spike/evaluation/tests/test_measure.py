@@ -4,10 +4,11 @@ import json
 import os
 import re
 import subprocess
+import sys
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import ClassVar, Self
+from typing import Any, ClassVar, Self
 
 import pytest
 import yaml
@@ -213,6 +214,9 @@ def test_an_unexpected_error_says_only_its_kind(
 
     monkeypatch.setattr(trial, "place", broken)
     assert start("--pay") == 2
+    assert capsys.readouterr().err == "refused: the run did not open: LookupError\n"
+    monkeypatch.setattr(measure, "setup_of", broken)
+    assert start("--pay") == 2
     assert capsys.readouterr().err == "failed: LookupError\n"
 
 
@@ -257,8 +261,11 @@ def test_only_by_hand_from_main_and_never_again() -> None:
 
 
 def test_it_may_only_read_the_repository() -> None:
-    assert (WORKFLOW["permissions"], JOB["permissions"]) == ({}, {"contents": "read"})
-    checkout = JOB["steps"][0]
+    assert (WORKFLOW["permissions"], JOB["permissions"]) == (
+        {},
+        {"contents": "read", "actions": "read"},
+    )
+    (checkout,) = [s for s in JOB["steps"] if "checkout" in s.get("uses", "")]
     assert checkout["with"] == {"persist-credentials": False}  # and so main, no other ref
     for step in JOB["steps"]:
         if "uses" in step:
@@ -274,12 +281,61 @@ def test_each_secret_goes_to_its_steps_only() -> None:
         for name in re.findall(r"secrets\.(\w+)", TEXT)
     }
     assert found == {
-        "ANTHROPIC_API_KEY": {"Ask"},
+        "MEASUREMENT_API_KEY": {"Ask"},
         "MEASUREMENT_TRIAL": {"Ask"},
         "MEASUREMENT_PASSPHRASE": {"Check the passphrase", "Encrypt the record"},
     }
     for step in JOB["steps"]:
         assert "${{" not in step.get("run", "")  # an input is data, never a part of a script
+
+
+@pytest.mark.parametrize(
+    ("answer", "passes"),
+    [
+        ([{"state": "approved", "environments": [{"name": "llm-measurement"}]}], True),
+        ([{"state": "rejected", "environments": [{"name": "llm-measurement"}]}], False),
+        ([{"state": "approved", "environments": [{"name": "release"}]}], False),
+        ([], False),
+        (None, False),
+    ],
+)
+def test_a_run_nobody_approved_ends(tmp_path: Path, answer: Any, passes: bool) -> None:
+    """The step itself, with a program in the place of ``gh`` that gives jq the answer."""
+    step = JOB["steps"][0]  # before anything else, and so before every secret
+    assert step["name"] == "Check the approval"
+    gh = tmp_path / "gh"
+    given = "exit 1" if answer is None else f"jq \"$4\" <<<'{json.dumps(answer)}'"
+    gh.write_text(
+        f'#!/bin/bash\n[ "$2" = repos/x/y/actions/runs/77/approvals ] || exit 1\n{given}\n'
+    )
+    gh.chmod(0o755)
+    env = {"PATH": f"{tmp_path}:{os.environ['PATH']}", "GITHUB_RUN_ID": "77"}
+    done = subprocess.run(  # noqa: S603
+        ["bash", "-e", "-c", step["run"]],  # noqa: S607
+        env=env | {"GITHUB_REPOSITORY": "x/y"}, capture_output=True, check=False,
+    )  # fmt: skip
+    assert (done.returncode == 0) is passes
+
+
+@pytest.mark.parametrize("kind", ["test", "pilot"])
+def test_what_others_print_goes_to_the_file(
+    start: Command,
+    tmp_path: Path,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
+    async def noisy(*_: object) -> str:
+        print("client-7")
+        print("client-7", file=sys.stderr)
+        os.write(2, b"client-8\n")
+        return "the plan"
+
+    monkeypatch.setattr(measure, "measure", noisy)
+    assert start(kind=kind) == 0
+    assert capfd.readouterr() == ("the plan\n", "")
+    assert (log := tmp_path / "run/log.txt").read_text().count("client-") == 3
+    assert log.stat().st_mode & 0o777 == 0o600
 
 
 def test_the_artifact_is_encrypted(tmp_path: Path) -> None:

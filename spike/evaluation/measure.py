@@ -7,10 +7,13 @@
 166, point 7). It shows the fingerprints to publish and writes the seed and the salt to a file for
 the secret ``MEASUREMENT_TRIAL``. ``run`` only shows what it would ask, until ``--pay`` is added.
 
-All secrets come from the environment and leave it at once. The log of the repository is public:
-it gets ``trial.public`` of the record and the kind of an error, never the words of one that could
-hold a question. The limit of 5 USD is the one of the workspace of the key (ADR 167); the ledger
-here only keeps one run within the limit of its phase.
+All secrets come from the environment and leave it at once, so no process started later has them;
+the user of the runner could still read what this one began with. The log of the repository is
+public: it gets ``trial.public`` of the record and the kind of an error, never the words of one
+that could hold a question. Whatever else is printed goes to ``log.txt`` beside the record.
+
+The limit of 5 USD is the one of the workspace of the key (ADR 167); the ledger here only keeps
+one run within the limit of its phase.
 """
 
 import argparse
@@ -19,7 +22,8 @@ import json
 import os
 import secrets
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -37,7 +41,9 @@ from spike.evaluation.questions import fingerprints
 from spike.evaluation.runner import PILOT, SOURCES, Answer, Setup, check, dumps, run
 from spike.evaluation.trial import Trial
 
-KEY, TRIAL = "ANTHROPIC_API_KEY", "MEASUREMENT_TRIAL"
+# A name of its own: without the secret in the environment GitHub gives the one of the repository
+# with the same name, and the key of the AI review has no limit of 5 USD.
+KEY, TRIAL = "MEASUREMENT_API_KEY", "MEASUREMENT_TRIAL"
 PUBLISHED = ROOT / "docs/evaluation/llm-answers-fingerprints.json"
 SALT_BYTES = 32
 
@@ -118,23 +124,43 @@ def price_of(given: argparse.Namespace, criteria: Criteria) -> float:
     return criteria.repetitions.price_per_answer_usd
 
 
+@contextmanager
+def silenced(folder: Path) -> Iterator[None]:
+    """All that is printed goes to a file of the run, also by a library or another process."""
+    path, kept = outside(folder) / "log.txt", {1: os.dup(1), 2: os.dup(2)}
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "w") as log:
+        try:
+            for number in kept:
+                os.dup2(log.fileno(), number)
+            with redirect_stdout(log), redirect_stderr(log):
+                yield
+        finally:
+            log.flush()
+            for number, before in kept.items():
+                os.dup2(before, number)
+                os.close(before)
+
+
 async def measure(
     given: argparse.Namespace, criteria: Criteria, secret: Mapping[str, str]
-) -> dict[str, Any] | None:
-    """The public part of the record, or ``None`` when nothing was sent."""
+) -> dict[str, Any] | str:
+    """The public part of the record, or the plan when nothing was sent."""
     folder = outside(given.folder)
     price = price_of(given, criteria)
     setup = setup_of(given, criteria, secret[TRIAL])
     if not given.pay:
         known = check(setup, Nobody(), criteria)
         planned = len(known.questions) * len(setup.branches) * setup.repetitions
-        print(f"{setup.phase} of {setup.source} {list(setup.branches)}: {planned} answers")
-        print(f"expected {planned * price:.3f} USD; nothing was sent")
-        return None
+        plan = f"{setup.phase} of {setup.source} {list(setup.branches)}: {planned} answers"
+        return f"{plan}\nexpected {planned * price:.3f} USD; nothing was sent"
+
+    hidden = [*filter(None, secret.values())]
+    if setup.trial:  # the file of the trial has other marks around it in JSON
+        hidden.append(setup.trial.salt.hex())
 
     def clean(text: str) -> str:
         """The model never sees a secret. Should one be there all the same, it goes."""
-        for word in filter(None, secret.values()):
+        for word in hidden:
             text = text.replace(word, "[secret]")
         return text
 
@@ -175,7 +201,8 @@ def main(words: Sequence[str] | None = None) -> int:
         if given.command == "draw":
             draw(given.out, criteria)
             return 0
-        shown = asyncio.run(measure(given, criteria, secret))
+        with silenced(given.folder):
+            shown = asyncio.run(measure(given, criteria, secret))
     except KeyboardInterrupt:
         print("stopped; the paid answers are in answers.jsonl", file=sys.stderr)
         return 130
@@ -185,7 +212,8 @@ def main(words: Sequence[str] | None = None) -> int:
     except Exception as error:  # the log is public
         print(f"failed: {type(error).__name__}", file=sys.stderr)
         return 2
-    if shown is None:
+    if isinstance(shown, str):
+        print(shown)
         return 0
     print(json.dumps(shown, indent=2))
     return 0 if shown["valid"] else 1

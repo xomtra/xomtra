@@ -43,7 +43,20 @@ jobs:
     timeout-minutes: 180
     permissions:
       contents: read
+      actions: read # who approved this run
     steps:
+      # GitHub makes an environment that is missing by itself, without any rule. So the rules are
+      # not taken for granted: without the approval of this very run nothing goes on.
+      - name: Check the approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          approved=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" \
+            --jq '[.[] | select(.state == "approved" and any(.environments[]; .name == "llm-measurement"))] | length')
+          if ! [[ "$approved" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::nobody approved this run; does llm-measurement have a required reviewer?"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -69,7 +82,8 @@ jobs:
       # The only step with the key.
       - name: Ask
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Its own name: a missing secret must not become the one of the repository.
+          MEASUREMENT_API_KEY: ${{ inputs.pay && secrets.MEASUREMENT_API_KEY || '' }}
           MEASUREMENT_TRIAL: ${{ secrets.MEASUREMENT_TRIAL }}
           KIND: ${{ inputs.kind }}
           SOURCE: ${{ inputs.source }}
@@ -91,7 +105,7 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/measurement"
           files=()
-          for name in record.json answers.jsonl; do
+          for name in record.json answers.jsonl log.txt; do
             if [ -s "$name" ]; then files+=("$name"); fi
           done
           if [ "${#files[@]}" -eq 0 ]; then echo "nothing was asked"; exit 0; fi

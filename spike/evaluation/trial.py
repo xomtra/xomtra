@@ -8,8 +8,10 @@ the lake that the whole chain filled night by night, not of one that was made fo
 
 import hashlib
 import hmac
+import logging
+import os
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import dataclass, field
 from importlib import import_module
 from pathlib import Path
@@ -17,7 +19,7 @@ from typing import Any
 
 from spike import rehearsal
 from spike.evaluation import exam
-from spike.evaluation.backups import instance
+from spike.evaluation.backups import SHAPE, instance
 from spike.evaluation.criteria import Criteria
 from spike.evaluation.development import Generated
 from spike.evaluation.harness import RunInvalid
@@ -63,6 +65,8 @@ def questions(source: str, shape: Shape, criteria: Criteria) -> list[Question]:
 def generated(source: str, trial: Trial, criteria: Criteria) -> Generated:
     if criteria.state != "frozen":
         raise RunInvalid("a test run needs frozen criteria")
+    if trial.seed == SHAPE.seed:
+        raise RunInvalid("the prompt was made with the data of this seed")
     found = questions(source, trial.shape, criteria)
     if fingerprints(found, trial.salt) != trial.published.get(source):
         raise RunInvalid("the set is not the one whose fingerprint was published")
@@ -118,6 +122,20 @@ def public(record: Mapping[str, Any]) -> dict[str, Any]:
         "problem": problem and str(problem).partition(":")[0],  # the kind of it alone
         "answered": len(record["answers"]),
     }
+
+
+@contextmanager
+def quiet() -> Iterator[None]:
+    """Nothing is shown but by ``public``: a library logs a failed query with names of the data,
+    and a name tells the seed to whoever tries them all."""
+    before = logging.root.manager.disable
+    logging.disable(logging.CRITICAL)
+    with open(os.devnull, "w", encoding="utf-8") as nowhere:
+        try:
+            with redirect_stdout(nowhere), redirect_stderr(nowhere):
+                yield
+        finally:
+            logging.disable(before)
 
 
 def seal(trial: Trial) -> str:
