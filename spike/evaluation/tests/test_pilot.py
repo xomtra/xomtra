@@ -100,6 +100,7 @@ def test_ctrl_c_keeps_the_answers_that_were_paid(
     async def respond(self: Fake, request: Request) -> Response:
         self.sent.append(request)
         if len(self.sent) == 3:
+            assert signal.getsignal(number) is not signal.SIG_DFL  # it would end the tests
             signal.raise_signal(number)
         await asyncio.sleep(0)
         return await Oracle.respond(self, request)
@@ -112,6 +113,17 @@ def test_ctrl_c_keeps_the_answers_that_were_paid(
     assert record["problem"].startswith("CancelledError")
     assert len(Fake.sent) == 3
     assert list(tmp_path.glob("xomtra-evaluation-*")) == []
+
+
+def test_a_run_started_in_the_background_can_be_stopped() -> None:
+    """N424-5: a shell has it ignore Ctrl+C, which would then swallow the other signals too."""
+    before = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        pilot.as_ctrl_c()
+        with pytest.raises(KeyboardInterrupt):
+            signal.raise_signal(signal.SIGINT)
+    finally:
+        signal.signal(signal.SIGINT, before)
 
 
 def test_a_signal_that_is_ignored_stays_ignored() -> None:

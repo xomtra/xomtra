@@ -64,8 +64,8 @@ FAULTS = [
     (HARNESS, "> branch.grant.max_rows:", ">= branch.grant.max_rows:"),
     (
         RUNNER,
-        "place.grants[name], place.views, place.roles[name]",
-        "place.grants[name], place.views",
+        "opened.place.views, opened.place.roles[name]",
+        "opened.place.views",
     ),
     (HOME, 'config={"temp_directory": spill}', ""),
     (HOME, "lake(household(), folder)", "lake(household())"),
@@ -73,6 +73,7 @@ FAULTS = [
     (BACKUPS, "            path.unlink()\n", ""),
     (BACKUPS, "{BRANCH: ROLE}", '{BRANCH: "xomtra.Admin"}'),
     (PILOT, "    as_ctrl_c()\n", ""),
+    (PILOT, "signal.getsignal(signal.SIGINT) is signal.SIG_IGN", "False"),
     (PILOT, "(signal.SIGTERM, signal.SIGHUP)", "(signal.SIGTERM,)"),
     (PILOT, "signal.getsignal(number) is signal.SIG_DFL", "True"),
     (SERVER, '            "views": sorted(query.views),\n', ""),

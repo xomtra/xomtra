@@ -152,6 +152,8 @@ def parser() -> argparse.ArgumentParser:
 
 def as_ctrl_c() -> None:
     """A closed terminal or a stopped job ends a run like Ctrl+C: with a record, no files left."""
+    if signal.getsignal(signal.SIGINT) is signal.SIG_IGN:  # a shell does that for a "&"
+        signal.signal(signal.SIGINT, signal.default_int_handler)
     for number in (signal.SIGTERM, signal.SIGHUP):
         if signal.getsignal(number) is signal.SIG_DFL:  # nohup stays what it is
             signal.signal(number, lambda *_: signal.raise_signal(signal.SIGINT))
