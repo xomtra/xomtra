@@ -6,6 +6,7 @@ import secrets
 import shutil
 import socket
 import subprocess
+import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -57,20 +58,27 @@ def programs() -> Path:
     return installed[-1].parent
 
 
+def below_temporary(folder: Path) -> list[Path]:
+    """The parents that may be opened for the server: never the temporary folder or one above."""
+    top = Path(tempfile.gettempdir()).resolve()
+    return [p for p in folder.resolve().parents if p.is_relative_to(top) and p != top]
+
+
 @contextmanager
 def running(folder: Path, setup: str) -> Iterator[Server]:
     """A server with the database ``cmdb``, filled by ``setup``; ``folder`` is there and empty."""
     cert, key = certificate(folder, "server")
-    (folder / "password").write_text(PASSWORD)
+    password = folder / "password"
+    password.touch(mode=0o600)
+    password.write_text(PASSWORD)
     data = folder / "data"
     user = None
     if os.geteuid() == 0:  # PostgreSQL does not run as root
         user = pwd.getpwnam("postgres").pw_uid
         for path in (folder, *folder.iterdir()):
             os.chown(path, user, -1)
-        for parent in list(folder.parents)[:3]:
-            if parent.stat().st_uid == 0 and parent != Path("/tmp"):  # noqa: S108
-                parent.chmod(0o755)
+        for parent in below_temporary(folder):
+            parent.chmod(0o755)
     key.chmod(0o600)
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -83,7 +91,7 @@ def running(folder: Path, setup: str) -> Iterator[Server]:
         )  # fmt: skip
 
     run("initdb", "-D", str(data), "-U", "admin", "-A", "scram-sha-256", "-E", "UTF8",
-        "--locale=C", "--pwfile", str(folder / "password"), "--no-sync")  # fmt: skip
+        "--locale=C", "--pwfile", str(password), "--no-sync")  # fmt: skip
     options = (
         f"-p {port} -c listen_addresses=127.0.0.1 -c unix_socket_directories='' -c fsync=off "
         f"-c ssl=on -c ssl_cert_file={cert} -c ssl_key_file={key}"

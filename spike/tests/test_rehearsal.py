@@ -11,6 +11,7 @@ import pytest
 from hacore.lake import install_extensions
 from spike import rehearsal
 from spike.evaluation.criteria import load
+from spike.rdbms.tests.postgres import below_temporary
 from spike.rehearsal import Share, rehearse, summary
 from spike.synth import Shape, Tables, make
 from spike.synth.api import FakeApi
@@ -40,6 +41,14 @@ def failed(report: dict[str, Any]) -> set[str]:
     }
 
 
+def values() -> set[str]:
+    """Every text of the sources: names, addresses, people. Not the short words of a state."""
+    made = make(Shape(clients=60, days=21))
+    tables = [rows for side in ("commcell", "cmdb") for rows in made[side].values()]
+    found = {v for rows in tables for row in rows for v in row.values() if isinstance(v, str)}
+    return {v for v in found if not v.isalpha()}
+
+
 def test_good_data_pass_and_the_report_says_what_was_not_measured(run: Run) -> None:
     report = run()
     assert report["ok"], failed(report)
@@ -54,8 +63,10 @@ def test_good_data_pass_and_the_report_says_what_was_not_measured(run: Run) -> N
         "cmdb.application_items": 0,
     }
     assert report["nights"][-1]["at"] == Shape(clients=60, days=21).end.isoformat()
-    json.dumps(report, allow_nan=False)
     text = summary(report)
+    written = json.dumps(report, allow_nan=False) + text
+    assert len(values()) > 100
+    assert not {v for v in values() if v in written}
     assert "Passed" in text
     assert "not the gate" in text
 
@@ -89,6 +100,7 @@ def test_a_report_that_fails_every_night(run: Run, monkeypatch: pytest.MonkeyPat
     }
     assert "**Failed**" in summary(report)
     assert "commvault.plans" in summary(report)
+    assert not {v for v in values() if v in json.dumps(report) + summary(report)}
 
 
 def test_a_wrong_link_and_a_wrong_finding_are_noticed(
@@ -123,3 +135,12 @@ def test_nothing_to_count_is_no_success() -> None:
 def test_impossible_nights_start_nothing(run: Run, count: int) -> None:
     with pytest.raises(ValueError, match="night"):
         run(count)
+
+
+def test_nothing_outside_the_temporary_folder_is_opened(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    assert below_temporary(tmp_path / "run" / "postgres") == [tmp_path / "run"]
+    assert below_temporary(tmp_path) == []
+    assert below_temporary(Path("/srv/elsewhere/postgres")) == []
