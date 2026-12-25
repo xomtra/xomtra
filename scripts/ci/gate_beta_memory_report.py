@@ -119,7 +119,7 @@ def step_problems(result: dict[str, Any], limit: int | None) -> list[str]:
     if not (result.get("catalog") or {}).get("entities"):
         problems.append("nightly analysis without a fresh entity profile")
     outside = result.get("outside_temperature") or {}
-    if "hours" not in outside:
+    if not outside.get("hours"):
         problems.append(f"outside temperature not measured: {outside}")
     if "anomalies" not in result:
         problems.append("nightly analysis without anomalies")
@@ -144,7 +144,7 @@ def night_problems(host: dict[str, Any], runs: list[dict[str, Any]]) -> list[str
             problems.append(f"nightly analysis out of memory: {result}")
         else:  # the keys the worker records (worker.py); missing means unmeasured
             window = (result.get("correlations") or [{}])[0].get("window") or {}
-            missing = [k for k in ("peak_rss_mib", "phase_peak_rss_mib") if k not in result]
+            missing = [k for k in ("peak_rss_mib", "phase_peak_rss_mib") if not result.get(k)]
             missing += [f"window.{k}" for k in ("window_days", "budget_mib") if k not in window]
             if missing:
                 problems.append(f"nightly analysis without {', '.join(missing)}: unmeasured")
@@ -320,6 +320,8 @@ def main(argv: list[str]) -> int:
     text = markdown(result)
     (out / "summary.md").write_text(text)
     print(text)
+    if result["record_only"] and result["problems"]:
+        print("::warning::Gate β point 3, load growth: the night did not succeed (no verdict)")
     return 0 if result["passed"] or result["record_only"] else 1
 
 

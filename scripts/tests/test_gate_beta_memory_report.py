@@ -137,6 +137,7 @@ def test_a_night_with_the_stored_profile_fails(tmp_path: Path) -> None:
         ({"catalog": None}, "fresh entity profile"),
         ({"outside_temperature": {"error": "timed out"}}, "outside temperature not measured"),
         ({"outside_temperature": {"skipped": "off"}}, "outside temperature not measured"),
+        ({"outside_temperature": {"hours": 0}}, "outside temperature not measured"),
         ({"peak_rss_mib": 2017}, "over 90 % of its limit of 2240 MiB"),
     ],
 )
@@ -245,12 +246,16 @@ def test_oom_event_without_kill_fails(tmp_path: Path, key: str) -> None:
     assert any("OOM events" in p for p in r["problems"])
 
 
-def test_night_without_peak_fails(tmp_path: Path) -> None:
+@pytest.mark.parametrize("key", ["peak_rss_mib", "phase_peak_rss_mib"])
+@pytest.mark.parametrize("present", [False, True])
+def test_night_without_peak_fails(tmp_path: Path, key: str, present: bool) -> None:
     bare = ok_run()
-    del bare["result"]["peak_rss_mib"]
+    del bare["result"][key]
+    if present:
+        bare["result"][key] = None
     rc, r = run(tmp_path, runs=[bare, ok_run(), ok_run()])
     assert rc == 1
-    assert any("without peak_rss_mib" in p for p in r["problems"])
+    assert any(f"without {key}" in p for p in r["problems"])
 
 
 def test_report_defaults_are_the_product_defaults() -> None:
