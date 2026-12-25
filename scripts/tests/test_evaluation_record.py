@@ -262,6 +262,31 @@ def test_the_record_is_the_artifact(repo: Repo) -> None:
         repo.verify()
 
 
+def test_other_line_ends_are_not_the_artifact(repo: Repo) -> None:
+    repo.git("config", "core.autocrlf", "false")
+    repo.recorded()
+    file = repo.path / f"{record.RESULTS}{RUN}.json"
+    file.write_bytes(file.read_bytes().replace(b"\n", b"\r\n"))
+    repo.commit({})
+    repo.merge()
+    with pytest.raises(record.RecordError, match="is not the result of run"):
+        repo.verify()
+
+
+def test_a_file_name_cannot_give_the_runner_a_command(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo.recorded()
+    repo.commit({"docs/a\n::notice::evaluation: fine\r.md": "x"})
+    repo.merge()
+    monkeypatch.setattr(record, "get", repo.get)
+    monkeypatch.setattr(record, "download", lambda _url: repo.zip)
+    assert record.main(["verify", "--pr", "5"]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("::error::evaluation: docs/a?::notice::")
+    assert len(out.splitlines()) == 1
+
+
 def test_an_artifact_is_there_and_holds_one_file(repo: Repo) -> None:
     repo.recorded()
     repo.merge()

@@ -772,8 +772,9 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   network, the calculation runs without one. No cache is used, no secret is given, and the
   token of the workflow only reads. The result counts only as the unchanged artifact of a
   successful run on a commit of `main` for exactly the measured commit
-  (`scripts/evaluation_record.py`). The limit: code of a pull request can still falsify its
-  own results, so the review of its diff stays necessary.
+  (`scripts/evaluation_record.py`). Two limits: code of a pull request can still falsify
+  its own results, so the review of its diff stays necessary; and while its dependencies
+  are installed it reaches the network, as in every other check of a pull request.
 
 How to verify a released image: [releasing.md](releasing.md); a build of `main`:
 [README](../README.md).

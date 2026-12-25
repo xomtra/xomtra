@@ -82,13 +82,16 @@ def download(url: str) -> bytes:
     return _request(url)
 
 
-def git(*args: str) -> str:
+def git_bytes(*args: str) -> bytes:
     return subprocess.run(  # noqa: S603 - fixed program, no shell
         ["git", *args],  # noqa: S607
         check=True,
         capture_output=True,
-        text=True,
     ).stdout
+
+
+def git(*args: str) -> str:
+    return git_bytes(*args).decode()
 
 
 def git_fails(*args: str) -> bool:
@@ -233,8 +236,8 @@ def verify(
         raise RecordError(f"run {run_id} failed before it was started again")
     commit = title[2]
 
-    text = git("show", f"HEAD:{record}")
-    if text.encode() != _artifact(fetch, load, run_id):
+    text = git_bytes("show", f"HEAD:{record}")
+    if text != _artifact(fetch, load, run_id):
         raise RecordError(f"{record} is not the result of run {run_id}")
     result = json.loads(text)
     expected = {
@@ -303,7 +306,8 @@ def main(argv: list[str]) -> int:
             return 0
         plan(get, args.pr, args.commit, trial=args.trial)
     except RecordError as e:
-        print(f"::error::evaluation: {e}")
+        # a file name of the branch must not start a line, which could be a command
+        print("::error::evaluation: " + "".join(c if c.isprintable() else "?" for c in str(e)))
         return 1
     return 0
 
