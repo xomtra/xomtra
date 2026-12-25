@@ -668,3 +668,116 @@ def test_a_conflict_with_the_base_is_an_answer_not_a_crash(repo: Repo) -> None: 
     repo.merge()
     with pytest.raises(record.RecordError, match="does not merge into the base"):
         repo.verify()
+
+
+# ---- the record as bytes, and what reaches the log -----------------------------------
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda b: b.replace(b"\n", b"\r\n"),
+        lambda b: b.replace(b"\n", b"\r"),
+        lambda b: b.replace(b"\n", b"\r\n", 1),
+        lambda b: b"\xef\xbb\xbf" + b,
+        lambda b: b.decode().encode("utf-16"),
+        lambda b: b + b"\n",
+        lambda b: b" " + b,
+        lambda b: b + b"\0",
+        lambda b: b + b"\xff",
+        lambda b: b[:-1],
+        lambda _b: b"",
+    ],
+    ids=[
+        "crlf",
+        "cr",
+        "one crlf",
+        "bom",
+        "utf-16",
+        "last line",
+        "space",
+        "nul",
+        "no text",
+        "cut off",
+        "empty",
+    ],
+)
+def test_the_record_is_the_artifact_byte_by_byte(repo: Repo, change: Any) -> None:  # noqa: F811
+    repo.recorded()
+    file = repo.path / f"{record.RESULTS}{RUN}.json"
+    file.write_bytes(change(file.read_bytes()))
+    repo.commit({})
+    repo.merge()
+    refused(repo, "is not the result of run")
+
+
+def answer(repo: Repo, monkeypatch: pytest.MonkeyPatch, *args: str) -> int:  # noqa: F811
+    monkeypatch.setattr(record, "get", repo.get)
+    monkeypatch.setattr(record, "download", lambda _url: repo.zip)
+    return record.main([*args])
+
+
+# what ends a line for the runner, a terminal or a viewer of the log
+ENDS = ["\n", "\r", "\r\n", "\x0b", "\x0c", "\x1b[2K", "\x85", "\u2028", "\u2029"]
+
+
+@pytest.mark.parametrize("end", ENDS, ids=ascii)
+@pytest.mark.parametrize("command", ["verify", "plan"])
+def test_no_file_name_starts_a_line_of_the_log(
+    repo: Repo,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    end: str,
+) -> None:
+    name = f"packages/hacore/src/hacore/rules/příklad{end}::notice::fine{end}.toml"
+    if command == "verify":
+        repo.recorded()
+        repo.commit({name: "x\n"})
+        repo.merge()
+        code = answer(repo, monkeypatch, "verify", "--pr", "5")
+    else:  # a name on main, in the refusal of the plan
+        repo.on_main({name: "x\n"})
+        repo.git("checkout", "-q", "main")
+        code = answer(repo, monkeypatch, "plan", "--pr", "5", "--commit", repo.head)
+    out = capsys.readouterr().out
+    assert code == 1
+    assert len(out.splitlines()) == 1
+    assert out.startswith("::error::evaluation: ")
+    assert "příklad?" in out  # still tells which file
+    assert out.removesuffix("\n").isprintable()
+
+
+def test_the_name_of_a_record_does_not_start_a_line_either(
+    repo: Repo,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repo.commit({f"{record.RESULTS}1\n::notice::fine\n.json": "{}"})
+    repo.merge()
+    assert answer(repo, monkeypatch, "verify", "--optional", "--pr", "5") == 1
+    assert len(capsys.readouterr().out.splitlines()) == 1
+
+
+def test_a_file_name_that_is_no_text_never_passes(repo: Repo) -> None:  # noqa: F811
+    repo.recorded()
+    Path(os.fsdecode(os.fsencode(repo.path) + b"/docs/\xff\n::notice::fine")).write_text("x")
+    repo.commit({})
+    repo.merge()
+    with pytest.raises((record.RecordError, UnicodeDecodeError)) as error:
+        repo.verify()
+    assert "::notice::" not in str(error.value)
+
+
+def test_the_answer_of_a_genuine_record_is_one_line(
+    repo: Repo,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repo.recorded()
+    repo.merge()
+    assert answer(repo, monkeypatch, "verify", "--pr", "5") == 0
+    out = capsys.readouterr().out
+    assert out == (
+        f"::notice::evaluation: run {RUN} measured {repo.head} for #5, every condition holds\n"
+    )
