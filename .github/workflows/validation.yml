@@ -201,6 +201,7 @@ jobs:
           done
       - name: False change points on daily levels without a change (ADR 165)
         run: |
+          set -o pipefail
           uv run python -m hacore.public.change_null --data "$RUNNER_TEMP/ideal" \
             --criteria docs/evaluation/change-points-criteria.toml | tee change-null.jsonl
           { echo "### False change points, IDEAL weeks in a random order"; echo '```json'; cat change-null.jsonl; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

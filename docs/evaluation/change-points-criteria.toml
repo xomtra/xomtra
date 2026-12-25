@@ -3,7 +3,7 @@
 # Merged before the change of the calculation they judge and not changed with it.
 series = 455       # series of a home, as on a large installation
 homes = 40
-first_seed = 3000
+first_seed = 4000  # not measured with the corrected calculation before this file is merged
 
 [[history]]
 days = 90

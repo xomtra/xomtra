@@ -9,7 +9,8 @@ permutation test assumes.
 
 The criteria (days of history, homes, the most false change points allowed) are read from
 ``docs/evaluation/change-points-criteria.toml`` and are merged before the change they
-judge. ``--check`` fails when a limit is exceeded. Only aggregate counts are printed.
+judge. ``--check`` fails when a limit is exceeded
+or no series was tested. Only aggregate counts are printed.
 """
 
 from __future__ import annotations
@@ -53,6 +54,8 @@ def daily_levels(houses: list[House]) -> list[FloatArray]:
 def home(levels: list[FloatArray], days: int, series: int, rng: np.random.Generator) -> corr.Grid:
     """A home of ``series`` channels with ``days`` of history each and no change."""
     weeks = SPAN_DAYS // WEEK
+    if not 0 < days <= weeks * WEEK:
+        raise ValueError(f"days of history must be 1 to {weeks * WEEK}, not {days}")
     values = np.empty((days, series))
     for j in range(series):
         x = levels[int(rng.integers(len(levels)))]
@@ -82,15 +85,16 @@ def false_change_points(
 
 def summarise(counts: list[tuple[int, int]], limit: float | None) -> dict[str, Any]:
     false = [n for n, _ in counts]
+    tested = sum(t for _, t in counts)
     mean = float(np.mean(false))
     return {
         "homes": len(counts),
-        "tested": sum(t for _, t in counts),
+        "tested": tested,
         "false": sum(false),
         "false_per_home": round(mean, 3),
         "most_in_a_home": max(false),
         "limit": limit,
-        "passed": None if limit is None else mean <= limit,
+        "passed": None if limit is None else tested > 0 and mean <= limit,
     }
 
 

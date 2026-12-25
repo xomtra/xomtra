@@ -558,12 +558,14 @@ model that generates them.
 The criteria are merged before the change of the calculation they judge, in
 [`evaluation/change-points-criteria.toml`](evaluation/change-points-criteria.toml): at
 most **2 false change points per home** on average with 90 days of history (40 homes,
-seeds 3000-3039). With 60 and 45 days the number is reported without a limit.
+seeds 4000-4039). With 60 and 45 days the number is reported without a limit.
 
 **The limit was raised after a measurement.** It was first set to 1, from 0.81 on 16
 homes. On the 40 homes the corrected calculation of ADR 165 gave 1.23, so it did not meet
 that limit, and the maintainer raised it to 2 (2026-12-25), the limit the correction had
-been designed with. The result is therefore not a confirmation on unseen data.
+been designed with. The table shows that measurement, on seeds 3000-3039. It is not a
+confirmation, so the decisive measurement uses the new seeds 4000-4039: the corrected
+calculation is not run on them before the criteria are merged.
 
 | Days of history | False per home, at commit `943435a` | Corrected calculation (ADR 165, not merged) |
 |---|---|---|
@@ -572,7 +574,7 @@ been designed with. The result is therefore not a confirmation on unseen data.
 | 45 | 22.6 | 2.10 |
 
 The nightly workflow reports the numbers. The change of the calculation adds `--check`,
-which fails above the limit.
+which fails above the limit or when no series was tested.
 
 ```sh
 uv run python -m hacore.public.change_null --data /tmp/ideal \
