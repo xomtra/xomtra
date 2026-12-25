@@ -508,19 +508,33 @@ After a failure at most two fixes are allowed, each followed by a new measuremen
 load; then the owner decides. If the add-on fails load a, the point is not met, and only a
 new decision of the owner can set a smaller supported size.
 
-**First run (2026-12-25, `fe44066`): the criteria were met, but not accepted as the result.**
-Peak of the analysis in the three nights, and the most the criteria allow:
+**First run (2026-12-25, `fe44066`):** every night met the criteria, but in compose with
+load a the peak climbed (1,334 / 1,620 / 1,895 MiB), and three nights cannot tell a climb
+from chance. Load a was therefore measured again with eight nights, each of which had to
+meet the criteria, and with the peak of every step in the report.
 
-| Edition | Load | Nights 1 / 2 / 3 (MiB) | Allowed (MiB) |
-|---|---|---|---|
-| add-on | a | 831 / 823 / 827 | 855 |
-| add-on | b | 693 / 683 / 678 | 855 |
-| compose | a | 1,334 / 1,620 / 1,895 | 2,016 |
-| compose | b | 1,464 / 1,464 / 1,435 | 2,016 |
+**Second run (2026-12-25, `5c64123`): the point is met for both editions.** Every night
+succeeded without an OOM kill or a repeated step. The report of this commit still expected
+three nights of load a and named that as the only problem; it was corrected afterwards.
 
-In compose with load a the peak climbed by about 280 MiB each night; the next night could
-have been over the limit. Load a is therefore measured again with eight nights, each of
-which must meet the criteria, and with the peak of every step in the report.
+| Edition | Load | Nights | Peak of the analysis (MiB) | Allowed (MiB) | Highest step | Window (days) |
+|---|---|---|---|---|---|---|
+| add-on | a | 8 | 806–831 | 855 | anomalies 829 | 30 |
+| add-on | b | 3 | 669–695 | 855 | anomalies 669 | 30 |
+| compose | a | 8 | 1,598–1,897 | 2,016 | correlations 1,853 | 30 |
+| compose | b | 3 | 1,431–1,467 | 2,016 | correlations 1,235 | 270 |
+| add-on | growth | 1 | 838 | no verdict | anomalies 765 | 30 |
+| compose | growth | 1 | 2,003 | no verdict | correlations 2,003 | 30 |
+
+- The peak does not climb: in compose the eight nights were 1,735, 1,876, 1,847, 1,863,
+  1,767, 1,598, 1,861 and 1,897 MiB. It varies by up to 300 MiB on the same data, mostly in
+  the correlations; the cause was not examined.
+- The margin of the add-on is small (24 MiB below the 90 %), but steady. With twice the
+  states the add-on stayed at the same peak, compose came close to the 90 % (1,339 MiB in
+  the first run, 2,003 MiB in the second).
+- Outside the criteria: in the add-on with load a the rest of the container took up to
+  907 MiB during a night. With the margin of 25 % that is a reserve of 1,134 MiB, more than
+  the default of 832 MiB. The emulated host had room for it and no process was stopped.
 
 ### DuckDB limit of the nightly analysis on IDEAL (2026-12-24, ADR 164)
 

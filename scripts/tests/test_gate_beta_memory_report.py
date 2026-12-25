@@ -4,6 +4,8 @@ running out of memory, and reports the reserves of point 7c from the samples."""
 from __future__ import annotations
 
 import json
+import re
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -169,6 +171,15 @@ def test_the_addon_is_held_to_its_budget(tmp_path: Path) -> None:
     for peak, code in ((855, 0), (856, 1)):
         night["result"]["peak_rss_mib"] = peak
         assert run(tmp_path, host=host, runs=[night] * 3)[0] == code
+
+
+def test_the_workflow_runs_the_nights_the_report_expects() -> None:
+    points = runpy.run_path(str(SCRIPT))["GATE_POINTS"]
+    workflow = SCRIPT.parents[2] / ".github/workflows/gate-beta-memory.yml"
+    (line,) = re.findall(r"^ +RUNS: (.+)$", workflow.read_text(), re.MULTILINE)
+    nights = dict(re.findall(r"matrix\.load == '(\w+)' && '(\d+)'", line))
+    nights["b"] = re.findall(r"\|\| '(\d+)' \}\}$", line)[0]
+    assert nights == {load: str(point["runs"]) for load, point in points.items()}
 
 
 def test_growth_is_recorded_without_a_verdict(tmp_path: Path) -> None:

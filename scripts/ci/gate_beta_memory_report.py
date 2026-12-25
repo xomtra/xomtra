@@ -33,7 +33,7 @@ RETRY_TRIGGER = "retry-out-of-memory"
 SAME_NIGHT_TRIGGERS = frozenset({RETRY_TRIGGER, "stored-catalog"})
 # The loads of ADR 164 point 8; another size or fewer nights is no evidence.
 GATE_POINTS = {
-    "a": {"series": 870, "days": 90, "runs": 3},
+    "a": {"series": 870, "days": 90, "runs": 8},
     "b": {"series": 1000, "days": 365, "runs": 3},
     "growth": {"series": 870, "days": 90, "runs": 1},
 }
