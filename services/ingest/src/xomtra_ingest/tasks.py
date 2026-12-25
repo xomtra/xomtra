@@ -134,11 +134,16 @@ def analysis_temp_directory() -> Iterator[str | None]:
     if not base:
         yield None
         return
-    Path(base).mkdir(parents=True, exist_ok=True)
-    for old in Path(base).glob(f"{TEMP_PREFIX}*"):
-        if time.time() - old.stat().st_mtime > TEMP_LEFT_SECONDS:
-            shutil.rmtree(old, ignore_errors=True)
-    path = tempfile.mkdtemp(prefix=TEMP_PREFIX, dir=base)
+    try:
+        Path(base).mkdir(parents=True, exist_ok=True)
+        for old in Path(base).glob(f"{TEMP_PREFIX}*"):
+            if time.time() - old.stat().st_mtime > TEMP_LEFT_SECONDS:
+                shutil.rmtree(old, ignore_errors=True)
+        path = tempfile.mkdtemp(prefix=TEMP_PREFIX, dir=base)
+    except OSError:  # the step reports it in the record of the run
+        logger.exception("No directory of its own for the temporary files of the analysis")
+        yield None
+        return
     try:
         yield path
     finally:

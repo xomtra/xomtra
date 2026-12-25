@@ -494,6 +494,8 @@ def test_a_real_child_hands_over_its_steps_and_the_kind_of_memory() -> None:
         with pytest.raises(isolated.IsolatedJobError) as err:
             isolated.run_isolated(job, None, poll_seconds=0.05)
         assert (err.value.duckdb_memory, err.value.out_of_memory) == (duckdb_memory, out_of_memory)
+        # the full disk, not any other error of the query
+        assert ("max_temp_directory_size" in str(err.value)) == (job is _steps_then_duckdb_disk)
         assert err.value.steps == {"catalog": {"entities": 3}, "outside_temperature": {}}
         assert err.value.phase == "correlations"
 

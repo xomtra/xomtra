@@ -392,6 +392,28 @@ def test_only_a_recent_stored_profile_is_used(monkeypatch: pytest.MonkeyPatch) -
         tasks.require_recent_catalog(now + timedelta(minutes=1))
 
 
+def test_an_unusable_temporary_directory_does_not_stop_the_worker(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "file").write_text("x")
+    settings = _analysis_settings(monkeypatch, "full", 3584, "2GB", "")
+    monkeypatch.setenv("XOMTRA_DUCKDB_TEMP_DIR", str(tmp_path / "file"))
+    with tasks.analysis_temp_directory() as own:
+        assert own is None
+    with tasks.analysis_step(None, str(tmp_path / "file")), pytest.raises(FileExistsError):
+        settings()  # in the child, so the run is recorded as failed
+
+
+def test_both_editions_set_the_temporary_directory() -> None:
+    """Without it the check of the free disk has nothing to check (ADR 164 point 7)."""
+    root = Path(__file__).resolve().parents[3]
+    compose = (root / "deploy/compose/compose.yaml").read_text()
+    daemon = compose.split("\n  dagster-daemon:\n")[1].split("\n  dagster-webserver:\n")[0]
+    assert "XOMTRA_DUCKDB_TEMP_DIR: /data/" in daemon
+    addon = root / "addon/xomtra/rootfs/etc/s6-overlay/s6-rc.d/worker/run"
+    assert "XOMTRA_DUCKDB_TEMP_DIR=/data/" in addon.read_text()
+
+
 @pytest.mark.parametrize(("age", "runs"), [(47, True), (49, False)])
 def test_the_night_checks_the_stored_profile_it_uses(
     monkeypatch: pytest.MonkeyPatch, age: int, runs: bool
