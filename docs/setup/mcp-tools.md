@@ -275,13 +275,21 @@ In `auto` the worker stops the analysis process once its resident memory passes 
 budget (it watches `VmRSS`; no `RLIMIT_AS`, which DuckDB's reserved address space would
 trip). A fixed window runs without this limit, as it is, except when the stored
 settings cannot be read: then the budget of the environment applies in both modes. A run that runs out of memory
-(over the budget, `MemoryError`, or killed like by the kernel's OOM killer) is retried at
-once, one step shorter, also with a fixed window; the retry is the run with the trigger
-`retry-out-of-memory`. There is no second retry, and 30 days cannot get shorter. The
-failed run records the step it was in (`phase`: `catalog`, `outside_temperature`,
-`correlations`, `anomalies`); only the correlations (or a run that died before naming
-a step) are retried, since a shorter
-window does not lower the memory of the other steps. Every run also stores the peak of
+(over the budget, `MemoryError`, killed like by the kernel's OOM killer, or DuckDB at its
+own limit) records the step it was in (`phase`: `catalog`, `outside_temperature`,
+`correlations`, `anomalies`), and that step is repeated once at once (ADR 164), with the
+same window and another DuckDB limit: three quarters of it when the process was over its
+limit (at least 512 MiB), half more when DuckDB itself ran out, but never above your own
+setting. When no other limit can help, as in the add-on with its 512 MB, there is no
+retry. The steps before it are not repeated; the retry is the run with the trigger
+`retry-out-of-memory`. When the correlations end a night out of memory, the next night
+starts one window step shorter, also with a fixed window; 30 days cannot get shorter.
+
+When the entity profile (`catalog`) fails this way for good, the correlations and
+anomalies use the stored one if it is at most 48 hours old (trigger `stored-catalog`), and
+the night counts as failed. A step does not start with less than 2 GiB free on the disk of
+the temporary files (`XOMTRA_DUCKDB_TEMP_DIR`, set in both editions), and may use at most
+half of what is free. Every run also stores the peak of
 each step (`phase_peak_rss_mib`, sampled every second).
 
 In compose the Dagster job `catalog_daily` runs the same steps in a child process with

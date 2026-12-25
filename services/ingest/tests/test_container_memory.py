@@ -5,10 +5,16 @@ limit that ``open_lake`` connects with."""
 from __future__ import annotations
 
 import inspect
+import os
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
+import duckdb
 import pytest
 
 from hacore import lake, memory
@@ -196,6 +202,16 @@ def test_analysis_does_not_run_in_a_small_container(
         settings()
 
 
+def test_a_lowered_analysis_limit_is_logged_once(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(memory, "_reported", set())
+    settings = _analysis_settings(monkeypatch, "full", 2752, "2GB", "")
+    assert [settings().memory_limit for _ in range(3)] == ["576MiB"] * 3
+    lowered = [r for r in caplog.records if "nightly analysis lowered" in r.getMessage()]
+    assert len(lowered) == 1
+
+
 def test_analysis_does_not_run_with_an_unreadable_container_limit(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -233,12 +249,21 @@ def test_shipped_limits_leave_the_analysis_its_overhead(monkeypatch: pytest.Monk
 def _nightly_steps() -> list[str]:
     """The tasks the nightly analysis calls, read from the job itself: a new step gets
     into the test below without anyone adding it."""
-    return re.findall(r"\btasks\.(\w+)\(", inspect.getsource(worker.JOBS["catalog_daily"]))
+    return re.findall(r"\btasks\.(\w+)\(\s*s\b", inspect.getsource(worker.JOBS["catalog_daily"]))
 
 
 def test_nightly_steps_are_found() -> None:
-    assert {"profile_catalog", "sync_outside_temperature"} <= set(_nightly_steps())
-    assert {"find_correlations", "find_anomalies"} <= set(_nightly_steps())
+    """Every step the job runs is in the test below, whatever arguments it takes."""
+    assert _nightly_steps() == [
+        "profile_catalog",
+        "sync_outside_temperature",
+        "find_correlations",
+        "find_anomalies",
+    ]
+    source = inspect.getsource(worker.JOBS["catalog_daily"])
+    called = set(re.findall(r"\btasks\.(\w+)\(", source))
+    assert called - {"analysis_step", "require_recent_catalog"} == set(_nightly_steps())
+    assert len(worker.ANALYSIS_STEPS) == len(_nightly_steps())
 
 
 @pytest.mark.parametrize("task", _nightly_steps())
@@ -268,3 +293,144 @@ def test_every_analysis_step_connects_with_its_limit(
     with pytest.raises(RuntimeError, match="stop after connect"), tasks.open_lake():
         pass
     assert seen == ["1GiB", "2GB"]
+
+
+@pytest.mark.parametrize(
+    ("used", "duckdb_ran_out", "most", "process", "expected"),
+    [
+        ("1GiB", False, "2GB", 2240, "768MiB"),
+        ("768MiB", False, "2GB", 2240, "576MiB"),
+        ("600MiB", False, "2GB", 2240, "512MiB"),
+        ("512MiB", False, "2GB", 1344, None),
+        ("512MB", False, "512MB", 1024, None),  # the add-on: never raised to 512 MiB
+        ("300MB", False, "300MB", 2240, None),
+        ("1GiB", True, "2GB", 2240, "1408MiB"),  # what the process leaves
+        ("832MiB", True, "2GB", 1664, None),
+        ("1GiB", True, "2GB", None, "1536MiB"),
+        ("600MiB", True, "600MiB", 2240, None),  # the user's own value
+        ("512MB", True, "512MB", 1024, None),
+    ],
+)
+def test_retry_duckdb_limit(
+    used: str, duckdb_ran_out: bool, most: str, process: int | None, expected: str | None
+) -> None:
+    got = memory.retry_duckdb_limit(
+        used, duckdb_ran_out=duckdb_ran_out, most=most, process_mib=process
+    )
+    assert got == expected
+
+
+def test_the_retry_knows_the_users_own_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    def higher(edition: str, general: str, own: str) -> str | None:
+        _analysis_settings(monkeypatch, edition, 3584, general, own)
+        return tasks.analysis_retry_limit(duckdb_ran_out=True, process_mib=2240)
+
+    assert higher("full", "2GB", "1GiB") == "1408MiB"  # the default compose sets
+    assert higher("full", "2GB", "900MiB") is None
+    assert higher("full", "768MB", "") is None
+    assert higher("lite", "512MB", "") is None
+
+
+# ---- disk and stored profile (ADR 164 points 6 and 7) ---------------------------------
+
+
+@pytest.mark.parametrize(
+    ("free", "expected"),
+    [(40_000, "8GB"), (6000, "3000MiB"), (2048, "1024MiB"), (2047, None), (0, None)],
+)
+def test_a_step_spills_at_most_half_of_the_free_disk(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, free: int, expected: str | None
+) -> None:
+    settings = _analysis_settings(monkeypatch, "full", 3584, "2GB", "")
+    monkeypatch.setattr(tasks.shutil, "disk_usage", lambda _p: SimpleNamespace(free=free * 2**20))
+    with tasks.analysis_step("768MiB", str(tmp_path / "run")):
+        if expected is None:
+            with pytest.raises(memory.AnalysisDiskError, match="2048 MiB"):
+                settings()
+            return
+        got = settings()
+    assert got.max_temp_directory_size == expected
+    assert (got.memory_limit, got.temp_directory) == ("768MiB", str(tmp_path / "run"))
+
+
+def test_the_temporary_directory_of_a_run_is_removed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("XOMTRA_DUCKDB_TEMP_DIR", str(tmp_path))
+    left, live = tmp_path / "xomtra-analysis-left", tmp_path / "xomtra-analysis-live"
+    foreign = tmp_path / "analysis-of-another-tool"
+    for d in (left, live, foreign):
+        d.mkdir()
+        (d / "spill").write_text("x")
+    os.utime(left, (1, 1))  # a container stopped long ago
+    os.utime(foreign, (1, 1))
+    with tasks.analysis_temp_directory() as own:
+        assert own is not None
+        (Path(own) / "spill").write_text("x")  # a killed child leaves its files
+        assert not left.exists()
+    assert sorted(p.name for p in tmp_path.iterdir()) == [foreign.name, live.name]
+
+
+def test_only_a_recent_stored_profile_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    con = duckdb.connect()
+    con.execute("ATTACH ':memory:' AS lake")
+
+    @contextmanager
+    def lake_of_the_test() -> Iterator[duckdb.DuckDBPyConnection]:
+        yield con
+
+    monkeypatch.setattr(tasks, "open_lake", lake_of_the_test)
+    now = datetime(2026, 6, 3, 4, tzinfo=UTC)
+    with pytest.raises(tasks.StoredCatalogError, match="no stored"):
+        tasks.require_recent_catalog(now)
+    con.execute(
+        "INSERT INTO lake.catalog.entity (entity_id, profiled_at) VALUES ('sensor.a', $t)",
+        {"t": now - timedelta(hours=48)},
+    )
+    tasks.require_recent_catalog(now)
+    with pytest.raises(tasks.StoredCatalogError, match="too old"):
+        tasks.require_recent_catalog(now + timedelta(minutes=1))
+
+
+def test_an_unusable_temporary_directory_does_not_stop_the_worker(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "file").write_text("x")
+    settings = _analysis_settings(monkeypatch, "full", 3584, "2GB", "")
+    monkeypatch.setenv("XOMTRA_DUCKDB_TEMP_DIR", str(tmp_path / "file"))
+    with tasks.analysis_temp_directory() as own:
+        assert own is None
+    with tasks.analysis_step(None, str(tmp_path / "file")), pytest.raises(FileExistsError):
+        settings()  # in the child, so the run is recorded as failed
+
+
+def test_both_editions_set_the_temporary_directory() -> None:
+    """Without it the check of the free disk has nothing to check (ADR 164 point 7)."""
+    root = Path(__file__).resolve().parents[3]
+    compose = (root / "deploy/compose/compose.yaml").read_text()
+    daemon = compose.split("\n  dagster-daemon:\n")[1].split("\n  dagster-webserver:\n")[0]
+    assert "XOMTRA_DUCKDB_TEMP_DIR: /data/" in daemon
+    addon = root / "addon/xomtra/rootfs/etc/s6-overlay/s6-rc.d/worker/run"
+    assert "XOMTRA_DUCKDB_TEMP_DIR=/data/" in addon.read_text()
+
+
+@pytest.mark.parametrize(("age", "runs"), [(47, True), (49, False)])
+def test_the_night_checks_the_stored_profile_it_uses(
+    monkeypatch: pytest.MonkeyPatch, age: int, runs: bool
+) -> None:
+    con = duckdb.connect()
+    con.execute("ATTACH ':memory:' AS lake")
+    tasks.catalog.ensure_schema(con)
+    con.execute(
+        "INSERT INTO lake.catalog.entity (entity_id, profiled_at) VALUES ('sensor.a', $t)",
+        {"t": datetime.now(UTC) - timedelta(hours=age)},
+    )
+    monkeypatch.setattr(tasks, "open_lake", lambda: nullcontext(con))
+    ran: list[str] = []
+    for name in _nightly_steps():
+        monkeypatch.setattr(tasks, name, lambda *_a, _n=name, **_k: ran.append(_n))
+    plan = worker.NightPlan(first="outside_temperature", stored_catalog=True)
+    with nullcontext() if runs else pytest.raises(tasks.StoredCatalogError, match="too old"):
+        worker.JOBS["catalog_daily"](IngestSettings(edition="full"), plan)  # type: ignore[call-arg]
+    analyses = ["find_correlations", "find_anomalies"] if runs else []
+    assert ran == ["sync_outside_temperature", *analyses]

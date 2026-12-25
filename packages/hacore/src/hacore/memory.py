@@ -48,6 +48,9 @@ DEFAULT_ANALYSIS_DUCKDB = "1GiB"
 ANALYSIS_OVERHEAD_MIB = 832
 MIN_ANALYSIS_DUCKDB_MIB = 512
 
+# DuckDB may spill at most half of the free disk; with less free than this, no step starts.
+MIN_FREE_DISK_MIB = 2048
+
 _reported: set[tuple[str, int]] = set()  # lowered DuckDB limits already logged
 
 
@@ -201,6 +204,9 @@ def analysis_duckdb_limit(general: str, own: str, process_mib: int | None) -> st
         )
     if _size_mib(chosen) <= room:
         return chosen
+    if (f"analysis {chosen}", room) in _reported:  # every step asks
+        return f"{room}MiB"
+    _reported.add((f"analysis {chosen}", room))
     logger.warning(
         "DuckDB memory limit of the nightly analysis lowered from %s to %sMiB: its process "
         "may use %s MiB and keeps %s MiB for the rest (ADR 164)",
@@ -210,6 +216,37 @@ def analysis_duckdb_limit(general: str, own: str, process_mib: int | None) -> st
         ANALYSIS_OVERHEAD_MIB,
     )
     return f"{room}MiB"
+
+
+def retry_duckdb_limit(
+    used: str, *, duckdb_ran_out: bool, most: str, process_mib: int | None
+) -> str | None:
+    """The DuckDB limit for the one retry of a step that ran out of memory (ADR 164 point
+    5), None when no other limit can help. The process was over its limit: three quarters
+    of ``used``, at least the minimum. DuckDB itself ran out: half more, at most what the
+    process leaves and never above ``most``, the user's own setting."""
+    before = _size_mib(used)
+    if not duckdb_ran_out:
+        lower = max(int(before * 0.75) // 64 * 64, MIN_ANALYSIS_DUCKDB_MIB)
+        return f"{lower}MiB" if lower < before else None
+    room = float("inf") if process_mib is None else process_mib - ANALYSIS_OVERHEAD_MIB
+    higher = int(min(before * 1.5, room, _size_mib(most)))
+    return f"{higher}MiB" if higher > before else None
+
+
+class AnalysisDiskError(RuntimeError):
+    """Too little free disk for a step of the nightly analysis (ADR 164 point 7)."""
+
+
+def temp_size_limit(configured: str, free_mib: int) -> str:
+    """How much DuckDB may spill in a step of the nightly analysis."""
+    if free_mib < MIN_FREE_DISK_MIB:
+        raise AnalysisDiskError(
+            f"the step of the nightly analysis does not run: {free_mib} MiB free on the disk "
+            f"of the temporary files, it needs {MIN_FREE_DISK_MIB} MiB"
+        )
+    half = free_mib // 2
+    return configured if _size_mib(configured) <= half else f"{half}MiB"
 
 
 def startup_warnings(

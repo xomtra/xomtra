@@ -239,10 +239,6 @@ def choose(
 # ---- safeguard from the nightly runs (ADR 078 points 4 and 6) ------------------------
 
 
-class NoShorterWindow(RuntimeError):  # noqa: N818 - a reason, not a failure of the code
-    """The retry after running out of memory cannot get shorter: it would repeat the run."""
-
-
 LOW_SHARE = 0.60  # peak under 60 % of the budget ...
 RAISE_NIGHTS = 7  # ... this many nights in a row: one step up
 
@@ -258,6 +254,7 @@ class PastRun:
     after_oom: bool = False  # the window above it ran out of memory
 
 
+# In the records of releases before ADR 164, whose retry shortened the window.
 RETRY_REASON = "retry after running out of memory"
 STARTED_SHORTER_REASON = "the last nights ran out of memory: started shorter"
 # A successful run with one of these reasons ran below a window that ran out of memory.
