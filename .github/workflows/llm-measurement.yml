@@ -109,6 +109,10 @@ jobs:
             if [ -s "$name" ]; then files+=("$name"); fi
           done
           if [ "${#files[@]}" -eq 0 ]; then echo "nothing was asked"; exit 0; fi
+          # openssl takes an empty one too, and everybody could open the artifact.
+          if [ "${#PASSPHRASE}" -lt 32 ]; then
+            echo "::error::without MEASUREMENT_PASSPHRASE nothing leaves the runner"; exit 1
+          fi
           tar -c "${files[@]}" | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt \
             -pass env:PASSPHRASE -out "$RUNNER_TEMP/measurement.tar.enc"
           sha256sum "$RUNNER_TEMP/measurement.tar.enc" | cut -d' ' -f1

@@ -366,3 +366,23 @@ def test_the_artifact_is_encrypted(tmp_path: Path) -> None:
     readme = (Path(measure.__file__).parent / "README.md").read_text("utf-8")
     (line,) = [x for x in readme.splitlines() if x.startswith("openssl enc -d")]
     assert b"the paid answer" in bash(f"{line} -pass env:PASSPHRASE | tar -xO").stdout
+
+
+@pytest.mark.parametrize("phrase", ["", "x" * 31])
+def test_what_a_plan_left_is_not_kept_under_an_empty_passphrase(
+    tmp_path: Path, phrase: str
+) -> None:
+    """Without pay no step before asks for one, and openssl would take it."""
+    (step,) = [s for s in JOB["steps"] if s.get("name") == "Encrypt the record"]
+    folder, output = tmp_path / "measurement", tmp_path / "output"
+    folder.mkdir()
+    (folder / "log.txt").write_text("client-7")
+    env = {"PATH": os.environ["PATH"], "RUNNER_TEMP": str(tmp_path), "GITHUB_OUTPUT": str(output)}
+    done = subprocess.run(  # noqa: S603
+        ["bash", "-e", "-c", step["run"]],  # noqa: S607
+        env=env | {"PASSPHRASE": phrase}, capture_output=True, check=False,
+    )  # fmt: skip
+    assert done.returncode == 1
+    assert b"nothing leaves the runner" in done.stdout
+    assert not output.exists()
+    assert not (tmp_path / "measurement.tar.enc").exists()
