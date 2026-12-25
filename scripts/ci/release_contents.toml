@@ -251,6 +251,7 @@ files = [
   "hacore/migrations/audit/0016_answer_profiles.sql",
   "hacore/migrations/audit/0017_voice_answers.sql",
   "hacore/migrations/audit/0018_news_count_opt_in.sql",
+  "hacore/migrations/audit/0019_data_freshness.sql",
   "hacore/migrations/audit/R_audit_retention.sql",
   "hacore/migrations/lake.py",
   "hacore/migrations/ops/0001_baseline.sql",

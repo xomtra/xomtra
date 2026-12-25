@@ -671,7 +671,18 @@
    "The URL to copy": "URL ke zkopírování",
    "Within an hour, reload this page and enter the code in the card on top.": "Do hodiny obnov tuto stránku a zadej kód v kartě nahoře.",
    "Access xomtra MCP from your LAN (Claude Desktop, Claude Code, scripts)": "Přístup k MCP xomtry z místní sítě (Claude Desktop, Claude Code, skripty)",
-   "AI assistant, xomtra and Entra ID": "AI asistent, xomtra a Entra ID"
+   "AI assistant, xomtra and Entra ID": "AI asistent, xomtra a Entra ID",
+   "Last processed state change": "Poslední zpracovaná změna stavu",
+   "Last processed hourly statistic": "Poslední zpracovaná hodinová statistika",
+   "Last analysis": "Poslední analýza",
+   "Catalog profiled": "Katalog profilován",
+   "not yet": "zatím ne",
+   "older than 14 days": "starší než 14 dní",
+   "older than 60 days": "starší než 60 dní",
+   "The data are not current.": "Data nejsou aktuální.",
+   "New data from Home Assistant are not processed.": "Nová data z Home Assistantu se nezpracovávají.",
+   "The nightly analysis did not run.": "Noční analýza neproběhla.",
+   "What to do": "Co dělat"
   },
   "de": {
    "(max 300)": "(max. 300)",
@@ -1292,7 +1303,18 @@
    "The URL to copy": "Die URL zum Kopieren",
    "Within an hour, reload this page and enter the code in the card on top.": "Lade diese Seite innerhalb einer Stunde neu und gib den Code in der Karte oben ein.",
    "Access xomtra MCP from your LAN (Claude Desktop, Claude Code, scripts)": "Zugriff auf xomtra MCP aus deinem LAN (Claude Desktop, Claude Code, Skripte)",
-   "AI assistant, xomtra and Entra ID": "KI-Assistent, xomtra und Entra ID"
+   "AI assistant, xomtra and Entra ID": "KI-Assistent, xomtra und Entra ID",
+   "Last processed state change": "Letzte verarbeitete Zustandsänderung",
+   "Last processed hourly statistic": "Letzte verarbeitete Stundenstatistik",
+   "Last analysis": "Letzte Analyse",
+   "Catalog profiled": "Katalog profiliert",
+   "not yet": "noch nicht",
+   "older than 14 days": "älter als 14 Tage",
+   "older than 60 days": "älter als 60 Tage",
+   "The data are not current.": "Die Daten sind nicht aktuell.",
+   "New data from Home Assistant are not processed.": "Neue Daten aus Home Assistant werden nicht verarbeitet.",
+   "The nightly analysis did not run.": "Die nächtliche Analyse ist nicht gelaufen.",
+   "What to do": "Was tun"
   },
   "nl": {
    "(max 300)": "(max. 300)",
@@ -1911,7 +1933,18 @@
    "The URL to copy": "De URL om te kopiëren",
    "Within an hour, reload this page and enter the code in the card on top.": "Herlaad deze pagina binnen een uur en voer de code in de kaart bovenaan in.",
    "Access xomtra MCP from your LAN (Claude Desktop, Claude Code, scripts)": "Toegang tot xomtra MCP vanuit je LAN (Claude Desktop, Claude Code, scripts)",
-   "AI assistant, xomtra and Entra ID": "AI-assistent, xomtra en Entra ID"
+   "AI assistant, xomtra and Entra ID": "AI-assistent, xomtra en Entra ID",
+   "Last processed state change": "Laatste verwerkte statuswijziging",
+   "Last processed hourly statistic": "Laatste verwerkte uurstatistiek",
+   "Last analysis": "Laatste analyse",
+   "Catalog profiled": "Catalogus geprofileerd",
+   "not yet": "nog niet",
+   "older than 14 days": "ouder dan 14 dagen",
+   "older than 60 days": "ouder dan 60 dagen",
+   "The data are not current.": "De gegevens zijn niet actueel.",
+   "New data from Home Assistant are not processed.": "Nieuwe gegevens uit Home Assistant worden niet verwerkt.",
+   "The nightly analysis did not run.": "De nachtelijke analyse is niet uitgevoerd.",
+   "What to do": "Wat te doen"
   },
   "pl": {
    "(max 300)": "(maks. 300)",
@@ -2532,7 +2565,18 @@
    "The URL to copy": "URL do skopiowania",
    "Within an hour, reload this page and enter the code in the card on top.": "W ciągu godziny odśwież tę stronę i wpisz kod w karcie na górze.",
    "Access xomtra MCP from your LAN (Claude Desktop, Claude Code, scripts)": "Dostęp do MCP xomtry z sieci lokalnej (Claude Desktop, Claude Code, skrypty)",
-   "AI assistant, xomtra and Entra ID": "Asystent AI, xomtra i Entra ID"
+   "AI assistant, xomtra and Entra ID": "Asystent AI, xomtra i Entra ID",
+   "Last processed state change": "Ostatnia przetworzona zmiana stanu",
+   "Last processed hourly statistic": "Ostatnia przetworzona statystyka godzinowa",
+   "Last analysis": "Ostatnia analiza",
+   "Catalog profiled": "Katalog sprofilowany",
+   "not yet": "jeszcze nie",
+   "older than 14 days": "starsze niż 14 dni",
+   "older than 60 days": "starsze niż 60 dni",
+   "The data are not current.": "Dane nie są aktualne.",
+   "New data from Home Assistant are not processed.": "Nowe dane z Home Assistanta nie są przetwarzane.",
+   "The nightly analysis did not run.": "Nocna analiza nie została wykonana.",
+   "What to do": "Co zrobić"
   }
  },
  "th": {

@@ -56,6 +56,7 @@ def output() -> dict[str, Any]:
             "finding": finding,
             "finding_weekly": [{**finding[0], "week_start": "2025-01-06"}],
             "drift": [],
+            "known": [],
             "analysis_run": [{"finding_type": "correlation", "window_days": 30, "series": 5}],
             "entity": [{"entity_id": "sensor.a", "kind": "measurement"}],
             "report": [{"path": "anomalies.held", "value": 3}],

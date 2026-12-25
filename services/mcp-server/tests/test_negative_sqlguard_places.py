@@ -54,6 +54,7 @@ SENDERS = {
     # ADR 135: fixed statements over the role's own temporary views (and the aggregate
     # time of the run record): the newest time, whether a past row exists, whether any.
     ("freshness.py", "Freshness._one"): {"execute": 4},
+    ("freshness.py", "Freshness._analysis"): {"execute": 2},
     ("reader_filter.py", "_Postgres._run"): {"cursor": 1, "execute": 1},
     ("server.py", "HAStatusSource._stored"): {"cursor": 1, "execute": 1},
     ("sqlguard.py", "_check_tables"): {"sql": 1},
@@ -76,6 +77,7 @@ ENGINE = {
     ("data.py", "duckdb.InvalidInputException"),
     ("data.py", "duckdb.OutOfRangeException"),
     ("data.py", "duckdb.ParserException"),
+    ("data.py", "duckdb.ResourceInUseException"),  # close waits for a read (ADR 135)
     ("data.py", "hacore.lake.LAKE_ALIAS"),
     ("data.py", "hacore.lake.LakeSettings"),
     ("data.py", "hacore.lake.connect"),
@@ -125,6 +127,8 @@ BUILT = {
         "RUN_COLUMNS + RUN_WINDOW_COLUMNS",
         "{', '.join(columns)}",
     ],
+    # ADR 135 part 1b: the upper bound of the run times is a parameter, not text.
+    "_last_run_at": ["datetime.now(UTC) + FUTURE_TOLERANCE"],
     "_states_sql": ["{bucket}"],
     "_statistics_sql": ["{bucket}", "{period}"],
     "_timed": ["{self.query_timeout}"],

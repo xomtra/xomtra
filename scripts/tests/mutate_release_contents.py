@@ -549,8 +549,8 @@ FAULTS = [
     (
         CI,
         "publish does not wait for the add-on",
-        "trivy, contract, addon, upgrade-compose, upgrade-addon]",
-        "trivy, contract, addon, upgrade-compose]",
+        "trivy, contract, addon, upgrade-compose, upgrade-addon,",
+        "trivy, contract, addon, upgrade-compose,",
     ),
     (
         CI,

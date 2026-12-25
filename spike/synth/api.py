@@ -14,6 +14,7 @@ listens on the loopback address and keeps every request in ``requests``.
 
 import json
 import random
+import ssl
 import threading
 import time
 import uuid
@@ -170,7 +171,7 @@ def definition(report: Report) -> dict[str, Any]:
 
 
 @contextmanager
-def serve(api: FakeApi) -> Iterator[FakeApi]:
+def serve(api: FakeApi, tls: ssl.SSLContext | None = None) -> Iterator[FakeApi]:
     """The API on a free port of the loopback address; ``api.url`` is its base."""
 
     class Handler(BaseHTTPRequestHandler):
@@ -195,9 +196,11 @@ def serve(api: FakeApi) -> Iterator[FakeApi]:
             """Nothing: the requests are in ``api.requests``."""
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    if tls:
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
     thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
     thread.start()
-    api.url = f"http://127.0.0.1:{server.server_port}{BASE}"
+    api.url = f"{'https' if tls else 'http'}://127.0.0.1:{server.server_port}{BASE}"
     try:
         yield api
     finally:
