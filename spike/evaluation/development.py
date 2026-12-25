@@ -30,6 +30,10 @@ WHY = (
     'Name the {what}, the event ("failing": its jobs run and fail, or "stopped": no jobs run '
     "any more) and the start of its last completed job."
 )
+# A thing has several names in the data and a set is compared word by word, so a question says
+# which one counts. The same for a value that is graded as one of the options of the question.
+CLIENT = "Answer with the display_name of a client."
+NAME = "Answer with the name, not with the {id}."
 
 
 def at(seconds: float) -> str:
@@ -75,6 +79,10 @@ class QuestionSet:
 
 def compare(new: float, old: float) -> str:
     return "higher" if new > old else "lower" if new < old else "equal"
+
+
+def options(values: Iterable[str]) -> str:
+    return "One of: " + ", ".join(sorted(set(values))) + "."
 
 
 def top(counts: Counter[str]) -> list[str]:
@@ -161,19 +169,20 @@ def backup_questions(made: dict[str, Tables], shape: Shape) -> list[Question]:
     new.add(3, data.name(drop), text, category=compare(later["read_bytes"], old["read_bytes"]))
 
     failures = Counter(data.name(j["client_id"]) for j in data.failed(0, end))
-    text = "Which client has the most failed jobs in all the data? Name all when several share it."
-    new.add(4, "failures", text, ids=top(failures))
+    text = "Which client has the most failed jobs in all the data? Name all when several share it. "
+    new.add(4, "failures", text + CLIENT, ids=top(failures))
     volume: Counter[str] = Counter()
     for job in data.jobs:
         volume[data.name(job["client_id"])] += job.get("written_bytes", 0)
-    new.add(4, "volume", "Which client wrote the most bytes in all the data?", ids=top(volume))
+    text = f"Which client wrote the most bytes in all the data? {CLIENT}"
+    new.add(4, "volume", text, ids=top(volume))
 
     stopped, failing = data.fault("backup_stopped"), data.fault("failure_streak")
     text = f"{now}Did any job of {data.name(stopped)} complete in the last 3 days?"
     new.add(5, data.name(stopped), text, yes=data.last_good(stopped) >= end - 3 * DAY)
     silent = [data.name(c) for c in data.clients if data.last_good(c) < end - 5 * DAY]
-    text = f"{now}Which clients have had no completed job that started in the last 5 days?"
-    new.add(5, "silent", text, ids=sorted(silent))
+    text = f"{now}Which clients have had no completed job that started in the last 5 days? "
+    new.add(5, "silent", text + CLIENT, ids=sorted(silent))
 
     for client, event in ((failing, "failing"), (stopped, "stopped")):
         name = data.name(client)
@@ -259,22 +268,23 @@ def cmdb_questions(made: dict[str, Tables], shape: Shape) -> list[Question]:
     gone = next(i for i in items.values() if i["status"] == "retired" and "fqdn" in i)
     text = f"What is the status of {gone['fqdn']} in the CMDB, active or retired?"
     new.add(2, gone["ci_id"], text, category=gone["status"])
-    text = f"Which operating system does the CMDB have for {active[0]['ci_id']}?"
+    text = f"Which operating system does the CMDB have for {active[0]['ci_id']}? "
+    text += options(i["os"] for i in items.values())
     new.add(2, active[0]["ci_id"], text, category=active[0]["os"])
 
     compare_applications(new, data, cmdb)
 
     sizes = Counter({apps[a]["name"]: len(cmdb.members[a]) for a in running})
-    text = "Which active application needs the most servers? Name all when several share it."
-    new.add(4, "applications", text, ids=top(sizes))
+    text = "Which active application needs the most servers? Name all when several share it. "
+    new.add(4, "applications", text + NAME.format(id="app_id"), ids=top(sizes))
     systems = top(Counter(i["os"] for i in active))
     text = "Which operating system do most active servers in the CMDB have?"
     new.add(4, "items", text, ids=systems)
 
     invalid = sorted(apps[a]["name"] for a in running if state[a] == "invalid")
     text = f"{now}Which active applications have no valid backup? {VALID} Leave out those where "
-    text += "only the address says which client a server is, unless another server decides it."
-    new.add(5, "states", text, ids=invalid)
+    text += "only the address says which client a server is, unless another server decides it. "
+    new.add(5, "states", text + NAME.format(id="app_id"), ids=invalid)
     good = next(a for a in running if state[a] == "valid")
     text = f"{now}Does {apps[good]['name']} have a valid backup? {VALID}"
     new.add(5, good, text, yes=True)

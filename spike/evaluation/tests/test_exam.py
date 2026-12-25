@@ -11,6 +11,7 @@ import pytest
 
 from spike.evaluation import exam
 from spike.evaluation.criteria import load
+from spike.evaluation.development import development
 from spike.evaluation.questions import COUNTED, Question, grade
 from spike.evaluation.tests.test_development import (
     MOST,
@@ -269,3 +270,28 @@ def test_a_smaller_shape_is_not_promised() -> None:
     shape = replace(Shape(), clients=40)
     with pytest.raises((IndexError, ValueError)):
         exam.cmdb_questions(make(shape), shape)
+
+
+# What a set of an answer holds, and the words of the question that say so.
+SAYS = {
+    r"(app|db|file|web|new|renamed)-\d{5}": "display_name",
+    r"application-\d{4}": "not with the app_id",
+    r"plan-\w+": "not with the plan_id",
+    r"CI\d{6}": "(ci_id)",
+    r"\d{4}-\d{2}-\d{2}": "YYYY-MM-DD",
+    r"(Linux|Windows Server) .+": "Which operating system",
+}
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_a_question_says_what_to_answer_with(seed: int) -> None:
+    """N428-1 and 2: a right answer under another name of the same thing would count as wrong."""
+    known = [q for questions in development().values() for q in questions]
+    for question in (*known, *ALL[seed].values()):
+        reply = question.expected.reply
+        for one in reply.ids or ():
+            said = [words for name, words in SAYS.items() if re.fullmatch(name, one)]
+            assert len(said) == 1, one
+            assert said[0] in question.text, question.text
+        if reply.category is not None:
+            assert reply.category in question.text, question.text
