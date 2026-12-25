@@ -8,7 +8,7 @@ the sentence around it is a text node the catalog can match.
 from __future__ import annotations
 
 from hacore import analysis_window
-from hacore.anomalies import AnomalyParams
+from hacore.anomalies import MIN_CHANGE_DAYS, AnomalyParams
 from xomtra_mcp.admin.analysis import Limits
 from xomtra_mcp.admin.html import e
 
@@ -64,8 +64,9 @@ def over_safe_html(estimate_mib: int | None, ram_mib: int | None) -> str:
 
 def limits_html(limits: Limits | None) -> str:
     """The box "Analysis limits" (ADR 078 point 7), only when the long window is shorter
-    than a year or the budget left series out."""
-    if limits is None or not limits.limited:
+    than a year, the budget left series out or the history is too short for change
+    points (ADR 165)."""
+    if limits is None or not (limits.limited or limits.short_for_change_points):
         return ""
     lines = [
         f"Correlations are computed from the last <b>{limits.window_days}</b> days"
@@ -82,7 +83,9 @@ def limits_html(limits: Limits | None) -> str:
     series = limits.series_candidates
     if series is None and limits.series is not None:
         series = limits.series + limits.series_dropped
-    if limits.reason in _SHORTER:
+    if not limits.limited:
+        pass  # shown for the change points only, the window needs no explanation
+    elif limits.reason in _SHORTER:
         lines.append("The last nights ran out of memory, so the window was made shorter.")
     elif limits.mode == "fixed" or (limits.reason and limits.reason not in BUDGET_REASONS):
         lines.append(CONFIGURED)
@@ -90,6 +93,11 @@ def limits_html(limits: Limits | None) -> str:
         lines.append(
             f"A longer window would need more memory for <b>{series}</b> series "
             f"than the analysis may use (budget <b>{e(_mib(limits.budget_mib))}</b>)."
+        )
+    if limits.short_for_change_points:
+        lines.append(
+            f"Change points need <b>{MIN_CHANGE_DAYS}</b> days of history, "
+            "so there is not enough data for them yet."
         )
     if limits.series_dropped and series is not None:
         lines.append(

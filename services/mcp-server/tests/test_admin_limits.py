@@ -64,6 +64,17 @@ def test_the_box_shows_only_when_the_analysis_is_limited() -> None:
     assert "Only the" in limits_html(_limits(window_days=365, series_dropped=1, series=10))
 
 
+def test_the_box_says_when_the_history_is_too_short_for_change_points() -> None:
+    """ADR 165: with less than 42 days an empty list of change points means no data."""
+    text = "Change points need <b>42</b> days of history"
+    full = _limits(window_days=365, reason="fits the budget", history_days=41)
+    assert text in limits_html(full)
+    assert CONFIGURED not in limits_html(full)  # nothing limits the window here
+    assert limits_html(_limits(window_days=365, history_days=42)) == ""
+    assert text not in limits_html(_limits(history_days=None))  # unknown is not short
+    assert "Body zlomu potřebují <b>42</b>" in i18n.translate(limits_html(full), "cs")
+
+
 def test_the_box_names_a_fixed_window_and_nights_out_of_memory() -> None:
     fixed = limits_html(_limits(mode="fixed", reason="fixed window"))
     assert CONFIGURED in fixed

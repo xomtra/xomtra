@@ -318,6 +318,80 @@ def test_change_points_v2_quiet_on_autocorrelated_noise() -> None:
     assert len(ids) <= 3
 
 
+def _daily_grid(daily: an.FloatArray) -> an.corr.Grid:
+    days, n = daily.shape
+    end = END.replace(hour=0)  # whole days in UTC
+    hours = np.array([end - timedelta(hours=days * 24 - i) for i in range(days * 24)])
+    return an.corr.Grid(
+        hours=hours,
+        local_hour=np.array([h.hour for h in hours]),
+        local_dow=np.ones(len(hours)),
+        series=[an.corr.Series(f"sensor.s{j}", "mean", None) for j in range(n)],
+        values=np.repeat(daily, 24, axis=0),
+    )
+
+
+def _ar1_days(days: int, n: int, seed: int) -> an.FloatArray:
+    rng = np.random.default_rng(seed)
+    out = np.zeros((days + 30, n))
+    phi = rng.uniform(0, 0.8, n)
+    for d in range(1, days + 30):
+        out[d] = phi * out[d - 1] + rng.normal(0, 1, n)
+    return out[30:]
+
+
+def test_change_points_v2_survive_series_with_an_outlying_first_day() -> None:
+    """ADR 165: the surrogates of a nearly constant series with an outlying first day
+    contain that day, so its deviation has to as well. Without it a few such series owned
+    the pooled null and no change point of any series passed."""
+    daily = _ar1_days(90, 120, 5)
+    daily[-10:, :5] += 25
+    rng = np.random.default_rng(6)
+    daily[:, -30:] = 1e-3 * rng.normal(size=(90, 30))
+    daily[0, -30:] += rng.uniform(1, 20, 30)
+    found, _ = an.detect_change_points_v2(_daily_grid(daily), an.AnomalyParams(timezone="UTC"))
+    assert {f"sensor.s{j}" for j in range(5)} <= {f["entity_id"] for f in found}
+
+
+def test_change_points_v2_surrogates_fit_a_split_of_their_own() -> None:
+    """ADR 165: the null has the scale of the statistic. The fitted split lowers the
+    deviation of every series, so surrogates that are not fitted give a null that is too
+    small: with 45 days of history these homes without a change got 18 false change
+    points."""
+    false = 0
+    for seed in range(8):
+        grid = _daily_grid(_ar1_days(45, 300, 40 + seed))
+        found, stats = an.detect_change_points_v2(grid, an.AnomalyParams(timezone="UTC"))
+        assert stats["tested"] == 300
+        false += len(found)
+    assert false <= 6
+
+
+def test_refitted_shifts_match_the_statistic_of_a_single_series() -> None:
+    rng = np.random.default_rng(8)
+    v = rng.normal(size=(4, 60))
+    splits = np.arange(30, 54)
+    stats = an._refitted_shifts(v, splits)
+    for row, stat in zip(v, stats, strict=True):
+        shift = [abs(row[k:].mean() - row[:k].mean()) * np.sqrt(k * (60 - k) / 60) for k in splits]
+        k = int(splits[int(np.argmax(shift))])
+        resid = np.concatenate([row[:k] - row[:k].mean(), row[k:] - row[k:].mean()])
+        assert stat == pytest.approx(max(shift) / an._long_run_sd(resid, an._day_ar1(resid)))
+    assert an._refitted_shifts(np.zeros((2, 60)), splits).tolist() == [0.0, 0.0]
+
+
+def test_change_points_v2_need_42_known_days() -> None:
+    daily = _ar1_days(60, 200, 9)
+    daily[-10:, :2] += 40
+    daily[:19, 0] = np.nan  # 41 known days
+    daily[:18, 1] = np.nan  # 42
+    found, stats = an.detect_change_points_v2(_daily_grid(daily), an.AnomalyParams(timezone="UTC"))
+    ids = {f["entity_id"] for f in found}
+    assert "sensor.s0" not in ids
+    assert "sensor.s1" in ids
+    assert (stats["tested"], stats["short_history"]) == (199, 1)
+
+
 def test_anomalies_v2_nearly_constant_series_do_not_own_the_reference() -> None:
     """A sensor stuck at one value with rare jumps has a robust scale near 0 and z in
     the millions. Without the resolution floor and the z cap a few of them made the
