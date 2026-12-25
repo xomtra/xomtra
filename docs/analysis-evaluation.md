@@ -508,6 +508,20 @@ After a failure at most two fixes are allowed, each followed by a new measuremen
 load; then the owner decides. If the add-on fails load a, the point is not met, and only a
 new decision of the owner can set a smaller supported size.
 
+**First run (2026-12-25, `fe44066`): the criteria were met, but not accepted as the result.**
+Peak of the analysis in the three nights, and the most the criteria allow:
+
+| Edition | Load | Nights 1 / 2 / 3 (MiB) | Allowed (MiB) |
+|---|---|---|---|
+| add-on | a | 831 / 823 / 827 | 855 |
+| add-on | b | 693 / 683 / 678 | 855 |
+| compose | a | 1,334 / 1,620 / 1,895 | 2,016 |
+| compose | b | 1,464 / 1,464 / 1,435 | 2,016 |
+
+In compose with load a the peak climbed by about 280 MiB each night; the next night could
+have been over the limit. Load a is therefore measured again with eight nights, each of
+which must meet the criteria, and with the peak of every step in the report.
+
 ### DuckDB limit of the nightly analysis on IDEAL (2026-12-24, ADR 164)
 
 The nightly analysis gives DuckDB 1 GiB instead of 2 GB and computes the entity profile

@@ -88,6 +88,9 @@ def test_three_clean_nights_pass(tmp_path: Path) -> None:
     assert r["reserves"]["implied_reserve_mib"] == 900  # 720 + 25 %
     assert r["reserves"]["implied_job_reserve_mib"] == 500  # 400 + 25 %
     assert "passed" in (tmp_path / "summary.md").read_text()
+    assert (
+        "| profile 900, correlations 1950, anomalies 700 |" in (tmp_path / "summary.md").read_text()
+    )
 
 
 @pytest.mark.parametrize(

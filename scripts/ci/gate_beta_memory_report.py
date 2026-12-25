@@ -283,13 +283,14 @@ def markdown(r: dict[str, Any]) -> str:
         f"OOM kills {r['host_oom_kills']}; loading took {r['load']['load_s']} s.",
         "",
         "| Night | Status | Window (days, mode) | Budget MiB | Analysis peak / limit MiB | "
-        "Job container MiB | Host MiB | Duration s |",
-        "|---|---|---|---|---|---|---|---|",
+        "Its steps | Job container MiB | Host MiB | Duration s |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     for n in r["nightly"]:
+        by_step = ", ".join(f"{k} {v}" for k, v in (n["phase_peak_rss_mib"] or {}).items())
         lines.append(
             f"| {n['run']} | {n['status']} | {n['window_days']} {n['window_mode']} | "
-            f"{n['budget_mib']} | {n['analysis_peak_mib']} / {n['process_limit_mib']} | "
+            f"{n['budget_mib']} | {n['analysis_peak_mib']} / {n['process_limit_mib']} | {by_step} | "
             f"{n['job_container_peak_mib']} | "
             f"{n['host_peak_mib']} | {n['seconds']} |"
         )
