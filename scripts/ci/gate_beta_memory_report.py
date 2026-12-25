@@ -290,8 +290,8 @@ def markdown(r: dict[str, Any]) -> str:
         by_step = ", ".join(f"{k} {v}" for k, v in (n["phase_peak_rss_mib"] or {}).items())
         lines.append(
             f"| {n['run']} | {n['status']} | {n['window_days']} {n['window_mode']} | "
-            f"{n['budget_mib']} | {n['analysis_peak_mib']} / {n['process_limit_mib']} | {by_step} | "
-            f"{n['job_container_peak_mib']} | "
+            f"{n['budget_mib']} | {n['analysis_peak_mib']} / {n['process_limit_mib']} | "
+            f"{by_step} | {n['job_container_peak_mib']} | "
             f"{n['host_peak_mib']} | {n['seconds']} |"
         )
     o, res = r["outside_analysis"], r["reserves"]
