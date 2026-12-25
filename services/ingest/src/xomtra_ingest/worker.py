@@ -35,7 +35,7 @@ import shutil
 import threading
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
@@ -137,28 +137,42 @@ def _retention_daily(s: IngestSettings) -> dict[str, Any]:
     return out
 
 
-def _catalog_daily(
-    s: IngestSettings,
-    history: tuple[analysis_window.PastRun, ...] = (),
-    step_down: int = 0,
-    retry: bool = False,
-) -> dict[str, Any]:
-    # Correlations and anomalies pick binary/enum states from the fresh profile. A retry
-    # runs the profile and the outside temperature again (both idempotent and small next
-    # to the correlations); only the correlations refuse to repeat the same window. Each
-    # step names itself, so a run out of memory is retried only when the correlations,
-    # whose window the retry shortens, ran out of it.
+ANALYSIS_STEPS = ("catalog", "outside_temperature", "correlations", "anomalies")
+
+
+@dataclass(frozen=True, slots=True)
+class NightPlan:
+    """What one child process of the nightly analysis runs (ADR 164 points 5 and 6)."""
+
+    history: tuple[analysis_window.PastRun, ...] = ()
+    step_down: int = 0
+    first: str = ANALYSIS_STEPS[0]  # the steps before it are done
+    duckdb_limits: tuple[tuple[str, str], ...] = ()  # of the steps that are retried
+    stored_catalog: bool = False  # the profile failed: use the last one, if recent
+    temp_directory: str | None = None
+
+
+def _catalog_daily(s: IngestSettings, plan: NightPlan | None = None) -> dict[str, Any]:
+    # Correlations and anomalies pick binary/enum states from the fresh profile. Each step
+    # names itself and hands over its result, so a retry starts at the one that failed.
+    plan = plan or NightPlan()
+    run: dict[str, Callable[[], Any]] = {
+        "catalog": lambda: tasks.profile_catalog(s),
+        "outside_temperature": lambda: tasks.sync_outside_temperature(s),
+        "correlations": lambda: tasks.find_correlations(
+            s, history=plan.history, step_down=plan.step_down
+        ),
+        "anomalies": lambda: tasks.find_anomalies(s),
+    }
+    limits = dict(plan.duckdb_limits)
     out: dict[str, Any] = {}
-    isolated.set_phase("catalog")
-    out["catalog"] = tasks.profile_catalog(s)
-    isolated.set_phase("outside_temperature")
-    out["outside_temperature"] = tasks.sync_outside_temperature(s)
-    isolated.set_phase(CORRELATIONS_PHASE)
-    out["correlations"] = tasks.find_correlations(
-        s, history=history, step_down=step_down, retry=retry
-    )
-    isolated.set_phase("anomalies")
-    out["anomalies"] = tasks.find_anomalies(s)
+    for step in ANALYSIS_STEPS[ANALYSIS_STEPS.index(plan.first) :]:
+        isolated.set_phase(step)
+        with tasks.analysis_step(limits.get(step), plan.temp_directory):
+            if plan.stored_catalog and step in ("correlations", "anomalies"):
+                tasks.require_recent_catalog()
+            out[step] = run[step]()
+        isolated.report_step(step, out[step])
     return out
 
 
@@ -176,13 +190,19 @@ JOBS: dict[str, Callable[[IngestSettings], Any]] = {
 # Jobs that run in a child process (the memory of the analysis grows with the number of
 # series and the window, ADR 078).
 ISOLATED_JOBS = frozenset({"catalog_daily"})
-# The nightly analysis: its window follows the past runs and a run that runs out of
-# memory is retried once, one step shorter (ADR 078 point 4).
+# The nightly analysis: its window follows the past runs, and a step that runs out of
+# memory is repeated once with another DuckDB limit (ADR 078 point 4, ADR 164 point 5).
 ANALYSIS_JOB = "catalog_daily"
 RETRY_TRIGGER = "retry-out-of-memory"
+STORED_CATALOG_TRIGGER = "stored-catalog"
+# Runs that continue the night of the run before them.
+SAME_NIGHT_TRIGGERS = frozenset({RETRY_TRIGGER, STORED_CATALOG_TRIGGER})
+STORED_CATALOG_ERROR = (
+    "the entity profile ran out of memory; correlations and anomalies used the stored one"
+)
 CORRELATIONS_PHASE = "correlations"
-# Phases whose running out of memory a shorter window can help (None: the job named none).
-RETRY_PHASES = frozenset({CORRELATIONS_PHASE, None})
+# Steps whose memory a shorter window lowers (None: the job named none).
+WINDOW_PHASES = frozenset({CORRELATIONS_PHASE, None})
 HISTORY_RUNS = 30  # about 14 nights, with the retries
 
 
@@ -219,15 +239,21 @@ def past_runs(results: Iterable[Any]) -> tuple[analysis_window.PastRun, ...]:
 
 
 def failed_nights(outcomes: Iterable[tuple[str, str, Any]]) -> int:
-    """Nights since the last success whose retry ran out of memory too (newest first,
-    ``(trigger, status, result)``). Each such night tried two windows, so the next night
-    starts two steps shorter per failed night, below the retry that failed last."""
+    """Nights since the last success that ended out of memory in the correlations (newest
+    first, ``(trigger, status, result)``): the next night starts one step shorter for each."""
     n = 0
+    last_of_night = True
     for trigger, status, result in outcomes:
         if status == "success":
             break
-        if trigger == RETRY_TRIGGER and isinstance(result, dict) and result.get("out_of_memory"):
+        if (
+            last_of_night
+            and isinstance(result, dict)
+            and result.get("out_of_memory")
+            and result.get("phase") in WINDOW_PHASES
+        ):
             n += 1
+        last_of_night = trigger not in SAME_NIGHT_TRIGGERS
     return n
 
 
@@ -499,8 +525,8 @@ class Scheduler:
         return True
 
     def _run_analysis(self, job: str, fn: Callable[..., Any], run_id: int, started: float) -> bool:
-        """An isolated job; the nightly analysis gets its past runs and one retry one
-        step shorter when it runs out of memory (ADR 078 point 4)."""
+        """An isolated job; the nightly analysis gets its past runs, and a step that runs
+        out of memory is repeated once (ADR 078 point 4, ADR 164 point 5)."""
         if job != ANALYSIS_JOB:
             return self._run_isolated(job, fn, run_id, started, ()) is True
         try:
@@ -514,18 +540,59 @@ class Scheduler:
             outcomes = []
         history = past_runs(r for _t, status, r in outcomes if status == "success")
         nights = failed_nights(outcomes)
-        down = 2 * nights  # below the window of the last failed retry
         if nights:
             logger.warning(
-                "Job %s: %d nights out of memory, starting %d steps shorter", job, nights, down
+                "Job %s: %d nights out of memory, starting as many steps shorter", job, nights
             )
-        done = self._run_isolated(job, fn, run_id, started, (history, down, False))
-        if done is not None:
-            return done
-        logger.warning("Job %s ran out of memory: retry with a window one step shorter", job)
-        retry_id = self.store.start(job, RETRY_TRIGGER)
-        args = (history, down + 1, True)
-        return self._run_isolated(job, fn, retry_id, time.monotonic(), args) is True
+        plan = NightPlan(history=history, step_down=nights)
+        done = isolated.IsolatedResult({}, None)  # the steps finished by earlier runs
+        while True:
+            with tasks.analysis_temp_directory() as temp:
+                plan = replace(plan, temp_directory=temp)
+                end = self._run_isolated(job, fn, run_id, started, (plan,), done=done)
+            if isinstance(end, bool):
+                return end
+            done = isolated.IsolatedResult(
+                {**done.result, **end.steps},
+                None,
+                {
+                    **done.phase_peaks_mib,
+                    **{k: v for k, v in end.phase_peaks_mib.items() if k in end.steps},
+                },
+            )
+            step = end.phase or plan.first
+            limit = self._retry_limit(plan, step, end)
+            if limit is not None:
+                logger.warning(
+                    "Job %s ran out of memory in %s: retry with DuckDB at %s", job, step, limit
+                )
+                limits = (*plan.duckdb_limits, (step, limit))
+                plan = replace(plan, first=step, duckdb_limits=limits)
+                trigger = RETRY_TRIGGER
+            elif step == ANALYSIS_STEPS[0] and not plan.stored_catalog:  # at most once
+                logger.warning("Job %s goes on with the entity profile of an earlier night", job)
+                plan = replace(plan, first=ANALYSIS_STEPS[1], stored_catalog=True)
+                trigger = STORED_CATALOG_TRIGGER
+            else:
+                return False
+            run_id, started = self.store.start(job, trigger), time.monotonic()
+
+    def _retry_limit(
+        self, plan: NightPlan, step: str, err: isolated.IsolatedJobError
+    ) -> str | None:
+        """The DuckDB limit for the one retry of ``step``, None when there is none."""
+        if step in dict(plan.duckdb_limits):
+            return None
+        try:
+            return tasks.analysis_retry_limit(
+                duckdb_ran_out=err.duckdb_memory, process_mib=self._process_limit()
+            )
+        except Exception:
+            logger.exception("No DuckDB limit for a retry of the nightly analysis")
+            return None
+
+    def _process_limit(self) -> int | None:
+        return self._memory_limit() if self._memory_limit else self._memory_limit_mib()
 
     def _run_isolated(
         self,
@@ -534,10 +601,12 @@ class Scheduler:
         run_id: int,
         started: float,
         args: tuple[Any, ...],
-    ) -> bool | None:
-        """True on success, False on failure, None when the child ran out of memory in a
-        step a shorter window helps."""
-        limit = self._memory_limit() if self._memory_limit else self._memory_limit_mib()
+        *,
+        done: isolated.IsolatedResult | None = None,
+    ) -> bool | isolated.IsolatedJobError:
+        """True on success, False on failure, the error when the child ran out of memory.
+        ``done``: the steps of earlier runs of the night, part of the recorded result."""
+        limit = self._process_limit()
         try:
             out = isolated.run_isolated(_with_env_settings, fn, *args, rss_limit_mib=limit)
         except isolated.IsolatedJobError as err:
@@ -554,31 +623,31 @@ class Scheduler:
                     "phase": err.phase,
                 },
             )
-            if err.out_of_memory and err.phase not in RETRY_PHASES:
-                logger.warning(
-                    "Job %s ran out of memory in %s: a shorter correlation window does not "
-                    "help, no retry",
-                    job,
-                    err.phase,
-                )
-            return None if err.out_of_memory and err.phase in RETRY_PHASES else False
+            return err if err.out_of_memory else False
         except Exception as err:  # the child could not start (pickling, spawn)
             logger.exception("Job %s failed", job)
             self.store.finish(run_id, "failure", f"{type(err).__name__}: {err}", None)
             return False
-        result = out.result
+        result, peak = out.result, out.peak_rss_mib
         if isinstance(result, dict):
+            peaks = {**(done.phase_peaks_mib if done else {}), **out.phase_peaks_mib}
+            peak = max([p for p in (peak, *peaks.values()) if p is not None], default=None)
             result = {
+                **(done.result if done else {}),
                 **result,
-                "peak_rss_mib": _mib(out.peak_rss_mib),
-                "phase_peak_rss_mib": out.phase_peaks_mib,
+                "peak_rss_mib": _mib(peak),
+                "phase_peak_rss_mib": peaks,
             }
+        if any(isinstance(a, NightPlan) and a.stored_catalog for a in args):
+            self.store.finish(run_id, "failure", STORED_CATALOG_ERROR, result)
+            logger.error("Job %s: %s", job, STORED_CATALOG_ERROR)
+            return False
         self.store.finish(run_id, "success", None, result)
         logger.info(
             "Job %s done in %.0f s, peak memory %s MiB",
             job,
             time.monotonic() - started,
-            _mib(out.peak_rss_mib),
+            _mib(peak),
         )
         return True
 

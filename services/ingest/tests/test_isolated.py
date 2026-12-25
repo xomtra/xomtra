@@ -5,10 +5,12 @@ import multiprocessing
 import os
 import pickle
 import signal
+import tempfile
 import time
-from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
+import duckdb
 import pytest
 
 from hacore import analysis_window
@@ -83,28 +85,37 @@ def _phase_then_killed(_: object) -> None:
     os.kill(os.getpid(), signal.SIGKILL)
 
 
-def _job_phase_memory(phase: str) -> Callable[..., None]:
-    return {"correlations": _job_correlations_memory, "catalog": _job_catalog_memory}[phase]
-
-
-def _job_correlations_memory(_s: IngestSettings, *_guard: object) -> None:
-    isolated.set_phase("correlations")
-    raise MemoryError
-
-
-def _job_catalog_memory(_s: IngestSettings, *_guard: object) -> None:
+def _two_steps() -> None:
     isolated.set_phase("catalog")
-    raise MemoryError
+    isolated.report_step("catalog", {"entities": 3})
+    isolated.report_step("outside_temperature", {})
+    isolated.set_phase("correlations")
+
+
+def _steps_then_duckdb_memory(_: object) -> None:
+    _two_steps()
+    _sort_in_duckdb("8GB", "list(repeat(x::VARCHAR, 100))")
+
+
+def _steps_then_duckdb_disk(_: object) -> None:
+    _two_steps()
+    _sort_in_duckdb("0KB", "count(DISTINCT x)")
+
+
+def _sort_in_duckdb(disk: str, what: str) -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        config = {"memory_limit": "60MB", "max_temp_directory_size": disk, "temp_directory": temp}
+        duckdb.connect(config=config).execute(f"SELECT {what} FROM range(20000000) t(x)")
+
+
+def _steps_then_killed(_: object) -> None:
+    _two_steps()
+    os.kill(os.getpid(), signal.SIGKILL)
 
 
 def _job_grows_in_correlations(_s: IngestSettings, *_guard: object) -> None:
     isolated.set_phase("correlations")
     _grows(None)
-
-
-def _job_anomalies_memory(_s: IngestSettings, *_guard: object) -> None:
-    isolated.set_phase("anomalies")
-    raise MemoryError
 
 
 def test_result_and_peak_memory() -> None:
@@ -199,7 +210,7 @@ def test_settings_do_not_cross_the_pipe(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(isolated, "run_isolated", fake)
     sched = _scheduler(_job)
     assert sched.run_job("catalog_daily")
-    assert sent == [(worker._with_env_settings, _job, (), 0, False)]
+    assert sent == [(worker._with_env_settings, _job, worker.NightPlan())]
 
 
 def test_watch_failure_stops_the_child(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -225,18 +236,34 @@ def test_only_the_analysis_is_isolated_by_default() -> None:
     assert own.isolated_jobs == frozenset()
 
 
+@pytest.fixture
+def limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """DuckDB limits as in compose: 1 GiB in the analysis, 2 GB elsewhere."""
+    monkeypatch.setattr(worker.tasks, "job_lake_settings", lambda: None)
+    monkeypatch.setattr(worker.tasks, "_analysis_duckdb_limits", lambda _s: ("1GiB", "2GB"))
+    monkeypatch.delenv("XOMTRA_DUCKDB_TEMP_DIR", raising=False)
+
+
+def _runs(sched: worker.Scheduler) -> tuple[list[str], list[str]]:
+    store = sched.store
+    assert isinstance(store, worker.MemoryRunStore)
+    return [r.trigger for r in store.runs], [r.status for r in store.runs]
+
+
+@pytest.mark.usefixtures("limits")
 @pytest.mark.parametrize("job", [_job_memory, _job_killed])
 def test_scheduler_out_of_memory_is_a_failed_run(job: object) -> None:
     sched = _scheduler(job)
     assert not sched.run_job("catalog_daily", "schedule")
     store = sched.store
     assert isinstance(store, worker.MemoryRunStore)
-    assert store.runs[0].status == "failure"
     assert store.results[1]["out_of_memory"] is True
-    # retried once, one step shorter (ADR 078 point 4), and no more
-    assert [r.trigger for r in store.runs] == ["schedule", "retry-out-of-memory"]
-    assert store.runs[1].status == "failure"
-    assert store.results[2]["out_of_memory"] is True
+    # The job names no step, so each run dies in its first one: every step is retried at
+    # most once, and only the profile has a replacement.
+    assert _runs(sched) == (
+        ["schedule", "retry-out-of-memory", "stored-catalog", "retry-out-of-memory"],
+        ["failure"] * 4,
+    )
 
 
 def test_failure_that_is_not_memory_is_not_retried() -> None:
@@ -245,24 +272,109 @@ def test_failure_that_is_not_memory_is_not_retried() -> None:
     assert len(sched.store.recent()) == 1
 
 
-def test_the_retry_gets_the_history_and_one_step_down(monkeypatch: pytest.MonkeyPatch) -> None:
-    sent: list[tuple[object, ...]] = []
+class Nights:
+    """``run_isolated`` that plays given ends of the runs and keeps their plans."""
 
-    def fake(fn: object, *args: object, **_kw: object) -> isolated.IsolatedResult:
-        sent.append(args)
-        if len(sent) == 1:
-            raise isolated.IsolatedJobError("oom", peak_rss_mib=990.0, out_of_memory=True)
-        return isolated.IsolatedResult({"correlations": [{"window": _window(60)}]}, 500.0)
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, *ends: object) -> None:
+        self.ends = list(ends)
+        self.plans: list[worker.NightPlan] = []
+        monkeypatch.setattr(isolated, "run_isolated", self)
 
-    monkeypatch.setattr(isolated, "run_isolated", fake)
+    def __call__(self, _fn: object, _job: object, plan: worker.NightPlan, **_kw: object) -> object:
+        self.plans.append(plan)
+        end = self.ends.pop(0)
+        if isinstance(end, Exception):
+            raise end
+        return end
+
+
+def _oom(phase: str | None, *done: str, duckdb: bool = False) -> isolated.IsolatedJobError:
+    peaks = dict.fromkeys(done, 700) | ({phase: 2300} if phase else {})
+    return isolated.IsolatedJobError(
+        "oom",
+        peak_rss_mib=2300.0,
+        out_of_memory=True,
+        phase=phase,
+        phase_peaks_mib=peaks,
+        duckdb_memory=duckdb,
+        steps={step: f"{step} of run 1" for step in done},
+    )
+
+
+@pytest.mark.usefixtures("limits")
+@pytest.mark.parametrize(("duckdb", "limit"), [(False, "768MiB"), (True, "1408MiB")])
+@pytest.mark.parametrize("step", worker.ANALYSIS_STEPS)
+def test_each_step_is_repeated_once_with_another_duckdb_limit(
+    monkeypatch: pytest.MonkeyPatch, step: str, duckdb: bool, limit: str
+) -> None:
+    n = worker.ANALYSIS_STEPS.index(step)
+    before, rest = worker.ANALYSIS_STEPS[:n], worker.ANALYSIS_STEPS[n:]
+    nights = Nights(
+        monkeypatch,
+        _oom(step, *before, duckdb=duckdb),
+        isolated.IsolatedResult(
+            {s: f"{s} of run 2" for s in rest}, 900.0, dict.fromkeys(rest, 900)
+        ),
+    )
     sched = _scheduler(_job)
+    sched._memory_limit = lambda: 2240
     store = sched.store
     assert isinstance(store, worker.MemoryRunStore)
     store.finish(store.start("catalog_daily", "schedule"), "success", None, _night(90, 700))
     assert sched.run_job("catalog_daily", "schedule")
-    history = (analysis_window.PastRun(90, "auto", 1024, 700),)
-    assert sent == [(_job, history, 0, False), (_job, history, 1, True)]
-    assert store.results[3]["peak_rss_mib"] == 500
+    first, retry = nights.plans
+    assert first == worker.NightPlan(history=(analysis_window.PastRun(90, "auto", 1024, 700),))
+    # the same window and history, only the failed step gets the other limit
+    assert retry == replace(first, first=step, duckdb_limits=((step, limit),))
+    # one record of the whole night, without the peak of the run that was stopped
+    result = store.results[3]
+    assert {s: result[s] for s in worker.ANALYSIS_STEPS} == {
+        **{s: f"{s} of run 1" for s in before},
+        **{s: f"{s} of run 2" for s in rest},
+    }
+    assert result["peak_rss_mib"] == 900
+    assert result["phase_peak_rss_mib"] == dict.fromkeys(before, 700) | dict.fromkeys(rest, 900)
+
+
+@pytest.mark.usefixtures("limits")
+def test_two_steps_may_each_be_repeated_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    nights = Nights(monkeypatch, _oom("correlations"), _oom("anomalies"), _oom("anomalies"))
+    sched = _scheduler(_job)
+    assert not sched.run_job("catalog_daily", "schedule")
+    assert _runs(sched)[0] == ["schedule", "retry-out-of-memory", "retry-out-of-memory"]
+    assert nights.plans[2].first == "anomalies"
+    assert nights.plans[2].duckdb_limits == (("correlations", "768MiB"), ("anomalies", "768MiB"))
+
+
+@pytest.mark.usefixtures("limits")
+def test_a_failed_profile_leaves_the_stored_one_and_a_failed_night(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ok = isolated.IsolatedResult({"correlations": [], "anomalies": {}}, 800.0)
+    nights = Nights(monkeypatch, _oom("catalog"), _oom("catalog"), ok)
+    sched = _scheduler(_job)
+    assert not sched.run_job("catalog_daily", "schedule")
+    assert _runs(sched) == (
+        ["schedule", "retry-out-of-memory", "stored-catalog"],
+        ["failure"] * 3,
+    )
+    last = nights.plans[2]
+    assert (last.first, last.stored_catalog) == ("outside_temperature", True)
+    store = sched.store
+    assert isinstance(store, worker.MemoryRunStore)
+    assert store.runs[2].error == worker.STORED_CATALOG_ERROR
+    assert store.results[3]["correlations"] == []
+
+
+@pytest.mark.usefixtures("limits")
+def test_no_retry_when_no_other_limit_can_help(monkeypatch: pytest.MonkeyPatch) -> None:
+    # the add-on: 512 MB is the minimum already, and nothing goes above the user's value
+    monkeypatch.setattr(worker.tasks, "_analysis_duckdb_limits", lambda _s: ("512MB", "512MB"))
+    for ran_out in (False, True):
+        nights = Nights(monkeypatch, _oom("correlations", duckdb=ran_out))
+        sched = _scheduler(_job)
+        assert not sched.run_job("catalog_daily", "schedule")
+        assert len(nights.plans) == 1
 
 
 def _window(days: int, mode: str = "auto", budget: int = 1024) -> dict[str, object]:
@@ -301,34 +413,30 @@ def test_store_outcomes_newest_first() -> None:
     assert len(store.outcomes("catalog_daily", 1)) == 1
 
 
-def test_failed_nights_count_retries_out_of_memory_since_the_last_success() -> None:
-    oom = {"out_of_memory": True}
+def test_failed_nights_count_correlations_out_of_memory_since_the_last_success() -> None:
+    oom = {"out_of_memory": True, "phase": "correlations"}
     night = [("retry-out-of-memory", "failure", oom), ("schedule", "failure", oom)]
+    alone = ("schedule", "failure", oom)  # no other limit could help: no retry
     ok = ("schedule", "success", _night(90, 500))
     assert worker.failed_nights([]) == 0
-    assert worker.failed_nights([*night, *night, ok, *night]) == 2
-    # a failure that is not memory, or a first run that failed alone, does not count
+    assert worker.failed_nights([*night, alone, *night, ok, *night]) == 3
+    # a retry that ended otherwise, or another step, is not helped by a shorter window
     other = ("retry-out-of-memory", "failure", {"out_of_memory": False})
-    assert worker.failed_nights([other, ("schedule", "failure", oom), ok]) == 0
+    assert worker.failed_nights([other, alone, ok]) == 0
+    anomalies = ("schedule", "failure", {"out_of_memory": True, "phase": "anomalies"})
+    assert worker.failed_nights([anomalies, ok]) == 0
 
 
-def test_a_night_after_two_out_of_memory_runs_starts_below_the_failed_retry(
+@pytest.mark.usefixtures("limits")
+def test_the_night_after_a_failed_retry_starts_one_step_shorter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    sent: list[tuple[object, ...]] = []
-
-    def fake(fn: object, *args: object, **_kw: object) -> isolated.IsolatedResult:
-        sent.append(args)
-        if len(sent) <= 2:
-            raise isolated.IsolatedJobError("oom", peak_rss_mib=990.0, out_of_memory=True)
-        return isolated.IsolatedResult({"correlations": [{"window": _window(60)}]}, 500.0)
-
-    monkeypatch.setattr(isolated, "run_isolated", fake)
+    ok = isolated.IsolatedResult({"correlations": [{"window": _window(60)}]}, 500.0)
+    nights = Nights(monkeypatch, _oom("correlations"), _oom("correlations"), ok)
     sched = _scheduler(_job)
-    assert not sched.run_job("catalog_daily", "schedule")  # both runs out of memory
+    assert not sched.run_job("catalog_daily", "schedule")
     assert sched.run_job("catalog_daily", "schedule")  # the next night
-    # night 1: start, retry one step shorter; night 2 starts below that retry
-    assert [a[2] for a in sent] == [0, 1, 2]
+    assert [p.step_down for p in nights.plans] == [0, 0, 1]
 
 
 def test_unreadable_past_runs_fall_back_to_the_table(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -345,7 +453,7 @@ def test_unreadable_past_runs_fall_back_to_the_table(monkeypatch: pytest.MonkeyP
     sched = _scheduler(_job)
     monkeypatch.setattr(sched.store, "outcomes", broken)
     assert sched.run_job("catalog_daily", "schedule")
-    assert sent == [(_job, (), 0, False)]
+    assert sent == [(_job, worker.NightPlan())]
 
 
 @pytest.mark.skipif(not os.path.exists("/proc/self/status"), reason="needs /proc")
@@ -377,33 +485,23 @@ def test_set_phase_outside_a_child_does_nothing() -> None:
     assert isolated._phase is None
 
 
-def test_out_of_memory_in_the_anomalies_is_not_retried() -> None:
-    sched = _scheduler(_job_anomalies_memory)
-    assert not sched.run_job("catalog_daily", "schedule")
-    store = sched.store
-    assert isinstance(store, worker.MemoryRunStore)
-    assert [r.trigger for r in store.runs] == ["schedule"]
-    assert store.results[1]["out_of_memory"] is True
-    assert store.results[1]["phase"] == "anomalies"
-
-
-@pytest.mark.parametrize(
-    ("phase", "triggers"),
-    [
-        ("correlations", ["schedule", "retry-out-of-memory"]),
-        ("catalog", ["schedule"]),
-    ],
-)
-def test_only_the_correlations_are_retried(phase: str, triggers: list[str]) -> None:
-    sched = _scheduler(_job_phase_memory(phase))
-    assert not sched.run_job("catalog_daily", "schedule")
-    store = sched.store
-    assert isinstance(store, worker.MemoryRunStore)
-    assert [r.trigger for r in store.runs] == triggers
-    assert store.results[1]["phase"] == phase
+def test_a_real_child_hands_over_its_steps_and_the_kind_of_memory() -> None:
+    for job, duckdb_memory, out_of_memory in (
+        (_steps_then_duckdb_memory, True, True),
+        (_steps_then_duckdb_disk, False, False),
+        (_steps_then_killed, False, True),
+    ):
+        with pytest.raises(isolated.IsolatedJobError) as err:
+            isolated.run_isolated(job, None, poll_seconds=0.05)
+        assert (err.value.duckdb_memory, err.value.out_of_memory) == (duckdb_memory, out_of_memory)
+        # the full disk, not any other error of the query
+        assert ("max_temp_directory_size" in str(err.value)) == (job is _steps_then_duckdb_disk)
+        assert err.value.steps == {"catalog": {"entities": 3}, "outside_temperature": {}}
+        assert err.value.phase == "correlations"
 
 
 @pytest.mark.skipif(not os.path.exists("/proc/self/status"), reason="needs /proc")
+@pytest.mark.usefixtures("limits")
 def test_the_budget_stops_a_real_child_and_the_retry_follows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

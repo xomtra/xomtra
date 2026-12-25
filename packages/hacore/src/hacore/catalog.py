@@ -42,7 +42,8 @@ STALE_AFTER = timedelta(hours=48)
 # (the baseline); a median outside it is a "range_shift".
 RECENT = timedelta(days=7)
 # The profile reads the states of one group of entities at a time (ADR 164): the memory it
-# needs follows the group, and an entity's values do not depend on the grouping.
+# needs follows the group. Exact columns do not depend on the grouping; the approximate
+# quantiles vary a little with the order of the rows, as between two runs of one query.
 PROFILE_GROUPS = 8
 # Fields whose change is reported as metadata drift.
 TRACKED_FIELDS = (
