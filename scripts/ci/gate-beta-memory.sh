@@ -246,7 +246,7 @@ done
 docker logs "$HA" 2>&1 | grep '^replay HA: '
 
 # Loading only, before anything is measured: the edition's own hourly job may start at the
-# same moment and both create the first SQLMesh plan, or the new network may not resolve yet.
+# same moment and both create the first SQLMesh plan.
 # Each of these commands can be repeated; the measured nights never are.
 load_step() { # LOG COMMAND...
   local log=$1 try; shift
