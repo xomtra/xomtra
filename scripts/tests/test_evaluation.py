@@ -269,10 +269,12 @@ def test_workflow_keeps_the_code_of_the_pull_request_apart() -> None:
         "HEAD": "${{ needs.head.result }}",
     }
     # it runs the scripts and the packages of the base branch, on the files of the change
-    decide = job["steps"][-1]["run"]
+    compare, verify = (s["run"] for s in job["steps"][-2:])
+    assert "change" not in compare
+    assert compare.count("uv ") == compare.count("--project base")
     assert "change/" not in str(job["steps"])
-    assert decide.split("cd change")[1].count("../base/scripts/") == 1
-    assert decide.count("uv ") == decide.count("--project base")
+    assert verify.split("cd change")[1].count("../base/scripts/") == 1
+    assert "uv " not in verify
 
     # Only `head` runs the pull request, and of the artifacts it gets the inputs alone.
     assert "--project head" not in str(jobs["base"]) + str(job)

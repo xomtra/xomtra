@@ -175,22 +175,26 @@ jobs:
           version: ${{ env.UV_VERSION }}
           python-version: "3.13"
           enable-cache: false
-      - name: Same results as the base branch, or a measurement that covers the others
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-          BASE: ${{ needs.base.outputs.sha }}
+      - name: Same results as the base branch, or every difference is one a measurement covers
+        id: results
         run: |
           status=0
           python3 base/scripts/evaluation.py outputs/base/base.json outputs/head/head.json || status=$?
-          optional=()
           if [ "$status" = 0 ]; then
-            optional=(--optional) # but a record that is there is checked
+            echo "record=--optional" >> "$GITHUB_OUTPUT" # but one that is there is checked
           else
             [ "$status" = 1 ]
             uv sync --project base --locked
             uv run --project base --no-sync python base/scripts/evaluation_cover.py --inputs inputs outputs/base/base.json outputs/head/head.json
           fi
+      # Only this step has the token.
+      - name: The record of the measurement
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ needs.base.outputs.sha }}
+          RECORD: ${{ steps.results.outputs.record }}
+        run: |
           cd change
           [ "$(git rev-parse HEAD^1)" = "$BASE" ]
-          python3 ../base/scripts/evaluation_record.py verify "${optional[@]}" ${PR:+--pr "$PR"}
+          python3 ../base/scripts/evaluation_record.py verify ${RECORD:+"$RECORD"} ${PR:+--pr "$PR"}

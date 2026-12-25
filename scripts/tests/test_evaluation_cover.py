@@ -189,6 +189,8 @@ def test_a_finding_less_is_covered(lines: Callable[[Change], list[str]]) -> None
         (lambda h: report(h, "settings.correlation_min_r", 0.28), "needs public data"),
         (lambda h: h["report"].append({"path": "settings.correlation_new", "value": 1}),
          "needs public data"),
+        (lambda h: h["report"].append({"path": "settings.correlations_new", "value": None}),
+         "needs public data"),
         (lambda h: both(h, anything, method="another"), "needs public data: method another"),
         (lambda h: report(h, "snapshot.findings", 1), "does not add up"),
         (lambda h: report(h, "correlations.0.findings", 1), "does not add up"),

@@ -128,9 +128,9 @@ def public_data(base: Household, head: Household) -> list[str]:
     public data too, which no measurement has yet. Until then such a change stays red."""
     before, after = _report(base), _report(head)
     values = {
-        p: (before.get(p), after.get(p))  # a new setting has none before
+        p: (before.get(p, "(none)"), after.get(p, "(none)"))  # None is a value
         for p in {**before, **after}
-        if p.startswith("settings.correlation_")
+        if p.startswith("settings.correlation")
     }
     out = [f"{p}: {old} -> {new}" for p, (old, new) in values.items() if old != new]
     methods = [
@@ -147,6 +147,7 @@ def facts(path: Path) -> tuple[Scorer, Context]:
     con = duckdb.connect()
     try:
         con.execute(f"ATTACH '{path}' AS lake (READ_ONLY)")
+        con.execute("SET enable_external_access = false")  # the file is data, nothing more
         return actionability.load_scorer(con, "lake"), areas.load_context(con, "lake")
     finally:
         con.close()

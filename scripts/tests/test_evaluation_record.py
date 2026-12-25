@@ -426,32 +426,18 @@ def test_the_workflow_keeps_the_code_of_a_pull_request_in_the_container() -> Non
             assert step["with"]["enable-cache"] is False
 
 
-@pytest.mark.parametrize(
-    ("same", "cover", "verify", "conclusion", "called"),
-    [
-        (0, 1, 0, 0, ["same", "optional"]),
-        (0, 0, 1, 1, ["same", "optional"]),  # equal results need nothing
-        (1, 0, 0, 0, ["same", "sync", "cover", "verify"]),
-        (1, 0, 1, 1, ["same", "sync", "cover", "verify"]),
-        (1, 1, 0, 1, ["same", "sync", "cover"]),
-        (1, 2, 0, 2, ["same", "sync", "cover"]),
-        (2, 0, 0, 1, ["same"]),  # nothing covers outputs that cannot be compared
-        (137, 0, 0, 1, ["same"]),
-    ],
-)
-@pytest.mark.parametrize("pr", ["5", ""])
-def test_the_check_is_green_only_with_equal_results_or_all_three_answers(  # noqa: PLR0917
-    repo: Repo, tmp_path: Path, same: int, cover: int, verify: int, conclusion: int,
-    called: list[str], pr: str,
-) -> None:  # fmt: skip
+def decide(repo: Repo, tmp_path: Path, answers: tuple[int, int, int], **env: str) -> int:
+    """The last two steps of the check, with stand-ins for its scripts that give ``answers``."""
+    same, cover, verify = answers
     root = Path(__file__).parents[2]
     flow = yaml.safe_load((root / ".github/workflows/evaluation.yml").read_text("utf-8"))
-    script = flow["jobs"]["evaluation"]["steps"][-1]["run"]
+    steps = flow["jobs"]["evaluation"]["steps"][-2:]
     repo.merge()
     (tmp_path / "change").symlink_to(tmp_path)
     (tmp_path / "bin").mkdir()
-    number = " --pr 5" if pr else ""
+    number = " --pr 5" if env["PR"] else ""
     stand_in = f"""#!/bin/bash
+    echo "$GITHUB_TOKEN" >> {tmp_path}/tokens
     case "$*" in
       *evaluation.py*) echo same >> {tmp_path}/called; exit {same} ;;
       sync*) echo sync >> {tmp_path}/called ;;
@@ -463,14 +449,56 @@ def test_the_check_is_green_only_with_equal_results_or_all_three_answers(  # noq
     for name in ("python3", "uv"):
         (tmp_path / "bin" / name).write_text(stand_in, encoding="utf-8")
         (tmp_path / "bin" / name).chmod(0o755)
-    done = subprocess.run(  # noqa: S603 - the step of this repository's workflow
-        ["bash", "-e", "-c", script],  # noqa: S607
-        cwd=tmp_path,
-        env={"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "PR": pr, "BASE": repo.base},
-        check=False,
-    )
+    output = tmp_path / "output"
+    output.touch()
+    known = {"GITHUB_TOKEN": "t", "BASE": repo.base} | env
+    for step in steps:
+        known["RECORD"] = output.read_text(encoding="utf-8").strip().removeprefix("record=")
+        done = subprocess.run(  # noqa: S603 - the steps of this repository's workflow
+            ["bash", "-e", "-c", step["run"]],  # noqa: S607
+            cwd=tmp_path,
+            env={"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "GITHUB_OUTPUT": str(output)}
+            | {name: known[name] for name in step.get("env", {})},
+            check=False,
+        )
+        if done.returncode:
+            break
+    return done.returncode
+
+
+@pytest.mark.parametrize(
+    ("answers", "conclusion", "called"),
+    [
+        ((0, 1, 0), 0, ["same", "optional"]),
+        ((0, 0, 1), 1, ["same", "optional"]),  # equal results need nothing
+        ((1, 0, 0), 0, ["same", "sync", "cover", "verify"]),
+        ((1, 0, 1), 1, ["same", "sync", "cover", "verify"]),
+        ((1, 1, 0), 1, ["same", "sync", "cover"]),
+        ((1, 2, 0), 2, ["same", "sync", "cover"]),
+        ((2, 0, 0), 1, ["same"]),  # nothing covers outputs that cannot be compared
+        ((137, 0, 0), 1, ["same"]),
+    ],
+)
+@pytest.mark.parametrize("pr", ["5", ""])
+def test_the_check_is_green_only_with_equal_results_or_all_three_answers(  # noqa: PLR0917
+    repo: Repo, tmp_path: Path, answers: tuple[int, int, int], conclusion: int,
+    called: list[str], pr: str,
+) -> None:  # fmt: skip
+    assert decide(repo, tmp_path, answers, PR=pr) == conclusion
     assert (tmp_path / "called").read_text(encoding="utf-8").split() == called
-    assert done.returncode == conclusion
+    # only the check of the record gets the token
+    tokens = (tmp_path / "tokens").read_text(encoding="utf-8").splitlines()
+    assert tokens == ["t" if c in {"optional", "verify"} else "" for c in called]
+
+
+@pytest.mark.parametrize("same", [0, 1])
+def test_a_merge_into_another_commit_than_the_compared_base_is_red(
+    repo: Repo, tmp_path: Path, same: int
+) -> None:
+    assert decide(repo, tmp_path, (same, 0, 0), PR="5", BASE=repo.head) == 1
+    called = (tmp_path / "called").read_text(encoding="utf-8")
+    assert "verify" not in called
+    assert "optional" not in called
 
 
 # What the nightly job imports besides the calculation: connections, collection, storage.
