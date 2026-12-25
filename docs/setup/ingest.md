@@ -68,6 +68,7 @@ set explicitly with its own variable.
 | Lake data files | object storage (`XOMTRA_S3_*`) | local directory `XOMTRA_LAKE_DATA_PATH` |
 | State / 5-minute / hourly retention | 365 / 365 / 1825 days | 90 / 90 / 1825 days |
 | DuckDB memory per process | 2 GB | 512 MB |
+| DuckDB memory in the nightly analysis | 1 GiB | 512 MB |
 
 `XOMTRA_LAKE_DATA_PATH` (an absolute path) puts the data files on the local file
 system; the `XOMTRA_S3_*` variables are then not needed and the DuckLake catalog stays

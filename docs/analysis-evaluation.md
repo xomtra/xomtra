@@ -479,6 +479,31 @@ the same windows and no OOM; the host peaked at 3.9 GB of the 7.5 GiB cgroup. No
 measured: an MCP query inside the add-on (the add-on has no container limit of its own,
 so its reserve does not apply there today) and the growth of the lake over real nights.
 
+### DuckDB limit of the nightly analysis on IDEAL (2026-12-24, ADR 164)
+
+The nightly analysis gives DuckDB 1 GiB instead of 2 GB and computes the entity profile
+for one eighth of the entities at a time. The results must not depend on the limit.
+Checked on the IDEAL hourly readings (all 8,076 channels as entities, the last 270 days
+of every home shifted by whole weeks to one calendar, 1,332 of them as statistics) in a
+local lake, with the steps catalog, correlations (270 and 30 days) and anomalies; code of
+xomtra#427 at commit `74e9350`, `main` at `a92f701`.
+
+| Compared | Catalog | Findings (193) |
+|---|---|---|
+| new code, 2 GB and 1 GiB | identical in every column, percentiles included | identical |
+| new code, 1 GiB and 512 MiB | identical in every column | identical |
+| `main` at 2 GB and new code at 1 GiB | exact columns identical; percentiles differ by up to 5.6 % of the value range, more than 1 % in up to 43 of 8,076 entities per column; `range_shift` differs in 12 | identical |
+| `main` at 2 GB, three runs | exact columns identical; percentiles differ by up to 4.4 %, more than 1 % in up to 66 entities per column; `range_shift` differs in 9 to 14 | identical |
+
+The percentiles come from `approx_quantile`, whose result depends on the order in which
+DuckDB reads the rows. That is the difference between `main` and the new code, and `main`
+has it between two of its own runs. `range_shift` is derived from these percentiles, so
+it can change from night to night for entities at the threshold. This is an older
+property of the profile that ADR 164 does not change.
+
+Peak of the process: 1,400 MiB on `main` with 2 GB, 1,089 MiB with the new code and
+1 GiB.
+
 ## Public datasets: cross-household null (layer 2, `hacore.public`)
 
 Real data have no known truth, but series of *different* homes cannot be related.

@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import functools
 import logging
+import os
 from collections.abc import Awaitable, Callable, Iterator, Sequence
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -28,7 +31,7 @@ from hacore import (
 )
 from hacore.client import HAClient
 from hacore.data_account import DataAccountError, data_connection
-from hacore.edition import edition_from_env
+from hacore.edition import Edition, edition_from_env
 from xomtra_ingest import analysis_store, transform
 from xomtra_ingest.settings import IngestSettings
 
@@ -36,6 +39,8 @@ logger = logging.getLogger(__name__)
 
 
 _gate: ha_instance.InstanceGate | None = None
+# Set while a step of the nightly analysis runs (ADR 164).
+_analysis: ContextVar[bool] = ContextVar("analysis", default=False)
 
 
 def lake_fingerprint() -> frozenset[str]:
@@ -70,6 +75,33 @@ def job_memory_limit_mib() -> int | None:
     return memory.job_rss_limit_mib(memory.cgroup_limit_mib(), memory.job_reserve_mib())
 
 
+def analysis_lake_settings() -> lake.LakeSettings:
+    """Lake settings of the nightly analysis (ADR 164). The add-on keeps its general
+    DuckDB limit: its process is bounded by the budget, not by a container's limit."""
+    s = job_lake_settings()
+    if edition_from_env() is not Edition.FULL:
+        return s
+    own = os.environ.get(memory.ANALYSIS_DUCKDB_ENV, "").strip()
+    limit = memory.analysis_duckdb_limit(
+        s.memory_limit, own or memory.DEFAULT_ANALYSIS_DUCKDB, job_memory_limit_mib()
+    )
+    return s if limit == s.memory_limit else dataclasses.replace(s, memory_limit=limit)
+
+
+def _analysis_step[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
+    """A step of the nightly analysis: :func:`open_lake` connects with its limit."""
+
+    @functools.wraps(fn)
+    def step(*args: P.args, **kwargs: P.kwargs) -> R:
+        token = _analysis.set(True)
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _analysis.reset(token)
+
+    return step
+
+
 def log_memory_warnings(edition: str | None = None) -> list[str]:
     """Warnings at the start of a job process (ADR 125 point 5): host RAM under the
     minimum of the edition, swap of the container not limited. Own cgroup only."""
@@ -94,7 +126,7 @@ def open_lake() -> Iterator[duckdb.DuckDBPyConnection]:
         raise ha_instance.DataResetError(
             "The data are being reset in the admin GUI (ADR 096); try again afterwards"
         )
-    con = lake.connect(job_lake_settings())
+    con = lake.connect(analysis_lake_settings() if _analysis.get() else job_lake_settings())
     try:
         bronze.ensure_schema(con)
         # Finding tables with the columns of this release, before any analysis runs:
@@ -204,6 +236,7 @@ def _has_silver_entities() -> bool:
     return True
 
 
+@_analysis_step
 def profile_catalog(settings: IngestSettings | None = None) -> dict[str, Any]:
     s = settings or IngestSettings()
     # A new installation has no silver before its first hourly ingest (:07); the catalog
@@ -224,6 +257,7 @@ def profile_catalog(settings: IngestSettings | None = None) -> dict[str, Any]:
     return {"entities": result.entities, "drift": result.drift}
 
 
+@_analysis_step
 def sync_outside_temperature(settings: IngestSettings | None = None) -> dict[str, Any]:
     """Open-Meteo archive of the outside temperature at the HA home (ADR 043).
 
@@ -328,6 +362,7 @@ def correlation_windows(
     return sorted(set(windows), reverse=True), choice
 
 
+@_analysis_step
 def find_correlations(
     settings: IngestSettings | None = None,
     *,
@@ -410,6 +445,7 @@ def _dismiss(con: duckdb.DuckDBPyConnection, s: IngestSettings) -> None:
         logger.info("Findings flagged dismissed: %d", flagged)
 
 
+@_analysis_step
 def find_anomalies(settings: IngestSettings | None = None) -> dict[str, Any]:
     """Anomalies and change points of single entities (ADR 046) into catalog.finding."""
     s = analysis_store.with_overrides(settings or IngestSettings())

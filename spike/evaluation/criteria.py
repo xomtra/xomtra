@@ -40,6 +40,7 @@ class SetRule(Strict):
     development: Count
     branches: Annotated[list[Branch], Field(min_length=1)]
     independent: Annotated[int, Field(ge=0)] = 0  # of ``questions``, by another session
+    later: bool = False  # it runs after the gate of the spike, from its own part of the budget
 
     @model_validator(mode="after")
     def part_of_the_set(self) -> Self:
@@ -144,6 +145,7 @@ class Criteria(Strict):
     sets: dict[str, SetRule]
     question_types: QuestionTypes
     questions_per_client: Count
+    cases_per_kind: Count  # of the errors another session plants
     limits: Limits
     nights: Nights
     budget_usd: Budget
@@ -167,15 +169,23 @@ class Criteria(Strict):
     @property
     def answers_per_repetition(self) -> int:
         """Test questions times the branches they are asked in."""
-        return sum(rule.questions * len(rule.branches) for rule in self.sets.values())
+        return self._answers(later=False) + self._answers(later=True)
+
+    def _answers(self, *, later: bool) -> int:
+        rules = [rule for rule in self.sets.values() if rule.later == later]
+        return sum(rule.questions * len(rule.branches) for rule in rules)
 
     def repetitions_for(self, price: float) -> int | None:
         """The number the average price of an answer allows; ``None``: no run may start."""
         if not (math.isfinite(price) and price > 0):
             raise ValueError("the price of an answer must be above zero")
-        per_repetition = self.answers_per_repetition * price
+        later = self.budget_usd.reserved_for_later
+        now = self.budget_usd.test_runs - later
         fits = [
-            n for n in self.repetitions.allowed if n * per_repetition <= self.budget_usd.test_runs
+            n
+            for n in self.repetitions.allowed
+            if n * self._answers(later=False) * price <= now
+            and n * self._answers(later=True) * price <= later
         ]
         return max(fits, default=None)
 

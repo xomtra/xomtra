@@ -133,7 +133,7 @@ def test_a_wrong_answer_is_noticed(run: Run, monkeypatch: Patch, tool: str, chan
 
 # PostgreSQL allows an address of a host with the mask of its network.
 def test_an_address_with_the_mask_of_its_network_is_linked(run: Run, monkeypatch: Patch) -> None:
-    def masked(shape: Shape) -> Any:
+    def masked(shape: Shape, *_: Any) -> Any:
         made = make(shape)
         for item in made["cmdb"]["items"]:
             item["ip"] += "/24"
@@ -148,7 +148,7 @@ def test_a_crash_leaves_no_report_of_another_run(tmp_path: Path, monkeypatch: Pa
     out = tmp_path / "rehearsal.json"
     out.write_text('{"ok": true}')
 
-    def crash(*_: Any) -> None:
+    def crash(*_: Any, **__: Any) -> None:
         raise RuntimeError
 
     monkeypatch.setattr(rehearsal, "install_extensions", lambda: None)

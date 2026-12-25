@@ -41,6 +41,9 @@ STALE_AFTER = timedelta(hours=48)
 # Recent period whose median is compared to the 5-95 % range of the rest of the window
 # (the baseline); a median outside it is a "range_shift".
 RECENT = timedelta(days=7)
+# The profile reads the states of one group of entities at a time (ADR 164): the memory it
+# needs follows the group, and an entity's values do not depend on the grouping.
+PROFILE_GROUPS = 8
 # Fields whose change is reported as metadata drift.
 TRACKED_FIELDS = (
     "name",
@@ -130,7 +133,9 @@ def ensure_schema(con: duckdb.DuckDBPyConnection, alias: str = LAKE_ALIAS) -> No
     con.execute(f"CREATE TABLE IF NOT EXISTS {alias}.{SCHEMA}.{DRIFT} ({DRIFT_COLUMNS})")
 
 
-def _profile_sql(alias: str) -> str:
+def _profile_sql(alias: str, group: int) -> str:
+    """The profile of the entities of one group (0 .. ``PROFILE_GROUPS`` - 1)."""
+    in_group = f"hash(entity_id) % {PROFILE_GROUPS} = {group}"
     binary = ", ".join(f"'{d}'" for d in BINARY_DOMAINS)
     events = ", ".join(f"'{d}'" for d in EVENT_DOMAINS)
     s = f"{alias}.silver"
@@ -139,7 +144,7 @@ def _profile_sql(alias: str) -> str:
 WITH st AS (
   SELECT entity_id, domain, state, state_value, is_missing, last_updated
   FROM {s}.states
-  WHERE last_updated >= $since AND last_updated <= $now
+  WHERE last_updated >= $since AND last_updated <= $now AND {in_group}
 ), agg AS (
   SELECT
     entity_id,
@@ -182,7 +187,7 @@ WITH st AS (
   WHERE rn <= 5
   GROUP BY entity_id
 ), ids AS (
-  SELECT entity_id FROM {s}.entities
+  SELECT entity_id FROM {s}.entities WHERE {in_group}
   UNION
   SELECT entity_id FROM agg
 )
@@ -305,8 +310,20 @@ def profile(
     }
     c = f"{alias}.{SCHEMA}"
     result = ProfileResult()
-    con.execute(f"CREATE OR REPLACE TEMP TABLE new_profile AS {_profile_sql(alias)}", params)
     try:
+        # One transaction, so that every group reads the same snapshot of the lake while
+        # the hourly ingest writes.
+        con.execute("BEGIN TRANSACTION")
+        try:
+            for group in range(PROFILE_GROUPS):
+                into = "CREATE OR REPLACE TEMP TABLE new_profile AS"
+                if group:
+                    into = "INSERT INTO new_profile"
+                con.execute(f"{into} {_profile_sql(alias, group)}", params)
+            con.execute("COMMIT")
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
         con.execute("BEGIN TRANSACTION")
         try:
             first = con.execute(f"SELECT count(*) FROM {c}.{ENTITY}").fetchone()

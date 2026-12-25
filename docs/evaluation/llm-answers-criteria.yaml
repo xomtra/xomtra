@@ -20,12 +20,15 @@ model:
 
 # A branch is a role on the server: its tools and its views. independent: how many of the
 # questions another session writes, which sees neither the code nor the other questions.
+# later: it runs after the gate of the spike and is paid from reserved_for_later.
 sets:
-  E-HA: {questions: 35, development: 14, branches: [A0, A2]}
+  E-HA: {questions: 35, development: 14, branches: [A0, A2], later: true}
   E-CV: {questions: 35, development: 14, branches: [A3], independent: 12}
   E-CMDB: {questions: 35, development: 14, branches: [A3], independent: 12}
 question_types: {test_minimum: 5, development_minimum: 2}
 questions_per_client: 4
+# The fewest cases of each kind of error that the other session plants.
+cases_per_kind: 20
 
 # The same for every branch and every set.
 limits:
@@ -54,11 +57,12 @@ budget_usd:
   pilot: 1.00
   test_runs: 3.50
   reserve: 0.50
-  reserved_for_later: 1.75 # of test_runs, for E-HA, which runs after the gate of the spike
+  reserved_for_later: 1.75 # of test_runs, for the sets with later: true
 repetitions:
   allowed: [3, 2, 1]
-  # The highest allowed number whose test runs cost no more than budget_usd.test_runs at
-  # the average price of an answer in the pilot. Set once, from the price only.
+  # The highest allowed number whose test runs fit in the budget at the average price of an
+  # answer in the pilot: the later sets in reserved_for_later, the others in the rest of
+  # test_runs. Set once, from the price only.
   chosen: null
   price_per_answer_usd: null
 
