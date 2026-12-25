@@ -105,10 +105,23 @@ report = [
 # check found equal to it.
 reference = "8b4a28431299cb2202b9f4538941cd9fc047e685"
 first_seed = 1000
+trial_seed = 20  # a trial proves nothing, so it may use the households of the design
 correlation_seeds = 40  # households per archetype
 anomaly_seeds = 20      # households per archetype and season
 windows = [365, 30]
 resamples = 2000
+# Besides `paths`: a change of one of these after the measurement needs a new one, too. All
+# source of the two packages, since the measured change can begin to use any module.
+repeat_after = [
+  ".github/workflows/evaluation-measure.yml",
+  "packages/hacore/pyproject.toml",
+  "packages/hacore/src/*",
+  "pyproject.toml",
+  "scripts/evaluation*",
+  "services/ingest/pyproject.toml",
+  "services/ingest/src/*",
+  "uv.lock",
+]
 [measure.correlations]  # for each window
 fdr_strict = 0.015
 [measure.correlations.base]  # upper bound of the worsening against the base branch
