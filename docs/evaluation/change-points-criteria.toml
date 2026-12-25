@@ -1,0 +1,17 @@
+# False change points on daily levels without a change (ADR 165), measured with
+# python -m hacore.public.change_null --data <ideal> --criteria <this file> --check
+# Merged before the change of the calculation they judge and not changed with it.
+series = 455       # series of a home, as on a large installation
+homes = 40
+first_seed = 3000
+
+[[history]]
+days = 90
+limit = 2.0        # false change points per home, on average (see the history in
+                   # docs/analysis-evaluation.md: raised from 1 after a measurement)
+
+[[history]]        # reported only
+days = 60
+
+[[history]]
+days = 45
