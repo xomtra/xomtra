@@ -191,7 +191,9 @@ def books(household: Household) -> list[str]:
 
     for run in household["analysis_run"]:
         group = (run["finding_type"], run["window_days"])
-        expect(f"analysis_run {group}: findings", run["findings"], by_window[group])
+        # the record of another part says only that it ran, without a count (ADR 135)
+        wanted_count = by_window[group] if run["finding_type"] == CORRELATION else None
+        expect(f"analysis_run {group}: findings", run["findings"], wanted_count)
     windows = [k for k in report if re.fullmatch(r"correlations\.\d+\.window_days", k)]
     for path in windows:
         task = path.removesuffix(".window_days")
