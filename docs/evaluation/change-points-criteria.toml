@@ -10,7 +10,7 @@ days = 90
 limit = 2.0        # false change points per home, on average (see the history in
                    # docs/analysis-evaluation.md: raised from 1 after a measurement)
 
-[[history]]        # reported only
+[[history]]        # reported only: the nightly analysis uses 90 days
 days = 60
 
 [[history]]
