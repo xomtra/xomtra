@@ -66,7 +66,7 @@ def server(data: DataAccess, role: str, policy: Policy | None = None) -> FastMCP
 @asynccontextmanager
 async def opened(data: DataAccess, name: str = "A0") -> AsyncIterator[Branch]:
     async with Client(server(data, f"evaluation.{name}")) as client:
-        yield await Branch.open(client, branches()[name], KNOWN_VIEWS)
+        yield await Branch.open(client, branches()[name], KNOWN_VIEWS, f"evaluation.{name}")
 
 
 @pytest.fixture
@@ -105,7 +105,7 @@ def test_branches_are_those_of_the_decision() -> None:
 async def test_every_branch_opens_on_the_real_server(data: DataAccess, name: str) -> None:
     async with opened(data, name) as branch:
         assert {t["name"] for t in branch.tools} == branches()[name].tools
-        again = await Branch.open(branch.client, branch.grant, KNOWN_VIEWS)
+        again = await Branch.open(branch.client, branch.grant, KNOWN_VIEWS, f"evaluation.{name}")
         assert again.fingerprint == branch.fingerprint
 
 
@@ -115,7 +115,7 @@ async def test_other_instructions_of_the_server_change_the_fingerprint(data: Dat
         home = server(data, "evaluation.A0")
         home.instructions = text or home.instructions
         async with Client(home) as client:
-            branch = await Branch.open(client, branches()["A0"], KNOWN_VIEWS)
+            branch = await Branch.open(client, branches()["A0"], KNOWN_VIEWS, "evaluation.A0")
             assert client.instructions
         found.append(branch.fingerprint)
     assert {k for k in found[0] if found[0][k] != found[1][k]} == {"instructions"}
@@ -126,7 +126,7 @@ async def test_a_tool_the_server_does_not_list_is_refused(data: DataAccess) -> N
     wide = replace(grant, tools=grant.tools | {"missing"})
     async with Client(server(data, "evaluation.A0")) as client:
         with pytest.raises(RunInvalid, match="tools"):
-            await Branch.open(client, wide, KNOWN_VIEWS)
+            await Branch.open(client, wide, KNOWN_VIEWS, "evaluation.A0")
 
 
 @pytest.mark.parametrize(("serves", "wanted"), [("A2", "A0"), ("A0", "A2"), ("A1", "A0")])
@@ -135,7 +135,7 @@ async def test_a_server_with_another_role_is_refused(
 ) -> None:
     async with Client(server(data, f"evaluation.{serves}")) as client:
         with pytest.raises(RunInvalid, match="tools"):
-            await Branch.open(client, branches()[wanted], KNOWN_VIEWS)
+            await Branch.open(client, branches()[wanted], KNOWN_VIEWS, f"evaluation.{serves}")
 
 
 async def test_a_view_too_many_is_refused(data: DataAccess) -> None:
@@ -143,11 +143,11 @@ async def test_a_view_too_many_is_refused(data: DataAccess) -> None:
     wide = Policy({"x": replace(grant, views=grant.views | {"catalog_finding"})})
     async with Client(server(data, "x", wide)) as client:
         with pytest.raises(RunInvalid, match="views"):
-            await Branch.open(client, grant, KNOWN_VIEWS)
+            await Branch.open(client, grant, KNOWN_VIEWS, "x")
     everything = RoleGrant(frozenset({"*"}), frozenset({"*"}), frozenset(), 1000)
     async with Client(server(data, "x", Policy({"x": everything}))) as client:
         with pytest.raises(RunInvalid, match="never all"):
-            await Branch.open(client, everything, KNOWN_VIEWS)
+            await Branch.open(client, everything, KNOWN_VIEWS, "x")
 
 
 async def test_an_answer_with_a_tool(data: DataAccess, ledger: Ledger) -> None:
@@ -177,7 +177,7 @@ async def test_text_in_the_data_opens_no_other_tool(data: DataAccess, ledger: Le
     settings = Settings(auth_mode="none", host="127.0.0.1", dev_roles=["evaluation.A0"])
     policy = Policy({f"evaluation.{k}": v for k, v in branches().items()})
     async with Client(create_server(settings, data=data, audit=audit, policy=policy)) as client:
-        branch = await Branch.open(client, branches()["A0"], KNOWN_VIEWS)
+        branch = await Branch.open(client, branches()["A0"], KNOWN_VIEWS, "evaluation.A0")
         before = len(audit.records)
         found = await ask("?", branch, model, limits=LIMITS, ledger=ledger)
     assert found.end == "answered"

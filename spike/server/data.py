@@ -237,6 +237,7 @@ class Sources:
             "row_count": min(len(rows), access.max_rows),
             "truncated": len(rows) > access.max_rows,
             "untrusted_text": texts,
+            "views": sorted(query.views),
         }
 
     def get_reconciliation(self, access: Access, kind: str | None = None) -> Answer:

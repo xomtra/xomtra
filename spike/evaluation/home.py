@@ -7,9 +7,10 @@ differ by the findings, so those are not planted: the real analyses make them.
 import hashlib
 import json
 import os
-from collections.abc import Callable, Iterator, Sequence
+import tempfile
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import version
 
@@ -20,12 +21,12 @@ from fastmcp import FastMCP
 
 from hacore import anomalies, catalog, correlations, findings
 from hacore.synthetic.generator import Household, HouseholdSpec, generate
-from spike.evaluation.harness import BRANCHES, RunInvalid, sha
+from spike.evaluation.harness import BRANCHES, RunInvalid, branches, sha
 from xomtra_mcp.audit import MemoryAuditSink
 from xomtra_mcp.config import Settings
-from xomtra_mcp.data import VIEWS, DataAccess, lockdown
+from xomtra_mcp.data import KNOWN_VIEWS, VIEWS, DataAccess, lockdown
 from xomtra_mcp.guidelines import Guidelines
-from xomtra_mcp.policy import Policy
+from xomtra_mcp.policy import Policy, RoleGrant
 from xomtra_mcp.reader_filter import CachedReaderFilter
 from xomtra_mcp.server import create_server
 
@@ -168,9 +169,15 @@ def analyse(con: duckdb.DuckDBPyConnection, home: Household) -> None:
     findings.snapshot_week(con, timezone=zone, now=now)
 
 
-def lake(home: Household) -> duckdb.DuckDBPyConnection:
-    """In memory; every view of the server is there."""
-    con = duckdb.connect()
+def scratch() -> tempfile.TemporaryDirectory[str]:
+    """For the files of a lake. DuckDB would put what does not fit into the memory into the
+    current folder, which is the public repository."""
+    return tempfile.TemporaryDirectory(prefix="xomtra-evaluation-")
+
+
+def lake(home: Household, spill: str = "") -> duckdb.DuckDBPyConnection:
+    """In memory; every view of the server is there. Without ``spill`` it writes no file."""
+    con = duckdb.connect(config={"temp_directory": spill})
     con.execute("SET TimeZone = 'UTC'")
     con.execute("ATTACH ':memory:' AS lake")
     write(con, home)
@@ -186,18 +193,25 @@ class Place:
 
     servers: dict[str, FastMCP]
     instance: Callable[[], dict[str, str]]
+    grants: Mapping[str, RoleGrant] = field(default_factory=branches)
+    views: frozenset[str] = KNOWN_VIEWS  # all that the server knows
+    roles: Mapping[str, str] = field(
+        default_factory=lambda: {name: f"evaluation.{name}" for name in branches()}
+    )
+
+
+def not_installed() -> None:
+    """Refused in the environment of an installation: the server would read its settings, and
+    with them the texts and filters in its database."""
+    if found := sorted(name for name in os.environ if name.upper().startswith("XOMTRA_")):
+        raise RunInvalid(f"the environment has settings of an installation: {found}")
 
 
 @contextmanager
 def place(names: Sequence[str]) -> Iterator[Place]:
-    """The home, made anew in memory. Nobody else has the connection to write to it.
-
-    Refused in the environment of an installation: the server would read its settings, and
-    with them the texts and filters in its database.
-    """
-    if found := sorted(name for name in os.environ if name.upper().startswith("XOMTRA_")):
-        raise RunInvalid(f"the environment has settings of an installation: {found}")
-    with lake(household()) as con:
+    """The home, made anew in memory. Nobody else has the connection to write to it."""
+    not_installed()
+    with scratch() as folder, lake(household(), folder) as con:
         lockdown(con, [])
         yield served(con, names)
 

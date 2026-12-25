@@ -2,13 +2,16 @@
 
     uv run python spike/evaluation/tests/mutate_harness.py
 
-Works on a copy of ``spike/``. Ends with 1 when a fault survives or no longer applies.
+Works on a copy of ``spike/``. Ends with 1 when a fault survives or no longer applies, and
+with 2 when the tests fail without a fault: then they would "see" every one.
 """
 
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -18,6 +21,8 @@ CLIENT = "spike/evaluation/anthropic_api.py"
 BUDGET, HARNESS = "spike/evaluation/budget.py", "spike/evaluation/harness.py"
 RUNNER = "spike/evaluation/runner.py"
 PILOT = "spike/evaluation/pilot.py"
+BACKUPS = "spike/evaluation/backups.py"
+SERVER = "spike/server/data.py"
 TESTS = {
     HOME: "spike/evaluation/tests/test_home_negative.py",
     CLIENT: "spike/evaluation/tests/test_anthropic_api_negative.py",
@@ -25,6 +30,8 @@ TESTS = {
     HARNESS: "spike/evaluation/tests/test_harness_negative.py",
     RUNNER: "spike/evaluation/tests/test_runner_negative.py",
     PILOT: "spike/evaluation/tests/test_pilot_negative.py",
+    BACKUPS: "spike/evaluation/tests/test_backups_negative.py",
+    SERVER: "spike/evaluation/tests/test_backups_negative.py",
 }
 FOUND = [
     "spike/evaluation/tests/test_findings_362.py",
@@ -34,6 +41,8 @@ FOUND = [
     "spike/evaluation/tests/test_findings_374.py",
     "spike/evaluation/tests/test_findings_410.py",
     "spike/evaluation/tests/test_pilot.py",
+    "spike/evaluation/tests/test_backups.py",
+    "spike/evaluation/tests/test_findings_424.py",
 ]
 LIMIT = "self.spent(phase) + more > self._limits[phase]"
 TOTAL = " or self.spent() + more > self._total"
@@ -46,6 +55,68 @@ START = 'self._bytes[: mark["bytes"]]'
 NEW_PRICE = "self._entries[number][::2] == (phase, False)"
 TABLES = "FROM duckdb_tables() \"\n        \"WHERE database_name = 'lake'"
 FAULTS = [
+    (HARNESS, 'if who.get("roles") != [role]:', 'if role not in who.get("roles", []):'),
+    (HARNESS, 'if who.get("roles") != [role]:', "if False:"),
+    (HARNESS, '            "role": role,\n', ""),
+    (HARNESS, "    except (KeyError, TypeError) as err:", "    except KeyError as err:"),
+    (HARNESS, "    except (KeyError, TypeError) as err:", "    except TypeError as err:"),
+    (HARNESS, "> branch.grant.max_rows:", "> 10 * branch.grant.max_rows:"),
+    (HARNESS, "> branch.grant.max_rows:", ">= branch.grant.max_rows:"),
+    (
+        RUNNER,
+        "opened.place.views, opened.place.roles[name]",
+        "opened.place.views",
+    ),
+    (HOME, 'config={"temp_directory": spill}', ""),
+    (HOME, "lake(household(), folder)", "lake(household())"),
+    (BACKUPS, 'config={"temp_directory": folder}', ""),
+    (BACKUPS, "            path.unlink()\n", ""),
+    (BACKUPS, "{BRANCH: ROLE}", '{BRANCH: "xomtra.Admin"}'),
+    (PILOT, "    as_ctrl_c()\n", ""),
+    (PILOT, "signal.getsignal(signal.SIGINT) is signal.SIG_IGN", "False"),
+    (PILOT, "(signal.SIGTERM, signal.SIGHUP)", "(signal.SIGTERM,)"),
+    (PILOT, "signal.getsignal(number) is signal.SIG_DFL", "True"),
+    (SERVER, '            "views": sorted(query.views),\n', ""),
+    (SERVER, "sorted(query.views)", "sorted(query.views)[:1]"),
+    (SERVER, "sorted(query.views)", "sorted(access.allowed_views)"),
+    (SERVER, "sorted(query.views)", "[view for view in access.allowed_views if view in sql]"),
+    (SERVER, "if c.sensitivity is Sensitivity.NONE]", "if c.loaded]"),
+    (
+        SERVER,
+        'AND dataset = ?) "\n                    f"FROM {stored.table(\'silver\')}"',
+        'AND dataset = ?) "\n                    f"FROM {stored.table(\'bronze\')}, range(2)"',
+    ),
+    (BACKUPS, "    not_installed()\n", ""),
+    (BACKUPS, "            lockdown(con, [])\n", ""),
+    (BACKUPS, " (READ_ONLY)", ""),
+    (HOME, "tempfile.TemporaryDirectory(p", "tempfile.TemporaryDirectory(delete=False, p"),
+    (BACKUPS, "in tables[stored.dataset.name]\n", "in tables[stored.dataset.name][1:]\n"),
+    (
+        BACKUPS,
+        'tables = made["commcell"]',
+        'made["cmdb"]["items"][0]["os"] = str(made["truth"]["faults"][0]["kind"])\n'
+        '    tables = made["commcell"]',
+    ),
+    (
+        BACKUPS,
+        'tables = made["commcell"]',
+        'made["cmdb"]["items"][0]["os"] = made["cmdb"]["items"][0]["owner"]\n'
+        '    tables = made["commcell"]',
+    ),
+    (BACKUPS, 'idp="dev"', 'idp="elsewhere"'),
+    (BACKUPS, "{BRANCH: grant}", '{BRANCH: grant, "A0": grant}'),
+    (BACKUPS, 'commvault", contracts.JOBS, "end_utc"', 'commvault", contracts.JOBS'),
+    (HARNESS, '("datasets", "view")', '("datasets", "source")'),
+    (BACKUPS, "roles=(ROLE,)", 'roles=("xomtra.Admin",)'),
+    (BACKUPS, ".roles[ROLE]", '.roles["xomtra.Admin"]'),
+    (BACKUPS, "rows, shape.end)", "rows, shape.night(0))"),
+    (BACKUPS, "development(SHAPE)[source]", 'development(SHAPE)["E-CV"]'),
+    (BACKUPS, "for d in DATASETS),", "for d in DATASETS[1:]),"),
+    (BACKUPS, '"data": fingerprint(con)}', '"data": ""}'),
+    (HARNESS, "        if len(listing) != 1:\n", "        if not listing:\n"),
+    (HARNESS, "        if len(listing) != 1:\n", "        if len(listing) > 1:\n"),
+    (HARNESS, "            if name in LISTINGS:\n", '            if name == "list_views":\n'),
+    (HARNESS, "            if name in LISTINGS:\n", '            if name == "describe_source":\n'),
     (PILOT, 'if overlooked or git("status", "--porcelain", "--untracked-files=all"):', "if False:"),
     (PILOT, "if overlooked or git(", "if git("),
     (PILOT, "--untracked-files=all", "--untracked-files=no"),
@@ -116,7 +187,7 @@ FAULTS = [
     (HOME, "            guidelines=Guidelines(None),\n", ""),
     (HOME, "            reader_filter=CachedReaderFilter(None),\n", ""),
     (HOME, "        lockdown(con, [])\n", ""),
-    (HOME, "with lake(household()) as con:", "with lake(household(30)) as con:"),
+    (HOME, "lake(household(), folder)", "lake(household(30), folder)"),
     (HOME, "con.execute(\"SET TimeZone = 'UTC'\")  # refused", "pass  # refused"),
     (CLIENT, "mode & 0o077", "mode & 0o044"),
     (CLIENT, "mode & 0o077", "mode & 0o066"),
@@ -277,7 +348,7 @@ FAULTS = [
     (HARNESS, "in sorted(known_views | grant.views):", "in sorted(known_views - grant.views)[1:]:"),
     (HARNESS, "if REFUSAL not in str(err):", "if False:"),
     (HARNESS, 'result.get("views", {None})', 'result.get("views", [])'),
-    (HARNESS, "read = _names(result)", "pass"),
+    (HARNESS, "read = _names(name, result)", "pass"),
     (HARNESS, "if kind not in BLOCKS:", "if False:"),
     (HARNESS, 'not isinstance(block.get("text"), str)', "False"),
     (HARNESS, 'if response.stop not in {"end_turn", "tool_use"}:', "if False:"),
@@ -324,7 +395,7 @@ FAULTS = [
     (RUNNER, 'ledger.spent("pilot") + planned', "planned"),
     (RUNNER, "planned * price_usd", "len(known.questions) * price_usd"),
     (RUNNER, "async with branch.client.new() as client:", "async with branch.client as client:"),
-    (RUNNER, "branch.grant, KNOWN_VIEWS)", "branch.grant, branch.grant.views)"),
+    (RUNNER, "branch.grant, opened.place.views, ", "branch.grant, branch.grant.views, "),
     (RUNNER, '{"instance": dict(opened.place.instance())}', '{"instance": {"data": "made"}}'),
     (
         RUNNER,
@@ -373,34 +444,36 @@ FAULTS = [
 ]
 
 
+def tested(name: str, text: str, tests: Sequence[str]) -> int:
+    """How pytest ends in a copy where the file ``name`` has this text."""
+    with tempfile.TemporaryDirectory() as folder:
+        ignore = shutil.ignore_patterns("__pycache__")
+        shutil.copytree(ROOT / "spike", Path(folder, "spike"), ignore=ignore)
+        shutil.copytree(ROOT / "docs/evaluation", Path(folder, "docs/evaluation"))
+        Path(folder, name).write_text(text, encoding="utf-8")
+        Path(folder, "pytest.ini").write_text("[pytest]\nasyncio_mode = auto\npythonpath = .\n")
+        test = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *tests]
+        done = subprocess.run(test, cwd=folder, capture_output=True, text=True, check=False)  # noqa: S603
+    return done.returncode
+
+
 def survives(fault: tuple[str, str, str]) -> str | None:
     name, old, new = fault
     source = (ROOT / name).read_text("utf-8")
     if source.count(old) != 1:
         return f"does not apply: {old!r}"
-    with tempfile.TemporaryDirectory() as folder:
-        ignore = shutil.ignore_patterns("__pycache__")
-        shutil.copytree(ROOT / "spike", Path(folder, "spike"), ignore=ignore)
-        shutil.copytree(ROOT / "docs/evaluation", Path(folder, "docs/evaluation"))
-        Path(folder, name).write_text(source.replace(old, new), encoding="utf-8")
-        Path(folder, "pytest.ini").write_text("[pytest]\nasyncio_mode = auto\npythonpath = .\n")
-        test = [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-q",
-            "-x",
-            "-p",
-            "no:cacheprovider",
-            TESTS[name],
-            *FOUND,
-        ]
-        done = subprocess.run(test, cwd=folder, capture_output=True, text=True, check=False)  # noqa: S603
+    code = tested(name, source.replace(old, new), [TESTS[name], *FOUND])
     # 1: a test failed. Anything else (0 passed, 2 to 5 broken) says nothing about the fault.
-    return None if done.returncode == 1 else f"exit {done.returncode}: {old!r} -> {new!r}"
+    return None if code == 1 else f"exit {code}: {old!r} -> {new!r}"
 
 
 def main() -> int:
+    # A shell that starts this in the background has it ignore Ctrl+C, and so do the tests.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    tests = [*dict.fromkeys([*TESTS.values(), *FOUND])]
+    if code := tested(HOME, (ROOT / HOME).read_text("utf-8"), tests):
+        print(f"the tests fail without a fault (exit {code})")
+        return 2
     with ThreadPoolExecutor(4) as pool:
         left = [text for text in pool.map(survives, FAULTS) if text]
     print(f"{len(FAULTS) - len(left)} of {len(FAULTS)} faults seen", *left, sep="\n")

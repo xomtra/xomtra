@@ -12,6 +12,8 @@ rules: [docs/evaluation/llm-answers.md](../../docs/evaluation/llm-answers.md).
   puts both parts together and refuses a set that breaks the rules.
 - `home.py`: a synthetic home with the nightly analyses done; `home_questions.py`: 14 questions
   about it, for the branches with and without the findings.
+- `backups.py`: the synthetic backup server and CMDB behind the server of the spike, for the
+  branch A3 of both: what the role `xomtra.Reader-both` gets.
 - `intervals.py`: the intervals of the results; `coverage.py` simulates how often they are right.
 - `harness.py`: asks a model one question with the tools of one branch; `branches.yaml` holds
   the branches as roles of the server, `prompt.txt` the instructions for the model.
@@ -29,6 +31,8 @@ Only the maintainer runs it, on their own computer: it takes the key, and the cl
 proxy. No `XOMTRA_*` may be in the environment, no change in the repository, and all files lie
 outside of any git repository. Put the ledger and its mark into two folders on a local disk and never copy them
 back from a backup. The key is one of a workspace of its own with a limit of 5 USD.
+That limit is for a month and starts again with the next one: only the ledger holds the total, so
+revoke the key when the measurement is done.
 
 ```bash
 uv run python -m spike.evaluation.pilot create --ledger ~/llm/ledger --mark ~/llm-mark/mark

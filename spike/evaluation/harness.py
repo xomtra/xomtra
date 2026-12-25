@@ -32,6 +32,8 @@ MAX_OUTPUT = 4000  # tokens of one response, with its thinking
 ANSWER_SECONDS = 300.0
 ALWAYS_LISTED = "whoami"  # the server lists it for every role
 ADMIN_TOOL = "ha_overview"  # in no branch
+# The tool that names the views a role may read, and where in its answer they are.
+LISTINGS = {"list_views": ("views", "name"), "describe_source": ("datasets", "view")}
 REFUSAL = "not permitted view"  # how the server says that a role may not read a view
 BLOCKS = {"text", "thinking", "redacted_thinking", "tool_use"}
 
@@ -115,9 +117,16 @@ class Branch:
 
     @classmethod
     async def open(
-        cls, client: Client[Any], grant: RoleGrant, known_views: frozenset[str]
+        cls,
+        client: Client[Any],
+        grant: RoleGrant,
+        known_views: frozenset[str],
+        role: str,
     ) -> "Branch":
-        """Refuses a server that offers another set of tools or a view too many."""
+        """Refuses a server that offers another set of tools or a view too many.
+
+        Also one where the caller has another role than ``role``: it can have the same tools
+        and views and still be given more rows."""
         if "*" in grant.tools | grant.views:
             raise RunInvalid("a branch names its tools and views, never all of them")
         listed = {tool.name: tool for tool in await client.list_tools(cache_mode="bypass")}
@@ -137,13 +146,20 @@ class Branch:
         for tool in tools:
             if named := foreign & set(re.findall(r"\w+", json.dumps(tool))):
                 raise RunInvalid(f"{tool['name']} names a tool or view of others: {sorted(named)}")
-        views = _names(await _call(client, "list_views", {}))
+        who = await _call(client, ALWAYS_LISTED, {})
+        if who.get("roles") != [role]:
+            raise RunInvalid("the role at the server is not that of the branch")
+        listing = [name for name in LISTINGS if name in grant.tools]
+        if len(listing) != 1:
+            raise RunInvalid("a branch has one tool that names its views")
+        views = _names(listing[0], await _call(client, listing[0], {}))
         if views != grant.views:
             raise RunInvalid("the views of the server are not those of the branch")
         for view in sorted(known_views | grant.views):
             if await _readable(client, view) != (view in grant.views):
                 raise RunInvalid(f"what the server lets the branch read is wrong: {view}")
         fingerprint = {
+            "role": role,
             "prompt": sha(PROMPT),
             "tools": sha(tools),
             "instructions": sha(client.instructions),
@@ -169,8 +185,12 @@ async def _call(client: Client[Any], name: str, arguments: dict[str, Any]) -> di
     return result.structured_content
 
 
-def _names(listed: dict[str, Any]) -> frozenset[str]:
-    return frozenset(view["name"] for view in listed["views"])
+def _names(tool: str, listed: dict[str, Any]) -> frozenset[str]:
+    rows, name = LISTINGS[tool]
+    try:
+        return frozenset(row[name] for row in listed[rows])
+    except (KeyError, TypeError) as err:
+        raise RunInvalid(f"{tool} gave a list in another shape") from err
 
 
 async def _readable(client: Client[Any], view: str) -> bool:
@@ -200,12 +220,14 @@ async def _use(branch: Branch, block: Block) -> Block:
             text, failed = str(err), True
         else:
             read: Any = ()
-            if name == "list_views":
-                read = _names(result)
+            if name in LISTINGS:
+                read = _names(name, result)
             elif name == "query_sql":  # one that does not say what it read, read too much
                 read = result.get("views", {None})
             if not set(read) <= branch.grant.views:
                 raise RunInvalid("a query read a view the branch does not have")
+            if name == "query_sql" and len(result.get("rows", ())) > branch.grant.max_rows:
+                raise RunInvalid("a query gave more rows than the branch may have")
             text, failed = json.dumps(result, ensure_ascii=False), False
     return {
         "type": "tool_result",

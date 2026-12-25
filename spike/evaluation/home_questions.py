@@ -13,7 +13,7 @@ import numpy as np
 
 from hacore.synthetic.generator import Household, InsertedEvent
 from spike.evaluation.development import DAY, Generated, QuestionSet, at, compare
-from spike.evaluation.home import DAYS, START, fingerprint, household, lake
+from spike.evaluation.home import DAYS, START, fingerprint, household, lake, scratch
 from spike.evaluation.questions import Cause, Question
 
 ROLE = "xomtra.Reader"
@@ -89,7 +89,7 @@ def unusual(new: QuestionSet, data: _Home) -> None:
 def generated() -> Generated:
     """The set and the fingerprint of its home, made once more for it."""
     home = household()
-    with lake(home) as con:
+    with scratch() as folder, lake(home, folder) as con:
         return Generated(home_questions(home), fingerprint(con))
 
 
