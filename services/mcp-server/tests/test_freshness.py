@@ -4,7 +4,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -275,6 +275,7 @@ class _Cursor:
         self.newest = newest
         self.past = past
         self.row: Any = None
+        self.rows: list[Any] = []
 
     def execute(self, sql: str, params: Any = None) -> "_Cursor":
         if "duckdb_views" in sql:
@@ -294,7 +295,9 @@ class _Cursor:
         value = self.newest.get(source)
         if isinstance(value, Exception):
             raise value
-        if sql.startswith("SELECT max("):
+        if "GROUP BY finding_type" in sql:  # the run times: both parts at that time
+            self.rows = [] if value is None else [("correlation", value), ("anomaly", value)]
+        elif sql.startswith("SELECT max("):
             self.row = (value,)
         elif "<= $until" in sql:
             self.row = (1,) if self.past else None
@@ -304,6 +307,9 @@ class _Cursor:
 
     def fetchone(self) -> Any:
         return self.row
+
+    def fetchall(self) -> Any:
+        return self.rows
 
     def interrupt(self) -> None:
         pass
@@ -620,3 +626,164 @@ def test_no_thread_left_reads_unknown_and_tries_again(monkeypatch: pytest.Monkey
         assert time.monotonic() - started < 1
     # Nothing was left behind: the next call reads again.
     assert fresh.parts(_access())["states"].status == "ok"
+
+
+# ---- part 1b: run records of every required part, admin cards and banner -------------
+
+
+def test_analysis_age_is_the_oldest_required_part(tmp_path: Path) -> None:
+    from hacore import correlations
+
+    catalog, path = str(tmp_path / "c.ducklake"), str(tmp_path / "data") + "/"
+    con = connect_local(catalog, path, extension_dir=EXT)
+    try:
+        correlations.ensure_schema(con)
+        correlations.record_done(
+            con, finding_type="anomaly", window_days=28, now=NOW - timedelta(days=3)
+        )
+        correlations.record_done(
+            con, finding_type="anomaly", window_days=28, now=NOW - timedelta(days=2)
+        )
+        con.execute(
+            "INSERT INTO lake.catalog.analysis_run (finding_type, window_days, run_at) "
+            "VALUES ('correlation', 365, ?)",
+            [NOW - timedelta(hours=1)],
+        )
+        rows = con.execute(
+            "SELECT count(*) FROM lake.catalog.analysis_run WHERE finding_type = 'anomaly'"
+        ).fetchone()
+        assert rows == (1,)  # record_done replaces its own row
+    finally:
+        con.close()
+    lake = DataAccess.local(catalog, path, extension_dir=EXT)
+    try:
+        part = Freshness(lake, clock=_at(timedelta(0))).parts(_access())["analysis"]
+    finally:
+        lake.close()
+    assert part.status == "stale"  # correlations an hour ago, anomalies 2 days ago
+    assert part.last == NOW - timedelta(days=2)
+
+
+def test_cards_say_why_there_is_no_time() -> None:
+    from xomtra_mcp.admin.app import freshness_card
+
+    assert freshness_card("X", None) == ("X", "unknown", "")
+    assert freshness_card("X", Part("not_yet")) == ("X", "not yet", "")
+    assert freshness_card("X", Part("ok", NOW)) == ("X", NOW.isoformat(), "ok")
+    old = Part("stale", datetime.now(UTC) - timedelta(days=14), beyond=True)
+    assert freshness_card("X", old) == ("X", "older than 14 days", "bad")
+
+
+def test_banner_only_for_admins_with_stale_data() -> None:
+    from dataclasses import replace
+
+    from xomtra_mcp.admin import view
+    from xomtra_mcp.admin.html import page
+
+    token = view.current.set(replace(view.View(), admin=True, stale=("processing", "analysis")))
+    try:
+        html = page("Overview", "<p>x</p>", "admin")
+    finally:
+        view.current.reset(token)
+    assert "The data are not current." in html
+    assert "New data from Home Assistant are not processed." in html
+    assert "docs/setup/troubleshooting.md" in html
+    token = view.current.set(replace(view.View(), admin=False, stale=("analysis",)))
+    try:
+        assert "The data are not current." not in page("My assistants", "", "u")
+    finally:
+        view.current.reset(token)
+    assert "The data are not current." not in page("Overview", "", "admin")
+
+
+def test_peek_never_waits_and_fills_the_cache_in_the_background() -> None:
+    cursor = _Cursor({"states": NOW})
+    fresh = Freshness(_Fake(cursor), clock=_at(timedelta(0)))
+    assert fresh.peek(_access()) is None
+    deadline = time.monotonic() + 5
+    while (parts := fresh.peek(_access())) is None:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    assert parts["states"].status == "ok"
+
+
+def test_a_required_part_without_a_run_is_unknown(tmp_path: Path) -> None:
+    """Only the correlations ran: the anomalies cannot hide behind them."""
+    from hacore import correlations
+
+    catalog, path = str(tmp_path / "c.ducklake"), str(tmp_path / "data") + "/"
+    con = connect_local(catalog, path, extension_dir=EXT)
+    try:
+        correlations.ensure_schema(con)
+        con.execute(
+            "INSERT INTO lake.catalog.analysis_run (finding_type, window_days, run_at) "
+            "VALUES ('correlation', 365, ?)",
+            [NOW - timedelta(hours=1)],
+        )
+    finally:
+        con.close()
+    lake = DataAccess.local(catalog, path, extension_dir=EXT)
+    try:
+        part = Freshness(lake, clock=_at(timedelta(0))).parts(_access())["analysis"]
+    finally:
+        lake.close()
+    assert part.status == "unknown"
+
+
+def test_stale_causes_only_for_admins() -> None:
+    from types import SimpleNamespace
+
+    from xomtra_mcp.admin.app import ADMIN, AdminApp
+
+    class Peeks:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def peek(self, access: Any) -> dict[str, Part]:
+            self.calls += 1
+            return {"states": Part("stale", NOW), "catalog": Part("stale", NOW)}
+
+    fresh = Peeks()
+    app: Any = SimpleNamespace(freshness=fresh)
+    for role in (None, "xomtra.Reader", "xomtra.Assistant"):
+        assert AdminApp._stale_causes(app, role) == ()
+    assert fresh.calls == 0  # other roles start no read
+    assert AdminApp._stale_causes(app, ADMIN) == ("processing", "analysis")
+    assert AdminApp._stale_causes(SimpleNamespace(freshness=None), ADMIN) == ()
+
+
+def test_analysis_part_keeps_a_known_old_part_stale() -> None:
+    from xomtra_mcp.freshness import ANALYSIS_AFTER, analysis_part
+
+    old = NOW - ANALYSIS_AFTER - timedelta(days=4)
+    assert analysis_part([], NOW) is None
+    assert analysis_part([("correlation", old)], NOW) == Part("ok", old)  # judged stale
+    assert judge({"analysis": Part("ok", old)}, NOW)["analysis"].status == "stale"
+    recent = NOW - timedelta(hours=1)
+    assert analysis_part([("correlation", recent)], NOW) == Part("unknown")
+    both = [("correlation", recent), ("anomaly", NOW - timedelta(hours=2))]
+    assert analysis_part(both, NOW) == Part("ok", NOW - timedelta(hours=2))
+
+
+def test_peek_forgets_an_entry_expired_long_ago(monkeypatch: pytest.MonkeyPatch) -> None:
+    from xomtra_mcp import freshness as mod
+
+    cursor = _Cursor({"states": NOW})
+    fresh = Freshness(_Fake(cursor), clock=_at(timedelta(0)), ttl=0.01)
+    fresh.parts(_access())
+    time.sleep(0.05)
+    assert fresh.peek(_access()) is not None  # expired, still within the grace
+    monkeypatch.setattr(mod, "PEEK_GRACE", 0.0)
+    assert fresh.peek(_access()) is None
+
+
+def test_state_change_without_a_reading_stays_bad() -> None:
+    from xomtra_mcp.admin.app import state_change_class
+
+    old = (NOW - timedelta(hours=1)).isoformat()
+    assert state_change_class((NOW - timedelta(minutes=5)).isoformat(), {}, NOW) == "ok"
+    assert state_change_class(old, {}, NOW) == "bad"  # first visit, nothing read yet
+    assert state_change_class(old, {"states": Part("unknown")}, NOW) == "bad"
+    assert state_change_class(old, {"states": Part("stale", NOW)}, NOW) == "bad"
+    assert state_change_class(old, {"states": Part("ok", NOW)}, NOW) == "warn"
+    assert state_change_class(None, {"states": Part("ok", NOW)}, NOW) == "bad"

@@ -34,7 +34,8 @@ they protect and must be tested before real data is read.
 | The password of a database reaches another host | TLS with a verified certificate and name, only SCRAM, no setting from the environment weakens it | in place |
 | Secrets among the data | a column next to a secret is dropped when a report is read, and never asked of a database | in place |
 | A column nobody understands is shown | a column without a confirmed meaning is shown to nobody; the views of the server have only confirmed columns that are no personal data | in place |
-| Data kept too long | raw 30 days, cleaned 365 days, from the tables and the files (ADR 140) | partly: the daily run (`daily.py`) deletes before it pulls, and also what nobody lists any more; nothing starts the run yet |
+| Data kept too long | raw 30 days, cleaned 365 days, from the tables and the files (ADR 140) | partly: the daily run (`daily.py`) deletes before it pulls, and also what nobody lists any more; only the rehearsal on synthetic data starts the run |
+| Another process on the machine reaches a server of the rehearsal | a fake of the API and a PostgreSQL listen only on 127.0.0.1 while it runs, with TLS, a password made for the run (the token of the fake is no secret) and synthetic data; the rehearsal takes no address of a real source | in place |
 | Data left after the spike | the whole lake is deleted within 30 days of the decision (ADR 140) | planned |
 | Mixing with a home installation | an installation of its own with its own lake, secrets and tokens, no public access | planned |
 

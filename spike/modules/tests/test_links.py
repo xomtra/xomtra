@@ -144,3 +144,52 @@ def test_a_finding_names_the_attribute_and_no_value(db: duckdb.DuckDBPyConnectio
     assert reconcile(db) == [
         {"kind": "attribute_differs", "client_id": 1, "ci_id": "CI1", "attribute": "owner"}
     ]
+
+
+@pytest.mark.parametrize(
+    ("client", "ci", "same"),
+    [
+        ("192.0.2.5", "192.0.2.5/24", True),
+        ("192.0.2.5/32", "192.0.2.5", True),
+        ("192.0.2.4", "192.0.2.4/31", True),
+        ("2001:db8::5", "2001:DB8::5/64", True),
+        ("192.0.2.0", "192.0.2.0/24", False),
+        ("192.0.2.128", "192.0.2.128/25", False),
+        ("2001:db8::", "2001:db8::/64", False),
+        ("2001:db8::1:0", "2001:db8::1:0/112", False),
+        ("2001:db8::1:1", "2001:db8::1:1/112", True),
+        ("2001:db8::1:0", "2001:db8::1:0/111", True),
+        ("2001:db8::10", "2001:db8::10/124", False),
+        ("2001:db8::18", "2001:db8::18/125", False),
+        ("2001:db8::14", "2001:db8::14/125", True),
+        ("1:2:3:4:5:6:7:0", "1:2:3:4:5:6:7:0/112", False),
+        ("1:2:3:4:5:6:7:8", "1:2:3:4:5:6:7:8/64", True),
+        ("::1", "::1/128", True),
+        ("::", "::/0", False),
+        ("192.0.2.5", "192.0.2.6/24", False),
+        ("192.0.2.5", "192.0.2.5/x", False),
+        ("192.0.2.5", "192.0.2.5/24/24", False),
+        ("192.0.2.5", "somebody/24", False),
+        ("2001:db8::5", "2001:db8::5/", False),
+        ("2001:db8::5", ":::::/200", False),
+    ],
+)
+def test_an_address_of_a_host_with_the_mask_of_its_network(
+    db: duckdb.DuckDBPyConnection, client: str, ci: str, same: bool
+) -> None:
+    small(db, [(1, "one", client)], [("A", None, "one", ci)])
+    assert pairs(link(db), "linked" if same else "proposed") == {(1, "A")}
+    link(db, [(1, "A", True)])
+    differs = [f["attribute"] for f in reconcile(db) if f["attribute"] == "ip"]
+    assert differs == ([] if same else ["ip"])
+
+
+@pytest.mark.parametrize(
+    "junk", ["4000000000000.1.1.1/24", "932398517840843/0", "9223372036854775807.0.0.0/8"]
+)
+def test_one_senseless_address_does_not_stop_the_links(
+    db: duckdb.DuckDBPyConnection, junk: str
+) -> None:
+    small(db, [(1, "one", "192.0.2.5")], [("A", None, "one", "192.0.2.5"), ("B", None, "b", junk)])
+    assert [p["ci_id"] for p in link(db)] == ["A"]
+    reconcile(db)

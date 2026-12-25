@@ -163,7 +163,10 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0912, PLR0915 - one 
     p = sub.add_parser("job", help="run one worker job now and record the run")
     p.add_argument("name", choices=sorted(worker.JOBS))
     sub.add_parser("runs", help="recent worker runs")
-    sub.add_parser("sync", help="registries and statistics, then transform")
+    p = sub.add_parser("sync", help="registries and statistics, then transform")
+    p.add_argument(
+        "--start", help="read the statistics again from this ISO date/time or '<n>d' (days ago)"
+    )
     p = sub.add_parser("backfill", help="state history from the HA recorder")
     p.add_argument("--start", required=True, help="ISO date/time or '<n>d' (days ago)")
     p.add_argument("--end", help="ISO date/time (default now)")
@@ -199,8 +202,13 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0912, PLR0915 - one 
         case "runs":
             return _runs(settings)
         case "sync":
-            _print({"registries": tasks.sync_registries(), "statistics": tasks.sync_statistics()})
+            since = tasks.parse_time(args.start) if args.start else None
+            registries = tasks.sync_registries()
+            statistics = tasks.sync_statistics(settings, since)
+            _print({"registries": registries, "statistics": statistics})
             _print(tasks.run_transform())
+            if since is not None:
+                tasks.restate(since, datetime.now(UTC))
         case "backfill":
             start = tasks.parse_time(args.start)
             end = tasks.parse_time(args.end) if args.end else datetime.now(UTC)

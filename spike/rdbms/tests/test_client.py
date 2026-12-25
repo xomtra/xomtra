@@ -1,15 +1,10 @@
 """The connector against a real PostgreSQL with TLS, started for the tests."""
 
 import dataclasses
-import os
-import pwd
-import shutil
 import socket
-import subprocess
 import threading
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass
 from pathlib import Path
 
 import psycopg2
@@ -18,12 +13,13 @@ import pytest
 from spike.common.contract import Column, ContractError, Dataset, Sensitivity, Type
 from spike.common.source import SourceError
 from spike.rdbms.client import Database, Limits
+from spike.rdbms.tests.postgres import PASSWORD, Server, certificate, running
 from spike.synth.cmdb import make_cmdb
 from spike.synth.commcell import Shape, make_commcell
 from spike.synth.testbed import READER, make_testbed, to_sql
 from spike.synth.tests.contracts import NONE, PII, TEXT, column
 
-PASSWORD = "synthetic-password"
+__all__ = ["PASSWORD", "Server", "server"]
 CI = Dataset(
     "ci",
     "cmdb.ci",
@@ -76,91 +72,10 @@ GRANT SELECT (ci_id, name) ON cmdb.ci TO one_column;
 """
 
 
-@dataclass(frozen=True)
-class Server:
-    port: int
-    ca: Path
-
-    def open(self, user: str = "reader", limits: Limits | None = None, **more: object) -> Database:
-        settings = {"host": "127.0.0.1", "password": PASSWORD, "ca_file": self.ca} | more
-        host, password = str(settings["host"]), str(settings["password"])
-        ca = Path(str(settings["ca_file"]))
-        return Database(host, "cmdb", user, password, ca_file=ca, port=self.port, limits=limits)
-
-    def admin(self) -> psycopg2.extensions.connection:
-        con = psycopg2.connect(host="127.0.0.1", port=self.port, user="admin", dbname="cmdb",
-                               password=PASSWORD)  # fmt: skip
-        con.autocommit = True
-        return con
-
-
-def certificate(folder: Path, name: str) -> tuple[Path, Path]:
-    cert, key = folder / f"{name}.crt", folder / f"{name}.key"
-    command = ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2"]
-    subject = ["-subj", "/CN=test", "-addext", "subjectAltName=IP:127.0.0.1"]
-    subprocess.run(  # noqa: S603
-        [*command, *subject, "-keyout", str(key), "-out", str(cert)],
-        check=True,
-        capture_output=True,
-    )
-    return cert, key
-
-
-def programs() -> Path:
-    """No skip: without the server nothing here would be tested, and nobody would notice."""
-    if found := shutil.which("initdb"):
-        return Path(found).parent
-    installed = sorted(Path("/usr/lib/postgresql").glob("*/bin/initdb"))
-    assert installed, "the tests need the programs of a PostgreSQL server"
-    return installed[-1].parent
-
-
 @pytest.fixture(scope="module")
 def server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Server]:
-    folder = tmp_path_factory.mktemp("pg")
-    cert, key = certificate(folder, "server")
-    (folder / "password").write_text(PASSWORD)
-    data = folder / "data"
-    user = None
-    if os.geteuid() == 0:  # PostgreSQL does not run as root
-        user = pwd.getpwnam("postgres").pw_uid
-        for path in (folder, *folder.iterdir()):
-            os.chown(path, user, -1)
-        for parent in list(folder.parents)[:3]:
-            if parent.stat().st_uid == 0 and parent != Path("/tmp"):  # noqa: S108
-                parent.chmod(0o755)
-    key.chmod(0o600)
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-
-    def run(program: str, *arguments: str) -> None:
-        subprocess.run(  # noqa: S603
-            [str(programs() / program), *arguments], check=True, user=user, cwd=folder,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60,
-        )  # fmt: skip
-
-    run("initdb", "-D", str(data), "-U", "admin", "-A", "scram-sha-256", "-E", "UTF8",
-        "--locale=C", "--pwfile", str(folder / "password"), "--no-sync")  # fmt: skip
-    options = (
-        f"-p {port} -c listen_addresses=127.0.0.1 -c unix_socket_directories='' -c fsync=off "
-        f"-c ssl=on -c ssl_cert_file={cert} -c ssl_key_file={key}"
-    )
-    run("pg_ctl", "-D", str(data), "-w", "-o", options, "-l", str(folder / "log"), "start")
-    try:
-        started = Server(port, cert)
-        con = psycopg2.connect(
-            host="127.0.0.1", port=port, user="admin", dbname="postgres", password=PASSWORD
-        )
-        con.autocommit = True
-        con.cursor().execute("CREATE DATABASE cmdb")
-        con.close()
-        con = started.admin()
-        con.cursor().execute(SETUP)
-        con.close()
+    with running(tmp_path_factory.mktemp("pg"), SETUP) as started:
         yield started
-    finally:
-        run("pg_ctl", "-D", str(data), "-m", "immediate", "stop")
 
 
 def table(name: str, *columns: Column, key: str = "id") -> Dataset:
@@ -212,13 +127,24 @@ def test_the_cmdb_comes_back_as_it_is(server: Server) -> None:
     pull = server.open(limits=Limits(page_rows=7)).pull(CI)
     wanted = {c.name for c in CI.columns}
     expected = [{k: v for k, v in i.items() if k in wanted and v is not None} for i in items]
-    for row in pull.rows:
-        row["ip"] = row["ip"].removesuffix("/32").removesuffix("/128")
     assert len(items) > 20
     assert sorted(pull.rows, key=lambda r: str(r["ci_id"])) == sorted(
         expected, key=lambda r: str(r["ci_id"])
     )
     assert pull.unknown_columns == ["description", "os", "status"]
+
+
+def test_the_address_of_a_host_has_no_mask_and_a_network_keeps_its_own(server: Server) -> None:
+    con = server.admin()
+    with con.cursor() as cursor:
+        cursor.execute(
+            "CREATE TABLE cmdb.nets (id bigint, a inet); GRANT SELECT ON cmdb.nets TO reader; "
+            "INSERT INTO cmdb.nets VALUES (1, '192.0.2.1'), (2, '192.0.2.1/24'), "
+            "(3, '2001:db8::1'), (4, NULL)"
+        )
+    con.close()
+    found = server.open().pull(table("nets", column("a", TEXT, optional=True))).rows
+    assert [row.get("a") for row in found] == ["192.0.2.1", "192.0.2.1/24", "2001:db8::1", None]
 
 
 def test_each_type_of_the_database(server: Server) -> None:

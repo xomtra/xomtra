@@ -265,8 +265,10 @@ def select(dataset: Dataset, offered: dict[str, str], table: Composable, limit: 
         if kind not in ALLOWED[column.type]:
             raise SourceError(f"{dataset.name}.{column.name}: not a type that gives {column.type}")
         if column.type is Type.TEXT:
+            # A cast writes the address of a host as 192.0.2.1/32, which fits no other source.
+            text = SQL("abbrev({})" if kind == "inet" else "{}::text").format(name)
             # One more than the contract takes: it refuses the value, but it stays small.
-            columns.append(SQL("left({}::text, {})").format(name, Literal(TEXT_LIMIT + 1)))
+            columns.append(SQL("left({}, {})").format(text, Literal(TEXT_LIMIT + 1)))
         elif kind in TIMES:
             columns.append(SQL("floor(extract(epoch FROM {}))::bigint").format(name))
         elif column.type is Type.NUMBER and kind not in INTEGERS:
