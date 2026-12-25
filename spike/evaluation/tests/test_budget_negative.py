@@ -40,15 +40,16 @@ def lines(path: Path) -> list[dict[str, Any]]:
 
 
 def test_the_limits_are_those_of_the_decision(path: Path) -> None:
-    """5 USD in all, 1 for the pilot, 3.50 for the test runs; half a dollar is never spent."""
+    """5 USD in all, 1 for the pilot, 3.50 for the test runs, of which half is kept for the
+    test runs of the home (ADR 166); half a dollar is never spent."""
     ledger = Ledger.create(path, BUDGET)
     with pytest.raises(BudgetExceeded):
         ledger.reserve("pilot", NANO + 1)
     with pytest.raises(BudgetExceeded):
-        ledger.reserve("test_runs", 7 * NANO // 2 + 1)
+        ledger.reserve("test_runs", 7 * NANO // 4 + 1)
     ledger.reserve("pilot", NANO)
-    ledger.reserve("test_runs", 7 * NANO // 2)
-    assert ledger.spent() == 9 * NANO // 2
+    ledger.reserve("test_runs", 7 * NANO // 4)
+    assert ledger.spent() == 11 * NANO // 4
     for phase in ("pilot", "test_runs"):
         with pytest.raises(BudgetExceeded):
             ledger.reserve(phase, 1)
@@ -56,7 +57,7 @@ def test_the_limits_are_those_of_the_decision(path: Path) -> None:
 
 def test_what_one_phase_leaves_is_not_for_the_other(path: Path) -> None:
     ledger = Ledger.create(path, BUDGET)
-    ledger.reserve("test_runs", 7 * NANO // 2)
+    ledger.reserve("test_runs", 7 * NANO // 4)
     with pytest.raises(BudgetExceeded):
         ledger.reserve("test_runs", 1)
     ledger = Ledger(path, BUDGET)

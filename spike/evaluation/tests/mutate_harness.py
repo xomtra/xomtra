@@ -23,6 +23,8 @@ RUNNER = "spike/evaluation/runner.py"
 PILOT = "spike/evaluation/pilot.py"
 BACKUPS = "spike/evaluation/backups.py"
 SERVER = "spike/server/data.py"
+TRIAL = "spike/evaluation/trial.py"
+EXAM = "spike/evaluation/exam.py"
 TESTS = {
     HOME: "spike/evaluation/tests/test_home_negative.py",
     CLIENT: "spike/evaluation/tests/test_anthropic_api_negative.py",
@@ -32,6 +34,8 @@ TESTS = {
     PILOT: "spike/evaluation/tests/test_pilot_negative.py",
     BACKUPS: "spike/evaluation/tests/test_backups_negative.py",
     SERVER: "spike/evaluation/tests/test_backups_negative.py",
+    TRIAL: "spike/evaluation/tests/test_trial_negative.py",
+    EXAM: "spike/evaluation/tests/test_exam.py",
 }
 FOUND = [
     "spike/evaluation/tests/test_findings_362.py",
@@ -43,7 +47,10 @@ FOUND = [
     "spike/evaluation/tests/test_pilot.py",
     "spike/evaluation/tests/test_backups.py",
     "spike/evaluation/tests/test_findings_424.py",
+    "spike/evaluation/tests/test_trial.py",
+    "spike/evaluation/tests/test_findings_432.py",
 ]
+CAUGHT = "except (Exception, asyncio.CancelledError) as error:"
 LIMIT = "self.spent(phase) + more > self._limits[phase]"
 TOTAL = " or self.spent() + more > self._total"
 WHOLE = "whole = type(number) is int and type(amount) is int"
@@ -104,7 +111,7 @@ FAULTS = [
         '    tables = made["commcell"]',
     ),
     (BACKUPS, 'idp="dev"', 'idp="elsewhere"'),
-    (BACKUPS, "{BRANCH: grant}", '{BRANCH: grant, "A0": grant}'),
+    (BACKUPS, "{BRANCH: Policy", '{"A0": Policy.load(POLICY).roles[ROLE], BRANCH: Policy'),
     (BACKUPS, 'commvault", contracts.JOBS, "end_utc"', 'commvault", contracts.JOBS'),
     (HARNESS, '("datasets", "view")', '("datasets", "source")'),
     (BACKUPS, "roles=(ROLE,)", 'roles=("xomtra.Admin",)'),
@@ -165,8 +172,12 @@ FAULTS = [
     (PILOT, 'if any("sk-ant-" in word for word in words):', "if False:"),
     (PILOT, '"allow_abbrev": False', '"allow_abbrev": True'),
     (RUNNER, "            keep(answers[-1])\n", ""),
-    (RUNNER, "    except (Exception, asyncio.CancelledError):\n", "    except Exception:\n"),
-    (RUNNER, "except (Exception, asyncio.CancelledError) as", "except Exception as"),
+    (
+        RUNNER,
+        f"    {CAUGHT}\n        if record",
+        "    except Exception as error:\n        if record",
+    ),
+    (RUNNER, f"    {CAUGHT}\n        problem", "    except Exception as error:\n        problem"),
     (RUNNER, "(ledger.own - before)", "(ledger.spent() - before)"),
     (RUNNER, "json.dumps(record, indent", "json.dumps(record, ensure_ascii=False, indent"),
     (BUDGET, "self.own += amount - booked", "self.own += amount"),
@@ -375,9 +386,9 @@ FAULTS = [
     (HARNESS, "except ModelError:", "except ZeroDivisionError:"),
     (HARNESS, 'end, reply = "timeout", None', "raise"),
     (HARNESS, "Request(PROMPT,", "Request(PROMPT + str(run.messages[-1]),"),
-    (RUNNER, "criteria, test=False)", "criteria, test=True)"),
+    (RUNNER, "test=setup.trial is not None", "test=True"),
     (RUNNER, "if {q.source for q in known.questions} != {setup.source}:", "if False:"),
-    (RUNNER, 'if start["instance"].get("data") != known.data:', "if False:"),
+    (RUNNER, 'start["instance"].get("data") != known.data:', "False:"),
     (RUNNER, "if record is None:", "if True:"),
     (RUNNER, "in COUNTED}) == 1:", "in COUNTED}) == 0:"),
     (RUNNER, "if not price_usd > 0:", "if price_usd <= 0:"),
@@ -388,11 +399,11 @@ FAULTS = [
     (RUNNER, "asdict(now) if now else None", "None"),
     (RUNNER, "<= allowed or", "& allowed == set() or"),
     (RUNNER, " or len(set(names)) != len(names)", ""),
-    (RUNNER, "*PILOT.get(setup.source, set())", "*PILOT['E-HA'], 'A0'"),
+    (RUNNER, "PILOT.get(setup.source, set())", "{*PILOT['E-HA'], 'A0'}"),
     (RUNNER, "if model.name != criteria.model.id:", "if False:"),
     (RUNNER, "if setup.repetitions < 1:", "if setup.repetitions < 0:"),
     (RUNNER, "    if wrong:\n", "    if len(wrong) > 1:\n"),
-    (RUNNER, 'ledger.spent("pilot") + planned', "planned"),
+    (RUNNER, "> ledger.left(setup.phase)", "> ledger._limits[setup.phase]"),
     (RUNNER, "planned * price_usd", "len(known.questions) * price_usd"),
     (RUNNER, "async with branch.client.new() as client:", "async with branch.client as client:"),
     (RUNNER, "branch.grant, opened.place.views, ", "branch.grant, branch.grant.views, "),
@@ -408,8 +419,8 @@ FAULTS = [
     (RUNNER, "random.Random(setup.seed)", "random.Random()"),
     (
         RUNNER,
-        "except (Exception, asyncio.CancelledError) as error:",
-        "except (BudgetExceeded, RunInvalid) as error:",
+        f"{CAUGHT}\n        problem",
+        "except (BudgetExceeded, RunInvalid) as error:\n        problem",
     ),
     (
         RUNNER,
@@ -441,6 +452,83 @@ FAULTS = [
         'sha([q.model_dump(mode="json") for q in opened.questions])',
         "sha([q.id for q in opened.questions])",
     ),
+    (TRIAL, 'if criteria.state != "frozen":', "if False:"),
+    (TRIAL, "if fingerprints(found, trial.salt) != trial.published.get(source):", "if False:"),
+    (TRIAL, "!= sum(exam.INDEPENDENT.values())", "> sum(exam.INDEPENDENT.values())"),
+    (TRIAL, "other.questions(source, make(shape), shape)", "other.questions(source, made, shape)"),
+    (TRIAL, "{type(err).__name__}", "{err}"),
+    (TRIAL, "if not all(n[", "if not any(n["),
+    (TRIAL, 'n["as_planned"] and not n["not_whole"]', 'n["as_planned"]'),
+    (TRIAL, "if any(rehearsal.differing(con, made).values()):", "if False:"),
+    (TRIAL, 'problem and str(problem).partition(":")[0]', "problem"),
+    (TRIAL, '"repetitions", "planned",', '"repetitions", "planned", "set",'),
+    (TRIAL, "hmac.new(trial.salt,", 'hmac.new(b"",'),
+    (TRIAL, "seed: int = field(repr=False)", "seed: int"),
+    (TRIAL, "salt: bytes = field(repr=False)", "salt: bytes"),
+    (BUDGET, "(budget.test_runs - budget.reserved_for_later)", "budget.test_runs"),
+    (BUDGET, "return min(self._limits[phase] - self.spent(phase),", "return max(0,"),
+    (RUNNER, "test=setup.trial is not None", "test=False"),
+    (RUNNER, "if setup.repetitions != criteria.repetitions.chosen:", "if False:"),
+    (RUNNER, 'return "test_runs" if self.trial else "pilot"', 'return "pilot"'),
+    (RUNNER, "phase=setup.phase", 'phase="pilot"'),
+    (RUNNER, "MUCH_LOWER = 0.20", "MUCH_LOWER = 0.30"),
+    (
+        RUNNER,
+        '(("author", "test-a"), ("independent", "test-b"))',
+        '(("author", "test-a"), ("independent", "test-a"))',
+    ),
+    (RUNNER, 'if int(a.question.split("-")[-2]) in COUNTED]', "]"),
+    (RUNNER, 'low95=found["low"]', 'low95=found["estimate"]'),
+    (RUNNER, "if setup.seconds != ANSWER_SECONDS:", "if False:"),
+    (RUNNER, "if setup.seed == setup.trial.seed:", "if False:"),
+    (RUNNER, "trial.quiet() if setup.trial else nullcontext()", "nullcontext()"),
+    (RUNNER, "the run did not open: {type(error).__name__}", "the run did not open: {error}"),
+    (RUNNER, 'problem, results = f"{type(error).__name__}: {error}", {}', 'problem = f"{error}"'),
+    (TRIAL, "if trial.seed == SHAPE.seed:", "if False:"),
+    (TRIAL, "    logging.disable(logging.CRITICAL)\n", ""),
+    (EXAM, "-{q.type}-[1-9]", "-.*[1-9]"),
+    (EXAM, "for text, n in texts.items() if n > 1]", "for text, n in texts.items() if n > 2]"),
+    (TRIAL, "    not_installed()\n", ""),
+    (TRIAL, "troubles=troubles)", "troubles={})"),
+    (TRIAL, "shape, plan.count, folder", "shape, 3, folder"),
+    (TRIAL, 'and not n["not_whole"] for n in done)', 'and not n["not_whole"] for n in done[-1:])'),
+    (
+        TRIAL,
+        "if any(rehearsal.differing(con, made).values()):",
+        "if all(rehearsal.differing(con, made).values()):",
+    ),
+    (
+        TRIAL,
+        "if fingerprints(found, trial.salt) != trial.published.get(source):",
+        'if fingerprints(found, trial.salt)["set"] != trial.published.get(source, {}).get("set"):',
+    ),
+    (
+        TRIAL,
+        "if fingerprints(found, trial.salt) != trial.published.get(source):",
+        'if fingerprints(found, trial.salt)["answers"] != trial.published.get('
+        'source, {}).get("answers"):',
+    ),
+    (
+        TRIAL,
+        "**{name: record[name] for name in PUBLIC},",
+        '**{n: v for n, v in record.items() if n != "answers"},',
+    ),
+    (TRIAL, '"answered": len(record["answers"]),', '"answered": record["answers"],'),
+    (TRIAL, 'canonical(["seed", trial.seed])', 'canonical(["seed", 0])'),
+    (
+        TRIAL,
+        'hmac.new(trial.salt, canonical(["seed", trial.seed]), hashlib.sha256)',
+        'hashlib.sha256(canonical(["seed", trial.seed]))',
+    ),
+    (
+        RUNNER,
+        'round(parts["author"] - parts["independent"], 9) >=',
+        '(parts["author"] - parts["independent"]) >=',
+    ),
+    (RUNNER, 'parts["independent"], 9) >= MUCH', 'parts["independent"], 9) > MUCH'),
+    (RUNNER, "[criteria.interval.method]", '["cluster_bootstrap"]'),
+    (RUNNER, "name = f\"{source.lower().replace('-', '_')}_accuracy", 'name = f"e_cv_accuracy'),
+    (RUNNER, "partial(trial.place, self.trial, criteria)", "SOURCES[self.source].place"),
 ]
 
 

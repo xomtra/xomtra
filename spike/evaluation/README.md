@@ -25,6 +25,19 @@ rules: [docs/evaluation/llm-answers.md](../../docs/evaluation/llm-answers.md).
 
 Everything here runs on synthetic data; no test and no CI job calls a paid API.
 
+## Test runs
+
+They count for the gate, and only synthetic data are used (ADR 166). `trial.py` gives the runner
+the whole set of a source: the author's part and the one of another session, for a seed that a
+third session chose after the freeze. A run is refused unless the criteria are frozen and the
+salted fingerprints of the set are those that were published before it.
+
+The questions are asked of the lake that the whole chain filled, with the troubles of the
+criteria; every row of it has to be one of the generator. `E-HA` has no test set yet, and what the
+criteria keep for it cannot be spent. The record says whether the source meets its threshold and
+how each part went. Only `trial.public` of it may be shown before the last measurement: the seeds
+are few, so even a fingerprint of the data would tell which one it was.
+
 ## The pilot
 
 Only the maintainer runs it, on their own computer: it takes the key, and the client uses no

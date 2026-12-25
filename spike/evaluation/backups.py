@@ -76,17 +76,21 @@ def generated(source: str) -> Generated:
         return Generated(development(SHAPE)[source], fingerprint(con))
 
 
+def instance(con: duckdb.DuckDBPyConnection, names: Sequence[str]) -> Place:
+    """The server of the spike over a lake that is read only and locked."""
+    who = Identity(True, subject="evaluation", idp="dev", roles=(ROLE,))
+    about = {"version": version("xomtra-mcp"), "policy": sha(POLICY.read_text("utf-8"))}
+    return Place(
+        {name: build(con, DATASETS, MemoryAuditSink(), lambda: who) for name in names},
+        lambda: {**about, "data": fingerprint(con)},
+        {BRANCH: Policy.load(POLICY).roles[ROLE]},
+        frozenset(f"{d.source}_{d.dataset.name}" for d in DATASETS),
+        {BRANCH: ROLE},
+    )
+
+
 @contextmanager
 def place(names: Sequence[str]) -> Iterator[Place]:
     not_installed()
-    who = Identity(True, subject="evaluation", idp="dev", roles=(ROLE,))
-    grant = Policy.load(POLICY).roles[ROLE]
-    about = {"version": version("xomtra-mcp"), "policy": sha(POLICY.read_text("utf-8"))}
     with lake(SHAPE) as con:
-        yield Place(
-            {name: build(con, DATASETS, MemoryAuditSink(), lambda: who) for name in names},
-            lambda: {**about, "data": fingerprint(con)},
-            {BRANCH: grant},
-            frozenset(f"{d.source}_{d.dataset.name}" for d in DATASETS),
-            {BRANCH: ROLE},
-        )
+        yield instance(con, names)
