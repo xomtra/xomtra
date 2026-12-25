@@ -99,8 +99,10 @@ def test_a_paid_test_run(
         36,
         True,
     )
-    for secret in (KEY, SALT.hex(), str(SEED) + ",", *(q.id for q in whole())):
+    for secret in (KEY, SALT.hex(), *(q.id for q in whole())):
         assert secret not in told.out + told.err
+    # Alone, not within a longer number: a cost may end in the same digits.
+    assert not re.search(rf"(?<![\d.]){SEED}(?![\d.])", told.out + told.err)
     record = tmp_path / "run/record.json"
     assert len(json.loads(record.read_text())["answers"]) == 36
     assert len((tmp_path / "run/answers.jsonl").read_text().splitlines()) == 36
