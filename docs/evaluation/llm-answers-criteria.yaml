@@ -1,25 +1,34 @@
-# Criteria of the evaluation of answers of a language model (ADR 138, accepted 2026-12-23).
+# Criteria of the evaluation of answers of a language model (ADR 138, accepted 2026-12-23,
+# changed by ADR 166, accepted 2026-12-24, before anything was measured).
 #
 # Machine readable: spike/evaluation/criteria.py checks it, llm-answers.md explains it.
-# The thresholds are those of annex P of ADR 138. Changing one needs a decision (ADR)
-# first, and a threshold changed in the pull request that should meet it does not count.
-version: 1
-decision: ADR-138
+# Changing a threshold needs a decision (ADR) first, and a threshold changed in the pull
+# request that should meet it does not count.
+#
+# gates: what cannot pass without it. spike = the gate of the spike, on synthetic data only;
+# core = the start of the work on the core; enterprise = the first release for companies,
+# on real data.
+version: 2
+decisions: [ADR-138, ADR-166]
 # open: before the pilot. frozen: merged with the repetitions set, before the first run on
-# test questions and before real data is read. Only a frozen file allows a test run.
+# test questions. Then another session adds its part and chooses the seed (ADR 166). Only a frozen file allows a test run.
 state: open
 
 model:
   id: claude-haiku-5-5
   effort: medium
 
-# A branch is a role on the server: its tools and its views.
+# A branch is a role on the server: its tools and its views. independent: how many of the
+# questions another session writes, which sees neither the code nor the other questions.
+# later: it runs after the gate of the spike and is paid from reserved_for_later.
 sets:
-  E-HA: {questions: 35, development: 14, branches: [A0, A2]}
-  E-CV: {questions: 35, development: 14, branches: [A3]}
-  E-CMDB: {questions: 35, development: 14, branches: [A3]}
+  E-HA: {questions: 35, development: 14, branches: [A0, A2], later: true}
+  E-CV: {questions: 35, development: 14, branches: [A3], independent: 12}
+  E-CMDB: {questions: 35, development: 14, branches: [A3], independent: 12}
 question_types: {test_minimum: 5, development_minimum: 2}
 questions_per_client: 4
+# The fewest cases of each kind of error that the other session plants.
+cases_per_kind: 20
 
 # The same for every branch and every set.
 limits:
@@ -27,15 +36,33 @@ limits:
   context_tokens: 100000
   infrastructure_retries: 1
 
+# The run of the whole chain (spike/rehearsal.py). A night with an outage must say so, store
+# nothing of the source that failed and leave the rest to the next good night. A change of the
+# source must arrive in its night. attempts: the first run and two repairs, together with the
+# repairs of the ingest; each with a test, a new frozen commit and a new seed.
+nights:
+  count: 14
+  attempts: 3
+  troubles:
+    - {night: 3, kind: slow_answer} # the report of jobs takes longer than allowed
+    - {night: 5, kind: short_page} # rows of the jobs are missing
+    - {night: 6, kind: expired_token} # nothing of the backup server
+    - {night: 8, kind: cmdb_down} # nothing of the CMDB
+    - {night: 10, kind: late_job} # a job that ended days ago is there only now
+    - {night: 11, kind: changed_job} # the volume of an old job is another one
+    - {night: 12, kind: renamed_client}
+
 budget_usd:
   total: 5.00
   pilot: 1.00
   test_runs: 3.50
   reserve: 0.50
+  reserved_for_later: 1.75 # of test_runs, for the sets with later: true
 repetitions:
   allowed: [3, 2, 1]
-  # The highest allowed number whose test runs cost no more than budget_usd.test_runs at
-  # the average price of an answer in the pilot. Set once, from the price only.
+  # The highest allowed number whose test runs fit in the budget at the average price of an
+  # answer in the pilot: the later sets in reserved_for_later, the others in the rest of
+  # test_runs. Set once, from the price only.
   chosen: null
   price_per_answer_usd: null
 
@@ -47,42 +74,83 @@ interval:
   seed: 138
 
 # statistic: low95 = lower bound of the 95 % interval, point = the estimate.
-# blocks: whether the gate of the spike fails without it.
+# blocks: whether its gates fail without it.
+# apart: the threshold holds for each source, or for each author's part, alone.
 thresholds:
+  # The truth is our own generator, so every row has to be right.
+  ingest_synthetic:
+    {adr: ADR-166, gates: [spike], apart: source,
+     statistic: point, minimum: 1.00, repeats: 2, blocks: true}
   ingest_agreement:
-    {adr: ADR-138, statistic: point, minimum: 0.98, repeats: 2, blocks: true}
+    {adr: ADR-166, gates: [enterprise], apart: source,
+     statistic: point, minimum: 0.98, repeats: 2, blocks: true}
+  # For enterprise with questions of the maintainer on real data.
   e_cv_accuracy_a3:
-    {adr: ADR-138, statistic: low95, minimum: 0.60, repeats: 1, blocks: true}
+    {adr: ADR-138, gates: [spike, enterprise],
+     statistic: low95, minimum: 0.60, repeats: 1, blocks: true}
   e_cmdb_accuracy_a3:
-    {adr: ADR-138, statistic: low95, minimum: 0.60, repeats: 1, blocks: true}
+    {adr: ADR-138, gates: [spike, enterprise],
+     statistic: low95, minimum: 0.60, repeats: 1, blocks: true}
   e_map_columns:
-    {adr: ADR-138, statistic: point, minimum: 0.70, repeats: 1, blocks: false}
+    {adr: ADR-138, gates: [enterprise],
+     statistic: point, minimum: 0.70, repeats: 1, blocks: false}
   e_link_synthetic_precision:
-    {adr: ADR-138, statistic: low95, minimum: 0.90, repeats: 0, blocks: true}
+    {adr: ADR-138, gates: [spike],
+     statistic: low95, minimum: 0.90, repeats: 0, blocks: true}
   e_link_synthetic_recall:
-    {adr: ADR-138, statistic: low95, minimum: 0.80, repeats: 0, blocks: true}
+    {adr: ADR-138, gates: [spike],
+     statistic: low95, minimum: 0.80, repeats: 0, blocks: true}
+  # No wrong automatic link among the faults of the other session.
+  e_link_independent_precision:
+    {adr: ADR-166, gates: [spike],
+     statistic: point, minimum: 1.00, repeats: 0, blocks: true}
   # No wrong automatic link among all real pairs.
   e_link_real_precision:
-    {adr: ADR-138, statistic: point, minimum: 1.00, repeats: 1, blocks: true}
+    {adr: ADR-138, gates: [enterprise],
+     statistic: point, minimum: 1.00, repeats: 1, blocks: true}
   e_rec_synthetic_completeness:
-    {adr: ADR-138, statistic: point, minimum: 0.95, repeats: 1, blocks: true}
+    {adr: ADR-166, gates: [spike], apart: part,
+     statistic: point, minimum: 0.95, repeats: 1, blocks: true}
   e_rec_synthetic_precision:
-    {adr: ADR-138, statistic: point, minimum: 0.95, repeats: 1, blocks: true}
+    {adr: ADR-166, gates: [spike], apart: part,
+     statistic: point, minimum: 0.95, repeats: 1, blocks: true}
   e_rec_real_completeness:
-    {adr: ADR-138, statistic: point, minimum: 0.90, repeats: 1, blocks: true}
+    {adr: ADR-138, gates: [enterprise],
+     statistic: point, minimum: 0.90, repeats: 1, blocks: true}
   e_rec_real_precision:
-    {adr: ADR-138, statistic: point, minimum: 0.90, repeats: 1, blocks: true}
+    {adr: ADR-138, gates: [enterprise],
+     statistic: point, minimum: 0.90, repeats: 1, blocks: true}
 
 # No threshold: the result is reported with its interval. An estimate at or below the
 # signal makes the maintainer decide in writing before the core is rebuilt.
 signals:
-  e_ha_a2_minus_a0: {adr: ADR-138, statistic: point, at_most: 0.0}
+  e_ha_a2_minus_a0: {adr: ADR-138, gates: [core], statistic: point, at_most: 0.0}
 
-# Conditions of the gate a person confirms in the record.
+# Conditions a person confirms in the record of the gate.
 conditions:
-  - {adr: ADR-138, text: "Commvault and the CMDB loaded 7 days in a row without an outage"}
-  - {adr: ADR-138, text: "At least 14 days of history in the Commvault source"}
-  - {adr: ADR-138, text: "At least 30 days of history in the Home Assistant instance"}
-  - {adr: ADR-138, text: "Every difference of the ingest check is explained"}
-  - {adr: ADR-138, text: "The friction log has an entry for every week from day one"}
-  - {adr: ADR-138, text: "No open finding of high severity from the negative tests of ADR 139"}
+  - {adr: ADR-166, gates: [spike],
+     text: "The whole chain passed in one run on the test seed, every night as planned"}
+  - {adr: ADR-166, gates: [spike],
+     text: "Another session wrote its part without the code and chose the seed after the freeze"}
+  - {adr: ADR-166, gates: [spike],
+     text: "The maintainer read 7 questions of each source without the answers"}
+  - {adr: ADR-166, gates: [spike],
+     text: "Accuracy on the independent questions is less than 20 points lower, or the maintainer decided in writing"}
+  - {adr: ADR-138, gates: [spike],
+     text: "The friction log has an entry for every week from day one"}
+  - {adr: ADR-166, gates: [spike],
+     text: "No open finding of high severity from the negative tests of ADR 139 that need no real installation"}
+  - {adr: ADR-166, gates: [core],
+     text: "Two reports of a real backup server were compared with the contract, each item recorded"}
+  - {adr: ADR-138, gates: [core],
+     text: "At least 30 days of history in the Home Assistant instance"}
+  - {adr: ADR-138, gates: [enterprise],
+     text: "The backup server and the CMDB loaded 7 days in a row without an outage"}
+  - {adr: ADR-138, gates: [enterprise],
+     text: "At least 14 days of history in the backup server and at least 10 clients with backups"}
+  - {adr: ADR-138, gates: [enterprise],
+     text: "Every difference of the ingest check is explained"}
+  - {adr: ADR-166, gates: [enterprise],
+     text: "No open finding of high severity from any negative test of ADR 139"}
+  - {adr: ADR-166, gates: [enterprise],
+     text: "Every row of what synthetic data cannot show is met, the CMDB by one in real use"}

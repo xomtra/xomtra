@@ -1,7 +1,8 @@
 # Evaluation of the answers of a language model
 
 Status: **criteria open, nothing measured yet.** ADR 138 (accepted 2026-12-23) decides the
-method and the thresholds. The criteria are in
+method and the thresholds, ADR 166 (accepted 2026-12-24) that the gate of the spike is
+measured on synthetic data for the backup server and the CMDB. The criteria are in
 [`llm-answers-criteria.yaml`](llm-answers-criteria.yaml), the code is in
 `spike/evaluation/` and is part of no release. This page explains both and will hold the
 record of every run. It is not the evaluation of the [analyses](../analysis-evaluation.md)
@@ -10,7 +11,8 @@ nor the rating of the [usefulness of findings](usefulness-prereg.md).
 ## What is measured
 
 A question in plain language goes to a model that may call the read only MCP tools of
-xomtra. Its answer is compared with an answer a person verified in the primary source.
+xomtra. Its answer is compared with the known one: for Home Assistant a person verified it in
+the primary source, for the two others the generator of the data knows it.
 
 | Set | Data | Test questions | Branches |
 |---|---|---|---|
@@ -24,6 +26,34 @@ A2 − A0 on the same questions is the benefit of what xomtra computes in advanc
 limits of this version: nothing is said about the benefit of the catalog, of the interface,
 or of computed results for the new sources, and a result holds only for the measured model.
 
+## What synthetic data can show
+
+They show that the whole chain works together and that tools, rights and links do what they
+should. They do not show that a real source looks the way we think it does. A result of them is
+therefore always reported as "verified on synthetic data only". Each threshold and condition
+names in `gates` what it stands before:
+
+| Gate | Stands before | Data |
+|---|---|---|
+| `spike` | the decision about the common core | synthetic, for the backup server and the CMDB |
+| `core` | the first change of the core | adds the results for Home Assistant and a check of the contract of a real backup server |
+| `enterprise` | the first release with these two sources | real: agreement of the ingest, links, reconciliation, questions |
+
+## The whole chain and its nights
+
+`python -m spike.rehearsal` runs 14 nights through everything there is, in one run of some
+minutes, so it says nothing about operation over time. In seven of them something goes wrong:
+an answer too slow, a page with a row missing, an expired token, a CMDB that is down, a job that
+arrives late, a job and a client that change. Night and kind are part of the criteria. The run
+passes when
+
+- a night whose source fails reports it and stores nothing of that source,
+- the next good night brings what was missing, and a change of the source arrives as a change,
+- each night all other rows are there, and after the last one every row is that of its source.
+
+The first run and at most two after a correction count, together with corrections of the ingest;
+each needs a test, a new frozen commit and a new seed.
+
 ## Questions
 
 - Each test set has at least 5 questions of each of seven types: count or sum, value at a
@@ -31,11 +61,21 @@ or of computed results for the new sources, and a result holds only for the meas
   say". Questions the role may not answer come on top.
 - A development set of 14 questions for each source is synthetic and public. It serves to
   build the harness and to measure the price of an answer. It never counts to a result.
-- Test questions come from the maintainer, never from a query an AI wrote. They are not in
-  this repository and no AI session has them. Before the first run their fingerprints are
-  published here: SHA-256 over a secret salt and the canonical form (UTF-8 JSON, sorted
-  keys, no spaces, LF), one for the set and one for each verified answer. The salt
-  comes from a random generator (`openssl rand -hex 32`), never from a phrase.
+- Test questions of E-HA come from the maintainer, never from a query an AI wrote. They are not
+  in this repository and no AI session has them.
+- Test questions of E-CV and E-CMDB come from templates over the tables of the generator, never
+  from a query over the lake of xomtra. At least 12 of the 35 for each source are of a session
+  that wrote neither the generator, nor a connector, nor the rule for links, and saw no code of
+  the last two. Their result is also reported alone; it has no threshold, 12 questions cannot
+  carry one, but if it is 20 points or more below the rest the maintainer decides in writing.
+  The same session plants its own kinds of errors for the links and the reconciliation, at least
+  20 cases of each, judged apart in a run of its own (`--independent`; the recall of the links
+  is judged in the run without them). The
+  templates are public: what keeps the questions unknown is the seed, chosen after the freeze.
+- Before the first run the fingerprints of each set are published here: SHA-256 over a secret
+  salt and the canonical form (UTF-8 JSON, sorted keys, no spaces, LF), one for the set and one
+  for each verified answer. The salt comes from a random generator (`openssl rand -hex 32`),
+  never from a phrase.
 - A machine grades: a number with unit and tolerance, a category, a set of identifiers,
   yes or no, a cause (what, which event, when), or "cannot". Free text is not graded, so
   the quality of an explanation is not measured.
@@ -88,13 +128,21 @@ sources are shares of independent cases and get the exact (Clopper-Pearson) inte
 1. **Open** (now): harness with a fake model, development questions, no cost.
 2. **Pilot:** the 14 development questions in A0, A2 and A3, once each, at most 1 USD. The
    average price of an answer sets the number of repetitions: the highest of 3, 2 and 1
-   whose 140 answers for each repetition cost no more than 3.50 USD. If not even one fits,
-   the runs do not start.
-3. **Frozen:** the number and the price are merged with `state: frozen`, before real data
-   is read and before the first test question. After that neither the criteria, nor the
-   prompt, nor the descriptions of the tools change.
-4. **Test runs**, only with the consent of the maintainer for each source. All paid runs
-   together stop at 5 USD.
+   whose 140 answers for each repetition cost no more than 3.50 USD, 70 of E-HA and 70 of the
+   two others no more than 1.75 each. If not even one fits, the runs do not start.
+3. **Frozen:** the number and the price are merged with `state: frozen`, before the first test
+   question. After that neither the criteria, nor the generator, the connectors, the analyses,
+   the server, the prompt, nor the descriptions of the tools change.
+4. **The part of the other session** comes on top and changes only its own files. The chain does
+   not run on it before the measurement. The commit with it is the final one.
+5. **Seed:** only now that session chooses the one seed of the test data and publishes the
+   fingerprints. To choose among several is not allowed. Each run on it counts as an attempt,
+   also one that costs nothing, and each further attempt has a new seed.
+6. **Test runs**, started by the maintainer. All paid runs together stop at 5 USD: that is the
+   limit of a workspace of their own at the provider, and the key is deleted after the
+   measurement (ADR 167). Of the 3.50 for the test runs 1.75 are reserved for E-HA. Seed and transcripts are published after the
+   last measurement of the attempt. For real data the consent of the maintainer for each source
+   is needed on top.
 
 Until a script compares the results with the thresholds of the base branch, the maintainer
 does it by hand and writes it here. A threshold is never moved after a measurement without

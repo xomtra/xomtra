@@ -19,7 +19,7 @@ from xomtra_mcp.identity import Identity
 
 type Run = Callable[..., dict[str, Any]]
 JUDGED = {
-    "ingest_agreement",
+    "ingest_synthetic",
     "e_link_synthetic_precision",
     "e_link_synthetic_recall",
     "e_rec_synthetic_precision",
@@ -80,8 +80,8 @@ def test_jobs_that_never_arrive_are_noticed(run: Run, monkeypatch: pytest.Monkey
 
     monkeypatch.setattr(rehearsal, "until", less)
     report = run()
-    assert "ingest_agreement" in failed(report)
-    assert "every night was stored" not in failed(report)
+    assert "ingest_synthetic" in failed(report)
+    assert "every night was stored, or failed as planned" not in failed(report)
     assert not report["ok"]
 
 
@@ -94,7 +94,7 @@ def test_a_report_that_fails_every_night(run: Run, monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(rehearsal, "FakeApi", Broken)
     report = run()
     assert failed(report) >= {
-        "every night was stored",
+        "every night was stored, or failed as planned",
         "every tool answered",
         "the state of every application is the planted one",
     }
@@ -106,7 +106,7 @@ def test_a_report_that_fails_every_night(run: Run, monkeypatch: pytest.MonkeyPat
 def test_a_wrong_link_and_a_wrong_finding_are_noticed(
     run: Run, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def other(shape: Shape) -> dict[str, Tables]:
+    def other(shape: Shape, *_: Any) -> dict[str, Tables]:
         made = make(shape)
         for row in made["truth"]["links"][:10]:
             row["ci_id"] = "CI999999"
@@ -115,7 +115,7 @@ def test_a_wrong_link_and_a_wrong_finding_are_noticed(
         return made
 
     monkeypatch.setattr(rehearsal, "make", other)
-    assert failed(run()) >= JUDGED - {"ingest_agreement"}
+    assert failed(run()) >= JUDGED - {"ingest_synthetic"}
 
 
 def test_a_refused_tool_is_no_success(run: Run, monkeypatch: pytest.MonkeyPatch) -> None:

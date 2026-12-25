@@ -9,10 +9,13 @@ TESTS = [
     "spike/tests/test_rehearsal_negative.py",
     "spike/tests/test_rehearsal_complete.py",
     "spike/tests/test_rehearsal.py",
+    "spike/tests/test_rehearsal_nights.py",
+    "spike/tests/test_rehearsal_parts.py",
     "spike/rdbms/tests/test_address_negative.py",
 ]
 REHEARSAL, SERVER = "spike/rehearsal.py", "spike/rdbms/tests/postgres.py"
 LINKS = "spike/modules/links.py"
+API, SYNTH = "spike/synth/api.py", "spike/synth/__init__.py"
 CLIENT, FLOW = "spike/rdbms/client.py", ".github/workflows/spike.yml"
 FAULTS: list[Fault] = [
     (FLOW, "  pull_request:\n", "  pull_request_target:\n"),
@@ -42,7 +45,7 @@ FAULTS: list[Fault] = [
     ),
     (REHEARSAL, "Share(len(mine & truth), len(mine))", "Share(len(mine), len(mine))"),
     (REHEARSAL, "Share(len(mine & truth), len(truth))", "Share(len(truth), len(truth))"),
-    (REHEARSAL, 'not any(n["failed"] for n in done)', 'not done[-1]["failed"]'),
+    (REHEARSAL, 'all(n["as_planned"] for n in done)', 'done[-1]["as_planned"]'),
     (REHEARSAL, "return found == planted", "return True"),
     (REHEARSAL, "states == planted", "states.keys() <= planted.keys()"),
     (REHEARSAL, "all(told.values())", "any(told.values())"),
@@ -72,13 +75,47 @@ FAULTS: list[Fault] = [
     # Of the author of the rehearsal: the checks that came after the findings.
     (REHEARSAL, "not any(wrong.values())", "True"),
     (REHEARSAL, 'not any(n["not_whole"] for n in done)', "True"),
+    # The nights in which something goes wrong.
+    (REHEARSAL, "report.failed.keys() == out", "report.failed.keys() <= out"),
+    (REHEARSAL, "report.failed.keys() == out", "report.failed.keys() >= out"),
+    (REHEARSAL, "report.written[name] == expected(seen[name], now)", "True"),
+    (REHEARSAL, "whole = name in out and by_key", "whole = by_key"),
+    (REHEARSAL, "name in out and by_key(stored, rows(con, stored)) == seen[name]", "name in out"),
+    (REHEARSAL, 'if "late_job" in due', 'if "never" in due'),
+    (REHEARSAL, 'if "changed_job" in due', 'if "never" in due'),
+    (REHEARSAL, 'if "renamed_client" in due', 'if "never" in due'),
+    (REHEARSAL, 'slow, trouble == "short_page"', "slow, False"),
+    (
+        REHEARSAL,
+        "if unknown := set(troubles.values()) - set(get_args(Kind))",
+        "if unknown := set()",
+    ),
     (REHEARSAL, 'all(s["passed"] for s in ingested.values())', "True"),
+    (REHEARSAL, 's["passed"] for s in independent.values()', "True for s in independent.values()"),
+    (REHEARSAL, "min(kinds.values()) >= criteria.cases_per_kind", "sum(kinds.values()) > 0"),
+    (REHEARSAL, 'or row.get("ci_id") in items].append', "and False].append"),
     (REHEARSAL, "    checks |= fresh(told, made, shape.end)\n", ""),
     (REHEARSAL, "datetime.fromisoformat(t) == end", "True"),
     (REHEARSAL, "len(found) == len(set(found))", "True"),
     (REHEARSAL, 'differences.get("counts") == kinds', "True"),
     (REHEARSAL, "args.out.unlink(missing_ok=True)", "pass"),
     (REHEARSAL, "except duckdb.CatalogException", "except ZeroDivisionError"),
+    (REHEARSAL, "whole = (count, troubles or {}) ==", "whole = True or"),
+    (
+        REHEARSAL,
+        "whole = (count, troubles or {}) == (plan.count,",
+        "whole = (count, {}) == (count,",
+    ),
+    (REHEARSAL, "now.get(key) != row", "now[key] != row"),
+    (REHEARSAL, "if importlib.util.find_spec(INDEPENDENT) is None", "if False"),
+    # The fake with a page that is short, and what the errors of another session may change.
+    (API, "rows = rows[:-1]", "pass"),
+    (API, "envelope(offset, limit, total, columns", "envelope(offset, limit, len(rows), columns"),
+    (SYNTH, '[c["client_id"] for c in commcell["clients"]] != before or ', ""),
+    (SYNTH, ' or commcell["jobs"] != jobs', ""),
+    (SYNTH, "jobs = [dict(j) for j in", "jobs = [j for j in"),
+    (SYNTH, "if len(set(items)) != len(items)", "if False"),
+    (SYNTH, 'faults | {"independent": cases}', "faults"),
     (SERVER, 'hostaddr=""', "connect_timeout=9"),
     (LINKS, "THEN split_part(clean(t), '/', 1) ELSE", "THEN clean(t) ELSE"),
 ]

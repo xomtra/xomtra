@@ -21,6 +21,7 @@ from spike.common.source import Pull, SourceError
 from spike.commvault.client import ReportApi
 from spike.rdbms.client import Database
 from spike.rdbms.tests.postgres import PASSWORD
+from spike.server.data import Sources
 from spike.synth import Row, Shape
 from spike.synth.api import FakeApi, Trouble
 from spike.tests.test_rehearsal import Run, failed, run, values
@@ -29,7 +30,7 @@ __all__ = ["run"]
 WORKFLOW = Path(__file__).parents[2] / ".github/workflows/spike.yml"
 STATES = "the state of every application is the planted one"
 STREAKS = "the planted streaks of failures were found"
-NIGHTS = "every night was stored"
+NIGHTS = "every night was stored, or failed as planned"
 ROWS = "every row of the lake is the one of its source"
 
 
@@ -53,11 +54,11 @@ def spoil(monkeypatch: pytest.MonkeyPatch, name: str, change: Callable[[Row], Ro
 @pytest.mark.parametrize(
     ("dataset", "change", "noticed"),
     [
-        ("jobs", lambda r: None, {"ingest_agreement", STATES}),
+        ("jobs", lambda r: None, {"ingest_synthetic", STATES}),
         ("jobs", lambda r: r | {"status": "completed"}, {STREAKS}),
-        ("jobs", lambda r: r | {"client_id": r["client_id"] + 1}, {"ingest_agreement"}),
-        ("jobs", lambda r: r | {"start_utc": r["start_utc"] - 86400}, {"ingest_agreement"}),
-        ("jobs", lambda r: r | {"read_bytes": 1}, {"ingest_agreement"}),
+        ("jobs", lambda r: r | {"client_id": r["client_id"] + 1}, {"ingest_synthetic"}),
+        ("jobs", lambda r: r | {"start_utc": r["start_utc"] - 86400}, {"ingest_synthetic"}),
+        ("jobs", lambda r: r | {"read_bytes": 1}, {"ingest_synthetic"}),
         ("plans", lambda r: r | {"rpo_hours": 100_000}, {STATES}),
         ("clients", lambda r: r | {"host_name": "x", "ip": "x"}, {"e_link_synthetic_recall"}),
         ("ci", lambda r: None, {"e_link_synthetic_precision", "e_rec_synthetic_completeness"}),
@@ -85,8 +86,25 @@ def test_a_connector_that_changes_the_data_is_noticed(
 def test_a_lost_job_that_read_nothing_is_counted(run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
     """The volume of its day stays the same, only the number of jobs shows it."""
     spoil(monkeypatch, "jobs", lambda r: r if r.get("read_bytes") else None)
-    found = run()["thresholds"]["ingest_agreement"]
+    found = run()["thresholds"]["ingest_synthetic"]
     assert found["right"] < found["total"]
+
+
+def test_a_threshold_that_is_missed_fails_the_run_alone(
+    run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """All rows are there and the numbers fit, but the findings are about other servers."""
+    original = Sources.get_reconciliation
+
+    def wrong(*args: Any, **more: Any) -> dict[str, Any]:
+        told = original(*args, **more)
+        moved = [f | {"ci_id": f"other-{n}"} for n, f in enumerate(told["findings"])]
+        return told | {"findings": moved}
+
+    monkeypatch.setattr(Sources, "get_reconciliation", wrong)
+    report = run()
+    assert failed(report) == {"e_rec_synthetic_precision", "e_rec_synthetic_completeness"}
+    assert not report["ok"]
 
 
 def test_one_night_that_fails_is_not_made_good_by_the_next(
@@ -190,7 +208,7 @@ def test_the_exit_code_and_the_files_say_the_same(
     out, text = folder / "report.json", folder / "summary.md"
     text.write_text("of another step\n")
     monkeypatch.setattr(rehearsal, "install_extensions", lambda: None)
-    monkeypatch.setattr(rehearsal, "rehearse", lambda *_: report)
+    monkeypatch.setattr(rehearsal, "rehearse", lambda *_, **__: report)
     monkeypatch.setattr("sys.argv", ["rehearsal", "--out", str(out), "--summary", str(text)])
     assert rehearsal.main() == (0 if ok else 1)
     assert json.loads(out.read_text())["ok"] is ok
