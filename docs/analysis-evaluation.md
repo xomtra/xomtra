@@ -479,6 +479,35 @@ the same windows and no OOM; the host peaked at 3.9 GB of the 7.5 GiB cgroup. No
 measured: an MCP query inside the add-on (the add-on has no container limit of its own,
 so its reserve does not apply there today) and the growth of the lake over real nights.
 
+### New measurement after ADR 164: criteria (written before the first run)
+
+A large installation ran out of memory although the point above had passed: the measured
+household had 7.9 million states in a year, far fewer than a large installation writes.
+The point is therefore measured again, on the code with both parts of ADR 164, with the same emulated hosts,
+images, three nights and OOM counters, and with these loads:
+
+- **Load a (new), the size of a large installation:** 2,400 entities; 870 series with
+  hourly statistics over 90 days (`power_user`), 1,130 more sensors with 24 million numeric
+  states in the last 30 days, most of them from a few sensors, and 200 binary and 200 select
+  entities with 36 million states in 90 days. About 1,270 series in the correlations.
+  SeaweedFS in compose, the local disk in the add-on.
+- **Load b (as before):** 1,000 series over 365 days, the longest window.
+- **Growth:** one night of load a with twice the added states. Recorded, no verdict.
+
+**Pass**, for each edition on its own: in all three nights of both loads
+
+- everything under *Pass* above holds, so a repeated step fails the point;
+- every step was done in that run: a fresh entity profile, the outside temperature, the
+  correlations and the anomalies;
+- the analysis peaked at no more than 90 % of the limit its process is stopped at
+  (compose: the container's limit less `XOMTRA_JOB_MEMORY_RESERVE`; add-on: its budget).
+
+The outside temperature comes from the public Open-Meteo archive. A night in which the
+archive was not reachable counts as not measured, and the run of that load is repeated.
+After a failure at most two fixes are allowed, each followed by a new measurement of every
+load; then the owner decides. If the add-on fails load a, the point is not met, and only a
+new decision of the owner can set a smaller supported size.
+
 ### DuckDB limit of the nightly analysis on IDEAL (2026-12-24, ADR 164)
 
 The nightly analysis gives DuckDB 1 GiB instead of 2 GB and computes the entity profile
