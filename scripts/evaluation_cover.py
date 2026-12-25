@@ -127,8 +127,12 @@ def public_data(base: Household, head: Household) -> list[str]:
     """Another default of the correlations or another method: ADR 145 point 16 asks for
     public data too, which no measurement has yet. Until then such a change stays red."""
     before, after = _report(base), _report(head)
-    names = [p for p in before if p.startswith("settings.correlation_")]
-    out = [f"{p}: {before[p]} -> {after.get(p)}" for p in names if before[p] != after.get(p)]
+    values = {
+        p: (before.get(p), after.get(p))  # a new setting has none before
+        for p in {**before, **after}
+        if p.startswith("settings.correlation_")
+    }
+    out = [f"{p}: {old} -> {new}" for p, (old, new) in values.items() if old != new]
     methods = [
         {r["method"] for r in side["finding"] if r["finding_type"] == CORRELATION}
         for side in (base, head)
