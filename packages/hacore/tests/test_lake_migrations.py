@@ -41,6 +41,7 @@ def test_new_lake_gets_the_baseline_once(empty_lake: duckdb.DuckDBPyConnection) 
     assert lake_schema.migrate(empty_lake, LAKE_ALIAS, version="t") == [
         "0001_baseline",
         "0002_result_time_zone",
+        "0003_analysis_history",
     ]
     assert lake_schema.current_version(empty_lake, LAKE_ALIAS) == lake_schema.LATEST
     found = tables(empty_lake)
@@ -50,6 +51,8 @@ def test_new_lake_gets_the_baseline_once(empty_lake: duckdb.DuckDBPyConnection) 
         "catalog.entity",
         "catalog.finding",
         "catalog.finding_weekly",
+        "catalog.analysis_history",
+        "catalog.analysis_guard",
         "meta.xomtra_schema",
     ):
         assert table in found, (table, found)
@@ -62,8 +65,9 @@ def test_lake_from_before_the_versioned_schema(lake: duckdb.DuckDBPyConnection) 
     assert lake_schema.migrate(lake, LAKE_ALIAS, version="t") == [
         "0001_baseline",
         "0002_result_time_zone",
+        "0003_analysis_history",
     ]
-    assert lake_schema.current_version(lake, LAKE_ALIAS) == 2
+    assert lake_schema.current_version(lake, LAKE_ALIAS) == 3
 
 
 def test_newer_lake_is_refused(empty_lake: duckdb.DuckDBPyConnection) -> None:
@@ -105,6 +109,7 @@ def test_wiped_lake_is_migrated_again(empty_lake: duckdb.DuckDBPyConnection) -> 
     assert lake_schema.migrate(empty_lake, LAKE_ALIAS, version="t") == [
         "0001_baseline",
         "0002_result_time_zone",
+        "0003_analysis_history",
     ]
     assert "bronze.ha_states" in tables(empty_lake)
 
@@ -122,7 +127,10 @@ def test_results_of_an_older_lake_get_the_time_zone(
     con.execute(f"INSERT INTO {a}.catalog.finding VALUES ('old')")
     noop = (lake_schema.Step(1, "baseline", lambda con, alias: None),)
     lake_schema.migrate(con, a, noop, version="t")  # a lake of 0.14 without the column
-    assert lake_schema.migrate(con, a, version="t") == ["0002_result_time_zone"]
+    assert lake_schema.migrate(con, a, version="t") == [
+        "0002_result_time_zone",
+        "0003_analysis_history",
+    ]
     for table in ("finding", "finding_weekly", "analysis_run"):
         cols = [
             r[0]

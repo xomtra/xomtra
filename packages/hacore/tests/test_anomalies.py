@@ -409,6 +409,16 @@ def test_run_reports_what_the_shared_detection_finds(
         assert significance is None
     else:
         assert res.significance == significance
+        # The count of the test itself, before the merge into change points (ADR 118).
+        merged = res.significance["anomaly"]["merged_into_change_point"]
+        history = plain.execute(
+            "SELECT finding_type, window_days, accepted FROM lake.catalog.analysis_history "
+            "ORDER BY 1"
+        ).fetchall()
+        assert history == [
+            ("anomaly", params().recent_days, len(anomalies) + merged),  # type: ignore[arg-type]
+            ("change_point", params().changepoint_days, len(change_points)),  # type: ignore[arg-type]
+        ]
 
 
 def _trend_grid() -> an.corr.Grid:

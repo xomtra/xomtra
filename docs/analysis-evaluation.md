@@ -658,6 +658,17 @@ uv run python -m hacore.public.change_null --data /tmp/ideal \
   --criteria docs/evaluation/change-points-criteria.toml
 ```
 
+## History of the nightly runs (ADR 165)
+
+`catalog.analysis_run` holds only the last run. `catalog.analysis_history` keeps one row for
+every finished run of the last 90 days: the window and thresholds, how much was tested and
+accepted (before the limit of stored findings), the smallest q-value and the fit of the null
+distribution. It holds counts only, no entity names. A run without enough data leaves no row.
+
+`catalog.analysis_guard` keeps the usual number of accepted findings (the median of the last 7
+runs) and since when the runs accept at most a tenth of it. It is stored apart, so deleting old
+rows or a long outage does not lose it. Nothing shows it yet, and no finding depends on it.
+
 ## Low-power indicator (ADR 067)
 
 On the synthetic households, a stricter threshold did not lower the gate FDR of small

@@ -222,6 +222,28 @@ def test_rerun_keeps_first_detected_and_replaces(plain: duckdb.DuckDBPyConnectio
     assert [w for w, _ in windows] == [30, 90]
 
 
+def test_a_run_leaves_a_row_in_the_history(plain: duckdb.DuckDBPyConnection) -> None:
+    """ADR 165 part C: the accepted pairs before the limit ``top``, nothing in the report."""
+    seed(plain)
+    p = params(outside_temp="sensor.outside", top=1)
+    result = corr.run(plain, p, now=NOW)
+    assert len(findings(plain)) == 1
+    short = corr.WindowLimit(mode="auto", reason=corr.CONFIGURED_WINDOW)
+    corr.run(plain, params(window_days=30, outside_temp="sensor.outside"), now=NOW, limit=short)
+    rows = plain.execute(
+        "SELECT slot, window_days, series, tested, accepted, min_q <= 0.01, "
+        "null_max >= null_tenth, suspect, counted "
+        "FROM lake.catalog.analysis_history ORDER BY slot DESC"
+    ).fetchall()
+    assert [r[:2] for r in rows] == [("main", 90), ("configured", 30)]
+    _, _, series, tested, accepted, *rest = rows[0]
+    assert series == result.series_used
+    assert 1 < accepted <= tested <= series * (series - 1) / 2
+    assert rest == [True, True, False, True]
+    assert "layer" not in result.as_dict()
+    assert "layer" not in result.significance
+
+
 def test_empty_lake(plain: duckdb.DuckDBPyConnection) -> None:
     res = corr.run(plain, params(), now=NOW)
     assert res.findings == 0
