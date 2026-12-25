@@ -483,8 +483,8 @@ so its reserve does not apply there today) and the growth of the lake over real 
 
 A large installation ran out of memory although the point above had passed: the measured
 household had 7.9 million states in a year, far fewer than a large installation writes.
-The point is therefore measured again, on the code with both parts of ADR 164, with the same emulated hosts,
-images, three nights and OOM counters, and with these loads:
+The point is therefore measured again, on the code with both parts of ADR 164, with the
+same emulated hosts, images, three nights and OOM counters, and with these loads:
 
 - **Load a (new), the size of a large installation:** 2,400 entities; 870 series with
   hourly statistics over 90 days (`power_user`), 1,130 more sensors with 24 million numeric
@@ -494,7 +494,8 @@ images, three nights and OOM counters, and with these loads:
 - **Load b (as before):** 1,000 series over 365 days, the longest window.
 - **Growth:** one night of load a with twice the added states. Recorded, no verdict.
 
-**Pass**, for each edition on its own: in all three nights of both loads
+**Pass**, for each edition on its own: in all three nights of both loads (since the
+amendment below: all eight nights of load a, all three of load b)
 
 - everything under *Pass* above holds, so a repeated step fails the point;
 - every step was done in that run: a fresh entity profile, the outside temperature, the
@@ -519,29 +520,31 @@ fails under it can pass now, and the first three nights of every run are still j
 **Result (2026-12-25, `69e882b`): the point is met for both editions.** Every night
 succeeded without an OOM kill or a repeated step. An earlier run on `5c64123` had the same
 outcome in every night; its report still expected three nights of load a and named only
-that, so the run was repeated with the corrected report. Both are in the table.
+that, so the run was repeated with the corrected report. A third run of the same measurement
+(`6950ad1`) passed as well. All three are in the table.
 
-| Edition | Load | Nights | Peak, `5c64123` (MiB) | Peak, `69e882b` (MiB) | Allowed (MiB) | Window (days) |
-|---|---|---|---|---|---|---|
-| add-on | a | 8 | 806–831 | 828–833 | 855 | 30 |
-| add-on | b | 3 | 669–695 | 660–697 | 855 | 30 |
-| compose | a | 8 | 1,598–1,897 | 1,399–1,870 | 2,016 | 30 |
-| compose | b | 3 | 1,431–1,467 | 1,423–1,453 | 2,016 | 270 |
-| add-on | growth | 1 | 838 | 841 | no verdict | 30 |
-| compose | growth | 1 | 2,003 | 1,980 | no verdict | 30 |
+| Edition | Load | Nights | Peak, `5c64123` (MiB) | Peak, `69e882b` (MiB) | Peak, `6950ad1` (MiB) | Allowed (MiB) | Window (days) |
+|---|---|---|---|---|---|---|---|
+| add-on | a | 8 | 806–831 | 828–833 | 776–836 | 855 | 30 |
+| add-on | b | 3 | 669–695 | 660–697 | 685–698 | 855 | 30 |
+| compose | a | 8 | 1,598–1,897 | 1,399–1,870 | 1,415–1,916 | 2,016 | 30 |
+| compose | b | 3 | 1,431–1,467 | 1,423–1,453 | 1,415–1,455 | 2,016 | 270 |
+| add-on | growth | 1 | 838 | 841 | 843 | no verdict | 30 |
+| compose | growth | 1 | 2,003 | 1,980 | 2,022 | no verdict | 30 |
 
-- The peak does not climb: in compose the eight nights of the last run were 1,710, 1,858,
+- The peak does not climb: in compose the eight nights on `69e882b` were 1,710, 1,858,
   1,676, 1,399, 1,701, 1,661, 1,867 and 1,870 MiB. It varies by up to 500 MiB on the same
   data, in the correlations and the anomalies; the cause was not examined.
-- The margin of the add-on is small (22 MiB below the 90 %), but steady. With twice the
-  states the add-on stayed at the same peak; compose came close to the 90 %.
+- The margin of the add-on is small (19 MiB below the 90 %), but steady. With twice the
+  states the add-on stayed at the same peak; compose reached the 90 % and once passed it by
+  6 MiB, still under the 2,240 MiB at which the process is stopped.
 - Outside the criteria, with load a: the rest of the container took up to 907 MiB in the
   add-on and 1,239 MiB in compose during a night, sampled every two seconds. With the margin
   of 25 % that is a reserve of 1,134 and 1,549 MiB, more than the defaults (832 and
   1,536 MiB; the job's own 1,344 MiB). The add-on has no container limit, so its reserve
   does not apply there; on the emulated 4 GB host the budget and that rest together are
   1,857 of 3,072 MiB. In compose the peaks do not coincide: the whole container stayed at
-  2,602 of 3,584 MiB or less. The defaults are left as they are; changing them needs a
+  2,638 of 3,584 MiB or less. The defaults are left as they are; changing them needs a
   decision of its own.
 
 ### DuckDB limit of the nightly analysis on IDEAL (2026-12-24, ADR 164)

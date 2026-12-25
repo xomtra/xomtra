@@ -138,6 +138,8 @@ def test_a_night_with_the_stored_profile_fails(tmp_path: Path) -> None:
         ({"outside_temperature": {"error": "timed out"}}, "outside temperature not measured"),
         ({"outside_temperature": {"skipped": "off"}}, "outside temperature not measured"),
         ({"outside_temperature": {"hours": 0}}, "outside temperature not measured"),
+        ({"anomalies": None}, "without anomalies"),
+        ({"anomalies": {"skipped": "off"}}, "without anomalies"),
         ({"peak_rss_mib": 2017}, "over 90 % of its limit of 2240 MiB"),
     ],
 )

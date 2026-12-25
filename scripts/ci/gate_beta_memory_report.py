@@ -121,7 +121,7 @@ def step_problems(result: dict[str, Any], limit: int | None) -> list[str]:
     outside = result.get("outside_temperature") or {}
     if not outside.get("hours"):
         problems.append(f"outside temperature not measured: {outside}")
-    if "anomalies" not in result:
+    if "anomalies" not in (result.get("anomalies") or {}):  # also {"skipped": ...}
         problems.append("nightly analysis without anomalies")
     peak = result.get("peak_rss_mib")
     if limit is None:
