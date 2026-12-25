@@ -288,7 +288,8 @@ starts one window step shorter, also with a fixed window; 30 days cannot get sho
 When the entity profile (`catalog`) fails this way for good, the correlations and
 anomalies use the stored one if it is at most 48 hours old (trigger `stored-catalog`), and
 the night counts as failed. A step does not start with less than 2 GiB free on the disk of
-the temporary files, and may use at most half of what is free. Every run also stores the peak of
+the temporary files (`XOMTRA_DUCKDB_TEMP_DIR`, set in both editions), and may use at most
+half of what is free. Every run also stores the peak of
 each step (`phase_peak_rss_mib`, sampled every second).
 
 In compose the Dagster job `catalog_daily` runs the same steps in a child process with

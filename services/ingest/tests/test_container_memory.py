@@ -8,7 +8,7 @@ import inspect
 import os
 import re
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -253,8 +253,17 @@ def _nightly_steps() -> list[str]:
 
 
 def test_nightly_steps_are_found() -> None:
-    assert {"profile_catalog", "sync_outside_temperature"} <= set(_nightly_steps())
-    assert {"find_correlations", "find_anomalies"} <= set(_nightly_steps())
+    """Every step the job runs is in the test below, whatever arguments it takes."""
+    assert _nightly_steps() == [
+        "profile_catalog",
+        "sync_outside_temperature",
+        "find_correlations",
+        "find_anomalies",
+    ]
+    source = inspect.getsource(worker.JOBS["catalog_daily"])
+    called = set(re.findall(r"\btasks\.(\w+)\(", source))
+    assert called - {"analysis_step", "require_recent_catalog"} == set(_nightly_steps())
+    assert len(worker.ANALYSIS_STEPS) == len(_nightly_steps())
 
 
 @pytest.mark.parametrize("task", _nightly_steps())
@@ -348,16 +357,18 @@ def test_the_temporary_directory_of_a_run_is_removed(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("XOMTRA_DUCKDB_TEMP_DIR", str(tmp_path))
-    left, live = tmp_path / "analysis-left", tmp_path / "analysis-live"
-    for d in (left, live, tmp_path / "other"):
+    left, live = tmp_path / "xomtra-analysis-left", tmp_path / "xomtra-analysis-live"
+    foreign = tmp_path / "analysis-of-another-tool"
+    for d in (left, live, foreign):
         d.mkdir()
         (d / "spill").write_text("x")
     os.utime(left, (1, 1))  # a container stopped long ago
+    os.utime(foreign, (1, 1))
     with tasks.analysis_temp_directory() as own:
         assert own is not None
         (Path(own) / "spill").write_text("x")  # a killed child leaves its files
         assert not left.exists()
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["analysis-live", "other"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [foreign.name, live.name]
 
 
 def test_only_a_recent_stored_profile_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -379,3 +390,25 @@ def test_only_a_recent_stored_profile_is_used(monkeypatch: pytest.MonkeyPatch) -
     tasks.require_recent_catalog(now)
     with pytest.raises(tasks.StoredCatalogError, match="too old"):
         tasks.require_recent_catalog(now + timedelta(minutes=1))
+
+
+@pytest.mark.parametrize(("age", "runs"), [(47, True), (49, False)])
+def test_the_night_checks_the_stored_profile_it_uses(
+    monkeypatch: pytest.MonkeyPatch, age: int, runs: bool
+) -> None:
+    con = duckdb.connect()
+    con.execute("ATTACH ':memory:' AS lake")
+    tasks.catalog.ensure_schema(con)
+    con.execute(
+        "INSERT INTO lake.catalog.entity (entity_id, profiled_at) VALUES ('sensor.a', $t)",
+        {"t": datetime.now(UTC) - timedelta(hours=age)},
+    )
+    monkeypatch.setattr(tasks, "open_lake", lambda: nullcontext(con))
+    ran: list[str] = []
+    for name in _nightly_steps():
+        monkeypatch.setattr(tasks, name, lambda *_a, _n=name, **_k: ran.append(_n))
+    plan = worker.NightPlan(first="outside_temperature", stored_catalog=True)
+    with nullcontext() if runs else pytest.raises(tasks.StoredCatalogError, match="too old"):
+        worker.JOBS["catalog_daily"](IngestSettings(edition="full"), plan)  # type: ignore[call-arg]
+    analyses = ["find_correlations", "find_anomalies"] if runs else []
+    assert ran == ["sync_outside_temperature", *analyses]

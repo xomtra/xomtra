@@ -51,7 +51,7 @@ class AnalysisStep:
 _gate: ha_instance.InstanceGate | None = None
 # Set while a step of the nightly analysis runs (ADR 164).
 _analysis: ContextVar[AnalysisStep | None] = ContextVar("analysis", default=None)
-TEMP_PREFIX = "analysis-"
+TEMP_PREFIX = "xomtra-analysis-"  # the cleanup removes nothing else
 TEMP_LEFT_SECONDS = 24 * 3600
 MAX_CATALOG_AGE = timedelta(hours=48)
 
@@ -97,7 +97,7 @@ def _analysis_duckdb_limits(s: lake.LakeSettings) -> tuple[str, str]:
     default = memory.DEFAULT_ANALYSIS_DUCKDB
     own = os.environ.get(memory.ANALYSIS_DUCKDB_ENV, "").strip() or default
     limit = memory.analysis_duckdb_limit(s.memory_limit, own, job_memory_limit_mib())
-    # compose always sets the variable: its default is not a choice of the user.
+    # compose always sets the variable, so its default is not taken for a cap of the user.
     return limit, s.memory_limit if own == default else own
 
 
