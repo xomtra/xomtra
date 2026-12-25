@@ -9,7 +9,8 @@
 ``build`` writes synthetic households with known truth as inputs of the nightly job; both
 versions run on them; ``score`` compares what each version stored with the truth, by
 household; ``judge`` pools the households and holds them against ``[measure]`` of the
-criteria. All of it is the code of the base branch; only the run in the middle is not.
+criteria. Each part is built and run in a directory of its own. All of it is the code of the
+base branch; only the run in the middle is not.
 
 Correlations, 200 households, for each default window on its own (paired: the interval of
 the difference resamples whole households, within their archetype), against the base
