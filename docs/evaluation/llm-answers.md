@@ -68,11 +68,14 @@ each needs a test, a new frozen commit and a new seed.
   that wrote neither the generator, nor a connector, nor the rule for links, and saw no code of
   the last two. Their result is also reported alone; it has no threshold, 12 questions cannot
   carry one, but if it is 20 points or more below the rest the maintainer decides in writing.
-  The same session plants its own kinds of errors for the links and the reconciliation. The
+  The same session plants its own kinds of errors for the links and the reconciliation, at least
+  20 cases of each, judged apart in a run of its own (`--independent`; the recall of the links
+  is judged in the run without them). The
   templates are public: what keeps the questions unknown is the seed, chosen after the freeze.
-- Before the first run the fingerprints of each set are published here: SHA-256 over a secret salt and the canonical form (UTF-8 JSON, sorted
-  keys, no spaces, LF), one for the set and one for each verified answer. The salt
-  comes from a random generator (`openssl rand -hex 32`), never from a phrase.
+- Before the first run the fingerprints of each set are published here: SHA-256 over a secret
+  salt and the canonical form (UTF-8 JSON, sorted keys, no spaces, LF), one for the set and one
+  for each verified answer. The salt comes from a random generator (`openssl rand -hex 32`),
+  never from a phrase.
 - A machine grades: a number with unit and tolerance, a category, a set of identifiers,
   yes or no, a cause (what, which event, when), or "cannot". Free text is not graded, so
   the quality of an explanation is not measured.
@@ -125,8 +128,8 @@ sources are shares of independent cases and get the exact (Clopper-Pearson) inte
 1. **Open** (now): harness with a fake model, development questions, no cost.
 2. **Pilot:** the 14 development questions in A0, A2 and A3, once each, at most 1 USD. The
    average price of an answer sets the number of repetitions: the highest of 3, 2 and 1
-   whose 140 answers for each repetition cost no more than 3.50 USD. If not even one fits,
-   the runs do not start.
+   whose 140 answers for each repetition cost no more than 3.50 USD, 70 of E-HA and 70 of the
+   two others no more than 1.75 each. If not even one fits, the runs do not start.
 3. **Frozen:** the number and the price are merged with `state: frozen`, before the first test
    question. After that neither the criteria, nor the generator, the connectors, the analyses,
    the server, the prompt, nor the descriptions of the tools change.
@@ -135,8 +138,9 @@ sources are shares of independent cases and get the exact (Clopper-Pearson) inte
 5. **Seed:** only now that session chooses the one seed of the test data and publishes the
    fingerprints. To choose among several is not allowed. Each run on it counts as an attempt,
    also one that costs nothing, and each further attempt has a new seed.
-6. **Test runs**, started by the maintainer. All paid runs together stop at 5 USD; of the 3.50
-   for the test runs 1.75 are reserved for E-HA. Seed and transcripts are published after the
+6. **Test runs**, started by the maintainer. All paid runs together stop at 5 USD: that is the
+   limit of a workspace of their own at the provider, and the key is deleted after the
+   measurement (ADR 167). Of the 3.50 for the test runs 1.75 are reserved for E-HA. Seed and transcripts are published after the
    last measurement of the attempt. For real data the consent of the maintainer for each source
    is needed on top.
 

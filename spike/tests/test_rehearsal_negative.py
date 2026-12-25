@@ -208,7 +208,7 @@ def test_the_exit_code_and_the_files_say_the_same(
     out, text = folder / "report.json", folder / "summary.md"
     text.write_text("of another step\n")
     monkeypatch.setattr(rehearsal, "install_extensions", lambda: None)
-    monkeypatch.setattr(rehearsal, "rehearse", lambda *_: report)
+    monkeypatch.setattr(rehearsal, "rehearse", lambda *_, **__: report)
     monkeypatch.setattr("sys.argv", ["rehearsal", "--out", str(out), "--summary", str(text)])
     assert rehearsal.main() == (0 if ok else 1)
     assert json.loads(out.read_text())["ok"] is ok

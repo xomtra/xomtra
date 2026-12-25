@@ -15,8 +15,10 @@ from itertools import chain
 
 from spike.evaluation.criteria import Criteria
 from spike.evaluation.development import (
+    CLIENT,
     DAY,
     LINKED,
+    NAME,
     ROLE,
     VALID,
     WHY,
@@ -25,6 +27,7 @@ from spike.evaluation.development import (
     QuestionSet,
     at,
     compare,
+    options,
     top,
 )
 from spike.evaluation.questions import COUNTED, Cause, Question, check_set
@@ -171,13 +174,13 @@ def _backup_tops(new: _Set, data: _Jobs, plans: Sequence[Row]) -> None:
         if job["start_utc"] >= data.week:
             volume[data.name(job["client_id"])] += job.get("read_bytes", 0)
     text = f"{data.now}Which client read the most bytes in the jobs that started in the last "
-    new.add(4, "volume", text + "7 days?", ids=top(volume))
+    new.add(4, "volume", f"{text}7 days? {CLIENT}", ids=top(volume))
     days = Counter(at(j["start_utc"])[:10] for j in data.failed(0, data.end))
     text = "On which day (UTC, as YYYY-MM-DD) did the most failed jobs start, in all the data? "
     new.add(4, "days", text + "Name all when several share it.", ids=top(days))
     sizes = Counter({p["name"]: len(data.of_plan(p)) for p in plans})
-    text = "Which plan do the most clients have? Name all when several share it."
-    new.add(4, "plans", text, ids=top(sizes))
+    text = "Which plan do the most clients have? Name all when several share it. "
+    new.add(4, "plans", text + NAME.format(id="plan_id"), ids=top(sizes))
 
 
 def _backup_states(new: _Set, data: _Jobs) -> None:
@@ -187,13 +190,13 @@ def _backup_states(new: _Set, data: _Jobs) -> None:
     text = f"{data.now}Did any job of {data.name(client)} that started in the last 14 days fail?"
     new.add(5, data.name(client), text, yes=failing)
     failures = Counter(j["client_id"] for j in data.failed(data.week, data.end))
-    text = f"{data.now}Which clients have at least 3 failed jobs that started in the last 7 days?"
+    text = f"{data.now}Which clients have at least 3 failed jobs that started in the last 7 days? "
     often = sorted(data.name(c) for c, count in failures.items() if count >= 3)
-    new.add(5, "streaks", text, ids=often)
+    new.add(5, "streaks", text + CLIENT, ids=often)
     since = data.end - 8 * DAY
     late = [c for c in data.everyone if not any(j["start_utc"] >= since for j in data.full(c))]
     text = f"{data.now}Which clients have had no completed full backup that started in the last "
-    new.add(5, "fulls", text + "8 days?", ids=sorted(data.name(c) for c in late))
+    new.add(5, "fulls", f"{text}8 days? {CLIENT}", ids=sorted(data.name(c) for c in late))
 
 
 class _Items(Cmdb):
@@ -249,7 +252,7 @@ def _cmdb_values(new: _Set, cmdb: _Items) -> None:
     ci = new.one(named)
     new.add(2, ci, question.format(cmdb.items[ci]["fqdn"]), category=status)
     ci = new.one(cmdb.active)
-    text = f"Which operating system does the CMDB have for {ci}?"
+    text = f"Which operating system does the CMDB have for {ci}? {options(cmdb.os.values())}"
     new.add(2, ci, text, category=cmdb.os[ci])
     status = new.rng.choice(["active", "retired"])
     app = new.one(sorted(a for a, row in cmdb.apps.items() if row["status"] == status))
@@ -275,8 +278,8 @@ def _cmdb_tops(new: _Set, data: _Jobs, cmdb: _Items) -> None:
         {cmdb.app(a): len(data.failed(0, data.end, cmdb.clients(a))) for a in cmdb.running}
     )
     text = "The servers of which active application have the most failed backup jobs together, in "
-    text += f"all the data? Name all applications when several share it. {LINKED}"
-    new.add(4, "failures", text, ids=top(failures))
+    text += f"all the data? Name all applications when several share it. {LINKED} "
+    new.add(4, "failures", text + NAME.format(id="app_id"), ids=top(failures))
     retired = Counter(cmdb.os[c] for c, i in cmdb.items.items() if i["status"] == "retired")
     text = "Which operating system do most retired servers in the CMDB have? Name all when "
     new.add(4, "retired", text + "several share it.", ids=top(retired))
@@ -285,8 +288,8 @@ def _cmdb_tops(new: _Set, data: _Jobs, cmdb: _Items) -> None:
 def _cmdb_states(new: _Set, data: _Jobs, cmdb: _Items) -> None:
     active = set(cmdb.active)
     gone = [a for a in cmdb.running if not active.issuperset(cmdb.members[a])]
-    text = "Which active applications still need a retired server?"
-    new.add(5, "retired", text, ids=sorted(cmdb.app(a) for a in gone))
+    text = "Which active applications still need a retired server? "
+    new.add(5, "retired", text + NAME.format(id="app_id"), ids=sorted(cmdb.app(a) for a in gone))
     state = new.rng.choice(["valid", "invalid"])
     app = new.one(sorted(a for a in cmdb.running if cmdb.state[a] == state))
     text = f"{data.now}Does {cmdb.app(app)} have a valid backup? {VALID}"

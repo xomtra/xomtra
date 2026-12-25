@@ -9,6 +9,7 @@ import pytest
 
 from hacore.lake import install_extensions
 from spike import daily, rehearsal
+from spike.common.store import Written
 from spike.commvault.client import ReportApi
 from spike.evaluation.criteria import load
 from spike.rehearsal import OUTAGES, rehearse, summary
@@ -35,6 +36,8 @@ def test_the_nights_of_the_criteria_end_as_planned(run: Run) -> None:
     troubles = {t.night: t.kind for t in plan.troubles}
     report = run(plan.count, troubles)
     assert report["ok"], failed(report)
+    assert report["nights_of_the_criteria"]
+    assert rehearsal.OTHER_NIGHTS not in summary(report)
     nights = dict(enumerate(report["nights"], 1))
     assert {n: night["trouble"] for n, night in nights.items() if night["trouble"]} == troubles
     for number, night in nights.items():
@@ -80,7 +83,7 @@ def test_a_part_of_a_failed_pull_is_noticed(run: Run, monkeypatch: pytest.Monkey
     def leaking(con: Any, work: Any, clock: Any) -> daily.Report:
         report = whole(con, work, clock)
         if "commvault.jobs" in report.failed:
-            table = rehearsal.COMMVAULT[2].table("silver")
+            table = rehearsal.NAMES["commvault.jobs"].table("silver")
             con.execute(
                 f"INSERT INTO {table} BY NAME SELECT * REPLACE (job_id + 1000000 AS job_id) "
                 f"FROM {table} LIMIT 1"
@@ -121,6 +124,37 @@ def test_a_change_that_never_arrives_is_noticed(
 
     monkeypatch.setattr(ReportApi, "pull", pull)
     assert WHOLE in failed(run(5, {4: trouble}))
+
+
+def test_other_nights_than_those_of_the_criteria_are_named(run: Run) -> None:
+    report = run(2, {})
+    assert report["ok"]
+    assert not report["nights_of_the_criteria"]
+    assert rehearsal.OTHER_NIGHTS in summary(report)
+    assert "Verified on synthetic data only" in summary(report)
+
+
+def test_the_planned_number_of_nights_without_the_troubles_is_named(run: Run) -> None:
+    assert not run(load().nights.count, {})["nights_of_the_criteria"]
+
+
+def test_the_command_runs_the_nights_of_the_criteria(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def asked(shape: Shape, count: int, *more: Any, **_: Any) -> None:
+        raise RuntimeError(shape, count, more[-1])
+
+    plan = load().nights
+    monkeypatch.setattr(rehearsal, "install_extensions", lambda: None)
+    monkeypatch.setattr(rehearsal, "rehearse", asked)
+    monkeypatch.setattr("sys.argv", ["rehearsal", "--out", str(tmp_path / "out.json")])
+    with pytest.raises(RuntimeError) as called:
+        rehearsal.main()
+    assert called.value.args == (Shape(), plan.count, {t.night: t.kind for t in plan.troubles})
+
+
+def test_a_row_that_goes_does_not_fit_and_stops_nothing() -> None:
+    assert rehearsal.expected({1: {"a": 1}, 2: {"a": 2}}, {1: {"a": 1}}) == Written(1, 0, 1, 0)
 
 
 def test_an_unknown_trouble_is_refused(run: Run) -> None:

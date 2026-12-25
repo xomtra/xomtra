@@ -176,6 +176,14 @@ def _write_household(path: Path, spec: tuple[str, int, int, datetime, int, bool]
             presence=float(drivers),
         )
     )
+    return write_lake(path, h, drivers=drivers, cases=seed)
+
+
+def write_lake(
+    path: Path, h: Any, *, drivers: bool = True, cases: int | None = None
+) -> dict[str, Any]:
+    """The silver layer of the household ``h`` and what the nightly job is told about it.
+    ``cases``: also the entities the generator has none of, with this seed."""
     hours = h.grid.hours.astype("datetime64[us]")
     con = duckdb.connect(str(path))
     try:
@@ -206,6 +214,7 @@ def _write_household(path: Path, spec: tuple[str, int, int, datetime, int, bool]
                 "INSERT INTO silver.registry_current VALUES ('areas', $id, $payload, NULL)",
                 {"id": area.area_id, "payload": json.dumps({"name": area.names[0]})},
             )
+        left_out = len(h.grid.series) - 2
         for j, s in enumerate(h.grid.series):
             value = h.grid.values[:, j]
             ok = ~np.isnan(value)
@@ -220,8 +229,8 @@ def _write_household(path: Path, spec: tuple[str, int, int, datetime, int, bool]
                     "domain": domain,
                     "name": name.replace("_", " "),
                     "area": area_id,
-                    # one entity per household is left out by its label (ADR 044)
-                    "labels": ["xomtra_no_analysis"] if j == len(h.grid.series) - 2 else [],
+                    # with ``cases``, one entity is left out by its label (ADR 044)
+                    "labels": ["xomtra_no_analysis"] * (cases is not None and j == left_out),
                     "class": "temperature" if name.endswith("temperature") else None,
                     "state": {"mean": "measurement", "delta": "total_increasing"}.get(s.metric),
                     "stats": s.metric != "share",
@@ -255,8 +264,9 @@ def _write_household(path: Path, spec: tuple[str, int, int, datetime, int, bool]
                 "SELECT $id, $domain, state, state = 'unavailable', t::TIMESTAMPTZ FROM rows",
                 {"id": s.entity_id, "domain": domain},
             )
-        _edge_cases(con)
-        _trivial_pairs(con, hours, seed)
+        if cases is not None:
+            _edge_cases(con)
+            _trivial_pairs(con, hours, cases)
     finally:
         con.close()
     end = hours[-1].astype(datetime).replace(tzinfo=UTC) + timedelta(hours=1, minutes=30)
@@ -416,14 +426,19 @@ def _nightly(path: Path, meta: dict[str, str]) -> dict[str, list[dict[str, Any]]
     return out
 
 
-def run(inputs: Path, out: Path) -> None:
+def run(inputs: Path, out: Path, tables: list[str] | None = None, only: str = "") -> None:
+    """``tables``: only these of each household (a measurement reads the findings).
+    ``only``: the households whose name starts so."""
     index = json.loads((inputs / "index.json").read_text(encoding="utf-8"))
+    index = {n: meta for n, meta in index.items() if n.startswith(only)}
     with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=PARALLEL) as pool:
 
         def household(name: str) -> Any:
             copy = Path(tmp) / f"{name}.duckdb"
             shutil.copyfile(inputs / f"{name}.duckdb", copy)
-            return json.loads(_child(copy, index[name]))
+            output = json.loads(_child(copy, index[name]))
+            copy.unlink()
+            return {k: v for k, v in output.items() if tables is None or k in tables}
 
         result = dict(zip(index, pool.map(household, index), strict=True))
     out.write_text(json.dumps(result, indent=1, sort_keys=True), encoding="utf-8")
@@ -449,6 +464,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("run")
     p.add_argument("--inputs", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--table", action="append", help="keep only this one (default: all)")
+    p.add_argument("--only", default="", help="households whose name starts so")
     p = sub.add_parser("one")  # used by ``run``
     p.add_argument("path", type=Path)
     p.add_argument("meta")
@@ -457,7 +474,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "build":
         build(args.out)
     elif args.command == "run":
-        run(args.inputs, args.out)
+        run(args.inputs, args.out, args.table, args.only)
     else:
         args.out.write_text(
             json.dumps(_nightly(args.path, json.loads(args.meta))), encoding="utf-8"

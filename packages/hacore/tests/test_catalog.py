@@ -2,6 +2,7 @@ import contextlib
 from datetime import UTC, datetime, timedelta
 
 import duckdb
+import pytest
 
 from hacore import catalog
 
@@ -147,3 +148,76 @@ def test_drift_between_profiles(lake: duckdb.DuckDBPyConnection) -> None:
     again = catalog.profile(lake, now=later + timedelta(minutes=1))
     assert "metadata_change" not in again.drift
     assert "range_shift" not in again.drift
+
+
+def test_profile_by_groups_equals_the_profile_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR 164 point 3: the grouping changes the memory, not the profile. The rows are few
+    enough for the approximate quantiles to be exact."""
+    profiles = []
+    for groups in (1, 8):
+        monkeypatch.setattr(catalog, "PROFILE_GROUPS", groups)
+        con = duckdb.connect()
+        con.execute("ATTACH ':memory:' AS lake")
+        ids = [f"sensor.s{i}" for i in range(40)]
+        make_silver(con, [(e, e, "A", "W", "power", "measurement") for e in ids[:30]])
+        for i, e in enumerate(ids[5:]):  # some without states, some not in the registry
+            add_states(con, e, [str(i), str(i + 1), "unavailable"], NOW, timedelta(hours=1))
+        assert catalog.profile(con, now=NOW).entities == 40
+        profiles.append(con.execute("SELECT * FROM lake.catalog.entity ORDER BY ALL").fetchall())
+        con.close()
+    assert profiles[0] == profiles[1]
+
+
+def test_all_groups_read_the_same_snapshot(
+    monkeypatch: pytest.MonkeyPatch, lake: duckdb.DuckDBPyConnection
+) -> None:
+    """Rows committed to DuckLake between two groups by the hourly ingest are not in the
+    profile."""
+    con = lake
+    ids = [f"sensor.s{i}" for i in range(6)]
+    make_silver(con, [(e, e, "A", "W", "power", "measurement") for e in ids])
+    for e in ids:
+        add_states(con, e, ["1", "2"], NOW, timedelta(hours=1))
+    writer = con.cursor()
+    sql = catalog._profile_sql
+    written = []
+
+    def between(alias: str, group: int) -> str:
+        if group == 1:
+            for e in ids:
+                add_states(writer, e, ["3"], NOW - timedelta(hours=5), timedelta(hours=1))
+            seen = writer.execute("SELECT count(*) FROM lake.silver.states").fetchone()
+            assert seen == (18,)  # committed and visible to others
+            written.append(group)
+        return sql(alias, group)
+
+    monkeypatch.setattr(catalog, "_profile_sql", between)
+    catalog.profile(con, now=NOW)
+    assert written == [1]
+    assert con.execute("SELECT DISTINCT changes FROM lake.catalog.entity").fetchall() == [(2,)]
+
+
+def test_a_failed_group_keeps_the_previous_profile(
+    monkeypatch: pytest.MonkeyPatch, lake: duckdb.DuckDBPyConnection
+) -> None:
+    make_silver(lake, [("sensor.a", "a", "A", "W", "power", "measurement")])
+    add_states(lake, "sensor.a", ["1", "2"], NOW, timedelta(hours=1))
+    catalog.profile(lake, now=NOW)
+    before = lake.execute("SELECT * FROM lake.catalog.entity").fetchall()
+    assert len(before) == 1
+    add_states(lake, "sensor.a", ["3"], NOW, timedelta(hours=1))
+    sql = catalog._profile_sql
+
+    def broken(alias: str, group: int) -> str:
+        if group == 5:
+            raise RuntimeError("group failed")
+        return sql(alias, group)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(catalog, "_profile_sql", broken)
+        with pytest.raises(RuntimeError, match="group failed"):
+            catalog.profile(lake, now=NOW)
+    assert lake.execute("SELECT * FROM lake.catalog.entity").fetchall() == before
+    # No transaction and no temporary table is left: the next run works.
+    catalog.profile(lake, now=NOW)
+    assert lake.execute("SELECT * FROM lake.catalog.entity").fetchall() != before

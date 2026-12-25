@@ -68,6 +68,8 @@ x-ingest-env: &ingest-env
   XOMTRA_ANOMALY_Z: ${XOMTRA_ANOMALY_Z:-4.0}
   # DuckDB budget per process; queries spill to XOMTRA_DUCKDB_TEMP_DIR beyond it.
   XOMTRA_DUCKDB_MEMORY_LIMIT: ${XOMTRA_DUCKDB_MEMORY_LIMIT:-2GB}
+  # The same for the nightly analysis (ADR 164), at most XOMTRA_DUCKDB_MEMORY_LIMIT.
+  XOMTRA_ANALYSIS_DUCKDB_MEMORY_LIMIT: ${XOMTRA_ANALYSIS_DUCKDB_MEMORY_LIMIT:-1GiB}
   XOMTRA_DUCKDB_THREADS: ${XOMTRA_DUCKDB_THREADS:-2}
   XOMTRA_DUCKDB_MAX_TEMP_SIZE: ${XOMTRA_DUCKDB_MAX_TEMP_SIZE:-8GB}
 
@@ -360,6 +362,7 @@ services:
       XOMTRA_DUCKDB_TEMP_DIR: /data/duckdb-tmp
     # Keep above XOMTRA_DUCKDB_MEMORY_LIMIT + XOMTRA_ANALYSIS_MEMORY_RESERVE (1536 MiB, measured
     # for Gate β, ADR 125), or the analysis budget and the DuckDB limit are lowered.
+    # Under 2688m the nightly analysis does not run (ADR 164).
     mem_limit: ${XOMTRA_DAGSTER_MEM_LIMIT:-3584m}
     memswap_limit: ${XOMTRA_DAGSTER_MEM_LIMIT:-3584m}
     volumes:

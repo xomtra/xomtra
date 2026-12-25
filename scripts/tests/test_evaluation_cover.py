@@ -75,6 +75,11 @@ def rows(h: Household, kind: str = "correlation") -> list[dict[str, Any]]:
     return [r for t in ("finding", "finding_weekly") for r in h[t] if r["finding_type"] == kind]
 
 
+def ran(h: Household, kind: str = "correlation") -> dict[str, Any]:
+    """The first run record of a part of the nightly analysis."""
+    return next(r for r in h["analysis_run"] if r["finding_type"] == kind)
+
+
 def both(h: Household, wanted: Callable[[dict[str, Any]], Any], **values: Any) -> None:
     first = next(r for r in h["finding"] if wanted(r))
     for row in h["finding"] + h["finding_weekly"]:
@@ -109,7 +114,7 @@ def test_a_measured_change_is_covered(lines: Callable[[Change], list[str]], chan
 
 def _one_less(h: Household) -> None:
     """The last finding of a window is gone, the counts follow."""
-    window = h["analysis_run"][0]["window_days"]
+    window = ran(h)["window_days"]
     group = [r for r in h["finding"] if r["window_days"] == window]
     last = max((r for r in group if r["finding_type"] == "correlation"), key=lambda r: r["rank"])
     for table in ("finding", "finding_weekly"):
@@ -118,7 +123,7 @@ def _one_less(h: Household) -> None:
             for r in h[table]
             if (r["finding_id"], r["window_days"]) != (last["finding_id"], window)
         ]
-    h["analysis_run"][0]["findings"] -= 1
+    ran(h)["findings"] -= 1
     for r in h["report"]:
         if r["path"] in ("snapshot.findings", "snapshot.by_type.correlation"):
             r["value"] -= 1
@@ -170,11 +175,16 @@ def test_a_finding_less_is_covered(lines: Callable[[Change], list[str]]) -> None
          '"new"]: flag brand_new'),
         (lambda h: h["entity"][0].update(kind="other"), "covered by nothing: entity"),
         (lambda h: h["entity"].pop(), "covered by nothing: entity"),
-        (lambda h: h["analysis_run"][0].update(confidence="high!"), "confidence"),
+        (lambda h: ran(h).update(confidence="high!"), "confidence"),
         (lambda h: report(h, "limits.correlations.DUPLICATE_R", 0.9), "limits"),
         (lambda h: report(h, "settings.correlation_windows_days.1", 60), "windows_days"),
         (lambda h: report(h, "settings.changepoint_window_days", 60), "window_days"),
-        (lambda h: h["analysis_run"][0].update(findings=1), "does not add up"),
+        (lambda h: ran(h).update(findings=1), "does not add up"),
+        # the record of the correlations needs its count, that of the anomalies has none
+        (lambda h: ran(h).update(findings=None), "does not add up"),
+        (lambda h: ran(h, "anomaly").update(findings=0), "does not add up"),
+        (lambda h: ran(h, "anomaly").update(series=5), "covered by nothing: analysis_run"),
+        (lambda h: h["analysis_run"].remove(ran(h, "anomaly")), "a row on one side only"),
         (lambda h: report(h, "snapshot.findings", 1), "does not add up"),
         (lambda h: report(h, "correlations.0.findings", 1), "does not add up"),
         (lambda h: report(h, "correlations.0.significance.p_histogram.0", 99999), "sum"),
