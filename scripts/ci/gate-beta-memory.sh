@@ -245,9 +245,22 @@ until docker logs "$HA" 2>&1 | grep -q '^replay HA: '; do
 done
 docker logs "$HA" 2>&1 | grep '^replay HA: '
 
+# Loading only, before anything is measured: the edition's own hourly job may start at the
+# same moment and both create the first SQLMesh plan, or the new network may not resolve yet.
+# Each of these commands can be repeated; the measured nights never are.
+load_step() { # LOG COMMAND...
+  local log=$1 try; shift
+  for try in 1 2 3; do
+    if ingest "$@" >> "$log" 2>&1; then return 0; fi
+    echo "loading: '$1' failed (attempt $try of 3)" | tee -a "$log" >&2
+    sleep 60
+  done
+  return 1
+}
+
 phase load
 t0=$(date +%s)
-ingest sync > "$OUT/load-sync.log" 2>&1
+load_step "$OUT/load-sync.log" sync
 # The state history written straight into bronze (gate_beta_memory_load.py; a backfill
 # through the recorder API needs ~180,000 round trips for a year), then silver restated
 # in 30-day pieces, oldest first.
@@ -260,11 +273,11 @@ fi
 for (( from = DAYS; from > 0; from -= 30 )); do
   to=$(( from > 30 ? from - 30 : 0 ))
   t1=$(date +%s)
-  ingest restate --start "$(date -u -d "-$from days" +%FT%T)" --end "$(date -u -d "-$to days" +%FT%T)" \
-    >> "$OUT/load-backfill.log" 2>&1
+  load_step "$OUT/load-backfill.log" restate \
+    --start "$(date -u -d "-$from days" +%FT%T)" --end "$(date -u -d "-$to days" +%FT%T)"
   echo "restate ${from}d..${to}d: $(( $(date +%s) - t1 )) s" | tee -a "$OUT/load-backfill.log"
 done
-ingest transform > "$OUT/load-transform.log" 2>&1
+load_step "$OUT/load-transform.log" transform
 echo "{\"load_s\": $(( $(date +%s) - t0 ))}" > "$OUT/load.json"
 
 # ---- measure ---------------------------------------------------------------------------
