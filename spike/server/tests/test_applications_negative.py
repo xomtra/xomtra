@@ -177,13 +177,13 @@ CASES: dict[str, tuple[Callable[[Rows], object], str, str]] = {
         "unknown",
         "link_to_confirm",
     ),
-    "two clients with the same full name": (
-        lambda r: r["clients"].append(client(3, host_name="srv-2.example.org")),
+    "two clients with the same full name and address": (
+        lambda r: r["clients"].append(client(3, host_name="srv-2.example.org", ip="192.0.2.2")),
         "unknown",
         "link_to_confirm",
     ),
-    "two servers with the same full name": (
-        lambda r: r["ci"].append(server(3, fqdn="srv-2.example.org")),
+    "two servers with the same full name and address": (
+        lambda r: r["ci"].append(server(3, fqdn="srv-2.example.org", ip="192.0.2.2")),
         "unknown",
         "link_to_confirm",
     ),
