@@ -246,7 +246,7 @@ async def test_without_the_part_of_the_other_session(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     model = Oracle(whole())
-    monkeypatch.delitem(sys.modules, INDEPENDENT)
+    monkeypatch.setitem(sys.modules, INDEPENDENT, None)
     with pytest.raises(RunInvalid, match="of the other session are not here"):
         await run(test_run, model, FROZEN, ledger, PRICE)
     assert model.asked == []
