@@ -164,7 +164,7 @@ def test_a_finding_names_the_attribute_and_no_value(db: duckdb.DuckDBPyConnectio
         ("2001:db8::14", "2001:db8::14/125", True),
         ("1:2:3:4:5:6:7:0", "1:2:3:4:5:6:7:0/112", False),
         ("1:2:3:4:5:6:7:8", "1:2:3:4:5:6:7:8/64", True),
-        ("::1", "::1/128", True),
+        ("::2", "::2/128", True),
         ("::", "::/0", False),
         ("192.0.2.5", "192.0.2.6/24", False),
         ("192.0.2.5", "192.0.2.5/x", False),
@@ -193,3 +193,162 @@ def test_one_senseless_address_does_not_stop_the_links(
     small(db, [(1, "one", "192.0.2.5")], [("A", None, "one", "192.0.2.5"), ("B", None, "b", junk)])
     assert [p["ci_id"] for p in link(db)] == ["A"]
     reconcile(db)
+
+
+ITEM = {"status": "active", "backup_required": True}
+
+
+def tell(db: duckdb.DuckDBPyConnection, clients: list[Any], items: list[Any]) -> list[Any]:
+    """Rows with only the fields that a case is about: what is linked, proposed and found."""
+    small(db, [], [])
+    for table, rows in (("clients", clients), ("items", [ITEM | i for i in items])):
+        for row in rows:
+            db.execute(
+                f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+                list(row.values()),
+            )
+    found = link(db)
+    differs = [(f["kind"], f["client_id"], f["ci_id"], f["attribute"]) for f in reconcile(db)]
+    return [pairs(found, "linked"), pairs(found, "proposed"), differs]
+
+
+def client(number: int, name: str, ip: str | None = None, **more: Any) -> dict[str, Any]:
+    return {"client_id": number, "host_name": name, "ip": ip} | more
+
+
+def item(ci: str, fqdn: str | None, ip: str | None = None, **more: Any) -> dict[str, Any]:
+    return {"ci_id": ci, "fqdn": fqdn, "ip": ip} | more
+
+
+HOST, IP, OTHER = "web.example.org", "192.0.2.1", "192.0.2.2"
+
+
+@pytest.mark.parametrize(
+    ("attribute", "one", "two", "same"),
+    [
+        ("os", "Windows Server A", " windows  server\ta", True),
+        ("os", "Linux A 9", "linux\u00a0A-9", True),
+        ("os", "Linux A 9", "Linux A (9).", True),
+        ("os", "Linux A 9", "LinuxA 9", True),
+        ("os", "Linux A 9 B", "Linux A 9. B", True),
+        ("os", "Linux A 9", "Linux A .9", True),
+        ("os", "Linux A 9.1", "Linux A 91", False),
+        ("os", "Linux A 9 1", "Linux A 91", False),
+        ("os", "Linux A 9", "Linux A 8", False),
+        ("os", "Windows Server A", "Windows Server B", False),
+        ("owner", "team-01@example.org", "TEAM-01@example.org ", True),
+        ("owner", "team-01@example.org", "Team One <team-01@example.org>", True),
+        ("owner", "team-01@example.org", "mailto:team-01@example.org", True),
+        ("owner", "team-01@example.org", "team-21@example.org", False),
+        ("owner", "a@example.org, b@example.org", "a@example.org", False),
+        ("owner", "team  one", "Team One", True),
+        ("owner", "caf\u00e9", "cafe\u0301", True),
+        ("ip", "192.0.2.5", "192.000.002.005", True),
+        ("ip", "192.0.2.50", "192.0.2.5", False),
+        ("ip", "2001:db8::5", "2001:0DB8:0:0:0:0:0:5", True),
+        ("ip", "2001:db8::5", "2001:db8::5:0", False),
+        ("ip", "192.0.2.5", "::ffff:192.0.2.5", True),
+        ("ip", "192.0.2.5", "0:0:0:0:0:ffff:192.0.2.5", True),
+        ("ip", "127.0.0.1", "192.0.2.5", False),
+    ],
+)
+def test_another_way_to_write_a_value_is_no_difference(
+    db: duckdb.DuckDBPyConnection, attribute: str, one: str, two: str, same: bool
+) -> None:
+    a = {"client_id": 1, "host_name": HOST, attribute: one}
+    b = {"ci_id": "A", "fqdn": HOST, attribute: two}
+    linked, _, found = tell(db, [a], [b])
+    assert linked == {(1, "A")}
+    assert found == ([] if same else [("attribute_differs", 1, "A", attribute)])
+
+
+OLD = {"status": "retired"}
+
+
+@pytest.mark.parametrize(
+    ("items", "linked", "proposed"),
+    [
+        # The address tells two of the same full name apart.
+        ([item("A", HOST, IP), item("B", HOST, OTHER, **OLD)], "A", ""),
+        ([item("A", HOST, IP), item("B", HOST, OTHER)], "A", "B"),
+        # Or that one of them is retired.
+        ([item("A", HOST, IP), item("B", HOST, IP, **OLD)], "A", ""),
+        ([item("A", HOST), item("B", HOST, **OLD)], "A", ""),
+        ([item("A", "web", IP), item("B", "web", IP, status="Retired ")], "A", ""),
+        # Nothing does, or it speaks for the retired one.
+        ([item("A", HOST), item("B", HOST)], "", "AB"),
+        ([item("A", HOST, IP), item("B", HOST, IP)], "", "AB"),
+        ([item("A", HOST, OTHER), item("B", HOST, IP, **OLD)], "", "AB"),
+        # A retired one alone can be the predecessor of a server that the CMDB does not have.
+        ([item("B", HOST, IP, **OLD)], "", "B"),
+    ],
+)
+def test_two_of_the_same_name_and_retired_ones(
+    db: duckdb.DuckDBPyConnection, items: list[Any], linked: str, proposed: str
+) -> None:
+    found = tell(db, [client(1, HOST, IP)], items)
+    # Whatever waits for a person is no finding.
+    assert found == [{(1, c) for c in linked}, {(1, c) for c in proposed}, []]
+
+
+def test_a_person_can_link_a_retired_one(db: duckdb.DuckDBPyConnection) -> None:
+    tell(db, [client(1, HOST, IP)], [item("B", HOST, IP, **OLD)])
+    assert pairs(link(db, [(1, "B", True)]), "linked") == {(1, "B")}
+
+
+def test_two_clients_of_the_same_name(db: duckdb.DuckDBPyConnection) -> None:
+    clients = [client(1, HOST, IP), client(2, HOST, OTHER)]
+    assert tell(db, clients, [item("A", HOST, IP)]) == [{(1, "A")}, {(2, "A")}, []]
+
+
+def test_two_clients_that_nothing_tells_apart(db: duckdb.DuckDBPyConnection) -> None:
+    clients = [client(1, HOST, IP), client(2, HOST, IP)]
+    assert tell(db, clients, [item("A", HOST, IP)]) == [set(), {(1, "A"), (2, "A")}, []]
+
+
+@pytest.mark.parametrize(
+    ("one", "two", "state"),
+    [
+        # The full name can be in the field of the name.
+        (client(1, "", display_name=HOST), item("A", HOST), "linked"),
+        (client(1, HOST), item("A", None, name=HOST.upper()), "linked"),
+        # The names of one side do not agree: a renamed server, or another one.
+        (client(1, HOST, IP), item("A", "db.example.org", OTHER, name="web"), "proposed"),
+        (client(1, HOST, IP), item("A", "db.example.org", IP, name="web"), "proposed"),
+        (client(1, "web", IP, display_name="db"), item("A", None, IP, name="db"), "proposed"),
+        # Another domain, and no address that says it is another server.
+        (client(1, HOST), item("A", "web.example.com", IP), "proposed"),
+        (client(1, HOST, IP), item("A", "web.example.com", IP), "proposed"),
+        (client(1, HOST, IP), item("A", "web.example.com", OTHER), "none"),
+        # What every machine can have proves nothing.
+        (client(1, "localhost.example.org"), item("A", "localhost.example.org"), "none"),
+        (client(1, "localhost"), item("A", "LOCALHOST"), "none"),
+        (client(1, "a", "127.0.0.1"), item("A", "b", "127.0.0.1"), "none"),
+        (client(1, "a", "::1"), item("A", "b", "0:0:0:0:0:0:0:1"), "none"),
+        (client(1, "a", "fe80::1"), item("A", "b", "fe80::1"), "none"),
+        (client(1, "a", "169.254.169.254"), item("A", "b", "169.254.169.254"), "none"),
+        (client(1, "a", "0.0.0.0"), item("A", "b", "0.0.0.0"), "none"),
+        (client(1, "localhost", display_name="web"), item("A", "web"), "proposed"),
+        (client(1, "a", "2001:db8::5"), item("A", "b", "2001:db8:0::5/64"), "proposed"),
+    ],
+)
+def test_what_names_and_addresses_prove(
+    db: duckdb.DuckDBPyConnection, one: Any, two: Any, state: str
+) -> None:
+    linked, proposed, found = tell(db, [one], [two])
+    assert (linked, proposed) == (
+        {(1, "A")} if state == "linked" else set(),
+        {(1, "A")} if state == "proposed" else set(),
+    )
+    assert {f[0] for f in found} == (
+        {"client_without_ci", "ci_without_backup"} if state == "none" else set()
+    )
+
+
+def test_the_address_of_a_linked_server_does_not_hide_that_one_is_missing(
+    db: duckdb.DuckDBPyConnection,
+) -> None:
+    clients = [client(1, HOST), client(2, "db.example.org", IP)]
+    linked, proposed, found = tell(db, clients, [item("A", HOST, IP)])
+    assert (linked, proposed) == ({(1, "A")}, set())
+    assert found == [("client_without_ci", 2, None, None)]
