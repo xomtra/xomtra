@@ -124,7 +124,7 @@ services:
 
   postgres:
     <<: *hardening
-    image: postgres:17-trixie@sha256:223efeb196329b55b3b9a13db144956411dbc18e727e59f681c3e0aede6475cf
+    image: postgres:17-trixie@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
     # Errors without their statement: DuckLake retries a commit whose snapshot id another
     # writer took, and the statement would put Home Assistant data into the log.
     command: ["postgres", "-c", "log_min_error_statement=panic"]
@@ -143,7 +143,7 @@ services:
     networks: [backend, dagster]
 
   postgres-init:
-    image: postgres:17-trixie@sha256:223efeb196329b55b3b9a13db144956411dbc18e727e59f681c3e0aede6475cf
+    image: postgres:17-trixie@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
     # Passwords from its file in the secrets volume.
     entrypoint:
       - /bin/sh
