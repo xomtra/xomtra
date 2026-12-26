@@ -1,6 +1,6 @@
 # Evaluation of the answers of a language model
 
-Status: **criteria open, nothing measured yet.** ADR 138 (accepted 2026-12-23) decides the
+Status: **criteria frozen, only the pilot is measured yet.** ADR 138 (accepted 2026-12-23) decides the
 method and the thresholds, ADR 166 (accepted 2026-12-24) that the gate of the spike is
 measured on synthetic data for the backup server and the CMDB. The criteria are in
 [`llm-answers-criteria.yaml`](llm-answers-criteria.yaml), the code is in
@@ -122,18 +122,20 @@ the share whose lower bound lies above the truth; 2.5 % is meant.
 
 Both methods are too optimistic near 100 %: at a true accuracy of 90 % the lower bound is
 too high in 7 to 15 % of the cases. The threshold of these results is 60 %, where the method
-holds 94 to 96 %; an interval near 100 % must be read with care. The spread is an assumption: the simulation runs again with
-the values of the pilot before the criteria are frozen. Precision and recall of links between
+holds 94 to 96 %; an interval near 100 % must be read with care. The spread is an assumption, and
+the pilot asked every question once, which does not tell it. So the simulation ran again before
+the freeze with half and with twice the spread (`--runs 2000 --spread 0.75` and `3.0`): at 60 % the
+interval holds 94 to 96 % in both, the lower bound is too high in 2.5 to 4.2 % of the cases. Precision and recall of links between
 sources are shares of independent cases and get the exact (Clopper-Pearson) interval.
 
 ## Order of the steps
 
-1. **Open** (now): harness with a fake model, development questions, no cost.
+1. **Open:** harness with a fake model, development questions, no cost.
 2. **Pilot:** the 14 development questions in A0, A2 and A3, once each, at most 1 USD. The
    average price of an answer sets the number of repetitions: the highest of 3, 2 and 1
    whose 140 answers for each repetition cost no more than 3.50 USD, 70 of E-HA and 70 of the
    two others no more than 1.75 each. If not even one fits, the runs do not start.
-3. **Frozen:** the number and the price are merged with `state: frozen`, before the first test
+3. **Frozen** (now): the number and the price are merged with `state: frozen`, before the first test
    question. After that neither the criteria, nor the generator, the connectors, the analyses,
    the server, the prompt, nor the descriptions of the tools change.
 4. **The part of the other session** comes on top and changes only its own files. The chain does
@@ -153,6 +155,20 @@ a new decision.
 
 ## Record of runs
 
-None yet. Every run is listed, also an invalid, stopped or repeated one: date, commit of the
+Every run is listed, also an invalid, stopped or repeated one: date, commit of the
 harness, model, set, branches, number of answers, result with its interval, tool calls, time,
 price, and for a repetition the reason that was written down before it.
+
+Pilot on 2026-12-26, commit `ccdb601`, `claude-haiku-5-5` with medium effort, development questions
+once each, all runs valid. Accuracy as the run gave it, with an explanation around an answer still
+counted as wrong; in brackets the right ones of 14 when the same answers are graded as above.
+A set has 15 questions: 14 count for the accuracy, and the one that has no answer in the data counts
+only for the right refusals.
+
+| Run | Set | Branch | Answers | Accuracy | 95 % interval | Calls (median) | Seconds (median) | USD |
+|---|---|---|---|---|---|---|---|---|
+| 51945893918 | E-CV | A3 | 15 | 57 % (13) | 25 to 89 % | 6 | 5.4 | 0.020 |
+| 51946689304 | E-CMDB | A3 | 15 | 71 % (12) | 47 to 96 % | 9 | 8.1 | 0.024 |
+| 51946968815 | E-HA | A0 | 15 | 57 % (12) | 21 to 94 % | 3 | 4.9 | 0.028 |
+| 51946968815 | E-HA | A2 | 15 | 71 % (14) | 45 to 98 % | 3 | 5.5 | 0.033 |
+| 51946968815 | E-HA | A3 | 15 | 29 % (12) | 0 to 65 % | 3 | 5.5 | 0.044 |

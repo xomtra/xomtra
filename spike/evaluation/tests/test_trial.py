@@ -27,7 +27,7 @@ from spike.evaluation.trial import INDEPENDENT, Trial
 from spike.synth import Shape, Tables
 
 SEED, SALT = 41, bytes(range(32))
-OPEN = load()
+OPEN = load().model_copy(update={"state": "open"})
 FROZEN = OPEN.model_copy(
     update={
         "state": "frozen",
