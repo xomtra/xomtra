@@ -84,6 +84,20 @@ def holds(result):
     )
 
 
+def summary(result):
+    """One line for an annotation of the run."""
+    if "equal" in result:
+        return json.dumps(result)
+    out = {}
+    for name, v in result.items():
+        kind = out.setdefault(name.split(": ")[1], {"households": 0, "columns": []})
+        kind["households"] += 1
+        for k in ("measured commit", "main", "only measured commit", "only main"):
+            kind[k] = kind.get(k, 0) + v[k]
+        kind["columns"] = sorted({*kind["columns"], *v["differences"]})
+    return json.dumps(out)
+
+
 if __name__ == "__main__":
     command, *args = sys.argv[1:]
     if command == "runner":
@@ -93,4 +107,5 @@ if __name__ == "__main__":
     else:
         result = {"findings": findings, "metrics": metrics}[command](*args)
         print(json.dumps(result, indent=1))
+        print(f"::notice title={command}::{summary(result)}", file=sys.stderr)
         sys.exit(not holds(result))

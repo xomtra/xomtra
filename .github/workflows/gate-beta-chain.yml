@@ -9,6 +9,9 @@ jobs:
   compare:
     runs-on: ubuntu-26.04
     timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash # with pipefail: a difference fails the step in spite of tee
     permissions:
       contents: read
     steps:
