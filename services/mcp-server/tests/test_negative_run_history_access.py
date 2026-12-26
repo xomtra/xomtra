@@ -174,4 +174,9 @@ def test_the_server_code_does_not_mention_the_tables() -> None:
         if path.suffix in {".py", ".html", ".sql", ".js", ".toml"}
         and any(word in path.read_text("utf-8") for word in (*TABLES, "run_history"))
     }
-    assert found == set()
+    # The warning in the admin GUI; the MCP server has no other way to it.
+    assert found == {"admin/drops.py"}
+    outside = [p for p in src.rglob("*.py") if "admin" not in p.relative_to(src).parts]
+    assert outside
+    words = ("drop_ack", "acknowledged_drops", "admin.drops")
+    assert not [p for p in outside if any(w in p.read_text("utf-8") for w in words)]

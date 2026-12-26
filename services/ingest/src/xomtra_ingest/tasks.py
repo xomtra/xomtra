@@ -482,6 +482,7 @@ def find_correlations(
                 choice.budget_mib,
                 choice.safe_mib,
             )
+        _acknowledge(con, s)
         for days in windows:
             params = correlations.CorrelationParams(
                 window_days=days,
@@ -516,6 +517,15 @@ def find_correlations(
         correlations.drop_other_windows(con, windows)
         _dismiss(con, s)
     return out
+
+
+def _acknowledge(con: duckdb.DuckDBPyConnection, s: IngestSettings) -> None:
+    """Before a run: the drops an administrator confirmed (ADR 165 part C)."""
+    applied = run_history.apply_acknowledgements(
+        con, analysis_store.load_drop_acknowledgements(s), now=datetime.now(UTC)
+    )
+    if applied:
+        logger.info("Confirmed drops of the findings applied: %d", applied)
 
 
 def _dismiss(con: duckdb.DuckDBPyConnection, s: IngestSettings) -> None:
@@ -555,6 +565,7 @@ def find_anomalies(settings: IngestSettings | None = None) -> dict[str, Any]:
         z_cap=s.anomaly_z_cap,
     )
     with open_lake() as con:
+        _acknowledge(con, s)
         # anomalies.run records its own run (ADR 135 point 1), at the time of the run.
         result = anomalies.run(con, params).as_dict()
         _dismiss(con, s)

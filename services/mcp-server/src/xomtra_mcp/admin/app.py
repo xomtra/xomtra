@@ -28,13 +28,14 @@ import shutil
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import suppress
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
+import duckdb
 import httpx2
 from starlette.applications import Starlette
 from starlette.datastructures import Headers
@@ -98,6 +99,15 @@ from xomtra_mcp.admin.bootstrap import (
     PostgresBootstrapStore,
 )
 from xomtra_mcp.admin.config import PREFIX, AdminSettings
+from xomtra_mcp.admin.drops import (
+    DROP_PATH,
+    Acknowledged,
+    acknowledged_html,
+    current_drops,
+    drops_html,
+    find,
+    open_drops,
+)
 from xomtra_mcp.admin.html import (
     BACKUP_DOCS,
     CSS,
@@ -1143,7 +1153,7 @@ class AdminApp:
         limits = await self._run_limits()
         if limits is not None and limits.over_safe_limit:
             body += over_safe_html(limits.estimate_mib, limits.ram_mib)
-        body = note + body + await self._findings(request, limits)
+        body = note + body + await self._drops() + await self._findings(request, limits)
         body += await self.news.html()
         body += (
             f"<p class=muted><a href='{prefix()}/diagnostics'>Download diagnostics</a> "
@@ -1934,6 +1944,53 @@ class AdminApp:
                 + "</p></details>"
             )
         return out
+
+    async def _drops(self) -> str:
+        """Runs with far fewer findings than usual (ADR 165 part C)."""
+        if self.data is None:
+            return ""
+        done: list[Acknowledged] = []
+        if self.analysis is not None:
+            # Without the store the warning stays: it may be confirmed, but nobody knows.
+            with suppress(SettingsStoreError):
+                done = await asyncio.to_thread(self.analysis.acknowledged_drops)
+        try:
+            drops = open_drops(await asyncio.to_thread(current_drops, self.data), done)
+        except duckdb.Error as err:
+            logger.warning("History of the analysis not read: %s", type(err).__name__)
+            return drops_html(None, can_confirm=False)
+        return drops_html(drops, can_confirm=self.analysis is not None) + acknowledged_html(done)
+
+    async def drop_acknowledge(self, request: Request, user: dict[str, Any]) -> Response:
+        """The new number of findings is right (ADR 165 point 11): only for a run the
+        warning shows now, once, with the numbers from the lake."""
+
+        async def refused(text: str, status_code: int) -> Response:
+            return await self.overview(
+                request, user, note=f"<p class=bad>{text}</p>", status_code=status_code
+            )
+
+        form = await self._form(request)
+        if self.analysis is None or self.data is None or form.get("confirm") != "1":
+            return await refused("Tick the box to confirm.", 400)
+        gone = "Nothing changed: the warning ended or somebody confirmed it already."
+        reason = form.get("reason", "")[:200] or None
+        try:
+            done = await asyncio.to_thread(self.analysis.acknowledged_drops)
+            drop = find(open_drops(await asyncio.to_thread(current_drops, self.data), done), form)
+            if drop is None:
+                return await refused(gone, 409)
+            args = {**asdict(drop), "reason": reason}
+            args |= {k: v.isoformat() for k, v in args.items() if isinstance(v, datetime)}
+            # The audit first: no confirmation without its record.
+            await self._audit("drop_acknowledge", user, arguments=args)
+            if not await asyncio.to_thread(
+                self.analysis.acknowledge_drop, drop, by=user.get("username"), reason=reason
+            ):
+                return await refused(gone, 409)
+        except (SettingsStoreError, AuditError, duckdb.Error):
+            return await refused("Not saved: the settings store or audit is unavailable.", 503)
+        return RedirectResponse(f"{prefix()}/", status_code=303)
 
     async def finding_dismiss(self, request: Request, user: dict[str, Any]) -> Response:
         form = await self._form(request)
@@ -3669,6 +3726,11 @@ class AdminApp:
             Route(
                 f"{PREFIX}/findings/dismiss",
                 p("finding_dismiss", self.finding_dismiss, audit=False),
+                methods=["POST"],
+            ),
+            Route(
+                f"{PREFIX}{DROP_PATH}",
+                p("drop_acknowledge", self.drop_acknowledge, audit=False),
                 methods=["POST"],
             ),
             Route(

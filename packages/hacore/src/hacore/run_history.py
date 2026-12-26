@@ -7,7 +7,7 @@ enough data leaves no row: it is not a zero.
 From the history :func:`judge` keeps a **reference**, the usual number of accepted
 findings, and marks a run that accepted at most a tenth of it as suspect. The state is
 stored on its own after every run, so neither :data:`HISTORY_DAYS` nor a long outage
-loses it. Nothing reads it yet: the findings do not depend on this module.
+loses it. The admin GUI warns about a suspect run; the findings do not depend on it.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from typing import Any
 
 import duckdb
 
+from hacore.lake import LAKE_ALIAS
 from hacore.significance import Null
 
 SCHEMA = "catalog"
@@ -133,6 +134,16 @@ class State:
     suspect_since: datetime | None = None
     last_found_at: datetime | None = None  # the last run that accepted anything
     counts_from: datetime | None = None  # earlier runs do not count (acknowledged change)
+
+
+@dataclass(frozen=True, slots=True)
+class Acknowledgement:
+    """The run whose count an administrator confirmed in the admin GUI."""
+
+    finding_type: str
+    slot: str
+    layer: int
+    run_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,6 +267,55 @@ def _insert(con: duckdb.DuckDBPyConnection, table: str, row: Mapping[str, Any]) 
     )
 
 
+def _store_state(
+    con: duckdb.DuckDBPyConnection, guard: str, key: Mapping[str, Any], state: State, now: datetime
+) -> None:
+    con.execute(
+        f"DELETE FROM {guard} WHERE finding_type = ? AND slot = ? AND layer = ?",
+        [key["finding_type"], key["slot"], key["layer"]],
+    )
+    _insert(con, guard, {**key, "updated_at": now, **asdict(state)})
+
+
+def apply_acknowledgements(
+    con: duckdb.DuckDBPyConnection,
+    acknowledged: Iterable[Acknowledgement],
+    *,
+    now: datetime,
+    alias: str = LAKE_ALIAS,
+) -> int:
+    """Applies what an administrator confirmed since the last run, before the next one.
+
+    The version and the count come from the stored run, so only a suspect run of this lake
+    can be confirmed. Applied once: ``counts_from`` remembers it.
+    """
+    ensure_schema(con, alias)
+    applied = 0
+    for a in acknowledged:
+        state = load_state(con, a.finding_type, a.slot, a.layer, alias)
+        if state.counts_from is not None and state.counts_from >= a.run_at:
+            continue
+        run = con.execute(
+            f"SELECT basis, accepted FROM {alias}.{SCHEMA}.{HISTORY} WHERE finding_type = ? "
+            "AND slot = ? AND layer = ? AND run_at = ? AND suspect",
+            [a.finding_type, a.slot, a.layer, a.run_at],
+        ).fetchone()
+        if run is None:
+            continue
+        key = {"finding_type": a.finding_type, "slot": a.slot, "layer": a.layer}
+        state = acknowledge(state, basis=run[0], accepted=run[1], run_at=a.run_at)
+        con.execute("BEGIN TRANSACTION")
+        try:
+            _store_state(con, f"{alias}.{SCHEMA}.{GUARD}", key, state, now)
+            con.execute("COMMIT")
+        except Exception:
+            with suppress(duckdb.Error):  # a refused COMMIT ended the transaction already
+                con.execute("ROLLBACK")
+            raise
+        applied += 1
+    return applied
+
+
 def record(
     con: duckdb.DuckDBPyConnection,
     layers: Iterable[Layer],
@@ -297,11 +357,7 @@ def record(
                 "counted": verdict.counted,
             }
             _insert(con, history, run)
-            con.execute(
-                f"DELETE FROM {guard} WHERE finding_type = ? AND slot = ? AND layer = ?",
-                [finding_type, slot, x.layer],
-            )
-            _insert(con, guard, {**key, "updated_at": now, **asdict(verdict.state)})
+            _store_state(con, guard, key, verdict.state, now)
         con.execute(f"DELETE FROM {history} WHERE run_at <= ?", [now - timedelta(HISTORY_DAYS)])
         con.execute("COMMIT")
     except Exception:
