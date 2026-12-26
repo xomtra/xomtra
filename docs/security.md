@@ -408,9 +408,11 @@ engine (`test_locked_engine_refuses`, `test_lake_is_attached_read_only`) and by 
 of the MCP server, and every call is in the audit with its SQL
 (`test_query_sql_rejections_are_audited`).
 To take the risk away for a role, leave `query_sql` out of its tools
-(`test_a_role_without_query_sql_is_refused`). Fuzz and property tests of the guard are
-planned (ADR 103); until then the guard is tested with the fixed list of refused queries in
-`test_guard_refuses`.
+(`test_a_role_without_query_sql_is_refused`). The guard is
+tested with a fixed list of refused queries (`test_guard_refuses`) and with queries generated
+from a grammar (`test_fuzz_sqlguard.py`, ADR 103): what the guard lets through must read only
+views of the role, judged by DuckDB and not by the guard's own parser. Generated tests search
+for faults, they do not prove that there is none.
 
 The places in the MCP server that read the lake for a caller. Three tests fail when another
 one appears: `test_the_places_that_run_sql_for_a_caller_are_pinned` (the cursor with the

@@ -9,6 +9,7 @@ dependencies = ["hacore", "xomtra-ingest", "xomtra-mcp"]
 [dependency-groups]
 dev = [
   "anthropic>=2.25",  # only spike/evaluation, in no image
+  "hypothesis>=6.140",
   "import-linter>=2.17",
   "mypy>=1.18",
   "pytest>=8.4",
