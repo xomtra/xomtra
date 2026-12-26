@@ -471,6 +471,23 @@ def test_fewer_rows_may_go_than_the_pages_overlap(
     assert offsets[:2] == [0, 15]
 
 
+def test_a_row_that_changes_in_the_overlap_keeps_its_first_copy_until_the_next_pull(
+    api: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whole, never a part of each copy."""
+    old = [client_row(n) | {"plan_id": 1, "os": "old"} for n in range(1, 41)]
+    new = [row | {"plan_id": 2, "os": "new"} for row in old]
+    api.reports["clients"].rows = old
+    offsets = between_the_pages(api, monkeypatch, lambda _: new)
+    pages = client(api.url, Limits(seconds=5, page_rows=30))
+    first, second = (
+        [(row["plan_id"], row["os"]) for row in pages.pull(CLIENTS).rows] for _ in range(2)
+    )
+    assert offsets == [0, 15, 0, 15]
+    assert first == [(1, "old")] * 30 + [(2, "new")] * 10
+    assert second == [(2, "new")] * 40
+
+
 def test_pages_that_could_not_overlap_are_refused() -> None:
     with pytest.raises(ValueError, match="at least two rows"):
         Limits(page_rows=1)

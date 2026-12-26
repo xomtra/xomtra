@@ -110,7 +110,10 @@ class ReportApi:
         path = f"/datasets/{source.dataset}/data"
         limits, pull = self._limits, Pull()
         end = time.monotonic() + limits.pull_seconds
-        size = offset = 0
+        size = offset = counted = 0
+        overlap = min(OVERLAP, limits.page_rows // 2)
+        rows: dict[int, Row] = {}
+        last: int | None = None
         while True:
             if time.monotonic() > end:
                 raise SourceError(f"{dataset.name}: the pull took too long")
@@ -128,6 +131,9 @@ class ReportApi:
             count, names, records = envelope(page, dataset.name)
             if count > limits.rows:
                 raise SourceError(f"{dataset.name}: more rows than allowed")
+            if count < counted - overlap:  # or a wrong number would end the report too soon
+                raise SourceError(f"{dataset.name}: the report changed between the pages")
+            counted = count
             asked = min(limits.page_rows, max(count - offset, 0))
             if len(records) > asked:
                 raise SourceError(f"{dataset.name}: more rows in an answer than asked for")
@@ -138,15 +144,19 @@ class ReportApi:
             pull.unknown_columns = sorted({*pull.unknown_columns, *dataset.unknown(offered)})
             if len(pull.unknown_columns) > limits.unknown_columns:
                 raise SourceError(f"{dataset.name}: too many unknown columns")
-            pull.rows += after(pull.rows, [dataset.clean(r) for r in records], key, dataset.name)
-            if len(pull.rows) > limits.rows:
+            cleaned = [dataset.clean(r) for r in records]
+            last = check_order([row[key] for row in cleaned], last, dataset.name)
+            for row in cleaned:  # also one before the last key, or it would look deleted
+                rows.setdefault(row[key], row)
+            if len(rows) > limits.rows:
                 raise SourceError(f"{dataset.name}: more rows than allowed")
             offset += len(records)
             if offset >= count:
                 break
-            offset -= min(OVERLAP, limits.page_rows // 2)
+            offset -= overlap
         if self._approved_source(dataset.report) != source:
             raise SourceError(f"{dataset.name}: the report was replaced during the pull")
+        pull.rows = [rows[one] for one in sorted(rows)]
         return pull
 
     def _approved_source(self, report: str) -> Source:
@@ -278,20 +288,16 @@ def envelope(page: Any, name: str) -> tuple[int, list[Any], list[Any]]:
     return count, [c.get("name") for c in columns], records
 
 
-def after(before: list[Row], page: list[Row], key: str, name: str) -> list[Row]:
-    """The rows of a page that come after those of the pages before it.
+def check_order(keys: list[int], last: int | None, name: str) -> int | None:
+    """The keys of a page and the last one of the pages before it: the last one now.
 
     A page that starts behind the last key: so many rows went that one may be missed. One
     that ends before it: the server does not go on."""
-    keys = [row[key] for row in page]
     if any(one >= other for one, other in pairwise(keys)):
         raise SourceError(f"{name}: a key is there twice or not in its order")
-    if not before:
-        return page
-    last = before[-1][key]
-    if not keys or keys[0] > last or keys[-1] <= last:
+    if last is not None and (keys[0] > last or keys[-1] <= last):
         raise SourceError(f"{name}: the report changed between the pages")
-    return [row for row in page if row[key] > last]
+    return keys[-1] if keys else None
 
 
 def sendable(host: str, path: str) -> bool:

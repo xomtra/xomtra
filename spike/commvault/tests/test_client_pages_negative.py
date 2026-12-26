@@ -2,8 +2,7 @@
 than its code.
 
 The transport has its own tests (``test_client_negative.py``). Here a server in the same
-process gives the pages, so that all small cases can be tried and not only some. A strict
-xfail is an open finding: the marker goes with the fix, the test stays as it is.
+process gives the pages, so that all small cases can be tried and not only some.
 """
 
 import itertools
@@ -276,9 +275,6 @@ class SortsEachPage(Server):
         return self.answer(sorted(part, key=lambda row: row["id"]))
 
 
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="N443-1: a new key before the last one is dropped"
-)
 def test_rows_that_a_server_orders_only_inside_a_page_are_not_lost() -> None:
     """Nothing changes during the pull. Row 3 lies behind row 10 and comes with page two."""
     server = SortsEachPage(records([1, 2, 9, 10, 3, 11]), 4)
@@ -305,11 +301,6 @@ def test_a_server_that_counts_the_offset_another_way_loses_no_row(shift: int) ->
     assert pull is None or keys(pull) == list(range(20))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="N443-2: a count that falls by most of the report ends it",
-)
 def test_a_count_that_falls_to_the_end_of_a_page_does_not_end_the_report() -> None:
     """The rows are all there, only the number is wrong: 14 of 20 would look deleted."""
 
