@@ -102,8 +102,6 @@ def _objects(text: str) -> Iterator[tuple[str, bool]]:
     while (start := text.find("{", end)) >= 0:
         try:
             _, end = json.JSONDecoder().raw_decode(text, start)
-        except RecursionError:
-            return
         except ValueError:
             end = start + 1
             continue
@@ -119,7 +117,11 @@ def parse_reply(text: str) -> Reply | None:
     """
     found: list[Reply] = []
     apart = False
-    for whole, alone in _objects(text):
+    try:
+        objects = list(_objects(text))
+    except RecursionError:  # nested too deep: what comes after it stays unread
+        return None
+    for whole, alone in objects:
         try:
             reply = Reply.model_validate_json(whole)
         except ValidationError:
