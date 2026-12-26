@@ -121,7 +121,7 @@ class AnomalyParams:
     # "v1": fixed thresholds (ADR 046).
     method: str = "v2"
     max_q: float = 0.05
-    min_effect_z: float = 3.0  # v2 anomalies: peak |z| at least this
+    min_effect_z: float = 5.0  # v2 anomalies: peak |z| at least this
     z_cap: float = Z_CAP  # v2 anomalies: |z| counted at most this in the statistic
     min_shift_lr: float = 2.0  # v2 change points: shift in long-run deviations
     # v2, ADR 079: a finding flagged ``weather`` needs a stronger effect to be reported
