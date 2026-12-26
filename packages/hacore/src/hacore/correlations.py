@@ -298,6 +298,7 @@ class WindowLimit:
     estimate_mib: int | None = None  # estimated peak of the chosen window (table)
     safe_mib: int | None = None  # 25 % of the host's RAM (None: unknown)
     over_safe_limit: bool = False  # the budget or the estimate exceeds the safe limit
+    slot: str = run_history.MAIN  # its series in the history (ADR 165)
 
 
 @dataclass(slots=True)
@@ -1555,11 +1556,7 @@ def run(
             now=now,
             alias=alias,
             series=result.series_used,
-            slot=(
-                run_history.CONFIGURED
-                if limit is not None and limit.reason == CONFIGURED_WINDOW
-                else run_history.MAIN
-            ),
+            slot=limit.slot if limit is not None else run_history.MAIN,
         )
     logger.info("Correlations: %s", result.as_dict())
     return result

@@ -228,14 +228,14 @@ def test_a_run_leaves_a_row_in_the_history(plain: duckdb.DuckDBPyConnection) -> 
     p = params(outside_temp="sensor.outside", top=1)
     result = corr.run(plain, p, now=NOW)
     assert len(findings(plain)) == 1
-    short = corr.WindowLimit(mode="auto", reason=corr.CONFIGURED_WINDOW)
+    short = corr.WindowLimit(mode="auto", reason=corr.CONFIGURED_WINDOW, slot="configured-1")
     corr.run(plain, params(window_days=30, outside_temp="sensor.outside"), now=NOW, limit=short)
     rows = plain.execute(
         "SELECT slot, window_days, series, tested, accepted, min_q <= 0.01, "
         "null_max >= null_tenth, suspect, counted "
         "FROM lake.catalog.analysis_history ORDER BY slot DESC"
     ).fetchall()
-    assert [r[:2] for r in rows] == [("main", 90), ("configured", 30)]
+    assert [r[:2] for r in rows] == [("main", 90), ("configured-1", 30)]
     _, _, series, tested, accepted, *rest = rows[0]
     assert series == result.series_used
     assert 1 < accepted <= tested <= series * (series - 1) / 2

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from statistics import median
@@ -41,8 +42,8 @@ PREVIOUS = "previous"  # of another version, window or thresholds
 # calculation that moves the counts: the reference then starts again.
 CALCULATION = {"correlation": 1, "anomaly": 1, "change_point": 1}
 
-# Separate series of runs: the longest window, also when the memory budget changes it, and
-# a shorter one configured next to it.
+# Separate series of runs (:func:`slot_of`): the longest window, also when the memory
+# budget changes it, and each shorter one configured next to it.
 MAIN = "main"
 CONFIGURED = "configured"
 ALL_LAYERS = 0
@@ -159,6 +160,8 @@ def _refresh(state: State, past: Sequence[Past], basis: str, now: datetime) -> S
         return replace(state, kind=PREVIOUS)
     if found and state.kind != FULL:
         return replace(state, reference=float(median(own)), kind=PROVISIONAL, basis=basis)
+    if state.kind == PREVIOUS:  # back on the basis the reference comes from
+        return replace(state, kind=PROVISIONAL)
     return state
 
 
@@ -197,6 +200,15 @@ def acknowledge(state: State, *, basis: str, accepted: int, run_at: datetime) ->
         last_found_at=state.last_found_at,
         counts_from=run_at,
     )
+
+
+def slot_of(window_days: int, windows: Iterable[int]) -> str:
+    """The series of a window among those of the night. The shorter ones are counted from
+    the shortest, so they keep their series when the length of a window changes."""
+    windows = set(windows)
+    if window_days == max(windows):
+        return MAIN
+    return f"{CONFIGURED}-{sum(w <= window_days for w in windows)}"
 
 
 def basis_of(finding_type: str, window_days: int, thresholds: Mapping[str, Any]) -> str:
@@ -293,6 +305,7 @@ def record(
         con.execute(f"DELETE FROM {history} WHERE run_at <= ?", [now - timedelta(HISTORY_DAYS)])
         con.execute("COMMIT")
     except Exception:
-        con.execute("ROLLBACK")
+        with suppress(duckdb.Error):  # a refused COMMIT ended the transaction already
+            con.execute("ROLLBACK")
         raise
     return verdicts

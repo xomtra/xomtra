@@ -165,3 +165,14 @@ def test_a_failed_write_changes_nothing(lake: duckdb.DuckDBPyConnection) -> None
     assert rows == [(1000,)]
     guard = f"SELECT layer, updated_at FROM {LAKE_ALIAS}.catalog.analysis_guard"
     assert lake.execute(guard).fetchall() == [(rh.ALL_LAYERS, T0)]
+
+
+def test_every_shorter_window_has_its_own_series() -> None:
+    nights = [[365, 90, 30], [180, 90, 30], [365, 120, 30], [90, 30], [30]]
+    assert [[rh.slot_of(w, night) for w in night] for night in nights] == [
+        ["main", "configured-2", "configured-1"],
+        ["main", "configured-2", "configured-1"],  # the memory budget shortened the longest
+        ["main", "configured-2", "configured-1"],  # another length, compared with before
+        ["main", "configured-1"],
+        ["main"],
+    ]

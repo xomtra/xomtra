@@ -298,6 +298,8 @@ def test_find_correlations_records_why_each_window(monkeypatch: pytest.MonkeyPat
         120: ("fixed", "fixed window", 0),
         30: ("fixed", tasks.correlations.CONFIGURED_WINDOW, 0),
     }
+    # each window has its own series in the history of the runs (ADR 165)
+    assert {k: v.slot for k, v in limits.items()} == {120: "main", 30: "configured-1"}  # type: ignore[attr-defined]
     # both windows of the run carry the same budget, estimate and verdict
     budgets = {
         (v.series_candidates, v.budget_mib, v.estimate_mib, v.safe_mib, v.over_safe_limit)  # type: ignore[attr-defined]
