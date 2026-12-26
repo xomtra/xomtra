@@ -36,7 +36,7 @@ def call(
 
 def data(api: FakeApi, table: str, query: str = "") -> tuple[int, Any]:
     """By name to the GUID of the report, to its dataset, to the data."""
-    listed = {r["reportName"]: r["guid"] for r in call(api, "/reports")[1]}
+    listed = {r["reportName"]: r["guid"] for r in call(api, "/reports")[1]["reports"]}
     definition = call(api, f"/reports/{listed['xomtra_syn_' + table]}")[1]
     dataset = definition["pages"][0]["dataSets"]["dataSet"][0]["guid"]
     return call(api, f"/datasets/{dataset}/data?format=object{query}")

@@ -4,6 +4,7 @@ import contextlib
 import http.client
 import http.server
 import json
+import random
 import re
 import socket
 import ssl
@@ -29,6 +30,7 @@ from spike.synth.tests.signing import approve
 TOKEN = "synthetic-token-never-in-an-error"
 TABLES = make_commcell(Shape(clients=40, days=21))[0]
 APPROVED = approve({d.report: made_up_sql(d.name) for d in ALL})
+NO_REPORTS = b'{"reports": [], "userHistory": []}'
 FAST = Limits(seconds=5, wait=0.0)
 
 
@@ -162,7 +164,7 @@ def test_rows_that_change_between_pages_are_refused(
         status, body = real(report, query)
         if query["offset"] != "0":
             if change == "twice":
-                body["records"][0] = dict(TABLES["clients"][0])
+                body["records"][-1] = dict(TABLES["clients"][0])
             if change == "gone":
                 body["records"] = []
             if change == "grown":
@@ -176,7 +178,7 @@ def test_rows_that_change_between_pages_are_refused(
 
 @pytest.mark.parametrize("value", ["../../users", "x", "", None, 5, "a" * 36, ["a"]])
 def test_only_a_guid_of_the_server_gets_into_a_path(value: Any) -> None:
-    body = json.dumps([{"reportName": CLIENTS.report, "guid": value}]).encode()
+    body = json.dumps({"reports": [{"reportName": CLIENTS.report, "guid": value}]}).encode()
     with server(lambda h: send(h, body)) as (url, asked):
         with pytest.raises(SourceError, match="other than a GUID"):
             client(url).pull(CLIENTS)
@@ -191,7 +193,7 @@ def test_nonsense_instead_of_json_is_refused(body: bytes) -> None:
 
 @pytest.mark.parametrize("status", [301, 302, 307, 308])
 def test_the_token_does_not_follow_a_redirect(status: int) -> None:
-    with server(lambda h: send(h, b"[]")) as (other, stolen):
+    with server(lambda h: send(h, NO_REPORTS)) as (other, stolen):
 
         def redirect(handler: http.server.BaseHTTPRequestHandler) -> None:
             handler.send_response(status)
@@ -217,7 +219,7 @@ def test_an_answer_that_drips_or_ends_early_is_given_up() -> None:
         handler.send_response(200)
         handler.send_header("Content-Length", "100")
         handler.end_headers()
-        handler.wfile.write(b"[]")
+        handler.wfile.write(NO_REPORTS)
 
     with server(drip) as (url, _), pytest.raises(TemporaryError, match="too long"):
         client(url, Limits(seconds=0.3, tries=1)).pull(CLIENTS)
@@ -254,7 +256,7 @@ def test_only_a_certificate_that_was_given_is_trusted(
     certificate: tuple[Path, ssl.SSLContext],
 ) -> None:
     cert, context = certificate
-    with server(lambda h: send(h, b"[]"), context) as (url, asked):
+    with server(lambda h: send(h, NO_REPORTS), context) as (url, asked):
         with pytest.raises(SourceError, match="not trusted"):
             client(url).pull(CLIENTS)
         assert asked == []
@@ -364,7 +366,7 @@ def test_a_proxy_of_the_environment_gets_nothing(
         address = f"http://127.0.0.1:{proxy.getsockname()[1]}"
         for name in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY"):
             monkeypatch.setenv(name, address)
-        with server(lambda h: send(h, b"[]"), context) as (url, asked):
+        with server(lambda h: send(h, NO_REPORTS), context) as (url, asked):
             with pytest.raises(SourceError, match="0 reports"):
                 ReportApi(url, TOKEN, APPROVED, ca_file=cert, limits=FAST).pull(CLIENTS)
             assert asked == ["/reports"]
@@ -404,20 +406,143 @@ def test_a_slow_handshake_is_given_up() -> None:
         thread.join()
 
 
-def test_pages_without_a_mark_of_their_run_are_refused(
+def between_the_pages(api: FakeApi, monkeypatch: pytest.MonkeyPatch, change: Any) -> list[int]:
+    """``change(rows)`` before each page but the first; the offsets asked for."""
+    real, offsets = api.data, list[int]()
+
+    def data(report: Any, query: dict[str, str]) -> tuple[int, Any]:
+        if offsets:
+            report.rows = change(report.rows)
+        offsets.append(int(query["offset"]))
+        return real(report, query)
+
+    monkeypatch.setattr(api, "data", data)
+    return offsets
+
+
+def client_row(number: int) -> dict[str, Any]:
+    return TABLES["clients"][0] | {"client_id": number}
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_a_row_that_is_there_the_whole_time_is_never_missed(
+    api: FakeApi, monkeypatch: pytest.MonkeyPatch, seed: int
+) -> None:
+    """Rows come, go and change everywhere between the pages. The server does not say so.
+
+    Fewer go at once than the pages overlap, so each of these pulls has to end well."""
+    rng = random.Random(seed)  # noqa: S311 (test data)
+    api.reports["clients"].rows = [client_row(10 * n) for n in range(1, 201)]
+    always = {row["client_id"] for row in api.reports["clients"].rows}
+    ever = {(row["client_id"], row["plan_id"]) for row in api.reports["clients"].rows}
+
+    def change(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        gone = rng.sample(range(len(rows)), rng.randrange(6))
+        kept = [row for n, row in enumerate(rows) if n not in gone]
+        there = {row["client_id"] for row in kept}
+        new = {rng.randrange(2200) for _ in range(rng.randrange(6))} - there
+        always.intersection_update(there)
+        kept = [r | {"plan_id": rng.randrange(1000)} if rng.random() < 0.1 else r for r in kept]
+        rows = kept + [client_row(n) for n in new]
+        ever.update((row["client_id"], row["plan_id"]) for row in rows)
+        return rows
+
+    between_the_pages(api, monkeypatch, change)
+    pull = client(api.url, Limits(seconds=5, page_rows=16)).pull(CLIENTS)
+    found = [row["client_id"] for row in pull.rows]
+    assert found == sorted(set(found))
+    assert always <= set(found)
+    assert {(row["client_id"], row["plan_id"]) for row in pull.rows} <= ever
+
+
+@pytest.mark.parametrize(("gone", "whole"), [(0, True), (14, True), (15, False)])
+def test_fewer_rows_may_go_than_the_pages_overlap(
+    api: FakeApi, monkeypatch: pytest.MonkeyPatch, gone: int, whole: bool
+) -> None:
+    api.reports["clients"].rows = [client_row(n) for n in range(1, 61)]
+    changes = iter([gone])
+    offsets = between_the_pages(api, monkeypatch, lambda rows: rows[next(changes, 0) :])
+    pages = client(api.url, Limits(seconds=5, page_rows=30))
+    if whole:
+        assert [r["client_id"] for r in pages.pull(CLIENTS).rows] == list(range(1, 61))
+    else:
+        with pytest.raises(SourceError, match="changed between the pages"):
+            pages.pull(CLIENTS)
+    assert offsets[:2] == [0, 15]
+
+
+def test_a_row_that_changes_in_the_overlap_keeps_its_first_copy_until_the_next_pull(
+    api: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whole, never a part of each copy."""
+    old = [client_row(n) | {"plan_id": 1, "os": "old"} for n in range(1, 41)]
+    new = [row | {"plan_id": 2, "os": "new"} for row in old]
+    api.reports["clients"].rows = old
+    offsets = between_the_pages(api, monkeypatch, lambda _: new)
+    pages = client(api.url, Limits(seconds=5, page_rows=30))
+    first, second = (
+        [(row["plan_id"], row["os"]) for row in pages.pull(CLIENTS).rows] for _ in range(2)
+    )
+    assert offsets == [0, 15, 0, 15]
+    assert first == [(1, "old")] * 30 + [(2, "new")] * 10
+    assert second == [(2, "new")] * 40
+
+
+def test_pages_that_could_not_overlap_are_refused() -> None:
+    with pytest.raises(ValueError, match="at least two rows"):
+        Limits(page_rows=1)
+
+
+def test_the_pages_overlap_by_a_hundred_rows_at_most(
+    api: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api.reports["clients"].rows = [client_row(n) for n in range(1, 1951)]
+    offsets = between_the_pages(api, monkeypatch, lambda rows: rows)
+    assert len(client(api.url).pull(CLIENTS).rows) == 1950
+    assert offsets == [0, 900, 1800]
+
+
+def test_a_server_that_does_not_go_on_is_left(
+    api: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first page again and again."""
+    real, asked = api.data, list[str]()
+
+    def data(report: Any, query: dict[str, str]) -> tuple[int, Any]:
+        asked.append(query["offset"])
+        return real(report, query | {"offset": "0"})
+
+    monkeypatch.setattr(api, "data", data)
+    with pytest.raises(SourceError, match="changed between"):
+        client(api.url, Limits(seconds=5, page_rows=16)).pull(CLIENTS)
+    assert len(asked) == 2
+
+
+def test_a_server_that_does_not_order_the_rows_is_refused(
     api: FakeApi, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     real = api.data
+    monkeypatch.setattr(api, "data", lambda report, query: real(report, query | {"orderby": ""}))
+    api.reports["clients"].rows = TABLES["clients"][::-1]
+    with pytest.raises(SourceError, match="not in its order"):
+        client(api.url).pull(CLIENTS)
 
-    def data(report: Any, query: dict[str, str]) -> tuple[int, Any]:
-        status, body = real(report, query)
-        del body["cacheId"]
-        return status, body
 
-    monkeypatch.setattr(api, "data", data)
-    assert client(api.url).pull(CLIENTS).rows == TABLES["clients"]  # one page needs none
-    with pytest.raises(SourceError, match="of one run"):
-        client(api.url, Limits(seconds=5, page_rows=30)).pull(CLIENTS)
+@pytest.mark.parametrize("key", ["display_name", ("client_id", "plan_id")])
+def test_a_key_the_server_may_order_another_way_is_refused(api: FakeApi, key: Any) -> None:
+    with pytest.raises(ValueError, match="one column of integers"):
+        client(api.url).pull(replace(CLIENTS, key=key))
+    assert api.requests == []
+
+
+@pytest.mark.parametrize(
+    "body", [b"[]", b'[{"reportName": "x"}]', b"{}", b'{"reports": {}}', b'{"reports": null}']
+)
+def test_another_shape_of_the_list_is_not_taken_for_an_empty_one(body: bytes) -> None:
+    with server(lambda h: send(h, body)) as (url, asked):
+        with pytest.raises(SourceError, match="gave no list of reports"):
+            client(url).pull(CLIENTS)
+        assert asked == ["/reports"]
 
 
 def test_the_environment_cannot_ask_for_the_keys_of_the_connection(
@@ -427,7 +552,7 @@ def test_the_environment_cannot_ask_for_the_keys_of_the_connection(
     log = tmp_path / "keys"
     monkeypatch.setenv("SSLKEYLOGFILE", str(log))
     refused = pytest.raises(SourceError, match="0 reports")
-    with server(lambda h: send(h, b"[]"), context) as (url, _), refused:
+    with server(lambda h: send(h, NO_REPORTS), context) as (url, _), refused:
         client(url, ca_file=cert).pull(CLIENTS)
     assert "SECRET" not in (log.read_text() if log.exists() else "")
 

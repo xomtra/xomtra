@@ -66,7 +66,9 @@ def test_a_report_of_the_backup_server_takes_one_column() -> None:
     """The pages would come in an order that lets rows fall between them."""
     with pytest.raises(ValueError, match="must be one column"):
         only_key(PAIRS.dataset)
-    assert only_key(Dataset("one", "x", ("app",), COLUMNS)) == "app"
+    with pytest.raises(ValueError, match="of integers"):  # a server may order texts another way
+        only_key(Dataset("one", "x", ("app",), COLUMNS))
+    assert only_key(Dataset("one", "x", ("end_utc",), (*COLUMNS, column("end_utc")))) == "end_utc"
 
 
 # ---- the store -----------------------------------------------------------------------------
