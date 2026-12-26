@@ -266,8 +266,7 @@ def migration_rules(files: list[dict[str, Any]], base: dict[str, set[str]]) -> l
 
 
 def analysis_rules(labels: set[str], files: list[dict[str, Any]]) -> list[str]:
-    """Text when a file of the calculation changes, moves or goes without the label. A
-    warning while the check `evaluation` is not a required one; an error from then on."""
+    """An error when a file of the calculation changes, moves or goes without the label."""
     patterns = tomllib.loads(CRITERIA.read_text(encoding="utf-8"))["paths"]
     names = {f["filename"] for f in files} | {f.get("previous_filename") or "" for f in files}
     hit = sorted(n for n in names if any(fnmatch.fnmatchcase(n, p) for p in patterns))
@@ -302,7 +301,7 @@ def check(pr: dict[str, Any], files: list[dict[str, Any]]) -> tuple[list[str], l
             "`security` against the checklist before merge."
         )
     errors += risk_rules(pr, body)
-    warnings += analysis_rules(labels, files)
+    errors += analysis_rules(labels, files)
     more_errors, more_warnings = changelog_rules(pr, files)
     errors += more_errors
     warnings += more_warnings

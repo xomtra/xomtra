@@ -233,12 +233,15 @@ def test_calculation_files_need_the_label(
     assert bool(rules.analysis_rules(labels, [file])) is refused
 
 
-def test_a_missing_label_warns_while_the_check_is_not_required() -> None:
+def test_a_missing_label_is_an_error() -> None:
     pr = {"labels": [{"name": "infra"}], "body": "", "user": {"login": "x"}}
     file = {"filename": "packages/hacore/src/hacore/anomalies.py", "additions": 1, "changes": 1}
     errors, warnings = rules.check(pr, [file])
-    assert any("`analyzy`" in w for w in warnings)
-    assert not any("part of the calculation" in e for e in errors)
+    assert any("part of the calculation" in e and "`analyzy`" in e for e in errors)
+    assert not any("part of the calculation" in w for w in warnings)
+
+    pr["labels"] = [{"name": "analyzy"}]
+    assert not any("part of the calculation" in e for e in rules.check(pr, [file])[0])
 
 
 def test_exact_accepts_no_rounding(tmp_path: Path) -> None:
