@@ -1,0 +1,59 @@
+# One-off, on this branch only, not to be merged (ADR 145 point 22): the commits measured
+# for Gate beta give the same results as main.
+name: gate-beta-chain
+on:
+  push:
+    branches: [claude/evaluation-required]
+permissions: {}
+jobs:
+  compare:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tool
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: f9811589ecdf7d40a131eb3369cac333bda0cfc8
+          path: main
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 2ab394cff3b0b83d852cf985428509d6322b2b53
+          path: anomalies
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 2207547da247c53d9a6b68d24174b1fcf9830c7c
+          path: correlations
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          python-version: "3.13"
+          enable-cache: false
+      - name: Install every version from its own lock file
+        run: |
+          mkdir out runner
+          for v in main anomalies correlations; do uv sync --project "$v" --locked; git -C "$v" rev-parse HEAD | sed "s/^/$v /" >> out/commits.txt; done
+      - name: Anomalies, change points and correlations of the nightly job
+        run: |
+          python3 tool/scripts/gate_beta_chain.py runner main/scripts/evaluation_run.py runner/evaluation_run.py
+          main/.venv/bin/python main/scripts/evaluation_run.py build --out inputs
+          for v in main anomalies; do "$v/.venv/bin/python" runner/evaluation_run.py run --inputs inputs --table finding --out "out/$v.json"; done
+          python3 tool/scripts/gate_beta_chain.py findings out/anomalies.json out/main.json | tee out/findings-compared.json
+      - name: Metrics of the correlations, 20 households with 100 series
+        if: always()
+        run: |
+          for v in main correlations; do (cd "$v" && .venv/bin/python -m hacore.synthetic.evaluate --sizes 100 --seeds 4 --households > "../out/metrics-$v.txt"); done
+          python3 tool/scripts/gate_beta_chain.py metrics out/metrics-correlations.txt out/metrics-main.txt | tee out/metrics-compared.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: gate-beta-chain
+          path: out
+          retention-days: 90
