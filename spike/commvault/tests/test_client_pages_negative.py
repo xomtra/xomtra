@@ -348,6 +348,15 @@ def test_a_damaged_row_is_refused_though_it_was_read_before(place: int) -> None:
         Damaged(records(range(6)), 4).pull(THINGS)
 
 
+def test_a_row_that_is_read_twice_is_the_one_that_was_read_first() -> None:
+    """Or a row of an early page could be younger than those next to it in the same page."""
+    server = Server(records(range(6)), 4)
+    server.between = lambda number: setattr(server, "rows", [record(n, number) for n in range(6)])
+    versions = [row["version"] for row in server.pull(THINGS).rows]
+    assert server.offsets == [0, 2]
+    assert versions == [0, 0, 0, 0, 1, 1]
+
+
 @pytest.mark.parametrize("double", range(6))
 def test_a_key_that_two_rows_share_is_refused_wherever_the_pages_end(double: int) -> None:
     for page_rows in range(2, 9):
