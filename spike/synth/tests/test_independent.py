@@ -5,13 +5,14 @@ import ipaddress
 import os
 import re
 from collections import Counter
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from spike.synth import Shape, Tables, make_applications, make_cmdb, make_commcell
 from spike.synth.commcell import Row
-from spike.synth.development_faults import KINDS as FORMER_KINDS
+from spike.synth.development_faults import plant as plant_former
 from spike.synth.independent import CASES, KINDS, plant
 
 # "INDEPENDENT_SEEDS=201-400" runs others than the default.
@@ -189,8 +190,44 @@ def test_nothing_else_resembles_a_case(planted: Any) -> None:
                 assert item["name"] not in {c["display_name"] for c in clients.values()}
 
 
+def situation(tables: dict[str, Tables], case: Row) -> tuple[Any, ...]:
+    """What one can see of a case, without the name of its kind."""
+    clients, items = by_id(tables)
+    client, item = clients[case["client_id"]], items.get(case.get("ci_id"))
+    name = client["host_name"].casefold()
+    same = [i for i in items.values() if i.get("fqdn", "").casefold().rstrip(".") == name]
+    return (
+        sorted(i["status"] for i in same),
+        sum(c["host_name"].casefold() == name for c in clients.values()),
+        sorted(differences(client, item)) if item else None,
+        item is not None and all(client[a] != item[a] for a in ATTRIBUTES),
+    )
+
+
 def test_no_kind_of_the_former_trial_is_repeated() -> None:
-    assert not set(KINDS) & set(FORMER_KINDS)
+    """No case looks like one of the former kinds, whatever the kinds are called."""
+    for seed in range(1, 11):
+        new, former = tables_of(seed), tables_of(seed)
+        now = [situation(new, c) for c in plant(new, seed)]
+        then = [situation(former, c) for c in plant_former(former, seed)]
+        assert not [s for s in now if s in then]
+
+
+def test_only_tests_of_the_data_and_the_option_of_the_rehearsal_reach_these_kinds() -> None:
+    """The rule must not run over them before the freeze (ADR 166, 7.2)."""
+    spike = Path(__file__).parents[2]
+    module = re.compile(
+        r"spike\.synth\.independent\b|from spike\.synth import[^\n]*\bindependent\b"
+    )
+    users = {str(f.relative_to(spike)) for f in spike.rglob("*.py") if module.search(f.read_text())}
+    assert users == {
+        "evaluation/tests/test_independent.py",
+        "rehearsal.py",  # only with --independent
+        "synth/tests/test_independent.py",
+    }
+    ci = (spike.parent / ".github" / "workflows" / "spike.yml").read_text()
+    assert "spike.rehearsal" in ci
+    assert "--independent" not in ci
 
 
 def test_the_same_seed_gives_the_same_and_another_one_does_not() -> None:

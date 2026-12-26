@@ -341,6 +341,10 @@ def test_both_ways_know_the_same_servers(world: Any) -> None:
     found = second.rows(sql)
     assert dict(found) == Servers("E-CMDB", made, shape).client_of
     assert len(dict(found)) == len(found)
+    for case in made["truth"].get("independent", []):  # what was planted, not computed
+        sure = case["kind"] in ("address_decides", "other_notation")
+        assert ((case.get("ci_id"), case["client_id"]) in found) == sure
+        assert (case["client_id"] in dict(found).values()) == sure
 
 
 @pytest.mark.parametrize("source", SOURCES)

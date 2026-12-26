@@ -26,12 +26,12 @@ def clean_pairs(tables: dict[str, Tables]) -> list[tuple[Row, Row]]:
     clients = {c["client_id"]: c for c in tables["commcell"]["clients"]}
     items = {i["ci_id"]: i for i in tables["cmdb"]["items"]}
     findings = tables["truth"]["findings"]
-    known = {f.get("client_id") for f in findings} | {f.get("ci_id") for f in findings}
+    used = {f.get("client_id") for f in findings}, {f.get("ci_id") for f in findings}
     pairs = []
     for link in tables["truth"]["links"]:
         client, item = clients[link["client_id"]], items[link["ci_id"]]
         same = all(client[a] == item.get(a) for a in ("ip", "os", "owner"))
-        free = not {link["client_id"], link["ci_id"]} & known
+        free = link["client_id"] not in used[0] and link["ci_id"] not in used[1]
         if link["key"] == "fqdn" and item["status"] == "active" and same and free:
             pairs.append((client, item))
     return sorted(pairs, key=lambda pair: int(pair[0]["client_id"]))
