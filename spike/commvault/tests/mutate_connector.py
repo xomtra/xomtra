@@ -20,6 +20,7 @@ TESTS = [
     "spike/common/tests/test_contract_negative.py",
     "spike/common/tests/test_signed_negative.py",
     "spike/commvault/tests/test_client_negative.py",
+    "spike/commvault/tests/test_client_pages_negative.py",
 ]
 FAULTS = [
     (CLIENT, 'if url.scheme != "https":', "if False:"),
@@ -74,6 +75,13 @@ FAULTS = [
     (CLIENT, "offset -= min(OVERLAP, limits.page_rows // 2)", "offset -= 1"),
     (CLIENT, "offset -= min(OVERLAP, limits.page_rows // 2)", "pass"),
     (CLIENT, "min(OVERLAP, limits.page_rows // 2)", "limits.page_rows // 2"),
+    (CLIENT, "OVERLAP = 100 ", "OVERLAP = 99 "),
+    (CLIENT, "OVERLAP = 100 ", "OVERLAP = 101 "),
+    (CLIENT, "if offset >= count:", "if len(records) < limits.page_rows:"),
+    (CLIENT, "pairwise(keys)", "pairwise(keys[1:])"),
+    (CLIENT, "dataset.clean(r) for r in records]", "dataset.clean(r) for r in records[-2:]]"),
+    (CLIENT, "if not keys or keys[0]", "if keys[0]"),
+    (CLIENT, 'answer.get("reports") if', 'answer.get("reports", answer.get("userHistory")) if'),
     (CLIENT, "one >= other", "one == other"),
     (CLIENT, "one >= other", "one > other"),
     (CLIENT, "keys[0] > last or", ""),
@@ -121,7 +129,7 @@ FAULTS = [
     (
         CLIENT,
         "if self._approved_source(dataset.report) != source:",
-        "if total and self._approved_source(dataset.report) != source:",
+        "if count and self._approved_source(dataset.report) != source:",
     ),
     (CLIENT, "if len(datasets) != 1:", "if not datasets:"),
     (CLIENT, "if len(found) != 1:", "if not found:"),
