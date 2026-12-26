@@ -37,12 +37,14 @@ def compose(
     period: str,
     last_run: datetime | None,
     now: datetime,
+    kept: bool = False,
     states_age: timedelta | None = None,
     states_beyond: bool = False,
     states_unknown: bool = False,
 ) -> list[str]:
     """Sentences of the briefing. ``findings`` is None when the role may not read the
-    findings or the analysis has not written any yet."""
+    findings or the analysis has not written any yet. ``kept``: the last analysis found
+    nothing without a reason, so earlier findings are shown (ADR 165)."""
     label = PERIOD_LABEL[period]
     counts = {t: n for t, n in counts.items() if t in NOUNS and n > 0}
     if findings is None:
@@ -61,6 +63,10 @@ def compose(
         days = max(1, round((now - last_run) / timedelta(days=1)))
         warnings.append(
             f"The last analysis ran {_count(days, 'day', 'days')} ago, so this may be out of date."
+        )
+    if kept:
+        warnings.append(
+            "Part of the last analysis unexpectedly found nothing, so something may be missing."
         )
     if states_age is not None:
         hours = max(1, round(states_age / timedelta(hours=1)))

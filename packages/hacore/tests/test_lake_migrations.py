@@ -42,6 +42,7 @@ def test_new_lake_gets_the_baseline_once(empty_lake: duckdb.DuckDBPyConnection) 
         "0001_baseline",
         "0002_result_time_zone",
         "0003_analysis_history",
+        "0004_stale_findings",
     ]
     assert lake_schema.current_version(empty_lake, LAKE_ALIAS) == lake_schema.LATEST
     found = tables(empty_lake)
@@ -66,8 +67,9 @@ def test_lake_from_before_the_versioned_schema(lake: duckdb.DuckDBPyConnection) 
         "0001_baseline",
         "0002_result_time_zone",
         "0003_analysis_history",
+        "0004_stale_findings",
     ]
-    assert lake_schema.current_version(lake, LAKE_ALIAS) == 3
+    assert lake_schema.current_version(lake, LAKE_ALIAS) == 4
 
 
 def test_newer_lake_is_refused(empty_lake: duckdb.DuckDBPyConnection) -> None:
@@ -110,6 +112,7 @@ def test_wiped_lake_is_migrated_again(empty_lake: duckdb.DuckDBPyConnection) -> 
         "0001_baseline",
         "0002_result_time_zone",
         "0003_analysis_history",
+        "0004_stale_findings",
     ]
     assert "bronze.ha_states" in tables(empty_lake)
 
@@ -130,6 +133,7 @@ def test_results_of_an_older_lake_get_the_time_zone(
     assert lake_schema.migrate(con, a, version="t") == [
         "0002_result_time_zone",
         "0003_analysis_history",
+        "0004_stale_findings",
     ]
     for table in ("finding", "finding_weekly", "analysis_run"):
         cols = [
@@ -141,6 +145,7 @@ def test_results_of_an_older_lake_get_the_time_zone(
             ).fetchall()
         ]
         assert "time_zone" in cols, (table, cols)
+        assert ({"stale", "last_confirmed_at"} <= set(cols)) == (table != "analysis_run")
     assert con.execute(f"SELECT finding_id, time_zone FROM {a}.catalog.finding").fetchall() == [
         ("old", None)
     ]

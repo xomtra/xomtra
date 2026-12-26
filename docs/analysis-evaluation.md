@@ -668,7 +668,14 @@ distribution. It holds counts only, no entity names. A run without enough data l
 runs) and since when the runs accept at most a tenth of it. Deleting old rows does not lose it.
 The *Overview* of the admin GUI warns when the last run accepted at most a tenth of it. The
 warning ends when a run accepts more again, or when an administrator confirms that the new
-number is right; the next run then takes it as the usual one. No finding depends on it.
+number is right; the next run then takes it as the usual one.
+
+**A zero without a reason.** When a run accepts nothing although the full reference (the
+last 7 runs of the same version, window and thresholds) says it should, the earlier
+findings of that type and window stay for at most 7 days after the last run that found them,
+marked `stale = true` with `last_confirmed_at`. With fewer findings than usual but not zero
+the new ones replace the earlier ones as always. Kept findings never enter a calculation: the
+anomalies use the level shifts of the same run only.
 
 ## Low-power indicator (ADR 067)
 

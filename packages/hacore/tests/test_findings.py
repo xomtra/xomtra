@@ -21,7 +21,14 @@ def plain() -> Iterator[duckdb.DuckDBPyConnection]:
         con.close()
 
 
-def write(con: duckdb.DuckDBPyConnection, ids: list[str], now: datetime) -> None:
+def write(
+    con: duckdb.DuckDBPyConnection,
+    ids: list[str],
+    now: datetime,
+    *,
+    window_days: int = 30,
+    hold: bool = False,
+) -> None:
     rows = [
         {"finding_id": i, "entity_id": "sensor.a", "related_entity_id": "sensor.b", "rank": n}
         for n, i in enumerate(ids, start=1)
@@ -29,11 +36,12 @@ def write(con: duckdb.DuckDBPyConnection, ids: list[str], now: datetime) -> None
     corr.write_findings(
         con,
         rows,
-        window_days=30,
+        window_days=window_days,
         period_start=now - timedelta(days=30),
         period_end=now,
         method="test",
         now=now,
+        hold=hold,
     )
 
 
@@ -184,3 +192,62 @@ def test_time_zone_is_added_to_existing_tables(plain: duckdb.DuckDBPyConnection)
             "AND table_name = ? AND column_name = 'time_zone'",
             [table],
         ).fetchone() == (1,)
+
+
+def kept(con: duckdb.DuckDBPyConnection) -> list[tuple[object, ...]]:
+    return con.execute(
+        "SELECT finding_id, stale, last_confirmed_at, detected_at FROM lake.catalog.finding "
+        "ORDER BY finding_id"
+    ).fetchall()
+
+
+def test_kept_findings_are_marked_and_leave_after_a_week(
+    plain: duckdb.DuckDBPyConnection,
+) -> None:
+    """ADR 165 points 9 and 12: seven days from the run that found them, a nightly run
+    that starts a few minutes earlier included."""
+    write(plain, ["a", "b"], NOW)
+    assert kept(plain) == [(i, False, NOW, NOW) for i in "ab"]
+    for day in range(1, 7):
+        write(plain, [], NOW + timedelta(days=day), hold=True)
+        assert kept(plain) == [(i, True, NOW, NOW) for i in "ab"], day
+    # The weekly snapshot copies the marks.
+    findings.snapshot_week(plain, now=NOW + timedelta(days=6))
+    assert plain.execute(
+        "SELECT DISTINCT stale, last_confirmed_at FROM lake.catalog.finding_weekly"
+    ).fetchall() == [(True, NOW)]
+    write(plain, [], NOW + timedelta(days=7, minutes=-9), hold=True)
+    assert kept(plain) == []
+
+
+def test_a_new_finding_ends_the_keeping(plain: duckdb.DuckDBPyConnection) -> None:
+    write(plain, ["a", "b"], NOW)
+    write(plain, [], NOW + timedelta(days=1), hold=True)
+    later = NOW + timedelta(days=2)
+    write(plain, ["a"], later, hold=True)  # found again: b is gone, a keeps its first day
+    assert kept(plain) == [("a", False, later, later)]
+    assert plain.execute("SELECT first_detected_at FROM lake.catalog.finding").fetchall() == [
+        (NOW,)
+    ]
+    write(plain, [], later + timedelta(days=1))  # a zero with a reason
+    assert kept(plain) == []
+
+
+def test_only_findings_of_the_same_type_and_window_are_kept(
+    plain: duckdb.DuckDBPyConnection,
+) -> None:
+    write(plain, ["a"], NOW)
+    write(plain, ["long"], NOW, window_days=90)
+    write(plain, [], NOW + timedelta(days=1), hold=True)
+    assert [r[:2] for r in kept(plain)] == [("a", True), ("long", False)]
+
+
+def test_a_finding_of_an_older_version_counts_from_its_last_run(
+    plain: duckdb.DuckDBPyConnection,
+) -> None:
+    write(plain, ["a"], NOW)
+    plain.execute("UPDATE lake.catalog.finding SET stale = NULL, last_confirmed_at = NULL")
+    write(plain, [], NOW + timedelta(days=1), hold=True)
+    assert kept(plain) == [("a", True, NOW, NOW)]
+    write(plain, [], NOW + timedelta(days=7), hold=True)
+    assert kept(plain) == []

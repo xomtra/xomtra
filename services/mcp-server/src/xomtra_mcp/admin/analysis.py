@@ -266,7 +266,7 @@ def current_findings(
     sql = (
         "SELECT finding_type, entity_id, related_entity_id, window_days, "  # noqa: S608
         "round(score, 3) AS score, q_value, usefulness, action_category, flags, period_start, "
-        "time_zone "
+        "time_zone, CASE WHEN stale THEN last_confirmed_at END AS kept_since "
         "FROM lake.catalog.finding "
         f"WHERE {' AND '.join(where)} ORDER BY finding_type, window_days DESC, rank LIMIT $limit"
     )

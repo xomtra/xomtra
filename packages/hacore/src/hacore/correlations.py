@@ -175,6 +175,10 @@ ADDED_COLUMNS = (
     # (ADR 108 point 6): stored results are not recomputed when the zone changes, so the
     # readers say "computed in zone X". NULL in rows written before lake migration 0002.
     ("time_zone", "VARCHAR"),
+    # The last run found nothing without a reason, so the finding was kept (ADR 165
+    # point 12), and the last run that found it; lake migration 0004.
+    ("stale", "BOOLEAN"),
+    ("last_confirmed_at", "TIMESTAMPTZ"),
 )
 # Columns of one finding as produced by an analysis (the rest is set when writing).
 _ROW_DEFAULTS: dict[str, Any] = {
@@ -1347,9 +1351,13 @@ def write_findings(
     finding_type: str = FINDING_TYPE,
     analyzer: str = ANALYZER,
     time_zone: str | None = None,
+    hold: bool = False,
     alias: str = LAKE_ALIAS,
 ) -> None:
     """Replace the findings of ``finding_type`` and ``window_days`` in one transaction.
+
+    ``hold`` (:func:`hacore.run_history.holds`): a run without findings marks the earlier
+    ones ``stale`` instead and removes only those not found for a week.
 
     ``period_start``/``period_end`` of a finding default to the given ones (the data
     window); an anomaly or a change point carries its own. Every row records its
@@ -1361,7 +1369,8 @@ def write_findings(
     con.execute(
         "CREATE OR REPLACE TEMP TABLE new_finding AS "
         f"SELECT * EXCLUDE (finding_type, window_days, method, first_detected_at, "
-        f"detected_at, analyzer, pack, pack_version, source_instance, time_zone) "
+        f"detected_at, analyzer, pack, pack_version, source_instance, time_zone, stale, "
+        f"last_confirmed_at) "
         f"FROM {t} WHERE FALSE"
     )
     try:
@@ -1404,7 +1413,8 @@ INSERT INTO {t} BY NAME
 SELECT n.*, $type AS finding_type, $window AS window_days, $method AS method,
        coalesce(o.first_detected_at, $now) AS first_detected_at, $now AS detected_at,
        $analyzer AS analyzer, $pack AS pack, $pack_version AS pack_version,
-       $source_instance AS source_instance, $time_zone AS time_zone
+       $source_instance AS source_instance, $time_zone AS time_zone,
+       FALSE AS stale, $now AS last_confirmed_at
 FROM new_finding AS n
 LEFT JOIN (
   SELECT finding_id, min(first_detected_at) AS first_detected_at FROM {t}
@@ -1423,11 +1433,21 @@ LEFT JOIN (
                     "time_zone": time_zone,
                 },
             )
-            con.execute(
-                f"DELETE FROM {t} WHERE finding_type = $type AND window_days = $window "
-                "AND detected_at <> $now",
-                {"type": finding_type, "window": window_days, "now": now},
-            )
+            rows = f"{t} WHERE finding_type = $type AND window_days = $window"
+            key = {"type": finding_type, "window": window_days}
+            if hold and not findings:
+                con.execute(
+                    f"DELETE FROM {rows} AND coalesce(last_confirmed_at, detected_at) <= $until",
+                    key | {"until": now - run_history.HOLD},
+                )
+                con.execute(
+                    f"UPDATE {t} SET stale = TRUE, "
+                    "last_confirmed_at = coalesce(last_confirmed_at, detected_at) "
+                    "WHERE finding_type = $type AND window_days = $window",
+                    key,
+                )
+            else:
+                con.execute(f"DELETE FROM {rows} AND detected_at <> $now", key | {"now": now})
             con.execute("COMMIT")
         except Exception:
             con.execute("ROLLBACK")
@@ -1517,6 +1537,22 @@ def run(
             scorer=sc,
             missing=missing,
         )
+    # No pair with enough common hours is too little data, not a zero.
+    layer = result.layer if result.layer is not None and result.layer.tested else None
+    history: dict[str, Any] = {
+        "finding_type": FINDING_TYPE,
+        "window_days": params.window_days,
+        "thresholds": {
+            "max_lag": params.max_lag,
+            "max_q": params.max_q,
+            "min_coverage": params.min_coverage,
+            "min_r": params.min_r,
+        },
+        "now": now,
+        "alias": alias,
+        "series": result.series_used,
+        "slot": limit.slot if limit is not None else run_history.MAIN,
+    }
     write_findings(
         con,
         findings,
@@ -1526,6 +1562,8 @@ def run(
         method=_method(params, used_temp),
         now=now,
         time_zone=params.timezone,
+        # ADR 165 point 9: a zero without a reason keeps the earlier findings for a week.
+        hold=layer is not None and run_history.holds(con, layer, **history),
         alias=alias,
     )
     result.findings = len(findings)
@@ -1540,24 +1578,7 @@ def run(
         limit=limit,
         time_zone=params.timezone,
     )
-    # No pair with enough common hours is too little data, not a zero.
-    if result.layer is not None and result.layer.tested:
-        run_history.record(
-            con,
-            [result.layer],
-            finding_type=FINDING_TYPE,
-            window_days=params.window_days,
-            thresholds={
-                "max_lag": params.max_lag,
-                "max_q": params.max_q,
-                "min_coverage": params.min_coverage,
-                "min_r": params.min_r,
-            },
-            now=now,
-            alias=alias,
-            series=result.series_used,
-            slot=limit.slot if limit is not None else run_history.MAIN,
-        )
+    run_history.record(con, [layer] if layer is not None else [], **history)
     logger.info("Correlations: %s", result.as_dict())
     return result
 

@@ -1191,6 +1191,20 @@ def run(
         sc = actionability.load_scorer(con, alias) if scorer is None else scorer
         anomalies = rescore(anomalies, sc, ANOMALY, params.max_q)
         change_points = rescore(change_points, sc, CHANGE_POINT, params.max_q)
+    windows = {ANOMALY: params.recent_days, CHANGE_POINT: params.changepoint_days}
+    history: dict[str, dict[str, Any]] = {
+        t: {
+            "finding_type": t,
+            "window_days": windows[t],
+            "thresholds": _thresholds(params)[t],
+            "now": now,
+            "alias": alias,
+            "series": result.series_used,
+        }
+        for t in windows
+    }
+    # ADR 165 point 9: a zero without a reason keeps the earlier findings for a week.
+    hold = {t: x is not None and run_history.holds(con, x, **history[t]) for t, x in layers.items()}
     method, cp_method = _methods(params)
     corr.write_findings(
         con,
@@ -1203,6 +1217,7 @@ def run(
         finding_type=ANOMALY,
         analyzer=ANALYZER,
         time_zone=params.timezone,
+        hold=hold.get(ANOMALY, False),
         alias=alias,
     )
     corr.write_findings(
@@ -1216,6 +1231,7 @@ def run(
         finding_type=CHANGE_POINT,
         analyzer=ANALYZER,
         time_zone=params.timezone,
+        hold=hold.get(CHANGE_POINT, False),
         alias=alias,
     )
     result.anomalies = len(anomalies)
@@ -1224,18 +1240,8 @@ def run(
     corr.record_done(
         con, finding_type=ANOMALY, window_days=params.baseline_days, now=now, alias=alias
     )
-    windows = {ANOMALY: params.recent_days, CHANGE_POINT: params.changepoint_days}
     for finding_type, layer in layers.items():
         if layer is not None:
-            run_history.record(
-                con,
-                [layer],
-                finding_type=finding_type,
-                window_days=windows[finding_type],
-                thresholds=_thresholds(params)[finding_type],
-                now=now,
-                alias=alias,
-                series=result.series_used,
-            )
+            run_history.record(con, [layer], **history[finding_type])
     logger.info("Anomalies: %s", result.as_dict())
     return result

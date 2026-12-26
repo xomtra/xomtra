@@ -119,7 +119,9 @@ VIEWS: dict[str, View] = {
             "anomalies), pack and pack_version (parameter pack, here home), source_instance "
             "(data source instance, here ha); NULL in rows written by earlier versions. "
             "time_zone = the zone the analysis counted hours of the day, days and weeks in "
-            "(ADR 108); results are not recomputed when the zone changes.",
+            "(ADR 108); results are not recomputed when the zone changes. stale = the last "
+            "analysis unexpectedly found none of this type, so the finding was kept, for at "
+            "most a week; last_confirmed_at = the last analysis that found it.",
             ("entity_group", "related_group", "explained_by"),
         ),
         View(
@@ -645,7 +647,10 @@ class DataAccess:
             "f.entity_group, f.usefulness, f.action_category, f.trivial_rule, "
             "coalesce(f.hidden, len(coalesce(f.flags, [])) > 0) AS hidden, "
             "f.related_group, f.period_start, f.period_end, f.first_detected_at, "
-            "f.detected_at, f.finding_id, f.time_zone"
+            "f.detected_at, f.finding_id, f.time_zone, "
+            # Only on a finding kept after a zero without a reason (ADR 165 point 12).
+            "CASE WHEN f.stale THEN TRUE END AS stale, "
+            "CASE WHEN f.stale THEN f.last_confirmed_at END AS last_confirmed_at"
         )
         if not (names and access.can_view("catalog_entity")):
             return f"SELECT {cols} FROM {source} AS f"
@@ -764,6 +769,7 @@ class DataAccess:
                     **self._last_runs(),
                     "time_zone": self.timezone,
                     **_zone_note(rows[:limit]),
+                    **_stale_note(rows[:limit]),
                 }
 
             return self._timed(cur, run)
@@ -840,6 +846,7 @@ class DataAccess:
                     **_summarise(rows, chosen, previous, tz, top),
                     "time_zone": self.timezone,
                     **_zone_note(rows),  # both weeks: gone correlations come from the earlier
+                    **_stale_note(rows),
                 }
 
             return self._timed(cur, run)
@@ -863,10 +870,10 @@ class DataAccess:
         limit = min(access.max_rows, BRIEF_ROWS)
         with self._cursor(access) as cur:
 
-            def run() -> tuple[list[Row] | None, dict[str, int]]:
+            def run() -> tuple[list[Row] | None, dict[str, int], bool]:
                 readable = access.can_view("catalog_finding") and limit > 0
                 if not (readable and self._has_view(cur, "catalog_finding")):
-                    return None, {}
+                    return None, {}, False
                 select = self._finding_select(
                     access, "catalog_finding", names=self._has_view(cur, "catalog_entity")
                 )
@@ -882,9 +889,12 @@ class DataAccess:
                         [since],
                     )
                 )
-                return rows, {str(t): int(n) for t, n in counts}
+                kept = cur.execute(
+                    f"SELECT count(*) FROM ({select}) AS f WHERE f.stale AND NOT f.hidden"
+                ).fetchone()
+                return rows, {str(t): int(n) for t, n in counts}, bool(kept and kept[0])
 
-            findings, counts = self._timed(cur, run)
+            findings, counts, kept = self._timed(cur, run)
         # The time of the last run only accompanies findings the role may read.
         last_run = self._last_run_at() if findings is not None else None
         sentences = brief.compose(
@@ -893,6 +903,7 @@ class DataAccess:
             period=period,
             last_run=last_run,
             now=now,
+            kept=kept,
             states_age=states_age,
             states_beyond=states_beyond,
             states_unknown=states_unknown,
@@ -944,6 +955,20 @@ def _zone_note(rows: list[Row]) -> Row:
             "findings with computed_in_time_zone were computed in that zone, not in the "
             "current one: their hours of the day, days and weeks follow it; say so when you "
             "quote their times. The next analysis run computes them in the current zone."
+        )
+    }
+
+
+def _stale_note(rows: list[Row]) -> Row:
+    """A note when some findings were kept after a zero without a reason (ADR 165)."""
+    if not any(r.get("stale") for r in rows):
+        return {}
+    return {
+        "stale_note": (
+            "findings with stale = true are not from the last analysis: it found none of their "
+            "type, which is unusual here and may be an error, so the earlier ones are kept for "
+            "at most a week; last_confirmed_at is the last analysis that found them; say so "
+            "when you quote them."
         )
     }
 

@@ -63,11 +63,21 @@ def _result_time_zone(con: duckdb.DuckDBPyConnection, alias: str) -> None:
         )
 
 
+def _stale_findings(con: duckdb.DuckDBPyConnection, alias: str) -> None:
+    """Marks of a finding kept after a zero without a reason (ADR 165 point 12). Empty in
+    the results of earlier runs."""
+    for table in ("finding", "finding_weekly"):
+        t = f"{alias}.catalog.{table}"
+        con.execute(f"ALTER TABLE {t} ADD COLUMN IF NOT EXISTS stale BOOLEAN")
+        con.execute(f"ALTER TABLE {t} ADD COLUMN IF NOT EXISTS last_confirmed_at TIMESTAMPTZ")
+
+
 STEPS: tuple[Step, ...] = (
     Step(1, "baseline", _baseline, transactional=False),
     Step(2, "result_time_zone", _result_time_zone),
     # The history of the analysis runs and the reference of their counts (ADR 165).
     Step(3, "analysis_history", run_history.ensure_schema),
+    Step(4, "stale_findings", _stale_findings),
 )
 LATEST = STEPS[-1].version
 
