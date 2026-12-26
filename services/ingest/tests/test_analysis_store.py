@@ -1,3 +1,6 @@
+from datetime import UTC, datetime
+
+import duckdb
 import pytest
 from pydantic import SecretStr
 
@@ -217,6 +220,7 @@ def test_find_correlations_wiring(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(tasks, "open_lake", lake)
     monkeypatch.setattr(tasks.analysis_store, "with_overrides", lambda s: s)
+    monkeypatch.setattr(tasks, "_acknowledge", lambda con, s: calls.append(("confirmed", None)))
     monkeypatch.setattr(tasks, "_dismiss", lambda con, s: calls.append(("dismiss", None)))
     monkeypatch.setattr(tasks.analysis_window, "mem_total_mib", lambda: 8192)
     monkeypatch.setattr(tasks.correlations, "count_series", lambda con, params: 5000)
@@ -225,7 +229,7 @@ def test_find_correlations_wiring(monkeypatch: pytest.MonkeyPatch) -> None:
         tasks.correlations, "drop_other_windows", lambda con, w: calls.append(("drop", w))
     )
     out = tasks.find_correlations(IngestSettings(edition="lite"))
-    assert calls == [("run", (30, 1000)), ("drop", [30]), ("dismiss", None)]
+    assert calls == [("confirmed", None), ("run", (30, 1000)), ("drop", [30]), ("dismiss", None)]
     assert out[0]["window"]["series"] == 5000
     assert out[0]["window"]["series_dropped"] == 4000
     # The run record keeps how the window was chosen (ADR 078 point 8).
@@ -275,6 +279,7 @@ def test_find_correlations_records_why_each_window(monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setattr(tasks, "open_lake", lake)
     monkeypatch.setattr(tasks.analysis_store, "with_overrides", lambda s: s)
+    monkeypatch.setattr(tasks, "_acknowledge", lambda con, s: None)
     monkeypatch.setattr(tasks, "_dismiss", lambda con, s: None)
     monkeypatch.setattr(tasks.analysis_window, "mem_total_mib", lambda: 8192)
     zones: list[str] = []
@@ -312,3 +317,28 @@ def test_find_correlations_records_why_each_window(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(tasks.correlations, "count_series", lambda con, params: 700)
     tasks.find_correlations(IngestSettings(edition="lite", correlation_windows_days=[365, 180]))
     assert why(limits) == {120: ("auto", "longer windows exceed the budget", 0)}
+
+
+def test_confirmed_drops_are_read_and_a_missing_store_confirms_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    none = IngestSettings(ops_pg_password=SecretStr(""))
+    assert analysis_store.load_drop_acknowledgements(none) == []
+    row = ("correlation", "main", 0, datetime(2026, 6, 1, tzinfo=UTC))
+    monkeypatch.setattr(analysis_store, "_query", lambda *_a: [row])
+    (ack,) = analysis_store.load_drop_acknowledgements(none)
+    assert (ack.finding_type, ack.slot, ack.layer, ack.run_at) == row
+
+
+def test_a_confirmation_that_cannot_be_applied_does_not_stop_the_analysis(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from xomtra_ingest import tasks
+
+    def broken(*_a: object, **_k: object) -> int:
+        raise duckdb.IOException("disk full")
+
+    monkeypatch.setattr(tasks.run_history, "apply_acknowledgements", broken)
+    with duckdb.connect() as con:
+        tasks._acknowledge(con, IngestSettings(ops_pg_password=SecretStr("")))
+    assert "not applied" in caplog.text

@@ -479,6 +479,7 @@ TRUSTED_READERS = {
     ("admin/analysis.py", "run_confidence"),
     ("admin/analysis.py", "run_limits"),
     ("admin/diagnostics.py", "_lake"),
+    ("admin/drops.py", "current_drops"),
     ("admin/reader.py", "domain_counts"),
     ("admin/reader.py", "pattern_counts"),
     ("admin/reader.py", "search"),

@@ -167,6 +167,38 @@ def test_a_failed_write_changes_nothing(lake: duckdb.DuckDBPyConnection) -> None
     assert lake.execute(guard).fetchall() == [(rh.ALL_LAYERS, T0)]
 
 
+def test_an_acknowledgement_is_applied_once_and_only_to_a_suspect_run(
+    lake: duckdb.DuckDBPyConnection,
+) -> None:
+    for day in range(5):
+        record(lake, day, 1000)
+    record(lake, 5, 0)
+
+    def ack(day: int, finding_type: str = "correlation") -> int:
+        a = rh.Acknowledgement(finding_type, rh.MAIN, rh.ALL_LAYERS, T0 + timedelta(days=day))
+        return rh.apply_acknowledgements(lake, [a], now=T0 + timedelta(days=6), alias=LAKE_ALIAS)
+
+    # A normal run, an unknown run and another type change nothing.
+    assert [ack(4), ack(9), ack(5, "anomaly")] == [0, 0, 0]
+    assert ack(5) == 1
+    state = rh.load_state(lake, "correlation", rh.MAIN, rh.ALL_LAYERS, LAKE_ALIAS)
+    assert (state.reference, state.suspect_since) == (None, None)
+    # Zeros until the first findings are no drop, and an old confirmation does not return.
+    assert not record(lake, 6, 0).suspect
+    record(lake, 7, 40)
+    assert ack(5) == 0
+    assert record(lake, 8, 0).suspect
+
+
+def test_the_reference_comes_back_from_the_history_without_its_state(
+    lake: duckdb.DuckDBPyConnection,
+) -> None:
+    for day in range(5):
+        record(lake, day, 1000)
+    lake.execute(f"DELETE FROM {LAKE_ALIAS}.catalog.analysis_guard")
+    assert record(lake, 5, 0).suspect
+
+
 def test_every_shorter_window_has_its_own_series() -> None:
     nights = [[365, 90, 30], [180, 90, 30], [365, 120, 30], [90, 30], [30]]
     assert [[rh.slot_of(w, night) for w in night] for night in nights] == [

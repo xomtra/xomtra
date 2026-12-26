@@ -666,7 +666,9 @@ distribution. It holds counts only, no entity names. A run without enough data l
 
 `catalog.analysis_guard` keeps the usual number of accepted findings (the median of the last 7
 runs) and since when the runs accept at most a tenth of it. Deleting old rows does not lose it.
-Nothing shows it yet, and no finding depends on it.
+The *Overview* of the admin GUI warns when the last run accepted at most a tenth of it. The
+warning ends when a run accepts more again, or when an administrator confirms that the new
+number is right; the next run then takes it as the usual one. No finding depends on it.
 
 ## Low-power indicator (ADR 067)
 

@@ -64,6 +64,7 @@ PROTECTED: dict[str, frozenset[str]] = {
     "findings": ADMIN_ONLY,
     "finding_dismiss": ADMIN_ONLY,
     "finding_undismiss": ADMIN_ONLY,
+    "drop_acknowledge": ADMIN_ONLY,  # ADR 165 point 11
     "users": ADMIN_ONLY,
     "access": ADMIN_ONLY,
     "access_role": ADMIN_ONLY,

@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from hacore import correlations as corr
-from hacore import weather
+from hacore import run_history, weather
 
 NOW = datetime(2026, 6, 1, 12, 30, tzinfo=UTC)
 END = NOW.replace(minute=0)
@@ -238,7 +238,9 @@ def test_a_run_leaves_a_row_in_the_history(plain: duckdb.DuckDBPyConnection) -> 
     assert [r[:2] for r in rows] == [("main", 90), ("configured-1", 30)]
     _, _, series, tested, accepted, *rest = rows[0]
     assert series == result.series_used
-    assert 1 < accepted <= tested <= series * (series - 1) / 2
+    assert tested == series * (series - 1) / 2
+    # The pairs of this house that pass the test; the rules for trivial pairs keep 4 of them.
+    assert accepted == 6
     assert rest == [True, True, False, True]
     assert "layer" not in result.as_dict()
     assert "layer" not in result.significance
@@ -252,6 +254,34 @@ def test_a_zero_enters_the_history(plain: duckdb.DuckDBPyConnection) -> None:
         "SELECT accepted, tested > 0, series FROM lake.catalog.analysis_history"
     ).fetchall()
     assert rows == [(0, True, result.series_used)]
+
+
+def test_series_without_common_hours_are_no_zero(plain: duckdb.DuckDBPyConnection) -> None:
+    """The two series share one day, so no pair can be tested: too little data, not a zero."""
+    seed(plain)
+    run_history.ensure_schema(plain, "lake")
+    plain.execute("DELETE FROM lake.silver.states")
+    names = plain.execute(
+        "SELECT DISTINCT statistic_id FROM lake.silver.statistics ORDER BY 1 LIMIT 2"
+    ).fetchall()
+    first, second = (n for (n,) in names)
+    middle = END - timedelta(hours=HOURS // 2)
+    plain.execute(
+        "DELETE FROM lake.silver.statistics WHERE NOT (statistic_id = $first AND "
+        "(period_start < $middle OR period_start >= $last_day) "
+        "OR statistic_id = $second AND period_start >= $middle)",
+        {
+            "first": first,
+            "second": second,
+            "middle": middle,
+            "last_day": END - timedelta(days=1),
+        },
+    )
+    result = corr.run(plain, params(min_coverage=0.3), now=NOW)
+    assert result.series_used == 2
+    assert result.layer is not None
+    assert result.layer.tested == 0
+    assert plain.execute("SELECT * FROM lake.catalog.analysis_history").fetchall() == []
 
 
 def test_empty_lake(plain: duckdb.DuckDBPyConnection) -> None:
