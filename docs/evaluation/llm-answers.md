@@ -162,6 +162,8 @@ price, and for a repetition the reason that was written down before it.
 Pilot on 2026-12-26, commit `ccdb601`, `claude-haiku-5-5` with medium effort, development questions
 once each, all runs valid. Accuracy as the run gave it, with an explanation around an answer still
 counted as wrong; in brackets the right ones of 14 when the same answers are graded as above.
+A set has 15 questions: 14 count for the accuracy, and the one that has no answer in the data counts
+only for the right refusals.
 
 | Run | Set | Branch | Answers | Accuracy | 95 % interval | Calls (median) | Seconds (median) | USD |
 |---|---|---|---|---|---|---|---|---|
