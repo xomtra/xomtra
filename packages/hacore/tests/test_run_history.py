@@ -163,3 +163,5 @@ def test_a_failed_write_changes_nothing(lake: duckdb.DuckDBPyConnection) -> None
         )
     rows = lake.execute(f"SELECT accepted FROM {LAKE_ALIAS}.catalog.analysis_history").fetchall()
     assert rows == [(1000,)]
+    guard = f"SELECT layer, updated_at FROM {LAKE_ALIAS}.catalog.analysis_guard"
+    assert lake.execute(guard).fetchall() == [(rh.ALL_LAYERS, T0)]

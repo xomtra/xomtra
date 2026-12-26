@@ -244,6 +244,16 @@ def test_a_run_leaves_a_row_in_the_history(plain: duckdb.DuckDBPyConnection) -> 
     assert "layer" not in result.significance
 
 
+def test_a_zero_enters_the_history(plain: duckdb.DuckDBPyConnection) -> None:
+    seed(plain)
+    result = corr.run(plain, params(min_r=0.9999), now=NOW)
+    assert findings(plain) == []
+    rows = plain.execute(
+        "SELECT accepted, tested > 0, series FROM lake.catalog.analysis_history"
+    ).fetchall()
+    assert rows == [(0, True, result.series_used)]
+
+
 def test_empty_lake(plain: duckdb.DuckDBPyConnection) -> None:
     res = corr.run(plain, params(), now=NOW)
     assert res.findings == 0

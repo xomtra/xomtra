@@ -1540,6 +1540,7 @@ def run(
         limit=limit,
         time_zone=params.timezone,
     )
+    # No pair with enough common hours is too little data, not a zero.
     if result.layer is not None and result.layer.tested:
         run_history.record(
             con,
