@@ -41,9 +41,8 @@ compares every row of the result tables and the statistics the tasks report.
   it, because two pull requests can differ only together.
 - **Apart:** the code of the pull request runs in a job of its own, which gets the inputs
   but not the results of the base branch, and without a cache.
-- **Label:** `pr-rules` warns when a file listed under `paths` in the criteria changes
-  without the label `analyzy`; it will fail once the check is a required one. The check
-  itself does not depend on the list.
+- **Label:** `pr-rules` fails when a file listed under `paths` in the criteria changes
+  without the label `analyzy`. The check itself does not depend on the list.
 
 What it does not see: the SQLMesh models that build silver from bronze (the inputs are
 silver tables; `services/ingest/tests/test_transform.py` tests the models), and an

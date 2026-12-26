@@ -79,8 +79,12 @@ API_URL = "https://api.github.com/repos/xomtra/xomtra"
 # The CI of `main` that a release needs (ADR 134): the run of this workflow for the push.
 CI_WORKFLOW = ".github/workflows/ci.yml"
 # Required checks that run only on pull requests, so a commit of `main` has none of them;
-# they passed before the merge. Every other required check must be a job of the CI run.
+# they passed before the merge.
 PR_ONLY_CHECKS = frozenset({"ai-review", "leak-scan", "pr-rules"})
+# Required checks that also run on `main`, but in a workflow of their own: once the ruleset
+# names one, its run for the same commit must be green, too (ADR 145 point 9). Every other
+# required check must be a job of the CI run.
+OWN_WORKFLOW_CHECKS = {"evaluation": ".github/workflows/evaluation.yml"}
 GITHUB_ACTIONS_APP = 15368
 API_MAX_PAGES = 20
 
@@ -547,6 +551,38 @@ def _head() -> str:
     return head.stdout.strip()
 
 
+def _green_jobs(sha: str, workflow: str, what: str) -> tuple[str, set[str]]:
+    """The URL of the newest run of ``workflow`` for the push of ``sha`` to ``main`` and the
+    names of its jobs; a ReleaseError unless the run and each of its jobs is green."""
+    runs = [
+        run
+        for run in _api_pages(
+            f"actions/runs?head_sha={sha}&branch=main&event=push", "workflow_runs"
+        )
+        if (run["path"], run["event"], run["head_branch"], run["head_sha"])
+        == (workflow, "push", "main", sha)
+    ]
+    if not runs:
+        raise ReleaseError(f"no {what} run of main for {sha}: wait for it")
+    run = max(runs, key=lambda r: int(r["id"]))
+    url = str(run["html_url"])
+    if run["status"] != "completed":
+        raise ReleaseError(
+            f"the {what} of main for {sha} has not finished ({run['status']}): {url}"
+        )
+    if run["conclusion"] != "success":
+        raise ReleaseError(
+            f"the {what} of main for {sha} is not green ({run['conclusion']}): {url}"
+        )
+
+    jobs = _api_pages(f"actions/runs/{run['id']}/jobs?filter=latest", "jobs")
+    if red := sorted(
+        f"{j['name']} ({j['conclusion']})" for j in jobs if j["conclusion"] != "success"
+    ):
+        raise ReleaseError(f"jobs of the {what} of main are not green: {', '.join(red)}: {url}")
+    return url, {job["name"] for job in jobs}
+
+
 def _green_run(sha: str) -> str:
     tip = _api("git/ref/heads/main")["object"]["sha"]
     if sha != tip:
@@ -554,28 +590,7 @@ def _green_run(sha: str) -> str:
             f"HEAD is {sha}, the tip of main on GitHub is {tip}: start the release branch "
             "from the current origin/main"
         )
-    runs = [
-        run
-        for run in _api_pages(
-            f"actions/runs?head_sha={sha}&branch=main&event=push", "workflow_runs"
-        )
-        if (run["path"], run["event"], run["head_branch"], run["head_sha"])
-        == (CI_WORKFLOW, "push", "main", sha)
-    ]
-    if not runs:
-        raise ReleaseError(f"no CI run of main for {sha}: wait for it")
-    run = max(runs, key=lambda r: int(r["id"]))
-    url = str(run["html_url"])
-    if run["status"] != "completed":
-        raise ReleaseError(f"the CI of main for {sha} has not finished ({run['status']}): {url}")
-    if run["conclusion"] != "success":
-        raise ReleaseError(f"the CI of main for {sha} is not green ({run['conclusion']}): {url}")
-
-    jobs = _api_pages(f"actions/runs/{run['id']}/jobs?filter=latest", "jobs")
-    if red := sorted(
-        f"{j['name']} ({j['conclusion']})" for j in jobs if j["conclusion"] != "success"
-    ):
-        raise ReleaseError(f"jobs of the CI of main are not green: {', '.join(red)}: {url}")
+    url, names = _green_jobs(sha, CI_WORKFLOW, "CI")
     required = {
         (check["context"], check.get("integration_id"))
         for rule in _api_pages("rules/branches/main")
@@ -584,15 +599,19 @@ def _green_run(sha: str) -> str:
     }
     if not required:
         raise ReleaseError("main has no required checks: its ruleset is off or not readable")
-    green = {job["name"] for job in jobs} | PR_ONLY_CHECKS
+    green = names | PR_ONLY_CHECKS
+    for name, workflow in OWN_WORKFLOW_CHECKS.items():
+        if any(name == context for context, _ in required):
+            green |= _green_jobs(sha, workflow, f"check {name}")[1] & {name}
     if missing := sorted(
         name for name, app in required if name not in green or app not in (None, GITHUB_ACTIONS_APP)
     ):
         raise ReleaseError(
             f"required checks without a green job in the CI of main: {', '.join(missing)}: {url} "
-            "(a check that runs only on pull requests belongs to PR_ONLY_CHECKS)"
+            "(a check that runs only on pull requests belongs to PR_ONLY_CHECKS, one with a "
+            "workflow of its own to OWN_WORKFLOW_CHECKS)"
         )
-    if not any(name.startswith("publish (") for name in green):
+    if not any(name.startswith("publish (") for name in names):
         raise ReleaseError(f"the CI of main has no publish job, so no images: {url}")
     return url
 

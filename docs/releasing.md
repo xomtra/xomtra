@@ -87,7 +87,9 @@ git push origin v0.2.0
   that run. The checks that run only on pull requests (`PR_ONLY_CHECKS` in
   `scripts/release.py`) passed before the merge; a new one has to be added there.
   `prepare` does not read their results: a commit that the maintainer merged past the
-  ruleset is not noticed here.
+  ruleset is not noticed here;
+- once the check `evaluation` is a required one, its own run for the push of that commit
+  (`OWN_WORKFLOW_CHECKS`) has finished and is green in the same way.
 
 When the API cannot be read, redirects or lists fewer runs or jobs than it counts,
 `prepare` stops too; there is no switch to skip the check.
