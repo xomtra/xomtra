@@ -123,11 +123,31 @@ def differences(base: Household, head: Household, criteria: Mapping[str, Any]) -
     return out
 
 
+def public_data(base: Household, head: Household) -> list[str]:
+    """Another default of the correlations or another method: ADR 145 point 16 asks for
+    public data too, which no measurement has yet. Until then such a change stays red."""
+    before, after = _report(base), _report(head)
+    values = {
+        p: (before.get(p, "(none)"), after.get(p, "(none)"))  # None is a value
+        for p in {**before, **after}
+        if p.startswith("settings.correlation")
+    }
+    out = [f"{p}: {old} -> {new}" for p, (old, new) in values.items() if old != new]
+    methods = [
+        {r["method"] for r in side["finding"] if r["finding_type"] == CORRELATION}
+        for side in (base, head)
+    ]
+    if new := methods[1] - methods[0]:
+        out.append(f"method {', '.join(sorted(map(str, new)))}")
+    return out
+
+
 def facts(path: Path) -> tuple[Scorer, Context]:
     """What the formulas know about the entities of a household, read by the base branch."""
     con = duckdb.connect()
     try:
         con.execute(f"ATTACH '{path}' AS lake (READ_ONLY)")
+        con.execute("SET enable_external_access = false")  # the file is data, nothing more
         return actionability.load_scorer(con, "lake"), areas.load_context(con, "lake")
     finally:
         con.close()
@@ -240,6 +260,7 @@ def check(
             raise ev.OutputError(f"{name}: the base branch does not follow itself: {own[0]}")
         lines = [
             *(f"covered by nothing: {t}" for t in differences(own_rows, head[name], criteria)),
+            *(f"needs public data: {t}" for t in public_data(own_rows, head[name])),
             *(f"another formula: {t}" for t in derived(head[name], *known, criteria)),
             *(f"does not add up: {t}" for t in books(head[name])),
         ]
