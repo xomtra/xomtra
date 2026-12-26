@@ -16,6 +16,7 @@ import threading
 import time
 import traceback
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from ipaddress import ip_address
 from pathlib import Path
@@ -36,6 +37,7 @@ from spike.synth.tests.signing import approve
 TOKEN = "token-that-must-stay-here"
 SERVER_TEXT = "text-of-the-server"
 REPORT, DATA = "11111111-2222-3333-4444-555555555555", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+OTHER_REPORT, OTHER_DATA = REPORT.replace("1", "9"), DATA.replace("a", "9")
 QUICK = Limits(seconds=5, wait=0.0, tries=1)
 
 
@@ -149,8 +151,10 @@ SQL = "SELECT 1"
 APPROVED = approve({THINGS.report: SQL})
 
 
-def listing() -> list[Any]:
-    return [{"reportName": THINGS.report, "guid": REPORT}]
+def listing(*names: Any, guids: tuple[Any, ...] = (REPORT, OTHER_REPORT)) -> dict[str, Any]:
+    """The list of reports as the server gives it."""
+    listed = [{"reportName": n, "guid": g} for n, g in zip(names or [THINGS.report], guids)]  # noqa: B905
+    return {"reports": listed, "userHistory": []}
 
 
 def definition(report: str = REPORT) -> dict[str, Any]:
@@ -223,7 +227,7 @@ def test_nothing_but_the_expected_requests_leaves_the_connector(
     assert lines == [
         *look_up,
         f"GET /base/datasets/{DATA}/data?{query.format(0)} HTTP/1.1",
-        f"GET /base/datasets/{DATA}/data?{query.format(4)} HTTP/1.1",
+        f"GET /base/datasets/{DATA}/data?{query.format(2)} HTTP/1.1",
         *look_up,  # still the same report
     ]
     for request in requests:
@@ -477,19 +481,18 @@ def test_the_size_limit_is_exact(tls: tuple[Path, ssl.SSLContext]) -> None:
 
 
 def test_a_whole_pull_has_a_size_and_a_time(tls: tuple[Path, ssl.SSLContext]) -> None:
-    """Six answers of one row each, none of them too large or too slow."""
+    """Five answers of two rows each, none of them too large or too slow."""
 
     def script(connection: ssl.SSLSocket, target: str) -> None:
         time.sleep(0.2)
-        part = ROWS[number(target, "offset") :][:1]
-        connection.sendall(reply(page(target, ROWS, records=part)))
+        connection.sendall(reply(page(target, ROWS)))
 
-    size = len(json.dumps(page("?offset=0&limit=1", ROWS)))
+    size = len(json.dumps(page("?offset=0&limit=2", ROWS)))
     with serve(tls[1], data_only(script)) as (url, requests):
-        assert client(url, tls).pull(THINGS).rows == ROWS
+        assert client(url, tls, Limits(seconds=5, tries=1, page_rows=2)).pull(THINGS).rows == ROWS
         for limits in (
-            Limits(seconds=5, tries=1, pull_bytes=3 * size),
-            Limits(seconds=5, tries=1, pull_seconds=0.5),
+            Limits(seconds=5, tries=1, page_rows=2, pull_bytes=3 * size),
+            Limits(seconds=5, tries=1, page_rows=2, pull_seconds=0.5),
         ):
             requests.clear()
             with pytest.raises(SourceError, match="pull"):
@@ -659,7 +662,7 @@ def test_random_damage_gives_an_error_or_rows_of_the_contract(
     "change",
     [
         {"failures": {SERVER_TEXT: SERVER_TEXT}},
-        {"totalRecordCount": 5},
+        {"totalRecordCount": 4},
         {"totalRecordCount": True},
         {"totalRecordCount": 6.0},
         {"totalRecordCount": -1},
@@ -701,14 +704,27 @@ def test_a_count_that_is_none_is_not_a_short_report(
         assert len(requests) <= 4  # an empty page is not asked for again and again
 
 
-def test_a_report_that_grows_between_the_pages_is_refused(
+def test_a_report_that_grows_between_the_pages_is_read_to_its_new_end(
     tls: tuple[Path, ssl.SSLContext],
 ) -> None:
     def script(connection: ssl.SSLSocket, target: str) -> None:
-        count = 6 if number(target, "offset") else 5
-        connection.sendall(reply(page(target, ROWS, totalRecordCount=count)))
+        connection.sendall(reply(page(target, ROWS if number(target, "offset") else ROWS[:5])))
 
-    with serve(tls[1], data_only(script)) as (url, _), pytest.raises(SourceError, match="changed"):
+    with serve(tls[1], data_only(script)) as (url, _):
+        pull = client(url, tls, Limits(seconds=5, tries=1, page_rows=3)).pull(THINGS)
+    assert pull.rows == ROWS
+
+
+@pytest.mark.parametrize("lost", [0, 1, 3, 5])
+def test_a_page_with_a_row_less_than_the_server_counts_is_refused(
+    tls: tuple[Path, ssl.SSLContext], lost: int
+) -> None:
+    def script(connection: ssl.SSLSocket, target: str) -> None:
+        body = page(target, ROWS)
+        body["records"] = [r for r in body["records"] if r != ROWS[lost]]
+        connection.sendall(reply(body))
+
+    with serve(tls[1], data_only(script)) as (url, _), pytest.raises(SourceError, match="missing"):
         client(url, tls, Limits(seconds=5, tries=1, page_rows=3)).pull(THINGS)
 
 
@@ -729,6 +745,28 @@ def test_a_row_that_moves_between_the_pages_is_not_lost(
         except SourceError:
             return
     assert pull.rows in (ROWS, after)
+
+
+def test_a_row_that_is_there_twice_in_one_page_is_refused(
+    tls: tuple[Path, ssl.SSLContext],
+) -> None:
+    text, asked = refused(tls, lambda t: page(t, [ROWS[0], *ROWS]) if "/data?" in t else good(t))
+    assert text == "things: a key is there twice or not in its order"
+    assert asked == 1
+
+
+def test_the_limit_of_rows_is_for_all_pages_together(tls: tuple[Path, ssl.SSLContext]) -> None:
+    """No page counts more than six rows, but one went and another came in between."""
+    after = [*ROWS[1:], {"id": 7, "label": "thing 7", "size": 3.5}]
+
+    def script(connection: ssl.SSLSocket, target: str) -> None:
+        connection.sendall(reply(page(target, after if number(target, "offset") else ROWS)))
+
+    limits = Limits(seconds=5, tries=1, page_rows=4, rows=7)
+    with serve(tls[1], data_only(script)) as (url, _):
+        assert client(url, tls, limits).pull(THINGS).rows == [*ROWS, after[-1]]
+        with pytest.raises(SourceError, match="more rows than allowed"):
+            client(url, tls, replace(limits, rows=6)).pull(THINGS)
 
 
 def test_pages_without_the_id_of_their_run_are_not_joined(
@@ -786,7 +824,7 @@ def test_no_other_path_comes_from_a_guid_of_the_server(
     def script(connection: ssl.SSLSocket, target: str) -> None:
         if target.endswith("/reports"):
             guid = value if where == "report" else REPORT
-            connection.sendall(reply([{"reportName": THINGS.report, "guid": guid}]))
+            connection.sendall(reply(listing(guids=(guid,))))
         else:
             connection.sendall(reply(pages(sets)))
 
@@ -800,7 +838,6 @@ def test_no_other_path_comes_from_a_guid_of_the_server(
 
 
 OTHER_SQL = "SELECT text_of_the_server"
-OTHER_REPORT, OTHER_DATA = REPORT.replace("1", "9"), DATA.replace("a", "9")
 
 
 def item(sql: Any = SQL, dataset: str = DATA) -> dict[str, Any]:
@@ -817,7 +854,7 @@ def refused(tls: tuple[Path, ssl.SSLContext], answer: Callable[[str], Any]) -> t
     """No row came: the error and how many times the server was asked for data."""
     with serve(tls[1], lambda c, t: c.sendall(reply(answer(t)))) as (url, requests):
         with pytest.raises(SourceError) as err:
-            client(url, tls, Limits(seconds=5, tries=1, page_rows=3)).pull(THINGS)
+            client(url, tls, Limits(seconds=5, tries=1, page_rows=4)).pull(THINGS)
         asked = sum("/data?" in request for request in requests)
     text = "".join(traceback.format_exception(err.value))
     for secret in (OTHER_SQL, DATA, OTHER_DATA, REPORT, TOKEN, url):
@@ -886,7 +923,7 @@ def test_no_data_is_asked_for_without_exactly_the_approved_sql(
 def test_a_report_is_found_only_by_its_exact_name_and_only_once(
     tls: tuple[Path, ssl.SSLContext], names: list[Any]
 ) -> None:
-    listed = [{"reportName": n, "guid": g} for n, g in zip(names, (REPORT, OTHER_REPORT))]  # noqa: B905
+    listed = listing(*names) if names else {"reports": []}
     text, asked = refused(tls, lambda t: listed if t.endswith("/reports") else good(t))
     count = 2 if len(names) == 2 else 0
     assert text == f"things_report: {count} reports with this name, expected one"
@@ -923,8 +960,8 @@ CHANGED: dict[str, tuple[Any, Any]] = {
     "other dataset": (listing(), pages([item(dataset=OTHER_DATA)])),
     "one more dataset": (listing(), pages([item(), item(OTHER_SQL, OTHER_DATA)])),
     "no sql": (listing(), pages([{"guid": DATA, "dataSet": {"dataSetGuid": DATA}}])),
-    "gone": ([], pages([item()])),
-    "one more report": ([*listing(), *listing()], pages([item()])),
+    "gone": ({"reports": []}, pages([item()])),
+    "one more report": (listing(THINGS.report, THINGS.report), pages([item()])),
     "no list": ({"errorMessage": SERVER_TEXT}, pages([item()])),
     "no definition": (listing(), {"errorMessage": SERVER_TEXT}),
 }
@@ -1061,7 +1098,7 @@ def test_another_report_with_the_same_dataset_is_another_report(
         if "/data?" in target:
             read.append(target)
         if target.endswith("/reports") and read:
-            return [{"reportName": THINGS.report, "guid": OTHER_REPORT}]
+            return listing(guids=(OTHER_REPORT,))
         return good(target)
 
     text, asked = refused(tls, answer)
