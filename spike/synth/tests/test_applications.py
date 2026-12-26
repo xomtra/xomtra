@@ -5,7 +5,6 @@ from collections import Counter, defaultdict
 import pytest
 
 from spike.synth import Row, Shape, Tables, make, make_cmdb, make_commcell
-from spike.synth.applications import groups
 
 GRACE_HOURS = 12
 
@@ -96,15 +95,3 @@ def test_the_smallest_shape_works() -> None:
     made = make(Shape(clients=40, days=21))
     assert made["cmdb"]["applications"]
     assert len(made["cmdb"]["applications"]) == len(made["truth"]["applications"])
-
-
-def test_a_server_that_waits_for_a_person_is_not_known(
-    made: dict[str, Tables], shape: Shape
-) -> None:
-    """A second active CI of a linked server: no link and no finding, so nobody knows (ADR 152)."""
-    linked = {link["ci_id"] for link in made["truth"]["links"]}
-    one = next(i for i in made["cmdb"]["items"] if i["ci_id"] in linked and "fqdn" in i)
-    cmdb = made["cmdb"] | {"items": [*made["cmdb"]["items"], one | {"ci_id": "CI999999"}]}
-    found = groups(shape, made["commcell"], cmdb, made["truth"])
-    assert "CI999999" in found["unsure"]
-    assert "CI999999" not in found["bad"]

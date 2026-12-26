@@ -42,7 +42,7 @@ SURE = 3
 MACROS = r"""
 CREATE OR REPLACE TEMP MACRO clean(t) AS nullif(rtrim(trim(
     regexp_replace(lower(nfc_normalize(t)), '[\s\p{Z}]+', ' ', 'g')), '.'), '');
-CREATE OR REPLACE TEMP MACRO is_address(t) AS regexp_full_match(t, '[0-9.]+|.*:.*:.*');
+CREATE OR REPLACE TEMP MACRO is_address(t) AS regexp_full_match(t, '[0-9./]+|.*:.*:.*');
 CREATE OR REPLACE TEMP MACRO full_name(t) AS
     CASE WHEN regexp_full_match(t, '[^ .]+[.][^ ]+') AND NOT is_address(t)
         AND NOT starts_with(t, 'localhost.') THEN t END;

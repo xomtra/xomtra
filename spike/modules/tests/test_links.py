@@ -10,6 +10,8 @@ import pytest
 
 from spike.modules.links import link, reconcile
 from spike.synth import Shape, make
+from spike.synth.applications import groups
+from spike.synth.independent import plant
 
 
 @pytest.fixture
@@ -38,18 +40,22 @@ def pairs(found: list[dict[str, Any]], state: str) -> set[tuple[int, str]]:
     return {(r["client_id"], r["ci_id"]) for r in found if r["state"] == state}
 
 
+def load(db: duckdb.DuckDBPyConnection, folder: Path, data: dict[str, Any]) -> None:
+    for name, rows in (
+        ("clients", data["commcell"]["clients"]),
+        ("items", data["cmdb"]["items"]),
+    ):
+        file = folder / f"{name}.json"
+        file.write_text("\n".join(map(json.dumps, rows)))
+        db.execute(f"CREATE TABLE {name} AS SELECT * FROM read_json('{file}', sample_size=-1)")
+
+
 @pytest.mark.parametrize("seed", range(1, 9))
 def test_planted_links_and_differences(
     db: duckdb.DuckDBPyConnection, tmp_path: Path, seed: int
 ) -> None:
     data = make(Shape(seed=seed))
-    for name, rows in (
-        ("clients", data["commcell"]["clients"]),
-        ("items", data["cmdb"]["items"]),
-    ):
-        file = tmp_path / f"{name}.json"
-        file.write_text("\n".join(map(json.dumps, rows)))
-        db.execute(f"CREATE TABLE {name} AS SELECT * FROM read_json('{file}', sample_size=-1)")
+    load(db, tmp_path, data)
     truth = data["truth"]
     by_address = {(t["client_id"], t["ci_id"]) for t in truth["links"] if t["key"] == "ip"}
     everything = {(t["client_id"], t["ci_id"]) for t in truth["links"]}
@@ -323,6 +329,7 @@ def test_two_clients_that_nothing_tells_apart(db: duckdb.DuckDBPyConnection) -> 
         # What every machine can have proves nothing.
         (client(1, "localhost.example.org"), item("A", "localhost.example.org"), "none"),
         (client(1, "localhost"), item("A", "LOCALHOST"), "none"),
+        (client(1, "192.0.2.5/24"), item("A", "192.0.2.5/24"), "none"),  # an address is no name
         (client(1, "a", "127.0.0.1"), item("A", "b", "127.0.0.1"), "none"),
         (client(1, "a", "::1"), item("A", "b", "0:0:0:0:0:0:0:1"), "none"),
         (client(1, "a", "fe80::1"), item("A", "b", "fe80::1"), "none"),
@@ -352,3 +359,26 @@ def test_the_address_of_a_linked_server_does_not_hide_that_one_is_missing(
     linked, proposed, found = tell(db, clients, [item("A", HOST, IP)])
     assert (linked, proposed) == ({(1, "A")}, set())
     assert found == [("client_without_ci", 2, None, None)]
+
+
+@pytest.mark.parametrize("seed", range(1, 4))
+def test_a_second_ci_waits_for_a_person_in_the_rule_and_in_the_truth(
+    db: duckdb.DuckDBPyConnection, tmp_path: Path, seed: int
+) -> None:
+    """The generator and the rule say the same of it, each on its own (ADR 152)."""
+    shape = Shape(seed=seed)
+    data = make(shape, plant)
+    truth, items = data["truth"], data["cmdb"]["items"]
+    linked = {t["ci_id"] for t in truth["links"]}
+    planted = {(f["kind"], f.get("client_id"), f.get("ci_id")) for f in truth["findings"]}
+    # In the planted data nobody waits: each server without a link is a finding.
+    for ci in items:
+        if ci["status"] == "active" and ci["backup_required"] and ci["ci_id"] not in linked:
+            assert ("ci_without_backup", None, ci["ci_id"]) in planted
+    sure = linked - {ci for _, _, ci in planted}  # its address is the one of the client
+    one = next(i for i in items if i["ci_id"] in sure and "fqdn" in i)
+    items.append(one | {"ci_id": "CI999999", "ip": None})
+    assert "CI999999" in groups(shape, data["commcell"], data["cmdb"], truth)["unsure"]
+    load(db, tmp_path, data)
+    assert "CI999999" in {ci for _, ci in pairs(link(db), "proposed")}
+    assert {(f["kind"], f["client_id"], f["ci_id"]) for f in reconcile(db)} == planted
