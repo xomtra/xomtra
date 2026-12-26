@@ -31,6 +31,7 @@ from hacore import (
     lake,
     maintenance,
     memory,
+    run_history,
     weather,
 )
 from hacore.client import HAClient
@@ -507,6 +508,7 @@ def find_correlations(
                 estimate_mib=choice.estimate_mib,
                 safe_mib=choice.safe_mib,
                 over_safe_limit=choice.over_safe_limit,
+                slot=run_history.slot_of(days, windows),
             )
             result = correlations.run(con, params, limit=limit)
             out.append({**result.as_dict(), "window": choice.as_dict()})

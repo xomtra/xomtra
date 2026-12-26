@@ -283,6 +283,7 @@ files = [
   "hacore/rules/usefulness-rubric.cs.toml",
   "hacore/rules/usefulness-rubric.de.toml",
   "hacore/rules/usefulness-rubric.toml",
+  "hacore/run_history.py",
   "hacore/secrets_init.py",
   "hacore/secretstore.py",
   "hacore/significance.py",
@@ -328,6 +329,8 @@ clients = [
 ]
 tables = [
   "active_change",
+  "analysis_guard",
+  "analysis_history",
   "analysis_run",
   "answer_set",
   "answer_set_version",
