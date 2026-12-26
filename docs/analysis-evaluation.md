@@ -666,8 +666,8 @@ accepted (before the limit of stored findings), the smallest q-value and the fit
 distribution. It holds counts only, no entity names. A run without enough data leaves no row.
 
 `catalog.analysis_guard` keeps the usual number of accepted findings (the median of the last 7
-runs) and since when the runs accept at most a tenth of it. It is stored apart, so deleting old
-rows or a long outage does not lose it. Nothing shows it yet, and no finding depends on it.
+runs) and since when the runs accept at most a tenth of it. Deleting old rows does not lose it.
+Nothing shows it yet, and no finding depends on it.
 
 ## Low-power indicator (ADR 067)
 

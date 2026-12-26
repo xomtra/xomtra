@@ -314,8 +314,7 @@ class CorrelationResult:
     period_end: datetime | None = None
     notes: list[str] = field(default_factory=list)
     significance: dict[str, Any] = field(default_factory=dict)
-    # The run for the history (ADR 165 part C); not part of the report.
-    layer: run_history.Layer | None = None
+    layer: run_history.Layer | None = None  # for the history (ADR 165), not in the report
     # Low-power indicator (ADR 067), without entity names.
     confidence: dict[str, Any] = field(default_factory=dict)
 

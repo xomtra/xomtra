@@ -41,11 +41,10 @@ PREVIOUS = "previous"  # of another version, window or thresholds
 # calculation that moves the counts: the reference then starts again.
 CALCULATION = {"correlation": 1, "anomaly": 1, "change_point": 1}
 
-# The longest window of a type, and a shorter one configured next to it: they are
-# separate series of runs, also when the memory budget changes the longest window.
+# Separate series of runs: the longest window, also when the memory budget changes it, and
+# a shorter one configured next to it.
 MAIN = "main"
 CONFIGURED = "configured"
-
 ALL_LAYERS = 0
 
 HISTORY_COLUMNS = """
