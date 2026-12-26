@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 
+import duckdb
 import pytest
 from pydantic import SecretStr
 
@@ -327,3 +328,17 @@ def test_confirmed_drops_are_read_and_a_missing_store_confirms_nothing(
     monkeypatch.setattr(analysis_store, "_query", lambda *_a: [row])
     (ack,) = analysis_store.load_drop_acknowledgements(none)
     assert (ack.finding_type, ack.slot, ack.layer, ack.run_at) == row
+
+
+def test_a_confirmation_that_cannot_be_applied_does_not_stop_the_analysis(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from xomtra_ingest import tasks
+
+    def broken(*_a: object, **_k: object) -> int:
+        raise duckdb.IOException("disk full")
+
+    monkeypatch.setattr(tasks.run_history, "apply_acknowledgements", broken)
+    with duckdb.connect() as con:
+        tasks._acknowledge(con, IngestSettings(ops_pg_password=SecretStr("")))
+    assert "not applied" in caplog.text

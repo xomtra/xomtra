@@ -54,19 +54,30 @@ class DropStore(Protocol):
 
 
 def current_drops(data: DataAccess) -> list[Drop]:
-    """The last run of every kind, when it is suspect (trusted, fixed SQL)."""
+    """The last run of every kind, when it is suspect (trusted, fixed SQL). A kind that
+    stopped a week before the last run of all is no longer analysed (a window removed from
+    the settings) and does not warn."""
     with data.trusted_cursor() as cur:
         try:
             cur.execute(
                 "SELECT h.finding_type, h.slot, h.layer, h.run_at, h.window_days, h.accepted, "
                 "h.reference, g.suspect_since FROM ("
-                "SELECT * FROM lake.catalog.analysis_history QUALIFY row_number() OVER ("
+                "SELECT *, max(run_at) OVER () AS newest "
+                "FROM lake.catalog.analysis_history QUALIFY row_number() OVER ("
                 "PARTITION BY finding_type, slot, layer ORDER BY run_at DESC) = 1) h "
                 "LEFT JOIN lake.catalog.analysis_guard g USING (finding_type, slot, layer) "
-                "WHERE h.suspect ORDER BY h.finding_type, h.slot DESC, h.layer"
+                "WHERE h.suspect AND h.run_at > h.newest - INTERVAL 7 DAY "
+                "ORDER BY h.finding_type, h.slot DESC, h.layer"
             )
-        except duckdb.CatalogException:  # no nightly analysis since the upgrade yet
-            return []
+        except duckdb.CatalogException:
+            # Neither table: the lake is not migrated yet. One alone is a broken history.
+            tables = cur.execute(
+                "SELECT count(*) FROM duckdb_tables() WHERE database_name = 'lake' AND "
+                "table_name IN ('analysis_history', 'analysis_guard')"
+            ).fetchone()
+            if tables == (0,):
+                return []
+            raise
         return [Drop(*r) for r in cur.fetchall()]
 
 

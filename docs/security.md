@@ -442,12 +442,12 @@ text of the admin pass it only as a parameter (`test_text_of_the_admin_is_a_para
 `test_every_admin_read_that_takes_text_is_above`).
 
 The confirmation that far fewer findings than usual are right (ADR 165) is an action of the
-administrator role in the admin GUI only; no MCP tool offers it
-(`test_admin_drops.py`, `test_authz_matrix_admin.py`). The GUI does not write to the lake: it
-adds a row to `analysis.drop_acknowledgement` (no change, no deletion) after the audit record
-`admin:drop_acknowledge`. The ingest may only call
-`analysis.current_drop_acknowledgements()`, which names the run; the count comes from the
-lake, so a row cannot set another one, and no finding changes.
+administrator role in the admin GUI only; no MCP tool offers it (`test_admin_drops.py`,
+`test_authz_matrix_admin.py`). The GUI does not write to the lake: it adds a row to
+`analysis.drop_acknowledgement` (no change, no deletion) after the audit record
+`admin:drop_acknowledge`; when the row cannot be stored, a second record says so. The
+ingest may only call `analysis.current_drop_acknowledgements()`, which names the run; the
+count comes from the lake, so a row cannot set another one, and no finding changes.
 
 ## 5. Audit (ADR 040)
 

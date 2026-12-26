@@ -520,10 +520,15 @@ def find_correlations(
 
 
 def _acknowledge(con: duckdb.DuckDBPyConnection, s: IngestSettings) -> None:
-    """Before a run: the drops an administrator confirmed (ADR 165 part C)."""
-    applied = run_history.apply_acknowledgements(
-        con, analysis_store.load_drop_acknowledgements(s), now=datetime.now(UTC)
-    )
+    """Before a run: the drops an administrator confirmed (ADR 165 part C). When it fails,
+    the analysis still runs and the warning stays."""
+    try:
+        applied = run_history.apply_acknowledgements(
+            con, analysis_store.load_drop_acknowledgements(s), now=datetime.now(UTC)
+        )
+    except duckdb.Error:
+        logger.exception("Confirmed drops of the findings not applied")
+        return
     if applied:
         logger.info("Confirmed drops of the findings applied: %d", applied)
 

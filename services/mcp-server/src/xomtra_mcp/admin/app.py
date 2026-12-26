@@ -1948,7 +1948,7 @@ class AdminApp:
     async def _drops(self) -> str:
         """Runs with far fewer findings than usual (ADR 165 part C)."""
         if self.data is None:
-            return ""
+            return drops_html(None, can_confirm=False)
         done: list[Acknowledged] = []
         if self.analysis is not None:
             # Without the store the warning stays: it may be confirmed, but nobody knows.
@@ -1971,7 +1971,10 @@ class AdminApp:
             )
 
         form = await self._form(request)
-        if self.analysis is None or self.data is None or form.get("confirm") != "1":
+        unavailable = "Not saved: the settings store or audit is unavailable."
+        if self.analysis is None or self.data is None:
+            return await refused(unavailable, 503)
+        if form.get("confirm") != "1":
             return await refused("Tick the box to confirm.", 400)
         gone = "Nothing changed: the warning ended or somebody confirmed it already."
         reason = form.get("reason", "")[:200] or None
@@ -1982,14 +1985,25 @@ class AdminApp:
                 return await refused(gone, 409)
             args = {**asdict(drop), "reason": reason}
             args |= {k: v.isoformat() for k, v in args.items() if isinstance(v, datetime)}
-            # The audit first: no confirmation without its record.
+            # The audit first: no confirmation without its record. A second record says that
+            # nothing was stored.
             await self._audit("drop_acknowledge", user, arguments=args)
-            if not await asyncio.to_thread(
-                self.analysis.acknowledge_drop, drop, by=user.get("username"), reason=reason
-            ):
+            error: str | None = "store"
+            try:
+                stored = await asyncio.to_thread(
+                    self.analysis.acknowledge_drop, drop, by=user.get("username"), reason=reason
+                )
+                error = None if stored else "already confirmed"
+            finally:
+                if error is not None:
+                    with suppress(AuditError):
+                        await self._audit(
+                            "drop_acknowledge", user, outcome="error", arguments=args, error=error
+                        )
+            if not stored:
                 return await refused(gone, 409)
         except (SettingsStoreError, AuditError, duckdb.Error):
-            return await refused("Not saved: the settings store or audit is unavailable.", 503)
+            return await refused(unavailable, 503)
         return RedirectResponse(f"{prefix()}/", status_code=303)
 
     async def finding_dismiss(self, request: Request, user: dict[str, Any]) -> Response:
@@ -2341,7 +2355,8 @@ class AdminApp:
 
     async def _form(self, request: Request, limit: int = 10_000) -> dict[str, str]:
         raw = (await request.body())[:limit].decode(errors="replace")
-        return {k: v[0].strip() for k, v in parse_qs(raw).items() if v}
+        # Postgres cannot store a NUL.
+        return {k: v[0].replace("\0", "").strip() for k, v in parse_qs(raw).items() if v}
 
     async def token_issue(self, request: Request, user: dict[str, Any]) -> Response:
         refused = self._tokens_only(user, "AI assistants")

@@ -6,6 +6,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import duckdb
@@ -14,7 +15,7 @@ import pytest
 
 from hacore import migrations as mig
 from hacore import run_history as rh
-from hacore.lake import LAKE_ALIAS
+from hacore.lake import LAKE_ALIAS, connect_local
 from xomtra_mcp.admin.analysis import (
     MemorySettingsStore,
     PostgresSettingsStore,
@@ -24,6 +25,9 @@ from xomtra_mcp.admin.app import AdminApp
 from xomtra_mcp.admin.config import AdminSettings
 from xomtra_mcp.admin.drops import Drop, open_drops
 from xomtra_mcp.audit import AuditError, MemoryAuditSink
+from xomtra_mcp.data import DataAccess
+
+from .conftest import EXT, _seed
 
 BASE = "https://xomtra.lan"
 ORIGIN = {"origin": BASE}
@@ -211,6 +215,77 @@ async def test_a_lost_state_does_not_hide_the_warning(
     lake.con.execute("DELETE FROM lake.catalog.analysis_guard")
     async with client_for(house) as client:
         assert TITLE in (await client.get("/admin/")).text
+
+
+async def test_the_real_overview_shows_the_warning_and_the_refusals(tmp_path: Path) -> None:
+    """The whole page over a DuckLake, without the short overview of the tests above."""
+    where = str(tmp_path / "c.ducklake"), str(tmp_path / "data") + "/"
+    _seed(*where)
+    con = connect_local(*where, extension_dir=EXT)
+    store, audit = MemorySettingsStore(), MemoryAuditSink()
+
+    def night(day: int, accepted: int) -> None:
+        rh.record(
+            con,
+            [rh.Layer(accepted)],
+            finding_type="change_point",
+            window_days=90,
+            thresholds={},
+            now=T0 + timedelta(days=day),
+            alias=LAKE_ALIAS,
+        )
+
+    def overview() -> tuple[DataAccess, httpx2.AsyncClient]:
+        data = DataAccess.local(*where, extension_dir=EXT, timezone="UTC")
+        app = AdminApp(
+            AdminSettings(auth_mode="none", base_url=BASE), data=data, audit=audit, analysis=store
+        )
+        transport = httpx2.ASGITransport(app=app.build())
+        return data, httpx2.AsyncClient(transport=transport, base_url=BASE)
+
+    try:
+        for day in range(5):
+            night(day, 40)
+        night(5, 0)
+    finally:
+        con.close()
+    data, client = overview()
+    try:
+        async with client:
+            page = (await client.get("/admin/")).text
+            assert page.index(TITLE) < page.index("Current findings")
+            (form,) = re.findall(rf"<form[^>]*action='{PATH}'.*?</form>", page, re.DOTALL)
+            sent = fields(form)
+            refused = await client.post(PATH, data=sent, headers=ORIGIN)
+            assert refused.status_code == 400
+            assert "Tick the box" in refused.text
+            assert TITLE in refused.text
+            sent["confirm"] = "1"
+            done = await client.post(PATH, data=sent, headers=ORIGIN)
+            assert done.status_code == 303
+            again = await client.post(PATH, data=sent, headers=ORIGIN)
+            assert again.status_code == 409
+            assert "Nothing changed" in again.text
+            assert TITLE not in again.text
+    finally:
+        data.close()
+
+
+async def test_a_missing_table_or_lake_is_said() -> None:
+    lake, store, audit = Lake(), MemorySettingsStore(), MemoryAuditSink()
+    lake.night(0, 1000)
+    async with client_for((lake, store, audit)) as client:
+        lake.con.execute("DROP TABLE lake.catalog.analysis_history")
+        assert "cannot be read" in (await client.get("/admin/")).text
+    app = AdminApp(
+        AdminSettings(auth_mode="none", base_url=BASE), data=None, audit=audit, analysis=None
+    )
+    assert "cannot be read" in await app._drops()
+    transport = httpx2.ASGITransport(app=app.build())
+    async with httpx2.AsyncClient(transport=transport, base_url=BASE) as client:
+        refused = await client.post(PATH, data={"confirm": "1"}, headers=ORIGIN)
+        assert refused.status_code == 503
+    assert [r for r in audit.records if r.tool == "admin:drop_acknowledge"] == []
 
 
 def test_the_store_in_postgres_keeps_a_confirmation_once() -> None:
