@@ -2,8 +2,10 @@ name: Gate β memory
 
 # Gate β point 3 (ADR 125 point 6): the whole nightly job `catalog_daily` without running
 # out of memory, the add-on on an emulated 4 GB host and compose with its default limits
-# on an emulated 8 GB host, over the synthetic household `power_user` (1,000 series,
-# 365 days), three consecutive nights per edition; also the memory outside the analysis
+# on an emulated 8 GB host, consecutive nights per edition and load (ADR 164 point 8):
+# eight of a large installation (load a), three of the synthetic household `power_user` with
+# 1,000 series x 365 days (load b), and one of load a with twice the states, for the record
+# (growth); also the memory outside the analysis
 # that the provisional reserves of ADR 125 point 7c must cover. Images of this commit,
 # synthetic data only (scripts/ci/gate-beta-memory.sh). The result goes with its commit
 # into docs/analysis-evaluation.md.
@@ -17,14 +19,14 @@ on:
   workflow_dispatch:
     inputs:
       series:
-        description: Series of the household
+        description: Series of the household of load b
         default: "1000"
       days:
-        description: Days of history
+        description: Days of history of load b
         default: "365"
       runs:
-        description: Consecutive nights per edition
-        default: "3"
+        description: Consecutive nights per edition (empty = 8 of load a, 3 of load b)
+        default: ""
 
 permissions: {}
 
@@ -34,7 +36,7 @@ concurrency:
 
 jobs:
   measure:
-    name: gate β3 (${{ matrix.edition }})
+    name: gate β3 (${{ matrix.edition }}, ${{ matrix.load }})
     runs-on: ubuntu-26.04
     timeout-minutes: 340
     permissions:
@@ -43,11 +45,14 @@ jobs:
       fail-fast: false
       matrix:
         edition: [addon, compose]
+        load: [a, b, growth]
     env:
       SERIES: ${{ inputs.series || '1000' }}
       DAYS: ${{ inputs.days || '365' }}
-      RUNS: ${{ inputs.runs || '3' }}
-      OUT: gate-beta-memory-${{ matrix.edition }}
+      # Load a longer than the criteria ask: a peak that climbs from night to night shows.
+      RUNS: ${{ matrix.load == 'growth' && '1' || inputs.runs || matrix.load == 'a' && '8' || '3' }}
+      LOAD: ${{ matrix.load }}
+      OUT: gate-beta-memory-${{ matrix.edition }}-${{ matrix.load }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
