@@ -122,7 +122,7 @@ def test_truth_of_every_case_follows_from_the_tables(planted: Any) -> None:
             ip = meaning("ip", client["ip"])
             same_name = [i for i in same_name if meaning("ip", i["ip"]) == ip]
         if len(rivals) > 1:
-            continue  # a person decides
+            continue  # a person decides: in neither ``right`` nor ``expected``, compared below
         (item,) = same_name
         assert item["ci_id"] == case["ci_id"]
         right.add((client["client_id"], item["ci_id"], LINKED[case["kind"]]))
@@ -175,9 +175,9 @@ def test_nothing_else_resembles_a_case(planted: Any) -> None:
     for case in cases:
         client, kind = clients[case["client_id"]], case["kind"]
         copies = {"address_decides": 2, "same_number_other_role": 0}.get(kind, 1)
-        assert full[client["host_name"]] == copies
+        assert full[client["host_name"].casefold()] == copies
         own = 0 if kind == "cloned_client" and "ci_id" not in case else copies
-        assert names[client["display_name"]] == own
+        assert names[client["display_name"].casefold()] == own
         assert client_ips[meaning("ip", client["ip"])] == 1
         assert ips[meaning("ip", client["ip"])] == (1 if kind in LINKED else 0)
         if "ci_id" in case and kind not in LINKED:
@@ -185,7 +185,7 @@ def test_nothing_else_resembles_a_case(planted: Any) -> None:
             assert ips[meaning("ip", item["ip"])] == 1
             assert client_ips[meaning("ip", item["ip"])] == 0
             if kind == "same_number_other_role":
-                assert full[item["fqdn"]] == names[item["name"]] == 1
+                assert full[item["fqdn"].casefold()] == names[item["name"].casefold()] == 1
                 assert item["name"] not in {c["display_name"] for c in clients.values()}
 
 

@@ -4,6 +4,10 @@ The author of this file has not seen the rule that links a client with a configu
 (CI), nor how the generator plants its own faults, nor how the first trial ended. The kinds
 of that trial are in ``development_faults.py``; none of them is repeated here. Every case
 starts from a pair without any fault, so what the generator planted stays as it is.
+
+What is true about a case, also where the address decides, comes from the description of the
+data the author was given. ``spike/evaluation/independent.py`` holds the questions of the same
+independent part, not the rule.
 """
 
 import ipaddress

@@ -326,6 +326,7 @@ def test_both_ways_know_the_same_servers(world: Any) -> None:
     """Of all CIs, not only of those that a question names.
 
     Where a full name fits several active CIs or several clients, only the address decides.
+    Both ways belong to the questions; the rule for links takes no part in this test.
     """
     shape, made, second = world
     sql = """select ci_id, client_id from
