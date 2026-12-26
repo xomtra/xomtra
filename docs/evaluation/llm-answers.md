@@ -1,6 +1,6 @@
 # Evaluation of the answers of a language model
 
-Status: **criteria open, nothing measured yet.** ADR 138 (accepted 2026-12-23) decides the
+Status: **criteria frozen, only the pilot is measured yet.** ADR 138 (accepted 2026-12-23) decides the
 method and the thresholds, ADR 166 (accepted 2026-12-24) that the gate of the spike is
 measured on synthetic data for the backup server and the CMDB. The criteria are in
 [`llm-answers-criteria.yaml`](llm-answers-criteria.yaml), the code is in
