@@ -127,7 +127,7 @@ def backup_counts(data: Data) -> None:
         number=len(jobs),
     )
     week = data.rng.choice(data.weeks)
-    jobs = [j for j in data.in_week(data.jobs, week) if j["plan_id"] == plan["plan_id"]]
+    jobs = [j for j in completed(data.in_week(data.jobs, week)) if j["plan_id"] == plan["plan_id"]]
     data.add(
         1,
         plan["name"],

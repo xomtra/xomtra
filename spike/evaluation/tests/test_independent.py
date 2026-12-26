@@ -16,8 +16,8 @@ from typing import Any
 import duckdb
 import pytest
 
-from spike.evaluation.independent import questions
-from spike.evaluation.questions import Question, grade
+from spike.evaluation.independent import Servers, questions
+from spike.evaluation.questions import Question, Reply, grade
 from spike.synth import Shape, Tables, make
 from spike.synth.independent import plant
 
@@ -80,7 +80,7 @@ class Second:
         [(value,)] = self.rows(sql, *values)
         return value
 
-    def highest(self, sql: str, *values: Any) -> str:
+    def only_first(self, sql: str, *values: Any) -> str:
         """The first of (name, value) rows; a tie would make two answers right."""
         first, second = self.rows(sql, *values)[:2]
         assert first[1] != second[1]
@@ -140,12 +140,12 @@ class Second:
     def cv_4_1(self, text: str) -> dict[str, Any]:
         sql = """select client, sum(written_bytes) as n from job where day between ? and ?
                  group by client order by n desc nulls last"""
-        return {"category": self.highest(sql, *DATE.findall(text))}
+        return {"category": self.only_first(sql, *DATE.findall(text))}
 
     def cv_4_2(self, text: str) -> dict[str, Any]:
         sql = """select cast(day as varchar), sum(read_bytes) as n from job
                  where day between ? and ? group by day order by n"""
-        return {"category": self.highest(sql, *DATE.findall(text))}
+        return {"category": self.only_first(sql, *DATE.findall(text))}
 
     def cv_5_1(self, text: str) -> dict[str, Any]:
         sql = """select display_name from clients c where not exists
@@ -166,7 +166,7 @@ class Second:
         assert lost[0] > lost[86400]
         sql = """select client, written_bytes, level, start_utc from job
                  where day = ? and status = 'completed' order by 2 desc"""
-        self.highest(sql, day)
+        self.only_first(sql, day)
         # The client with the largest growth against the day before is the same one.
         growth = """select client, sum(case when day = $1 then written_bytes
                       else -written_bytes end) as n
@@ -174,7 +174,7 @@ class Second:
                       and day between cast($1 as date) - 1 and $1
                     group by client order by n desc"""
         client, _, level, start = self.rows(sql, day)[0]
-        assert self.highest(growth, day) == client
+        assert self.only_first(growth, day) == client
         return {"cause": (client, level, start)}
 
     # -- the CMDB --
@@ -226,7 +226,7 @@ class Second:
         sql = """select ci_id, sum(read_bytes) as n from ci_job
                  where list_contains(?, ci_id) and day between ? and ?
                  group by ci_id order by n desc nulls last"""
-        return {"category": self.highest(sql, five, *DATE.findall(text))}
+        return {"category": self.only_first(sql, five, *DATE.findall(text))}
 
     def cmdb_4_2(self, _: str) -> dict[str, Any]:
         sql = """select app_id from (select app_id, count(*) as n from app_ci
@@ -322,6 +322,17 @@ def test_twelve_questions_and_two_ways_to_the_same_answer(world: Any, source: st
     assert wrong == []
 
 
+def test_both_ways_know_the_same_servers(world: Any) -> None:
+    """Of all CIs, not only of those that a question names."""
+    shape, made, second = world
+    sql = """select ci_id, client_id from pair join items i using (ci_id)
+             where i.status = 'active' and (i.fqdn is not null or 1 =
+               (select count(*) from items o where lower(o.name) = lower(i.name)))"""
+    found = second.rows(sql)
+    assert dict(found) == Servers("E-CMDB", made, shape).client_of
+    assert len(dict(found)) == len(found)
+
+
 @pytest.mark.parametrize("source", SOURCES)
 def test_no_trivial_answer_and_no_name_of_a_table(world: Any, source: str) -> None:
     shape, made, _ = world
@@ -329,6 +340,7 @@ def test_no_trivial_answer_and_no_name_of_a_table(world: Any, source: str) -> No
         assert not re.search(r"\w_\w|commcell|truth|xomtra", q.text)
         assert not re.search(r"owner|address|@", q.text)
         assert grade(q, q.expected.reply)
+        assert not grade(q, Reply(yes=True) if q.type == 7 else Reply(cannot=True))
         reply = q.expected.reply
         if reply.ids is not None:
             assert 1 <= len(reply.ids) <= 20
@@ -349,7 +361,7 @@ def test_the_text_says_which_name_and_which_choices(world: Any, source: str) -> 
         given = [*(reply.ids or []), reply.category, reply.cause and reply.cause.entity]
         if names & set(given):
             assert "display name" in q.text
-            assert "not " in q.text
+            assert re.search(r"not (its|the|their) host names?\b", q.text)
         elif reply.ids:
             assert f"({reply.ids[0].rstrip('0123456789')}…)" in q.text
         elif reply.category:
