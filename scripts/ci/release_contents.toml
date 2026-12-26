@@ -264,6 +264,7 @@ files = [
   "hacore/news/store.py",
   "hacore/pack.py",
   "hacore/public/__init__.py",
+  "hacore/public/change_null.py",
   "hacore/public/crosshouse.py",
   "hacore/public/datasets.json",
   "hacore/public/fetch.py",
