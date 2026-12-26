@@ -138,9 +138,8 @@ def states(
     con: duckdb.DuckDBPyConnection, datasets: list[Stored] | None = None, **more: Any
 ) -> dict[str, Any]:
     sources = Sources(con, datasets or DATASETS)
-    access = Access(
-        views=frozenset({"*"}), known_views=frozenset(sources.views), **({"max_rows": 100} | more)
-    )
+    limits: dict[str, Any] = {"max_rows": 100} | more
+    access = Access(views=frozenset({"*"}), known_views=frozenset(sources.views), **limits)
     return sources.get_application_backup(access)
 
 
@@ -384,7 +383,8 @@ def test_only_the_last_pull_counts(lake: Lake, name: str) -> None:
 
 
 def test_a_server_that_left_the_application_does_not_count(lake: Lake) -> None:
-    before, after = good() | {"jobs": []}, good()
+    before: Rows = good() | {"jobs": []}
+    after = good()
     after["application_items"].pop()
     after["jobs"].pop()
     assert only(states(lake(before, after))) == ("valid", {})
