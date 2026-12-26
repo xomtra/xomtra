@@ -233,7 +233,7 @@ class PostgresSettingsStore:
         rows = self._run(
             "SELECT finding_type, slot, layer, run_at, window_days, accepted, reference, "
             "reason, acknowledged_at, acknowledged_by "
-            "FROM analysis.drop_acknowledgement ORDER BY id DESC LIMIT 200"
+            "FROM analysis.drop_acknowledgement ORDER BY id DESC"
         )
         return [Acknowledged(Drop(*r[:7]), *r[7:]) for r in rows]
 

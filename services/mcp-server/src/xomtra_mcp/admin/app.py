@@ -2355,8 +2355,10 @@ class AdminApp:
 
     async def _form(self, request: Request, limit: int = 10_000) -> dict[str, str]:
         raw = (await request.body())[:limit].decode(errors="replace")
-        # Postgres cannot store a NUL.
-        return {k: v[0].replace("\0", "").strip() for k, v in parse_qs(raw).items() if v}
+        form = {k: v[0].strip() for k, v in parse_qs(raw).items() if v}
+        if "reason" in form:  # free text, not validated; Postgres cannot store a NUL
+            form["reason"] = form["reason"].replace("\0", "")
+        return form
 
     async def token_issue(self, request: Request, user: dict[str, Any]) -> Response:
         refused = self._tokens_only(user, "AI assistants")

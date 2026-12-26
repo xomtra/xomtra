@@ -489,7 +489,9 @@ async def test_a_reason_the_database_cannot_hold_is_no_crash(stored: House) -> N
     form = stored.drop() | {"reason": "a\0b"}
     async with await stored.client() as client:
         resp = await client.post(PATH, data=form, headers=SAME)
-    assert resp.status_code in {303, 400, 503}
+    assert resp.status_code == 303
+    assert stored.app.analysis is not None
+    assert [a.reason for a in stored.app.analysis.acknowledged_drops()] == ["ab"]
 
 
 # ---- MCP -------------------------------------------------------------------------------
