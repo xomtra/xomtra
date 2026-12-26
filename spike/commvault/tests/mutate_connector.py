@@ -77,6 +77,8 @@ FAULTS = [
     (CLIENT, "one >= other", "one == other"),
     (CLIENT, "one >= other", "one > other"),
     (CLIENT, "keys[0] > last or", ""),
+    (CLIENT, "keys[0] > last or", "True or"),
+    (CLIENT, "if self.page_rows < 2:", "if self.page_rows < 1:"),
     (CLIENT, "or keys[-1] <= last", ""),
     (CLIENT, "if row[key] > last]", "if row[key] >= last]"),
     (CLIENT, "return [row for row in page if row[key] > last]", "return page[1:]"),

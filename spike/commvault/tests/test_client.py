@@ -428,11 +428,13 @@ def client_row(number: int) -> dict[str, Any]:
 def test_a_row_that_is_there_the_whole_time_is_never_missed(
     api: FakeApi, monkeypatch: pytest.MonkeyPatch, seed: int
 ) -> None:
-    """Rows come and go everywhere between the pages. The server says nothing about it."""
+    """Rows come, go and change everywhere between the pages. The server does not say so.
+
+    Fewer go at once than the pages overlap, so each of these pulls has to end well."""
     rng = random.Random(seed)  # noqa: S311 (test data)
     api.reports["clients"].rows = [client_row(10 * n) for n in range(1, 201)]
     always = {row["client_id"] for row in api.reports["clients"].rows}
-    ever = set(always)
+    ever = {(row["client_id"], row["plan_id"]) for row in api.reports["clients"].rows}
 
     def change(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         gone = rng.sample(range(len(rows)), rng.randrange(6))
@@ -440,18 +442,17 @@ def test_a_row_that_is_there_the_whole_time_is_never_missed(
         there = {row["client_id"] for row in kept}
         new = {rng.randrange(2200) for _ in range(rng.randrange(6))} - there
         always.intersection_update(there)
-        ever.update(new)
-        return kept + [client_row(n) for n in new]
+        kept = [r | {"plan_id": rng.randrange(1000)} if rng.random() < 0.1 else r for r in kept]
+        rows = kept + [client_row(n) for n in new]
+        ever.update((row["client_id"], row["plan_id"]) for row in rows)
+        return rows
 
     between_the_pages(api, monkeypatch, change)
-    try:
-        pull = client(api.url, Limits(seconds=5, page_rows=16)).pull(CLIENTS)
-    except SourceError as err:
-        assert "changed between the pages" in str(err)  # noqa: PT017
-        return
+    pull = client(api.url, Limits(seconds=5, page_rows=16)).pull(CLIENTS)
     found = [row["client_id"] for row in pull.rows]
     assert found == sorted(set(found))
-    assert always <= set(found) <= ever
+    assert always <= set(found)
+    assert {(row["client_id"], row["plan_id"]) for row in pull.rows} <= ever
 
 
 @pytest.mark.parametrize(("gone", "whole"), [(0, True), (14, True), (15, False)])
@@ -468,6 +469,11 @@ def test_fewer_rows_may_go_than_the_pages_overlap(
         with pytest.raises(SourceError, match="changed between the pages"):
             pages.pull(CLIENTS)
     assert offsets[:2] == [0, 15]
+
+
+def test_pages_that_could_not_overlap_are_refused() -> None:
+    with pytest.raises(ValueError, match="at least two rows"):
+        Limits(page_rows=1)
 
 
 def test_the_pages_overlap_by_a_hundred_rows_at_most(

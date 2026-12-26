@@ -769,7 +769,7 @@ def test_the_limit_of_rows_is_for_all_pages_together(tls: tuple[Path, ssl.SSLCon
             client(url, tls, replace(limits, rows=6)).pull(THINGS)
 
 
-def test_pages_without_the_id_of_their_run_are_not_joined(
+def test_pages_without_a_cache_id_are_joined_by_their_rows_only(
     tls: tuple[Path, ssl.SSLContext],
 ) -> None:
     after = [*ROWS[1:], {"id": 7, "label": "thing 7", "size": 3.5}]

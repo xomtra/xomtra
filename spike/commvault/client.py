@@ -51,11 +51,15 @@ class Limits:
     pull_seconds: float = 3600.0  # no new page is asked for after it
     tries: int = 3
     wait: float = 2.0  # before the second try, doubled for each other
-    page_rows: int = 1000
+    page_rows: int = 1000  # at least two, or the pages could not overlap
     rows: int = 2_000_000
     page_bytes: int = 50_000_000
     pull_bytes: int = 1_000_000_000
     unknown_columns: int = 100
+
+    def __post_init__(self) -> None:
+        if self.page_rows < 2:
+            raise ValueError("a page must have at least two rows")
 
 
 @dataclass(frozen=True)
