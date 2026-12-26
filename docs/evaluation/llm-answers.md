@@ -78,7 +78,9 @@ each needs a test, a new frozen commit and a new seed.
   never from a phrase.
 - A machine grades: a number with unit and tolerance, a category, a set of identifiers,
   yes or no, a cause (what, which event, when), or "cannot". Free text is not graded, so
-  the quality of an explanation is not measured.
+  the quality of an explanation is not measured. An answer counts also with an explanation
+  around it, when its JSON object has its lines for itself; two that differ are a wrong answer.
+  To a question for one name a category and a list of one say the same.
 - A timeout, an error of the model, an answer of another shape and a used up limit
   (15 tool calls, 100 000 tokens of context) count as a wrong answer.
 

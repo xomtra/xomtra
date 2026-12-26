@@ -26,6 +26,7 @@ SERVER = "spike/server/data.py"
 TRIAL = "spike/evaluation/trial.py"
 MEASURE = "spike/evaluation/measure.py"
 EXAM = "spike/evaluation/exam.py"
+QUESTIONS = "spike/evaluation/questions.py"
 TESTS = {
     HOME: "spike/evaluation/tests/test_home_negative.py",
     CLIENT: "spike/evaluation/tests/test_anthropic_api_negative.py",
@@ -38,6 +39,7 @@ TESTS = {
     MEASURE: "spike/evaluation/tests/test_measure.py",
     TRIAL: "spike/evaluation/tests/test_trial_negative.py",
     EXAM: "spike/evaluation/tests/test_exam.py",
+    QUESTIONS: "spike/evaluation/tests/test_questions.py",
 }
 FOUND = [
     "spike/evaluation/tests/test_findings_362.py",
@@ -98,6 +100,9 @@ FAULTS = [
     (BACKUPS, "    not_installed()\n", ""),
     (BACKUPS, "            lockdown(con, [])\n", ""),
     (BACKUPS, " (READ_ONLY)", ""),
+    (QUESTIONS, "if apart and len(found) == 1", "if found"),
+    (QUESTIONS, "if apart and len(found)", "if len(found)"),
+    (QUESTIONS, "len(reply.ids) == 1", "reply.ids"),
     (HOME, "tempfile.TemporaryDirectory(p", "tempfile.TemporaryDirectory(delete=False, p"),
     (BACKUPS, "in tables[stored.dataset.name]\n", "in tables[stored.dataset.name][1:]\n"),
     (

@@ -9,7 +9,7 @@ import hashlib
 import json
 import math
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import Field, ValidationError, model_validator
@@ -96,16 +96,49 @@ class Question(Strict):
         return self
 
 
+def _objects(text: str) -> Iterator[tuple[str, bool]]:
+    """Every JSON object that is in no other one, and whether it has its lines for itself."""
+    end = 0
+    while (start := text.find("{", end)) >= 0:
+        try:
+            _, end = json.JSONDecoder().raw_decode(text, start)
+        except RecursionError:
+            return
+        except ValueError:
+            end = start + 1
+            continue
+        around = text[:start].rpartition("\n")[2] + text[end:].partition("\n")[0]
+        yield text[start:end], not around.strip()
+
+
 def parse_reply(text: str) -> Reply | None:
-    """The reply in the text of a model; ``None`` when it has another shape."""
-    try:
-        return Reply.model_validate_json(text)
-    except ValidationError:
-        return None
+    """The one reply in the text of a model, also with an explanation before or after it.
+
+    How a model wraps its answer is not what is measured. ``None`` when no reply has its lines
+    for itself, and when two say something else: nobody picks the better one.
+    """
+    found: list[Reply] = []
+    apart = False
+    for whole, alone in _objects(text):
+        try:
+            reply = Reply.model_validate_json(whole)
+        except ValidationError:
+            continue
+        apart |= alone
+        if reply not in found:
+            found.append(reply)
+    return found[0] if apart and len(found) == 1 else None
 
 
 def _same(left: str | None, right: str | None) -> bool:
     return (left or "").strip().casefold() == (right or "").strip().casefold()
+
+
+def _single(reply: Reply) -> str | None:
+    """A category, or the only name of a list: to "which one" both say the same."""
+    if reply.ids is not None and len(reply.ids) == 1:
+        return reply.ids[0]
+    return reply.category
 
 
 def grade(question: Question, reply: Reply | None) -> bool:
@@ -126,8 +159,8 @@ def grade(question: Question, reply: Reply | None) -> bool:
         )
     if want.ids is not None and reply.ids is not None:
         return set(reply.ids) == set(want.ids)
-    if want.category is not None and reply.category is not None:
-        return _same(want.category, reply.category)
+    if (one := _single(want)) is not None and (other := _single(reply)) is not None:
+        return _same(one, other)
     return want.yes is not None and reply.yes is want.yes
 
 

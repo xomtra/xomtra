@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from spike.evaluation.criteria import load
 from spike.evaluation.questions import (
     Question,
+    Reply,
     check_set,
     fingerprints,
     grade,
@@ -161,3 +162,49 @@ def test_fingerprints_show_a_change_and_hide_the_answer() -> None:
     assert all(re.fullmatch("[0-9a-f]{64}", sha) for sha in [first["set"], *first["answers"]])
     with pytest.raises(ValueError, match="salt"):
         fingerprints(asked, b"short")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'Higher: 43 jobs failed, 30 before.\n\n{"category": "higher"}',
+        '{"category": "higher"}\n\nIn the 7 days before {30} jobs failed.',
+        '```json\n{\n  "category": "higher"\n}\n```',
+        '{"category": "higher"}\nOnce more:\n  {"cannot": false, "category": "higher"}  ',
+        '{"cannot": false, "state": "higher"}\n\n{"category": "higher"}',
+        '{not JSON}\n{"category": "higher"}',
+    ],
+)
+def test_words_around_a_reply(text: str) -> None:
+    """Most wrong answers of the pilot were right ones with an explanation."""
+    assert parse_reply(text) == Reply(category="higher")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"category": "higher"}\n{"category": "lower"}',  # nobody picks the right one
+        '{"category": "higher"}\n\n{"cannot": true}',
+        'I would say {"category": "higher"}',
+        '{"category": "higher"} or not',
+        'I would say {"category": "higher"}\n{"category": "lower"}',
+        '[\n{"category": "higher"},\n{"category": "lower"}\n]',
+        '{"answer":\n{"category": "higher"}\n}',
+        '{"a": ' * 20_000,
+    ],
+)
+def test_words_that_hold_no_single_reply(text: str) -> None:
+    assert parse_reply(text) is None
+
+
+def test_one_name_is_a_category_too() -> None:
+    """A question for "which one" does not say whether it wants a list."""
+    listed = question(4, reply={"ids": ["Linux A"]})
+    named = question(4, reply={"category": "Linux A"})
+    for asked in (listed, named):
+        assert grade(asked, Reply(ids=["Linux A"]))
+        assert grade(asked, Reply(category="Linux A"))
+        assert not grade(asked, Reply(category="Linux B"))
+        assert not grade(asked, Reply(ids=["Linux A", "Linux B"]))
+    assert not grade(question(4), Reply(category="a"))  # one of two
+    assert not grade(question(5), Reply(category="yes"))
