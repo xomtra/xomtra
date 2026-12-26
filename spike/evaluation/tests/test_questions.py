@@ -190,7 +190,7 @@ def test_words_around_a_reply(text: str) -> None:
         'I would say {"category": "higher"}\n{"category": "lower"}',
         '[\n{"category": "higher"},\n{"category": "lower"}\n]',
         '{"answer":\n{"category": "higher"}\n}',
-        '{"a": ' * 20_000,
+        '{"category": "higher"}\n' + '{"a": ' * 20_000 + '\n{"category": "lower"}',
     ],
 )
 def test_words_that_hold_no_single_reply(text: str) -> None:
