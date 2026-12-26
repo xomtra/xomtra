@@ -50,6 +50,9 @@ bypass for administrators, and three secrets of the environment, never of the re
 | `MEASUREMENT_PASSPHRASE` | at least 32 random characters; without it the record is lost |
 | `MEASUREMENT_TRIAL` | the file `measure draw` wrote for this attempt; not needed for a pilot |
 
+The key is a personal one with the *Scope* of that workspace, or one that is *Not linked*. The API
+refuses a key for the whole organization, because no request names a workspace.
+
 Do it in this order: the environment with its rules, a run without `pay`, and only then the
 secrets. GitHub makes a missing environment by itself and without a rule; the run therefore ends
 when nobody approved it.

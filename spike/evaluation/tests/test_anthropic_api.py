@@ -231,6 +231,20 @@ def test_headers_of_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         Haiku(KEY)
 
 
+async def test_the_key_of_a_person_names_no_workspace() -> None:
+    """The API refuses such a request with a key that is not scoped to one workspace."""
+    seen: list[httpx2.Request] = []
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(200, json={"input_tokens": 7})
+
+    async with Haiku(KEY.replace("api03", "usr01"), httpx2.MockTransport(answer)) as model:
+        assert await model.count(REQUEST) == 7
+    assert "usr01" in str(sorted(seen[0].headers.items()))
+    assert "anthropic-workspace-id" not in seen[0].headers
+
+
 def test_the_file_of_the_key(tmp_path: Path) -> None:
     path = tmp_path / "key"
     path.write_text(KEY + "\n", encoding="utf-8")

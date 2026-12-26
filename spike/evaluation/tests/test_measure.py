@@ -346,7 +346,6 @@ def test_the_artifact_is_encrypted(tmp_path: Path) -> None:
     (upload,) = [s for s in JOB["steps"] if "upload-artifact" in s.get("uses", "")]
     assert upload["with"]["path"] == "${{ runner.temp }}/measurement.tar.enc"
     folder = tmp_path / "measurement"
-    folder.mkdir()
     output = tmp_path / "output"
     env = {"PATH": os.environ["PATH"], "RUNNER_TEMP": str(tmp_path), "GITHUB_OUTPUT": str(output)}
     env["PASSPHRASE"] = "synthetic " * 4
@@ -357,6 +356,8 @@ def test_the_artifact_is_encrypted(tmp_path: Path) -> None:
             cwd=tmp_path, env=env, capture_output=True, check=True,
         )  # fmt: skip
 
+    bash(step["run"])  # nobody approved the run, so it has no folder
+    folder.mkdir()
     bash(step["run"])
     assert not output.exists()  # nothing was asked
     (folder / "answers.jsonl").write_text("the paid answer")

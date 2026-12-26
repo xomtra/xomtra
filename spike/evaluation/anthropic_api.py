@@ -21,9 +21,10 @@ from spike.evaluation.harness import ANSWER_SECONDS, ModelError, Request, Respon
 MODEL = "claude-haiku-5-5"  # the only one the maintainer allowed
 EFFORT = "medium"
 ADDRESS = "https://api.anthropic.com"
-# Of a workspace. The API also takes the token of a person who signed in, which has no such
-# limit, so the client refuses it.
-KEY = re.compile(r"sk-ant-api[0-9]{2}-[A-Za-z0-9_-]{20,200}")
+# Of a workspace ("api") or of a person ("usr"), which may be scoped to one workspace. A key for
+# the whole organization has to name a workspace in a header; none is sent, so the API refuses it.
+# The token of somebody who signed in and the key of an administrator are refused here.
+KEY = re.compile(r"sk-ant-(?:api|usr)[0-9]{2}-[A-Za-z0-9_-]{20,200}")
 HEADERS = "ANTHROPIC_CUSTOM_HEADERS"  # the SDK adds them whatever it is given, also a key
 PASSING, SERVER_ERROR = {408, 429}, 500  # too slow, too many requests
 

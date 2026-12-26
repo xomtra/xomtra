@@ -103,6 +103,8 @@ jobs:
           PASSPHRASE: ${{ secrets.MEASUREMENT_PASSPHRASE }}
         run: |
           set -euo pipefail
+          # A run that nobody approved ended before it had a folder.
+          if ! [ -d "$RUNNER_TEMP/measurement" ]; then echo "nothing was asked"; exit 0; fi
           cd "$RUNNER_TEMP/measurement"
           files=()
           for name in record.json answers.jsonl log.txt; do
