@@ -356,6 +356,10 @@ services:
     <<: *hardening
     image: ${XOMTRA_INGEST_IMAGE:-ghcr.io/xomtra/xomtra-ingest:0.18.1}
     command: ["dagster-daemon", "run", "-w", "/app/dagster/workspace.yaml"]
+    # Reaps orphaned processes. The daemon replaces its code server every minute, and one
+    # that has started a run leaves a helper process of Python (resource_tracker) behind;
+    # without an init each one stays a zombie, about one per run.
+    init: true
     environment:
       <<: *ingest-env
       # DuckDB spills here (disk volume); /tmp is tmpfs and would take RAM again.
