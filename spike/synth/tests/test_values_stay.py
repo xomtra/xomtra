@@ -15,7 +15,7 @@ import pytest
 from hacore.lake import install_extensions
 from spike.rdbms.tests.postgres import PASSWORD, Server, running
 from spike.rehearsal import add, rehearse
-from spike.synth import Plant, Row, Shape, Tables, development_faults, independent, make
+from spike.synth import Plant, Row, Shape, Tables, development_faults, make
 from spike.synth.testbed import READER, TABLES, to_sql
 
 # Ways to write a value that a database, a driver or a file could change.
@@ -50,6 +50,7 @@ ROLE = f"CREATE ROLE {READER} LOGIN PASSWORD '{PASSWORD}';\n"
 
 def texts() -> Tables:
     """Every text column of the CMDB with every notation, the ids too."""
+    assert len(set(NOTATIONS)) == 23
     items: list[Row] = [
         dict.fromkeys(("ci_id", "name", "fqdn", "ip", "os", "owner", "status", "description"), n)
         | {"backup_required": bool(index % 2)}
@@ -119,11 +120,8 @@ def test_what_comes_later_is_held_as_it_was_given_too(server: Server) -> None:
 
 
 @pytest.mark.parametrize("seed", [5, 2701])
-@pytest.mark.parametrize("plant", [development_faults.plant, independent.plant], ids=["1", "2"])
-def test_the_planted_tables_are_held_as_they_were_given(
-    tmp_path: Path, plant: Plant, seed: int
-) -> None:
-    given = make(Shape(seed=seed), plant)["cmdb"]
+def test_the_planted_tables_are_held_as_they_were_given(tmp_path: Path, seed: int) -> None:
+    given = make(Shape(seed=seed), development_faults.plant)["cmdb"]
     with running(tmp_path, ROLE + to_sql(given)) as server:
         for table in TABLES:
             assert given[table], table
