@@ -86,7 +86,8 @@ def test_too_little_for_every_case_is_refused(bad: list[Row]) -> None:
 
 def test_a_name_cannot_leave_its_literal() -> None:
     assert literal("x'); DROP SCHEMA cmdb; --") == "'x''); DROP SCHEMA cmdb; --'"
-    for text in ("a\nb", "a\0b"):
+    assert literal("a\u00a0b\tc") == "'a\u00a0b\tc'"
+    for text in ("a\nb", "a\0b", "a\u2028b", "a\u200bb", "a\u202eb"):
         with pytest.raises(ValueError, match="printed"):
             literal(text)
     evil = clients()
