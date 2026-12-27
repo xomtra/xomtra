@@ -13,13 +13,16 @@ import json
 import os
 import random
 from pathlib import Path
+from unicodedata import category
 
 from spike.synth.commcell import SYSTEMS, Row, Tables
 
 ENOUGH, CASES = 10, 3
 READER = "xomtra_read"
+# Text for all but yes and no: a type such as ``inet`` writes a value in its own way, and then
+# what is in the source is no longer what the generator gave and is compared with.
 TABLES = {
-    "items": "ci_id text PRIMARY KEY, name text NOT NULL, fqdn text, ip inet, os text, "
+    "items": "ci_id text PRIMARY KEY, name text NOT NULL, fqdn text, ip text, os text, "
     "owner text, status text NOT NULL, backup_required boolean NOT NULL, description text",
     "applications": "app_id text PRIMARY KEY, name text NOT NULL, owner text, status text NOT NULL",
     "application_items": "app_id text REFERENCES cmdb.applications, "
@@ -115,7 +118,8 @@ def literal(value: object) -> str:
     if isinstance(value, bool):
         return str(value).lower()
     text = str(value)
-    if not text.isprintable():
+    # Any space may be there, a line break or a character that nobody sees may not.
+    if not all(c.isprintable() or c == "\t" or category(c) == "Zs" for c in text):
         raise ValueError("a value holds a character that cannot be printed")
     return "'" + text.replace("'", "''") + "'"
 
