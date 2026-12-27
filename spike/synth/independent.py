@@ -1,24 +1,29 @@
 """Faults between the backup side and the CMDB, written apart from the generator (ADR 166, 6).
 
-The author of this file has not seen the rule that links a client with a configuration item
-(CI), nor how the generator plants its own faults, nor how the first trial ended. The kinds
-of that trial are in ``development_faults.py``; none of them is repeated here. Every case
-starts from a pair without any fault, so what the generator planted stays as it is.
-
-What is true about a case, also where the address decides, comes from the description of the
-data the author was given. ``spike/evaluation/independent.py`` holds the questions of the same
-independent part, not the rule.
+The author of this file has read neither the rule that links a client with a configuration
+item (CI), nor the connectors, nor ``cmdb.py``, nor the records of the former trials. What is
+true about a case comes from the description of the data the author was given. The kinds of the
+former trials are in ``development_faults.py`` and ``development_faults_2.py``; none of them is
+repeated here. Every case starts from a pair without any fault, so what the generator planted
+stays as it is.
 """
 
-import ipaddress
 import random
 
-from spike.synth.commcell import ROLES, SYSTEMS, Row, Tables, address
+from spike.synth.commcell import SYSTEMS, Row, Tables, address
 
 CASES = 20  # of each kind
-KINDS = ("address_decides", "cloned_client", "same_number_other_role", "other_notation")
-SPARE = 20_000_000  # numbers of addresses far from those of the generator
-MARKS = ("-", "_", ", ", "/")  # between the words of an operating system
+KINDS = (
+    "other_short_name",
+    "same_name_in_another_domain",
+    "address_taken_over",
+    "moved_and_handed_over",
+)
+SURE = {
+    "other_short_name",
+    "moved_and_handed_over",
+}  # the client and the active CI are one server for certain
+SPARE = 30_000_000  # numbers of addresses far from those of the generator
 
 
 def clean_pairs(tables: dict[str, Tables]) -> list[tuple[Row, Row]]:
@@ -37,14 +42,9 @@ def clean_pairs(tables: dict[str, Tables]) -> list[tuple[Row, Row]]:
     return sorted(pairs, key=lambda pair: int(pair[0]["client_id"]))
 
 
-def team(row: Row) -> int:
-    """5 of ``team-05@example.org``."""
-    return int(row["owner"].partition("@")[0].removeprefix("team-"))
-
-
 class Planter:
     def __init__(self, tables: dict[str, Tables], seed: int) -> None:
-        self.rng = random.Random(f"independent-faults-2-{seed}")  # noqa: S311 (data)
+        self.rng = random.Random(f"independent-third-{seed}")  # noqa: S311 (data)
         self.items = tables["cmdb"]["items"]
         self.links = tables["truth"]["links"]
         self.findings = tables["truth"]["findings"]
@@ -52,81 +52,82 @@ class Planter:
         self.spare = SPARE
         self.cases: list[Row] = []
 
-    def case(self, kind: str, client: Row, item: Row | None) -> None:
-        ids = {"client_id": client["client_id"]} | ({"ci_id": item["ci_id"]} if item else {})
-        self.cases.append({"kind": kind} | ids)
-
-    def add_item(self, like: Row, **changes: object) -> Row:
-        self.number += 1
-        new = like | {"ci_id": f"CI{self.number:06d}", "ip": self.spare_address()} | changes
-        self.items.insert(self.rng.randrange(len(self.items) + 1), new)
-        return new
+    def case(self, kind: str, client: Row, item: Row) -> None:
+        self.cases.append({"kind": kind, "client_id": client["client_id"], "ci_id": item["ci_id"]})
 
     def spare_address(self) -> str:
         self.spare += 1
         return address(self.spare)
 
+    def add_item(self, like: Row, **changes: object) -> Row:
+        self.number += 1
+        new = like | {"ci_id": f"CI{self.number:06d}"} | changes
+        self.items.insert(self.rng.randrange(len(self.items) + 1), new)
+        return new
+
     def unlink(self, client: Row) -> None:
         self.links[:] = [k for k in self.links if k["client_id"] != client["client_id"]]
-
-    def remove_item(self, item: Row) -> None:
-        self.items[:] = [i for i in self.items if i["ci_id"] != item["ci_id"]]
 
     def other_system(self, row: Row) -> str:
         return self.rng.choice([s for s in SYSTEMS if s != row["os"]])
 
     def other_owner(self, row: Row) -> str:
-        return f"team-{team(row) % 12 + 1:02d}@example.org"
+        number = int(row["owner"].partition("@")[0].removeprefix("team-"))
+        return f"team-{number % 12 + 1:02d}@example.org"
 
-    def address_decides(self, pairs: list[tuple[Row, Row]]) -> None:
-        """Two active CIs have the full name; the one with the right address looks worse.
+    def other_short_name(self, pairs: list[tuple[Row, Row]]) -> None:
+        """The CI keeps an old short name that says nothing; the full name and address are right.
 
-        The other one equals the client in the operating system and the owner.
+        The system was upgraded without a word to the CMDB, and that is the finding.
         """
-        for index, (client, item) in enumerate(pairs):
-            self.add_item(item)
-            attribute = ("os", "owner")[index % 2]
-            other = self.other_system if attribute == "os" else self.other_owner
-            item[attribute] = other(client)
-            for link in self.links:
-                if link["client_id"] == client["client_id"]:
-                    link["key"] = "ambiguous"
-            ids = {"client_id": client["client_id"], "ci_id": item["ci_id"]}
-            self.findings.append({"kind": "attribute_differs"} | ids | {"attribute": attribute})
-            self.case("address_decides", client, item)
-
-    def cloned_client(self, pairs: list[tuple[Row, Row]]) -> None:
-        """Two clients report one full name and the only CI has the address of neither."""
-        for (client, item), (clone, gone) in zip(pairs[::2], pairs[1::2], strict=True):
-            self.remove_item(gone)
-            clone["host_name"], clone["os"] = client["host_name"], client["os"]
-            item["ip"] = self.spare_address()
-            self.unlink(client)
-            self.unlink(clone)
-            self.case("cloned_client", client, item)
-            self.case("cloned_client", clone, None)
-
-    def same_number_other_role(self, pairs: list[tuple[Row, Row]]) -> None:
-        """The CI is gone; another server without a backup has the number, system and owner."""
         for client, item in pairs:
-            self.remove_item(item)
-            self.unlink(client)
-            role, number = client["display_name"].split("-")
-            name = f"{self.rng.choice([r for r in ROLES if r != role])}-{number}"
-            new = self.add_item(item, name=name, fqdn=f"{name}.example.org", backup_required=True)
-            self.findings.append({"kind": "client_without_ci", "client_id": client["client_id"]})
-            self.findings.append({"kind": "ci_without_backup", "ci_id": new["ci_id"]})
-            self.case("same_number_other_role", client, new)
+            item["name"] = f"asset-{item['ci_id'][2:]}"
+            item["os"] = self.other_system(client)
+            ids = {"client_id": client["client_id"], "ci_id": item["ci_id"]}
+            self.findings.append({"kind": "attribute_differs"} | ids | {"attribute": "os"})
+            self.case("other_short_name", client, item)
 
-    def other_notation(self, pairs: list[tuple[Row, Row]]) -> None:
-        """Every attribute is written in another way and none of them differs."""
-        for index, (client, item) in enumerate(pairs):
-            item["os"] = item["os"].replace(" ", MARKS[index % len(MARKS)])
-            name = f"Team {team(item):02d}"
-            item["owner"] = (f"{name} <{item['owner']}>", f'"{name}" <{item["owner"]}>')[index % 2]
-            ip = ipaddress.ip_address(item["ip"])
-            item["ip"] = f"{ip}/32" if ip.version == 4 else ip.exploded.upper()
-            self.case("other_notation", client, item)
+    def same_name_in_another_domain(self, pairs: list[tuple[Row, Row]]) -> None:
+        """The CI is of another server: the same short name in another domain and network.
+
+        Nobody backs that one up and the client has no CI, although the system and the owner fit.
+        """
+        for client, item in pairs:
+            self.unlink(client)
+            item["fqdn"] = f"{client['display_name']}.branch.example.org"
+            item["ip"] = self.spare_address()
+            item["backup_required"] = True
+            self.findings.append({"kind": "client_without_ci", "client_id": client["client_id"]})
+            self.findings.append({"kind": "ci_without_backup", "ci_id": item["ci_id"]})
+            self.case("same_name_in_another_domain", client, item)
+
+    def address_taken_over(self, pairs: list[tuple[Row, Row]]) -> None:
+        """The CI is gone and a server of quite another name now has its address in the CMDB.
+
+        They are two servers, but only a person can tell: no link, no finding.
+        """
+        for client, item in pairs:
+            self.items[:] = [i for i in self.items if i["ci_id"] != item["ci_id"]]
+            self.unlink(client)
+            name = f"gateway-{self.number + 1}"
+            new = self.add_item(
+                item,
+                name=name,
+                fqdn=f"{name}.example.org",
+                os=self.other_system(client),
+                owner=self.other_owner(client),
+                backup_required=True,
+            )
+            self.case("address_taken_over", client, new)
+
+    def moved_and_handed_over(self, pairs: list[tuple[Row, Row]]) -> None:
+        """The server moved to another network and team; the CMDB still says the old ones."""
+        for client, item in pairs:
+            client["ip"], client["owner"] = self.spare_address(), self.other_owner(client)
+            ids = {"client_id": client["client_id"], "ci_id": item["ci_id"]}
+            for attribute in ("ip", "owner"):
+                self.findings.append({"kind": "attribute_differs"} | ids | {"attribute": attribute})
+            self.case("moved_and_handed_over", client, item)
 
 
 def plant(tables: dict[str, Tables], seed: int) -> list[Row]:

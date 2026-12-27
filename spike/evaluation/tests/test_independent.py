@@ -19,7 +19,7 @@ import pytest
 from spike.evaluation.independent import Servers, questions
 from spike.evaluation.questions import Question, Reply, grade
 from spike.synth import Shape, Tables, make
-from spike.synth.independent import plant
+from spike.synth.independent import SURE, plant
 
 # "INDEPENDENT_SEEDS=201-400" runs others than the default.
 FIRST, LAST = map(int, os.environ.get("INDEPENDENT_SEEDS", "1-200").split("-"))
@@ -342,7 +342,7 @@ def test_both_ways_know_the_same_servers(world: Any) -> None:
     assert dict(found) == Servers("E-CMDB", made, shape).client_of
     assert len(dict(found)) == len(found)
     for case in made["truth"].get("independent", []):  # what was planted, not computed
-        sure = case["kind"] in ("address_decides", "other_notation")
+        sure = case["kind"] in SURE
         assert ((case.get("ci_id"), case["client_id"]) in found) == sure
         assert (case["client_id"] in dict(found).values()) == sure
 
