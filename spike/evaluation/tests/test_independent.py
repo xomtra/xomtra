@@ -323,14 +323,28 @@ def test_twelve_questions_and_two_ways_to_the_same_answer(world: Any, source: st
 
 
 def test_both_ways_know_the_same_servers(world: Any) -> None:
-    """Of all CIs, not only of those that a question names."""
+    """Of all CIs, not only of those that a question names.
+
+    Where a full name fits several active CIs or several clients, only the address decides.
+    Both ways belong to the questions; the rule for links takes no part in this test.
+    """
     shape, made, second = world
-    sql = """select ci_id, client_id from pair join items i using (ci_id)
-             where i.status = 'active' and (i.fqdn is not null or 1 =
-               (select count(*) from items o where lower(o.name) = lower(i.name)))"""
+    sql = """select ci_id, client_id from
+               (select p.ci_id, p.client_id, c.ip = i.ip as same_ip, i.fqdn, i.name,
+                       count(*) over (partition by p.client_id) as of_client,
+                       count(*) over (partition by p.ci_id) as of_item
+                from pair p join items i using (ci_id) join clients c using (client_id)
+                where i.status = 'active') i
+             where (i.fqdn is not null or 1 =
+               (select count(*) from items o where lower(o.name) = lower(i.name)))
+             and ((of_client = 1 and of_item = 1) or same_ip)"""
     found = second.rows(sql)
     assert dict(found) == Servers("E-CMDB", made, shape).client_of
     assert len(dict(found)) == len(found)
+    for case in made["truth"].get("independent", []):  # what was planted, not computed
+        sure = case["kind"] in ("address_decides", "other_notation")
+        assert ((case.get("ci_id"), case["client_id"]) in found) == sure
+        assert (case["client_id"] in dict(found).values()) == sure
 
 
 @pytest.mark.parametrize("source", SOURCES)

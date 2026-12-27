@@ -11,7 +11,7 @@ import pytest
 from spike.modules.links import link, reconcile
 from spike.synth import Shape, make
 from spike.synth.applications import groups
-from spike.synth.independent import plant
+from spike.synth.development_faults import plant
 
 
 @pytest.fixture
