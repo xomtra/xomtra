@@ -45,6 +45,7 @@ NOTATIONS = [
     "A" * 1000,
 ]
 IDS = {"ci_id", "app_id"}
+ROLE = f"CREATE ROLE {READER} LOGIN PASSWORD '{PASSWORD}';\n"
 
 
 def texts() -> Tables:
@@ -81,8 +82,7 @@ def same(one: list[Row], two: list[Row]) -> bool:
 
 @pytest.fixture
 def server(tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[Server]:
-    setup = f"CREATE ROLE {READER} LOGIN PASSWORD '{PASSWORD}';\n" + to_sql(request.param)
-    with running(tmp_path, setup) as started:
+    with running(tmp_path, ROLE + to_sql(request.param)) as started:
         yield started
 
 
@@ -118,18 +118,16 @@ def test_what_comes_later_is_held_as_it_was_given_too(server: Server) -> None:
     assert same(held(server, "items"), texts()["items"])
 
 
-PLANTED = {f"{name}-{seed}": make(Shape(seed=seed), plant)["cmdb"]
-           for name, plant in (("first", development_faults.plant), ("second", independent.plant))
-           for seed in (5, 2701)}  # fmt: skip
-
-
-@pytest.mark.parametrize("server", PLANTED.values(), indirect=True, ids=PLANTED)
+@pytest.mark.parametrize("seed", [5, 2701])
+@pytest.mark.parametrize("plant", [development_faults.plant, independent.plant], ids=["1", "2"])
 def test_the_planted_tables_are_held_as_they_were_given(
-    server: Server, request: pytest.FixtureRequest
+    tmp_path: Path, plant: Plant, seed: int
 ) -> None:
-    given = PLANTED[request.node.callspec.id]
-    for table in TABLES:
-        assert same(held(server, table), given[table]), table
+    given = make(Shape(seed=seed), plant)["cmdb"]
+    with running(tmp_path, ROLE + to_sql(given)) as server:
+        for table in TABLES:
+            assert given[table], table
+            assert same(held(server, table), given[table]), table
 
 
 def written(attributes: tuple[str, ...]) -> Plant:
@@ -158,6 +156,11 @@ def test_the_whole_chain_keeps_each_value(tmp_path: Path) -> None:
     report: dict[str, Any] = rehearse(
         Shape(clients=60, days=21), 2, tmp_path, folder, plant=written(("ip", "os", "owner"))
     )
+    # Nothing to compare is no success.
+    assert len(report["differing_rows"]) == len(report["rows"]) == 7
+    assert all(report["rows"].values())
+    assert len(report["nights"]) == 2
+    assert set(report["ingest_by_source"]) == {"commvault", "cmdb"}
     assert not any(report["differing_rows"].values())
     assert not any(night["not_whole"] for night in report["nights"])
     assert all(share["passed"] for share in report["ingest_by_source"].values())
