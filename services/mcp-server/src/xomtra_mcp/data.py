@@ -25,6 +25,7 @@ from zoneinfo import ZoneInfo
 import duckdb
 
 from hacore.lake import LAKE_ALIAS, LakeSettings, connect, connect_local, sql_literal
+from hacore.run_history import in_time
 from xomtra_mcp import brief, sqlguard
 from xomtra_mcp.freshness import FUTURE_TOLERANCE, oldest_known, run_times
 from xomtra_mcp.policy import Access
@@ -322,7 +323,12 @@ class DataAccess:
                 hidden_rows = " OR ".join(
                     f"coalesce({deny.format(col=col)}, FALSE)" for col in view.entity_columns
                 )
-                where = f" WHERE NOT ({hidden_rows})" if deny else ""
+                rows = [f"NOT ({hidden_rows})"] if deny else []
+                # Findings kept for longer than a week (ADR 165 point 9); no ``stale``
+                # before the ingest service has upgraded the table.
+                if view.name == "catalog_finding" and "stale" in columns.get(view.source, ()):
+                    rows.append(in_time())
+                where = f" WHERE {' AND '.join(rows)}" if rows else ""
                 hidden = access.columns_hidden_in(view.name)
                 exclude = f" EXCLUDE ({', '.join(hidden)})" if hidden else ""
                 # A list column added in a later release may be missing until the
@@ -742,7 +748,8 @@ class DataAccess:
             def run() -> Row:
                 counts = cur.execute(
                     f"SELECT f.finding_type, count(*) AS total, "
-                    f"count(*) FILTER (WHERE {flagged}) AS flagged {base} GROUP BY ALL "
+                    f"count(*) FILTER (WHERE {flagged}) AS flagged, "
+                    f"count(*) FILTER (WHERE f.stale) AS kept {base} GROUP BY ALL "
                     "ORDER BY 1",
                     params,
                 ).fetchall()
@@ -757,7 +764,7 @@ class DataAccess:
                     "row_count": min(len(rows), limit),
                     "truncated": len(rows) > limit,
                     "counts": {
-                        str(t): {"total": int(n), "flagged": int(fl)} for t, n, fl in counts
+                        str(t): {"total": int(n), "flagged": int(fl)} for t, n, fl, _ in counts
                     },
                     "flagged_hidden": not include_flagged,
                     "methods": [
@@ -769,7 +776,7 @@ class DataAccess:
                     **self._last_runs(),
                     "time_zone": self.timezone,
                     **_zone_note(rows[:limit]),
-                    **_stale_note(rows[:limit]),
+                    **_stale_note(any(c[3] for c in counts)),
                 }
 
             return self._timed(cur, run)
@@ -846,7 +853,7 @@ class DataAccess:
                     **_summarise(rows, chosen, previous, tz, top),
                     "time_zone": self.timezone,
                     **_zone_note(rows),  # both weeks: gone correlations come from the earlier
-                    **_stale_note(rows),
+                    **_stale_note(any(r.get("stale") for r in rows)),
                 }
 
             return self._timed(cur, run)
@@ -959,9 +966,9 @@ def _zone_note(rows: list[Row]) -> Row:
     }
 
 
-def _stale_note(rows: list[Row]) -> Row:
+def _stale_note(kept: bool) -> Row:
     """A note when some findings were kept after a zero without a reason (ADR 165)."""
-    if not any(r.get("stale") for r in rows):
+    if not kept:
         return {}
     return {
         "stale_note": (

@@ -56,7 +56,11 @@ def compose(
         parts = [_count(counts[t], *NOUNS[t]) for t in kinds]
         sentences = [f"In {label} the analysis found {_join(parts)}."]
         ranked = sorted(findings, key=lambda r: ORDER.get(str(r.get("finding_type")), 9))
-        sentences += [s for r in ranked[:MAX_FINDINGS] if (s := _finding(r))]
+        sentences += [
+            f"From an earlier analysis: {s}" if r.get("stale") else s
+            for r in ranked[:MAX_FINDINGS]
+            if (s := _finding(r))
+        ]
     # Warnings always fit (ADR 135 point 6): the voice assistant reads speech out whole.
     warnings: list[str] = []
     if last_run is not None and now - last_run > STALE_AFTER:

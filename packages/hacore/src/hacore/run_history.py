@@ -35,9 +35,11 @@ REFERENCE_RUNS = 7  # the reference is the median of at most this many runs
 FULL_RUNS = 3  # runs with findings a full reference needs
 MIN_REFERENCE = 10  # below it a zero is common and nothing is suspect
 DROP_SHARE = 0.1  # a run with at most this share of the reference is suspect
-# After a suspect zero the earlier findings stay for at most a week (point 9). They are
-# removed by the run half a day before or later, so a night a few minutes early counts.
-HOLD = timedelta(days=6, hours=12)
+# After a suspect zero the earlier findings stay for at most a week (point 9). Readers hide
+# them to the minute (:func:`in_time`), whatever the later runs do; the runs remove them
+# from half a day before that on, so a night a few minutes early counts.
+KEEP = timedelta(days=7)
+HOLD = KEEP - timedelta(hours=12)
 
 FULL = "full"
 PROVISIONAL = "provisional"  # fewer than FULL_RUNS runs with findings
@@ -318,6 +320,16 @@ def apply_acknowledgements(
             raise
         applied += 1
     return applied
+
+
+def in_time(at: str = "now()", table: str = "") -> str:
+    """SQL condition of the findings a reader may show at the time ``at``: all but those
+    kept for longer than :data:`KEEP`."""
+    t = f"{table}." if table else ""
+    return (
+        f"(NOT coalesce({t}stale, FALSE) OR "
+        f"coalesce({t}last_confirmed_at > {at} - INTERVAL {KEEP.days * 24} HOUR, FALSE))"
+    )
 
 
 def holds(

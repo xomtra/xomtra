@@ -672,10 +672,12 @@ number is right; the next run then takes it as the usual one.
 
 **A zero without a reason.** When a run accepts nothing although the full reference (the
 last 7 runs of the same version, window and thresholds) says it should, the earlier
-findings of that type and window stay for at most 7 days after the last run that found them,
-marked `stale = true` with `last_confirmed_at`. With fewer findings than usual but not zero
-the new ones replace the earlier ones as always. Kept findings never enter a calculation: the
-anomalies use the level shifts of the same run only.
+findings of that type and window stay for at most 7 days after the last run that found
+them, marked `stale = true` with `last_confirmed_at`. After that no reader shows them, even
+when no further run finishes. Findings of an entity that is no longer analysed are not
+kept. With fewer findings than usual but not zero the new ones replace the earlier ones as
+always. Kept findings never enter a calculation: the anomalies use the level shifts of the
+same run only.
 
 ## Low-power indicator (ADR 067)
 

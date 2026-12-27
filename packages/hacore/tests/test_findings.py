@@ -251,3 +251,35 @@ def test_a_finding_of_an_older_version_counts_from_its_last_run(
     assert kept(plain) == [("a", True, NOW, NOW)]
     write(plain, [], NOW + timedelta(days=7), hold=True)
     assert kept(plain) == []
+
+
+def test_the_snapshot_and_another_part_drop_what_was_kept_too_long(
+    plain: duckdb.DuckDBPyConnection,
+) -> None:
+    """The part that kept them is switched off: the readers and the snapshot go by the time,
+    the next run of any part removes them."""
+    write(plain, ["a"], NOW)
+    write(plain, [], NOW + timedelta(days=1), hold=True)
+    findings.snapshot_week(plain, now=NOW + timedelta(days=6))
+    count = "SELECT count(*) FROM lake.catalog.finding_weekly"
+    assert plain.execute(count).fetchone() == (1,)
+    later = NOW + timedelta(days=8)
+    findings.snapshot_week(plain, now=later)
+    assert plain.execute(f"{count} WHERE snapshot_at = ?", [later]).fetchone() == (0,)
+    assert len(kept(plain)) == 1
+    corr.drop_kept(plain, later)
+    assert kept(plain) == []
+
+
+def test_a_refused_commit_reports_its_own_error(plain: duckdb.DuckDBPyConnection) -> None:
+    class Refusing:
+        def execute(self, sql: str, *args: object) -> duckdb.DuckDBPyConnection:
+            if sql == "COMMIT":
+                plain.execute("ROLLBACK")
+                raise duckdb.TransactionException("conflict")
+            return plain.execute(sql, *args)
+
+    write(plain, ["a"], NOW)
+    with pytest.raises(duckdb.TransactionException, match="conflict"):
+        write(Refusing(), [], NOW + timedelta(days=1), hold=True)  # type: ignore[arg-type]
+    assert kept(plain) == [("a", False, NOW, NOW)]

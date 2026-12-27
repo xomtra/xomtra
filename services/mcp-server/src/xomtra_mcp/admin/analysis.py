@@ -21,6 +21,7 @@ from hacore import analysis_window, correlations
 from hacore.analysis_settings import STORED_BY_KEY, Value
 from hacore.analysis_window import SAFE_RAM_SHARE
 from hacore.anomalies import AnomalyParams
+from hacore.run_history import in_time
 from xomtra_mcp.admin.drops import Acknowledged, Drop, DropStore
 from xomtra_mcp.data import DataAccess
 
@@ -256,7 +257,7 @@ def current_findings(
     data: DataAccess, finding_type: str = "", include_flagged: bool = False, limit: int = 300
 ) -> list[dict[str, Any]]:
     """Current findings for the dismiss page (trusted, fixed SQL)."""
-    where = ["TRUE"]
+    where = [in_time()]
     params: dict[str, Any] = {"limit": limit}
     if finding_type in FINDING_TYPES:
         where.append("finding_type = $type")
