@@ -123,7 +123,7 @@ def test_the_result_and_its_warning_follow_the_table(  # noqa: PLR0917
     scores = everything()
     put(scores, CELL, base, head)
     code, result = judged(tmp_path, scores, "--note", "head=h", "--note", "base=b")
-    assert (code, result["passed"]) == (0, True) if passed else (1, False)
+    assert (code, result["passed"]) == ((0, True) if passed else (1, False))
     printed = capsys.readouterr().out.splitlines()
     warnings = [x for x in printed if x.startswith("::")]
     assert len(warnings) == warned

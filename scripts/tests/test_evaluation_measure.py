@@ -295,7 +295,7 @@ def test_a_cell_fails_when_it_got_worse_or_is_above_the_cap(
     assert line["base"] == pytest.approx(100 * base[0] / base[1])
 
 
-def test_the_limits_of_all_households_hold_when_no_cell_got_worse() -> None:
+def test_the_limits_of_all_households_apply_when_no_cell_got_worse() -> None:
     result = scores()
     for name, one in result.items():
         if name.startswith("null-"):
@@ -309,6 +309,16 @@ def test_the_limits_of_all_households_hold_when_no_cell_got_worse() -> None:
 def test_a_cell_without_scanned_weeks_fails() -> None:
     assert measure._judge_cell([1, 100], [0, 0], CRITERIA["anomalies"])["ok"] is False
     assert measure._judge_cell([0, 0], [3, 100], CRITERIA["anomalies"])["ok"] is False
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+@pytest.mark.parametrize("place", range(4))
+def test_a_count_that_is_no_number_fails_the_cell_on_either_side(place: int, bad: float) -> None:
+    counts = [60.0, 2000.0, 47.0, 2000.0]  # above the limit and better than the base branch
+    assert measure._judge_cell(counts[:2], counts[2:], CRITERIA["anomalies"])["warning"]
+    counts[place] = bad
+    line = measure._judge_cell(counts[:2], counts[2:], CRITERIA["anomalies"])
+    assert (line["ok"], line["warning"]) == (False, False)
 
 
 def test_the_condition_of_a_cell_is_in_the_criteria() -> None:

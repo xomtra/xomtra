@@ -286,14 +286,16 @@ def _judge_cell(base: Any, head: Any, limits: Mapping[str, Any]) -> dict[str, An
     }
     above = not 100 * false <= limits["cell"] * weeks
     capped = not 100 * false <= limits["cell_cap"] * weeks
-    fails = capped or (above and any(worse[by] for by in limits["cell_worse"]))
+    # a comparison with NaN is false, so no number would be no worse
+    known = bool(np.all(np.isfinite([base_false, base_weeks, false, weeks]))) and bool(weeks)
+    fails = not known or capped or (above and any(worse[by] for by in limits["cell_worse"]))
     return {
         "value": 100 * float(false / weeks) if weeks else float("nan"),
         "limit": limits["cell"],
-        "ok": bool(weeks) and not fails,
-        "warning": bool(weeks) and bool(above) and not fails,
+        "ok": not fails,
+        "warning": bool(above) and not fails,
         "base": 100 * float(base_false / base_weeks) if base_weeks else None,
-        "false": [int(base_false), int(false)],
+        "false": [float(base_false), float(false)],
     }
 
 
@@ -384,7 +386,7 @@ def main(argv: list[str]) -> int:
             print(
                 f"::warning::evaluation: {x['metric']} is {x['value']:.2f} per 100 series-weeks, "
                 f"above {x['limit']} but not worse than the base branch ({x['base']:.2f}): name it "
-                "in docs/analysis-evaluation.md (ADR 163)"
+                "with the results of the change (ADR 163)"
             )
     return 0 if result["passed"] else 1
 
