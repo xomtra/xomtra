@@ -312,8 +312,10 @@ def _anomalies(
     line(where, "false per 100 series-weeks", float(head[0]), limits["pooled"], base=float(base[0]))
     line(where, "its upper bound", _interval(head)[1], limits["upper"], interval=_interval(head))
     for cell in sorted(set(cells)):
-        counts = [np.sum([x for x, c in zip(p, cells, strict=True) if c == cell], 0) for p in pairs]
-        line(where, f"false in {cell}", **_judge_cell(*counts, limits))
+        base_cell, head_cell = (
+            np.sum([x for x, c in zip(p, cells, strict=True) if c == cell], 0) for p in pairs
+        )
+        line(where, f"false in {cell}", **_judge_cell(base_cell, head_cell, limits))
     found = {side: Counter[str]() for side in SIDES}
     all_: Counter[str] = Counter()
     for name in (n for n in scores if n.startswith("planted-")):
