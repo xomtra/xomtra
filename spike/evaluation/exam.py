@@ -8,6 +8,7 @@ generator, never asked of the lake.
 """
 
 import random
+import re
 from collections import Counter
 from collections.abc import Callable, Sequence
 from itertools import chain
@@ -372,12 +373,14 @@ def assemble(
     wrong = [f"{name}: {w}" for name, qs, share, _ in parts for w in wrong_part(qs, share)]
     # A result is reported by part, and the id is what says which one a question is of.
     wrong += [
-        f"{name}: the id {q.id} is not {q.source}-{mark}-..."
+        f"{name}: the id {q.id} is not {q.source}-{mark}-{q.type}-<number>"
         for name, questions, _, mark in parts
         for q in questions
-        if not q.id.startswith(f"{q.source}-{mark}-")
+        if not re.fullmatch(rf"{re.escape(q.source)}-{mark}-{q.type}-[1-9]\d*", q.id, re.ASCII)
     ]
     whole = list(chain(own, independent))
+    texts = Counter(" ".join(q.text.casefold().split()) for q in whole)
+    wrong += [f"asked {n} times: {text}" for text, n in texts.items() if n > 1]
     if wrong := wrong + check_set(whole, criteria, test=True):
         raise ValueError("; ".join(wrong))
     return whole

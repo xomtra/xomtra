@@ -409,6 +409,28 @@ def test_run_reports_what_the_shared_detection_finds(
         assert significance is None
     else:
         assert res.significance == significance
+        # The count of the test itself, before the merge into change points (ADR 118).
+        merged = res.significance["anomaly"]["merged_into_change_point"]
+        history = plain.execute(
+            "SELECT finding_type, window_days, accepted FROM lake.catalog.analysis_history "
+            "ORDER BY 1"
+        ).fetchall()
+        assert history == [
+            ("anomaly", params().recent_days, len(anomalies) + merged),  # type: ignore[arg-type]
+            ("change_point", params().changepoint_days, len(change_points)),  # type: ignore[arg-type]
+        ]
+
+
+def test_zeros_enter_the_history(plain: duckdb.DuckDBPyConnection) -> None:
+    """ADR 165 part C: enough data and nothing found is a zero, too little data is not."""
+    seed(plain)
+    stored = "SELECT finding_type, accepted FROM lake.catalog.analysis_history ORDER BY 1"
+    an.run(plain, params(method="v2", min_effect_z=1e6, min_shift_lr=1e6), now=NOW)
+    assert rows(plain, "anomaly") == rows(plain, "change_point") == []
+    assert plain.execute(stored).fetchall() == [("anomaly", 0), ("change_point", 0)]
+    plain.execute("DELETE FROM lake.catalog.analysis_history")
+    an.run(plain, params(method="v2"), now=NOW + timedelta(days=365))
+    assert plain.execute(stored).fetchall() == []
 
 
 def _trend_grid() -> an.corr.Grid:

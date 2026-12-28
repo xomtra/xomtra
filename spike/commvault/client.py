@@ -6,6 +6,8 @@
   file. There is no switch to turn the check off, and no plain HTTP.
 - Answers are limited in size, time and rows, and so is a whole pull; all is checked
   against a contract. A pull is all or nothing.
+- A server runs the report anew for each page, so rows can come and go in between. The pages
+  overlap and are in the order of the key: a row that is there the whole time is never missed.
 - Only a report whose SQL has the fingerprint of the signed list is read (``signed.py``), and
   it must be the same report, with the same whole definition of its data, after the last page.
 - No error holds the token, an address or text of the server.
@@ -21,11 +23,12 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, Never
 from urllib.parse import urlencode, urlsplit
 
-from spike.common.contract import Dataset
+from spike.common.contract import Dataset, Row, Type
 from spike.common.signed import Approved
 from spike.common.source import Pull, SourceError
 
@@ -35,6 +38,7 @@ ID = GUID.pattern
 PATHS = re.compile(rf"/reports|/reports/{ID}|/datasets/{ID}/data")
 AGAIN = {429, 502, 503, 504}
 OK = 200
+OVERLAP = 100  # rows of a page that are read again with the next one
 
 
 class TemporaryError(SourceError):
@@ -47,11 +51,15 @@ class Limits:
     pull_seconds: float = 3600.0  # no new page is asked for after it
     tries: int = 3
     wait: float = 2.0  # before the second try, doubled for each other
-    page_rows: int = 1000
+    page_rows: int = 1000  # at least two, or the pages could not overlap
     rows: int = 2_000_000
     page_bytes: int = 50_000_000
     pull_bytes: int = 1_000_000_000
     unknown_columns: int = 100
+
+    def __post_init__(self) -> None:
+        if self.page_rows < 2:
+            raise ValueError("a page must have at least two rows")
 
 
 @dataclass(frozen=True)
@@ -101,18 +109,18 @@ class ReportApi:
         source = self._approved_source(dataset.report)
         path = f"/datasets/{source.dataset}/data"
         limits, pull = self._limits, Pull()
-        seen: set[Any] = set()
         end = time.monotonic() + limits.pull_seconds
-        total: int | None = None
-        run: Any = None
-        size = 0
-        while total is None or len(pull.rows) < total:
+        size = offset = counted = 0
+        overlap = min(OVERLAP, limits.page_rows // 2)
+        rows: dict[int, Row] = {}
+        last: int | None = None
+        while True:
             if time.monotonic() > end:
                 raise SourceError(f"{dataset.name}: the pull took too long")
             query = {
                 "format": "object",
                 "orderby": key,
-                "offset": len(pull.rows),
+                "offset": offset,
                 "limit": limits.page_rows,
             }
             data = self._fetch(path, query)
@@ -123,40 +131,44 @@ class ReportApi:
             count, names, records = envelope(page, dataset.name)
             if count > limits.rows:
                 raise SourceError(f"{dataset.name}: more rows than allowed")
-            # A run of the report on the server has one cacheId. The number of rows alone does
-            # not show that one row went and another came.
-            if total is not None and (count, page.get("cacheId")) != (total, run):
+            if count < counted - overlap:  # or a wrong number would end the report too soon
                 raise SourceError(f"{dataset.name}: the report changed between the pages")
-            if total is not None and not run:
-                raise SourceError(f"{dataset.name}: nothing says that the pages are of one run")
-            total, run = count, page.get("cacheId")
-            if len(records) > limits.page_rows or len(pull.rows) + len(records) > total:
+            counted = count
+            asked = min(limits.page_rows, max(count - offset, 0))
+            if len(records) > asked:
                 raise SourceError(f"{dataset.name}: more rows in an answer than asked for")
-            if not records and len(pull.rows) < total:
+            if len(records) < asked:
                 raise SourceError(f"{dataset.name}: rows are missing")
             dataset.check_columns(names)
             offered = [*names, *(name for r in records if isinstance(r, dict) for name in r)]
             pull.unknown_columns = sorted({*pull.unknown_columns, *dataset.unknown(offered)})
             if len(pull.unknown_columns) > limits.unknown_columns:
                 raise SourceError(f"{dataset.name}: too many unknown columns")
-            for row in map(dataset.clean, records):
-                if dataset.key_of(row) in seen:
-                    raise SourceError(f"{dataset.name}: a key is there twice")
-                seen.add(dataset.key_of(row))
-                pull.rows.append(row)
+            cleaned = [dataset.clean(r) for r in records]
+            last = check_order([row[key] for row in cleaned], last, dataset.name)
+            for row in cleaned:  # also one before the last key, or it would look deleted
+                rows.setdefault(row[key], row)
+            if len(rows) > limits.rows:
+                raise SourceError(f"{dataset.name}: more rows than allowed")
+            offset += len(records)
+            if offset >= count:
+                break
+            offset -= overlap
         if self._approved_source(dataset.report) != source:
             raise SourceError(f"{dataset.name}: the report was replaced during the pull")
+        pull.rows = [rows[one] for one in sorted(rows)]
         return pull
 
     def _approved_source(self, report: str) -> Source:
         """GUIDs differ on every server: from the name of an approved report to its only dataset."""
         if report not in self._approved:
             raise SourceError(f"{report}: not on the list of approved reports")
-        listed = self._get("/reports")
+        answer = self._get("/reports")
+        listed = answer.get("reports") if isinstance(answer, dict) else None
+        if not isinstance(listed, list):
+            raise SourceError(f"{report}: the server gave no list of reports")
         found = [
-            r.get("guid")
-            for r in (listed if isinstance(listed, list) else [])
-            if isinstance(r, dict) and r.get("reportName") == report
+            r.get("guid") for r in listed if isinstance(r, dict) and r.get("reportName") == report
         ]
         if len(found) != 1:
             raise SourceError(f"{report}: {len(found)} reports with this name, expected one")
@@ -249,9 +261,11 @@ class ReportApi:
 
 
 def only_key(dataset: Dataset) -> str:
-    """Whether the server can order the pages by two columns is not known."""
-    if len(dataset.keys) != 1:
-        raise ValueError(f"{dataset.name}: the key of a report must be one column")
+    """Whether the server can order the pages by two columns is not known, and a text has
+    another order there than here."""
+    numbers = {c.name for c in dataset.columns if c.type is Type.INTEGER}
+    if len(dataset.keys) != 1 or dataset.keys[0] not in numbers:
+        raise ValueError(f"{dataset.name}: the key of a report must be one column of integers")
     return dataset.keys[0]
 
 
@@ -272,6 +286,18 @@ def envelope(page: Any, name: str) -> tuple[int, list[Any], list[Any]]:
     if not isinstance(columns, list) or not all(isinstance(c, dict) for c in columns):
         raise SourceError(f"{name}: the answer has no columns")
     return count, [c.get("name") for c in columns], records
+
+
+def check_order(keys: list[int], last: int | None, name: str) -> int | None:
+    """The keys of a page and the last one of the pages before it: the last one now.
+
+    A page that starts behind the last key: so many rows went that one may be missed. One
+    that ends before it: the server does not go on."""
+    if any(one >= other for one, other in pairwise(keys)):
+        raise SourceError(f"{name}: a key is there twice or not in its order")
+    if last is not None and (keys[0] > last or keys[-1] <= last):
+        raise SourceError(f"{name}: the report changed between the pages")
+    return keys[-1] if keys else None
 
 
 def sendable(host: str, path: str) -> bool:

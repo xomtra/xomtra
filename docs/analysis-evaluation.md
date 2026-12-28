@@ -41,9 +41,8 @@ compares every row of the result tables and the statistics the tasks report.
   it, because two pull requests can differ only together.
 - **Apart:** the code of the pull request runs in a job of its own, which gets the inputs
   but not the results of the base branch, and without a cache.
-- **Label:** `pr-rules` warns when a file listed under `paths` in the criteria changes
-  without the label `analyzy`; it will fail once the check is a required one. The check
-  itself does not depend on the list.
+- **Label:** `pr-rules` fails when a file listed under `paths` in the criteria changes
+  without the label `analyzy`. The check itself does not depend on the list.
 
 What it does not see: the SQLMesh models that build silver from bronze (the inputs are
 silver tables; `services/ingest/tests/test_transform.py` tests the models), and an
@@ -538,6 +537,74 @@ the same windows and no OOM; the host peaked at 3.9 GB of the 7.5 GiB cgroup. No
 measured: an MCP query inside the add-on (the add-on has no container limit of its own,
 so its reserve does not apply there today) and the growth of the lake over real nights.
 
+### New measurement after ADR 164: criteria (written before the first run)
+
+A large installation ran out of memory although the point above had passed: the measured
+household had 7.9 million states in a year, far fewer than a large installation writes.
+The point is therefore measured again, on the code with both parts of ADR 164, with the
+same emulated hosts, images, three nights and OOM counters, and with these loads:
+
+- **Load a (new), the size of a large installation:** 2,400 entities; 870 series with
+  hourly statistics over 90 days (`power_user`), 1,130 more sensors with 24 million numeric
+  states in the last 30 days, most of them from a few sensors, and 200 binary and 200 select
+  entities with 36 million states in 90 days. About 1,270 series in the correlations.
+  SeaweedFS in compose, the local disk in the add-on.
+- **Load b (as before):** 1,000 series over 365 days, the longest window.
+- **Growth:** one night of load a with twice the added states. Recorded, no verdict.
+
+**Pass**, for each edition on its own: in all three nights of both loads (since the
+amendment below: all eight nights of load a, all three of load b)
+
+- everything under *Pass* above holds, so a repeated step fails the point;
+- every step was done in that run: a fresh entity profile, the outside temperature, the
+  correlations and the anomalies;
+- the analysis peaked at no more than 90 % of the limit its process is stopped at
+  (compose: the container's limit less `XOMTRA_JOB_MEMORY_RESERVE`; add-on: its budget).
+
+The outside temperature comes from the public Open-Meteo archive. A night in which the
+archive was not reachable counts as not measured, and the run of that load is repeated.
+After a failure at most two fixes are allowed, each followed by a new measurement of every
+load; then the owner decides. If the add-on fails load a, the point is not met, and only a
+new decision of the owner can set a smaller supported size.
+
+**First run (2026-12-25, `fe44066`):** every night met the criteria above, but in compose
+with load a the peak climbed (1,334 / 1,620 / 1,895 MiB), and three nights cannot tell a
+climb from chance.
+
+**Amendment after the first run (2026-12-25):** load a runs eight nights instead of three,
+and each of them must meet the criteria. This is stricter than the rule above: nothing that
+fails under it can pass now, and the first three nights of every run are still judged by it.
+
+**Result (2026-12-25, `69e882b`): the point is met for both editions.** Every night
+succeeded without an OOM kill or a repeated step. An earlier run on `5c64123` had the same
+outcome in every night; its report still expected three nights of load a and named only
+that, so the run was repeated with the corrected report. A third run of the same measurement
+(`6950ad1`) passed as well. All three are in the table.
+
+| Edition | Load | Nights | Peak, `5c64123` (MiB) | Peak, `69e882b` (MiB) | Peak, `6950ad1` (MiB) | Allowed (MiB) | Window (days) |
+|---|---|---|---|---|---|---|---|
+| add-on | a | 8 | 806–831 | 828–833 | 776–836 | 855 | 30 |
+| add-on | b | 3 | 669–695 | 660–697 | 685–698 | 855 | 30 |
+| compose | a | 8 | 1,598–1,897 | 1,399–1,870 | 1,415–1,916 | 2,016 | 30 |
+| compose | b | 3 | 1,431–1,467 | 1,423–1,453 | 1,415–1,455 | 2,016 | 270 |
+| add-on | growth | 1 | 838 | 841 | 843 | no verdict | 30 |
+| compose | growth | 1 | 2,003 | 1,980 | 2,022 | no verdict | 30 |
+
+- The peak does not climb: in compose the eight nights on `69e882b` were 1,710, 1,858,
+  1,676, 1,399, 1,701, 1,661, 1,867 and 1,870 MiB. It varies by up to 500 MiB on the same
+  data, in the correlations and the anomalies; the cause was not examined.
+- The margin of the add-on is small (19 MiB below the 90 %), but steady. With twice the
+  states the add-on stayed at the same peak; compose reached the 90 % and once passed it by
+  6 MiB, still under the 2,240 MiB at which the process is stopped.
+- Outside the criteria, with load a: the rest of the container took up to 907 MiB in the
+  add-on and 1,239 MiB in compose during a night, sampled every two seconds. With the margin
+  of 25 % that is a reserve of 1,134 and 1,549 MiB, more than the defaults (832 and
+  1,536 MiB; the job's own 1,344 MiB). The add-on has no container limit, so its reserve
+  does not apply there; on the emulated 4 GB host the budget and that rest together are
+  1,857 of 3,072 MiB. In compose the peaks do not coincide: the whole container stayed at
+  2,638 of 3,584 MiB or less. The defaults are left as they are; changing them needs a
+  decision of its own.
+
 ### DuckDB limit of the nightly analysis on IDEAL (2026-12-24, ADR 164)
 
 The nightly analysis gives DuckDB 1 GiB instead of 2 GB and computes the entity profile
@@ -605,6 +672,62 @@ The output starts with a manifest (code version, commit, dataset hash, houses, p
 seeds, the command that reproduces it). The nightly workflow `validation.yml` runs it,
 together with the benchmark (`python -m hacore.synthetic.benchmark`, 1000 series x 90 and
 365 days on amd64 and arm64), and prints only aggregate metrics.
+
+### False change points on real levels (ADR 165)
+
+`hacore.public.change_null` builds homes of 455 series from the daily means of random
+IDEAL channels, each over 150 days with its **weeks in a random order**: the levels and
+their spread are real, a lasting change is not, so every change point is false. The
+synthetic homes cannot show this, because the permutation test assumes the same AR(1)
+model that generates them.
+
+The criteria are merged before the change of the calculation they judge, in
+[`evaluation/change-points-criteria.toml`](evaluation/change-points-criteria.toml): at
+most **2 false change points per home** on average with 90 days of history (40 homes,
+seeds 4000-4039). With 60 and 45 days the number is reported without a limit:
+the nightly analysis looks for change points in 90 days, shorter histories are only those
+of a new installation or a new entity.
+
+**The limit was raised after a measurement.** It was first set to 1, from 0.81 on 16
+homes. On the 40 homes the corrected calculation of ADR 165 gave 1.23, so it did not meet
+that limit, and the maintainer raised it to 2 (2026-12-25), the limit the correction had
+been designed with. The table shows that measurement, on seeds 3000-3039. It is not a
+confirmation, so the decisive measurement uses the new seeds 4000-4039: the corrected
+calculation is not run on them before the criteria are merged.
+
+**When the corrected calculation exceeds the limit on seeds 4000-4039,** its pull request is
+not merged. The result is written here, and neither the limit nor the seeds change without
+a new decision of the maintainer recorded with it.
+
+Days without a reading are left out and the known days joined, so a week of the
+measurement can span a gap. A home uses 21 whole weeks (147 days) of the 150.
+
+| Days of history | False per home, at commit `943435a` | Corrected calculation (ADR 165, not merged) |
+|---|---|---|
+| 90 | 6.35 (limit 2: **not met**) | 1.23 |
+| 60 | 11.5 | 1.20 |
+| 45 | 22.6 | 2.10 |
+
+The nightly workflow only reports the numbers, the limit is not enforced yet. The change of the calculation adds `--check`,
+which fails above the limit or when no series was tested.
+
+```sh
+uv run python -m hacore.public.change_null --data /tmp/ideal \
+  --criteria docs/evaluation/change-points-criteria.toml
+```
+
+## History of the nightly runs (ADR 165)
+
+`catalog.analysis_run` holds only the last run. `catalog.analysis_history` keeps one row for
+every finished run of the last 90 days: the window and thresholds, how much was tested and
+accepted (before the limit of stored findings), the smallest q-value and the fit of the null
+distribution. It holds counts only, no entity names. A run without enough data leaves no row.
+
+`catalog.analysis_guard` keeps the usual number of accepted findings (the median of the last 7
+runs) and since when the runs accept at most a tenth of it. Deleting old rows does not lose it.
+The *Overview* of the admin GUI warns when the last run accepted at most a tenth of it. The
+warning ends when a run accepts more again, or when an administrator confirms that the new
+number is right; the next run then takes it as the usual one. No finding depends on it.
 
 ## Low-power indicator (ADR 067)
 

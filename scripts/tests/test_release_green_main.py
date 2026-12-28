@@ -61,6 +61,10 @@ class GitHub:
             {"context": name, "integration_id": release.GITHUB_ACTIONS_APP}
             for name in ("lint", "test", "contract (HA current)", "ai-review", "leak-scan")
         ]
+        self.evaluation_jobs = [
+            {"name": name, "conclusion": "success"}
+            for name in ("evaluation-base", "evaluation-head", "evaluation")
+        ]
         self.fail: dict[str, Exception | bytes] = {}
         self.requests: list[urllib.request.Request] = []
 
@@ -101,6 +105,9 @@ class GitHub:
             answer = {"object": {"sha": self.tip}}
         elif path == "actions/runs":
             answer = {"total_count": len(self.runs), "workflow_runs": self.runs[page - 1 : page]}
+        elif path == "actions/runs/8/jobs":
+            jobs = self.evaluation_jobs
+            answer = {"total_count": len(jobs), "jobs": jobs[page - 1 : page]}
         elif path == "actions/runs/7/jobs":
             answer = {"total_count": len(self.jobs), "jobs": self.jobs[page - 1 : page]}
         elif path == "rules/branches/main":
@@ -227,6 +234,79 @@ def test_anything_else_is_refused_and_changes_nothing(
     assert re.search(message, capsys.readouterr().err)
 
 
+def _evaluation(github: GitHub, **changes: Any) -> None:
+    """The check `evaluation` is required and has a run for the commit."""
+    github.required.append({"context": "evaluation", "integration_id": 15368})
+    path = ".github/workflows/evaluation.yml"
+    github.runs.append(github.run(**{"id": 8, "path": path, "html_url": "evaluation"} | changes))
+
+
+def test_a_required_evaluation_needs_its_own_green_run(
+    github: GitHub, prepared: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    _evaluation(github)
+    assert release.main(["prepare", "0.2.0"]) == 0
+    assert prepared == ["0.2.0"]
+    assert capsys.readouterr().out.count(URL) == 2  # the run of the CI, not of the check
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"conclusion": "failure"}, "the check evaluation of main .* is not green"),
+        ({"conclusion": "cancelled"}, "the check evaluation of main .* is not green"),
+        ({"status": "in_progress", "conclusion": None}, "check evaluation .* not finished"),
+        ({"head_sha": OTHER}, "no check evaluation run of main"),
+        ({"event": "pull_request"}, "no check evaluation run of main"),
+        ({"path": ".github/workflows/evaluation-measure.yml"}, "no check evaluation run"),
+    ],
+)
+def test_a_required_evaluation_that_is_not_green_stops(
+    github: GitHub,
+    prepared: list[str],
+    capsys: pytest.CaptureFixture[str],
+    changes: dict[str, Any],
+    message: str,
+) -> None:
+    _evaluation(github, **changes)
+    assert release.main(["prepare", "0.2.0"]) == 1
+    assert prepared == []
+    assert re.search(message, capsys.readouterr().err)
+
+
+def test_the_jobs_of_a_required_evaluation_are_read(
+    github: GitHub, prepared: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    _evaluation(github)
+    github.evaluation_jobs[2]["conclusion"] = "skipped"
+    assert release.main(["prepare", "0.2.0"]) == 1
+    assert r"evaluation (skipped)" in capsys.readouterr().err
+    del github.evaluation_jobs[2]
+    assert release.main(["prepare", "0.2.0"]) == 1
+    assert "without a green job in the CI of main: evaluation:" in capsys.readouterr().err
+    assert prepared == []
+
+
+def test_its_run_proves_no_other_check(
+    github: GitHub, prepared: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    _evaluation(github)
+    github.required.append({"context": "sbom", "integration_id": 15368})
+    github.evaluation_jobs.append({"name": "sbom", "conclusion": "success"})
+    assert release.main(["prepare", "0.2.0"]) == 1
+    assert prepared == []
+    assert "without a green job in the CI of main: sbom:" in capsys.readouterr().err
+
+
+def test_an_evaluation_that_is_not_required_is_not_asked_for(
+    github: GitHub, prepared: list[str]
+) -> None:
+    _evaluation(github, conclusion="failure")
+    github.required.pop()
+    assert release.main(["prepare", "0.2.0"]) == 0
+    assert prepared == ["0.2.0"]
+
+
 def test_a_newer_green_run_replaces_a_red_one(github: GitHub, prepared: list[str]) -> None:
     github.runs = [github.run(), github.run(id=6, conclusion="failure")]
     assert release.main(["prepare", "0.2.0"]) == 0
@@ -272,3 +352,10 @@ def test_pr_only_checks_never_run_on_main() -> None:
             assert "push" not in workflow[True], path.name  # YAML 1.1 reads `on` as true
             found |= names & release.PR_ONLY_CHECKS
     assert found == release.PR_ONLY_CHECKS
+
+
+def test_a_check_with_a_workflow_of_its_own_runs_on_main() -> None:
+    for name, path in release.OWN_WORKFLOW_CHECKS.items():
+        workflow = yaml.safe_load((REPO / path).read_text(encoding="utf-8"))
+        assert name in {job.get("name", key) for key, job in workflow["jobs"].items()}
+        assert workflow[True]["push"] == {"branches": ["main"]}  # YAML 1.1: `on` is true

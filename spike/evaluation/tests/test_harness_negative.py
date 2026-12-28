@@ -371,7 +371,7 @@ async def test_a_question_does_not_change_the_instructions(
     "text",
     [
         'The answer is {"yes": true}',
-        '```json\n{"yes": true}\n```',
+        '{"yes": true}\n{"yes": false}',
         '{"yes": true} {"yes": false}',
         '{"yes": true, "number": 1}',
         '{"yes": true, "sure": false}',

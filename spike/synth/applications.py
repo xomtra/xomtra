@@ -4,7 +4,8 @@ The question behind them: which applications have no valid backup? The state of 
 planted in ``truth`` and follows from the data alone:
 
 - ``invalid``: a server that needs a backup has none, or its last good one started too long ago;
-- ``unknown``: otherwise, when for a server only the address says which client it is;
+- ``unknown``: otherwise, when for a server only the address says which client it is, or a
+  person has to say whether it is backed up at all (it has no link and is no finding);
 - ``valid``: otherwise, when some server needs a backup;
 - ``not_concerned``: no active server needs one, or the application is retired.
 """
@@ -43,13 +44,14 @@ def groups(shape: Shape, commcell: Tables, cmdb: Tables, truth: Tables) -> dict[
         >= (shape.end - timedelta(hours=hours[c["plan_id"]]) - GRACE).timestamp()
     }
     links = {link["ci_id"]: link for link in truth["links"]}
+    without = {f["ci_id"] for f in truth["findings"] if f["kind"] == "ci_without_backup"}
     found: dict[str, list[str]] = {"good": [], "bad": [], "unsure": [], "exempt": []}
     for ci in cmdb["items"]:
         link = links.get(ci["ci_id"])
         if ci["status"] == "retired" or not ci["backup_required"]:
             group = "exempt"
         elif link is None:
-            group = "bad"
+            group = "bad" if ci["ci_id"] in without else "unsure"
         elif link["key"] == "ip":
             group = "unsure"
         else:

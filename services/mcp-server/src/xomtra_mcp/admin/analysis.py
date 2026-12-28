@@ -21,6 +21,7 @@ from hacore import analysis_window, correlations
 from hacore.analysis_settings import STORED_BY_KEY, Value
 from hacore.analysis_window import SAFE_RAM_SHARE
 from hacore.anomalies import AnomalyParams
+from xomtra_mcp.admin.drops import Acknowledged, Drop, DropStore
 from xomtra_mcp.data import DataAccess
 
 
@@ -58,7 +59,7 @@ class DismissalRow:
 FINDING_TYPES = ("correlation", "anomaly", "change_point")
 
 
-class SettingsStore(Protocol):
+class SettingsStore(DropStore, Protocol):
     def current(self) -> dict[str, Change]: ...
     def history(self, limit: int = 50) -> list[Change]: ...
     def set(self, key: str, value: Value | None, *, by: str | None, reason: str | None) -> None: ...
@@ -82,6 +83,16 @@ class MemorySettingsStore:
     def __init__(self) -> None:
         self.changes: list[Change] = []
         self.dismissed: list[DismissalRow] = []
+        self.acknowledged: list[Acknowledged] = []
+
+    def acknowledged_drops(self) -> list[Acknowledged]:
+        return list(reversed(self.acknowledged))
+
+    def acknowledge_drop(self, drop: Drop, *, by: str | None, reason: str | None) -> bool:
+        if any((a.drop.key, a.drop.run_at) == (drop.key, drop.run_at) for a in self.acknowledged):
+            return False
+        self.acknowledged.append(Acknowledged(drop, reason, datetime.now(UTC), by))
+        return True
 
     def dismissals(self, limit: int = 200) -> list[DismissalRow]:
         return list(reversed(self.dismissed))[:limit]
@@ -215,6 +226,24 @@ class PostgresSettingsStore:
             "UPDATE analysis.finding_dismissal SET revoked_at = now(), revoked_by = %s "
             "WHERE id = %s AND revoked_at IS NULL RETURNING id",
             (by, dismissal_id),
+        )
+        return bool(rows)
+
+    def acknowledged_drops(self) -> list[Acknowledged]:
+        rows = self._run(
+            "SELECT finding_type, slot, layer, run_at, window_days, accepted, reference, "
+            "reason, acknowledged_at, acknowledged_by "
+            "FROM analysis.drop_acknowledgement ORDER BY id DESC"
+        )
+        return [Acknowledged(Drop(*r[:7]), *r[7:]) for r in rows]
+
+    def acknowledge_drop(self, drop: Drop, *, by: str | None, reason: str | None) -> bool:
+        """False when somebody confirmed this run already."""
+        rows = self._run(
+            "INSERT INTO analysis.drop_acknowledgement (finding_type, slot, layer, run_at, "
+            "window_days, accepted, reference, reason, acknowledged_by) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING id",
+            (*drop.key, drop.run_at, drop.window_days, drop.accepted, drop.reference, reason, by),
         )
         return bool(rows)
 

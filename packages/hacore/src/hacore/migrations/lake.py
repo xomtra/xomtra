@@ -25,7 +25,7 @@ from dataclasses import dataclass
 
 import duckdb
 
-from hacore import bronze, catalog, correlations, findings, lake, weather
+from hacore import bronze, catalog, correlations, findings, lake, run_history, weather
 from hacore.migrations import MigrationError, SchemaTooNewError, app_version
 
 logger = logging.getLogger(__name__)
@@ -66,6 +66,8 @@ def _result_time_zone(con: duckdb.DuckDBPyConnection, alias: str) -> None:
 STEPS: tuple[Step, ...] = (
     Step(1, "baseline", _baseline, transactional=False),
     Step(2, "result_time_zone", _result_time_zone),
+    # The history of the analysis runs and the reference of their counts (ADR 165).
+    Step(3, "analysis_history", run_history.ensure_schema),
 )
 LATEST = STEPS[-1].version
 

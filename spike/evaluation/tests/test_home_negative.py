@@ -140,7 +140,8 @@ async def test_mixed_data_stop_the_run_before_a_question(
 
 
 @pytest.mark.parametrize(
-    "data", ["", "x", generated().data.upper(), generated().data[:-1], f" {generated().data}"]
+    "data",
+    ["", "x", f"{generated().data}".upper(), f"{generated().data}"[:-1], f" {generated().data}"],
 )
 async def test_another_text_for_the_data(
     opened: Opened,

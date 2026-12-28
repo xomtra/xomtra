@@ -44,7 +44,7 @@ import duckdb
 import numpy as np
 import numpy.typing as npt
 
-from hacore import actionability, usefulness
+from hacore import actionability, run_history, usefulness
 from hacore import correlations as corr
 from hacore import significance as sig
 from hacore.exclusions import DEFAULT_LABELS, ExclusionLabels, load_no_analysis
@@ -753,6 +753,8 @@ def detect_anomalies_v2(
             )
     stats["candidates"] = len(cands)
     if not cands:
+        if null.size:  # enough data and nothing unusual: a zero that counts
+            stats["layer"] = run_history.Layer.judged_by(null, accepted=0, tested=0)
         stats |= _histograms(np.array([]), np.array([]))
         return [], stats
     if null.size == 0:
@@ -763,6 +765,7 @@ def detect_anomalies_v2(
     stats |= _histograms(p, q)
     significant = [qv <= params.max_q for qv in q]
     out, stats["weather_held"] = _release(cands, p, q, significant, params.weather_min_effect_z)
+    stats["layer"] = _layer(out, p, q, null)
     ranked = _rank(out, params.top, key=lambda f: (f["q_value"], -abs(float(f["score"]))))
     return ranked, stats
 
@@ -774,6 +777,15 @@ def _histograms(p: FloatArray, q: FloatArray) -> dict[str, Any]:
         "p_histogram": np.histogram(p, bins=10, range=(0, 1))[0].tolist(),
         "q_histogram": np.histogram(q, bins=10, range=(0, 1))[0].tolist(),
     }
+
+
+def _layer(
+    accepted: list[dict[str, Any]], p: FloatArray, q: FloatArray, null: sig.Null
+) -> run_history.Layer:
+    """The run for the history (ADR 165 part C): counts before the limit ``top``."""
+    return run_history.Layer.judged_by(
+        null, accepted=len(accepted), tested=len(p), min_q=float(q.min())
+    )
 
 
 def _day_ar1(x: FloatArray) -> float:
@@ -956,6 +968,7 @@ def detect_change_points_v2(
     out, stats["weather_held"] = _release(
         cands, p_arr, q_arr, significant, params.weather_min_shift_lr
     )
+    stats["layer"] = _layer(out, p_arr, q_arr, null)
     return _rank(out, params.top, key=lambda f: -abs(float(f["score"]))), stats
 
 
@@ -1086,6 +1099,27 @@ def _shift_hours(grid: corr.Grid, change_points: list[dict[str, Any]]) -> dict[i
     return out
 
 
+def _thresholds(params: AnomalyParams) -> dict[str, dict[str, Any]]:
+    """What decides how many findings a run accepts, for its history (ADR 165)."""
+    common = {"max_q": params.max_q, "min_coverage": params.min_coverage}
+    return {
+        ANOMALY: common
+        | {
+            "baseline_days": params.baseline_days,
+            "level_days": params.level_days,
+            "min_effect_z": params.min_effect_z,
+            "weather_min_effect_z": params.weather_min_effect_z,
+            "z_cap": params.z_cap,
+        },
+        CHANGE_POINT: common
+        | {
+            "min_shift_lr": params.min_shift_lr,
+            "recent_days": params.changepoint_recent_days,
+            "weather_min_shift_lr": params.weather_min_shift_lr,
+        },
+    }
+
+
 def _methods(params: AnomalyParams) -> tuple[str, str]:
     if params.method == "v1":
         return (
@@ -1136,6 +1170,7 @@ def run(
     grid = corr.load_grid(con, grid_params, now=now, alias=alias)
     anomalies: list[dict[str, Any]] = []
     change_points: list[dict[str, Any]] = []
+    layers: dict[str, run_history.Layer | None] = {}
     if grid is None or len(grid.hours) < MIN_BASELINE_HOURS:
         result.notes.append("not enough data in the window")
     else:
@@ -1149,6 +1184,7 @@ def run(
         result.period_start = corr._to_dt(grid.hours[0])
         result.period_end = corr._to_dt(grid.hours[-1]) + timedelta(hours=1)
         if significance is not None:
+            layers = {t: s.pop("layer", None) for t, s in significance.items()}
             result.significance = significance
             logger.info("Anomalies significance: %s", result.significance)
     if anomalies or change_points:
@@ -1188,5 +1224,18 @@ def run(
     corr.record_done(
         con, finding_type=ANOMALY, window_days=params.baseline_days, now=now, alias=alias
     )
+    windows = {ANOMALY: params.recent_days, CHANGE_POINT: params.changepoint_days}
+    for finding_type, layer in layers.items():
+        if layer is not None:
+            run_history.record(
+                con,
+                [layer],
+                finding_type=finding_type,
+                window_days=windows[finding_type],
+                thresholds=_thresholds(params)[finding_type],
+                now=now,
+                alias=alias,
+                series=result.series_used,
+            )
     logger.info("Anomalies: %s", result.as_dict())
     return result

@@ -903,7 +903,7 @@ def test_upgrade_adds_the_rule_once_and_marks_what_it_cannot_extend(
             (texts["profile:basic"],),
         )
     with caplog.at_level(logging.WARNING, logger=mig.__name__):
-        assert run(connect, db) == ["0019_data_freshness"]
+        assert run(connect, db, _until(19)) == ["0019_data_freshness"]
     said = sorted(r.getMessage() for r in caplog.records if "has no rule" in r.getMessage())
     assert len(said) == 2
     assert "profile:concise" in said[0]
@@ -1022,3 +1022,49 @@ def test_fresh_install_has_the_count_off(pg: tuple[Any, str]) -> None:
     with closing(connect()) as conn, conn, conn.cursor() as cur:
         cur.execute("INSERT INTO news.setting (id) VALUES (1)")
     assert rows(connect, "SELECT news, news_count FROM news.setting") == [(True, False)]
+
+
+# -- ADR 165 part C: confirmed drops of the findings (0020) ------------------------------
+
+
+@pytest.mark.postgres
+@needs_pg
+def test_confirmed_drops_are_only_added_and_the_ingest_reads_only_the_function(
+    pg: tuple[Any, str],
+) -> None:
+    psycopg2 = pytest.importorskip("psycopg2")
+    connect, db = pg
+    run(connect, db)
+    table = "analysis.drop_acknowledgement"
+    insert = (
+        f"INSERT INTO {table} (finding_type, slot, layer, run_at, window_days, accepted, "
+        "reference) VALUES ('correlation', 'main', 0, %s, 90, 0, 100)"
+    )
+    read = "SELECT * FROM analysis.current_drop_acknowledgements()"
+
+    def as_role(role: str, sql: str, *args: Any) -> list[tuple[Any, ...]]:
+        with closing(connect()) as conn, conn, conn.cursor() as cur:
+            cur.execute(f"SET ROLE {role}")
+            cur.execute(sql, args)
+            return list(cur.fetchall()) if cur.description else []
+
+    for day in (2, 1):
+        as_role("mig_audit_admin", insert, f"2026-06-0{day} 03:15:00.123456+00")
+    with pytest.raises(psycopg2.errors.UniqueViolation):  # a run is confirmed once
+        as_role("mig_audit_admin", insert, "2026-06-01 03:15:00.123456+00")
+    assert len(as_role("mig_audit_admin", f"SELECT * FROM {table}")) == 2
+    ((kind, slot, layer, run_at),) = as_role("mig_ops", read)
+    assert (kind, slot, layer) == ("correlation", "main", 0)
+    assert (run_at.day, run_at.microsecond) == (2, 123456)
+
+    refused = [
+        ("mig_audit_admin", f"UPDATE {table} SET accepted = 5"),
+        ("mig_audit_admin", f"DELETE FROM {table}"),
+        ("mig_ops", f"SELECT * FROM {table}"),
+        ("mig_ops", f"INSERT INTO {table} (finding_type) VALUES ('x')"),
+        ("mig_audit", read),
+        ("mig_audit", f"SELECT * FROM {table}"),
+    ]
+    for role, sql in refused:
+        with pytest.raises(psycopg2.errors.InsufficientPrivilege):
+            as_role(role, sql)

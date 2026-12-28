@@ -14,6 +14,7 @@ from typing import Any
 
 from hacore.analysis_settings import STORED_BY_KEY, Value, parse_stored
 from hacore.findings import Dismissal
+from hacore.run_history import Acknowledgement
 from xomtra_ingest.settings import IngestSettings
 
 logger = logging.getLogger(__name__)
@@ -59,6 +60,17 @@ def load_dismissals(s: IngestSettings) -> list[Dismissal]:
         "Dismissed findings",
     )
     return [Dismissal(str(t), str(e), None if r is None else str(r)) for t, e, r in rows or []]
+
+
+def load_drop_acknowledgements(s: IngestSettings) -> list[Acknowledgement]:
+    """Confirmed drops (ADR 165 part C); [] if the store is unavailable, then the warning
+    stays until the next run."""
+    rows = _query(
+        s,
+        "SELECT finding_type, slot, layer, run_at FROM analysis.current_drop_acknowledgements()",
+        "Confirmed drops of the findings",
+    )
+    return [Acknowledgement(*r) for r in rows or []]
 
 
 def with_overrides(s: IngestSettings, overrides: dict[str, Value] | None = None) -> IngestSettings:

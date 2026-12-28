@@ -12,7 +12,7 @@ version: 2
 decisions: [ADR-138, ADR-166]
 # open: before the pilot. frozen: merged with the repetitions set, before the first run on
 # test questions. Then another session adds its part and chooses the seed (ADR 166). Only a frozen file allows a test run.
-state: open
+state: frozen
 
 model:
   id: claude-haiku-5-5
@@ -63,8 +63,8 @@ repetitions:
   # The highest allowed number whose test runs fit in the budget at the average price of an
   # answer in the pilot: the later sets in reserved_for_later, the others in the rest of
   # test_runs. Set once, from the price only.
-  chosen: null
-  price_per_answer_usd: null
+  chosen: 3
+  price_per_answer_usd: 0.002 # 75 answers for 0.1481 USD, rounded up
 
 interval:
   level: 0.95

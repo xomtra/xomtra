@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Any
 
 from websockets.asyncio.server import ServerConnection, serve
+from websockets.exceptions import ConnectionClosed
 
 VALID_TOKEN = "test-token"  # noqa: S105
 
@@ -98,8 +99,10 @@ class FakeHA:
         for sub_id, wanted in list(self.subscriptions.items()):
             if wanted in (None, event_type):
                 event = {"event_type": event_type, "data": data, "origin": "LOCAL"}
-                for ws in self.connections:
-                    await ws.send(json.dumps({"id": sub_id, "type": "event", "event": event}))
+                for ws in list(self.connections):
+                    # The client may have left while its handler still runs.
+                    with suppress(ConnectionClosed):
+                        await ws.send(json.dumps({"id": sub_id, "type": "event", "event": event}))
 
 
 @asynccontextmanager

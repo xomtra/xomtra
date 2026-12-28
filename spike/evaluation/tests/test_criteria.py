@@ -76,6 +76,7 @@ def test_an_impossible_price_is_refused(price: float) -> None:
 def test_frozen_needs_the_number_the_rule_gives() -> None:
     data = raw()
     data["state"] = "frozen"
+    data["repetitions"] |= {"chosen": None, "price_per_answer_usd": None}
     with pytest.raises(ValidationError, match="without the number"):
         Criteria.model_validate(data)
     data["repetitions"] |= {"chosen": 3, "price_per_answer_usd": 0.02}
@@ -83,6 +84,14 @@ def test_frozen_needs_the_number_the_rule_gives() -> None:
         Criteria.model_validate(data)
     data["repetitions"]["chosen"] = 1
     assert Criteria.model_validate(data).state == "frozen"
+
+
+def test_what_the_pilot_set() -> None:
+    """After the freeze a change here needs a decision, a new commit and a new seed."""
+    criteria = load()
+    assert criteria.state == "frozen"
+    assert criteria.repetitions.chosen == 3
+    assert criteria.repetitions.price_per_answer_usd == 0.002
 
 
 @pytest.mark.parametrize(
@@ -110,7 +119,7 @@ def test_a_set_without_a_branch_is_refused() -> None:
 @pytest.mark.parametrize(
     ("old", "new"),
     [
-        ("state: open", "state: open\nstate: open"),
+        ("state: frozen", "state: frozen\nstate: frozen"),
         ("  total:", "  total: 50.0\n  total:"),
     ],
 )

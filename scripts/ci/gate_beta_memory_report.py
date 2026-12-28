@@ -1,10 +1,13 @@
 """Verdict and summary of a Gate β point 3 measurement (scripts/ci/gate-beta-memory.sh).
 
 The point (ADR 125 point 6) passes for an edition when every nightly analysis of the
-measurement succeeded without running out of memory: no failed or retried run, no
-analysis process stopped for memory, no kill by the kernel's OOM killer anywhere on the
-emulated host, no restarted container. The memory outside the analysis (ADR 125 point
-7c) is reported with the reserve it implies (peak + 25 %) next to the default one.
+measurement succeeded without running out of memory: no failed or retried run, no analysis
+process stopped for memory, no kill by the kernel's OOM killer anywhere on the emulated
+host, no restarted container; since ADR 164 point 8 also every step done with a fresh
+entity profile and the outside temperature, and a peak of at most 90 % of the process's
+limit. Load ``growth`` is recorded without a verdict. The memory outside the analysis (ADR
+125 point 7c) is reported with the reserve it implies (peak + 25 %) next to the default
+one.
 
     python3 scripts/ci/gate_beta_memory_report.py <out dir>
 
@@ -26,8 +29,16 @@ RESERVE_MARGIN = 1.25  # ADR 125 point 7c: reserve = measured peak + 25 %
 ANALYSIS_RESERVE_MIB = {"compose": 1536, "addon": 832}
 JOB_RESERVE_MIB = 1344
 RETRY_TRIGGER = "retry-out-of-memory"
-# The point as ADR 125 point 6 defines it; another size or fewer nights is no evidence.
-GATE_POINT = {"series": 1000, "days": 365, "runs": 3}
+# Runs that follow a failed one in the same night (xomtra_ingest.worker.SAME_NIGHT_TRIGGERS).
+SAME_NIGHT_TRIGGERS = frozenset({RETRY_TRIGGER, "stored-catalog"})
+# The loads of ADR 164 point 8; another size or fewer nights is no evidence.
+GATE_POINTS = {
+    "a": {"series": 870, "days": 90, "runs": 8},
+    "b": {"series": 1000, "days": 365, "runs": 3},
+    "growth": {"series": 870, "days": 90, "runs": 1},
+}
+RECORD_ONLY = "growth"
+MAX_PEAK_SHARE = 0.90  # of the limit the analysis process is stopped at
 # Emulated hosts (docs/analysis-evaluation.md): (host, cgroup limit, MemTotal) in MiB.
 GATE_HOST_MIB = {"compose": (8192, 7680, 7800), "addon": (4096, 3072, 3800)}
 
@@ -82,7 +93,7 @@ def nightly_runs(runs: list[dict[str, Any]], count: int) -> list[dict[str, Any]]
     firsts = 0
     for r in runs:  # newest first
         picked.append(r)
-        if r["trigger"] != RETRY_TRIGGER:
+        if r["trigger"] not in SAME_NIGHT_TRIGGERS:
             firsts += 1
             if firsts == count:
                 break
@@ -93,22 +104,51 @@ def reserve(peak_mib: float) -> int:
     return math.ceil(peak_mib * RESERVE_MARGIN)
 
 
-def night_problems(runs: list[dict[str, Any]]) -> list[str]:
-    """A failed or retried night, an analysis stopped for memory, or a night without the
-    keys the worker records (worker.py), which would leave it unmeasured."""
+def process_limit_mib(host: dict[str, Any], result: dict[str, Any]) -> int | None:
+    """What the analysis process is stopped at: in compose the container's limit less the
+    reserve of the job, in the add-on the memory budget of the run."""
+    if host["edition"] == "compose":
+        return int(host["job_container_limit"]) // 2**20 - JOB_RESERVE_MIB
+    window = (result.get("correlations") or [{}])[0].get("window") or {}
+    return window.get("budget_mib")
+
+
+def step_problems(result: dict[str, Any], limit: int | None) -> list[str]:
+    """Every step finished in this run, below 90 % of the limit (ADR 164 point 8)."""
+    problems = []
+    if not (result.get("catalog") or {}).get("entities"):
+        problems.append("nightly analysis without a fresh entity profile")
+    outside = result.get("outside_temperature") or {}
+    if not outside.get("hours"):
+        problems.append(f"outside temperature not measured: {outside}")
+    if "anomalies" not in (result.get("anomalies") or {}):  # also {"skipped": ...}
+        problems.append("nightly analysis without anomalies")
+    peak = result.get("peak_rss_mib")
+    if limit is None:
+        problems.append("the limit of the analysis process is unknown")
+    elif peak is not None and peak > MAX_PEAK_SHARE * limit:
+        problems.append(f"analysis peak {peak} MiB over 90 % of its limit of {limit} MiB")
+    return problems
+
+
+def night_problems(host: dict[str, Any], runs: list[dict[str, Any]]) -> list[str]:
+    """A failed or retried night, an analysis stopped for memory, a step not done, or a
+    night without the keys the worker records (worker.py), which would leave it
+    unmeasured."""
     problems = []
     for r in runs:
         result = r["result"] if isinstance(r["result"], dict) else {}
-        if r["status"] != "success" or r["trigger"] == RETRY_TRIGGER:
+        if r["status"] != "success" or r["trigger"] in SAME_NIGHT_TRIGGERS:
             problems.append(f"nightly analysis {r['trigger']} {r['status']}: {result}")
         elif result.get("out_of_memory"):
             problems.append(f"nightly analysis out of memory: {result}")
         else:  # the keys the worker records (worker.py); missing means unmeasured
             window = (result.get("correlations") or [{}])[0].get("window") or {}
-            missing = [k for k in ("peak_rss_mib", "phase_peak_rss_mib") if k not in result]
+            missing = [k for k in ("peak_rss_mib", "phase_peak_rss_mib") if not result.get(k)]
             missing += [f"window.{k}" for k in ("window_days", "budget_mib") if k not in window]
             if missing:
                 problems.append(f"nightly analysis without {', '.join(missing)}: unmeasured")
+            problems += step_problems(result, process_limit_mib(host, result))
 
     return problems
 
@@ -123,11 +163,12 @@ def find_problems(
     """Everything that makes the point fail: a failed step, an OOM kill anywhere, a
     restart, a failed or retried night, an analysis process stopped for memory."""
     problems = []
-    point = {k: host[k] for k in GATE_POINT}
+    expected = GATE_POINTS.get(host["load_name"], {})
+    point = {k: host[k] for k in ("series", "days", "runs")}
     emulated = (host["host_mib"], host["limit_mib"], host["memtotal_mib"])
-    if point != GATE_POINT or emulated != GATE_HOST_MIB.get(host["edition"]):
+    if point != expected or emulated != GATE_HOST_MIB.get(host["edition"]):
         problems.append(f"not the point of the gate: {point}, host/limit/MemTotal {emulated} MiB")
-    firsts = [r for r in runs if r["trigger"] != RETRY_TRIGGER]
+    firsts = [r for r in runs if r["trigger"] not in SAME_NIGHT_TRIGGERS]
     if len(firsts) != host["runs"]:
         problems.append(
             f"{len(firsts)} nightly analyses in the run history instead of {host['runs']}"
@@ -156,7 +197,7 @@ def find_problems(
         problems.append(f"{host['job_container_oom_kills']} OOM kills in the job container")
     if host["restarts"]:
         problems.append(f"containers of the edition restarted {host['restarts']} times")
-    problems += night_problems(runs)
+    problems += night_problems(host, runs)
     return problems
 
 
@@ -188,6 +229,7 @@ def evaluate(out: Path) -> dict[str, Any]:
                 "window_mode": window.get("mode"),
                 "budget_mib": window.get("budget_mib"),
                 "analysis_peak_mib": child,
+                "process_limit_mib": process_limit_mib(host, result),
                 "phase_peak_rss_mib": result.get("phase_peak_rss_mib"),
                 "job_container_peak_mib": container,
                 "host_peak_mib": sampled.get("host_mib"),
@@ -218,6 +260,7 @@ def evaluate(out: Path) -> dict[str, Any]:
     return {
         **host,
         "passed": not problems,
+        "record_only": host["load_name"] == RECORD_ONLY,
         "problems": problems,
         "nightly": rows,
         "outside_analysis": outside,
@@ -229,22 +272,26 @@ def evaluate(out: Path) -> dict[str, Any]:
 
 def markdown(r: dict[str, Any]) -> str:
     verdict = "passed" if r["passed"] else "FAILED"
+    if r["record_only"]:
+        verdict = "recorded, no verdict"
     lines = [
-        f"## Gate β point 3, {r['edition']}: {verdict}",
+        f"## Gate β point 3, {r['edition']}, load {r['load_name']}: {verdict}",
         "",
         f"Emulated host {r['host_mib']} MiB (cgroup {r['limit_mib']} MiB without swap, "
         f"MemTotal {r['memtotal_mib']} MiB), `power_user` {r['series']} series x "
         f"{r['days']} days, {r['runs']} nights; host peak {r['host_peak_mib']} MiB, "
         f"OOM kills {r['host_oom_kills']}; loading took {r['load']['load_s']} s.",
         "",
-        "| Night | Status | Window (days, mode) | Budget MiB | Analysis peak MiB | "
-        "Job container MiB | Host MiB | Duration s |",
-        "|---|---|---|---|---|---|---|---|",
+        "| Night | Status | Window (days, mode) | Budget MiB | Analysis peak / limit MiB | "
+        "Its steps | Job container MiB | Host MiB | Duration s |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     for n in r["nightly"]:
+        by_step = ", ".join(f"{k} {v}" for k, v in (n["phase_peak_rss_mib"] or {}).items())
         lines.append(
             f"| {n['run']} | {n['status']} | {n['window_days']} {n['window_mode']} | "
-            f"{n['budget_mib']} | {n['analysis_peak_mib']} | {n['job_container_peak_mib']} | "
+            f"{n['budget_mib']} | {n['analysis_peak_mib']} / {n['process_limit_mib']} | "
+            f"{by_step} | {n['job_container_peak_mib']} | "
             f"{n['host_peak_mib']} | {n['seconds']} |"
         )
     o, res = r["outside_analysis"], r["reserves"]
@@ -273,7 +320,9 @@ def main(argv: list[str]) -> int:
     text = markdown(result)
     (out / "summary.md").write_text(text)
     print(text)
-    return 0 if result["passed"] else 1
+    if result["record_only"] and result["problems"]:
+        print("::warning::Gate β point 3, load growth: the night did not succeed (no verdict)")
+    return 0 if result["passed"] or result["record_only"] else 1
 
 
 if __name__ == "__main__":

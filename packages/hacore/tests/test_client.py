@@ -2,6 +2,7 @@ import asyncio
 from typing import Any
 
 import pytest
+from websockets.exceptions import ConnectionClosedOK
 
 from hacore import (
     HAAuthError,
@@ -77,6 +78,27 @@ async def test_concurrent_commands(fake_ha: tuple[FakeHA, str]) -> None:
     async with HAClient(url, VALID_TOKEN) as ha:
         results = await asyncio.gather(*(ha.get_config() for _ in range(20)))
     assert results == [{"a": 1}] * 20
+
+
+async def test_the_fake_outlives_a_client_that_leaves_during_an_event(
+    fake_ha: tuple[FakeHA, str],
+) -> None:
+    """Else the household of a long CI measurement ends with the first closed client."""
+    fake, url = fake_ha
+    got_event = asyncio.Event()
+
+    class Left:
+        async def send(self, _message: str) -> None:
+            raise ConnectionClosedOK(None, None)
+
+    async def on_event(_event: dict[str, Any]) -> None:
+        got_event.set()
+
+    async with HAClient(url, VALID_TOKEN) as ha:
+        await ha.subscribe_events(on_event, "state_changed")
+        fake.connections.insert(0, Left())  # type: ignore[arg-type]
+        await fake.fire("state_changed", {"entity_id": "sensor.a"})
+        await asyncio.wait_for(got_event.wait(), 5)
 
 
 async def test_subscribe_and_unsubscribe(fake_ha: tuple[FakeHA, str]) -> None:

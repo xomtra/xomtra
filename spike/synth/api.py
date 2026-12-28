@@ -6,7 +6,9 @@ pages of the data. What makes a connector fail in practice is here on purpose:
 
 - every server has other GUIDs, so only the name of a report is stable;
 - a field without a value is missing from the record;
-- an error of the SQL is an answer with status 200 and ``failures``.
+- an error of the SQL is an answer with status 200 and ``failures``;
+- the list of reports is in an object next to other things;
+- each page has another ``cacheId``, so nothing says that two are of one run of the report.
 
 ``Trouble`` adds answers that a connector has to survive or refuse. Only for tests: it
 listens on the loopback address and keeps every request in ``requests``.
@@ -90,10 +92,11 @@ class FakeApi:
             return 404, {"errorMessage": "not found"}
         match url.path.removeprefix(BASE).strip("/").split("/"):
             case ["reports"]:
-                return 200, [
+                listed = [
                     {"reportName": r.name, "reportId": n, "guid": r.guid}
                     for n, r in enumerate(self.reports.values(), 1)
                 ]
+                return 200, {"reports": listed, "userHistory": []}
             case ["reports", guid]:
                 for report in self.reports.values():
                     if report.guid == guid:
@@ -137,7 +140,7 @@ def envelope(
     offset: int, limit: int, total: int, columns: list[Row], records: list[Row]
 ) -> dict[str, Any]:
     return {
-        "cacheId": f"cache-{total}",
+        "cacheId": str(uuid.uuid4()),
         "offset": offset,
         "limit": limit,
         "totalRecordCount": total,

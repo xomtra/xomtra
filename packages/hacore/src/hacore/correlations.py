@@ -46,7 +46,7 @@ import duckdb
 import numpy as np
 import numpy.typing as npt
 
-from hacore import actionability, areas, confidence, usefulness, weather
+from hacore import actionability, areas, confidence, run_history, usefulness, weather
 from hacore import significance as sig
 from hacore.context import EMPTY, Context
 from hacore.exclusions import DEFAULT_LABELS, ExclusionLabels, load_no_analysis
@@ -298,6 +298,7 @@ class WindowLimit:
     estimate_mib: int | None = None  # estimated peak of the chosen window (table)
     safe_mib: int | None = None  # 25 % of the host's RAM (None: unknown)
     over_safe_limit: bool = False  # the budget or the estimate exceeds the safe limit
+    slot: str = run_history.MAIN  # its series in the history (ADR 165)
 
 
 @dataclass(slots=True)
@@ -314,6 +315,7 @@ class CorrelationResult:
     period_end: datetime | None = None
     notes: list[str] = field(default_factory=list)
     significance: dict[str, Any] = field(default_factory=dict)
+    layer: run_history.Layer | None = None  # for the history (ADR 165), not in the report
     # Low-power indicator (ADR 067), without entity names.
     confidence: dict[str, Any] = field(default_factory=dict)
 
@@ -890,6 +892,12 @@ def lagged_correlations_v2(
         "factors_removed": 0,
         "p_histogram": np.histogram(p, bins=10, range=(0, 1))[0].tolist(),
         "q_histogram": np.histogram(q, bins=10, range=(0, 1))[0].tolist(),
+        "layer": run_history.Layer.judged_by(
+            null,
+            accepted=len(np.unique(np.sort(np.stack([lead[sel], follow[sel]]), axis=0), axis=1).T),
+            tested=int(tested.sum()),
+            min_q=float(q.min()) if len(q) else None,
+        ),
     }
     if len(sel):
         # Common factors: the relation largely disappears without them.
@@ -1301,6 +1309,7 @@ def _pairs(resid: FloatArray, params: CorrelationParams, result: CorrelationResu
     pairs, stats = lagged_correlations_v2(
         resid, params.max_lag, min_r=params.min_r, max_q=params.max_q, seed=params.seed
     )
+    result.layer = stats.pop("layer")
     # Distribution of p and q of all tested pairs (ADR 062 point 10), no entity names.
     result.significance = stats
     logger.info("Correlations (%d d) significance: %s", params.window_days, stats)
@@ -1531,6 +1540,24 @@ def run(
         limit=limit,
         time_zone=params.timezone,
     )
+    # No pair with enough common hours is too little data, not a zero.
+    if result.layer is not None and result.layer.tested:
+        run_history.record(
+            con,
+            [result.layer],
+            finding_type=FINDING_TYPE,
+            window_days=params.window_days,
+            thresholds={
+                "max_lag": params.max_lag,
+                "max_q": params.max_q,
+                "min_coverage": params.min_coverage,
+                "min_r": params.min_r,
+            },
+            now=now,
+            alias=alias,
+            series=result.series_used,
+            slot=limit.slot if limit is not None else run_history.MAIN,
+        )
     logger.info("Correlations: %s", result.as_dict())
     return result
 

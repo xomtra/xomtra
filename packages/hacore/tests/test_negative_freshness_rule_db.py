@@ -54,7 +54,7 @@ class Installation:
         )
 
     def upgrade(self) -> None:
-        assert run(self.connect, self.db) == ["0019_data_freshness"]
+        assert run(self.connect, self.db, _until(19)) == ["0019_data_freshness"]
 
     def latest(self, set_id: str = BASIC) -> tuple[str, str | None]:
         return _latest_bodies(self.connect)[set_id]
@@ -213,7 +213,7 @@ def test_the_sql_again_adds_nothing_to_what_the_operator_changed(old: Installati
     next start does not bring it back."""
     old.upgrade()
     old.save("## Basic rules\n- Mine again.")
-    assert run(old.connect, old.db) == []
+    assert run(old.connect, old.db, _until(19)) == []
     assert old.latest() == ("## Basic rules\n- Mine again.", "admin")
 
 

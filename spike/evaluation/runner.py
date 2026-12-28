@@ -1,15 +1,16 @@
 """Asks a whole development set and makes the record of the run (ADR 138, parts D and E).
 
-A test run needs frozen criteria and the consent of the maintainer for the source. That is
-not written yet, so a caller only names a source and its branches: the questions, the data
-and the server of every branch are made here, and nothing real can take their place.
+A caller only names a source and its branches: the questions, the data and the server of every
+branch are made here, and nothing real can take their place. With a ``Trial`` the run is a test
+run on synthetic data (ADR 166): frozen criteria, the whole set of both authors, and the seed
+whose fingerprint was published. A run on real data is not written.
 """
 
 import asyncio
 import json
 import random
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import AbstractContextManager, AsyncExitStack
+from contextlib import AbstractContextManager, AsyncExitStack, nullcontext
 from dataclasses import asdict, dataclass
 from functools import partial
 from itertools import product
@@ -19,8 +20,8 @@ from typing import Any
 from fastmcp import Client
 from mcp.shared.exceptions import MCPError
 
-from spike.evaluation import backups, home, home_questions
-from spike.evaluation.budget import NANO, BudgetExceeded, Ledger
+from spike.evaluation import backups, home, home_questions, trial
+from spike.evaluation.budget import NANO, BudgetExceeded, Ledger, Phase
 from spike.evaluation.criteria import Criteria
 from spike.evaluation.development import Generated
 from spike.evaluation.harness import (
@@ -34,9 +35,11 @@ from spike.evaluation.harness import (
 )
 from spike.evaluation.intervals import cluster_bootstrap, cluster_posterior
 from spike.evaluation.questions import CANNOT, COUNTED, Question, check_set, grade
+from spike.evaluation.trial import Trial
 
 # The pilot also runs A3 on the synthetic home, to measure the price of its answers.
 PILOT = {"E-HA": {"A3"}}
+MUCH_LOWER = 0.20
 
 
 @dataclass(frozen=True)
@@ -85,6 +88,21 @@ class Setup:
     seed: int
     repetitions: int = 1
     seconds: float = ANSWER_SECONDS
+    trial: Trial | None = None  # a test run, which counts for the gate
+
+    @property
+    def phase(self) -> Phase:
+        return "test_runs" if self.trial else "pilot"
+
+    def of(self, criteria: Criteria) -> Source:
+        if self.source not in SOURCES:
+            raise RunInvalid(f"there is no synthetic instance for {self.source!r}")
+        if self.trial is None:
+            return SOURCES[self.source]
+        return Source(
+            partial(trial.generated, self.source, self.trial, criteria),
+            partial(trial.place, self.trial, criteria),
+        )
 
 
 @dataclass(frozen=True)
@@ -96,16 +114,23 @@ class _Opened:
 
 def check(setup: Setup, model: Model, criteria: Criteria) -> Generated:
     """The set of the source, or ``RunInvalid`` with everything that is wrong."""
-    if setup.source not in SOURCES:
-        raise RunInvalid(f"there is no synthetic instance for {setup.source!r}")
-    known = SOURCES[setup.source].generated()
-    wrong = check_set(known.questions, criteria, test=False)
+    known = setup.of(criteria).generated()
+    wrong = check_set(known.questions, criteria, test=setup.trial is not None)
     if {q.source for q in known.questions} != {setup.source}:
         wrong.append("the set is of another source")
     if len({q.cluster for q in known.questions if q.type in COUNTED}) == 1:
         wrong.append("one cluster gives no interval")
-    allowed = {*criteria.sets[setup.source].branches, *PILOT.get(setup.source, set())}
+    allowed = set[str](criteria.sets[setup.source].branches)
     names = list(setup.branches)
+    if setup.trial is None:
+        allowed.update(PILOT.get(setup.source, set()))
+    else:
+        if setup.repetitions != criteria.repetitions.chosen:
+            wrong.append(f"the frozen number of repetitions is {criteria.repetitions.chosen}")
+        if setup.seconds != ANSWER_SECONDS:
+            wrong.append(f"an answer has {ANSWER_SECONDS:.0f} seconds")
+        if setup.seed == setup.trial.seed:  # the log shows the one of the order
+            wrong.append("the order needs another seed")
     if not names or not set(names) <= allowed or len(set(names)) != len(names):
         wrong.append(f"the branches of {setup.source} are {sorted(allowed)}, each once")
     if model.name != criteria.model.id:
@@ -139,7 +164,7 @@ async def _open(
     opened = _Opened(known.questions, place, found)
     start = await fingerprints(opened)
     # A second check of what ``place`` made, should it ever read anything else.
-    if start["instance"].get("data") != known.data:
+    if known.data is not None and start["instance"].get("data") != known.data:
         raise RunInvalid("the data of the instance are not those of the generator")
     return opened, start
 
@@ -153,7 +178,7 @@ async def run(  # noqa: PLR0917
     keep: Callable[[Answer], None] = lambda _: None,
 ) -> dict[str, Any]:
     """The record of one run, also of an invalid one. ``price_usd`` is the expected price
-    of an answer: a run that would not fit into the rest of the pilot does not start.
+    of an answer: a run that would not fit into the rest of its limit does not start.
     ``keep`` is given every answer at once, so that a crash does not lose what was paid for."""
     if not price_usd > 0:  # also of a NaN
         raise RunInvalid("the expected price of an answer has to be above zero")
@@ -162,17 +187,21 @@ async def run(  # noqa: PLR0917
     known = check(setup, model, criteria)
     planned = len(known.questions) * len(setup.branches) * setup.repetitions
     ledger.refresh()
-    if ledger.spent("pilot") + planned * price_usd * NANO > criteria.budget_usd.pilot * NANO:
-        raise BudgetExceeded("the rest of the pilot does not cover this run")
+    if planned * price_usd * NANO > ledger.left(setup.phase):
+        raise BudgetExceeded(f"the rest of the {setup.phase} does not cover this run")
     names = list(setup.branches)  # once: what was checked is what is opened
     record: dict[str, Any] | None = None
     try:
-        with SOURCES[setup.source].place(names) as place:
+        quiet = trial.quiet() if setup.trial else nullcontext()
+        with quiet, setup.of(criteria).place(names) as place:
             async with AsyncExitStack() as stack:
                 opened, start = await _open(stack, known, place, names)
                 record = await _ask_all(setup, opened, start, model, criteria, ledger, keep)
-    except (Exception, asyncio.CancelledError):
+    except (Exception, asyncio.CancelledError) as error:
         if record is None:  # an error, or Ctrl+C, while closing does not lose what was paid for
+            if setup.trial and not isinstance(error, (RunInvalid, asyncio.CancelledError)):
+                # Its words can hold a name of the data.
+                raise RunInvalid(f"the run did not open: {type(error).__name__}") from None
             raise
     return record
 
@@ -206,20 +235,23 @@ async def _ask_all(  # noqa: PLR0917
             problem = "the instance or a branch changed during the run"
         else:
             results = summary(opened.questions, answers, criteria)
+            if setup.trial:
+                results |= verdict(setup.source, answers, results, criteria)
     # Whatever it is, also Ctrl+C, what was paid for is kept.
     except (Exception, asyncio.CancelledError) as error:
-        problem = f"{type(error).__name__}: {error}"
+        problem, results = f"{type(error).__name__}: {error}", {}
     return {
         "valid": problem is None,
         "problem": problem,
         "stopped_at": asdict(now) if now else None,
-        "phase": "pilot",
+        "phase": setup.phase,
         "source": setup.source,
         "commit": setup.commit,
         "model": criteria.model.model_dump(),
         "criteria": sha(criteria.model_dump(mode="json")),
         "set": sha([q.model_dump(mode="json") for q in opened.questions]),
-        "seed": setup.seed,
+        "seed": setup.seed,  # of the order alone
+        "test_seed": trial.seal(setup.trial) if setup.trial else None,
         "repetitions": setup.repetitions,
         "seconds": setup.seconds,
         "planned": len(order),
@@ -248,6 +280,7 @@ async def _answer(  # noqa: PLR0917
                 model,
                 limits=criteria.limits,
                 ledger=ledger,
+                phase=setup.phase,
                 seconds=setup.seconds,
             )
         except OUTAGE:
@@ -315,6 +348,30 @@ def summary(
         difference = [b - a for a, b in zip(means["A0"], means["A2"], strict=True)]
         found["A2-A0"] = _interval(difference, clusters, criteria)
     return found
+
+
+def verdict(
+    source: str, answers: Sequence[Answer], results: Mapping[str, Any], criteria: Criteria
+) -> dict[str, Any]:
+    """Whether the source meets its threshold, and how the questions of each author went.
+
+    The parts are reported and carry no threshold: 12 questions are too few for one."""
+    # ``exam.assemble`` lets no id pass that names another part or another type.
+    counted = [a for a in answers if int(a.question.split("-")[-2]) in COUNTED]
+    parts = {
+        name: fmean(a.right for a in counted if a.question.startswith(f"{source}-{mark}-"))
+        for name, mark in (("author", "test-a"), ("independent", "test-b"))
+    }
+    (branch,) = criteria.sets[source].branches
+    found = results[branch]["accuracy"][criteria.interval.method]
+    name = f"{source.lower().replace('-', '_')}_accuracy_{branch.lower()}"
+    return {
+        "parts": parts,
+        # Then the maintainer decides in writing how to go on (ADR 166, point 6).
+        "independent_much_lower": round(parts["author"] - parts["independent"], 9) >= MUCH_LOWER,
+        "threshold": name,
+        "passed": criteria.passes(name, estimate=found["estimate"], low95=found["low"]),
+    }
 
 
 def dumps(record: Mapping[str, Any], indent: int | None = 1) -> str:

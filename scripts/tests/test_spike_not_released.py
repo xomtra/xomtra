@@ -76,7 +76,8 @@ def test_no_dockerfile_takes_the_spike(path: Path) -> None:
 def test_no_workflow_but_its_own_touches_the_spike() -> None:
     for path in (ROOT / ".github/workflows").glob("*.y*ml"):
         text = path.read_text(encoding="utf-8")
-        if path.name == "spike.yml":  # may test it, never publish it
+        # The first tests it, the second asks a model about its synthetic data (ADR 166).
+        if path.name in {"spike.yml", "llm-measurement.yml"}:  # neither may publish it
             flow = yaml.safe_load(text)
             scopes = [
                 flow.get("permissions"),

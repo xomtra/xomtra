@@ -2,7 +2,9 @@
 # Gate β point 3 (ADR 125 point 6): the whole nightly job `catalog_daily` without running
 # out of memory, on an emulated host of the edition's minimum size, over the synthetic
 # household `power_user` (SERIES series, DAYS days of history), RUNS consecutive runs.
-# Also measures the memory outside the analysis that the reserves of ADR 125
+# LOAD (ADR 164 point 8): b is that household; a a large installation, 870 series x 90 days
+# and gate_beta_memory_dense.py's states on top; growth is load a with twice those states,
+# one run, no verdict. Also measures the memory outside the analysis that the reserves of ADR 125
 # point 7c must cover (idle, `ingest_hourly`).
 #
 #   compose: the images of this checkout with the default limits of compose.yaml, every
@@ -23,8 +25,13 @@
 set -euo pipefail
 EDITION=${1:?compose or addon}
 RUNS=${RUNS:-3}
-SERIES=${SERIES:-1000}
-DAYS=${DAYS:-365}
+LOAD=${LOAD:-b}
+case "$LOAD" in
+  a) SERIES=870; DAYS=90; DENSE=1 ;;
+  growth) SERIES=870; DAYS=90; DENSE=2 ;;
+  b) SERIES=${SERIES:-1000}; DAYS=${DAYS:-365}; DENSE=0 ;;
+  *) echo "LOAD must be a, b or growth" >&2; exit 2 ;;
+esac
 SAMPLE_SECONDS=${SAMPLE_SECONDS:-2}
 IDLE_SECONDS=${IDLE_SECONDS:-120}
 case "$EDITION" in
@@ -34,7 +41,7 @@ case "$EDITION" in
            LIMIT_MIB=$(( HOST_MIB - ${HA_RESERVE_MIB:-1024} )) ;;
   *) echo "edition must be compose or addon" >&2; exit 2 ;;
 esac
-for v in RUNS SERIES DAYS SAMPLE_SECONDS IDLE_SECONDS HOST_MIB MEMTOTAL_MIB LIMIT_MIB; do
+for v in RUNS SERIES DAYS DENSE SAMPLE_SECONDS IDLE_SECONDS HOST_MIB MEMTOTAL_MIB LIMIT_MIB; do
   [[ "${!v}" =~ ^[0-9]{1,6}$ ]] || { echo "$v must be a number" >&2; exit 2; }
 done
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
@@ -153,6 +160,7 @@ if [ "$EDITION" = compose ]; then
     echo "XOMTRA_CADDY_IMAGE=$XOMTRA_CADDY_IMAGE"
     echo "XOMTRA_HA_URL=http://ha:8123"
     echo "XOMTRA_HA_TOKEN=$token"
+    echo "XOMTRA_OPEN_METEO_ENABLED=true"
   } > "$WORK/.env"
   # Every service on the emulated host, with its meminfo; limits as compose.yaml sets them.
   docker compose -f "$COMPOSE_DIR/compose.yaml" --env-file "$WORK/.env" config --services |
@@ -202,7 +210,8 @@ JSON
     docker exec "$ADDON" sh -c '. /usr/local/bin/xomtra-env && cd /data/home &&
       export HOME=/data/home XOMTRA_SECRETS_FILE=/run/xomtra-secrets/ingest.env \
         XOMTRA_HA_TOKEN="$(container_env SUPERVISOR_TOKEN)" \
-        XOMTRA_DUCKDB_TEMP_DIR=/data/duckdb-tmp XOMTRA_DUCKDB_MEMORY_LIMIT=512MB &&
+        XOMTRA_DUCKDB_TEMP_DIR=/data/duckdb-tmp XOMTRA_DUCKDB_MEMORY_LIMIT=512MB \
+        XOMTRA_OPEN_METEO_ENABLED=true &&
       exec s6-setuidgid xomtra xomtra-ingest "$@"' sh "$@"
   }
   py() {
@@ -236,22 +245,39 @@ until docker logs "$HA" 2>&1 | grep -q '^replay HA: '; do
 done
 docker logs "$HA" 2>&1 | grep '^replay HA: '
 
+# Loading only, before anything is measured: the edition's own hourly job may start at the
+# same moment and both create the first SQLMesh plan.
+# Each of these commands can be repeated; the measured nights never are.
+load_step() { # LOG COMMAND...
+  local log=$1 try; shift
+  for try in 1 2 3; do
+    if ingest "$@" >> "$log" 2>&1; then return 0; fi
+    echo "loading: '$1' failed (attempt $try of 3)" | tee -a "$log" >&2
+    sleep 60
+  done
+  return 1
+}
+
 phase load
 t0=$(date +%s)
-ingest sync > "$OUT/load-sync.log" 2>&1
+load_step "$OUT/load-sync.log" sync
 # The state history written straight into bronze (gate_beta_memory_load.py; a backfill
 # through the recorder API needs ~180,000 round trips for a year), then silver restated
 # in 30-day pieces, oldest first.
 loader "$SERIES" "$DAYS" < "$REPO/scripts/ci/gate_beta_memory_load.py" > "$OUT/load-backfill.log" 2>&1
 tail -n 1 "$OUT/load-backfill.log"
+if [ "$DENSE" -gt 0 ]; then
+  py "$DENSE" < "$REPO/scripts/ci/gate_beta_memory_dense.py" > "$OUT/load-dense.log" 2>&1
+  tail -n 1 "$OUT/load-dense.log"
+fi
 for (( from = DAYS; from > 0; from -= 30 )); do
   to=$(( from > 30 ? from - 30 : 0 ))
   t1=$(date +%s)
-  ingest restate --start "$(date -u -d "-$from days" +%FT%T)" --end "$(date -u -d "-$to days" +%FT%T)" \
-    >> "$OUT/load-backfill.log" 2>&1
+  load_step "$OUT/load-backfill.log" restate \
+    --start "$(date -u -d "-$from days" +%FT%T)" --end "$(date -u -d "-$to days" +%FT%T)"
   echo "restate ${from}d..${to}d: $(( $(date +%s) - t1 )) s" | tee -a "$OUT/load-backfill.log"
 done
-ingest transform > "$OUT/load-transform.log" 2>&1
+load_step "$OUT/load-transform.log" transform
 echo "{\"load_s\": $(( $(date +%s) - t0 ))}" > "$OUT/load.json"
 
 # ---- measure ---------------------------------------------------------------------------
@@ -296,7 +322,7 @@ sampler_pid=
 # ---- evidence ------------------------------------------------------------------------
 py < "$REPO/scripts/ci/gate_beta_memory_runs.py" > "$OUT/runs.json"
 {
-  echo "{\"edition\": \"$EDITION\", \"host_mib\": $HOST_MIB, \"limit_mib\": $LIMIT_MIB,"
+  echo "{\"edition\": \"$EDITION\", \"load_name\": \"$LOAD\", \"host_mib\": $HOST_MIB, \"limit_mib\": $LIMIT_MIB,"
   echo " \"memtotal_mib\": $MEMTOTAL_MIB, \"series\": $SERIES, \"days\": $DAYS, \"runs\": $RUNS,"
   echo " \"cgroup_driver\": \"$driver\", \"kernel\": \"$(uname -r)\","
   echo " \"host_peak_mib\": $(( $(cat "$CG/memory.peak") / 1048576 )),"

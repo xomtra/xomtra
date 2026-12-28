@@ -1,6 +1,6 @@
 # Evaluation of the answers of a language model
 
-Status: **criteria open, nothing measured yet.** ADR 138 (accepted 2026-12-23) decides the
+Status: **criteria frozen, only the pilot is measured yet.** ADR 138 (accepted 2026-12-23) decides the
 method and the thresholds, ADR 166 (accepted 2026-12-24) that the gate of the spike is
 measured on synthetic data for the backup server and the CMDB. The criteria are in
 [`llm-answers-criteria.yaml`](llm-answers-criteria.yaml), the code is in
@@ -78,7 +78,10 @@ each needs a test, a new frozen commit and a new seed.
   never from a phrase.
 - A machine grades: a number with unit and tolerance, a category, a set of identifiers,
   yes or no, a cause (what, which event, when), or "cannot". Free text is not graded, so
-  the quality of an explanation is not measured.
+  the quality of an explanation is not measured. An answer counts also with an explanation
+  around it, when its JSON object has its lines for itself; two that differ are a wrong answer.
+  To a question for one name a category and a list of one say the same. Both rules came after
+  the pilot and before the freeze; the pilot does not count for the gate.
 - A timeout, an error of the model, an answer of another shape and a used up limit
   (15 tool calls, 100 000 tokens of context) count as a wrong answer.
 
@@ -119,18 +122,20 @@ the share whose lower bound lies above the truth; 2.5 % is meant.
 
 Both methods are too optimistic near 100 %: at a true accuracy of 90 % the lower bound is
 too high in 7 to 15 % of the cases. The threshold of these results is 60 %, where the method
-holds 94 to 96 %; an interval near 100 % must be read with care. The spread is an assumption: the simulation runs again with
-the values of the pilot before the criteria are frozen. Precision and recall of links between
+holds 94 to 96 %; an interval near 100 % must be read with care. The spread is an assumption, and
+the pilot asked every question once, which does not tell it. So the simulation ran again before
+the freeze with half and with twice the spread (`--runs 2000 --spread 0.75` and `3.0`): at 60 % the
+interval holds 94 to 96 % in both, the lower bound is too high in 2.5 to 4.2 % of the cases. Precision and recall of links between
 sources are shares of independent cases and get the exact (Clopper-Pearson) interval.
 
 ## Order of the steps
 
-1. **Open** (now): harness with a fake model, development questions, no cost.
+1. **Open:** harness with a fake model, development questions, no cost.
 2. **Pilot:** the 14 development questions in A0, A2 and A3, once each, at most 1 USD. The
    average price of an answer sets the number of repetitions: the highest of 3, 2 and 1
    whose 140 answers for each repetition cost no more than 3.50 USD, 70 of E-HA and 70 of the
    two others no more than 1.75 each. If not even one fits, the runs do not start.
-3. **Frozen:** the number and the price are merged with `state: frozen`, before the first test
+3. **Frozen** (now): the number and the price are merged with `state: frozen`, before the first test
    question. After that neither the criteria, nor the generator, the connectors, the analyses,
    the server, the prompt, nor the descriptions of the tools change.
 4. **The part of the other session** comes on top and changes only its own files. The chain does
@@ -150,6 +155,52 @@ a new decision.
 
 ## Record of runs
 
-None yet. Every run is listed, also an invalid, stopped or repeated one: date, commit of the
+Every run is listed, also an invalid, stopped or repeated one: date, commit of the
 harness, model, set, branches, number of answers, result with its interval, tool calls, time,
 price, and for a repetition the reason that was written down before it.
+
+Pilot on 2026-12-26, commit `ccdb601`, `claude-haiku-5-5` with medium effort, development questions
+once each, all runs valid. Accuracy as the run gave it, with an explanation around an answer still
+counted as wrong; in brackets the right ones of 14 when the same answers are graded as above.
+A set has 15 questions: 14 count for the accuracy, and the one that has no answer in the data counts
+only for the right refusals.
+
+| Run | Set | Branch | Answers | Accuracy | 95 % interval | Calls (median) | Seconds (median) | USD |
+|---|---|---|---|---|---|---|---|---|
+| 51945893918 | E-CV | A3 | 15 | 57 % (13) | 25 to 89 % | 6 | 5.4 | 0.020 |
+| 51946689304 | E-CMDB | A3 | 15 | 71 % (12) | 47 to 96 % | 9 | 8.1 | 0.024 |
+| 51946968815 | E-HA | A0 | 15 | 57 % (12) | 21 to 94 % | 3 | 4.9 | 0.028 |
+| 51946968815 | E-HA | A2 | 15 | 71 % (14) | 45 to 98 % | 3 | 5.5 | 0.033 |
+| 51946968815 | E-HA | A3 | 15 | 29 % (12) | 0 to 65 % | 3 | 5.5 | 0.044 |
+
+### Attempts on synthetic data
+
+Each attempt is the whole chain on its own seed, once without and once with the errors of another
+session. Seed and salt are published after the last measurement of an attempt; with them anybody
+gets the published fingerprints again, from the commit of the attempt. No model was asked in either
+attempt. All data are synthetic.
+
+| | Attempt 1 | Attempt 2 |
+|---|---|---|
+| Date | 2026-12-26 | 2026-12-27 |
+| Commit | `70d54bc` | `8831ef8` |
+| Seed | `4363388865669748144` | `1960366401077954777` |
+| Salt | `5bd2e0806b1db58544963a901094c839a096740d9e6b22be1d8a47b3664cb956` | `419e7c614576a172aff092d59f438bf873b88e454e96696d3c1d9b90338ae6ee` |
+| Result | **not met** | **not met** |
+| Ingest, 100 % needed (without, with) | 13833 of 13833, 13832 of 13832 | 13870 of 13870, **13873 of 13874** |
+| Links, precision, part of the author (without, with) | 161 of 161, 81 of 81 | 168 of 168, 88 of 88 |
+| Links, completeness, part of the author (without) | 161 of 180 | 168 of 180 |
+| Links, precision, other part | 40 of 40 | 40 of 40 |
+| Differences, precision and completeness, part of the author | 60 of 60, 60 of 60 | 60 of 60, 60 of 60 |
+| Differences, precision, other part, 95 % needed | **80 of 91** | 60 of 60 |
+| Differences, completeness, other part | 80 of 80 | 60 of 60 |
+| Other checks that failed, all with the other part | reconciliation in the other part, states of the applications, counts of the answers | each night brought everything, every row is the one of its source, ingest of each source alone |
+| Cause | the rule of the links: spaces inside a value, a retired server of the same name (#453) | the imitation of the CMDB: its database rewrote the notation of an address, and the check compared with the notation before that |
+
+After attempt 2 one more is left. The errors of both attempts are development tests now, a new
+attempt gets new ones.
+
+What a next attempt cannot show: the description for the author of those errors was made more
+exact after each attempt, so some cases are left out of them, such as a client without an address
+or a value that many servers share. A pair of the same full name with another address is linked
+here and the address reported; the draft for the common core (ADR 152) leaves it to a person.

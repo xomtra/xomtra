@@ -213,7 +213,11 @@ def other_part(source: str) -> list[Question]:
     for q in ALL[2].values():
         if q.source == source and left[q.type]:
             left[q.type] -= 1
-            new = {"id": q.id.replace("-test-a-", "-test-b-"), "cluster": f"b-{q.cluster}"}
+            new = {
+                "id": q.id.replace("-test-a-", "-test-b-"),
+                "cluster": f"b-{q.cluster}",
+                "text": f"Please say: {q.text}",
+            }
             found.append(q.model_copy(update=new))
     return found
 
@@ -240,6 +244,23 @@ def test_both_parts_may_ask_about_the_same() -> None:
         (lambda own, other: (own[1:], other), "author: type 1: 2, not 3"),
         (lambda own, other: (own, own[:12]), "is not E-CV-test-b-"),
         (lambda own, other: (other, own), "is not E-CV-test-a-"),
+        (
+            lambda own, other: (
+                own,
+                [q.model_copy(update={"id": f"E-CV-test-b-8-{n}"}) for n, q in enumerate(other, 1)],
+            ),
+            "the id E-CV-test-b-8-1 is not E-CV-test-b-1-",
+        ),
+        (
+            lambda own, other: (
+                own,
+                [
+                    q.model_copy(update={"text": f" {own[0].text.upper()}"}) if q == other[0] else q
+                    for q in other
+                ],
+            ),
+            "asked 2 times",
+        ),
         (
             lambda own, other: (own, [q.model_copy(update={"cluster": "x"}) for q in other]),
             "independent: x: 12 questions, at most 2",

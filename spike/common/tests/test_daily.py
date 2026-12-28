@@ -176,3 +176,40 @@ def test_only_the_rehearsal_starts_the_run() -> None:
         if "tests" not in path.parts and "spike.daily" in imported(path.read_text(encoding="utf-8"))
     }
     assert users == {"rehearsal.py"}
+
+
+def uses(source: str, name: str) -> bool:
+    """``x.name``, an import of it, or its name as a text (``getattr``)."""
+    return any(
+        (isinstance(node, ast.Attribute) and node.attr == name)
+        or (isinstance(node, ast.alias) and node.name == name)
+        or (isinstance(node, ast.Constant) and node.value == name)
+        for node in ast.walk(ast.parse(source))
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["x.connector.pull(d)", "f = x.pull", "getattr(x, 'pull')(d)", "from spike.x import pull"],
+)
+def test_every_form_of_a_use_is_seen(source: str) -> None:
+    assert uses(source, "pull")
+
+
+def test_only_the_run_takes_and_stores_what_a_pull_gives() -> None:
+    """The rows of a pull are of no single moment, and a row that changed may have its older
+    values until the next one. A new user has to bear that (``spike/SECURITY.md``) and join
+    this list."""
+    root = Path(__file__).parents[2]
+    code = {
+        str(path.relative_to(root)): path.read_text(encoding="utf-8")
+        for path in root.rglob("*.py")
+        if "tests" not in path.parts
+    }
+    assert {name for name, text in code.items() if uses(text, "pull")} == {"daily.py"}
+    writers = {
+        name
+        for name, text in code.items()
+        if "store.write(" in text or "spike.common.store.write" in imported(text)
+    }
+    assert writers == {"daily.py", "evaluation/backups.py"}  # the second makes its rows itself
