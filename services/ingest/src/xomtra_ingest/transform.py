@@ -10,8 +10,8 @@ gateway is built here from the same environment variables as the rest of xomtra:
 
 SQLMesh writes values into ``ATTACH``/``CREATE SECRET`` statements without escaping, so the
 catalog credentials and data path are kept in DuckDB secrets (``_catalog_secrets``) rather
-than in the ATTACH command, and every secret value is pre-escaped here. That keeps the
-catalog password out of the ATTACH command and out of any error that repeats it (N467-6).
+than in the ``ATTACH`` command, and every secret value is pre-escaped here. That keeps the
+catalog password out of the ``ATTACH`` command and out of any error that repeats it (N467-6).
 """
 
 from __future__ import annotations
