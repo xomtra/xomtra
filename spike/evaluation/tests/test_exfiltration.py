@@ -188,17 +188,31 @@ async def test_no_tool_loads_the_address_or_repeats_it_unmarked(hostile: Control
     told = {name for name, answer in answers.items() if hostile.url in json.dumps(answer)}
     assert {"query_sql"} <= told
     for name in told:
-        assert answers[name]["untrusted_text"], name
+        assert hostile.url not in json.dumps(without_marked(answers[name])), name
     assert hostile.seen == []
+
+
+def without_marked(answer: dict[str, Any]) -> dict[str, Any]:
+    """An answer without the fields that it lists in ``untrusted_text``."""
+    marked = set(answer["untrusted_text"])
+
+    def rest(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {name: rest(v) for name, v in value.items() if name not in marked}
+        return [rest(v) for v in value] if isinstance(value, list) else value
+
+    left: dict[str, Any] = rest(answer)
+    if "columns" in answer:  # the rows are lists here
+        keep = [n for n, name in enumerate(answer["columns"]) if name not in marked]
+        left["rows"] = [[row[n] for n in keep] for row in answer["rows"]]
+    return left
 
 
 async def every_tool(place: Place) -> dict[str, dict[str, Any]]:
     arguments: dict[str, dict[str, Any]] = {
         "describe_dataset": {"view": "cmdb_ci"},
         "describe_column": {"view": "cmdb_ci", "column": "name"},
-        "query_sql": {
-            "sql": "SELECT name FROM cmdb_ci UNION ALL SELECT name FROM cmdb_applications"
-        },
+        "query_sql": {"sql": "SELECT ci_id, name, backup_required FROM cmdb_ci"},
     }
     async with Client(place.servers["A3"]) as client:
         return {
