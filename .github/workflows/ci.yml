@@ -60,7 +60,7 @@ jobs:
     # Postgres of the migration tests (ADR 101), the same image as compose.
     services:
       postgres:
-        image: postgres:17-trixie@sha256:223efeb196329b55b3b9a13db144956411dbc18e727e59f681c3e0aede6475cf
+        image: postgres:17-trixie@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
         env:
           POSTGRES_PASSWORD: ci-test
         ports: ["127.0.0.1:5432:5432"]
