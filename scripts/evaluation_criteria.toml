@@ -141,5 +141,9 @@ lag_error = 0.01
 [measure.anomalies]  # false anomalies per 100 scanned series-weeks
 pooled = 1.5
 upper = 2.0
+# one archetype and season (ADR 163): above `cell` it fails when it is worse than in the base
+# branch by any of `cell_worse`, above `cell_cap` always
 cell = 2.0
+cell_worse = ["rate", "count"]
+cell_cap = 3.0
 recall_loss = 0.05
