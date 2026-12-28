@@ -133,12 +133,16 @@ def public_data(base: Household, head: Household) -> list[str]:
         if p.startswith("settings.correlation")
     }
     out = [f"{p}: {old} -> {new}" for p, (old, new) in values.items() if old != new]
-    methods = [
-        {r["method"] for r in side["finding"] if r["finding_type"] == CORRELATION}
-        for side in (base, head)
-    ]
-    if new := methods[1] - methods[0]:
-        out.append(f"method {', '.join(sorted(map(str, new)))}")
+    methods: list[dict[int, set[str]]] = [defaultdict(set), defaultdict(set)]
+    for side, found in zip((base, head), methods, strict=True):
+        for r in side["finding"]:
+            if r["finding_type"] == CORRELATION:
+                found[r["window_days"]].add(str(r["method"]))
+    anywhere = {m for found in methods[0].values() for m in found}
+    for window, used in sorted(methods[1].items()):
+        # a window that found nothing before has no method of its own to compare with
+        if new := used - methods[0].get(window, anywhere):
+            out.append(f"method {', '.join(sorted(new))} of the {window} days")
     return out
 
 

@@ -74,9 +74,10 @@ first, with its own ADR.
    request and its full commit. A trial (other households) proves nothing and does not
    count. A commit is measured once, a pull request at most three times, and a failed
    measurement counts; then the change goes back to its design. A new pull request of the
-   same branch goes on counting, unless the one before was merged. A run that broke down
-   can be started again with *Re-run failed jobs*; *Re-run all jobs* starts with the plan,
-   which refuses a commit that has shown a result. One whose result failed cannot become a
+   same branch goes on counting, unless the one before was merged. A branch of another name
+   starts again: the maintainer sees that in the review, not the check (ADR 163). A run
+   that broke down can be started again with *Re-run failed jobs*; *Re-run all jobs*
+   starts with the plan, which refuses a commit that has shown a result. One whose result failed cannot become a
    record, and a successful run is not started again: its record would lose its validity.
 3. Save `result.json` of the artifact `evaluation-result`, unchanged, as
    `docs/evaluation/results/<run>.json`, and name the run, all attempts by the number of

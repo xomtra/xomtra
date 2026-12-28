@@ -247,3 +247,20 @@ def test_what_a_measurement_may_cover_is_the_table_of_the_decision() -> None:
             r"settings\.(correlation|anomal|changepoint)(?!.*window)\w+",
         ],
     }  # fmt: skip
+
+
+def test_a_method_belongs_to_its_window(cover: ModuleType) -> None:
+    """The names of the methods stay the same, but the windows use another one."""
+
+    def side(*found: tuple[int, str]) -> dict[str, Any]:
+        rows = [{"finding_type": "correlation", "window_days": w, "method": m} for w, m in found]
+        return {"finding": rows, "report": []}
+
+    base = side((365, "a"), (30, "b"))
+    assert cover.public_data(base, base) == []
+    assert cover.public_data(base, side((365, "a"))) == []
+    swapped = cover.public_data(base, side((365, "b"), (30, "a")))
+    assert swapped == ["method a of the 30 days", "method b of the 365 days"]
+    # the first findings of a window: a method the base branch knows, or a new one
+    assert cover.public_data(side((365, "a")), side((365, "a"), (30, "a"))) == []
+    assert cover.public_data(side((365, "a")), side((30, "c"))) == ["method c of the 30 days"]
