@@ -38,6 +38,8 @@ from __future__ import annotations
 import hashlib
 import logging
 import math
+from collections.abc import Collection
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -103,6 +105,7 @@ RUN_ADDED_COLUMNS = (
 # Reason of a shorter configured window (say 30 days next to the long one).
 CONFIGURED_WINDOW = "configured window"
 FINDING_TYPE = "correlation"
+DISMISSED = "dismissed"  # flag of a finding an administrator chose not to see (ADR 060)
 # Analyzer that writes the correlation findings (ADR 089: provenance of a finding).
 ANALYZER = "correlations"
 
@@ -175,6 +178,10 @@ ADDED_COLUMNS = (
     # (ADR 108 point 6): stored results are not recomputed when the zone changes, so the
     # readers say "computed in zone X". NULL in rows written before lake migration 0002.
     ("time_zone", "VARCHAR"),
+    # The last run found nothing without a reason, so the finding was kept (ADR 165
+    # point 12), and the last run that found it; lake migration 0004.
+    ("stale", "BOOLEAN"),
+    ("last_confirmed_at", "TIMESTAMPTZ"),
 )
 # Columns of one finding as produced by an analysis (the rest is set when writing).
 _ROW_DEFAULTS: dict[str, Any] = {
@@ -1335,6 +1342,47 @@ def _method(params: CorrelationParams, used_temp: bool) -> str:
     )
 
 
+def drop_kept(con: duckdb.DuckDBPyConnection, now: datetime, alias: str = LAKE_ALIAS) -> None:
+    """Remove the findings of every type and window that were kept long enough. Every run
+    starts with it, so they also leave when their own part has too little data or is
+    switched off."""
+    con.execute(
+        f"DELETE FROM {alias}.{SCHEMA}.{FINDING} WHERE stale AND last_confirmed_at <= $until",
+        {"until": now - run_history.HOLD},
+    )
+
+
+def _keep_earlier(
+    con: duckdb.DuckDBPyConnection,
+    table: str,
+    key: dict[str, Any],
+    now: datetime,
+    excluded: Collection[str],
+) -> None:
+    """Mark the earlier findings of one type and window ``stale``. Not kept: those found
+    too long ago or by a clock ahead of this one, and those of an entity that is no longer
+    analysed. A dismissal is taken back here; the one still valid is applied after the run."""
+    where = "WHERE finding_type = $type AND window_days = $window"
+    con.execute(
+        f"DELETE FROM {table} {where} AND (coalesce(last_confirmed_at, detected_at) <= $until "
+        "OR coalesce(last_confirmed_at, detected_at) > $now "
+        "OR list_contains($excluded::VARCHAR[], entity_id) "
+        "OR coalesce(list_contains($excluded::VARCHAR[], related_entity_id), FALSE))",
+        key | {"until": now - run_history.HOLD, "now": now, "excluded": sorted(excluded)},
+    )
+    con.execute(
+        f"UPDATE {table} SET stale = TRUE, "
+        f"last_confirmed_at = coalesce(last_confirmed_at, detected_at) {where}",
+        key,
+    )
+    con.execute(
+        f"UPDATE {table} SET flags = list_filter(flags, lambda x: x <> $d), "
+        f"hidden = len(list_filter(flags, lambda x: x <> $d)) > 0 {where} "
+        "AND list_contains(flags, $d)",
+        key | {"d": DISMISSED},
+    )
+
+
 def write_findings(
     con: duckdb.DuckDBPyConnection,
     findings: list[dict[str, Any]],
@@ -1347,9 +1395,15 @@ def write_findings(
     finding_type: str = FINDING_TYPE,
     analyzer: str = ANALYZER,
     time_zone: str | None = None,
+    hold: bool = False,
+    excluded: Collection[str] = (),
     alias: str = LAKE_ALIAS,
 ) -> None:
     """Replace the findings of ``finding_type`` and ``window_days`` in one transaction.
+
+    ``hold`` (:func:`hacore.run_history.holds`): a run without findings marks the earlier
+    ones ``stale`` instead and removes only those not found for a week and those of the
+    ``excluded`` entities.
 
     ``period_start``/``period_end`` of a finding default to the given ones (the data
     window); an anomaly or a change point carries its own. Every row records its
@@ -1361,7 +1415,8 @@ def write_findings(
     con.execute(
         "CREATE OR REPLACE TEMP TABLE new_finding AS "
         f"SELECT * EXCLUDE (finding_type, window_days, method, first_detected_at, "
-        f"detected_at, analyzer, pack, pack_version, source_instance, time_zone) "
+        f"detected_at, analyzer, pack, pack_version, source_instance, time_zone, stale, "
+        f"last_confirmed_at) "
         f"FROM {t} WHERE FALSE"
     )
     try:
@@ -1404,7 +1459,8 @@ INSERT INTO {t} BY NAME
 SELECT n.*, $type AS finding_type, $window AS window_days, $method AS method,
        coalesce(o.first_detected_at, $now) AS first_detected_at, $now AS detected_at,
        $analyzer AS analyzer, $pack AS pack, $pack_version AS pack_version,
-       $source_instance AS source_instance, $time_zone AS time_zone
+       $source_instance AS source_instance, $time_zone AS time_zone,
+       FALSE AS stale, $now AS last_confirmed_at
 FROM new_finding AS n
 LEFT JOIN (
   SELECT finding_id, min(first_detected_at) AS first_detected_at FROM {t}
@@ -1423,17 +1479,35 @@ LEFT JOIN (
                     "time_zone": time_zone,
                 },
             )
-            con.execute(
-                f"DELETE FROM {t} WHERE finding_type = $type AND window_days = $window "
-                "AND detected_at <> $now",
-                {"type": finding_type, "window": window_days, "now": now},
-            )
+            key = {"type": finding_type, "window": window_days}
+            if hold and not findings:
+                _keep_earlier(con, t, key, now, excluded)
+            else:
+                con.execute(
+                    f"DELETE FROM {t} WHERE finding_type = $type AND window_days = $window "
+                    "AND detected_at <> $now",
+                    key | {"now": now},
+                )
             con.execute("COMMIT")
         except Exception:
-            con.execute("ROLLBACK")
+            with suppress(duckdb.Error):  # a refused COMMIT ended the transaction already
+                con.execute("ROLLBACK")
             raise
     finally:
         con.execute("DROP TABLE IF EXISTS new_finding")
+
+
+def _drop_driver(grid: Grid, outside_temp: str | None) -> None:
+    """The driver must cover the whole grid (hours without it are left out of the
+    regression); a short one is not used, nor taken as a candidate."""
+    keep = [
+        i
+        for i, s in enumerate(grid.series)
+        if not (s.entity_id == outside_temp and s.metric == "mean")
+    ]
+    if len(keep) < len(grid.series):
+        grid.series = [grid.series[i] for i in keep]
+        grid.values = grid.values[:, keep]
 
 
 def run(
@@ -1453,14 +1527,14 @@ def run(
     now = (now or datetime.now(UTC)).astimezone(UTC)
     result = CorrelationResult(window_days=params.window_days)
     ensure_schema(con, alias)
+    drop_kept(con, now, alias)
     grid = load_grid(con, params, now=now, alias=alias)
     if grid is None or len(grid.hours) < MIN_PAIR_HOURS:
         result.notes.append("not enough data in the window")
         logger.info("Correlations (%d d): not enough data", params.window_days)
         return result
-    grid, result.series_excluded = _drop_excluded(
-        grid, load_no_analysis(con, alias, params.labels), params.outside_temp
-    )
+    excluded = load_no_analysis(con, alias, params.labels)
+    grid, result.series_excluded = _drop_excluded(grid, excluded, params.outside_temp)
     if params.outside_temp:
         result.temperature_archive_hours = fill_from_archive(
             con, grid, params.outside_temp, alias=alias
@@ -1469,17 +1543,7 @@ def run(
     temp_coverage = _coverage(grid, params.outside_temp)
     grid = clean(grid, params.min_coverage, params.outside_temp, params.max_series)
     if temp_coverage < params.min_coverage:
-        # The driver must cover the whole grid (hours without it are left out of the
-        # regression); a short one is not used, nor taken as a candidate.
-        drop = [
-            i
-            for i, s in enumerate(grid.series)
-            if s.entity_id == params.outside_temp and s.metric == "mean"
-        ]
-        if drop:
-            keep = [i for i in range(len(grid.series)) if i not in drop]
-            grid.series = [grid.series[i] for i in keep]
-            grid.values = grid.values[:, keep]
+        _drop_driver(grid, params.outside_temp)
     resid, series = residuals(grid, params.outside_temp)
     resid = highpass(resid)
     used_temp = bool(params.outside_temp) and any(
@@ -1517,6 +1581,22 @@ def run(
             scorer=sc,
             missing=missing,
         )
+    # No pair with enough common hours is too little data, not a zero.
+    layer = result.layer if result.layer is not None and result.layer.tested else None
+    history: dict[str, Any] = {
+        "finding_type": FINDING_TYPE,
+        "window_days": params.window_days,
+        "thresholds": {
+            "max_lag": params.max_lag,
+            "max_q": params.max_q,
+            "min_coverage": params.min_coverage,
+            "min_r": params.min_r,
+        },
+        "now": now,
+        "alias": alias,
+        "series": result.series_used,
+        "slot": limit.slot if limit is not None else run_history.MAIN,
+    }
     write_findings(
         con,
         findings,
@@ -1526,6 +1606,9 @@ def run(
         method=_method(params, used_temp),
         now=now,
         time_zone=params.timezone,
+        # ADR 165 point 9: a zero without a reason keeps the earlier findings for a week.
+        hold=layer is not None and run_history.holds(con, layer, **history),
+        excluded=excluded,
         alias=alias,
     )
     result.findings = len(findings)
@@ -1540,24 +1623,7 @@ def run(
         limit=limit,
         time_zone=params.timezone,
     )
-    # No pair with enough common hours is too little data, not a zero.
-    if result.layer is not None and result.layer.tested:
-        run_history.record(
-            con,
-            [result.layer],
-            finding_type=FINDING_TYPE,
-            window_days=params.window_days,
-            thresholds={
-                "max_lag": params.max_lag,
-                "max_q": params.max_q,
-                "min_coverage": params.min_coverage,
-                "min_r": params.min_r,
-            },
-            now=now,
-            alias=alias,
-            series=result.series_used,
-            slot=limit.slot if limit is not None else run_history.MAIN,
-        )
+    run_history.record(con, [layer] if layer is not None else [], **history)
     logger.info("Correlations: %s", result.as_dict())
     return result
 

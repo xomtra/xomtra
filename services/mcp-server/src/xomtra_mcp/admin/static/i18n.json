@@ -685,11 +685,12 @@
    "What to do": "Co dělat",
    "Far fewer findings than usual": "Nálezů je výrazně méně než obvykle",
    "The last analysis found at most a tenth of the usual number of findings. The analysis may have failed to see them, or your data changed.": "Poslední analýza našla nejvýš desetinu obvyklého počtu nálezů. Buď je analýza neodhalila, nebo se změnila tvoje data.",
-   "The warning ends when an analysis finds more again, or when you confirm that the new number is right, for example after you removed many entities. The next analysis then takes it as the usual number. The findings stay as they are.": "Upozornění skončí, až analýza zase najde víc, nebo když potvrdíš, že nový počet je správný, například po odebrání mnoha entit. Příští analýza ho pak bere jako obvyklý. Nálezy zůstanou, jak jsou.",
+   "The warning ends when an analysis finds more again, or when you confirm that the new number is right, for example after you removed many entities. The next analysis then takes it as the usual number and removes findings kept from earlier ones.": "Upozornění skončí, až analýza zase najde víc, nebo když potvrdíš, že nový počet je správný, například po odebrání mnoha entit. Příští analýza ho pak bere jako obvyklý a odstraní nálezy ponechané z dřívějška.",
    "The history of the analysis cannot be read, so a sudden drop of the findings would not show here.": "Historii analýzy nejde přečíst, takže by se tu náhlý propad počtu nálezů neukázal.",
    "the new number is right": "nový počet je správný",
    "Confirmed drops": "Potvrzené propady",
-   "Nothing changed: the warning ended or somebody confirmed it already.": "Nic se nezměnilo: upozornění skončilo, nebo ho už někdo potvrdil."
+   "Nothing changed: the warning ended or somebody confirmed it already.": "Nic se nezměnilo: upozornění skončilo, nebo ho už někdo potvrdil.",
+   "Findings with a time in the column last found are not from the last analysis: it found none of this type, which is unusual. They stay for at most 7 days.": "Nálezy s časem ve sloupci naposledy nalezeno nejsou z poslední analýzy: ta nenašla žádný tohoto typu, což je neobvyklé. Zůstanou nejvýš 7 dní."
   },
   "de": {
    "(max 300)": "(max. 300)",
@@ -1324,11 +1325,12 @@
    "What to do": "Was tun",
    "Far fewer findings than usual": "Deutlich weniger Befunde als üblich",
    "The last analysis found at most a tenth of the usual number of findings. The analysis may have failed to see them, or your data changed.": "Die letzte Analyse fand höchstens ein Zehntel der üblichen Zahl von Befunden. Entweder hat die Analyse sie nicht erkannt oder deine Daten haben sich geändert.",
-   "The warning ends when an analysis finds more again, or when you confirm that the new number is right, for example after you removed many entities. The next analysis then takes it as the usual number. The findings stay as they are.": "Die Warnung endet, wenn eine Analyse wieder mehr findet oder wenn du bestätigst, dass die neue Zahl stimmt, zum Beispiel nach dem Entfernen vieler Entitäten. Die nächste Analyse nimmt sie dann als übliche Zahl. Die Befunde bleiben, wie sie sind.",
+   "The warning ends when an analysis finds more again, or when you confirm that the new number is right, for example after you removed many entities. The next analysis then takes it as the usual number and removes findings kept from earlier ones.": "Die Warnung endet, wenn eine Analyse wieder mehr findet oder wenn du bestätigst, dass die neue Zahl stimmt, zum Beispiel nach dem Entfernen vieler Entitäten. Die nächste Analyse nimmt sie dann als übliche Zahl und entfernt die von früher behaltenen Befunde.",
    "The history of the analysis cannot be read, so a sudden drop of the findings would not show here.": "Der Verlauf der Analyse kann nicht gelesen werden, ein plötzlicher Rückgang der Befunde würde hier also nicht erscheinen.",
    "the new number is right": "die neue Zahl stimmt",
    "Confirmed drops": "Bestätigte Rückgänge",
-   "Nothing changed: the warning ended or somebody confirmed it already.": "Nichts geändert: Die Warnung ist beendet oder jemand hat sie bereits bestätigt."
+   "Nothing changed: the warning ended or somebody confirmed it already.": "Nichts geändert: Die Warnung ist beendet oder jemand hat sie bereits bestätigt.",
+   "Findings with a time in the column last found are not from the last analysis: it found none of this type, which is unusual. They stay for at most 7 days.": "Befunde mit einer Zeit in der Spalte zuletzt gefunden stammen nicht aus der letzten Analyse: Sie hat keinen dieses Typs gefunden, was ungewöhnlich ist. Sie bleiben höchstens 7 Tage."
   },
   "nl": {
    "(max 300)": "(max. 300)",
@@ -1961,11 +1963,12 @@
    "What to do": "Wat te doen",
    "Far fewer findings than usual": "Veel minder bevindingen dan gewoonlijk",
    "The last analysis found at most a tenth of the usual number of findings. The analysis may have failed to see them, or your data changed.": "De laatste analyse vond hoogstens een tiende van het gebruikelijke aantal bevindingen. De analyse heeft ze niet gezien, of je gegevens zijn veranderd.",
-   "The warning ends when an analysis finds more again, or when you confirm that the new number is right, for example after you removed many entities. The next analysis then takes it as the usual number. The findings stay as they are.": "De waarschuwing stopt wanneer een analyse weer meer vindt, of wanneer je bevestigt dat het nieuwe aantal klopt, bijvoorbeeld nadat je veel entiteiten hebt verwijderd. De volgende analyse neemt het dan als het gebruikelijke aantal. De bevindingen blijven zoals ze zijn.",
+   "The warning ends when an analysis finds more again, or when you confirm that the new number is right, for example after you removed many entities. The next analysis then takes it as the usual number and removes findings kept from earlier ones.": "De waarschuwing stopt wanneer een analyse weer meer vindt, of wanneer je bevestigt dat het nieuwe aantal klopt, bijvoorbeeld nadat je veel entiteiten hebt verwijderd. De volgende analyse neemt het dan als het gebruikelijke aantal en verwijdert de bevindingen die van eerder zijn bewaard.",
    "The history of the analysis cannot be read, so a sudden drop of the findings would not show here.": "De geschiedenis van de analyse kan niet worden gelezen, dus een plotselinge daling van de bevindingen zou hier niet te zien zijn.",
    "the new number is right": "het nieuwe aantal klopt",
    "Confirmed drops": "Bevestigde dalingen",
-   "Nothing changed: the warning ended or somebody confirmed it already.": "Er is niets gewijzigd: de waarschuwing is voorbij of iemand heeft die al bevestigd."
+   "Nothing changed: the warning ended or somebody confirmed it already.": "Er is niets gewijzigd: de waarschuwing is voorbij of iemand heeft die al bevestigd.",
+   "Findings with a time in the column last found are not from the last analysis: it found none of this type, which is unusual. They stay for at most 7 days.": "Bevindingen met een tijd in de kolom laatst gevonden komen niet uit de laatste analyse: die vond er geen van dit type, wat ongebruikelijk is. Ze blijven hoogstens 7 dagen."
   },
   "pl": {
    "(max 300)": "(maks. 300)",
@@ -2600,11 +2603,12 @@
    "What to do": "Co zrobić",
    "Far fewer findings than usual": "Znacznie mniej wyników niż zwykle",
    "The last analysis found at most a tenth of the usual number of findings. The analysis may have failed to see them, or your data changed.": "Ostatnia analiza znalazła najwyżej jedną dziesiątą zwykłej liczby wyników. Albo analiza ich nie wykryła, albo zmieniły się twoje dane.",
-   "The warning ends when an analysis finds more again, or when you confirm that the new number is right, for example after you removed many entities. The next analysis then takes it as the usual number. The findings stay as they are.": "Ostrzeżenie zniknie, gdy analiza znów znajdzie więcej albo gdy potwierdzisz, że nowa liczba jest prawidłowa, na przykład po usunięciu wielu encji. Następna analiza przyjmie ją jako zwykłą. Wyniki pozostaną bez zmian.",
+   "The warning ends when an analysis finds more again, or when you confirm that the new number is right, for example after you removed many entities. The next analysis then takes it as the usual number and removes findings kept from earlier ones.": "Ostrzeżenie zniknie, gdy analiza znów znajdzie więcej albo gdy potwierdzisz, że nowa liczba jest prawidłowa, na przykład po usunięciu wielu encji. Następna analiza przyjmie ją jako zwykłą i usunie wyniki zachowane z wcześniejszych analiz.",
    "The history of the analysis cannot be read, so a sudden drop of the findings would not show here.": "Nie można odczytać historii analizy, więc nagły spadek liczby wyników nie byłby tu widoczny.",
    "the new number is right": "nowa liczba jest prawidłowa",
    "Confirmed drops": "Potwierdzone spadki",
-   "Nothing changed: the warning ended or somebody confirmed it already.": "Nic się nie zmieniło: ostrzeżenie się skończyło albo ktoś już je potwierdził."
+   "Nothing changed: the warning ended or somebody confirmed it already.": "Nic się nie zmieniło: ostrzeżenie się skończyło albo ktoś już je potwierdził.",
+   "Findings with a time in the column last found are not from the last analysis: it found none of this type, which is unusual. They stay for at most 7 days.": "Wyniki z czasem w kolumnie ostatnio znaleziono nie pochodzą z ostatniej analizy: nie znalazła ona żadnego tego typu, co jest nietypowe. Pozostaną najwyżej 7 dni."
   }
  },
  "th": {
@@ -2701,7 +2705,8 @@
    "marks": "označení",
    "found": "nalezeno",
    "usual": "obvykle",
-   "since": "od"
+   "since": "od",
+   "last found": "naposledy nalezeno"
   },
   "de": {
    "allowed": "erlaubt",
@@ -2796,7 +2801,8 @@
    "marks": "Markierungen",
    "found": "gefunden",
    "usual": "üblich",
-   "since": "seit"
+   "since": "seit",
+   "last found": "zuletzt gefunden"
   },
   "nl": {
    "allowed": "toegestaan",
@@ -2891,7 +2897,8 @@
    "marks": "markeringen",
    "found": "gevonden",
    "usual": "gebruikelijk",
-   "since": "sinds"
+   "since": "sinds",
+   "last found": "laatst gevonden"
   },
   "pl": {
    "allowed": "dozwolone",
@@ -2986,7 +2993,8 @@
    "marks": "oznaczenia",
    "found": "znaleziono",
    "usual": "zwykle",
-   "since": "od"
+   "since": "od",
+   "last found": "ostatnio znaleziono"
   }
  }
 }

@@ -122,8 +122,8 @@ def drops_html(drops: Sequence[Drop] | None, *, can_confirm: bool) -> str:
         "findings. The analysis may have failed to see them, or your data changed.</p>"
         "<p class=muted>The warning ends when an analysis finds more again, or when you "
         "confirm that the new number is right, for example after you removed many entities. "
-        "The next analysis then takes it as the usual number. The findings stay as they "
-        "are.</p>"
+        "The next analysis then takes it as the usual number and removes findings "
+        "kept from earlier ones.</p>"
     ) + table(
         ["type", "window", "run", "found", "usual", "since", ""],
         [

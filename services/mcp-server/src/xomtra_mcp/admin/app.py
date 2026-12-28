@@ -1833,6 +1833,12 @@ class AdminApp:
                 "current one: their hours, days and weeks follow the zone in the time zone "
                 "column. The next analysis run computes them in the current zone.</p>"
             )
+        if any(r.get("kept_since") for r in rows):
+            body += (
+                "<p class=warn>Findings with a time in the column last found are not from the "
+                "last analysis: it found none of this type, which is unusual. They stay for at "
+                "most 7 days.</p>"
+            )
         # The action comes right after the type: the table is wider than the page and
         # scrolls sideways, so a last column is out of sight (macOS hides the scrollbar).
         body += f"<p class=muted>{len(rows)} (max 300)</p>" + table(
@@ -1849,6 +1855,7 @@ class AdminApp:
                 "flags",
                 "period start",
                 "time zone",
+                "last found",
             ],
             [
                 [
@@ -1864,6 +1871,7 @@ class AdminApp:
                     r["flags"],
                     r["period_start"],
                     r.get("time_zone") if r.get("time_zone") != zone else None,
+                    r.get("kept_since"),
                 ]
                 for r in rows
             ],

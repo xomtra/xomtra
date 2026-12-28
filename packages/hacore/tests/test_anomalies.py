@@ -433,6 +433,45 @@ def test_zeros_enter_the_history(plain: duckdb.DuckDBPyConnection) -> None:
     assert plain.execute(stored).fetchall() == []
 
 
+def test_kept_level_shifts_do_not_enter_the_anomalies(plain: duckdb.DuckDBPyConnection) -> None:
+    """ADR 165 points 9 and 13: the shifts stay after a zero, the anomalies are those of a
+    run without any stored shift."""
+    seed(plain)
+    an.run(plain, params(method="v2"), now=NOW)
+    shifts = rows(plain, "change_point")
+    assert shifts
+    zero = params(method="v2", min_shift_lr=1e6)
+    plain.execute("DELETE FROM lake.catalog.finding")
+    an.run(plain, zero, now=NOW + timedelta(minutes=1))
+    without = rows(plain, "anomaly")
+    assert without
+    assert rows(plain, "change_point") == []
+
+    an.run(plain, params(method="v2"), now=NOW + timedelta(minutes=2))
+    plain.execute("DELETE FROM lake.catalog.analysis_history")
+    plain.execute("DELETE FROM lake.catalog.analysis_guard")
+    for days in (3, 2, 1):
+        an.run_history.record(
+            plain,
+            [an.run_history.Layer(20)],
+            finding_type="change_point",
+            window_days=zero.changepoint_days,
+            thresholds=an._thresholds(zero)["change_point"],
+            now=NOW - timedelta(days=days),
+            alias="lake",
+        )
+    an.run(plain, zero, now=NOW + timedelta(minutes=3))
+    kept = rows(plain, "change_point")
+    assert [r["finding_id"] for r in kept] == [r["finding_id"] for r in shifts]
+    assert all(r["stale"] for r in kept)
+    result = rows(plain, "anomaly")
+    changing = ("detected_at", "first_detected_at", "last_confirmed_at")
+    assert [{k: v for k, v in r.items() if k not in changing} for r in result] == [
+        {k: v for k, v in r.items() if k not in changing} for r in without
+    ]
+    assert not any(r["stale"] for r in result)
+
+
 def _trend_grid() -> an.corr.Grid:
     """40 noisy series; five of them start to rise four weeks before the end (spring:
     the trend begins inside the baseline), one has a real 12-hour episode in the recent
