@@ -26,7 +26,9 @@ image, add-on or archive contains it and nothing of the product imports it
   hang together (`profile.py`), hints which columns hold personal data or a secret
   (`sensitivity.py`).
 - `server/` answers over MCP from the stored rows: views made from the contracts, one role
-  for each source and one for both, every call audited. The roles are in `policy.yaml`.
+  for each source and one for both, every call audited. The roles are in `policy.yaml`,
+  the guidelines for answers that every result with data carries in `guidelines.md`. The
+  accuracy of answers for the gate of the spike was measured without them, on `faf516c`.
 
 Nothing here comes from a real installation: names are under `example.org`, addresses are
 documentation ranges. Report definitions and the mapping to the tables of a vendor are not
