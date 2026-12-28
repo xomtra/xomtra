@@ -495,6 +495,7 @@ def test_the_workflow_keeps_the_code_of_a_pull_request_in_the_container() -> Non
     flow = yaml.safe_load((root / ".github/workflows" / record.WORKFLOW).read_text("utf-8"))
     assert list(flow[True]) == ["workflow_dispatch"]
     assert flow["permissions"] == {}
+    assert flow["jobs"]["plan"]["permissions"] == {"contents": "read", "actions": "read"}
     assert flow["jobs"]["households"]["permissions"] == {"contents": "read"}
     assert flow["jobs"]["households"]["name"].startswith(record.SHARD_JOB)
     for trial, word in (("true", "Trial"), ("false", "Measurement")):
