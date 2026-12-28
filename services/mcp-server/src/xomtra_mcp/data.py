@@ -23,6 +23,7 @@ from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 import duckdb
+from fastmcp.exceptions import ToolError
 
 from hacore.kept import in_time
 from hacore.lake import LAKE_ALIAS, LakeSettings, connect, connect_local, sql_literal
@@ -184,6 +185,25 @@ CATALOG_NOT_READY = (
 
 class QueryFailed(RuntimeError):  # noqa: N818 - message is shown to the caller
     """A query failed; the message is safe to show to the caller."""
+
+
+def masked[T](fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+    """Run a data-access call, turning any DuckDB error into a masked tool error.
+
+    The text of a DuckDB error may repeat a value from the house, or the password of the
+    catalog account when the database is away (N467-1, N467-5). ``query_sql`` already
+    converts its own errors (DataAccess._timed), but every other tool reaches DuckDB
+    outside that path -- the view set of the role, the ages of the data -- and a raw error
+    there would otherwise reach the server log through the traceback the MCP framework
+    records on an unhandled tool error, even though the client is shown only a masked
+    message. Here only the kind is logged; ``ToolError`` is a ``FastMCPError``, which the
+    framework logs without a traceback, so the original error never leaves the house.
+    """
+    try:
+        return fn(*args, **kwargs)
+    except duckdb.Error as err:
+        logger.warning("A data call failed: %s", type(err).__name__)
+        raise ToolError("The request could not be completed") from None
 
 
 def jsonable(value: Any) -> Any:  # noqa: PLR0911 - one return per type
