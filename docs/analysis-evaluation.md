@@ -30,8 +30,7 @@ compares every row of the result tables and the statistics the tasks report.
   output-equivalence test of a refactoring or a faster calculation. A new column or a new
   statistic is only a notice.
 - **Other results: red**, unless the pull request carries the record of a measurement that
-  covers every difference (*Changing the results on purpose*). The check is not a required
-  one yet.
+  covers every difference (*Changing the results on purpose*). The check is a required one.
 - **From the base branch:** the inputs, the runner, the comparison and the criteria. A
   pull request that changes them is judged by the old ones, so a new tolerance is merged
   before the change that needs it.
@@ -65,7 +64,7 @@ python3 scripts/evaluation.py base.json head.json
 
 ### Changing the results on purpose
 
-ADR 145 and ADR 157. The limits were fixed before any change was measured. They are in
+ADR 145, ADR 157 and ADR 163. The limits were fixed before any change was measured. They are in
 `scripts/evaluation_criteria.toml`, and another limit is a pull request of its own, merged
 first, with its own ADR.
 
@@ -89,11 +88,17 @@ reference commit (the first one with this check) on synthetic households with kn
 | What | Households | Condition |
 |---|---|---|
 | correlations, each default window (365 and 30 days) on its own | 200 (5 archetypes × 40, 100 series, 90 days) | `fdr_strict` at most 1.5 %; against the base branch, upper bound of the 95 % interval of the worsening: `fdr_gate` 0.5 points, `recall_strong` 1, `recall` 2, `direct_overflagged` 1, `lag_error` 1, `score_error` 0.005; against the reference commit the same, but `fdr_gate` 1 and `recall` 4 |
-| anomalies and change points | 400 (5 archetypes × 4 seasons × 20), without and with planted events | false anomalies per 100 series-weeks: at most 1.5, upper bound 2.0, every archetype and season 2; recall of events of at least 6 deviations at most 5 points lower |
+| anomalies and change points | 400 (5 archetypes × 4 seasons × 20), without and with planted events | false anomalies per 100 series-weeks: at most 1.5, upper bound 2.0; each archetype and season on its own: above 2 it must not be worse than the base branch, and never above 3; recall of events of at least 6 deviations at most 5 points lower |
 
 `score_error` is the mean distance of the score from the planted strength, `lag_error` the
 share of planted relations reported more than an hour off. The interval resamples whole
 households.
+
+An archetype and season above 2 is worse when its rate or its number of false anomalies grew
+against the base branch, however little: both versions are measured on the same households
+in the same run, and nothing is rounded. One between 2 and 3 that did not get worse is a
+warning of the run. It is named with both values in *Results of changes* and is a debt to
+settle before the analyses leave the beta (ADR 163).
 
 The check then asks three things, with the code of the base branch:
 
@@ -108,6 +113,9 @@ The check then asks three things, with the code of the base branch:
   with all source of `hacore` and `xomtra_ingest`). Otherwise it is measured again, so a
   measured pull request is merged before others that change this source. Two of them are
   merged one after the other, the second one measured after the first is in `main`.
+
+An answer of GitHub that is refused or not whole and an artifact that is missing or expired
+fail the check; the number of attempts is never estimated. Start the failed job again.
 
 A record next to equal results is checked, too. A revert of a measured change is a change
 to measure: it keeps the old record and adds its own.

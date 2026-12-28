@@ -260,7 +260,7 @@ def test_workflow_keeps_the_code_of_the_pull_request_apart() -> None:
     jobs = workflow["jobs"]
     assert workflow["permissions"] == {}
     for name, job in jobs.items():
-        more = {"actions": "read", "pull-requests": "read"} if name == "evaluation" else {}
+        more = {"actions": "read"} if name == "evaluation" else {}
         assert job["permissions"] == {"contents": "read"} | more
     assert "secrets." not in text
     assert "enable-cache: true" not in text

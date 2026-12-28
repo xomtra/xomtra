@@ -138,7 +138,6 @@ jobs:
     permissions:
       contents: read
       actions: read # the runs of the measurement and the artifact
-      pull-requests: read # the pull requests of the same branch
     steps:
       - name: Both outputs exist
         env:

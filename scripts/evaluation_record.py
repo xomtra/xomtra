@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -29,6 +30,7 @@ import re
 import subprocess
 import sys
 import tomllib
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -66,8 +68,13 @@ def _request(url: str) -> bytes:
     )
     # the token must not follow the redirect of an artifact to its storage
     req.add_unredirected_header("Authorization", req.headers.pop("Authorization"))
-    with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310 - fixed https host
-        data: bytes = resp.read(MAX_BYTES + 1)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310 - fixed https host
+            data: bytes = resp.read(MAX_BYTES + 1)
+    except urllib.error.HTTPError as e:
+        raise RecordError(f"GitHub refused {url}: {e.code} {e.reason}") from e
+    except (OSError, http.client.HTTPException) as e:
+        raise RecordError(f"no whole answer from {url}: {type(e).__name__}") from e
     if len(data) > MAX_BYTES:
         raise RecordError(f"{url} is larger than {MAX_BYTES} bytes")
     return data
@@ -75,7 +82,10 @@ def _request(url: str) -> bytes:
 
 def get(path: str) -> Any:
     repo = os.environ["GITHUB_REPOSITORY"]
-    return json.loads(_request(f"https://api.github.com/repos/{repo}/{path}"))
+    try:
+        return json.loads(_request(f"https://api.github.com/repos/{repo}/{path}"))
+    except ValueError as e:
+        raise RecordError(f"the answer to {path} is not JSON") from e
 
 
 def download(url: str) -> bytes:
@@ -122,12 +132,21 @@ def calculation(
 
 
 def pages(fetch: Get, path: str, key: str = "") -> list[dict[str, Any]]:
+    """Every entry of a list. An answer that lacks some is refused, never counted (ADR 163
+    point 8); the lists under a key say how many there are."""
     out: list[dict[str, Any]] = []
     for page in range(1, 11):
         answer = fetch(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")
-        part = answer[key] if key else answer
+        whole = answer if key and isinstance(answer, dict) else {}
+        part = whole.get(key) if key else answer
+        if not isinstance(part, list):
+            raise RecordError(f"page {page} of {path} is not a list")
         out += part
         if len(part) < 100:
+            if key and whole.get("total_count") != len(out):
+                raise RecordError(
+                    f"{path} gave {len(out)} of {whole.get('total_count')} entries: try again"
+                )
             return out
     raise RecordError(f"more than {len(out)} entries under {path}")
 
@@ -169,6 +188,8 @@ def attempts(fetch: Get, pr: int, before: dict[int, tuple[int, str]]) -> dict[in
     label = fetch(f"pulls/{pr}")["head"]["label"]
     branch = urllib.parse.quote(label, safe="")
     same = pages(fetch, f"pulls?state=all&head={branch}")
+    if pr not in {p["number"] for p in same}:
+        raise RecordError(f"the pull requests of {label} came without #{pr}: try again")
     numbers = {pr} | {p["number"] for p in same if not p["merged_at"]}
     return {run: commit for run, (number, commit) in before.items() if number in numbers}
 
@@ -279,11 +300,13 @@ def _artifact(fetch: Get, load: Callable[[str], bytes], run_id: str) -> bytes:
     found = [
         a
         for a in pages(fetch, f"actions/runs/{run_id}/artifacts", "artifacts")
-        if a["name"] == ARTIFACT and not a["expired"]
+        if a["name"] == ARTIFACT
     ]
     if not found:
-        raise RecordError(f"run {run_id} has no artifact {ARTIFACT} (kept for 90 days)")
+        raise RecordError(f"run {run_id} has no artifact {ARTIFACT}")
     newest = max(found, key=lambda a: a["id"])  # a re-run keeps those of the first attempt
+    if newest["expired"]:
+        raise RecordError(f"the artifact of run {run_id} has expired (kept for 90 days)")
     with zipfile.ZipFile(io.BytesIO(load(newest["archive_download_url"]))) as z:
         if z.namelist() != [RESULT] or z.getinfo(RESULT).file_size > MAX_BYTES:
             raise RecordError(f"unexpected content of the artifact of run {run_id}")

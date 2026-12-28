@@ -107,9 +107,12 @@ class Connected(negative.Workflow):  # type: ignore[misc, name-defined]
         jobs = [{"name": "households (1)", "conclusion": "success"}]
         answers = {
             f"actions/runs/{RUN}": run,
-            f"actions/runs/{RUN}/jobs": {"jobs": jobs},
-            f"actions/runs/{RUN}/artifacts": {"artifacts": [artifact]},
-            "actions/workflows/evaluation-measure.yml/runs": {"workflow_runs": [run]},
+            f"actions/runs/{RUN}/jobs": {"total_count": 1, "jobs": jobs},
+            f"actions/runs/{RUN}/artifacts": {"total_count": 1, "artifacts": [artifact]},
+            "actions/workflows/evaluation-measure.yml/runs": {
+                "total_count": 1,
+                "workflow_runs": [run],
+            },
             "pulls/5": pull,
             "pulls": [pull],
         }
@@ -336,7 +339,7 @@ def test_a_change_on_another_base_is_red(tmp_path: Path, same: int, base: str) -
 
 def test_only_the_last_step_of_the_deciding_job_has_the_token() -> None:
     assert FLOW["permissions"] == {}
-    assert JOB["permissions"] == {"contents": "read", "actions": "read", "pull-requests": "read"}
+    assert JOB["permissions"] == {"contents": "read", "actions": "read"}
     for name in ("base", "head"):
         assert FLOW["jobs"][name]["permissions"] == {"contents": "read"}
         assert "github.token" not in str(FLOW["jobs"][name])

@@ -21,6 +21,7 @@ paths = [
   "packages/hacore/src/hacore/memory.py",
   "packages/hacore/src/hacore/pack.py",
   "packages/hacore/src/hacore/rules/*",
+  "packages/hacore/src/hacore/run_history.py",
   "packages/hacore/src/hacore/significance.py",
   "packages/hacore/src/hacore/synthetic/*",
   "packages/hacore/src/hacore/timezone.py",

@@ -5,12 +5,16 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import http.client
 import io
 import json
 import subprocess
 import sys
 import tomllib
+import urllib.error
+import urllib.request
 import zipfile
+from email.message import Message
 from pathlib import Path
 from typing import Any
 
@@ -141,12 +145,13 @@ class Repo:
         if path.startswith("pulls/"):
             return next(p for p in self.pulls if p["number"] == int(path.split("/")[1]))
         if path.startswith("actions/workflows/"):
-            return {"workflow_runs": list(self.runs.values())}
+            return {"total_count": len(self.runs), "workflow_runs": list(self.runs.values())}
         parts = path.split("/")
         if path.endswith("/jobs"):
-            return {"jobs": self.jobs[int(parts[2])]}
+            jobs = self.jobs[int(parts[2])]
+            return {"total_count": len(jobs), "jobs": jobs}
         if path.endswith("/artifacts"):
-            return {"artifacts": self.artifacts}
+            return {"total_count": len(self.artifacts), "artifacts": self.artifacts}
         return self.runs[int(parts[2])]
 
     def verify(self, pr: int | None = 5) -> str:
@@ -292,9 +297,6 @@ def test_a_file_name_cannot_give_the_runner_a_command(
 def test_an_artifact_is_there_and_holds_one_file(repo: Repo) -> None:
     repo.recorded()
     repo.merge()
-    repo.artifacts[0]["expired"] = True
-    with pytest.raises(record.RecordError, match="has no artifact"):
-        repo.verify()
     repo.upload("{}", "../x.json", 2)
     with pytest.raises(record.RecordError, match="unexpected content"):
         repo.verify()
@@ -382,12 +384,102 @@ def test_more_runs_than_one_page(repo: Repo) -> None:
 
     def fetch(path: str) -> Any:
         calls.append(path)
-        return {"x": [{}] * (100 if path.endswith("page=1") else 3)}
+        return {"total_count": 103, "x": [{}] * (100 if path.endswith("page=1") else 3)}
 
     assert len(record.pages(fetch, "a?b=c", "x")) == 103
     assert calls == ["a?b=c&per_page=100&page=1", "a?b=c&per_page=100&page=2"]
     with pytest.raises(record.RecordError, match="more than 1000"):
         record.pages(lambda _p: {"x": [{}] * 100}, "a", "x")
+
+
+@pytest.mark.parametrize(
+    "second",
+    [{"total_count": 103, "x": []}, {"x": [{}] * 3}, {"message": "rate limit"}, [], None],
+)
+def test_an_answer_that_lacks_a_page_is_not_counted(second: Any) -> None:
+    first = {"total_count": 103, "x": [{}] * 100}
+    with pytest.raises(record.RecordError, match=r"entries: try again|is not a list"):
+        record.pages(lambda p: first if p.endswith("page=1") else second, "a", "x")
+
+
+def test_the_pull_requests_of_the_branch_hold_the_measured_one(repo: Repo) -> None:
+    """A list without it is not whole, so the attempts cannot be counted from it."""
+    repo.recorded()
+    repo.merge()
+
+    def fetch(path: str) -> Any:
+        return [] if path.startswith("pulls?") else repo.get(path)
+
+    with pytest.raises(record.RecordError, match="came without #5"):
+        record.verify(fetch, lambda _url: repo.zip, 5)
+
+
+@pytest.mark.parametrize("code", [403, 404, 429, 502])
+@pytest.mark.parametrize("command", ["plan", "verify"])
+def test_a_refusal_of_the_api_fails_with_its_reason(
+    repo: Repo,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    code: int,
+    command: str,
+) -> None:
+    repo.recorded()
+    repo.merge()
+
+    def refuse(req: urllib.request.Request, timeout: int) -> Any:
+        raise urllib.error.HTTPError(req.full_url, code, "no", Message(), None)
+
+    monkeypatch.setenv("GITHUB_TOKEN", "secret-token")
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    more = ["--commit", repo.head] if command == "plan" else []
+    assert record.main([command, "--pr", "5", *more]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("::error::evaluation: GitHub refused https://api.github.com/repos/o/r/")
+    assert f": {code} no" in out
+    assert "secret-token" not in out
+
+
+@pytest.mark.parametrize("error", [TimeoutError(), http.client.IncompleteRead(b"{")])
+def test_an_answer_cut_off_fails(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    def cut(*_: Any, **__: Any) -> Any:
+        raise error
+
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setattr(urllib.request, "urlopen", cut)
+    with pytest.raises(record.RecordError, match="no whole answer"):
+        record.get("pulls/5")
+    monkeypatch.setattr(record, "_request", lambda _url: b"<html>")
+    with pytest.raises(record.RecordError, match="is not JSON"):
+        record.get("pulls/5")
+
+
+def test_an_expired_artifact_is_named_as_such(repo: Repo) -> None:
+    repo.recorded()
+    repo.merge()
+    repo.artifacts[0]["expired"] = True
+    with pytest.raises(record.RecordError, match="of run 777 has expired"):
+        repo.verify()
+    repo.artifacts.clear()
+    with pytest.raises(record.RecordError, match="has no artifact evaluation-result"):
+        repo.verify()
+
+
+def test_another_branch_starts_the_count_again(repo: Repo) -> None:
+    """ADR 163 point 6, an accepted risk: the owner sees it in the record and the review."""
+    for i, letter in enumerate("abc"):
+        repo.add_run(i + 1, letter * 40, conclusion="failure")
+    other = repo.pull | {"number": 6, "head": {"sha": repo.head, "label": "o:other"}}
+
+    def fetch(path: str) -> Any:
+        if path.startswith("pulls?"):
+            return [other] if "o%3Aother" in path else [repo.pull]
+        return other if path == "pulls/6" else repo.get(path)
+
+    repo.git("checkout", "-q", "main")
+    record.plan(fetch, 6, repo.head, trial=False)
+    with pytest.raises(record.RecordError, match="was measured 3 times"):
+        record.plan(fetch, 5, repo.head, trial=False)
 
 
 def test_the_token_stays_with_the_api() -> None:

@@ -784,8 +784,9 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   its own results, so the review of its diff stays necessary; and while its dependencies
   are installed it reaches the network, as in every other check of a pull request. The
   check `evaluation` compares the record with that artifact. Its token only reads the
-  repository, the runs and the pull requests; it runs scripts of the base branch, and the
-  files of the pull request are only compared.
+  repository and the runs, and an answer of GitHub that is refused or not whole fails the
+  check. It runs scripts of the base branch, and the files of the pull request are only
+  compared.
 
 How to verify a released image: [releasing.md](releasing.md); a build of `main`:
 [README](../README.md).
