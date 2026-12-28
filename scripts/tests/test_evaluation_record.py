@@ -51,6 +51,7 @@ class Repo:
             "head": {"sha": self.head, "label": "o:change"},
         }
         self.pulls = [self.pull]  # all of this branch
+        self.unlisted: list[dict[str, Any]] = []  # those the list of the branch does not give
         self.artifacts: list[dict[str, Any]] = []
         self.zip = b""
 
@@ -143,7 +144,10 @@ class Repo:
         if path == "pulls":
             return self.pulls
         if path.startswith("pulls/"):
-            return next(p for p in self.pulls if p["number"] == int(path.split("/")[1]))
+            for pull in self.pulls + self.unlisted:
+                if pull["number"] == int(path.split("/")[1]):
+                    return pull
+            raise record.RecordError(f"GitHub refused {path}: 404 Not Found")
         if path.startswith("actions/workflows/"):
             return {"total_count": len(self.runs), "workflow_runs": list(self.runs.values())}
         parts = path.split("/")
@@ -354,6 +358,7 @@ def test_a_failed_measurement_counts_and_the_fourth_is_refused(repo: Repo) -> No
     repo.add_run(3, "b" * 40, conclusion="cancelled")
     repo.add_run(4, display_title="Trial of #5 at " + "c" * 40)
     repo.add_run(6, display_title="Measurement of #55 at " + "c" * 40)
+    repo.unlisted = [repo.pull | {"number": 55, "head": {"label": "o:other"}}]
     plan(repo)
     repo.add_run(7, "d" * 40, conclusion="cancelled")
     with pytest.raises(record.RecordError, match="was measured 3 times"):
@@ -412,6 +417,63 @@ def test_the_pull_requests_of_the_branch_hold_the_measured_one(repo: Repo) -> No
 
     with pytest.raises(record.RecordError, match="came without #5"):
         record.verify(fetch, lambda _url: repo.zip, 5)
+
+
+def test_a_measured_pull_request_missing_in_the_list_of_its_branch_is_noticed(repo: Repo) -> None:
+    """The list has no `total_count`: every measured number is asked for on its own."""
+    for i, letter in enumerate("abc"):
+        repo.add_run(i + 1, display_title=f"Measurement of #4 at {letter * 40}")
+    repo.unlisted = [repo.pull | {"number": 4, "state": "closed"}]
+    with pytest.raises(record.RecordError, match="came without #4: try again"):
+        plan(repo)
+    repo.unlisted[0]["head"] = {"label": "o:other"}
+    plan(repo)
+
+
+@pytest.mark.parametrize("newer", [0, 1])
+def test_a_list_that_moves_between_two_pages_is_refused(newer: int) -> None:
+    """A run deleted or added after the first page: the last page alone looks whole."""
+    before = [{"id": i} for i in range(150, 0, -1)]
+    after = [{"id": 151}, *before] if newer else before[1:]
+
+    def fetch(path: str) -> Any:
+        first = path.endswith("page=1")
+        now = before if first else after
+        return {"total_count": len(now), "x": now[:100] if first else now[100:]}
+
+    with pytest.raises(record.RecordError, match="try again"):
+        record.pages(fetch, "a", "x")
+    twice = {"total_count": 2, "x": [{"id": 1}, {"id": 1}]}
+    with pytest.raises(record.RecordError, match="changed while it was read"):
+        record.pages(lambda _p: twice, "a", "x")
+
+
+@pytest.mark.parametrize("kind", ["zip", "pull", "run", "job", "artifact"])
+def test_an_answer_of_another_form_fails_in_one_line(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], kind: str
+) -> None:
+    repo.recorded()
+    repo.merge()
+    other = {
+        "pull": ("pulls/5", {"message": "::notice::x"}),
+        "run": (f"actions/runs/{RUN}", {"message": "x"}),
+        "job": (f"actions/runs/{RUN}/jobs", {"total_count": 1, "jobs": [{}]}),
+        "artifact": (
+            f"actions/runs/{RUN}/artifacts",
+            {"total_count": 1, "artifacts": [{"id": 1, "name": record.ARTIFACT}]},
+        ),
+    }
+    where, answer = other.get(kind, ("", None))
+
+    def fetch(path: str) -> Any:
+        return answer if path.partition("?")[0] == where else repo.get(path)
+
+    monkeypatch.setattr(record, "get", fetch)
+    monkeypatch.setattr(record, "download", lambda _: repo.zip[:-30] if kind == "zip" else repo.zip)
+    assert record.main(["verify", "--pr", "5"]) == 1
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1
+    assert "::error::evaluation: an answer or a file has another form: " in out
 
 
 @pytest.mark.parametrize("code", [403, 404, 429, 502])

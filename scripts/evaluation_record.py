@@ -135,6 +135,7 @@ def pages(fetch: Get, path: str, key: str = "") -> list[dict[str, Any]]:
     """Every entry of a list. An answer that lacks some is refused, never counted (ADR 163
     point 8); the lists under a key say how many there are."""
     out: list[dict[str, Any]] = []
+    counts = set()
     for page in range(1, 11):
         answer = fetch(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")
         whole = answer if key and isinstance(answer, dict) else {}
@@ -142,11 +143,16 @@ def pages(fetch: Get, path: str, key: str = "") -> list[dict[str, Any]]:
         if not isinstance(part, list):
             raise RecordError(f"page {page} of {path} is not a list")
         out += part
+        counts.add(json.dumps(whole.get("total_count")))
         if len(part) < 100:
             if key and whole.get("total_count") != len(out):
                 raise RecordError(
                     f"{path} gave {len(out)} of {whole.get('total_count')} entries: try again"
                 )
+            # an entry that came or went meanwhile moves the others to another page
+            ids = [x["id"] for x in out if "id" in x]
+            if len(counts) > 1 or len(set(ids)) < len(ids):
+                raise RecordError(f"{path} changed while it was read: try again")
             return out
     raise RecordError(f"more than {len(out)} entries under {path}")
 
@@ -190,6 +196,10 @@ def attempts(fetch: Get, pr: int, before: dict[int, tuple[int, str]]) -> dict[in
     same = pages(fetch, f"pulls?state=all&head={branch}")
     if pr not in {p["number"] for p in same}:
         raise RecordError(f"the pull requests of {label} came without #{pr}: try again")
+    # this list does not say how long it is, so a measured one that is not in it is asked for
+    for number in sorted({n for n, _ in before.values()} - {p["number"] for p in same}):
+        if fetch(f"pulls/{number}")["head"]["label"] == label:
+            raise RecordError(f"the pull requests of {label} came without #{number}: try again")
     numbers = {pr} | {p["number"] for p in same if not p["merged_at"]}
     return {run: commit for run, (number, commit) in before.items() if number in numbers}
 
@@ -331,6 +341,10 @@ def main(argv: list[str]) -> int:
     except RecordError as e:
         # a file name of the branch must not start a line, which could be a command
         print("::error::evaluation: " + "".join(c if c.isprintable() else "?" for c in str(e)))
+        return 1
+    except (AttributeError, LookupError, TypeError, ValueError, zipfile.BadZipFile) as e:
+        # its text is of the answer, so only the kind is named
+        print(f"::error::evaluation: an answer or a file has another form: {type(e).__name__}")
         return 1
     return 0
 
