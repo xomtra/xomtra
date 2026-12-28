@@ -51,6 +51,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 
 from hacore import areas, usefulness
 from hacore import correlations as corr
@@ -102,6 +103,23 @@ def current_method(params: corr.CorrelationParams | None = None, *, method: str 
     return run
 
 
+def correlate_grid(
+    grid: corr.Grid, params: corr.CorrelationParams
+) -> tuple[corr.Pairs, list[corr.Series], npt.NDArray[np.bool_]]:
+    """All tested pairs of a grid, their series and the missing hours of these."""
+    grid = corr.clean(grid, params.min_coverage, params.outside_temp)
+    resid, series = corr.residuals(grid, params.outside_temp)
+    resid = corr.highpass(resid)
+    if params.method == "v1":
+        pairs = corr.lagged_correlations(resid, params.max_lag)
+    else:
+        pairs, _ = corr.lagged_correlations_v2(
+            resid, params.max_lag, min_r=params.min_r, max_q=params.max_q, seed=params.seed
+        )
+    index = {s: j for j, s in enumerate(grid.series)}
+    return pairs, series, np.isnan(grid.values[:, [index[s] for s in series]])
+
+
 def analyse_grid(
     grid: corr.Grid,
     params: corr.CorrelationParams,
@@ -110,19 +128,9 @@ def analyse_grid(
 ) -> list[dict[str, Any]]:
     """The correlation pipeline of ``hacore.correlations.run`` without the lake: clean,
     residuals, high-pass, lagged correlations (v1 or v2), findings."""
-    grid = corr.clean(grid, params.min_coverage, params.outside_temp)
-    resid, series = corr.residuals(grid, params.outside_temp)
-    resid = corr.highpass(resid)
+    pairs, series, missing = correlate_grid(grid, params)
     if len(series) < 2:
         return []
-    if params.method == "v1":
-        pairs = corr.lagged_correlations(resid, params.max_lag)
-    else:
-        pairs, _ = corr.lagged_correlations_v2(
-            resid, params.max_lag, min_r=params.min_r, max_q=params.max_q, seed=params.seed
-        )
-    index = {s: j for j, s in enumerate(grid.series)}
-    missing = np.isnan(grid.values[:, [index[s] for s in series]])
     return corr.select_findings(
         pairs, series, params, {}, context=context, scorer=scorer, missing=missing
     )

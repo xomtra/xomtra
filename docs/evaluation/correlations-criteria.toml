@@ -1,0 +1,34 @@
+# Criteria of the corrected correlations (ADR 165, part B), measured with
+# python -m hacore.public.correlation_null --criteria <this file>
+# Merged before the change of the calculation they judge and not changed with it. The
+# corrected calculation is not run on these seeds before this file is merged.
+
+# Pairs between two real houses (IDEAL) share neither the weather nor the dates, so an
+# accepted one is false. Fails above the limit or above the share before the change.
+[houses]
+channels = 16      # of each house in a mixed home
+limit = 0.02       # accepted pairs between houses / all accepted pairs
+
+[[houses.windows]]
+days = 30
+homes = 20
+first_seed = 5000
+
+[[houses.windows]]
+days = 90
+homes = 12
+first_seed = 5100
+
+# The true relations among the first hundred findings of today must stay accepted.
+[first_hundred]
+homes = 24         # synthetic, like a large installation
+series = 460
+days = 30
+first_seed = 5200
+kept = 0.9         # share of them
+
+# Limits of ADR 062 and 165 for hacore.synthetic.benchmark and hacore.synthetic.memory.
+[performance]
+seconds = 300                # 1,000 series x 365 days on 4 cores
+step_mib = 1024              # the same, what the correlations add to the peak
+short_window_step_mib = 512  # 2,000 series x 30 days
