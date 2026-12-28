@@ -231,7 +231,10 @@ def test_a_failed_migration_leaves_version_two_and_can_be_repeated(
     assert broken.failed
     assert lake_schema.current_version(lake, LAKE_ALIAS) == 2
     assert not {"analysis_history", "analysis_guard"} & lake_tables(lake)
-    assert lake_schema.migrate(lake, LAKE_ALIAS, version="new") == ["0003_analysis_history"]
+    assert lake_schema.migrate(lake, LAKE_ALIAS, version="new") == [
+        "0003_analysis_history",
+        "0004_stale_findings",
+    ]
     assert lake_schema.migrate(lake, LAKE_ALIAS, version="new") == []
 
 
@@ -253,7 +256,7 @@ def test_the_older_version_refuses_the_lake_and_changes_nothing(
     with pytest.raises(SchemaTooNewError):
         lake_schema.migrate(lake, LAKE_ALIAS, lake_schema.STEPS[:2], version="old")
     assert dump(lake) == before
-    assert lake_schema.current_version(lake, LAKE_ALIAS) == 3
+    assert lake_schema.current_version(lake, LAKE_ALIAS) == lake_schema.LATEST
 
 
 def test_a_wiped_lake_forgets_the_reference_of_the_old_house(

@@ -1161,6 +1161,8 @@ def run(
     now = (now or datetime.now(UTC)).astimezone(UTC)
     result = AnomalyResult()
     corr.ensure_schema(con, alias)
+    corr.drop_kept(con, now, alias)
+    excluded = load_no_analysis(con, alias, params.labels)
     grid_params = corr.CorrelationParams(
         window_days=params.window_days,
         min_coverage=params.min_coverage,
@@ -1174,9 +1176,7 @@ def run(
     if grid is None or len(grid.hours) < MIN_BASELINE_HOURS:
         result.notes.append("not enough data in the window")
     else:
-        grid, result.series_excluded = corr._drop_excluded(
-            grid, load_no_analysis(con, alias, params.labels), params.outside_temp
-        )
+        grid, result.series_excluded = corr._drop_excluded(grid, excluded, params.outside_temp)
         if params.outside_temp:
             corr.fill_from_archive(con, grid, params.outside_temp, alias=alias)
         grid, change_points, anomalies, significance = detect(grid, params)
@@ -1191,51 +1191,54 @@ def run(
         sc = actionability.load_scorer(con, alias) if scorer is None else scorer
         anomalies = rescore(anomalies, sc, ANOMALY, params.max_q)
         change_points = rescore(change_points, sc, CHANGE_POINT, params.max_q)
-    method, cp_method = _methods(params)
-    corr.write_findings(
-        con,
-        anomalies,
-        window_days=params.recent_days,
-        period_start=result.period_start,
-        period_end=result.period_end,
-        method=method,
-        now=now,
-        finding_type=ANOMALY,
-        analyzer=ANALYZER,
-        time_zone=params.timezone,
-        alias=alias,
-    )
-    corr.write_findings(
-        con,
-        change_points,
-        window_days=params.changepoint_days,
-        period_start=result.period_start,
-        period_end=result.period_end,
-        method=cp_method,
-        now=now,
-        finding_type=CHANGE_POINT,
-        analyzer=ANALYZER,
-        time_zone=params.timezone,
-        alias=alias,
-    )
+    windows = {ANOMALY: params.recent_days, CHANGE_POINT: params.changepoint_days}
+    history: dict[str, dict[str, Any]] = {
+        t: {
+            "finding_type": t,
+            "window_days": windows[t],
+            "thresholds": _thresholds(params)[t],
+            "now": now,
+            "alias": alias,
+            "series": result.series_used,
+        }
+        for t in windows
+    }
+    unread: duckdb.Error | None = None
+    for finding_type, found, method in zip(
+        (ANOMALY, CHANGE_POINT), (anomalies, change_points), _methods(params), strict=True
+    ):
+        layer = layers.get(finding_type)
+        try:
+            # ADR 165 point 9: a zero without a reason keeps the earlier findings for a week.
+            hold = layer is not None and run_history.holds(con, layer, **history[finding_type])
+        except duckdb.Error as err:
+            unread = err  # these findings stay as they are, the other type is still stored
+            continue
+        corr.write_findings(
+            con,
+            found,
+            window_days=windows[finding_type],
+            period_start=result.period_start,
+            period_end=result.period_end,
+            method=method,
+            now=now,
+            finding_type=finding_type,
+            analyzer=ANALYZER,
+            time_zone=params.timezone,
+            hold=hold,
+            excluded=excluded,
+            alias=alias,
+        )
+    if unread is not None:
+        raise unread
     result.anomalies = len(anomalies)
     result.change_points = len(change_points)
     # ADR 135 point 1: the run record of this part, at the time of the run.
     corr.record_done(
         con, finding_type=ANOMALY, window_days=params.baseline_days, now=now, alias=alias
     )
-    windows = {ANOMALY: params.recent_days, CHANGE_POINT: params.changepoint_days}
     for finding_type, layer in layers.items():
         if layer is not None:
-            run_history.record(
-                con,
-                [layer],
-                finding_type=finding_type,
-                window_days=windows[finding_type],
-                thresholds=_thresholds(params)[finding_type],
-                now=now,
-                alias=alias,
-                series=result.series_used,
-            )
+            run_history.record(con, [layer], **history[finding_type])
     logger.info("Anomalies: %s", result.as_dict())
     return result

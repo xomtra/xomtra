@@ -284,6 +284,38 @@ def test_series_without_common_hours_are_no_zero(plain: duckdb.DuckDBPyConnectio
     assert plain.execute("SELECT * FROM lake.catalog.analysis_history").fetchall() == []
 
 
+def test_an_unexpected_zero_keeps_the_earlier_findings(plain: duckdb.DuckDBPyConnection) -> None:
+    """ADR 165 point 9: the run of a house where the same calculation used to find pairs."""
+    seed(plain)
+    corr.run(plain, params(), now=NOW)
+    earlier = findings(plain)
+    assert earlier
+    p = params(min_r=0.9999)
+    for days in (3, 2, 1):
+        run_history.record(
+            plain,
+            [run_history.Layer(500)],
+            finding_type="correlation",
+            window_days=p.window_days,
+            thresholds={
+                "max_lag": p.max_lag,
+                "max_q": p.max_q,
+                "min_coverage": p.min_coverage,
+                "min_r": p.min_r,
+            },
+            now=NOW - timedelta(days=days),
+            alias="lake",
+        )
+    night = NOW + timedelta(days=1)
+    result = corr.run(plain, p, now=night)
+    assert result.findings == 0
+    after = findings(plain)
+    assert [r["finding_id"] for r in after] == [r["finding_id"] for r in earlier]
+    assert {(r["stale"], r["last_confirmed_at"]) for r in after} == {(True, NOW)}
+    corr.run(plain, params(), now=night)
+    assert {(r["stale"], r["last_confirmed_at"]) for r in findings(plain)} == {(False, night)}
+
+
 def test_empty_lake(plain: duckdb.DuckDBPyConnection) -> None:
     res = corr.run(plain, params(), now=NOW)
     assert res.findings == 0
