@@ -163,7 +163,7 @@ def test_the_brief_says_that_a_quoted_finding_is_an_earlier_one(kept_lake: Open)
     assert first is not None
     brief = kept.get_brief(_access(), period="week", now=first[0] + timedelta(days=6))
     assert "tend to move together" in brief["speech"]
-    assert re.search(r"earlier|older|previous|not from the last", brief["speech"])
+    assert re.search(r"From an earlier analysis: ", brief["speech"])
 
 
 @pytest.mark.parametrize(

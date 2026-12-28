@@ -355,6 +355,13 @@ start no read. The start profiles carry a rule that tells the assistant to menti
 field (audit migration 0019); it adds no data to the prompt, and own profiles are not
 changed.
 
+Findings kept after an unexpected zero (ADR 165) are read through the same views of the
+role as all others, so a role sees no more than before. They carry `stale` and
+`last_confirmed_at`, and the limit of 7 days is a fixed condition in the view
+`catalog_finding` itself, so it holds in `query_sql` too; a kept finding without a time is
+not shown. The note about kept findings and the sentence of `get_brief` appear only when
+the role can see one of them.
+
 ## 4. `query_sql` in three layers (ADR 039)
 
 The layers keep different things, so they do not all stand in for one another:
