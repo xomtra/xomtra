@@ -1,0 +1,192 @@
+"""The test run of E-HA: a copy of real data, asked on the computer of its owner (ADR 138).
+
+    python -m spike.evaluation.real_run snapshot --out FILE
+    python -m spike.evaluation.real_run seal --questions FILE --snapshot FILE --salt FILE
+    python -m spike.evaluation.real_run run --questions FILE --snapshot FILE --salt FILE \\
+        --consent FILE --key FILE --folder FOLDER --seed 1
+
+The owner writes the questions from what they know and checks each answer in Home Assistant, never
+with a query an AI wrote (part B). No file of a run may lie in a git repository, and no public CI
+runs it (part D). ``seal`` checks the set, makes the salt and shows the fingerprints to publish.
+``run`` only shows its plan until ``--pay`` is added; without the consent of the owner for this
+source it does not even do that.
+
+The copy is a file that only this reads: nothing in it changes during a run.
+"""
+
+import argparse
+import asyncio
+import json
+import os
+import secrets
+import sys
+from collections.abc import Sequence
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+import duckdb
+
+from hacore.lake import LakeSettings, connect, sql_literal
+from spike.evaluation.anthropic_api import Haiku, read_key
+from spike.evaluation.budget import BudgetExceeded, Ledger
+from spike.evaluation.criteria import Criteria, load
+from spike.evaluation.harness import RunInvalid
+from spike.evaluation.measure import PUBLISHED, Nobody, silenced
+from spike.evaluation.pilot import as_ctrl_c, commit, new, outside
+from spike.evaluation.questions import check_set, fingerprints
+from spike.evaluation.real import SOURCE, Real, opened, read_consent, read_questions, unseen
+from spike.evaluation.runner import Answer, Setup, check, dumps, run
+from spike.evaluation.trial import public
+
+SCHEMAS = ("silver", "catalog")  # what the views of the server read; no other part is copied
+SALT_BYTES = 32
+
+
+def snapshot(out: Path) -> None:
+    """Copies what the views read. The lake is opened only to read, with the settings of the
+    instance in the environment."""
+    target = outside(out)
+    if target.exists():
+        raise FileExistsError(f"{target} is there already")
+    before = os.umask(0o077)  # DuckDB makes the file, for its owner alone
+    try:
+        with connect(LakeSettings.from_env(), read_only=True) as con:
+            copy(con, target)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+    finally:
+        os.umask(before)
+
+
+def copy(con: duckdb.DuckDBPyConnection, target: Path) -> None:
+    con.execute(f"ATTACH {sql_literal(str(target))} AS copy")
+    con.execute("BEGIN")  # one state of the lake, also when a nightly job runs
+    marks = ", ".join("?" for _ in SCHEMAS)
+    found = con.execute(
+        "SELECT schema_name, table_name FROM duckdb_tables() WHERE database_name = 'lake' "  # noqa: S608
+        f"AND schema_name IN ({marks}) UNION SELECT schema_name, view_name FROM duckdb_views() "
+        f"WHERE database_name = 'lake' AND schema_name IN ({marks}) ORDER BY ALL",
+        [*SCHEMAS, *SCHEMAS],
+    ).fetchall()
+    for schema in SCHEMAS:
+        con.execute(f"CREATE SCHEMA copy.{schema}")
+    for schema, name in found:
+        table = f'{schema}."{name}"'
+        con.execute(f"CREATE TABLE copy.{table} AS FROM lake.{table}")
+    con.execute("COMMIT")
+    con.execute("DETACH copy")
+
+
+def seal(given: argparse.Namespace, criteria: Criteria) -> None:
+    """Once for the set, before the first run."""
+    found = read_questions(outside(given.questions))
+    wrong = check_set(found, criteria, test=True)
+    if {q.source for q in found} != {SOURCE}:
+        wrong.append("the set is of another source")
+    with opened(outside(given.snapshot)) as con:
+        wrong += [
+            f"{name}: its answer names what the branches do not see" for name in unseen(found, con)
+        ]
+    if wrong:
+        raise RunInvalid("; ".join(wrong))
+    salt = secrets.token_bytes(SALT_BYTES)
+    with new(outside(given.salt)) as write:
+        write(salt.hex())
+    print(json.dumps({SOURCE: fingerprints(found, salt)}, indent=2))
+
+
+async def measure(given: argparse.Namespace, criteria: Criteria) -> dict[str, Any] | str:
+    if os.environ.get("CI"):
+        raise RunInvalid("real data are never used in a CI")
+    try:
+        salt = bytes.fromhex(outside(given.salt).read_text("ascii").strip())
+        published = json.loads(PUBLISHED.read_text("utf-8"))
+    except ValueError:
+        raise RunInvalid("the salt or the published fingerprints cannot be read") from None
+    real = Real(
+        outside(given.questions),
+        outside(given.snapshot),
+        salt,
+        published,
+        read_consent(outside(given.consent), criteria),
+    )
+    price, times = criteria.repetitions.price_per_answer_usd, criteria.repetitions.chosen
+    if price is None or times is None:
+        raise RunInvalid("a test run needs frozen criteria")
+    setup = Setup(
+        SOURCE, sorted(criteria.sets[SOURCE].branches), commit(), given.seed, times, real=real
+    )
+    folder = outside(given.folder)
+    if not given.pay:
+        known = check(setup, Nobody(), criteria)
+        with opened(real.snapshot):
+            planned = len(known.questions) * len(setup.branches) * times
+        return f"{planned} answers, expected {planned * price:.3f} USD; nothing was sent"
+    folder.mkdir(mode=0o700)  # a new one: no run writes over another
+    ledger = Ledger.create(folder / "ledger", criteria.budget_usd)
+    async with Haiku(read_key(outside(given.key))) as model:
+        with (
+            silenced(folder),
+            new(folder / "answers.jsonl") as line,
+            new(folder / "record.json") as whole,
+        ):
+
+            def keep(answer: Answer) -> None:
+                line(dumps(asdict(answer), indent=None) + "\n")
+
+            record = await run(setup, model, criteria, ledger, price, keep)
+            record["consent"] = real.consent.model_dump(mode="json")
+            whole(dumps(record))
+    return public(record)
+
+
+def parser() -> argparse.ArgumentParser:
+    top = argparse.ArgumentParser(description="The test run of E-HA", allow_abbrev=False)
+    commands = top.add_subparsers(dest="command", required=True)
+    one = commands.add_parser("snapshot", help="the copy of the lake", allow_abbrev=False)
+    one.add_argument("--out", type=Path, required=True, help="a new file")
+    files = argparse.ArgumentParser(add_help=False)
+    files.add_argument("--questions", type=Path, required=True, help="a JSON list")
+    files.add_argument("--snapshot", type=Path, required=True)
+    files.add_argument("--salt", type=Path, required=True, help="a new file for seal")
+    whole: dict[str, Any] = {"parents": [files], "allow_abbrev": False}
+    commands.add_parser("seal", help="checks the set and shows what to publish", **whole)
+    asked = commands.add_parser("run", help="a dry one without --pay", **whole)
+    asked.add_argument("--consent", type=Path, required=True)
+    asked.add_argument("--key", type=Path, required=True, help="a file with the mode 0600")
+    asked.add_argument("--folder", type=Path, required=True, help="a new one for the record")
+    asked.add_argument("--seed", type=int, required=True, help="of the order alone")
+    asked.add_argument("--pay", action="store_true", help="really ask the paid API")
+    return top
+
+
+def main(words: Sequence[str] | None = None) -> int:
+    words = sys.argv[1:] if words is None else words
+    if any("sk-ant-" in word for word in words):  # before anything repeats it
+        print("refused: a key is no argument. Revoke it: the shell keeps it", file=sys.stderr)
+        return 2
+    given = parser().parse_args(words)
+    as_ctrl_c()
+    criteria = load()
+    shown: dict[str, Any] | str = ""
+    try:
+        if given.command == "snapshot":
+            snapshot(given.out)
+        elif given.command == "seal":
+            seal(given, criteria)
+        else:
+            shown = asyncio.run(measure(given, criteria))
+    except KeyboardInterrupt:
+        print("stopped; the paid answers are in answers.jsonl", file=sys.stderr)
+        return 130
+    except (RunInvalid, BudgetExceeded, OSError, ValueError, duckdb.Error) as error:
+        print(f"refused: {error}", file=sys.stderr)
+        return 2
+    print(shown if isinstance(shown, str) else json.dumps(shown, indent=2))
+    return 0 if isinstance(shown, str) or shown["valid"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

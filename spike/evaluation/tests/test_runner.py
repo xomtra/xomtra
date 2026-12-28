@@ -22,6 +22,7 @@ from spike.evaluation.harness import (
 )
 from spike.evaluation.home import Place
 from spike.evaluation.questions import Question
+from spike.evaluation.real import Real
 from spike.evaluation.runner import SOURCES, Setup, Source, dumps, run
 from spike.evaluation.tests.test_harness import data, ledger, say, server  # noqa: F401
 from spike.evaluation.trial import Trial
@@ -93,6 +94,7 @@ def test_a_caller_names_what_runs_and_brings_nothing() -> None:
         "repetitions": int,
         "seconds": float,
         "trial": Trial | None,
+        "real": Real | None,
     }
     assert set(SOURCES) == {"E-HA", "E-CV", "E-CMDB"}
 

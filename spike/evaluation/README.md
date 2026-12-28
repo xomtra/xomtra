@@ -33,8 +33,8 @@ third session chose after the freeze. A run is refused unless the criteria are f
 salted fingerprints of the set are those that were published before it.
 
 The questions are asked of the lake that the whole chain filled, with the troubles of the
-criteria; every row of it has to be one of the generator. `E-HA` has no test set yet, and what the
-criteria keep for it cannot be spent. The record says whether the source meets its threshold and
+criteria; every row of it has to be one of the generator. `E-HA` runs elsewhere, from its
+own part of the limit (see below). The record says whether the source meets its threshold and
 how each part went. Only `trial.public` of it may be shown before the last measurement: the seeds
 are few, so even a fingerprint of the data would tell which one it was.
 
@@ -70,6 +70,26 @@ openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in measurement.tar.enc
 
 It asks for the passphrase and gives a `tar` with `record.json`, `log.txt` with what the libraries
 said, and, one JSON a line, `answers.jsonl`, which is there after a stopped run too.
+
+## The test run of E-HA
+
+It asks about a copy of real data, so it runs on the computer of its owner and never in a CI
+(ADR 138, parts B and D). No file of it may lie in a git repository. The owner writes 35 questions,
+at least 5 of each type 1 to 7, with answers read in Home Assistant and with absolute dates.
+
+1. `python -m spike.evaluation.real_run snapshot --out FILE` copies the views of the lake, which it
+   opens only to read, with the settings of the instance in the environment. The run itself refuses
+   every `XOMTRA_*` variable: use another shell for it.
+2. `... seal --questions FILE --snapshot FILE --salt FILE` checks the set, makes the salt and shows
+   the fingerprints. They go to `docs/evaluation/llm-answers-fingerprints.json` before the run.
+3. `... run` with these files, `--consent`, `--key`, `--folder` (a new one) and `--seed` shows its
+   plan, and asks the paid API with `--pay`.
+
+The consent is a JSON file of the owner: `source`, `installation` (true), `provider`, `model`,
+`retention`, `categories` and `given` (a day). Without it nothing starts. The branches are A0 and
+A2 in one run. The result is their difference; it has no threshold, only a signal at zero or
+below, after which the maintainer decides in writing. Only what the command shows may be
+published; the folder and the copy hold real data.
 
 ## The pilot
 
