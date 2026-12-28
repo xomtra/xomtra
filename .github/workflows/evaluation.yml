@@ -197,3 +197,26 @@ jobs:
           cd change
           [ "$(git rev-parse HEAD^1)" = "$BASE" ]
           python3 ../base/scripts/evaluation_record.py verify ${RECORD:+"$RECORD"} ${PR:+--pr "$PR"}
+      # TRIAL of ADR 163 point 7, taken back in the next commit
+      - name: Trial of the permissions
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          cd change
+          python3 - <<'EOF'
+          import io, sys, zipfile
+          sys.path.insert(0, "scripts")
+          import evaluation_record as r
+          before = r.measured(r.get)
+          for pr in (440, 448):
+              label = r.get(f"pulls/{pr}")["head"]["label"]
+              same = r.pages(r.get, "pulls?state=all&head=" + r.urllib.parse.quote(label, safe=""))
+              r.attempts(r.get, pr, before)
+              print(f"::notice::trial: #{pr}, branch {label}: {sorted(p['number'] for p in same)}")
+          run = 51971027788
+          jobs = r.finished(r.get, run, "success")
+          found = r.pages(r.get, f"actions/runs/{run}/artifacts", "artifacts")
+          names = zipfile.ZipFile(io.BytesIO(r.download(found[0]["archive_download_url"]))).namelist()
+          print(f"::notice::trial: run {run}: {len(jobs)} jobs, artifact {found[0]['name']} {names}")
+          EOF
