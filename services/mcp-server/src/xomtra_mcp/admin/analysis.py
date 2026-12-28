@@ -23,7 +23,6 @@ from hacore.analysis_window import SAFE_RAM_SHARE
 from hacore.anomalies import MIN_CHANGE_DAYS, AnomalyParams
 from hacore.kept import in_time
 from xomtra_mcp.admin.drops import Acknowledged, Drop, DropStore
-from xomtra_mcp.admin.drops import Acknowledged, Drop, DropStore
 from xomtra_mcp.data import DataAccess
 
 

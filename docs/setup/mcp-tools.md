@@ -378,7 +378,8 @@ not on a fixed threshold per series:
 - change points: the largest difference of the mean daily level before and after a
   split, in long-run deviations of the series. Its null comes from 200 surrogates of
   the series without a change (AR(1) innovations of the days, permuted and filtered
-  back), pooled over series with a generalised Pareto tail. A change is reported with
+  back), each judged like the series itself, with its own best split and deviation (ADR
+  165), pooled over series with a generalised Pareto tail. A series needs 42 known days. A change is reported with
   `q <= 0.05`, a shift of at least 2 long-run deviations (`score`) and 80 % of the
   days after beyond the median before.
 
