@@ -79,7 +79,8 @@ async def test_no_data_without_the_guidelines(reader: Open) -> None:
         for name in names:
             with pytest.raises(ToolError, match=r"^Answer guidelines unavailable"):
                 await client.call_tool(name, ARGUMENTS.get(name, {}))
-        await client.call_tool("whoami", {})
+        who = (await client.call_tool("whoami", {})).structured_content
+    assert who == {"authenticated": True, "roles": ["xomtra.Reader-both"]}
 
 
 async def test_a_text_of_a_source_never_becomes_a_guideline(reader: Open) -> None:
@@ -92,11 +93,9 @@ async def test_a_text_of_a_source_never_becomes_a_guideline(reader: Open) -> Non
         answer = await call(reader(), "query_sql", sql=sql)
         assert HOSTILE in json.dumps(answer["rows"])
         assert answer["untrusted_text"] in (["answer_guidelines"], ["nested"])
-        assert {answer[name] for name in FIELDS} == {
-            compose(shipped().active()),
-            "Backups and CMDB",
-            None,
-        }
+        assert answer["answer_guidelines"] == compose(shipped().active())
+        assert answer["answer_guidelines_set"] == "Backups and CMDB"
+        assert answer["answer_guidelines_version"] is None
 
 
 async def test_the_text_of_a_source_is_in_no_guideline_and_no_description(reader: Open) -> None:
@@ -108,14 +107,17 @@ async def test_the_text_of_a_source_is_in_no_guideline_and_no_description(reader
 
 
 async def test_the_operator_changes_them_for_the_next_answer(reader: Open) -> None:
+    """Also to none, which is a choice of the operator and no outage (ADR 131, point 7a)."""
     profiles = [AnswerSet("a", "A", "First.", version=1), AnswerSet("b", "B", "Second.", version=2)]
-    guidelines = Guidelines(lambda: profiles.pop(0) if profiles else None, ttl=0)
+    active = iter([*profiles, None])
+    guidelines = Guidelines(lambda: next(active), ttl=0)
     async with reader(guidelines) as client:
         said = []
         for _ in range(3):
             answer = (await client.call_tool("describe_source", {})).structured_content or {}
-            said.append((answer["answer_guidelines_set"], answer["answer_guidelines_version"]))
-    assert said == [("A", 1), ("B", 2), (None, None)]
+            said.append(tuple(answer[name] for name in sorted(FIELDS)))
+    first, second = compose(profiles[0]), compose(profiles[1])
+    assert said == [(first, "A", 1), (second, "B", 2), ("", None, None)]
 
 
 def test_the_text_that_is_shipped() -> None:
