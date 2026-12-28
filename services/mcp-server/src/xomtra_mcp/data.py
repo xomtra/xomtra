@@ -846,7 +846,9 @@ class DataAccess:
                     names=self._has_view(cur, "catalog_entity"),
                 )
                 cur.execute(
-                    f"SELECT * FROM ({select}) WHERE week_start IN (?, ?)", [chosen, previous]
+                    f"SELECT * FROM ({select}) WHERE week_start IN (?, ?) "
+                    "ORDER BY finding_type, finding_id",
+                    [chosen, previous],
                 )
                 rows = [self._zoned(r) for r in self._rows(cur)]
                 return {
