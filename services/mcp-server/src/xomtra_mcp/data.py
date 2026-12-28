@@ -24,8 +24,8 @@ from zoneinfo import ZoneInfo
 
 import duckdb
 
+from hacore.kept import in_time
 from hacore.lake import LAKE_ALIAS, LakeSettings, connect, connect_local, sql_literal
-from hacore.run_history import in_time
 from xomtra_mcp import brief, sqlguard
 from xomtra_mcp.freshness import FUTURE_TOLERANCE, oldest_known, run_times
 from xomtra_mcp.policy import Access

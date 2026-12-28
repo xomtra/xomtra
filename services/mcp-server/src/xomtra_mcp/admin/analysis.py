@@ -21,7 +21,7 @@ from hacore import analysis_window, correlations
 from hacore.analysis_settings import STORED_BY_KEY, Value
 from hacore.analysis_window import SAFE_RAM_SHARE
 from hacore.anomalies import AnomalyParams
-from hacore.run_history import in_time
+from hacore.kept import in_time
 from xomtra_mcp.admin.drops import Acknowledged, Drop, DropStore
 from xomtra_mcp.data import DataAccess
 

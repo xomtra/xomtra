@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 import duckdb
 
 from hacore import correlations as corr
-from hacore import run_history
+from hacore.kept import in_time
 from hacore.lake import LAKE_ALIAS
 
 logger = logging.getLogger(__name__)
@@ -83,7 +83,7 @@ def snapshot_week(
         con.execute(f"DELETE FROM {t} WHERE week_start = $w", {"w": week})
         con.execute(
             f"INSERT INTO {t} BY NAME SELECT $w AS week_start, $now AS snapshot_at, * FROM {src} "
-            f"WHERE {run_history.in_time('$now::TIMESTAMPTZ')}",
+            f"WHERE {in_time('$now::TIMESTAMPTZ')}",
             {"w": week, "now": now},
         )
         row = con.execute(

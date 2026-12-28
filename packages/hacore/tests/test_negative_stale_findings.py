@@ -23,6 +23,7 @@ from hacore import correlations as corr
 from hacore import findings as weekly
 from hacore import lake as lake_mod
 from hacore import run_history as rh
+from hacore.kept import in_time
 from hacore.lake import LAKE_ALIAS, connect_local
 from hacore.maintenance import compact_and_expire
 from hacore.migrations import MigrationError, SchemaTooNewError
@@ -308,7 +309,7 @@ def test_no_finding_stays_longer_than_seven_days_whenever_it_was_found(
             night(plain, [], now)
             until = now + timedelta(days=1)
             shown = plain.execute(
-                f"SELECT count(*) FROM {FINDING} WHERE {rh.in_time('$until::TIMESTAMPTZ')}",
+                f"SELECT count(*) FROM {FINDING} WHERE {in_time('$until::TIMESTAMPTZ')}",
                 {"until": until},
             ).fetchone()
             if shown != (0,) and until - found > WEEK:
