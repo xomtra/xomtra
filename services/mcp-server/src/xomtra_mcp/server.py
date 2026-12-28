@@ -17,6 +17,7 @@ from collections.abc import Awaitable, Callable
 from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
+import duckdb
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import AuthProvider
@@ -47,6 +48,26 @@ from xomtra_mcp.reader_filter import CachedReaderFilter, PostgresReaderFilterSou
 from xomtra_mcp.tokens import PersonalTokenVerifier, PostgresTokenStore, TokenStore
 
 logger = logging.getLogger(__name__)
+
+
+def _guard[T](fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+    """Run a data-access call, turning any DuckDB error into a masked tool error.
+
+    The text of a DuckDB error may repeat a value from the house, or the password of the
+    catalog account when the database is away (N467-1, N467-5). ``query_sql`` already
+    converts its own errors (DataAccess._timed), but every other tool reaches DuckDB
+    outside that path -- the view set of the role, the ages of the data -- and a raw error
+    there would otherwise reach the server log through the traceback the MCP framework
+    records on an unhandled tool error, even though the client is shown only a masked
+    message. Here only the kind is logged; ``ToolError`` is a ``FastMCPError``, which the
+    framework logs without a traceback, so the original error never leaves the house.
+    """
+    try:
+        return fn(*args, **kwargs)
+    except duckdb.Error as err:
+        logger.warning("A data call failed: %s", type(err).__name__)
+        raise ToolError("The request could not be completed") from None
+
 
 OVERVIEW = """\
 xomtra exposes the history and catalog of a Home Assistant installation.
@@ -289,6 +310,10 @@ def create_server(
     reader_filter: CachedReaderFilter | None = None,
     freshness: Freshness | None = None,
 ) -> FastMCP:
+    # sse_starlette logs each full SSE response at DEBUG; for the 2025-06-18 protocol that
+    # carries values from the house. Its logger never goes below INFO (N467-4), as the Home
+    # Assistant websockets logger does for the auth frame (hacore.client, N189-2).
+    logging.getLogger("sse_starlette").setLevel(logging.INFO)
     guidelines = guidelines or build_guidelines(settings)
     with_guidelines = guidelines_attacher(guidelines)
     auth = build_auth(settings, tokens, access, audit)
@@ -364,7 +389,9 @@ def create_server(
             info["sign_in_notice"] = warning
         if freshness is not None:
             # ADR 135: only times from views the role may read.
-            info["data_freshness"] = await asyncio.to_thread(freshness.summary, current_access())
+            info["data_freshness"] = await asyncio.to_thread(
+                _guard, freshness.summary, current_access()
+            )
         return await with_guidelines(info)
 
     if data is not None:
@@ -375,7 +402,9 @@ def create_server(
             """Summarise the Home Assistant installation: counts of floors, areas and
             devices with entities, and entities per domain (from the registries as the
             last ingest stored them, no state history)."""
-            result: dict[str, Any] = await asyncio.to_thread(data.ha_overview, current_access())
+            result: dict[str, Any] = await asyncio.to_thread(
+                _guard, data.ha_overview, current_access()
+            )
             status = await asyncio.to_thread(ha_status.get)
             return await with_guidelines(
                 {"home_assistant_version": status.get("version") if status else None, **result}
@@ -396,14 +425,14 @@ def register_data_tools(
 
     async def stamp(result: dict[str, Any], *parts: str) -> dict[str, Any]:
         # ADR 135 point 5: a top-level field only when one of the parts lags.
-        field = await asyncio.to_thread(fresh.field, current_access(), parts)
+        field = await asyncio.to_thread(_guard, fresh.field, current_access(), parts)
         if field is not None:
             result["data_freshness"] = field
         return result
 
     async def run(fn: Any, *args: Any, **kwargs: Any) -> Any:
         # The DuckDB work runs in a thread; the access context is copied along.
-        return await asyncio.to_thread(fn, current_access(), *args, **kwargs)
+        return await asyncio.to_thread(_guard, fn, current_access(), *args, **kwargs)
 
     @mcp.tool(annotations=READ_ONLY)
     @with_rules
@@ -476,7 +505,7 @@ def register_data_tools(
         # ends before its last stored data needs no warning, a source older than the
         # read window always gets one.
         name = "statistics" if str(result.get("source", "")).startswith("statistics") else "states"
-        part = (await asyncio.to_thread(fresh.parts, current_access())).get(name)
+        part = (await asyncio.to_thread(_guard, fresh.parts, current_access())).get(name)
         if end_ts is None or part is None or part.last is None or part.beyond or end_ts > part.last:
             result = await stamp(result, name)
         return await with_guidelines(result)
@@ -576,7 +605,7 @@ def register_data_tools(
         add numbers or names that are not in it; for details call get_findings or
         get_weekly_summary."""
         # ADR 135 point 6: the warning goes into speech, no extra field.
-        parts = await asyncio.to_thread(fresh.parts, current_access())
+        parts = await asyncio.to_thread(_guard, fresh.parts, current_access())
         age, beyond, unchecked = for_brief(parts, fresh.now())
         result: dict[str, Any] = await run(
             data.get_brief,

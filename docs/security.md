@@ -586,6 +586,15 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   network only S3 answers (the upgrade test checks this from the MCP container). `secrets-init` generates the reader's password
   and keys on the first start of a version that needs them; Postgres roles get their
   passwords and rights on every start (`ensure-databases.sh`).
+- The catalog credentials (the `ducklake` and `ducklake_reader` passwords) and the DuckLake
+  data path are kept in DuckDB secrets, not in the `ATTACH` command. DuckDB repeats the text of
+  a command in the error of a failed connection, so a password in the attach string would reach
+  the logs of the services that connect to the catalog (ingest, admin, the MCP server) when the
+  catalog is away; from a secret it does not, and the error reads `Unable to connect to Postgres
+  at ""`. The same holds for the connection SQLMesh opens. A database error raised by an MCP
+  tool is masked to a generic message with only its kind logged, so no value from the data
+  reaches the server log either. (Other database connections use psycopg2, which does not repeat
+  the password in its errors; the object-storage key is likewise in a secret.)
 - Home Assistant backups of the add-on keep the keys and Postgres, not the lake.
 - Docker: a backup made with the [guide](setup/backup.md) holds every key. Its directory is
   readable only by the user who made it and root; it is not encrypted. Up to 0.18.0 the

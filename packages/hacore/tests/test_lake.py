@@ -2,7 +2,14 @@ import os
 
 import pytest
 
-from hacore.lake import LakeSettings, attach_sql, check, init, secret_sql
+from hacore.lake import (
+    LakeSettings,
+    attach_sql,
+    catalog_secret_sql,
+    check,
+    init,
+    secret_sql,
+)
 
 ENV = {
     "XOMTRA_LAKE_PG_HOST": "db",
@@ -30,9 +37,16 @@ def test_repr_hides_secrets() -> None:
 def test_sql_quoting() -> None:
     settings = LakeSettings.from_env(ENV)
     assert "SECRET 'se''cret'" in secret_sql(settings)
+    postgres, lake = catalog_secret_sql(settings)
+    assert "PASSWORD 'pa''ss\\word'" in postgres
+    assert "DATA_PATH 's3://xomtra/lake/'" in lake
+    assert "'SECRET': 'xomtra_catalog'" in lake
     attach = attach_sql(settings)
-    assert r"password=''pa\''ss\\word''" in attach
-    assert "DATA_PATH 's3://xomtra/lake/'" in attach
+    # N467-5: the catalog password must not appear in the attach command, whose text a
+    # connection error repeats into the log; it lives only in the secret above.
+    assert "pa''ss\\word" not in attach
+    assert "password" not in attach.lower()
+    assert "ducklake:xomtra_lake" in attach
     assert "DATA_INLINING_ROW_LIMIT 0" in attach
 
 
@@ -80,7 +94,9 @@ def test_local_data_path_needs_no_object_storage() -> None:
     assert settings.is_local
     assert settings.data_path == "/data/lake/"
     assert "httpfs" not in settings.extensions
-    assert "DATA_PATH '/data/lake/'" in attach_sql(settings)
+    _, lake = catalog_secret_sql(settings)
+    assert "DATA_PATH '/data/lake/'" in lake
+    assert "DATA_PATH" not in attach_sql(settings)
     assert "se'cret" not in repr(settings)
 
 

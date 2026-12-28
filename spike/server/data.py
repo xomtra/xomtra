@@ -104,7 +104,11 @@ class Sources:
             timer.join()
             cursor.close()
         if problem:
-            raise QueryFailed(problem)
+            # ``from None`` breaks the exception chain: the DuckDB error, whose text can
+            # repeat a value from the data, is still the generator's handled exception
+            # here, so without this the framework would log it in the traceback of the
+            # tool error even though the client is shown only the kind (N467-1).
+            raise QueryFailed(problem) from None
 
     def _expose(
         self,
