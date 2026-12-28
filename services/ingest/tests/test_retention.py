@@ -140,7 +140,8 @@ def test_the_job_keeps_each_history_for_its_own_period(
 def test_the_maintenance_job_passes_the_snapshot_retention(
     lake_files: tuple[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The snapshots, the only way back after a wrong delete, stay for the days set."""
+    """The snapshots, the only way back after a wrong delete, stay for the days set and
+    no longer."""
     con = connect_local(*lake_files, extension_dir=EXT)
 
     @contextmanager
@@ -149,15 +150,28 @@ def test_the_maintenance_job_passes_the_snapshot_retention(
 
     monkeypatch.setattr(tasks, "open_lake", open_lake)
     snapshot = "__ducklake_metadata_lake.ducklake_snapshot"
+
+    def versions() -> list[int]:
+        rows = con.execute(f"SELECT snapshot_id FROM {snapshot} ORDER BY 1").fetchall()
+        return [int(r[0]) for r in rows]
+
     try:
         con.execute("CREATE SCHEMA lake.t; CREATE TABLE lake.t.x AS SELECT 1 AS n")
-        row = con.execute(f"SELECT max(snapshot_id) FROM {snapshot}").fetchone()
-        assert row is not None
-        version = row[0]
+        outside = versions()[-1]
+        con.execute("INSERT INTO lake.t.x VALUES (2)")
+        inside = versions()[-1]
         con.execute("DELETE FROM lake.t.x")
-        con.execute(f"UPDATE {snapshot} SET snapshot_time = snapshot_time - INTERVAL 71 HOUR")
+        live = versions()[-1]
+        # An hour on both sides of the 3 days.
+        con.execute(
+            f"UPDATE {snapshot} SET snapshot_time = snapshot_time - "
+            f"CASE WHEN snapshot_id <= {outside} THEN INTERVAL 73 HOUR ELSE INTERVAL 71 HOUR END"
+        )
         tasks.lake_maintenance(IngestSettings(snapshot_retention_days=3))
-        old = con.execute(f"SELECT n FROM lake.t.x AT (VERSION => {version})").fetchall()
-        assert old == [(1,)]
+        left = versions()
+        assert outside not in left
+        assert {inside, live} <= set(left)
+        old = con.execute(f"SELECT n FROM lake.t.x AT (VERSION => {inside}) ORDER BY n").fetchall()
+        assert old == [(1,), (2,)]
     finally:
         con.close()
