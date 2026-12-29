@@ -12,6 +12,16 @@ fragments here (ADR 105). Only the release pull request edits this file.
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-29
+
+### Upgrade notes
+
+- Upgrade note: The catalog password could have been written to the logs before this release (any version from 0.1.0). Rotating both catalog roles (`ducklake`, used by the ingest service and the admin GUI, and `ducklake_reader`, used by the MCP server) is recommended as a precaution; it also makes any leaked copy useless. A verified step-by-step rotation procedure will follow in a later release, once it has been exercised on a test install. (#469)
+
+### Security
+
+- The password of a DuckLake catalog account no longer reaches any log. It was built into the `ATTACH` command, and DuckDB repeats that command in the text of a failed connection, so on a catalog outage the password was written to the logs of every service that connects to the catalog: the ingest service and the admin GUI (role `ducklake`) and the MCP server (role `ducklake_reader`), and to the Dagster run storage and the admin audit, at WARNING level. The catalog is now attached through DuckDB secrets, both directly (`hacore.lake`) and through SQLMesh, so the password stays out of the command and its error. The MCP server also replaces the text of a DuckDB error in a tool with a generic message and logs only its kind, so no value from the data reaches the server log through such an error (`query_sql` still returns errors about the query itself, such as an unknown column), and it pins the `sse_starlette` logger to INFO so a response over HTTP is not written to the log at DEBUG. (#469)
+
 ## [0.19.0] - 2026-12-28
 
 ### Upgrade notes
@@ -1277,7 +1287,8 @@ with Entra ID as before.
 - Role `HAmmond.Reader` no longer sees state attributes; audit records are kept for
   90 days (`AUDIT_RETENTION_DAYS`) (#17).
 
-[Unreleased]: https://github.com/xomtra/xomtra/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/xomtra/xomtra/compare/v0.19.1...HEAD
+[0.19.1]: https://github.com/xomtra/xomtra/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/xomtra/xomtra/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/xomtra/xomtra/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/xomtra/xomtra/compare/v0.17.0...v0.18.0
