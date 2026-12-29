@@ -124,7 +124,7 @@ async def measure(given: argparse.Namespace, criteria: Criteria) -> dict[str, An
     setup = Setup(
         SOURCE, sorted(criteria.sets[SOURCE].branches), commit(), given.seed, times, real=real
     )
-    folder = outside(given.folder)
+    folder, key = outside(given.folder), outside(given.key)
     if not given.pay:
         known = check(setup, Nobody(), criteria)
         with opened(real.snapshot):
@@ -132,7 +132,7 @@ async def measure(given: argparse.Namespace, criteria: Criteria) -> dict[str, An
         return f"{planned} answers, expected {planned * price:.3f} USD; nothing was sent"
     folder.mkdir(mode=0o700)  # a new one: no run writes over another
     ledger = Ledger.create(folder / "ledger", criteria.budget_usd)
-    async with Haiku(read_key(outside(given.key))) as model:
+    async with Haiku(read_key(key)) as model:
         with (
             silenced(folder),
             new(folder / "answers.jsonl") as line,

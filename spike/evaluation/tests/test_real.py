@@ -13,7 +13,7 @@ import pytest
 
 from spike.evaluation import home, home_questions, real, real_run
 from spike.evaluation.budget import NANO, Ledger
-from spike.evaluation.harness import RunInvalid
+from spike.evaluation.harness import Request, Response, RunInvalid
 from spike.evaluation.questions import COUNTED, Question, fingerprints
 from spike.evaluation.runner import Setup, run
 from spike.evaluation.tests.test_runner import PRICE, Oracle
@@ -30,6 +30,11 @@ CONSENT: dict[str, Any] = {
     "categories": ["names and values of sensors"],
     "given": "2026-12-28",
 }
+
+
+@pytest.fixture(autouse=True)
+def not_in_a_ci(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CI", raising=False)  # these tests run in one
 
 
 def whole() -> list[Question]:
@@ -76,7 +81,6 @@ def start(tmp_path: Path, made: Path, monkeypatch: pytest.MonkeyPatch) -> Comman
     monkeypatch.setattr(real_run, "commit", lambda: "0" * 40)
     monkeypatch.setattr(real_run, "read_key", lambda _: "a key")
     monkeypatch.setattr(real_run, "Haiku", lambda _: Fake(questions))
-    monkeypatch.delenv("CI", raising=False)
 
     def command(*words: str, name: str = "run") -> int:
         names = ["questions", "snapshot", "salt"]
@@ -181,13 +185,14 @@ def test_not_in_a_ci(
     assert "never used in a CI" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("name", ["questions", "salt", "consent"])
+@pytest.mark.parametrize("name", ["questions", "salt", "consent", "key", "folder"])
 def test_no_file_in_a_git_repository(
     start: Command, tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str
 ) -> None:
     inside = tmp_path / "clone"
     (inside / ".git").mkdir(parents=True)
-    (tmp_path / name).rename(inside / name)
+    if (tmp_path / name).exists():
+        (tmp_path / name).rename(inside / name)
     (tmp_path / name).symlink_to(inside / name)
     refused(start, capsys, "outside of every git repository")
 
@@ -196,8 +201,7 @@ def test_no_settings_of_an_instance(
     start: Command, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("XOMTRA_SOMETHING", "secret words")
-    assert start("--pay") == 2
-    assert "secret words" not in capsys.readouterr().err
+    assert "secret words" not in refused(start, capsys, "XOMTRA_")
 
 
 def test_another_set_than_published(
@@ -236,6 +240,36 @@ def test_an_error_of_the_lake_shows_no_password(
     assert real_run.main(["snapshot", "--out", str(tmp_path / "copy")]) == 2
     assert capsys.readouterr().err == "failed: IOException\n"
     assert not (tmp_path / "copy").exists()
+
+
+def test_the_copy_is_for_its_owner_alone(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("hacore.lake.LakeSettings.from_env", lambda: None)
+    monkeypatch.setattr(real_run, "connect", lambda *_, **__: home.lake(home.household()))
+    (tmp_path / "clone/.git").mkdir(parents=True)
+    assert real_run.main(["snapshot", "--out", str(tmp_path / "clone/copy")]) == 2
+    assert "outside of every git repository" in capsys.readouterr().err
+    path = tmp_path / "copy"
+    assert real_run.main(["snapshot", "--out", str(path)]) == 0
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    before = path.read_bytes()
+    assert real_run.main(["snapshot", "--out", str(path)]) == 2
+    assert path.read_bytes() == before
+
+
+def test_an_error_during_the_run_shows_its_kind_alone(
+    start: Command, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Broken(Fake):
+        async def respond(self, request: Request) -> Response:
+            raise RuntimeError("secret words")
+
+    monkeypatch.setattr(real_run, "Haiku", lambda _: Broken(whole()))
+    assert start("--pay") == 1
+    told = capsys.readouterr()
+    assert json.loads(told.out)["problem"] == "RuntimeError"
+    assert "secret words" not in told.out + told.err
 
 
 def test_seal(start: Command, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
