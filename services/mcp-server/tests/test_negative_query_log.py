@@ -17,6 +17,7 @@ import io
 import logging
 import re
 import shutil
+import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -44,6 +45,7 @@ TOOLS: dict[str, dict[str, Any]] = {
     "get_brief": {},
     "query_sql": {"sql": "SELECT 1 AS x"},
 }
+NO_LAKE = {"whoami", "server_info"}  # ask the lake for nothing but the ages of the data
 LEVELS = ["DEBUG", "INFO", "WARNING", "ERROR"]
 HERE = "FROM states WHERE state LIKE 'zq9%'"  # the caller does not send the whole word
 # Statements that make the views of the caller or read the record of the runs.
@@ -239,6 +241,11 @@ def test_the_word_is_in_the_log_when_somebody_puts_it_there(log: Log, name: str)
         logger.setLevel(level)
 
 
+async def test_every_tool_of_the_server_is_tested_here(house: DataAccess) -> None:
+    async with Client(server(house)) as client:
+        assert {tool.name for tool in await client.list_tools()} == TOOLS.keys() | NO_LAKE
+
+
 @pytest.mark.parametrize("made", FAILING)
 async def test_a_failed_query_logs_its_kind_and_no_value(
     house: DataAccess, log: Log, made: str
@@ -282,6 +289,7 @@ async def test_no_statement_of_a_tool_logs_the_text_of_its_error(
 ) -> None:
     """When the catalog is away, the first statement of a call fails with its address."""
     found = await failures(house, tool, duckdb.IOException(f"IO Error: {MARK}"), log)
+    assert any(AROUND.search(text) for text in found)
     assert not any(found.values()), found
 
 
@@ -317,14 +325,50 @@ async def test_a_query_that_takes_too_long_logs_no_value(
 
 async def test_a_call_that_the_client_gives_up_logs_no_value(house: DataAccess, log: Log) -> None:
     """The query goes on in its thread and fails after nobody waits for it."""
-    slow = (
-        f"SELECT (SELECT count(*) FROM states a, states b, states c)::INTEGER, error(state) {HERE}"
-    )
-    async with Client(server(house)) as client:
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(client.call_tool("query_sql", {"sql": slow}), 0.02)
-        await asyncio.sleep(1)
-    assert MARK not in log.text()
+    audit = MemoryAuditSink()
+    going, go = threading.Event(), threading.Event()
+    timed = house._timed
+
+    def later(cur: Any, fn: Any) -> Any:
+        going.set()
+        assert go.wait(30)
+        return timed(cur, fn)
+
+    house._timed = later  # type: ignore[method-assign]
+    async with Client(server(house, audit)) as client:
+        call = asyncio.create_task(
+            client.call_tool("query_sql", {"sql": f"SELECT error(state) {HERE}"})
+        )
+        assert await asyncio.to_thread(going.wait, 30)
+        call.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+        for _ in range(500):
+            if audit.records:
+                break
+            await asyncio.sleep(0.02)
+        assert [r.error for r in audit.records] == ["cancelled"]
+        go.set()
+        text = ""
+        for _ in range(500):
+            text += log.text()
+            if "Query failed on a value" in text:
+                break
+            await asyncio.sleep(0.02)
+        await asyncio.sleep(0.1)  # what the end of the thread itself would log
+    assert "Query failed on a value" in text
+    assert MARK not in text + log.text()
+
+
+def test_a_server_keeps_the_log_of_the_answers_at_info(house: DataAccess) -> None:
+    logger = logging.getLogger("sse_starlette")
+    level = logger.level
+    try:
+        logger.setLevel(logging.DEBUG)
+        server(house)
+        assert not logging.getLogger("sse_starlette.sse").isEnabledFor(logging.DEBUG)
+    finally:
+        logger.setLevel(level)
 
 
 async def over_http(srv: Any, protocol: str, tool: str, arguments: dict[str, Any]) -> str:

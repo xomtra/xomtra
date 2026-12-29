@@ -30,9 +30,13 @@ def settings(path: Path) -> LakeSettings:
 
 
 def test_what_sqlmesh_attaches_has_no_password(tmp_path: Path) -> None:
-    catalogs = transform.lake_connection(settings(tmp_path)).catalogs or {}
-    assert catalogs
-    assert MARK not in str(catalogs)
+    connection = transform.lake_connection(settings(tmp_path))
+    assert connection.catalogs
+    assert MARK not in str(connection.catalogs)
+    # The one place it is in: the secret that DuckDB does not repeat.
+    assert isinstance(connection.secrets, dict)
+    where = [(n, key) for n, one in connection.secrets.items() for key in one if MARK in one[key]]
+    assert where == [("xomtra_catalog", "password")]
 
 
 def test_a_transform_without_the_catalog_logs_no_password(
