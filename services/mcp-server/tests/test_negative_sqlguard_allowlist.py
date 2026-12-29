@@ -793,8 +793,16 @@ PAIRS = "FROM states a JOIN states b ON a.state = b.state"
             "ORDER BY n, m, i LIMIT 10 OFFSET 2000",
         ),
         (f"SELECT hash(list(a.n)) {PAIRS}", f"SELECT hash(list(a.n ORDER BY a.n, b.n)) {PAIRS}"),
+        (
+            f"SELECT first(n) FROM (SELECT n {TWICE} OFFSET 2000)",
+            f"SELECT first(n) FROM (SELECT n {TWICE} ORDER BY n, m OFFSET 2000)",
+        ),
+        (
+            f"SELECT last(n) FROM (SELECT n {TWICE} LIMIT 2100)",
+            f"SELECT last(n) FROM (SELECT n {TWICE} ORDER BY n, m LIMIT 2100)",
+        ),
     ],
-    ids=["list", "text", "rows", "number", "join"],
+    ids=["list", "text", "rows", "number", "join", "first", "last"],
 )
 def test_the_order_of_a_product_is_the_known_limit(
     houses: tuple[Any, Any], free: str, sorted_: str
@@ -807,3 +815,20 @@ def test_the_order_of_a_product_is_the_known_limit(
         check_tree(sql, VIEWS)
     assert _tells(houses, free)
     assert not _tells(houses, sorted_)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        f"SELECT entity_id, state, n, m {TWICE}",
+        f"SELECT a.entity_id, a.state, a.n, b.n {PAIRS}",
+    ],
+    ids=["product", "join"],
+)
+def test_beside_the_order_that_limit_tells_nothing(houses: tuple[Any, Any], sql: str) -> None:
+    """The same rows, as many of them, and no value or name that is hidden."""
+    check_tree(sql, VIEWS)
+    one, two = (house.execute(sql).fetchall() for house in houses)
+    assert one != two  # the order: what docs/security.md admits
+    assert sorted(one) == sorted(two)
+    assert not [row for row in two if row[0].startswith("secret") or row[1].startswith("zz")]
