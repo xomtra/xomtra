@@ -8,7 +8,11 @@ Ends with 1 when a fault survives or no longer applies.
 from spike.commvault.tests.mutate_connector import main
 
 DATA, SERVER, POLICY = "spike/server/data.py", "spike/server/server.py", "spike/server/policy.yaml"
-TESTS = ["spike/server/tests/test_server_negative.py", "spike/server/tests/test_server.py"]
+TESTS = [
+    "spike/server/tests/test_server_negative.py",
+    "spike/server/tests/test_server.py",
+    "spike/server/tests/test_guidelines.py",
+]
 FAULTS = [
     (DATA, "if c.sensitivity is Sensitivity.NONE", "if c.sensitivity is not Sensitivity.PII"),
     (
@@ -72,6 +76,13 @@ FAULTS = [
         SERVER,
         "    mcp.add_middleware(SourcePolicy(rules, audit, identity, frozenset(sources.views)))\n",
         "",
+    ),
+    (SERVER, "\\n\\n{PROTOCOL}", ""),
+    (SERVER, "guidelines_attacher(guidelines or shipped())", "guidelines_attacher(shipped())"),
+    (
+        SERVER,
+        "sources.query_sql, current_access(), sql)\n        return await with_guidelines(found)",
+        "sources.query_sql, current_access(), sql)\n        return found",
     ),
     (
         POLICY,

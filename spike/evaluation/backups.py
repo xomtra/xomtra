@@ -18,7 +18,7 @@ from spike.common.store import Stored
 from spike.evaluation.development import ROLE, Generated, development
 from spike.evaluation.harness import sha
 from spike.evaluation.home import Place, fingerprint, not_installed, scratch
-from spike.server.server import POLICY, build
+from spike.server.server import POLICY, PROFILE, build
 from spike.synth import Shape, make
 from spike.synth.tests import contracts
 from xomtra_mcp.audit import MemoryAuditSink
@@ -79,7 +79,11 @@ def generated(source: str) -> Generated:
 def instance(con: duckdb.DuckDBPyConnection, names: Sequence[str]) -> Place:
     """The server of the spike over a lake that is read only and locked."""
     who = Identity(True, subject="evaluation", idp="dev", roles=(ROLE,))
-    about = {"version": version("xomtra-mcp"), "policy": sha(POLICY.read_text("utf-8"))}
+    about = {
+        "version": version("xomtra-mcp"),
+        "policy": sha(POLICY.read_text("utf-8")),
+        "guidelines": sha(PROFILE.read_text("utf-8")),
+    }
     return Place(
         {name: build(con, DATASETS, MemoryAuditSink(), lambda: who) for name in names},
         lambda: {**about, "data": fingerprint(con)},
