@@ -181,8 +181,11 @@ def main(words: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("stopped; the paid answers are in answers.jsonl", file=sys.stderr)
         return 130
-    except (RunInvalid, BudgetExceeded, OSError, ValueError, duckdb.Error) as error:
+    except (RunInvalid, BudgetExceeded, OSError, ValueError) as error:
         print(f"refused: {error}", file=sys.stderr)
+        return 2
+    except Exception as error:  # one of DuckDB repeats a value or a password
+        print(f"failed: {type(error).__name__}", file=sys.stderr)
         return 2
     print(shown if isinstance(shown, str) else json.dumps(shown, indent=2))
     return 0 if isinstance(shown, str) or shown["valid"] else 1

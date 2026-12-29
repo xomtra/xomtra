@@ -196,6 +196,19 @@ def test_a_short_history(
     refused(start, capsys, "days of history")
 
 
+def test_an_error_of_the_lake_shows_no_password(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def away(*_: object, **__: object) -> None:
+        raise duckdb.IOException("password=synthetic-secret")
+
+    monkeypatch.setattr(real_run, "connect", away)
+    monkeypatch.setattr("hacore.lake.LakeSettings.from_env", lambda: None)
+    assert real_run.main(["snapshot", "--out", str(tmp_path / "copy")]) == 2
+    assert capsys.readouterr().err == "failed: IOException\n"
+    assert not (tmp_path / "copy").exists()
+
+
 def test_seal(start: Command, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert start(name="seal") == 2  # the salt is there: a second one would not fit the first
     (tmp_path / "salt").unlink()
