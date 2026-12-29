@@ -1,6 +1,7 @@
 """The test run of E-HA, with the synthetic home in the place of the real copy. Nothing is paid."""
 
 import json
+import re
 import stat
 from collections.abc import Callable
 from datetime import timedelta
@@ -164,11 +165,39 @@ def test_no_run_without_the_consent(
     assert start() == 2
 
 
+@pytest.mark.parametrize("command", ["snapshot", "seal", "run"])
 def test_not_in_a_ci(
-    start: Command, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    start: Command,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
 ) -> None:
     monkeypatch.setenv("CI", "true")
-    refused(start, capsys, "never used in a CI")
+    if command == "snapshot":
+        assert real_run.main([command, "--out", str(tmp_path / "copy")]) == 2
+    else:
+        assert start(name=command) == 2
+    assert "never used in a CI" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["questions", "salt", "consent"])
+def test_no_file_in_a_git_repository(
+    start: Command, tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    inside = tmp_path / "clone"
+    (inside / ".git").mkdir(parents=True)
+    (tmp_path / name).rename(inside / name)
+    (tmp_path / name).symlink_to(inside / name)
+    refused(start, capsys, "outside of every git repository")
+
+
+def test_no_settings_of_an_instance(
+    start: Command, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("XOMTRA_SOMETHING", "secret words")
+    assert start("--pay") == 2
+    assert "secret words" not in capsys.readouterr().err
 
 
 def test_another_set_than_published(
@@ -264,6 +293,42 @@ async def test_only_e_ha_and_both_branches(made: Path, tmp_path: Path) -> None:
     assert ledger.spent() == 0
 
 
-def test_the_workflow_does_not_know_it() -> None:
-    workflow = (Path(__file__).parents[3] / ".github/workflows/llm-measurement.yml").read_text()
-    assert "real_run" not in workflow
+def test_only_what_the_server_reads_is_copied(tmp_path: Path) -> None:
+    path = tmp_path / "copy"
+    with home.lake(home.household()) as con:
+        con.execute("CREATE TABLE lake.silver.passwords AS SELECT 'secret words' AS word")
+        con.execute("UPDATE lake.silver.states SET attributes = '{\"secret\": 1}'")
+        real_run.copy(con, path)
+    with real.opened(path) as con:
+        found = con.execute(
+            "SELECT schema_name || '.' || table_name FROM duckdb_tables() "
+            "WHERE database_name = 'lake' ORDER BY ALL"
+        ).fetchall()
+        # A new one has to be written here, for a review.
+        assert [name for (name,) in found] == [
+            "catalog.analysis_run",
+            "catalog.drift",
+            "catalog.entity",
+            "catalog.finding",
+            "catalog.finding_weekly",
+            "silver.entities",
+            "silver.states",
+            "silver.statistics",
+            "silver.statistics_meta",
+        ]
+        left = con.execute("SELECT count(attributes) FROM lake.silver.states").fetchall()
+        assert left == [(0,)]
+
+
+def test_nothing_else_reads_the_real_data() -> None:
+    """A new reader has to be written here, for a review. No workflow is one."""
+    root = Path(__file__).parents[3]
+    reader = re.compile(r"\breal_run\b|evaluation\.real\b|import .*\breal\b")
+    files = [*root.glob("spike/**/*.py"), *root.glob("scripts/**/*.py")]
+    files += root.glob(".github/**/*.y*ml")
+    found = {str(f.relative_to(root)) for f in files if reader.search(f.read_text("utf-8"))}
+    assert {name for name in found if "/tests/" not in name} == {
+        "spike/evaluation/real.py",
+        "spike/evaluation/real_run.py",
+        "spike/evaluation/runner.py",
+    }

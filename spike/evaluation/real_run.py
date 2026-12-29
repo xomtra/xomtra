@@ -31,16 +31,23 @@ from hacore.lake import LakeSettings, connect, sql_literal
 from spike.evaluation.anthropic_api import Haiku, read_key
 from spike.evaluation.budget import BudgetExceeded, Ledger
 from spike.evaluation.criteria import Criteria, load
-from spike.evaluation.harness import RunInvalid
+from spike.evaluation.harness import RunInvalid, branches
 from spike.evaluation.measure import PUBLISHED, Nobody, silenced
 from spike.evaluation.pilot import as_ctrl_c, commit, new, outside
 from spike.evaluation.questions import check_set, fingerprints
 from spike.evaluation.real import SOURCE, Real, opened, read_consent, read_questions, unseen
 from spike.evaluation.runner import Answer, Setup, check, dumps, run
 from spike.evaluation.trial import public
+from xomtra_mcp.data import VIEWS
 
-SCHEMAS = ("silver", "catalog")  # what the views of the server read; no other part is copied
+# What the server reads, and nothing else of the lake.
+TABLES = sorted({view.source for view in VIEWS.values()} | {"catalog.analysis_run"})
 SALT_BYTES = 32
+
+
+def not_in_a_ci() -> None:
+    if os.environ.get("CI"):
+        raise RunInvalid("real data are never used in a CI")
 
 
 def snapshot(out: Path) -> None:
@@ -49,9 +56,13 @@ def snapshot(out: Path) -> None:
     target = outside(out)
     if target.exists():
         raise FileExistsError(f"{target} is there already")
+    try:
+        settings = LakeSettings.from_env()
+    except ValueError as error:  # it names a variable, no secret
+        raise RunInvalid(str(error)) from None
     before = os.umask(0o077)  # DuckDB makes the file, for its owner alone
     try:
-        with connect(LakeSettings.from_env(), read_only=True) as con:
+        with connect(settings, read_only=True) as con:
             copy(con, target)
     except BaseException:
         target.unlink(missing_ok=True)
@@ -61,20 +72,17 @@ def snapshot(out: Path) -> None:
 
 
 def copy(con: duckdb.DuckDBPyConnection, target: Path) -> None:
+    """A column that every branch hides stays empty: the answers could not use it."""
+    hidden = frozenset.intersection(*(grant.hide_columns for grant in branches().values()))
+    empty = {(VIEWS[view].source, column) for view, column in hidden}
     con.execute(f"ATTACH {sql_literal(str(target))} AS copy")
     con.execute("BEGIN")  # one state of the lake, also when a nightly job runs
-    marks = ", ".join("?" for _ in SCHEMAS)
-    found = con.execute(
-        "SELECT schema_name, table_name FROM duckdb_tables() WHERE database_name = 'lake' "  # noqa: S608
-        f"AND schema_name IN ({marks}) UNION SELECT schema_name, view_name FROM duckdb_views() "
-        f"WHERE database_name = 'lake' AND schema_name IN ({marks}) ORDER BY ALL",
-        [*SCHEMAS, *SCHEMAS],
-    ).fetchall()
-    for schema in SCHEMAS:
+    for schema in sorted({table.partition(".")[0] for table in TABLES}):
         con.execute(f"CREATE SCHEMA copy.{schema}")
-    for schema, name in found:
-        table = f'{schema}."{name}"'
-        con.execute(f"CREATE TABLE copy.{table} AS FROM lake.{table}")
+    for table in TABLES:
+        nothing = ", ".join(f"NULL AS {column}" for name, column in sorted(empty) if name == table)
+        columns = f"* REPLACE ({nothing})" if nothing else "*"
+        con.execute(f"CREATE TABLE copy.{table} AS SELECT {columns} FROM lake.{table}")  # noqa: S608 (fixed)
     con.execute("COMMIT")
     con.execute("DETACH copy")
 
@@ -98,8 +106,6 @@ def seal(given: argparse.Namespace, criteria: Criteria) -> None:
 
 
 async def measure(given: argparse.Namespace, criteria: Criteria) -> dict[str, Any] | str:
-    if os.environ.get("CI"):
-        raise RunInvalid("real data are never used in a CI")
     try:
         salt = bytes.fromhex(outside(given.salt).read_text("ascii").strip())
         published = json.loads(PUBLISHED.read_text("utf-8"))
@@ -172,6 +178,7 @@ def main(words: Sequence[str] | None = None) -> int:
     criteria = load()
     shown: dict[str, Any] | str = ""
     try:
+        not_in_a_ci()
         if given.command == "snapshot":
             snapshot(given.out)
         elif given.command == "seal":
@@ -181,7 +188,7 @@ def main(words: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("stopped; the paid answers are in answers.jsonl", file=sys.stderr)
         return 130
-    except (RunInvalid, BudgetExceeded, OSError, ValueError) as error:
+    except (RunInvalid, BudgetExceeded, OSError) as error:
         print(f"refused: {error}", file=sys.stderr)
         return 2
     except Exception as error:  # one of DuckDB repeats a value or a password
