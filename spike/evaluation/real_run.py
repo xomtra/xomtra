@@ -70,7 +70,7 @@ def snapshot(out: Path) -> None:
     try:
         with scratch() as folder:
             # DuckDB would put what does not fit into the memory into the current folder.
-            spill = settings.temp_directory or folder
+            spill = str(outside(Path(settings.temp_directory or folder)))
             with connect(replace(settings, temp_directory=spill), read_only=True) as con:
                 copy(con, target)
     except BaseException:

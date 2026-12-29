@@ -18,13 +18,14 @@ import pytest
 from hacore.lake import LakeSettings
 from spike.evaluation import home, real, real_run
 from spike.evaluation.budget import Ledger
-from spike.evaluation.harness import Request, Response, RunInvalid
+from spike.evaluation.harness import Request, Response, RunInvalid, branches
 from spike.evaluation.questions import Question, fingerprints
 from spike.evaluation.runner import Setup, run
 from spike.evaluation.tests.test_real import CONSENT, Fake, whole
 from spike.evaluation.tests.test_runner import PRICE, Oracle
 from spike.evaluation.tests.test_trial import FROZEN
-from xomtra_mcp.data import VIEWS
+from xomtra_mcp.data import KNOWN_VIEWS, VIEWS, DataAccess
+from xomtra_mcp.policy import Access
 
 MARK = "bedroom of Nobody Real"
 KEY = "sk-ant-" + "api03-" + "A" * 95
@@ -529,3 +530,62 @@ def test_only_what_the_server_reads_is_in_the_copy(made: Path) -> None:
         found = con.execute("SELECT schema_name || '.' || table_name FROM duckdb_tables()")
         read = {view.source for view in VIEWS.values()} | {"catalog.analysis_run"}
         assert {name for (name,) in found.fetchall()} == read
+
+
+HIDDEN = ("lock.secret", "person.nobody", "sensor.phone_location")
+
+
+def test_the_branches_see_in_the_copy_what_they_see_in_the_lake(tmp_path: Path) -> None:
+    """What is left out of the copy is only what no branch could read, in every place."""
+    path = tmp_path / "copy.duckdb"
+    with home.lake(home.household()) as lake:
+        for entity in HIDDEN:
+            for table, column in (
+                ("silver.states", "entity_id"),
+                ("silver.statistics", "statistic_id"),
+                ("silver.entities", "entity_id"),
+                ("catalog.entity", "entity_id"),
+            ):
+                lake.execute(
+                    f"INSERT INTO lake.{table} SELECT * REPLACE (? AS {column}) "
+                    f"FROM lake.{table} LIMIT 3",
+                    [entity],
+                )
+        for table in ("finding", "finding_weekly"):
+            lake.execute(
+                f"UPDATE lake.catalog.{table} SET entity_group = ['{HIDDEN[2]}'], related_group = "
+                f"[], explained_by = ['{HIDDEN[0]}', 'light.a', NULL] WHERE rowid % 2 = 0"
+            )
+        lake.execute("UPDATE lake.catalog.analysis_run SET ungrouped = ?", [list(HIDDEN)])
+        real_run.copy(lake, path)
+        path.chmod(0o600)
+        assert [name for name in HIDDEN if name.encode() in path.read_bytes()] == []
+        with real.opened(path) as copy:
+            for name, grant in branches().items():
+                access = Access(
+                    roles=(name,),
+                    tools=grant.tools,
+                    views=grant.views,
+                    deny_entities=tuple(grant.deny_entities),
+                    hidden_columns=grant.hide_columns,
+                    max_rows=10,
+                    known_views=KNOWN_VIEWS,
+                )
+                with (
+                    DataAccess(lake).role_cursor(access) as one,
+                    DataAccess(copy).role_cursor(access) as two,
+                ):
+                    for view in sorted(grant.views):
+                        rows = f"SELECT count(*), sum(hash(v::VARCHAR)::HUGEINT) FROM {view} v"
+                        found = one.execute(rows).fetchall()
+                        assert found[0][0] > 0
+                        assert found == two.execute(rows).fetchall(), (name, view)
+
+
+def test_a_category_that_is_a_hidden_entity_is_seen_by_the_seal(made: Path) -> None:
+    """The copy does not hold that entity, so its absence from the copy may not clear it."""
+    asked = next(q for q in whole() if q.type == 4)
+    reply = asked.expected.reply.model_validate({"category": "person.resident"})
+    expected = asked.expected.model_copy(update={"reply": reply})
+    with real.opened(made) as con:
+        assert real.unseen([asked.model_copy(update={"expected": expected})], con) == [asked.id]

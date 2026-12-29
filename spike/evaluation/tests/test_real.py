@@ -5,6 +5,7 @@ import os
 import re
 import stat
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -262,6 +263,11 @@ def test_the_copy_is_for_its_owner_alone(
     assert real_run.main(["snapshot", "--out", str(tmp_path / "clone/copy")]) == 2
     assert "outside of every git repository" in capsys.readouterr().err
     path = tmp_path / "copy"
+    spill = replace(SETTINGS, temp_directory=str(tmp_path / "clone/spill"))
+    with monkeypatch.context() as patch:
+        patch.setattr("hacore.lake.LakeSettings.from_env", lambda: spill)
+        assert real_run.main(["snapshot", "--out", str(path)]) == 2
+    assert "outside of every git repository" in capsys.readouterr().err
     os.umask(0o022)
     assert real_run.main(["snapshot", "--out", str(path)]) == 0
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
@@ -339,9 +345,10 @@ def test_no_entity_that_every_branch_hides(tmp_path: Path) -> None:
         )
         con.execute("UPDATE lake.catalog.finding_weekly SET related_entity_id = 'lock.secret'")
         real_run.copy(con, path)
-    assert b"lock.secret" not in path.read_bytes()
-    assert b"person.resident" not in path.read_bytes()
     with real.opened(path) as con:
+        for table in real_run.TABLES:  # every column, as the file may hold a text compressed
+            hidden = f"FROM lake.{table} AS t WHERE regexp_matches(t::VARCHAR, '(lock|person)\\.')"
+            assert con.execute(f"SELECT count(*) {hidden}").fetchall() == [(0,)], table
         rows = con.execute("SELECT DISTINCT entity_group, related_group FROM lake.catalog.finding")
         assert rows.fetchall() == [(["light.living"], None)]
         weekly = con.execute("SELECT count(*) FROM lake.catalog.finding_weekly").fetchall()
@@ -394,7 +401,7 @@ def test_only_what_the_server_reads_is_copied(tmp_path: Path) -> None:
 def test_nothing_else_reads_the_real_data() -> None:
     """A new reader has to be written here, for a review. No workflow is one."""
     root = Path(__file__).parents[3]
-    reader = re.compile(r"\breal_run\b|evaluation\.real\b|import .*\breal\b")
+    reader = re.compile(r"\breal_run\b|evaluation\.real\b|import .*\breal\b|from \.+real\b")
     files = [*root.glob("spike/**/*.py"), *root.glob("scripts/**/*.py")]
     files += root.glob(".github/**/*.y*ml")
     found = {str(f.relative_to(root)) for f in files if reader.search(f.read_text("utf-8"))}

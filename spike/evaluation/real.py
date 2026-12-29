@@ -172,16 +172,19 @@ def unseen(questions: Sequence[Question], con: duckdb.DuckDBPyConnection) -> lis
         name for (name,) in con.execute("SELECT entity_id FROM lake.silver.entities").fetchall()
     }
     denied = {pattern for grant in branches().values() for pattern in grant.deny_entities}
+
+    def hides(name: str) -> bool:
+        return any(fnmatchcase(name, pattern) for pattern in denied)
+
     wrong = []
     for question in questions:
         reply = question.expected.reply
         named = [*(reply.ids or []), *([reply.cause.entity] if reply.cause else [])]
-        # An area or a day is no entity.
-        named += [name for name in [reply.category or ""] if name in there]
+        # An area or a day is no entity. The copy leaves out what is denied.
+        named += [name for name in [reply.category or ""] if name in there or hides(name)]
         entities = [name for name in named if "." in name]
         if question.type not in CANNOT and any(
-            name not in there or any(fnmatchcase(name, pattern) for pattern in denied)
-            for name in entities
+            name not in there or hides(name) for name in entities
         ):
             wrong.append(question.id)
     return wrong
