@@ -832,3 +832,22 @@ def test_beside_the_order_that_limit_tells_nothing(houses: tuple[Any, Any], sql:
     assert one != two  # the order: what docs/security.md admits
     assert sorted(one) == sorted(two)
     assert not [row for row in two if row[0].startswith("secret") or row[1].startswith("zz")]
+
+
+@pytest.mark.parametrize(
+    ("refused", "usual"),
+    [
+        ("SELECT state.upper() FROM states", "SELECT upper(state) FROM states"),
+        (
+            "SELECT * FROM (PIVOT states ON state USING count(*))",
+            "SELECT * FROM states PIVOT (count(*) FOR state IN ('5'))",
+        ),
+    ],
+    ids=["method", "pivot"],
+)
+def test_a_form_that_was_accepted_before_is_refused(refused: str, usual: str) -> None:
+    """The changelog of ADR 162 names both. A function called on a column reads as one with a
+    schema; without its values a PIVOT is no single SELECT for the engine."""
+    assert _rejected(usual) is False
+    assert _rejected(usual, whole=True) is False
+    assert _rejected(refused, whole=True)
