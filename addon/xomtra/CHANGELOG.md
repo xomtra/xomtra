@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.19.1 - 2026-12-29
+
+### Upgrade notes
+
+- Upgrade note: The catalog password could have been written to the logs before this release (any version from 0.1.0). Rotating both catalog roles (`ducklake`, used by the ingest service and the admin GUI, and `ducklake_reader`, used by the MCP server) is recommended as a precaution; it also makes any leaked copy useless. A verified step-by-step rotation procedure will follow in a later release, once it has been exercised on a test install. (#469)
+
+### Security
+
+- The password of a DuckLake catalog account no longer reaches any log. It was built into the `ATTACH` command, and DuckDB repeats that command in the text of a failed connection, so on a catalog outage the password was written to the logs of every service that connects to the catalog: the ingest service and the admin GUI (role `ducklake`) and the MCP server (role `ducklake_reader`), and to the Dagster run storage and the admin audit, at WARNING level. The catalog is now attached through DuckDB secrets, both directly (`hacore.lake`) and through SQLMesh, so the password stays out of the command and its error. The MCP server also replaces the text of a DuckDB error in a tool with a generic message and logs only its kind, so no value from the data reaches the server log through such an error (`query_sql` still returns errors about the query itself, such as an unknown column), and it pins the `sse_starlette` logger to INFO so a response over HTTP is not written to the log at DEBUG. (#469)
+
 ## 0.19.0 - 2026-12-28
 
 ### Upgrade notes
@@ -102,33 +112,5 @@
 - The Caddy image built from this release ships BusyBox 1.37.0-r35 (CVE-2026-124747, CVE-2026-38754), `golang.org/x/net` v0.64.0 and Go 1.27.5 (CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053); images published earlier keep the older versions. (#333)
 - The repository checks every new commit for internal data (addresses, host names, the maintainer's list) before the push and in the check `leak-scan` of each pull request (ADR 139). Nothing changes in an installation. (#338)
 - The AI review runs before the approval of a pull request and no longer again after it, except for changes to `.github/` and pull requests whose base branch changed. An earlier verdict is kept only while everything it depends on is the same: the head commit, the script with its brief and lock file, the model and effort, the title, description and labels, and the diff. Pull requests labelled `security` or changing `scripts/` or the code of sign-in, roles, tokens or secrets have two independent readers instead of one, and a high finding of either fails the check. An outage of the API never turns a commit green whose last review reported a high finding (ADR 134, 143). A pull request open during this change is reviewed once more on its next approval, and a review of it by another account fails the check until the job of its last push is re-run. (#344)
-
-## 0.16.0 - 2026-12-13
-
-### Upgrade notes
-
-- Upgrade note: If you replace the access policy with `XOMTRA_POLICY_FILE`, add `get_brief` to the `tools` of the roles that should have the voice briefing; the packaged policy enables it for Admin and Reader. (#316)
-- Upgrade note: Audit database migration 0016 (back up first): the active factory set becomes the matching start set, and every custom set gets the former core rules as a first section `## Basic rules`, as a new version (undo it in the set's history on the page MCP Guardrails). The assistant then gets the same rules as before, with one exception: a custom set that would exceed 8,000 characters is left as it is, **without** the basic rules, marked for review on the page and named in a NOTICE of the migration log. If such a set is active, shorten it and add the section from docs/answer-profiles.md. (#319)
-- Upgrade note: Audit database migration 0017 (back up first): the start profiles Default, Concise and Basic rules get the section `## Voice answers` at the end, as a new version (undo it in the profile's history on the page MCP Guardrails). It shapes only answers that are spoken (voice mode, tested with Claude Desktop); chat answers stay as before. A profile that already has the heading is skipped; one that would exceed 8,000 characters is left as it is, marked for review and named in a NOTICE of the migration log. Own profiles and copies are not changed: paste the section from docs/answer-profiles.md if you want it there. The page shows "extended by update" only for profiles that existed before the upgrade. (#325)
-
-### Added
-
-- MCP tool `get_brief` for voice assistants: at most five short sentences on what the analysis found new in the last day or week, read only from the views of the caller's role, with entity names and no identifiers (ADR 126 point H). Enabled for Admin and Reader. (#316)
-
-### Changed
-
-- The admin menu item **MCP tokens** is now **AI assistants** (**My assistants** for other roles): one page without tabs. A connector waiting for its pairing code is on top, with **Confirm** and **Not mine**. In the public mode with Home Assistant sign-in you choose *from the internet* (connector of Claude, Grok or ChatGPT, with the URL and five steps) or *from your LAN* (personal token, with five steps and the form); below are the connected assistants and the personal tokens. The guide for clients (now also in the public mode with Home Assistant sign-in, where personal tokens work) and the allowed platforms are linked from the page. Texts about connectors no longer name only Claude. (#317)
-- Answer guidelines live only in editable sets, no rules are fixed in the code (ADR 131): the start sets **Default**, **Concise** and **Basic rules** (formerly Core only) can be edited, renamed and deleted like your own; their section `## Basic rules` holds the former core rules. Every result with house data carries the full active set (`answer_guidelines`, `answer_guidelines_set`, `answer_guidelines_version`); tool descriptions and server instructions no longer carry rules. Without an active set the assistant gets no guidelines. Texts in docs/answer-profiles.md. (#319)
-- The start profiles Default, Concise and Basic rules get a section `## Voice answers`: when an answer will be spoken, it is at most three short sentences without tables, lists, Markdown or entity ids, and `get_brief` is said in full (ADR 133). (#325)
-
-### Fixed
-
-- AI assistants: an admin disconnects someone else's pending connector with **Disconnect** (not **Not mine**), the code step says to reload the page, the guide for clients offers xomtra's own certificate only in the local mode, and the add-on no longer shows steps for connectors. (#321)
-- A connector waiting for its pairing code and the docs on switching the sign-in now name the page **AI assistants** (**My assistants**) instead of the former **MCP tokens**. (#324)
-- Migrations: what a migration reports with RAISE NOTICE (a profile that could not be extended, marked for review) now appears in the log of the migration tool as a warning; until now it was lost, also for migration 0016. (#325)
-
-### Security
-
-- When the active answer guidelines set cannot be read since the MCP server started, data tools refuse instead of answering without guidelines (fail-closed); during an outage of the audit database the last set read is used for at most 10 minutes, then data tools refuse too. `/healthz` of the MCP server shows `answer_guidelines`: `ok`, `none` (no active set, an empty one, or no audit database: the assistant gets no guidelines) or `unavailable` (data refused). The guidelines remain guidance, not a security boundary: read only access, roles and the audit are enforced by xomtra (docs/security.md). (#319)
 
 Older versions: https://github.com/xomtra/xomtra/blob/main/CHANGELOG.md
