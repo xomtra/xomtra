@@ -197,11 +197,12 @@ def test_the_engine_folds_only_ascii_so_a_denied_name_stays_out_of_reach() -> No
         con.close()
 
 
-def test_the_guard_passes_a_non_ascii_name_the_engine_will_not_run() -> None:
-    # The guard leaves the Kelvin spelling distinct, so it is accepted; the test above shows
-    # the engine resolves it to nothing, so the denied function is not reached.
-    guarded = check('SELECT "get_bloc\u212a_size"(1) from states', VIEWS, max_rows=10)
-    assert guarded.sql
+def test_the_guard_refuses_a_non_ascii_name_the_engine_will_not_run() -> None:
+    # The guard leaves the Kelvin spelling distinct from ASCII ``k``, so it is never mistaken
+    # for the denied ``get_block_size``; the allow-list then refuses it as an unknown name
+    # (ADR 162, fail-closed). The test below shows the engine would resolve it to nothing too.
+    with pytest.raises(SQLRejected):
+        check('SELECT "get_bloc\u212a_size"(1) from states', VIEWS, max_rows=10)
     con = duckdb.connect()
     try:
         with pytest.raises(duckdb.Error, match=r"(?i)does not exist"):

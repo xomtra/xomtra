@@ -372,13 +372,20 @@ The layers keep different things, so they do not all stand in for one another:
 | 2. Engine | no writing, no files, no network, no change of the configuration; it does not know roles |
 | 3. Policy views | which rows and columns those views show; they protect only queries that name them |
 
-1. **SQL guard** (`sqlguard.py`, sqlglot): exactly one statement, only `SELECT`, set
-   operations and CTEs, only views the role may read, no functions that read files or the
+1. **SQL guard** (`sqlguard.py`): exactly one statement, only `SELECT`, set operations and
+   CTEs, only views the role may read; the query is re-rendered with a row limit. Two steps
+   check its functions. First a deny-list (sqlglot) refuses names that read files or the
    network, run or plan SQL from a string, or expose configuration, secrets, the engine's
-   catalog or the statistics of a whole table; the query is re-rendered with a row limit. A CTE name counts only where the CTE is in scope (its
-   query's body, later CTEs of the same `WITH`, the recursive part of `WITH RECURSIVE`);
-   any other use of that name must be a permitted view, and CTEs cannot take the names of
-   DuckDB's catalog views (`duckdb_*`, `sqlite_*`, `pg_*`, `information_schema`).
+   catalog or the statistics of a whole table. Then (ADR 162) the re-rendered query is parsed
+   again with DuckDB's own `json_serialize_sql` on a separate empty connection, and every
+   function, aggregate, table and node type must be on a fixed allow-list; anything unknown —
+   an unlisted function, a qualified name, a table sample, a node a later DuckDB might add — is
+   refused (fail-closed). The deny-list and the allow-list are disjoint, and the allow-list is
+   pinned to this DuckDB version by a fingerprint of the function signatures, so an upgrade
+   that changes them fails CI. A CTE name counts only where the CTE is in scope (its query's
+   body, later CTEs of the same `WITH`, the recursive part of `WITH RECURSIVE`); any other use
+   of that name must be a permitted view, and CTEs cannot take the names of DuckDB's catalog
+   views (`duckdb_*`, `sqlite_*`, `pg_*`, `information_schema`).
 2. **Engine:** the lake is attached `READ_ONLY`; external file and network access is
    disabled, Python replacement scans are off and the configuration is locked
    (`data.py`). Below the engine the MCP server has no right to write the lake
@@ -396,11 +403,11 @@ That a role reads only its own rows and columns through `query_sql` rests on the
 alone, for the data of Home Assistant. Up to 0.18.0 the guard let through functions that
 went around it: `json_serialize_plan`, `pg_get_viewdef`, `stats` and `bitstring_agg`, with
 related functions that read the catalog (`pg_get_constraintdef`, `format_type`,
-`get_block_size`); 0.18.1 refuses them all (see the changelog for the full list). No other
-way around it is known. The maintainer accepted
-this risk on 2026-12-23, when no way around the guard was known; with these bypasses now
-recorded that acceptance no longer holds, and a new assessment of this risk is before the
-maintainer.
+`get_block_size`); 0.18.1 refuses them all (see the changelog for the full list), and the
+allow-list of section 4 (ADR 162) refuses every function, table and node type it does not
+name, so a new DuckDB function cannot slip through. No other way around the guard is known.
+The maintainer accepted this residual risk as medium on 2026-12-26, after the 0.18.1 fix; it
+is re-assessed on each new finding, before the first external user, and at the beta gate.
 
 Limit of impact: only a signed-in caller whose role has the tool `query_sql` can reach
 it. A fault in the guard could show such a caller what the role hides: with the role
@@ -418,6 +425,21 @@ To take the risk away for a role, leave `query_sql` out of its tools
 (`test_a_role_without_query_sql_is_refused`). Fuzz and property tests of the guard are
 planned (ADR 103); until then the guard is tested with the fixed list of refused queries in
 `test_guard_refuses`.
+
+Known limitation (row order): `query_sql` restricts a role to the rows its policy allows,
+and the allow-list layer limits which functions, tables and node types a query may use.
+Neither layer removes the **order** in which rows come back. The engine reads a table in
+fixed-size blocks, drops the rows a role may not see, and returns what remains of each block
+together; in a query that forms a product of tables **without an `ORDER BY`**, the block
+boundaries show in the order of the result, and from them a caller can estimate how many
+hidden rows lie between the visible ones — roughly how often the hidden entities change over
+time. This does not expose the values, names or count of the hidden entities, only the
+approximate frequency of their changes. Closing it would mean materializing a dense, re-packed
+copy of each role view on every query, at a cost that grows with the history; that is
+deliberately not done, and sampling clauses (`TABLESAMPLE`, `USING SAMPLE`), which would reveal
+the same thing, are refused by the allow-list. The maintainer accepted this as a known limit on
+2026-12-29; where a role's policy must also hide the timing of changes, do not grant it
+`query_sql` — the other MCP tools return only policy-filtered, aggregated data.
 
 The places in the MCP server that read the lake for a caller. Three tests fail when another
 one appears: `test_the_places_that_run_sql_for_a_caller_are_pinned` (the cursor with the
@@ -441,7 +463,7 @@ show them only through the engine:
 | Place | What keeps them from a caller | Test |
 |---|---|---|
 | `build_data`, which reads them from the environment | no tool returns them; who reads them is pinned, and no module reads the environment past it | `test_who_reads_the_settings_and_calls_query_sql_is_pinned`, `test_nothing_else_reads_the_settings_from_the_environment` |
-| the open connection in DuckDB | the guard refuses every table function of the installed DuckDB, and each other function with a risky name is refused or reviewed, also after an update of DuckDB; an independent test runs the accepted functions with arguments of many types (sampled for most, and bounded for the slow functions and the collations, which have their own tests) in two installations that differ only in what the role may not see, and none answers differently | `test_no_accepted_function_depends_on_what_is_hidden` (independent), `test_macros_that_read_the_catalog_are_refused`, `test_every_table_function_is_refused_in_from`, `test_core_functions_with_risky_names_are_denied_or_reviewed`, `test_lake_connection_functions_are_denied_or_reviewed` |
+| the open connection in DuckDB | the guard allows only a fixed list of functions, aggregates, tables and node types (ADR 162), pinned to the DuckDB version by a fingerprint of the signatures, and refuses everything else — every table function, every unlisted function, every qualified name — so no function, before or after a DuckDB upgrade, can read the catalog or the settings; an independent test runs the accepted functions with arguments of many types (sampled for most, and bounded for the slow functions and the collations, which have their own tests) in two installations that differ only in what the role may not see, and none answers differently | `test_no_accepted_function_depends_on_what_is_hidden` (independent), `test_no_function_of_the_parser_turns_into_a_refused_one` (independent), `test_macros_that_read_the_catalog_are_refused`, `test_every_table_function_is_refused_in_from`, `test_core_functions_with_risky_names_are_denied_or_reviewed`, `test_lake_connection_functions_are_denied_or_reviewed` |
 
 The admin GUI is another service behind the admin sign-in, not reachable through MCP and not
 part of this risk. The same tests pin which of its functions open the lake. Those that take
@@ -591,7 +613,7 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   a command in the error of a failed connection, so a password in the attach string would reach
   the logs of the services that connect to the catalog (ingest, admin, the MCP server) when the
   catalog is away; from a secret it does not, and the error reads `Unable to connect to Postgres
-  at ""`. The same holds for the connection SQLMesh opens. A database error raised by an MCP
+  at ""`. The same holds for the connection SQLMesh opens. A DuckDB error raised by an MCP
   tool is masked to a generic message with only its kind logged, so no value from the data
   reaches the server log either. (Other database connections use psycopg2, which does not repeat
   the password in its errors; the object-storage key is likewise in a secret.)

@@ -9,6 +9,7 @@ import pytest
 # the balance of the parts depends on them: a missing or old number loses no test.
 SLOW_FILES = {
     "services/mcp-server/tests/test_negative_sqlguard_functions.py": 260,
+    "services/mcp-server/tests/test_negative_sqlguard_allowlist.py": 220,
     "packages/hacore/tests/test_anomaly_eval.py": 104,
     "scripts/tests/test_spike_not_released_negative.py": 75,
     "services/ingest/tests/test_transform.py": 52,
