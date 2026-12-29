@@ -7,7 +7,8 @@ enough data leaves no row: it is not a zero.
 From the history :func:`judge` keeps a **reference**, the usual number of accepted
 findings, and marks a run that accepted at most a tenth of it as suspect. The state is
 stored on its own after every run, so neither :data:`HISTORY_DAYS` nor a long outage
-loses it. The admin GUI warns about a suspect run; the findings do not depend on it.
+loses it. The admin GUI warns about a suspect run; a suspect zero keeps the earlier
+findings for a while (:func:`holds`).
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from typing import Any
 
 import duckdb
 
+from hacore.kept import KEEP
 from hacore.lake import LAKE_ALIAS
 from hacore.significance import Null
 
@@ -34,6 +36,9 @@ REFERENCE_RUNS = 7  # the reference is the median of at most this many runs
 FULL_RUNS = 3  # runs with findings a full reference needs
 MIN_REFERENCE = 10  # below it a zero is common and nothing is suspect
 DROP_SHARE = 0.1  # a run with at most this share of the reference is suspect
+# The runs remove the findings kept after a suspect zero half a day before the readers hide
+# them (:mod:`hacore.kept`), so a night a few minutes early counts.
+HOLD = KEEP - timedelta(hours=12)
 
 FULL = "full"
 PROVISIONAL = "provisional"  # fewer than FULL_RUNS runs with findings
@@ -314,6 +319,33 @@ def apply_acknowledgements(
             raise
         applied += 1
     return applied
+
+
+def holds(
+    con: duckdb.DuckDBPyConnection,
+    layer: Layer,
+    *,
+    finding_type: str,
+    window_days: int,
+    thresholds: Mapping[str, Any],
+    now: datetime,
+    alias: str,
+    slot: str = MAIN,
+    **_: Any,
+) -> bool:
+    """Whether a finished run keeps the earlier findings: it accepted nothing although a
+    full reference of the same version, window and thresholds says it should."""
+    if layer.accepted:
+        return False
+    ensure_schema(con, alias)
+    verdict = judge(
+        load_state(con, finding_type, slot, layer.layer, alias),
+        _load_past(con, finding_type, slot, layer.layer, alias),
+        basis=basis_of(finding_type, window_days, thresholds),
+        accepted=layer.accepted,
+        now=now,
+    )
+    return verdict.suspect and verdict.state.kind == FULL
 
 
 def record(

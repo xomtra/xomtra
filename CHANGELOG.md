@@ -12,6 +12,55 @@ fragments here (ADR 105). Only the release pull request edits this file.
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-29
+
+### Upgrade notes
+
+- Upgrade note: The catalog password could have been written to the logs before this release (any version from 0.1.0). Rotating both catalog roles (`ducklake`, used by the ingest service and the admin GUI, and `ducklake_reader`, used by the MCP server) is recommended as a precaution; it also makes any leaked copy useless. A verified step-by-step rotation procedure will follow in a later release, once it has been exercised on a test install. (#469)
+
+### Security
+
+- The password of a DuckLake catalog account no longer reaches any log. It was built into the `ATTACH` command, and DuckDB repeats that command in the text of a failed connection, so on a catalog outage the password was written to the logs of every service that connects to the catalog: the ingest service and the admin GUI (role `ducklake`) and the MCP server (role `ducklake_reader`), and to the Dagster run storage and the admin audit, at WARNING level. The catalog is now attached through DuckDB secrets, both directly (`hacore.lake`) and through SQLMesh, so the password stays out of the command and its error. The MCP server also replaces the text of a DuckDB error in a tool with a generic message and logs only its kind, so no value from the data reaches the server log through such an error (`query_sql` still returns errors about the query itself, such as an unknown column), and it pins the `sse_starlette` logger to INFO so a response over HTTP is not written to the log at DEBUG. (#469)
+
+## [0.19.0] - 2026-12-28
+
+### Upgrade notes
+
+- Upgrade note: Back up the audit database before the upgrade: audit migration 0019 writes a new version of the start profiles Default, Concise and Basic rules with one more rule in `## Basic rules`, which tells the assistant to mention out-of-date data (`data_freshness`, ADR 135). Your own profiles and copies are not changed; to use the rule there, paste it from docs/answer-profiles.md (*Data freshness*). A start profile without the heading `## Basic rules`, or one that would grow over 8,000 characters, keeps its text and is marked for review in the admin GUI. Until the anomalies first run after the upgrade (at night), `server_info` reports the age of the analysis as `unknown`. (#403)
+- Upgrade note: Docker: to fill holes an interrupted sync may have left in the statistics, run once after the upgrade: `docker compose exec dagster-daemon xomtra-ingest sync --start 10d`. Home Assistant keeps 5-minute statistics for 10 days by default; for hourly statistics, which it keeps for good, an earlier start works too, but everything since then is recalculated, which takes longer. Values already stored are skipped. (#416)
+- Upgrade note: Docker compose: with `XOMTRA_DAGSTER_MEM_LIMIT` under `2688m` the nightly analysis no longer runs and its run records why. The default is `3584m`; if you raised it only because the nightly analysis ran out of memory, you can return to the default. On small and medium installations the correlation window may grow after a week, because the analysis now needs less memory. (#427)
+- Upgrade note: Back up the lake before the upgrade: its schema goes to version 3 (`0003_analysis_history`), which adds two tables with the counts of the nightly analysis runs. An older version of xomtra does not start with the new schema. (#444)
+- Upgrade note: Back up the audit database before the upgrade: audit migration 0020 adds the table `analysis.drop_acknowledgement` for the confirmations of an administrator. (#447)
+- Upgrade note: Back up the lake before the upgrade: its schema goes to version 4 (`0004_stale_findings`), which adds the columns `stale` and `last_confirmed_at` to `catalog.finding` and `catalog.finding_weekly`. An older version of xomtra does not start with the new schema. (#464)
+
+### Added
+
+- The Overview of the admin GUI shows when the last state change and hourly statistic were received and processed, when the nightly analysis ran and when the catalog was profiled; every admin page shows a banner to administrators when data are out of date (ADR 135). (#403)
+- `python -m hacore.public.change_null` measures false change points on real daily levels whose weeks are in a random order, against criteria in the repository (ADR 165). The nightly analysis is unchanged. (#441)
+- The nightly analysis keeps a history of its runs for 90 days: how much each run tested and accepted, and the usual number of findings. It holds counts only, no entity names, and does not change the findings (ADR 165). (#444)
+- The Overview of the admin GUI warns when the last nightly analysis found at most a tenth of the usual number of findings. An administrator can confirm that the new number is right; the next analysis then takes it as the usual one (ADR 165). (#447)
+
+### Changed
+
+- Backup guide: the hot backup and both restores are blocks to copy and paste. A restore refuses to write over existing data or to use an incomplete backup, and keeps a present `.env` as `.env.before-restore-…`. CI restores a backup of both editions with every change. (#420)
+- A step of the nightly analysis that runs out of memory is repeated once, with the same correlation window and another DuckDB limit; the finished steps are not repeated. When the entity profile fails for good, the correlations and anomalies use the stored one if it is at most 48 hours old, and the night counts as failed. A step does not start with less than 2 GiB of free disk, and its temporary files are removed also after it was stopped. (#437)
+- When a nightly analysis unexpectedly finds nothing, the earlier findings stay for at most 7 days, marked `stale` with `last_confirmed_at`, instead of disappearing. The MCP tools, the briefing and the admin GUI say so (ADR 165). (#464)
+
+### Fixed
+
+- Statistics could miss hours for good: when the connection to Home Assistant was lost in the middle of the hourly sync, the next one could start after the missing part. A stretch of time is now stored only when all of its statistics were read, otherwise it is read again. (#416)
+- Docker: xomtra at times stayed stopped after a restart or a cold backup, because SeaweedFS did not list its bucket yet and the start gave up. It now asks again. (#420)
+- The nightly analysis stays within its memory limit on installations with many state changes: DuckDB gets at most 1 GiB there (`XOMTRA_ANALYSIS_DUCKDB_MEMORY_LIMIT`) instead of 2 GB, and the entity profile is computed for one eighth of the entities at a time. (#427)
+- Docker compose: the container of the Dagster daemon no longer collects zombie processes, about one per run. `docker compose up -d` with the new `compose.yaml` recreates the container; a restart alone is not enough. (#458)
+
+### Security
+
+- The age of the analysis in `data_freshness` and `get_brief` is the oldest of the last runs of correlations and of anomalies with change points, so a failed part keeps the warning; anomalies record their run also when switched off. The start profiles get a rule that tells the assistant to mention out-of-date data (ADR 135). (#403)
+- The admin GUI treats a page whose view no role wrapper set as a page of a user who is not an admin (fail closed): only the route wrapper marks a view as admin, from the role. (#403)
+- Docker: a hot backup made with the guide was readable by every user of the machine, including the file with all keys. The new block keeps it private. Make existing hot backups private with `chmod 700 ~/xomtra-backup ~/xomtra-backup/*`; if other people have accounts on the machine, treat the keys in them as known. (#420)
+- Confirming a drop of the findings is an action of the administrator role in the admin GUI only, never over MCP. It is written to the audit log as `admin:drop_acknowledge` before it is stored (ADR 165). (#447)
+- Findings kept after an unexpected zero are read only through the views of the role, and the limit of 7 days is part of the view `catalog_finding`, so it also holds in `query_sql` (ADR 165). (#464)
+
 ## [0.18.1] - 2026-12-24
 
 ### Security
@@ -1238,7 +1287,9 @@ with Entra ID as before.
 - Role `HAmmond.Reader` no longer sees state attributes; audit records are kept for
   90 days (`AUDIT_RETENTION_DAYS`) (#17).
 
-[Unreleased]: https://github.com/xomtra/xomtra/compare/v0.18.1...HEAD
+[Unreleased]: https://github.com/xomtra/xomtra/compare/v0.19.1...HEAD
+[0.19.1]: https://github.com/xomtra/xomtra/compare/v0.19.0...v0.19.1
+[0.19.0]: https://github.com/xomtra/xomtra/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/xomtra/xomtra/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/xomtra/xomtra/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/xomtra/xomtra/compare/v0.16.0...v0.17.0

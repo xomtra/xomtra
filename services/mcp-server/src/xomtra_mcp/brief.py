@@ -37,12 +37,14 @@ def compose(
     period: str,
     last_run: datetime | None,
     now: datetime,
+    kept: bool = False,
     states_age: timedelta | None = None,
     states_beyond: bool = False,
     states_unknown: bool = False,
 ) -> list[str]:
     """Sentences of the briefing. ``findings`` is None when the role may not read the
-    findings or the analysis has not written any yet."""
+    findings or the analysis has not written any yet. ``kept``: the last analysis found
+    nothing without a reason, so earlier findings are shown (ADR 165)."""
     label = PERIOD_LABEL[period]
     counts = {t: n for t, n in counts.items() if t in NOUNS and n > 0}
     if findings is None:
@@ -54,13 +56,21 @@ def compose(
         parts = [_count(counts[t], *NOUNS[t]) for t in kinds]
         sentences = [f"In {label} the analysis found {_join(parts)}."]
         ranked = sorted(findings, key=lambda r: ORDER.get(str(r.get("finding_type")), 9))
-        sentences += [s for r in ranked[:MAX_FINDINGS] if (s := _finding(r))]
+        sentences += [
+            f"From an earlier analysis: {s}" if r.get("stale") else s
+            for r in ranked[:MAX_FINDINGS]
+            if (s := _finding(r))
+        ]
     # Warnings always fit (ADR 135 point 6): the voice assistant reads speech out whole.
     warnings: list[str] = []
     if last_run is not None and now - last_run > STALE_AFTER:
         days = max(1, round((now - last_run) / timedelta(days=1)))
         warnings.append(
             f"The last analysis ran {_count(days, 'day', 'days')} ago, so this may be out of date."
+        )
+    if kept:
+        warnings.append(
+            "Part of the last analysis unexpectedly found nothing, so something may be missing."
         )
     if states_age is not None:
         hours = max(1, round(states_age / timedelta(hours=1)))

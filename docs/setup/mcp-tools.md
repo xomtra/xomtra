@@ -190,7 +190,9 @@ first, then explained or unstable ones (`indirect`, `common_factor`, `same_area`
 last, each part by `|r|`.
 
 `entity_id` leads `related_entity_id` by `lag_hours`. `first_detected_at` stays from the
-first run that found the pair; every run replaces the findings of its window. A
+first run that found the pair; every run replaces the findings of its window. When a run
+finds none of a type without a reason, the earlier ones stay for at most 7 days with
+`stale: true` and `last_confirmed_at`, the last run that found them (ADR 165). A
 correlation is a hint to look at, not a cause.
 
 ```sh

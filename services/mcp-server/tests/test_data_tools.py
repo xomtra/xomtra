@@ -1,3 +1,4 @@
+import logging
 import os
 from pathlib import Path
 from typing import Any
@@ -233,6 +234,26 @@ async def test_query_sql_rejections_are_audited(data: DataAccess) -> None:
     assert big["truncated"] is True
     assert big["row_count"] == 1000
     assert audit.records[-1].row_count == 1000
+
+
+async def test_query_sql_error_keeps_the_source_value_out_of_the_log(
+    data: DataAccess, caplog: pytest.LogCaptureFixture
+) -> None:
+    """N467-1: the client is shown only the kind of a query error, and the value from the
+    data must not reach the server log either. The framework logs the traceback of an
+    unhandled tool error; the guard must not chain the DuckDB error, whose text repeats the
+    value (here the states 'on'/'home'/'away'), into it. Tested through the whole server."""
+    caplog.set_level(logging.DEBUG)
+    srv = server(data, READER)
+    with pytest.raises(ToolError):
+        # CAST fails on a non-numeric state; DuckDB's error text would repeat that value.
+        await call(srv, "query_sql", sql="SELECT CAST(state AS INTEGER) AS x FROM states")
+    logged = "\n".join(r.getMessage() + "\n" + (r.exc_text or "") for r in caplog.records)
+    # the DuckDB conversion error (which carries the value) must not be in any log record
+    for marker in ("Could not convert", "Conversion Error", "to INT32", "'on'", "'away'"):
+        assert marker not in logged, f"source value leaked to the log: {marker!r}"
+    # the kind, which we need for diagnosis, is logged by name
+    assert "ConversionException" in logged
 
 
 async def test_list_views(data: DataAccess) -> None:
