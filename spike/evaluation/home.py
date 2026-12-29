@@ -216,13 +216,18 @@ def place(names: Sequence[str]) -> Iterator[Place]:
         yield served(con, names)
 
 
-def served(con: duckdb.DuckDBPyConnection, names: Sequence[str]) -> Place:
+def served(
+    con: duckdb.DuckDBPyConnection,
+    names: Sequence[str],
+    data: Callable[[], str] | None = None,
+) -> Place:
+    """``data`` says which data they are, when they are too many to look at every row."""
     policy = Policy.parse(yaml.safe_load(BRANCHES))
-    data = DataAccess(con)
+    access = DataAccess(con)
     servers = {
         name: create_server(
             Settings(auth_mode="none", host="127.0.0.1", dev_roles=[f"evaluation.{name}"]),
-            data=data,
+            data=access,
             audit=MemoryAuditSink(),
             policy=policy,
             guidelines=Guidelines(None),
@@ -231,4 +236,4 @@ def served(con: duckdb.DuckDBPyConnection, names: Sequence[str]) -> Place:
         for name in names
     }
     about = {"version": version("xomtra-mcp"), "policy": sha(BRANCHES)}
-    return Place(servers, lambda: {**about, "data": fingerprint(con)})
+    return Place(servers, lambda: {**about, "data": data() if data else fingerprint(con)})

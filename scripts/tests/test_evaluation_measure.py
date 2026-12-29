@@ -43,7 +43,7 @@ def test_the_plan_is_the_one_of_the_decision() -> None:
 
 
 def test_the_limits_are_those_of_the_decisions() -> None:
-    """ADR 145 points 14 and 15, ADR 157 point 4. A new ADR changes this test with them."""
+    """ADR 145 points 14 and 15, ADR 157 point 4, ADR 163. A new ADR changes this test with them."""
     assert CRITERIA["reference"] == "8b4a28431299cb2202b9f4538941cd9fc047e685"
     assert WINDOWS == [365, 30]
     assert CRITERIA["correlations"] == {
@@ -65,7 +65,14 @@ def test_the_limits_are_those_of_the_decisions() -> None:
             "lag_error": 0.01,
         },
     }
-    assert CRITERIA["anomalies"] == {"pooled": 1.5, "upper": 2.0, "cell": 2.0, "recall_loss": 0.05}
+    assert CRITERIA["anomalies"] == {
+        "pooled": 1.5,
+        "upper": 2.0,
+        "cell": 2.0,
+        "cell_worse": ["rate", "count"],
+        "cell_cap": 3.0,
+        "recall_loss": 0.05,
+    }
 
 
 def test_shards_hold_every_household_once_and_keep_twins_together() -> None:
@@ -241,6 +248,84 @@ def test_a_loss_in_few_households_counts_by_its_upper_bound() -> None:
     names = [n for n in result if n.startswith("correlations-apartment-")]
     result[names[0]]["head"]["30"]["recall"] = [0.6, 1]  # mean loss 1 point, limit 2
     assert failed(result) == ["correlations, 30 days: recall worse than base by"]
+
+
+Counts = list[float]
+
+
+def cell(base: Counts, head: Counts) -> dict[str, Any]:
+    """The line of one cell of two households, half of the counts in each."""
+    result = scores()
+    for name, one in result.items():
+        if name.startswith("null-"):
+            one["base"]["false"] = one["head"]["false"] = [0, 1000.0]
+        if name.startswith("null-minimalist-20250707-"):
+            first = name.endswith("-1000")
+            for side, (false, weeks) in (("base", base), ("head", head)):
+                one[side]["false"] = [false if first else 0, weeks / 2]
+    lines = measure.judge(result, CRITERIA, WINDOWS, 200)
+    # the limits of all households hold: only the cell decides
+    assert all(x["ok"] for x in lines if x["metric"] != "false in minimalist-20250707")
+    (line,) = [x for x in lines if x["metric"] == "false in minimalist-20250707"]
+    return line
+
+
+@pytest.mark.parametrize(
+    ("base", "head", "ok", "warning"),
+    [  # the table of ADR 163 point 1
+        ([47, 2000], [47, 2000], True, True),
+        ([47, 2000], [42, 2000], True, True),
+        ([47, 2000], [48, 2000], False, False),
+        ([47, 2000], [55, 2400], False, False),  # a lower rate, but more false findings
+        ([47, 2000], [46, 1900], False, False),  # fewer false findings, but a higher rate
+        ([39, 2000], [41, 2000], False, False),
+        ([20, 2000], [38, 2000], True, False),
+        ([20, 2000], [40, 2000], True, False),  # exactly the limit
+        ([60, 2000], [60, 2000], True, True),  # exactly the cap
+        ([62, 2000], [62, 2000], False, False),
+        ([70, 2000], [62, 2000], False, False),  # better, but still above the cap
+    ],
+)
+def test_a_cell_fails_when_it_got_worse_or_is_above_the_cap(
+    base: Counts, head: Counts, ok: bool, warning: bool
+) -> None:
+    line = cell(base, head)
+    assert (line["ok"], line["warning"]) == (ok, warning)
+    assert line["false"] == [base[0], head[0]]
+    assert line["base"] == pytest.approx(100 * base[0] / base[1])
+
+
+def test_the_limits_of_all_households_apply_when_no_cell_got_worse() -> None:
+    result = scores()
+    for name, one in result.items():
+        if name.startswith("null-"):
+            one["base"]["false"] = one["head"]["false"] = [47, 2000.0]
+    assert failed(result) == [
+        "anomalies: false per 100 series-weeks",
+        "anomalies: its upper bound",
+    ]
+
+
+def test_a_cell_without_scanned_weeks_fails() -> None:
+    assert measure._judge_cell([1, 100], [0, 0], CRITERIA["anomalies"])["ok"] is False
+    assert measure._judge_cell([0, 0], [3, 100], CRITERIA["anomalies"])["ok"] is False
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+@pytest.mark.parametrize("place", range(4))
+def test_a_count_that_is_no_number_fails_the_cell_on_either_side(place: int, bad: float) -> None:
+    counts = [60.0, 2000.0, 47.0, 2000.0]  # above the limit and better than the base branch
+    assert measure._judge_cell(counts[:2], counts[2:], CRITERIA["anomalies"])["warning"]
+    counts[place] = bad
+    line = measure._judge_cell(counts[:2], counts[2:], CRITERIA["anomalies"])
+    assert (line["ok"], line["warning"]) == (False, False)
+
+
+def test_the_condition_of_a_cell_is_in_the_criteria() -> None:
+    limits = CRITERIA["anomalies"] | {"cell_worse": ["rate"]}
+    assert measure._judge_cell([47, 2000], [55, 2400], limits)["ok"]
+    limits = CRITERIA["anomalies"] | {"cell_cap": 4.0}
+    assert measure._judge_cell([62, 2000], [62, 2000], limits)["warning"]
 
 
 def test_anomalies_over_their_limits_fail() -> None:

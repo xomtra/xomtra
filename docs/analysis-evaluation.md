@@ -657,6 +657,49 @@ uv run python -m hacore.public.change_null --data /tmp/ideal \
   --criteria docs/evaluation/change-points-criteria.toml
 ```
 
+### False and lost correlations (ADR 165)
+
+The criteria of the corrected correlations are in
+[`evaluation/correlations-criteria.toml`](evaluation/correlations-criteria.toml) and are
+merged before the change they judge. `hacore.public.correlation_null` measures them:
+
+- **Pairs between houses.** A home of 16 channels from each of several IDEAL houses. Two
+  houses share neither the weather nor the dates, so an accepted pair of channels of two
+  houses is false. Their share of all accepted pairs must be **at most 2 %** and not above
+  the share before the change.
+- **The first hundred.** 24 synthetic homes of 460 series, like a large installation, with
+  known truth. **At least 90 %** of the true relations among the first 100 findings before
+  the change must stay accepted. How many of the 100 stay the same is only reported: the
+  corrected calculation accepts more pairs, so stronger ones take the places.
+- **Time and memory** (`hacore.synthetic.benchmark`, `hacore.synthetic.memory`): 1,000
+  series x 365 days in 5 minutes on 4 cores and with at most 1 GiB for the step, 2,000
+  series x 30 days with at most 512 MiB. The author of the change runs both and puts the
+  numbers into the pull request; `correlation_null` does not check them.
+
+When a criterion of the houses, of time or of memory is not met, the pull request is not
+merged; the first hundred then goes to the maintainer. The corrected calculation is not run
+on these seeds before the criteria are merged. The calculation before the change:
+
+| | Accepted | False | Share |
+|---|---|---|---|
+| Houses, 30 days, seeds 5000-5019 | 7,804 | 181 | 2.3 % |
+| Houses, 90 days, seeds 5100-5111 | 6,819 | 99 | 1.5 % |
+| First hundred, seeds 5200-5223 | 1,941 shown | 61 | 3.1 % |
+
+```sh
+criteria=docs/evaluation/correlations-criteria.toml
+# on the version before the change
+uv run python -m hacore.public.correlation_null houses --data /tmp/ideal \
+  --criteria $criteria --write houses.json
+uv run python -m hacore.public.correlation_null hundred --criteria $criteria --write hundred.json
+# on the changed version
+uv run python -m hacore.public.correlation_null houses --data /tmp/ideal \
+  --criteria $criteria --against houses.json
+uv run python -m hacore.public.correlation_null hundred --criteria $criteria --against hundred.json
+```
+
+A result keeps the criteria it was measured with and is refused with any others.
+
 ## History of the nightly runs (ADR 165)
 
 `catalog.analysis_run` holds only the last run. `catalog.analysis_history` keeps one row for

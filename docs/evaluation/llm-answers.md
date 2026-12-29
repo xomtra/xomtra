@@ -1,6 +1,6 @@
 # Evaluation of the answers of a language model
 
-Status: **criteria frozen, only the pilot is measured yet.** ADR 138 (accepted 2026-12-23) decides the
+Status: **measured for the gate of the spike, E-HA is still open.** ADR 138 (accepted 2026-12-23) decides the
 method and the thresholds, ADR 166 (accepted 2026-12-24) that the gate of the spike is
 measured on synthetic data for the backup server and the CMDB. The criteria are in
 [`llm-answers-criteria.yaml`](llm-answers-criteria.yaml), the code is in
@@ -173,34 +173,53 @@ only for the right refusals.
 | 51946968815 | E-HA | A2 | 15 | 71 % (14) | 45 to 98 % | 3 | 5.5 | 0.033 |
 | 51946968815 | E-HA | A3 | 15 | 29 % (12) | 0 to 65 % | 3 | 5.5 | 0.044 |
 
+Test runs on 2026-12-28, commit `faf516c`, `claude-haiku-5-5` with medium effort, 36 questions three
+times each, both valid, each started once. Verified on synthetic data only. The threshold is a lower
+bound of 60 %, and both meet it.
+
+| Run | Set | Branch | Answers | Accuracy | 95 % interval | Bootstrap | Calls (median) | Seconds (median) | USD |
+|---|---|---|---|---|---|---|---|---|---|
+| 52327853006 | E-CV | A3 | 108 | 94.3 % | 90.0 to 98.6 % | 89.9 to 98.1 % | 7 | 6.1 | 0.128 |
+| 52338673684 | E-CMDB | A3 | 108 | 89.5 % | 80.8 to 98.2 % | 81.0 to 97.0 % | 9 | 7.0 | 0.153 |
+
+| Set | Part of the author | Part of the other session | Right refusals | Invented answers | Limit reached |
+|---|---|---|---|---|---|
+| E-CV | 92.8 % | 97.2 % | 88.9 % | 0 % | 1.9 % |
+| E-CMDB | 89.9 % | 88.9 % | 88.9 % | 0 % | 2.8 % |
+
+No part of the other session is 20 points or more below the rest. Near 100 % the interval is too
+optimistic (see "Interval"); both lower bounds are far from the threshold. The pilot and the test
+runs cost 0.43 of the 5 USD.
+
 ### Attempts on synthetic data
 
 Each attempt is the whole chain on its own seed, once without and once with the errors of another
 session. Seed and salt are published after the last measurement of an attempt; with them anybody
-gets the published fingerprints again, from the commit of the attempt. No model was asked in either
-attempt. All data are synthetic.
+gets the published fingerprints again, from the commit of the attempt. A model was asked only in
+attempt 3 (the test runs above). All data are synthetic.
 
-| | Attempt 1 | Attempt 2 |
-|---|---|---|
-| Date | 2026-12-26 | 2026-12-27 |
-| Commit | `70d54bc` | `8831ef8` |
-| Seed | `4363388865669748144` | `1960366401077954777` |
-| Salt | `5bd2e0806b1db58544963a901094c839a096740d9e6b22be1d8a47b3664cb956` | `419e7c614576a172aff092d59f438bf873b88e454e96696d3c1d9b90338ae6ee` |
-| Result | **not met** | **not met** |
-| Ingest, 100 % needed (without, with) | 13833 of 13833, 13832 of 13832 | 13870 of 13870, **13873 of 13874** |
-| Links, precision, part of the author (without, with) | 161 of 161, 81 of 81 | 168 of 168, 88 of 88 |
-| Links, completeness, part of the author (without) | 161 of 180 | 168 of 180 |
-| Links, precision, other part | 40 of 40 | 40 of 40 |
-| Differences, precision and completeness, part of the author | 60 of 60, 60 of 60 | 60 of 60, 60 of 60 |
-| Differences, precision, other part, 95 % needed | **80 of 91** | 60 of 60 |
-| Differences, completeness, other part | 80 of 80 | 60 of 60 |
-| Other checks that failed, all with the other part | reconciliation in the other part, states of the applications, counts of the answers | each night brought everything, every row is the one of its source, ingest of each source alone |
-| Cause | the rule of the links: spaces inside a value, a retired server of the same name (#453) | the imitation of the CMDB: its database rewrote the notation of an address, and the check compared with the notation before that |
+| | Attempt 1 | Attempt 2 | Attempt 3 |
+|---|---|---|---|
+| Date | 2026-12-26 | 2026-12-27 | 2026-12-28 |
+| Commit | `70d54bc` | `8831ef8` | `faf516c` |
+| Seed | `4363388865669748144` | `1960366401077954777` | `8595099505878516685` |
+| Salt | `5bd2e0806b1db58544963a901094c839a096740d9e6b22be1d8a47b3664cb956` | `419e7c614576a172aff092d59f438bf873b88e454e96696d3c1d9b90338ae6ee` | `127145c6a964279abdc81b3946f51a3f02c7a6ab5086904970eb021959a4ef4a` |
+| Fingerprints published in | #452 | #455 | #461 |
+| Result | **not met** | **not met** | **met** |
+| Ingest, 100 % needed (without, with) | 13833 of 13833, 13832 of 13832 | 13870 of 13870, **13873 of 13874** | 13845 of 13845, 13843 of 13843 |
+| Links, precision, part of the author (without, with) | 161 of 161, 81 of 81 | 168 of 168, 88 of 88 | 164 of 164, 84 of 84 |
+| Links, completeness, part of the author (without) | 161 of 180 | 168 of 180 | 164 of 180 |
+| Links, precision, other part | 40 of 40 | 40 of 40 | 40 of 40 |
+| Differences, precision and completeness, part of the author | 60 of 60, 60 of 60 | 60 of 60, 60 of 60 | 60 of 60, 60 of 60 |
+| Differences, precision, other part, 95 % needed | **80 of 91** | 60 of 60 | 100 of 100 |
+| Differences, completeness, other part | 80 of 80 | 60 of 60 | 100 of 100 |
+| Other checks that failed, all with the other part | reconciliation in the other part, states of the applications, counts of the answers | each night brought everything, every row is the one of its source, ingest of each source alone | none |
+| Cause | the rule of the links: spaces inside a value, a retired server of the same name (#453) | the imitation of the CMDB: its database rewrote the notation of an address, and the check compared with the notation before that | not applicable |
 
-After attempt 2 one more is left. The errors of both attempts are development tests now, a new
-attempt gets new ones.
+Attempt 3 was the last one allowed. The errors of attempts 1 and 2 are development tests now, attempt 3
+got new ones.
 
-What a next attempt cannot show: the description for the author of those errors was made more
+What attempt 3 does not show: the description for the author of those errors was made more
 exact after each attempt, so some cases are left out of them, such as a client without an address
 or a value that many servers share. A pair of the same full name with another address is linked
 here and the address reported; the draft for the common core (ADR 152) leaves it to a person.

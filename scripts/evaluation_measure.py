@@ -249,9 +249,8 @@ def judge(
 
     def line(where: str, metric: str, value: float, limit: float, **more: Any) -> None:
         good = bool(np.isfinite(value)) and value <= limit
-        out.append(
-            {"where": where, "metric": metric, "value": value, "limit": limit, "ok": good, **more}
-        )
+        row = {"where": where, "metric": metric, "value": value, "limit": limit, "ok": good}
+        out.append(row | more)
 
     names = [n for n in scores if n.startswith("correlations-")]
     weights = _resamples([n.split("-")[1] for n in names], resamples)
@@ -276,9 +275,33 @@ def judge(
     return out
 
 
+def _judge_cell(base: Any, head: Any, limits: Mapping[str, Any]) -> dict[str, Any]:
+    """ADR 163 points 1 to 3: a cell above the limit fails when the head made it worse, above
+    the cap always; otherwise it is a warning. The counts are compared, nothing is rounded."""
+    (base_false, base_weeks), (false, weeks) = base, head
+    worse = {
+        # without scanned weeks in the base branch there is nothing to be as good as
+        "rate": not base_weeks or false * base_weeks > base_false * weeks,
+        "count": false > base_false,
+    }
+    above = not 100 * false <= limits["cell"] * weeks
+    capped = not 100 * false <= limits["cell_cap"] * weeks
+    # a comparison with NaN is false, so no number would be no worse
+    known = bool(np.all(np.isfinite([base_false, base_weeks, false, weeks]))) and bool(weeks)
+    fails = not known or capped or (above and any(worse[by] for by in limits["cell_worse"]))
+    return {
+        "value": 100 * float(false / weeks) if weeks else float("nan"),
+        "limit": limits["cell"],
+        "ok": not fails,
+        "warning": bool(above) and not fails,
+        "base": 100 * float(base_false / base_weeks) if base_weeks else None,
+        "false": [float(base_false), float(false)],
+    }
+
+
 def _anomalies(
     scores: Mapping[str, Any],
-    limits: Mapping[str, float],
+    limits: Mapping[str, Any],
     resamples: int,
     line: Callable[..., None],
 ) -> None:
@@ -291,9 +314,10 @@ def _anomalies(
     line(where, "false per 100 series-weeks", float(head[0]), limits["pooled"], base=float(base[0]))
     line(where, "its upper bound", _interval(head)[1], limits["upper"], interval=_interval(head))
     for cell in sorted(set(cells)):
-        only = np.array([[c == cell for c in cells]], dtype=float)
-        rate = [100 * float(_rates(only, p)[0]) for p in pairs]
-        line(where, f"false in {cell}", rate[1], limits["cell"], base=rate[0])
+        base_cell, head_cell = (
+            np.sum([x for x, c in zip(p, cells, strict=True) if c == cell], 0) for p in pairs
+        )
+        line(where, f"false in {cell}", **_judge_cell(base_cell, head_cell, limits))
     found = {side: Counter[str]() for side in SIDES}
     all_: Counter[str] = Counter()
     for name in (n for n in scores if n.startswith("planted-")):
@@ -358,6 +382,12 @@ def main(argv: list[str]) -> int:
     for x in lines:
         state = "ok  " if x["ok"] else "FAIL"
         print(f"{state} {x['where']}: {x['metric']} {x['value']:.4f} (limit {x['limit']})")
+        if x.get("warning"):
+            print(
+                f"::warning::evaluation: {x['metric']} is {x['value']:.2f} per 100 series-weeks, "
+                f"above {x['limit']} but not worse than the base branch ({x['base']:.2f}): name it "
+                "with the results of the change (ADR 163)"
+            )
     return 0 if result["passed"] else 1
 
 

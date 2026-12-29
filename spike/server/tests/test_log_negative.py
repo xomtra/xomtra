@@ -43,6 +43,12 @@ TOOLS: dict[str, dict[str, Any]] = {
     "get_reconciliation": {},
     "get_application_backup": {},
 }
+# What of the data is in a good answer; the tools that describe tell of columns only.
+TOLD = {
+    "query_sql": MARK,
+    "get_reconciliation": '"ci_id":"CI0',
+    "get_application_backup": '"app_id":"APP0',
+}
 FAILING = [
     "display_name::INTEGER",
     "display_name::TIMESTAMPTZ",
@@ -190,5 +196,9 @@ async def test_a_good_answer_is_not_in_the_log(
     arguments = {"sql": f"SELECT display_name {HERE}"} if tool == "query_sql" else TOOLS[tool]
     failed, told = await ask(lake, tool, arguments)
     assert not failed
-    assert MARK in told or tool != "query_sql"
-    assert MARK not in log.text()
+    text = log.text()
+    if tool in TOLD:
+        value = TOLD[tool].rsplit('"', 1)[-1]
+        assert TOLD[tool] in told
+        assert value not in text
+    assert MARK not in text
