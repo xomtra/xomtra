@@ -18,6 +18,7 @@ paths = [
   "packages/hacore/src/hacore/edition.py",
   "packages/hacore/src/hacore/exclusions.py",
   "packages/hacore/src/hacore/findings.py",
+  "packages/hacore/src/hacore/kept.py",
   "packages/hacore/src/hacore/memory.py",
   "packages/hacore/src/hacore/pack.py",
   "packages/hacore/src/hacore/rules/*",
