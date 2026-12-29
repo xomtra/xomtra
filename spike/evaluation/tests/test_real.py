@@ -1,9 +1,10 @@
 """The test run of E-HA, with the synthetic home in the place of the real copy. Nothing is paid."""
 
 import json
+import os
 import re
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -11,15 +12,19 @@ from typing import Any
 import duckdb
 import pytest
 
+from hacore.lake import LakeSettings
 from spike.evaluation import home, home_questions, real, real_run
 from spike.evaluation.budget import NANO, Ledger
-from spike.evaluation.harness import Request, Response, RunInvalid
+from spike.evaluation.harness import Request, Response, RunInvalid, branches
 from spike.evaluation.questions import COUNTED, Question, fingerprints
 from spike.evaluation.runner import Setup, run
 from spike.evaluation.tests.test_runner import PRICE, Oracle
 from spike.evaluation.tests.test_trial import FROZEN
 from xomtra_mcp.data import VIEWS
 
+SETTINGS = LakeSettings(
+    pg_host="h", pg_db="d", pg_user="u", pg_password="p", local_data_path="/data"
+)
 type Command = Callable[..., int]
 CONSENT: dict[str, Any] = {
     "source": "E-HA",
@@ -33,8 +38,13 @@ CONSENT: dict[str, Any] = {
 
 
 @pytest.fixture(autouse=True)
-def not_in_a_ci(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("CI", raising=False)  # these tests run in one
+def on_a_computer(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Of an owner whose files are for them alone; these tests run in a CI."""
+    for name in ("CI", "GITHUB_ACTIONS"):
+        monkeypatch.delenv(name, raising=False)
+    before = os.umask(0o077)
+    yield
+    os.umask(before)
 
 
 def whole() -> list[Question]:
@@ -54,6 +64,7 @@ def made(tmp_path_factory: pytest.TempPathFactory) -> Path:
     path = tmp_path_factory.mktemp("copy") / "home.duckdb"
     with home.lake(home.household()) as con:
         real_run.copy(con, path)
+    path.chmod(0o600)
     return path
 
 
@@ -236,7 +247,7 @@ def test_an_error_of_the_lake_shows_no_password(
         raise duckdb.IOException("password=synthetic-secret")
 
     monkeypatch.setattr(real_run, "connect", away)
-    monkeypatch.setattr("hacore.lake.LakeSettings.from_env", lambda: None)
+    monkeypatch.setattr("hacore.lake.LakeSettings.from_env", lambda: SETTINGS)
     assert real_run.main(["snapshot", "--out", str(tmp_path / "copy")]) == 2
     assert capsys.readouterr().err == "failed: IOException\n"
     assert not (tmp_path / "copy").exists()
@@ -245,12 +256,13 @@ def test_an_error_of_the_lake_shows_no_password(
 def test_the_copy_is_for_its_owner_alone(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr("hacore.lake.LakeSettings.from_env", lambda: None)
+    monkeypatch.setattr("hacore.lake.LakeSettings.from_env", lambda: SETTINGS)
     monkeypatch.setattr(real_run, "connect", lambda *_, **__: home.lake(home.household()))
     (tmp_path / "clone/.git").mkdir(parents=True)
     assert real_run.main(["snapshot", "--out", str(tmp_path / "clone/copy")]) == 2
     assert "outside of every git repository" in capsys.readouterr().err
     path = tmp_path / "copy"
+    os.umask(0o022)
     assert real_run.main(["snapshot", "--out", str(path)]) == 0
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     before = path.read_bytes()
@@ -303,12 +315,37 @@ def test_an_answer_the_branches_do_not_see(made: Path) -> None:
 
 
 def test_the_copy_is_the_lake(made: Path) -> None:
+    """Without the one person, whom no branch sees."""
     with home.lake(home.household()) as lake, real.opened(made) as con:
         for view in VIEWS.values():
-            count = f"SELECT count(*) FROM lake.{view.source}"
-            assert con.execute(count).fetchall() == lake.execute(count).fetchall()
+            rows = f"SELECT count(*) FROM lake.{view.source}"
+            seen = " AND ".join(
+                f"{c} IS DISTINCT FROM 'person.resident'" for c in view.entity_columns
+            )
+            assert con.execute(rows).fetchall() == lake.execute(f"{rows} WHERE {seen}").fetchall()
         with pytest.raises(duckdb.Error):
             con.execute("DELETE FROM lake.silver.states")
+
+
+def test_no_entity_that_every_branch_hides(tmp_path: Path) -> None:
+    assert not any(grant.allow_entities for grant in branches().values())  # else copy needs it
+    path = tmp_path / "copy"
+    with home.lake(home.household()) as con:
+        (found,) = con.execute("SELECT count(*) FROM lake.catalog.finding").fetchall()[0]
+        assert found
+        con.execute(
+            "UPDATE lake.catalog.finding SET related_entity_id = NULL, "
+            "entity_group = ['lock.secret', 'light.living'], related_group = NULL"
+        )
+        con.execute("UPDATE lake.catalog.finding_weekly SET related_entity_id = 'lock.secret'")
+        real_run.copy(con, path)
+    assert b"lock.secret" not in path.read_bytes()
+    assert b"person.resident" not in path.read_bytes()
+    with real.opened(path) as con:
+        rows = con.execute("SELECT DISTINCT entity_group, related_group FROM lake.catalog.finding")
+        assert rows.fetchall() == [(["light.living"], None)]
+        weekly = con.execute("SELECT count(*) FROM lake.catalog.finding_weekly").fetchall()
+        assert weekly == [(0,)]
 
 
 async def test_only_e_ha_and_both_branches(made: Path, tmp_path: Path) -> None:

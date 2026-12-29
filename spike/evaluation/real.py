@@ -3,6 +3,8 @@
 The command is in ``real_run``.
 """
 
+import os
+import stat
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -20,7 +22,7 @@ from spike.evaluation.criteria import Criteria
 from spike.evaluation.development import Generated
 from spike.evaluation.harness import RunInvalid, branches
 from spike.evaluation.home import Place, not_installed, scratch, served
-from spike.evaluation.questions import CANNOT, Question, fingerprints
+from spike.evaluation.questions import CANNOT, Question, check_set, fingerprints
 from xomtra_mcp.data import VIEWS, lockdown
 
 SOURCE = "E-HA"
@@ -31,7 +33,9 @@ Words = Annotated[str, Field(min_length=1)]
 class Consent(BaseModel):
     """The word of the owner that data of this source may go to the provider (ADR 138, part D)."""
 
-    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    model_config = ConfigDict(
+        extra="forbid", hide_input_in_errors=True, strict=True, str_strip_whitespace=True
+    )
 
     source: Literal["E-HA"]
     installation: Literal[True]  # a copy of the installation of the owner may be used
@@ -53,32 +57,75 @@ class Real:
     consent: Consent = field(repr=False)
 
 
+def not_in_a_ci() -> None:
+    if os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"):
+        raise RunInvalid("real data are never used in a CI")
+
+
+def private(path: Path) -> bytes:
+    """What is in a file nobody else can read. Without waiting for a pipe."""
+    with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as file:
+        only_owner(os.fstat(file.fileno()))
+        return file.read()
+
+
+def only_owner(found: os.stat_result) -> None:
+    if not stat.S_ISREG(found.st_mode) or found.st_mode & 0o077:
+        raise RunInvalid("every file of a run must be a plain file with the mode 0600")
+
+
+def places(error: ValidationError) -> list[str]:
+    """Where it is wrong, not what is there: people paste an error to others.
+
+    The name of a field that does not belong there is a text of the owner."""
+    found = []
+    for e in error.errors():
+        known = e["loc"][:-1] if e["type"] == "extra_forbidden" else e["loc"]
+        found.append(f"{'.'.join(map(str, known)) or 'the file'} ({e['type']})")
+    return found[:5]
+
+
 def read_questions(path: Path) -> list[Question]:
     try:
-        return TypeAdapter(list[Question]).validate_json(path.read_bytes())
+        return TypeAdapter(list[Question]).validate_json(private(path))
     except ValidationError as error:
-        # Where it is wrong, not what is there: people paste an error to others.
-        found = [f"{'.'.join(map(str, e['loc']))} ({e['type']})" for e in error.errors()]
-        raise RunInvalid(f"the questions cannot be read: {'; '.join(found[:5])}") from None
+        raise RunInvalid(f"the questions cannot be read: {'; '.join(places(error))}") from None
 
 
-def read_consent(path: Path, criteria: Criteria) -> Consent:
+def read_consent(path: Path) -> Consent:
     try:
-        found = Consent.model_validate_json(path.read_bytes())
+        return Consent.model_validate_json(private(path))
     except ValidationError as error:
-        names = sorted({".".join(map(str, e["loc"])) or "the file" for e in error.errors()})
-        raise RunInvalid(f"no valid consent: {', '.join(names)}") from None
-    if found.model != criteria.model.id or found.given > date.today():
-        raise RunInvalid("the consent is for another model or for a day to come")
-    return found
+        raise RunInvalid(f"no valid consent: {'; '.join(places(error))}") from None
+
+
+def numbered(questions: Sequence[Question]) -> list[Question]:
+    """The same set with numbers for its names, so that what is wrong can be shown."""
+    ids = [q.id for q in questions]
+    clusters = [q.cluster for q in questions]
+    return [
+        q.model_copy(
+            update={
+                "id": f"question {ids.index(q.id) + 1}",
+                "cluster": f"the cluster of question {clusters.index(q.cluster) + 1}",
+            }
+        )
+        for q in questions
+    ]
 
 
 def generated(real: Real, criteria: Criteria) -> Generated:
+    """The set, after everything a run over real data needs. The runner comes through here."""
     if criteria.state != "frozen":
         raise RunInvalid("a test run needs frozen criteria")
+    if real.consent.model != criteria.model.id or real.consent.given > date.today():
+        raise RunInvalid("the consent is for another model or for a day to come")
+    not_in_a_ci()
     found = read_questions(real.questions)
     if fingerprints(found, real.salt) != real.published.get(SOURCE):
         raise RunInvalid("the set is not the one whose fingerprint was published")
+    if wrong := check_set(numbered(found), criteria, test=True):
+        raise RunInvalid("; ".join(wrong))
     return Generated(found, None)
 
 
@@ -90,6 +137,7 @@ def digest(path: Path) -> str:
 @contextmanager
 def opened(snapshot: Path) -> Iterator[duckdb.DuckDBPyConnection]:
     """The copy, only to read. The files of large queries go to a folder that is deleted."""
+    only_owner(snapshot.stat())
     with (
         scratch() as folder,
         duckdb.connect(config={"temp_directory": folder}) as con,

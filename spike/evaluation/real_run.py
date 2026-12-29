@@ -21,7 +21,7 @@ import os
 import secrets
 import sys
 from collections.abc import Sequence
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -32,10 +32,21 @@ from spike.evaluation.anthropic_api import Haiku, read_key
 from spike.evaluation.budget import BudgetExceeded, Ledger
 from spike.evaluation.criteria import Criteria, load
 from spike.evaluation.harness import RunInvalid, branches
+from spike.evaluation.home import scratch
 from spike.evaluation.measure import PUBLISHED, Nobody, silenced
 from spike.evaluation.pilot import as_ctrl_c, commit, new, outside
 from spike.evaluation.questions import check_set, fingerprints
-from spike.evaluation.real import SOURCE, Real, opened, read_consent, read_questions, unseen
+from spike.evaluation.real import (
+    SOURCE,
+    Real,
+    not_in_a_ci,
+    numbered,
+    opened,
+    private,
+    read_consent,
+    read_questions,
+    unseen,
+)
 from spike.evaluation.runner import Answer, Setup, check, dumps, run
 from spike.evaluation.trial import public
 from xomtra_mcp.data import VIEWS
@@ -43,11 +54,6 @@ from xomtra_mcp.data import VIEWS
 # What the server reads, and nothing else of the lake.
 TABLES = sorted({view.source for view in VIEWS.values()} | {"catalog.analysis_run"})
 SALT_BYTES = 32
-
-
-def not_in_a_ci() -> None:
-    if os.environ.get("CI"):
-        raise RunInvalid("real data are never used in a CI")
 
 
 def snapshot(out: Path) -> None:
@@ -62,8 +68,11 @@ def snapshot(out: Path) -> None:
         raise RunInvalid(str(error)) from None
     before = os.umask(0o077)  # DuckDB makes the file, for its owner alone
     try:
-        with connect(settings, read_only=True) as con:
-            copy(con, target)
+        with scratch() as folder:
+            # DuckDB would put what does not fit into the memory into the current folder.
+            spill = settings.temp_directory or folder
+            with connect(replace(settings, temp_directory=spill), read_only=True) as con:
+                copy(con, target)
     except BaseException:
         target.unlink(missing_ok=True)
         raise
@@ -72,17 +81,33 @@ def snapshot(out: Path) -> None:
 
 
 def copy(con: duckdb.DuckDBPyConnection, target: Path) -> None:
-    """A column that every branch hides stays empty: the answers could not use it."""
-    hidden = frozenset.intersection(*(grant.hide_columns for grant in branches().values()))
-    empty = {(VIEWS[view].source, column) for view, column in hidden}
+    """What every branch hides stays out, since no answer could use it: the entities, also in
+    lists, and the values of the columns."""
+    grants = branches().values()
+    hidden = frozenset.intersection(*(grant.hide_columns for grant in grants))
+    denied = sorted(frozenset.intersection(*(grant.deny_entities for grant in grants)))
+    others = " AND ".join(f"coalesce(NOT {{0}} GLOB {sql_literal(p)}, TRUE)" for p in denied)
+    kept: dict[str, list[str]] = {table: ["TRUE"] for table in TABLES}
+    changed: dict[str, list[str]] = {table: [] for table in TABLES}
+    changed["catalog.analysis_run"].append("NULL AS ungrouped")  # entities; not read
+    for view in VIEWS.values():
+        kept[view.source] += [others.format(column) for column in view.entity_columns]
+        changed[view.source] += [
+            f"list_filter({column}, lambda x: {others.format('x')}) AS {column}"
+            for column in view.entity_lists
+        ]
+    for name, column in sorted(hidden):
+        changed[VIEWS[name].source].append(f"NULL AS {column}")
     con.execute(f"ATTACH {sql_literal(str(target))} AS copy")
     con.execute("BEGIN")  # one state of the lake, also when a nightly job runs
     for schema in sorted({table.partition(".")[0] for table in TABLES}):
         con.execute(f"CREATE SCHEMA copy.{schema}")
     for table in TABLES:
-        nothing = ", ".join(f"NULL AS {column}" for name, column in sorted(empty) if name == table)
-        columns = f"* REPLACE ({nothing})" if nothing else "*"
-        con.execute(f"CREATE TABLE copy.{table} AS SELECT {columns} FROM lake.{table}")  # noqa: S608 (fixed)
+        columns = f"* REPLACE ({', '.join(changed[table])})" if changed[table] else "*"
+        con.execute(
+            f"CREATE TABLE copy.{table} AS SELECT {columns} FROM lake.{table} "  # noqa: S608 (fixed)
+            f"WHERE {' AND '.join(kept[table])}"
+        )
     con.execute("COMMIT")
     con.execute("DETACH copy")
 
@@ -90,12 +115,13 @@ def copy(con: duckdb.DuckDBPyConnection, target: Path) -> None:
 def seal(given: argparse.Namespace, criteria: Criteria) -> None:
     """Once for the set, before the first run."""
     found = read_questions(outside(given.questions))
-    wrong = check_set(found, criteria, test=True)
+    wrong = check_set(numbered(found), criteria, test=True)
     if {q.source for q in found} != {SOURCE}:
         wrong.append("the set is of another source")
     with opened(outside(given.snapshot)) as con:
         wrong += [
-            f"{name}: its answer names what the branches do not see" for name in unseen(found, con)
+            f"{name}: its answer names what the branches do not see"
+            for name in unseen(numbered(found), con)
         ]
     if wrong:
         raise RunInvalid("; ".join(wrong))
@@ -107,7 +133,7 @@ def seal(given: argparse.Namespace, criteria: Criteria) -> None:
 
 async def measure(given: argparse.Namespace, criteria: Criteria) -> dict[str, Any] | str:
     try:
-        salt = bytes.fromhex(outside(given.salt).read_text("ascii").strip())
+        salt = bytes.fromhex(private(outside(given.salt)).decode("ascii").strip())
         published = json.loads(PUBLISHED.read_text("utf-8"))
     except ValueError:
         raise RunInvalid("the salt or the published fingerprints cannot be read") from None
@@ -116,7 +142,7 @@ async def measure(given: argparse.Namespace, criteria: Criteria) -> dict[str, An
         outside(given.snapshot),
         salt,
         published,
-        read_consent(outside(given.consent), criteria),
+        read_consent(outside(given.consent)),
     )
     price, times = criteria.repetitions.price_per_answer_usd, criteria.repetitions.chosen
     if price is None or times is None:

@@ -74,11 +74,13 @@ said, and, one JSON a line, `answers.jsonl`, which is there after a stopped run 
 ## The test run of E-HA
 
 It asks about a copy of real data, so it runs on the computer of its owner and never in a CI
-(ADR 138, parts B and D). No file of it may lie in a git repository. The owner writes 35 questions,
+(ADR 138, parts B and D). No file of it may lie in a git repository, and each needs the mode 0600.
+The copy is made without the consent, which is for sending: it leaves the computer only with `run`.
+The owner writes 35 questions,
 at least 5 of each type 1 to 7, with answers read in Home Assistant and with absolute dates.
 
 1. `python -m spike.evaluation.real_run snapshot --out FILE` copies what the server reads of the
-   lake, without the columns every branch hides. It opens the lake only to read, with the settings
+   lake, without the columns and the entities every branch hides. It opens the lake only to read, with the settings
    of the instance in the environment. The run itself refuses every `XOMTRA_*` variable: use
    another shell for it.
 2. `... seal --questions FILE --snapshot FILE --salt FILE` checks the set, makes the salt and shows
