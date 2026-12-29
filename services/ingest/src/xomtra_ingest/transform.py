@@ -8,8 +8,10 @@ gateway is built here from the same environment variables as the rest of xomtra:
 * state: a Postgres database (``XOMTRA_SQLMESH_PG_DB``), not the lake, so that SQLMesh
   bookkeeping never mixes with data and survives a rebuild of the lake.
 
-SQLMesh writes values into ``ATTACH``/``CREATE SECRET`` statements without escaping, so
-the catalog DSN is a percent-encoded URI and secret values are pre-escaped here.
+SQLMesh writes values into ``ATTACH``/``CREATE SECRET`` statements without escaping, so the
+catalog credentials and data path are kept in DuckDB secrets (``_catalog_secrets``) rather
+than in the ``ATTACH`` command, and every secret value is pre-escaped here. That keeps the
+catalog password out of the ``ATTACH`` command and out of any error that repeats it (N467-6).
 """
 
 from __future__ import annotations
@@ -20,7 +22,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
 
 from sqlmesh import Context
 from sqlmesh.core.config import (
@@ -34,7 +35,7 @@ from sqlmesh.core.config.connection import DuckDBAttachOptions
 from sqlmesh.utils import CompletionStatus
 
 from hacore import memory
-from hacore.lake import LAKE_ALIAS, LakeSettings
+from hacore.lake import CATALOG_SECRET_NAME, LAKE_ALIAS, LAKE_SECRET_NAME, LakeSettings
 from xomtra_ingest.settings import IngestSettings
 
 logger = logging.getLogger(__name__)
@@ -46,13 +47,6 @@ INCREMENTAL_MODELS = ("silver.states", "silver.statistics")
 
 def _escape(value: str) -> str:
     return value.replace("'", "''")
-
-
-def catalog_uri(settings: LakeSettings) -> str:
-    user = quote(settings.pg_user, safe="")
-    password = quote(settings.pg_password, safe="")
-    db = quote(settings.pg_db, safe="")
-    return f"postgres:postgresql://{user}:{password}@{settings.pg_host}:{settings.pg_port}/{db}"
 
 
 def _connector_config(
@@ -67,16 +61,39 @@ def _connector_config(
     return {k: str(v).lower() if isinstance(v, bool) else str(v) for k, v in config.items()}
 
 
+def _catalog_secrets(settings: LakeSettings) -> dict[str, dict[str, str]]:
+    """Postgres catalog credentials and the DuckLake data path kept in DuckDB secrets, so
+    they stay out of the ``ATTACH`` command and out of any error that repeats it (N467-6;
+    the same shape as :func:`hacore.lake.catalog_secret_sql`). SQLMesh wraps every value in
+    single quotes without escaping, so values are pre-escaped here. The error of a catalog
+    outage then reads ``Unable to connect to Postgres at ""`` instead of the DSN."""
+    return {
+        CATALOG_SECRET_NAME: {
+            "type": "postgres",
+            "host": _escape(settings.pg_host),
+            "port": str(settings.pg_port),
+            "database": _escape(settings.pg_db),
+            "user": _escape(settings.pg_user),
+            "password": _escape(settings.pg_password),
+        },
+        LAKE_SECRET_NAME: {
+            "type": "ducklake",
+            "metadata_path": "",
+            "data_path": _escape(settings.data_path),
+            "metadata_parameters": f"{{TYPE=postgres, SECRET={CATALOG_SECRET_NAME}}}",
+        },
+    }
+
+
 def lake_connection(settings: LakeSettings) -> DuckDBConnectionConfig:
-    secrets: dict[str, dict[str, str]] = {}
+    secrets = _catalog_secrets(settings)
     if not settings.is_local:
         secrets["xomtra_s3"] = _s3_secret(settings)
     return DuckDBConnectionConfig(
         catalogs={
             LAKE_ALIAS: DuckDBAttachOptions(
                 type="ducklake",
-                path=catalog_uri(settings),
-                data_path=_escape(settings.data_path),
+                path=LAKE_SECRET_NAME,
                 data_inlining_row_limit=0,
             )
         },

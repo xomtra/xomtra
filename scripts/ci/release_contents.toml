@@ -228,6 +228,7 @@ files = [
   "hacore/ha_instance.py",
   "hacore/history.py",
   "hacore/ingest.py",
+  "hacore/kept.py",
   "hacore/lake.py",
   "hacore/maintenance.py",
   "hacore/memory.py",

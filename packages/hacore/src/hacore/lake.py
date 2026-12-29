@@ -37,16 +37,15 @@ REQUIRED_EXTENSIONS = ("ducklake", "postgres", "httpfs")
 # httpfs is only loaded when the data files are in object storage.
 OBJECT_STORAGE_EXTENSIONS = ("httpfs",)
 LAKE_ALIAS = "lake"
+# Names of the temporary DuckDB secrets that hold the catalog credentials and the DuckLake
+# data path, so they stay out of the ATTACH command and its error text (N467-5).
+CATALOG_SECRET_NAME = "xomtra_catalog"  # noqa: S105 - a DuckDB secret's name, not a credential
+LAKE_SECRET_NAME = "xomtra_lake"  # noqa: S105 - a DuckDB secret's name, not a credential
 
 
 def sql_literal(value: str) -> str:
     """Quote a value as a SQL string literal."""
     return "'" + value.replace("'", "''") + "'"
-
-
-def _libpq_value(value: str) -> str:
-    """Quote a value for a libpq key=value connection string."""
-    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
 def _bool(value: str | None, default: bool) -> bool:
@@ -162,17 +161,6 @@ class LakeSettings:
         return config
 
     @property
-    def catalog_dsn(self) -> str:
-        parts = {
-            "host": self.pg_host,
-            "port": str(self.pg_port),
-            "dbname": self.pg_db,
-            "user": self.pg_user,
-            "password": self.pg_password,
-        }
-        return " ".join(f"{k}={_libpq_value(v)}" for k, v in parts.items())
-
-    @property
     def data_path(self) -> str:
         if self.local_data_path is not None:
             return self.local_data_path.rstrip("/") + "/"
@@ -193,13 +181,41 @@ def secret_sql(settings: LakeSettings) -> str:
     )
 
 
+def catalog_secret_sql(settings: LakeSettings) -> tuple[str, str]:
+    """The Postgres catalog credentials and the DuckLake data path, kept in DuckDB secrets
+    instead of in the ``ATTACH`` command. DuckDB repeats the text of a failed connection
+    (a catalog outage, or a wrong host at start-up) in its error, so a password placed in
+    the attach string would reach the server log; from a secret it does not — the error
+    then reads ``Unable to connect to Postgres at ""`` (N467-5). The password lives only in
+    the secret store and in the statement below, which is never logged."""
+    postgres = (
+        f"CREATE OR REPLACE TEMPORARY SECRET {CATALOG_SECRET_NAME} ("
+        "TYPE postgres, "
+        f"HOST {sql_literal(settings.pg_host)}, "
+        f"PORT {settings.pg_port}, "
+        f"DATABASE {sql_literal(settings.pg_db)}, "
+        f"USER {sql_literal(settings.pg_user)}, "
+        f"PASSWORD {sql_literal(settings.pg_password)})"
+    )
+    lake = (
+        f"CREATE OR REPLACE TEMPORARY SECRET {LAKE_SECRET_NAME} ("
+        "TYPE ducklake, METADATA_PATH '', "
+        f"DATA_PATH {sql_literal(settings.data_path)}, "
+        "METADATA_PARAMETERS MAP "
+        f"{{'TYPE': 'postgres', 'SECRET': '{CATALOG_SECRET_NAME}'}})"
+    )
+    return postgres, lake
+
+
 def attach_sql(settings: LakeSettings, alias: str = LAKE_ALIAS, *, read_only: bool = False) -> str:
-    # Data inlining is disabled: all rows go to object storage, so that access control
-    # on storage prefixes (phase 2) covers all data, not only larger inserts.
+    # The connection details are in the ``xomtra_lake`` secret (see catalog_secret_sql), so
+    # they stay out of this command and out of any error that repeats it (N467-5). Data
+    # inlining is disabled: all rows go to object storage, so that access control on storage
+    # prefixes (phase 2) covers all data, not only larger inserts.
     mode = ", READ_ONLY" if read_only else ""
     return (
-        f"ATTACH {sql_literal('ducklake:postgres:' + settings.catalog_dsn)} AS {alias} "
-        f"(DATA_PATH {sql_literal(settings.data_path)}, DATA_INLINING_ROW_LIMIT 0{mode})"
+        f"ATTACH {sql_literal('ducklake:' + LAKE_SECRET_NAME)} AS {alias} "
+        f"(DATA_INLINING_ROW_LIMIT 0{mode})"
     )
 
 
@@ -215,6 +231,8 @@ def connect(
             con.load_extension(ext)
         if not settings.is_local:
             con.execute(secret_sql(settings))
+        for statement in catalog_secret_sql(settings):
+            con.execute(statement)
         con.execute(attach_sql(settings, alias, read_only=read_only))
     except Exception:
         con.close()

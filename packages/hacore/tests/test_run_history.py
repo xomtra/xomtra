@@ -208,3 +208,40 @@ def test_every_shorter_window_has_its_own_series() -> None:
         ["main", "configured-1"],
         ["main"],
     ]
+
+
+def test_only_a_zero_against_a_full_reference_keeps_the_findings(
+    lake: duckdb.DuckDBPyConnection,
+) -> None:
+    def holds(day: int, accepted: int, max_q: float = 0.01) -> bool:
+        now = T0 + timedelta(days=day)
+        return rh.holds(
+            lake,
+            rh.Layer(accepted),
+            finding_type="correlation",
+            window_days=365,
+            thresholds={"max_q": max_q},
+            now=now,
+            alias=LAKE_ALIAS,
+        )
+
+    assert not holds(0, 0)  # the first run
+    for day in range(2):
+        record(lake, day, 1000)
+    assert not holds(2, 0)  # two runs are a provisional reference: a warning only
+    for day in range(2, 8):
+        record(lake, day, 1000)
+    before = rh.load_state(lake, "correlation", rh.MAIN, rh.ALL_LAYERS, LAKE_ALIAS)
+    assert holds(8, 0)
+    assert not holds(8, 1)  # a drop: the new findings are written
+    assert not holds(8, 0, max_q=0.05)  # other thresholds: the reference is of the previous ones
+    # Asking changes nothing.
+    assert rh.load_state(lake, "correlation", rh.MAIN, rh.ALL_LAYERS, LAKE_ALIAS) == before
+
+    record(lake, 8, 0)
+    assert holds(9, 0)
+    state = rh.load_state(lake, "correlation", rh.MAIN, rh.ALL_LAYERS, LAKE_ALIAS)
+    assert state.suspect_since is not None
+    zero = rh.Acknowledgement("correlation", rh.MAIN, rh.ALL_LAYERS, T0 + timedelta(days=8))
+    assert rh.apply_acknowledgements(lake, [zero], now=T0 + timedelta(days=9), alias=LAKE_ALIAS)
+    assert not holds(9, 0)  # an administrator confirmed the zero

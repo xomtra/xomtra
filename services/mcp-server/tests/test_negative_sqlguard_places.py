@@ -41,7 +41,8 @@ SENDERS = {
     ("data.py", "DataAccess._last_run_at"): {"execute": 1},
     ("data.py", "DataAccess._last_runs"): {"execute": 1},
     ("data.py", "DataAccess.describe_entity.run"): {"execute": 4},
-    ("data.py", "DataAccess.get_brief.run"): {"execute": 2},
+    # ADR 165: the third one counts the kept findings of the role, a fixed text.
+    ("data.py", "DataAccess.get_brief.run"): {"execute": 3},
     ("data.py", "DataAccess.get_findings.run"): {"execute": 3},
     ("data.py", "DataAccess.get_timeseries.run"): {"execute": 2},
     ("data.py", "DataAccess.get_weekly_summary.run"): {"execute": 2},
@@ -78,6 +79,8 @@ ENGINE = {
     ("data.py", "duckdb.OutOfRangeException"),
     ("data.py", "duckdb.ParserException"),
     ("data.py", "duckdb.ResourceInUseException"),  # close waits for a read (ADR 135)
+    # ADR 165: the condition that hides findings kept for longer than a week, a constant.
+    ("data.py", "hacore.kept.in_time"),
     ("data.py", "hacore.lake.LAKE_ALIAS"),
     ("data.py", "hacore.lake.LakeSettings"),
     ("data.py", "hacore.lake.connect"),
@@ -99,12 +102,16 @@ ENGINE = {
 BUILT = {
     "_bucket": ["{column}", "{column}", "{interval}", "{tz}", "{tz}"],
     "_cursor": [
+        # ADR 165: rows holds the condition of the role and the one of in_time, no caller.
+        "' AND '.join(rows)",
         "' OR '.join(for col in view.entity_columns)",
         "' OR '.join(for p in access.deny_entities)",
         "', '.join(for a in access.allow_entities)",
         "', '.join(for c in lists)",
         "', '.join(for c in lists)",
         "', '.join(hidden)",
+        "rows.append(in_time())",
+        "{' AND '.join(rows)}",
         "{', '.join(hidden)}",
         "{LAKE_ALIAS}",
         "{c}",
@@ -133,7 +140,7 @@ BUILT = {
     "_statistics_sql": ["{bucket}", "{period}"],
     "_timed": ["{self.query_timeout}"],
     "describe_entity": ["{entity_id}"],
-    "get_brief": ["' '.join(sentences)", "{limit}", "{new}", "{new}", "{select}"],
+    "get_brief": ["' '.join(sentences)", "{limit}", "{new}", "{new}", "{select}", "{select}"],
     "get_findings": [
         "' AND '.join(where)",
         "' AND '.join(where)",

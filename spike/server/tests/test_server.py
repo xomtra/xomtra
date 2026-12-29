@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import replace
@@ -397,6 +398,20 @@ async def test_an_error_does_not_quote_a_value(client: Ask) -> None:
     sql = "SELECT CAST(display_name AS INTEGER) FROM commvault_clients"
     with pytest.raises(ToolError, match=r"^The query failed \(ConversionException\)$"):
         await call(client("Admin"), "query_sql", sql=sql)
+
+
+async def test_an_error_does_not_log_a_value(client: Ask, caplog: pytest.LogCaptureFixture) -> None:
+    """N467-1: the value must stay out of the server log too. The framework logs the
+    traceback of an unhandled tool error; the guard raises ``from None`` so the DuckDB
+    error, whose text repeats the value, is not chained into it. Through the whole server."""
+    caplog.set_level(logging.DEBUG)
+    sql = "SELECT CAST(display_name AS INTEGER) FROM commvault_clients"
+    with pytest.raises(ToolError):
+        await call(client("Admin"), "query_sql", sql=sql)
+    logged = "\n".join(r.getMessage() + "\n" + (r.exc_text or "") for r in caplog.records)
+    for marker in ("Could not convert", "Conversion Error", "to INT32", HOSTILE):
+        assert marker not in logged, f"source value leaked to the log: {marker!r}"
+    assert "ConversionException" in logged  # the kind is logged for diagnosis
 
 
 def test_a_long_query_is_stopped(lake: duckdb.DuckDBPyConnection) -> None:
