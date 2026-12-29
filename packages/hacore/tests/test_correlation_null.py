@@ -139,9 +139,47 @@ def test_a_worse_version_fails(
 ) -> None:
     monkeypatch.setattr(cn, "load", lambda *_: _houses(shared=True))
     before = tmp_path / "before.json"
-    before.write_text(json.dumps({"part": "houses", "56": 0.0}))
+    houses = tomllib.loads(criteria.read_text())["houses"]
+    before.write_text(json.dumps({"part": "houses", "criteria": houses, "56": 0.0}))
     args = ["houses", "--criteria", str(criteria), "--data", str(tmp_path), "--jobs", "1"]
     assert cn.main([*args, "--against", str(before)]) == 1
+
+
+@pytest.mark.parametrize("part", ["houses", "hundred"])
+@pytest.mark.parametrize("change", ["missing", "null", "criteria"])
+def test_a_result_that_cannot_be_compared_is_refused(
+    part: str,
+    change: str,
+    *,
+    criteria: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(cn, "load", lambda *_: pytest.fail("measured before the check"))
+    monkeypatch.setattr(cn, "first_hundred", lambda *_: pytest.fail("measured before the check"))
+    c = tomllib.loads(criteria.read_text())["houses" if part == "houses" else "first_hundred"]
+    key = "56" if part == "houses" else "homes"
+    before: dict[str, Any] = {"part": part, "criteria": c, key: 0.01}
+    if change == "missing":
+        del before[key]
+    elif change == "null":
+        before[key] = None
+    else:
+        before["criteria"] = c | {"limit" if part == "houses" else "kept": 0.5}
+    path = tmp_path / "before.json"
+    path.write_text(json.dumps(before))
+    with pytest.raises(SystemExit) as stopped:
+        cn.main(
+            [part, "--criteria", str(criteria), "--data", str(tmp_path), "--against", str(path)]
+        )
+    assert stopped.value.code == 2
+    assert ("these criteria" if change == "criteria" else key) in capsys.readouterr().err
+
+
+def test_houses_that_give_no_mix_are_an_error() -> None:
+    with pytest.raises(ValueError, match="no mix"):
+        cn.between_houses(_houses(shared=False)[:1], 56, 6, 1)
 
 
 def test_the_criteria_are_those_of_the_decision() -> None:

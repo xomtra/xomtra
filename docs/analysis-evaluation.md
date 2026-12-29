@@ -673,7 +673,8 @@ merged before the change they judge. `hacore.public.correlation_null` measures t
   corrected calculation accepts more pairs, so stronger ones take the places.
 - **Time and memory** (`hacore.synthetic.benchmark`, `hacore.synthetic.memory`): 1,000
   series x 365 days in 5 minutes on 4 cores and with at most 1 GiB for the step, 2,000
-  series x 30 days with at most 512 MiB.
+  series x 30 days with at most 512 MiB. The author of the change runs both and puts the
+  numbers into the pull request; `correlation_null` does not check them.
 
 When a criterion of the houses, of time or of memory is not met, the pull request is not
 merged; the first hundred then goes to the maintainer. The corrected calculation is not run
@@ -686,13 +687,18 @@ on these seeds before the criteria are merged. The calculation before the change
 | First hundred, seeds 5200-5223 | 1,941 shown | 61 | 3.1 % |
 
 ```sh
-# before the change
+criteria=docs/evaluation/correlations-criteria.toml
+# on the version before the change
 uv run python -m hacore.public.correlation_null houses --data /tmp/ideal \
-  --criteria docs/evaluation/correlations-criteria.toml --write houses.json
-# after it; the same with "hundred", without --data
+  --criteria $criteria --write houses.json
+uv run python -m hacore.public.correlation_null hundred --criteria $criteria --write hundred.json
+# on the changed version
 uv run python -m hacore.public.correlation_null houses --data /tmp/ideal \
-  --criteria docs/evaluation/correlations-criteria.toml --against houses.json
+  --criteria $criteria --against houses.json
+uv run python -m hacore.public.correlation_null hundred --criteria $criteria --against hundred.json
 ```
+
+A result keeps the criteria it was measured with and is refused with any others.
 
 ## History of the nightly runs (ADR 165)
 

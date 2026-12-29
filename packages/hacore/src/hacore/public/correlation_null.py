@@ -63,7 +63,7 @@ def accepted(grid: corr.Grid, params: corr.CorrelationParams) -> set[tuple[str, 
 def between_houses(houses: list[House], days: int, channels: int, seed: int) -> Result:
     mixed = mixed_grid(houses, days, channels, np.random.default_rng([seed, days]))
     if mixed is None:
-        return {"seed": seed, "accepted": 0, "false": 0}
+        raise ValueError(f"seed {seed}: the houses give no mix of {days} days")
     params = corr.CorrelationParams(window_days=days, outside_temp=None, timezone="UTC")
     pairs = accepted(mixed[0], params)
     return {
@@ -215,12 +215,17 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("houses needs --data")
     criteria = tomllib.loads(args.criteria.read_text(encoding="utf-8"))
     before = json.loads(args.against.read_text(encoding="utf-8")) if args.against else {}
-    if args.against and before.get("part") != args.part:
-        parser.error(f"{args.against} is not a result of {args.part}")
-    kept: dict[str, Any] = {"part": args.part}
+    c = criteria["houses" if args.part == "houses" else "first_hundred"]
+    # The limits, sizes and seeds go with the result: another set is no comparison.
+    kept: dict[str, Any] = {"part": args.part, "criteria": c}
+    if args.against:
+        if any(before.get(k) != v for k, v in kept.items()):
+            parser.error(f"{args.against} is not a result of {args.part} with these criteria")
+        needed = [str(w["days"]) for w in c["windows"]] if args.part == "houses" else ["homes"]
+        if missing := [k for k in needed if before.get(k) is None]:
+            parser.error(f"{args.against} has no result to compare with: {', '.join(missing)}")
     failed = False
     if args.part == "houses":
-        c = criteria["houses"]
         houses = load("ideal", args.data)
         for w in c["windows"]:
             jobs = [(houses, w["days"], c["channels"], s) for s in _seeds(w)]
@@ -230,7 +235,6 @@ def main(argv: list[str] | None = None) -> int:
             failed |= result["passed"] is False
             print(json.dumps({"days": w["days"], **result}), flush=True)
     else:
-        c = criteria["first_hundred"]
         runs = _runs(args.jobs, first_hundred, [(c["series"], c["days"], s) for s in _seeds(c)])
         kept["homes"] = runs
         result = judge_hundred(runs, before.get("homes"), c["kept"])

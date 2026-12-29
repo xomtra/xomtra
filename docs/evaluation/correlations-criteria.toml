@@ -27,7 +27,8 @@ days = 30
 first_seed = 5200
 kept = 0.9         # share of them
 
-# Limits of ADR 062 and 165 for hacore.synthetic.benchmark and hacore.synthetic.memory.
+# Limits of ADR 062 and 165, measured by hand with hacore.synthetic.benchmark and
+# hacore.synthetic.memory; correlation_null does not read them.
 [performance]
 seconds = 300                # 1,000 series x 365 days on 4 cores
 step_mib = 1024              # the same, what the correlations add to the peak
