@@ -138,7 +138,7 @@ def test_transform_recovers_after_the_lake_was_wiped(lake_paths: tuple[str, str,
         con.close()
 
 
-def test_catalog_uri_has_no_quotes() -> None:
+def test_catalog_secret_pre_escapes_and_hides_the_password() -> None:
     settings = LakeSettings(
         pg_host="db",
         pg_db="duck lake",
@@ -149,11 +149,13 @@ def test_catalog_uri_has_no_quotes() -> None:
         s3_secret_key="s'k",
         s3_bucket="b",
     )
-    uri = transform.catalog_uri(settings)
-    assert "'" not in uri
-    assert uri.startswith("postgres:postgresql://u%27x:p%27%40%3A%2Fw@db:5432/duck%20lake")
     conn = transform.lake_connection(settings)
     assert isinstance(conn.secrets, dict)
+    # The catalog credentials live in a secret, not in the ATTACH path (N467-6).
+    assert conn.catalogs[LAKE_ALIAS].path == "xomtra_lake"
+    catalog = conn.secrets["xomtra_catalog"]
+    assert catalog["user"] == "u''x"  # pre-escaped: SQLMesh wraps every value in quotes
+    assert catalog["password"] == "p''@:/w"
     assert conn.secrets["xomtra_s3"]["secret"] == "s''k"
 
 
@@ -162,8 +164,10 @@ def test_local_lake_has_no_s3_secret() -> None:
         pg_host="db", pg_db="ducklake", pg_user="u", pg_password="p", local_data_path="/data/lake"
     )
     conn = transform.lake_connection(settings)
-    assert not conn.secrets
-    assert conn.catalogs[LAKE_ALIAS].data_path == "/data/lake/"
+    # The catalog secrets are always there; only the S3 secret is omitted for a local lake.
+    assert set(conn.secrets) == {"xomtra_catalog", "xomtra_lake"}
+    assert conn.secrets["xomtra_lake"]["data_path"] == "/data/lake/"
+    assert conn.catalogs[LAKE_ALIAS].data_path is None
 
 
 class FakeContext:

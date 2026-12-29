@@ -23,6 +23,7 @@ from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 import duckdb
+from fastmcp.exceptions import ToolError
 
 from hacore.kept import in_time
 from hacore.lake import LAKE_ALIAS, LakeSettings, connect, connect_local, sql_literal
@@ -184,6 +185,25 @@ CATALOG_NOT_READY = (
 
 class QueryFailed(RuntimeError):  # noqa: N818 - message is shown to the caller
     """A query failed; the message is safe to show to the caller."""
+
+
+def masked[T](fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+    """Run a data-access call, turning any DuckDB error into a masked tool error.
+
+    The text of a DuckDB error may repeat a value from the house, or the password of the
+    catalog account when the database is away (N467-1, N467-5). ``query_sql`` already
+    converts its own errors (DataAccess._timed), but every other tool reaches DuckDB
+    outside that path -- the view set of the role, the ages of the data -- and a raw error
+    there would otherwise reach the server log through the traceback the MCP framework
+    records on an unhandled tool error, even though the client is shown only a masked
+    message. Here only the kind is logged; ``ToolError`` is a ``FastMCPError``, which the
+    framework logs without a traceback, so the original error never leaves the house.
+    """
+    try:
+        return fn(*args, **kwargs)
+    except duckdb.Error as err:
+        logger.warning("A data call failed: %s", type(err).__name__)
+        raise ToolError("The request could not be completed") from None
 
 
 def jsonable(value: Any) -> Any:  # noqa: PLR0911 - one return per type
@@ -360,21 +380,26 @@ class DataAccess:
     def _timed[T](self, cur: duckdb.DuckDBPyConnection, fn: Callable[[], T]) -> T:
         timer = threading.Timer(self.query_timeout, cur.interrupt)
         timer.start()
+        # The text of a DuckDB error may repeat a value from the house. We break the
+        # exception chain with ``from None``: the chained error would otherwise reach the
+        # server log through the traceback the MCP framework records on an unhandled tool
+        # error, even though the client is shown only the kind (N467-1). The kind we need
+        # for diagnosis is logged here by name; the original value never leaves the house.
         try:
             return fn()
-        except duckdb.InterruptException as err:
-            raise QueryFailed(f"Query cancelled after {self.query_timeout:g} s") from err
+        except duckdb.InterruptException:
+            raise QueryFailed(f"Query cancelled after {self.query_timeout:g} s") from None
         except _USER_ERRORS as err:
-            raise QueryFailed(str(err).splitlines()[0]) from err
+            # These texts come from the query and the names of the views, never from data.
+            message = str(err).splitlines()[0]
+            raise QueryFailed(message) from None
         except tuple(kind for kind, _ in _VALUE_ERRORS) as err:
             logger.info("Query failed on a value: %s", type(err).__name__)
-            raise QueryFailed(
-                next(text for kind, text in _VALUE_ERRORS if isinstance(err, kind))
-            ) from err
+            message = next(text for kind, text in _VALUE_ERRORS if isinstance(err, kind))
+            raise QueryFailed(message) from None
         except duckdb.Error as err:
-            # The text of an error may repeat a value from the house; the log names its kind.
             logger.warning("Query failed: %s", type(err).__name__)
-            raise QueryFailed("Query failed") from err
+            raise QueryFailed("Query failed") from None
         finally:
             timer.cancel()
 
@@ -804,7 +829,7 @@ class DataAccess:
                     break
                 except duckdb.Error as err:
                     # older run table, or none yet (before the first run of 0.5)
-                    logger.debug("Run record not read with %s: %s", columns, err)
+                    logger.debug("Run record not read with %s: %s", columns, type(err).__name__)
         return {
             "confidence": [_run_confidence(r) for r in runs],
             "windows": [self._compact(_run_window(r, longest=i == 0)) for i, r in enumerate(runs)],
@@ -934,7 +959,7 @@ class DataAccess:
             try:
                 rows = cur.execute(run_times(), {"until": until}).fetchall()
             except duckdb.Error as err:
-                logger.debug("Last analysis run not read: %s", err)
+                logger.debug("Last analysis run not read: %s", type(err).__name__)
                 return None
         return oldest_known(rows)
 
