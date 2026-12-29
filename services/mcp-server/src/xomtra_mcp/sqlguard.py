@@ -212,10 +212,22 @@ def _literal_limit(limit: exp.Expression | None) -> int | None:
 # nothing to leak) and walks DuckDB's own tree, requiring every function, table and node to
 # be one we listed. Anything unknown -- a function off the list, a qualified name, a node
 # type a later DuckDB might add -- is refused (fail-closed). A macro is opened by the engine
-# only after this check, so each allowed macro's body must call only allowed functions too
-# (tested). The list is pinned to this DuckDB version by a fingerprint of the signatures, so
-# an upgrade that changes them trips CI (ADR 162, rozhodnuti 5).
+# only after this check, so each allowed macro's body must call only allowed functions too,
+# with one pinned exception: ``json_group_object`` calls ``error``, whose text is fixed and
+# carries no data (test_an_allowed_macro_calls_only_allowed_functions pins the exact set).
+# The list is pinned to this DuckDB version by a fingerprint of the signatures, so an upgrade
+# that changes them trips CI (ADR 162, decision 5 of the ADR).
 
+# Regenerating after a DuckDB upgrade: `test_the_lists_are_of_this_engine` fails because the
+# version or a signature changed. To update, on the new DuckDB: (1) list the engine's
+# functions, aggregates and node types (``SELECT ... FROM duckdb_functions()`` and
+# ``json_serialize_sql`` of sample queries, as the lists below were built); (2) review every
+# added or changed function for one that reads a file, the network, settings, the catalog or
+# sequences and leave it off, keeping the allow-list and the deny-list disjoint; (3) set
+# ``DUCKDB_VERSION``, the four lists and ``ALLOWED_FUNCTIONS_FINGERPRINT`` (the value printed
+# by ``signature_fingerprint``); (4) re-run the differential test
+# (``test_no_accepted_function_depends_on_what_is_hidden``) and the fingerprint test. The pin
+# is deliberate: no DuckDB upgrade reaches query_sql without this review (ADR 162, decision 5).
 DUCKDB_VERSION = "2.0.1"
 ALLOWED_FUNCTIONS_FINGERPRINT = "18b60065abe236877a683a5d7a125ef70959e6ba85177366bbd83b337120bca4"
 
@@ -997,6 +1009,9 @@ _AGGREGATE_BY_TEXT = frozenset(
 _SYSTEM_SCHEMAS = frozenset({"", "main", "pg_catalog"})
 _SYSTEM_CATALOGS = frozenset({"", "system"})
 
+# The query is only re-parsed here (``json_serialize_sql`` serialises the parse tree), never
+# run, and the connection has no lake attached, so this layer reads no file, no network and
+# no data -- there is no execution path to reach any.
 _SERIALIZER = duckdb.connect()
 _SERIALIZER_LOCK = threading.Lock()
 
@@ -1056,7 +1071,7 @@ def _walk(node: Any, scope: frozenset[str], views: frozenset[str]) -> None:
     # Recurse, tracking the names a WITH brings into scope exactly where DuckDB sees them:
     # a CTE's body is checked before its own name is in scope, and the scope of a WITH does
     # not leak to an enclosing query. A reserved or hidden table is thus refused wherever it
-    # is read, even behind a WITH that shadows it (ADR 162, dodatek A-4).
+    # is read, even behind a WITH that shadows it (ADR 162, appendix A-4 on CTE scope).
     if node_type == "RECURSIVE_CTE_NODE":
         _walk(node.get("cte_map"), scope, views)
         _walk(node["left"], scope, views)

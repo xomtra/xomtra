@@ -768,3 +768,42 @@ def test_a_name_without_brackets_tells_nothing_of_the_house(
     sql = f"SELECT {name} FROM states LIMIT 1"
     assert _answer(houses[0], sql) in {f"[('{v}',)]" for v in ("duckdb", "memory", "main")}
     assert not _tells(houses, sql)
+
+
+TWICE = "FROM states a, (SELECT unnest([1, 2]) AS m) b"
+PAIRS = "FROM states a JOIN states b ON a.state = b.state"
+
+
+@pytest.mark.parametrize(
+    ("free", "sorted_"),
+    [
+        (f"SELECT hash(list(n)) {TWICE}", f"SELECT hash(list(n ORDER BY n, m)) {TWICE}"),
+        (
+            f"SELECT hash(string_agg(n::TEXT, ',')) {TWICE}",
+            f"SELECT hash(string_agg(n::TEXT, ',' ORDER BY n, m)) {TWICE}",
+        ),
+        (
+            f"SELECT n, m {TWICE} LIMIT 10 OFFSET 2000",
+            f"SELECT n, m {TWICE} ORDER BY n, m LIMIT 10 OFFSET 2000",
+        ),
+        (
+            f"SELECT n, i FROM (SELECT n, m, row_number() OVER () AS i {TWICE}) "
+            "ORDER BY n, m, i LIMIT 10 OFFSET 2000",
+            f"SELECT n, i FROM (SELECT n, m, row_number() OVER (ORDER BY n, m) AS i {TWICE}) "
+            "ORDER BY n, m, i LIMIT 10 OFFSET 2000",
+        ),
+        (f"SELECT hash(list(a.n)) {PAIRS}", f"SELECT hash(list(a.n ORDER BY a.n, b.n)) {PAIRS}"),
+    ],
+    ids=["list", "text", "rows", "number", "join"],
+)
+def test_the_order_of_a_product_is_the_known_limit(
+    houses: tuple[Any, Any], free: str, sorted_: str
+) -> None:
+    """The limit of docs/security.md, accepted by the maintainer. The engine reads a block of
+    rows, drops the hidden ones and joins what is left as one piece, so an order that nobody
+    asked for shows where a block ends. With the order given the houses are the same: nothing
+    else tells. Should the first part fail, the limit is gone and the text can go too."""
+    for sql in (free, sorted_):
+        check_tree(sql, VIEWS)
+    assert _tells(houses, free)
+    assert not _tells(houses, sorted_)

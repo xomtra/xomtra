@@ -426,18 +426,21 @@ To take the risk away for a role, leave `query_sql` out of its tools
 planned (ADR 103); until then the guard is tested with the fixed list of refused queries in
 `test_guard_refuses`.
 
-Known limitation (row order): `query_sql` restricts a role to the rows its policy allows,
-and the allow-list layer limits which functions, tables and node types a query may use.
-Neither layer removes the **order** in which rows come back. The engine reads a table in
-fixed-size blocks, drops the rows a role may not see, and returns what remains of each block
-together; in a query that forms a product of tables **without an `ORDER BY`**, the block
-boundaries show in the order of the result, and from them a caller can estimate how many
-hidden rows lie between the visible ones — roughly how often the hidden entities change over
-time. This does not expose the values, names or count of the hidden entities, only the
-approximate frequency of their changes. Closing it would mean materializing a dense, re-packed
-copy of each role view on every query, at a cost that grows with the history; that is
-deliberately not done, and sampling clauses (`TABLESAMPLE`, `USING SAMPLE`), which would reveal
-the same thing, are refused by the allow-list. The maintainer accepted this as a known limit on
+Known limitation (row order): `query_sql` limits which rows and functions a role may use,
+but not the **order** rows come back in. The engine reads a table in fixed-size blocks, drops
+the rows a role may not see, and returns the rest of each block together; wherever a query
+does not fix the order of the rows it reads, the block boundaries show through, and a caller
+can estimate how many hidden rows lie between the visible ones — roughly how often the hidden
+entities change. It reaches a product of tables; an order-dependent aggregate (`list`,
+`string_agg`, `first`, `last`) or window (`row_number() OVER ()`) used without its own
+`ORDER BY`; and a join on a non-unique column. An `ORDER BY` on the whole query does not close
+it — only ordering inside each aggregate, window and subquery does. It never reveals the
+values or names of the hidden entities, nor how many entities are hidden; only the rough
+frequency of their changes. This affects `query_sql` alone — the other tools run fixed SQL
+over the role views — and the current release as much as this layer; the allow-list cannot
+close it (the query uses only ordinary functions), and sampling (`TABLESAMPLE`, `USING SAMPLE`),
+which reveals the same thing, is refused. A regression test pins the limit
+(`test_the_order_of_a_product_is_the_known_limit`). The maintainer accepted this known limit on
 2026-12-29; where a role's policy must also hide the timing of changes, do not grant it
 `query_sql` — the other MCP tools return only policy-filtered, aggregated data.
 
