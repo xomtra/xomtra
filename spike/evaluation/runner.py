@@ -20,7 +20,7 @@ from typing import Any
 from fastmcp import Client
 from mcp.shared.exceptions import MCPError
 
-from spike.evaluation import backups, home, home_questions, trial
+from spike.evaluation import backups, home, home_questions, real, trial
 from spike.evaluation.budget import NANO, BudgetExceeded, Ledger, Phase
 from spike.evaluation.criteria import Criteria
 from spike.evaluation.development import Generated
@@ -35,6 +35,7 @@ from spike.evaluation.harness import (
 )
 from spike.evaluation.intervals import cluster_bootstrap, cluster_posterior
 from spike.evaluation.questions import CANNOT, COUNTED, Question, check_set, grade
+from spike.evaluation.real import Real
 from spike.evaluation.trial import Trial
 
 # The pilot also runs A3 on the synthetic home, to measure the price of its answers.
@@ -89,12 +90,25 @@ class Setup:
     repetitions: int = 1
     seconds: float = ANSWER_SECONDS
     trial: Trial | None = None  # a test run, which counts for the gate
+    real: Real | None = None  # a test run of E-HA over a copy of real data
+
+    @property
+    def test(self) -> bool:
+        return bool(self.trial or self.real)
 
     @property
     def phase(self) -> Phase:
+        if self.real:
+            return "later"
         return "test_runs" if self.trial else "pilot"
 
     def of(self, criteria: Criteria) -> Source:
+        if self.real:
+            if self.trial or self.source != real.SOURCE:
+                raise RunInvalid("real data are only for E-HA")
+            return Source(
+                partial(real.generated, self.real, criteria), partial(real.place, self.real)
+            )
         if self.source not in SOURCES:
             raise RunInvalid(f"there is no synthetic instance for {self.source!r}")
         if self.trial is None:
@@ -115,21 +129,23 @@ class _Opened:
 def check(setup: Setup, model: Model, criteria: Criteria) -> Generated:
     """The set of the source, or ``RunInvalid`` with everything that is wrong."""
     known = setup.of(criteria).generated()
-    wrong = check_set(known.questions, criteria, test=setup.trial is not None)
+    wrong = check_set(known.questions, criteria, test=setup.test)
     if {q.source for q in known.questions} != {setup.source}:
         wrong.append("the set is of another source")
     if len({q.cluster for q in known.questions if q.type in COUNTED}) == 1:
         wrong.append("one cluster gives no interval")
     allowed = set[str](criteria.sets[setup.source].branches)
     names = list(setup.branches)
-    if setup.trial is None:
+    if not setup.test:
         allowed.update(PILOT.get(setup.source, set()))
     else:
         if setup.repetitions != criteria.repetitions.chosen:
             wrong.append(f"the frozen number of repetitions is {criteria.repetitions.chosen}")
         if setup.seconds != ANSWER_SECONDS:
             wrong.append(f"an answer has {ANSWER_SECONDS:.0f} seconds")
-        if setup.seed == setup.trial.seed:  # the log shows the one of the order
+        if setup.real and set(names) != allowed:  # the result is their difference
+            wrong.append("both branches in one run")
+        if setup.trial and setup.seed == setup.trial.seed:  # the log shows the one of the order
             wrong.append("the order needs another seed")
     if not names or not set(names) <= allowed or len(set(names)) != len(names):
         wrong.append(f"the branches of {setup.source} are {sorted(allowed)}, each once")
@@ -192,14 +208,14 @@ async def run(  # noqa: PLR0917
     names = list(setup.branches)  # once: what was checked is what is opened
     record: dict[str, Any] | None = None
     try:
-        quiet = trial.quiet() if setup.trial else nullcontext()
+        quiet = trial.quiet() if setup.test else nullcontext()
         with quiet, setup.of(criteria).place(names) as place:
             async with AsyncExitStack() as stack:
                 opened, start = await _open(stack, known, place, names)
                 record = await _ask_all(setup, opened, start, model, criteria, ledger, keep)
     except (Exception, asyncio.CancelledError) as error:
         if record is None:  # an error, or Ctrl+C, while closing does not lose what was paid for
-            if setup.trial and not isinstance(error, (RunInvalid, asyncio.CancelledError)):
+            if setup.test and not isinstance(error, (RunInvalid, asyncio.CancelledError)):
                 # Its words can hold a name of the data.
                 raise RunInvalid(f"the run did not open: {type(error).__name__}") from None
             raise
@@ -237,6 +253,8 @@ async def _ask_all(  # noqa: PLR0917
             results = summary(opened.questions, answers, criteria)
             if setup.trial:
                 results |= verdict(setup.source, answers, results, criteria)
+            if setup.real:
+                results |= signal(results, criteria)
     # Whatever it is, also Ctrl+C, what was paid for is kept.
     except (Exception, asyncio.CancelledError) as error:
         problem, results = f"{type(error).__name__}: {error}", {}
@@ -372,6 +390,13 @@ def verdict(
         "threshold": name,
         "passed": criteria.passes(name, estimate=found["estimate"], low95=found["low"]),
     }
+
+
+def signal(results: Mapping[str, Any], criteria: Criteria) -> dict[str, Any]:
+    """Without a threshold: at a signal the maintainer decides in writing how to go on."""
+    name = "e_ha_a2_minus_a0"
+    found = results["A2-A0"][criteria.interval.method]
+    return {"signal": name, "signalled": criteria.signalled(name, estimate=found["estimate"])}
 
 
 def dumps(record: Mapping[str, Any], indent: int | None = 1) -> str:

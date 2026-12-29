@@ -283,4 +283,5 @@ def test_nothing_else_has_the_client_or_the_key() -> None:
         client,
         "spike/evaluation/measure.py",
         "spike/evaluation/pilot.py",
+        "spike/evaluation/real_run.py",
     }

@@ -15,7 +15,7 @@ from typing import Any, BinaryIO, Literal, Self
 
 from spike.evaluation.criteria import Budget
 
-type Phase = Literal["pilot", "test_runs"]
+type Phase = Literal["pilot", "test_runs", "later"]
 type Entry = tuple[str, int, bool]  # phase, price, settled
 NANO = 1_000_000_000
 HEADER = {"ledger": "ADR-138", "version": 1}
@@ -76,6 +76,7 @@ class Ledger:
         self._limits: dict[str, int] = {
             "pilot": round(budget.pilot * NANO),
             "test_runs": round((budget.test_runs - budget.reserved_for_later) * NANO),
+            "later": round(budget.reserved_for_later * NANO),
         }
         self._total = round((budget.total - budget.reserve) * NANO)
         self._entries: list[Entry] = []
