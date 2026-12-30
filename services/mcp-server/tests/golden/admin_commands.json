@@ -1,0 +1,21 @@
+{
+ "python -m": {
+  "hacore.lake": {"exit": 0, "options": ["--help", "-h", "-m", "{init,check,install-extensions}"]},
+  "hacore.migrations": {"exit": 0, "options": ["--help", "-h", "{migrate,status}"]},
+  "hacore.public.change_null": {"exit": 0, "options": ["--check", "--criteria", "--data", "--dataset", "--help", "--jobs", "-h", "-m", "{refit,ideal}"]},
+  "hacore.public.correlation_null": {"exit": 0, "options": ["--against", "--criteria", "--data", "--help", "--jobs", "--write", "-h", "-m", "{houses,hundred}"]},
+  "hacore.public.crosshouse": {"exit": 0, "options": ["--archive", "--channels", "--data", "--dataset", "--dataset-hash", "--days", "--help", "--no-anomalies", "--runs", "--seed", "-h", "-m", "{refit,ideal}"]},
+  "hacore.public.fetch": {"exit": 0, "options": ["--help", "-h", "-m", "{ideal}"]},
+  "hacore.public.rating_kit": {"exit": 0, "options": ["--help", "-h", "-m", "{forms,requests,parse,adjudicate}"]},
+  "hacore.public.usefulness_gate": {"exit": 0, "options": ["--adjudication", "--ai", "--forms", "--help", "--out", "--resamples", "--sample", "-h", "-m"]},
+  "hacore.public.usefulness_sample": {"exit": 0, "options": ["--data", "--dataset", "--dataset-hash", "--days", "--help", "--out", "--pilot", "--pilot-out", "--seed", "--total", "-h", "-m", "{refit,ideal}"]},
+  "hacore.synthetic.anomaly_eval": {"exit": 0, "options": ["--check", "--first-seed", "--help", "--jobs", "--seeds", "--series", "-h", "-m"]},
+  "hacore.synthetic.benchmark": {"exit": 0, "options": ["--archetype", "--days", "--help", "--seed", "--series", "-h", "-m"]},
+  "hacore.synthetic.evaluate": {"exit": 0, "options": ["--archetypes", "--area-coverage", "--days", "--descriptive-names", "--help", "--households", "--method", "--presence", "--seeds", "--sizes", "-h", "-m", "{v1,v2}"]},
+  "hacore.synthetic.memory": {"exit": 0, "options": ["--check", "--help", "--measure-one", "--points", "--repeat", "-h", "-m"]},
+  "xomtra_ingest": {"exit": 0, "options": ["--help", "--verbose", "-h", "-v", "{stream,worker,job,runs,sync,backfill,transform,restate,retention,maintenance,catalog,outside-temperature,correlations,anomalies,findings-weekly}"]},
+  "xomtra_mcp.admin": {"exit": 1, "options": ["--force"]},
+  "xomtra_mcp.desktop": {"exit": 0, "options": ["--help", "--url", "--version", "-h", "-m"]}
+ },
+ "scripts": ["xomtra-admin", "xomtra-ingest", "xomtra-mcp", "xomtra-migrate"]
+}
