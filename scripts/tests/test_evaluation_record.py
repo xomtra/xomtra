@@ -3,12 +3,18 @@ repository with a fake API."""
 
 from __future__ import annotations
 
+import ast
 import hashlib
+import http.client
 import io
 import json
 import subprocess
 import sys
+import tomllib
+import urllib.error
+import urllib.request
 import zipfile
+from email.message import Message
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +51,7 @@ class Repo:
             "head": {"sha": self.head, "label": "o:change"},
         }
         self.pulls = [self.pull]  # all of this branch
+        self.unlisted: list[dict[str, Any]] = []  # those the list of the branch does not give
         self.artifacts: list[dict[str, Any]] = []
         self.zip = b""
 
@@ -137,14 +144,18 @@ class Repo:
         if path == "pulls":
             return self.pulls
         if path.startswith("pulls/"):
-            return next(p for p in self.pulls if p["number"] == int(path.split("/")[1]))
+            for pull in self.pulls + self.unlisted:
+                if pull["number"] == int(path.split("/")[1]):
+                    return pull
+            raise record.RecordError(f"GitHub refused {path}: 404 Not Found")
         if path.startswith("actions/workflows/"):
-            return {"workflow_runs": list(self.runs.values())}
+            return {"total_count": len(self.runs), "workflow_runs": list(self.runs.values())}
         parts = path.split("/")
         if path.endswith("/jobs"):
-            return {"jobs": self.jobs[int(parts[2])]}
+            jobs = self.jobs[int(parts[2])]
+            return {"total_count": len(jobs), "jobs": jobs}
         if path.endswith("/artifacts"):
-            return {"artifacts": self.artifacts}
+            return {"total_count": len(self.artifacts), "artifacts": self.artifacts}
         return self.runs[int(parts[2])]
 
     def verify(self, pr: int | None = 5) -> str:
@@ -290,9 +301,6 @@ def test_a_file_name_cannot_give_the_runner_a_command(
 def test_an_artifact_is_there_and_holds_one_file(repo: Repo) -> None:
     repo.recorded()
     repo.merge()
-    repo.artifacts[0]["expired"] = True
-    with pytest.raises(record.RecordError, match="has no artifact"):
-        repo.verify()
     repo.upload("{}", "../x.json", 2)
     with pytest.raises(record.RecordError, match="unexpected content"):
         repo.verify()
@@ -350,6 +358,7 @@ def test_a_failed_measurement_counts_and_the_fourth_is_refused(repo: Repo) -> No
     repo.add_run(3, "b" * 40, conclusion="cancelled")
     repo.add_run(4, display_title="Trial of #5 at " + "c" * 40)
     repo.add_run(6, display_title="Measurement of #55 at " + "c" * 40)
+    repo.unlisted = [repo.pull | {"number": 55, "head": {"label": "o:other"}}]
     plan(repo)
     repo.add_run(7, "d" * 40, conclusion="cancelled")
     with pytest.raises(record.RecordError, match="was measured 3 times"):
@@ -380,12 +389,159 @@ def test_more_runs_than_one_page(repo: Repo) -> None:
 
     def fetch(path: str) -> Any:
         calls.append(path)
-        return {"x": [{}] * (100 if path.endswith("page=1") else 3)}
+        return {"total_count": 103, "x": [{}] * (100 if path.endswith("page=1") else 3)}
 
     assert len(record.pages(fetch, "a?b=c", "x")) == 103
     assert calls == ["a?b=c&per_page=100&page=1", "a?b=c&per_page=100&page=2"]
     with pytest.raises(record.RecordError, match="more than 1000"):
         record.pages(lambda _p: {"x": [{}] * 100}, "a", "x")
+
+
+@pytest.mark.parametrize(
+    "second",
+    [{"total_count": 103, "x": []}, {"x": [{}] * 3}, {"message": "rate limit"}, [], None],
+)
+def test_an_answer_that_lacks_a_page_is_not_counted(second: Any) -> None:
+    first = {"total_count": 103, "x": [{}] * 100}
+    with pytest.raises(record.RecordError, match=r"entries: try again|is not a list"):
+        record.pages(lambda p: first if p.endswith("page=1") else second, "a", "x")
+
+
+def test_the_pull_requests_of_the_branch_hold_the_measured_one(repo: Repo) -> None:
+    """A list without it is not whole, so the attempts cannot be counted from it."""
+    repo.recorded()
+    repo.merge()
+
+    def fetch(path: str) -> Any:
+        return [] if path.startswith("pulls?") else repo.get(path)
+
+    with pytest.raises(record.RecordError, match="came without #5"):
+        record.verify(fetch, lambda _url: repo.zip, 5)
+
+
+def test_a_measured_pull_request_missing_in_the_list_of_its_branch_is_noticed(repo: Repo) -> None:
+    """The list has no `total_count`: every measured number is asked for on its own."""
+    for i, letter in enumerate("abc"):
+        repo.add_run(i + 1, display_title=f"Measurement of #4 at {letter * 40}")
+    repo.unlisted = [repo.pull | {"number": 4, "state": "closed"}]
+    with pytest.raises(record.RecordError, match="came without #4: try again"):
+        plan(repo)
+    repo.unlisted[0]["head"] = {"label": "o:other"}
+    plan(repo)
+
+
+@pytest.mark.parametrize("newer", [0, 1])
+def test_a_list_that_moves_between_two_pages_is_refused(newer: int) -> None:
+    """A run deleted or added after the first page: the last page alone looks whole."""
+    before = [{"id": i} for i in range(150, 0, -1)]
+    after = [{"id": 151}, *before] if newer else before[1:]
+
+    def fetch(path: str) -> Any:
+        first = path.endswith("page=1")
+        now = before if first else after
+        return {"total_count": len(now), "x": now[:100] if first else now[100:]}
+
+    with pytest.raises(record.RecordError, match="try again"):
+        record.pages(fetch, "a", "x")
+    twice = {"total_count": 2, "x": [{"id": 1}, {"id": 1}]}
+    with pytest.raises(record.RecordError, match="changed while it was read"):
+        record.pages(lambda _p: twice, "a", "x")
+
+
+@pytest.mark.parametrize("kind", ["zip", "pull", "run", "job", "artifact"])
+def test_an_answer_of_another_form_fails_in_one_line(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], kind: str
+) -> None:
+    repo.recorded()
+    repo.merge()
+    other = {
+        "pull": ("pulls/5", {"message": "::notice::x"}),
+        "run": (f"actions/runs/{RUN}", {"message": "x"}),
+        "job": (f"actions/runs/{RUN}/jobs", {"total_count": 1, "jobs": [{}]}),
+        "artifact": (
+            f"actions/runs/{RUN}/artifacts",
+            {"total_count": 1, "artifacts": [{"id": 1, "name": record.ARTIFACT}]},
+        ),
+    }
+    where, answer = other.get(kind, ("", None))
+
+    def fetch(path: str) -> Any:
+        return answer if path.partition("?")[0] == where else repo.get(path)
+
+    monkeypatch.setattr(record, "get", fetch)
+    monkeypatch.setattr(record, "download", lambda _: repo.zip[:-30] if kind == "zip" else repo.zip)
+    assert record.main(["verify", "--pr", "5"]) == 1
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1
+    assert "::error::evaluation: an answer or a file has another form: " in out
+
+
+@pytest.mark.parametrize("code", [403, 404, 429, 502])
+@pytest.mark.parametrize("command", ["plan", "verify"])
+def test_a_refusal_of_the_api_fails_with_its_reason(
+    repo: Repo,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    code: int,
+    command: str,
+) -> None:
+    repo.recorded()
+    repo.merge()
+
+    def refuse(req: urllib.request.Request, timeout: int) -> Any:
+        raise urllib.error.HTTPError(req.full_url, code, "no", Message(), None)
+
+    monkeypatch.setenv("GITHUB_TOKEN", "secret-token")
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    more = ["--commit", repo.head] if command == "plan" else []
+    assert record.main([command, "--pr", "5", *more]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("::error::evaluation: GitHub refused https://api.github.com/repos/o/r/")
+    assert f": {code} no" in out
+    assert "secret-token" not in out
+
+
+@pytest.mark.parametrize("error", [TimeoutError(), http.client.IncompleteRead(b"{")])
+def test_an_answer_cut_off_fails(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    def cut(*_: Any, **__: Any) -> Any:
+        raise error
+
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setattr(urllib.request, "urlopen", cut)
+    with pytest.raises(record.RecordError, match="no whole answer"):
+        record.get("pulls/5")
+    monkeypatch.setattr(record, "_request", lambda _url: b"<html>")
+    with pytest.raises(record.RecordError, match="is not JSON"):
+        record.get("pulls/5")
+
+
+def test_an_expired_artifact_is_named_as_such(repo: Repo) -> None:
+    repo.recorded()
+    repo.merge()
+    repo.artifacts[0]["expired"] = True
+    with pytest.raises(record.RecordError, match="of run 777 has expired"):
+        repo.verify()
+    repo.artifacts.clear()
+    with pytest.raises(record.RecordError, match="has no artifact evaluation-result"):
+        repo.verify()
+
+
+def test_another_branch_starts_the_count_again(repo: Repo) -> None:
+    """ADR 163 point 6, an accepted risk: the owner sees it in the record and the review."""
+    for i, letter in enumerate("abc"):
+        repo.add_run(i + 1, letter * 40, conclusion="failure")
+    other = repo.pull | {"number": 6, "head": {"sha": repo.head, "label": "o:other"}}
+
+    def fetch(path: str) -> Any:
+        if path.startswith("pulls?"):
+            return [other] if "o%3Aother" in path else [repo.pull]
+        return other if path == "pulls/6" else repo.get(path)
+
+    repo.git("checkout", "-q", "main")
+    record.plan(fetch, 6, repo.head, trial=False)
+    with pytest.raises(record.RecordError, match="was measured 3 times"):
+        record.plan(fetch, 5, repo.head, trial=False)
 
 
 def test_the_token_stays_with_the_api() -> None:
@@ -401,6 +557,7 @@ def test_the_workflow_keeps_the_code_of_a_pull_request_in_the_container() -> Non
     flow = yaml.safe_load((root / ".github/workflows" / record.WORKFLOW).read_text("utf-8"))
     assert list(flow[True]) == ["workflow_dispatch"]
     assert flow["permissions"] == {}
+    assert flow["jobs"]["plan"]["permissions"] == {"contents": "read", "actions": "read"}
     assert flow["jobs"]["households"]["permissions"] == {"contents": "read"}
     assert flow["jobs"]["households"]["name"].startswith(record.SHARD_JOB)
     for trial, word in (("true", "Trial"), ("false", "Measurement")):
@@ -422,3 +579,122 @@ def test_the_workflow_keeps_the_code_of_a_pull_request_in_the_container() -> Non
             assert step["with"]["persist-credentials"] is False
         if "setup-uv" in step.get("uses", ""):
             assert step["with"]["enable-cache"] is False
+
+
+def decide(repo: Repo, tmp_path: Path, answers: tuple[int, int, int], **env: str) -> int:
+    """The last two steps of the check, with stand-ins for its scripts that give ``answers``."""
+    same, cover, verify = answers
+    root = Path(__file__).parents[2]
+    flow = yaml.safe_load((root / ".github/workflows/evaluation.yml").read_text("utf-8"))
+    steps = flow["jobs"]["evaluation"]["steps"][-2:]
+    repo.merge()
+    (tmp_path / "change").symlink_to(tmp_path)
+    (tmp_path / "bin").mkdir()
+    number = " --pr 5" if env["PR"] else ""
+    stand_in = f"""#!/bin/bash
+    echo "$GITHUB_TOKEN" >> {tmp_path}/tokens
+    case "$*" in
+      *evaluation.py*) echo same >> {tmp_path}/called; exit {same} ;;
+      sync*) echo sync >> {tmp_path}/called ;;
+      *evaluation_cover.py*) echo cover >> {tmp_path}/called; exit {cover} ;;
+      *"verify --optional{number}") echo optional >> {tmp_path}/called; exit {verify} ;;
+      *"verify{number}") echo verify >> {tmp_path}/called; exit {verify} ;;
+      *) echo "unknown $*" >> {tmp_path}/called; exit 99 ;;
+    esac"""
+    for name in ("python3", "uv"):
+        (tmp_path / "bin" / name).write_text(stand_in, encoding="utf-8")
+        (tmp_path / "bin" / name).chmod(0o755)
+    output = tmp_path / "output"
+    output.touch()
+    known = {"GITHUB_TOKEN": "t", "BASE": repo.base} | env
+    for step in steps:
+        known["RECORD"] = output.read_text(encoding="utf-8").strip().removeprefix("record=")
+        done = subprocess.run(  # noqa: S603 - the steps of this repository's workflow
+            ["bash", "-e", "-c", step["run"]],  # noqa: S607
+            cwd=tmp_path,
+            env={"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "GITHUB_OUTPUT": str(output)}
+            | {name: known[name] for name in step.get("env", {})},
+            check=False,
+        )
+        if done.returncode:
+            break
+    return done.returncode
+
+
+@pytest.mark.parametrize(
+    ("answers", "conclusion", "called"),
+    [
+        ((0, 1, 0), 0, ["same", "optional"]),
+        ((0, 0, 1), 1, ["same", "optional"]),  # equal results need nothing
+        ((1, 0, 0), 0, ["same", "sync", "cover", "verify"]),
+        ((1, 0, 1), 1, ["same", "sync", "cover", "verify"]),
+        ((1, 1, 0), 1, ["same", "sync", "cover"]),
+        ((1, 2, 0), 2, ["same", "sync", "cover"]),
+        ((2, 0, 0), 1, ["same"]),  # nothing covers outputs that cannot be compared
+        ((137, 0, 0), 1, ["same"]),
+    ],
+)
+@pytest.mark.parametrize("pr", ["5", ""])
+def test_the_check_is_green_only_with_equal_results_or_all_three_answers(  # noqa: PLR0917
+    repo: Repo, tmp_path: Path, answers: tuple[int, int, int], conclusion: int,
+    called: list[str], pr: str,
+) -> None:  # fmt: skip
+    assert decide(repo, tmp_path, answers, PR=pr) == conclusion
+    assert (tmp_path / "called").read_text(encoding="utf-8").split() == called
+    # only the check of the record gets the token
+    tokens = (tmp_path / "tokens").read_text(encoding="utf-8").splitlines()
+    assert tokens == ["t" if c in {"optional", "verify"} else "" for c in called]
+
+
+@pytest.mark.parametrize("same", [0, 1])
+def test_a_merge_into_another_commit_than_the_compared_base_is_red(
+    repo: Repo, tmp_path: Path, same: int
+) -> None:
+    assert decide(repo, tmp_path, (same, 0, 0), PR="5", BASE=repo.head) == 1
+    called = (tmp_path / "called").read_text(encoding="utf-8")
+    assert "verify" not in called
+    assert "optional" not in called
+
+
+# What the nightly job imports besides the calculation: connections, collection, storage.
+OTHER = {
+    "packages/hacore/src/hacore": [
+        "__init__", "bronze", "client", "data_account", "errors", "ha_connection",
+        "ha_instance", "history", "ingest", "lake", "maintenance", "reach", "registry",
+        "secretstore",
+    ],
+    "services/ingest/src/xomtra_ingest": ["__init__", "transform"],
+}  # fmt: skip
+
+
+def test_every_module_of_the_nightly_job_is_in_the_paths_or_named_here() -> None:
+    root = Path(__file__).parents[2]
+    seen: set[str] = set()
+
+    def follow(module: str) -> None:
+        for source in OTHER:
+            package, *rest = module.split(".")
+            if not source.endswith("/" + package):
+                continue
+            path = root.joinpath(source, *rest)
+            path = path / "__init__.py" if path.is_dir() else path.with_suffix(".py")
+            name = str(path.relative_to(root))
+            if name in seen or not path.is_file():
+                continue
+            seen.add(name)
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        follow(alias.name)
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    assert not node.level
+                    follow(node.module)
+                    for alias in node.names:
+                        follow(f"{node.module}.{alias.name}")
+
+    follow("xomtra_ingest.tasks")
+    criteria = tomllib.loads(record.CRITERIA.read_text(encoding="utf-8"))
+    other = {f"{source}/{name}.py" for source, names in OTHER.items() for name in names}
+    assert "packages/hacore/src/hacore/correlations.py" in seen
+    criteria["measure"]["repeat_after"] = []  # all source, `paths` alone is the question
+    assert seen - set(record.calculation(seen, criteria)) == other

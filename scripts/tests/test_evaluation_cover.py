@@ -104,7 +104,7 @@ def test_equal_outputs_need_nothing(lines: Callable[[Change], list[str]]) -> Non
     [
         lambda h: both(h, anything, p_value=1e-9, n_eff=77),
         lambda h: both(h, anything, explained_by=["sensor.other_1"]),
-        lambda h: report(h, "settings.correlation_min_r", 0.28),
+        lambda h: report(h, "settings.anomaly_z", 9.0),
         lambda h: report(h, "correlations.0.significance.null_size", 5),
     ],
 )
@@ -185,6 +185,13 @@ def test_a_finding_less_is_covered(lines: Callable[[Change], list[str]]) -> None
         (lambda h: ran(h, "anomaly").update(findings=0), "does not add up"),
         (lambda h: ran(h, "anomaly").update(series=5), "covered by nothing: analysis_run"),
         (lambda h: h["analysis_run"].remove(ran(h, "anomaly")), "a row on one side only"),
+        # ADR 145 point 16, until the measurement has public data
+        (lambda h: report(h, "settings.correlation_min_r", 0.28), "needs public data"),
+        (lambda h: h["report"].append({"path": "settings.correlation_new", "value": 1}),
+         "needs public data"),
+        (lambda h: h["report"].append({"path": "settings.correlations_new", "value": None}),
+         "needs public data"),
+        (lambda h: both(h, anything, method="another"), "needs public data: method another"),
         (lambda h: report(h, "snapshot.findings", 1), "does not add up"),
         (lambda h: report(h, "correlations.0.findings", 1), "does not add up"),
         (lambda h: report(h, "correlations.0.significance.p_histogram.0", 99999), "sum"),
@@ -240,3 +247,20 @@ def test_what_a_measurement_may_cover_is_the_table_of_the_decision() -> None:
             r"settings\.(correlation|anomal|changepoint)(?!.*window)\w+",
         ],
     }  # fmt: skip
+
+
+def test_a_method_belongs_to_its_window(cover: ModuleType) -> None:
+    """The names of the methods stay the same, but the windows use another one."""
+
+    def side(*found: tuple[int, str]) -> dict[str, Any]:
+        rows = [{"finding_type": "correlation", "window_days": w, "method": m} for w, m in found]
+        return {"finding": rows, "report": []}
+
+    base = side((365, "a"), (30, "b"))
+    assert cover.public_data(base, base) == []
+    assert cover.public_data(base, side((365, "a"))) == []
+    swapped = cover.public_data(base, side((365, "b"), (30, "a")))
+    assert swapped == ["method a of the 30 days", "method b of the 365 days"]
+    # the first findings of a window: a method the base branch knows, or a new one
+    assert cover.public_data(side((365, "a")), side((365, "a"), (30, "a"))) == []
+    assert cover.public_data(side((365, "a")), side((30, "c"))) == ["method c of the 30 days"]
