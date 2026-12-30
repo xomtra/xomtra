@@ -267,14 +267,15 @@ def sync_statistics(
         period: min(ingest.DEFAULT_LOOKBACK[period], s.retention.statistics[period])
         for period in ingest.DEFAULT_LOOKBACK
     }
-    # Before the first transform silver has nothing to restate: it is built from all of bronze.
-    fetch = functools.partial(
-        ingest.sync_statistics,
-        start=start,
-        lookback=lookback,
-        labels=s.labels,
-        note_late=start is None and _has_silver_entities(),
-    )
+
+    async def fetch(ha: HAClient, con: duckdb.DuckDBPyConnection) -> ingest.SyncResult:
+        # Before the first transform silver has nothing to restate: it is built from all
+        # of bronze.
+        late = _silver_entities_in(con)
+        return await ingest.sync_statistics(
+            ha, con, start=start, lookback=lookback, labels=s.labels, note_late=late
+        )
+
     return _with_ha(fetch, s).written
 
 
@@ -320,14 +321,18 @@ def lake_maintenance(settings: IngestSettings | None = None) -> None:
         maintenance.compact_and_expire(con, timedelta(days=s.snapshot_retention_days))
 
 
+def _silver_entities_in(con: duckdb.DuckDBPyConnection) -> bool:
+    try:
+        con.execute(f"SELECT 1 FROM {lake.LAKE_ALIAS}.silver.entities LIMIT 0")  # noqa: S608
+    except duckdb.CatalogException:
+        return False
+    return True
+
+
 def _has_silver_entities() -> bool:
     """Whether silver.entities exists (SQLMesh publishes it as a view)."""
     with open_lake() as con:
-        try:
-            con.execute(f"SELECT 1 FROM {lake.LAKE_ALIAS}.silver.entities LIMIT 0")  # noqa: S608
-        except duckdb.CatalogException:
-            return False
-    return True
+        return _silver_entities_in(con)
 
 
 @_analysis_step

@@ -1,5 +1,6 @@
 """``xomtra-ingest sync``: with ``--start`` it reads the statistics again from there."""
 
+import asyncio
 from datetime import UTC, datetime
 from typing import Any
 
@@ -29,17 +30,16 @@ def test_sync(monkeypatch: pytest.MonkeyPatch, again: bool) -> None:
 def test_the_start_reaches_the_reading(
     monkeypatch: pytest.MonkeyPatch, start: datetime | None, silver: bool
 ) -> None:
-    seen: list[Any] = []
+    seen: list[dict[str, Any]] = []
 
-    def with_ha(fetch: Any, _settings: Any) -> SyncResult:
-        seen.append(fetch)
+    async def read(_ha: Any, _con: Any, **options: Any) -> SyncResult:
+        seen.append(options)
         return SyncResult(written={"hour": 3})
 
-    monkeypatch.setattr(tasks, "_with_ha", with_ha)
-    monkeypatch.setattr(tasks, "_has_silver_entities", lambda: silver)
+    monkeypatch.setattr(tasks, "_with_ha", lambda fetch, _s: asyncio.run(fetch(None, None)))
+    monkeypatch.setattr(tasks, "_silver_entities_in", lambda _con: silver)
+    monkeypatch.setattr(ingest, "sync_statistics", read)
     assert tasks.sync_statistics(start=start) == {"hour": 3}
-    [fetch] = seen
-    assert fetch.func is ingest.sync_statistics
-    assert fetch.keywords["start"] == start
-    # With a start the command restates itself; a new lake has nothing to restate.
-    assert fetch.keywords["note_late"] == (silver and start is None)
+    [options] = seen
+    assert options["start"] == start
+    assert options["note_late"] == silver  # a new lake has nothing to restate

@@ -258,6 +258,7 @@ async def test_statistics_from_a_start_fill_an_older_hole(
     missing.clear()
     assert await sync() == 0
     assert await sync(NOW - timedelta(days=2)) == 10
+    assert bronze.gaps_since(lake, None) == []  # the caller restates silver itself
 
 
 @pytest.mark.parametrize("period", ["5minute", "hour"])
