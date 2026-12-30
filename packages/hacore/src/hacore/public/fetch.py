@@ -6,7 +6,8 @@ reads the central directory and the chosen members only.
 
 Integrity: the SHA-256 of the central directory (pinned in ``datasets.json``) fixes the
 member list with sizes and CRC-32, and ``zipfile`` checks every member's CRC-32 while
-extracting. A changed archive fails one or the other.
+extracting. That finds a new edition of the archive and damage, not a deliberate forgery:
+a CRC-32 can be made to fit. Against that there is only HTTPS to the server of the data.
 """
 
 from __future__ import annotations

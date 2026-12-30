@@ -87,8 +87,9 @@ jobs:
     permissions:
       contents: read
     strategy:
+      fail-fast: false # the server of the public data being down stops only its part
       matrix:
-        part: [1, 2, 3, 4, 5, 6, 7, 8]
+        part: [1, 2, 3, 4, 5, 6, 7, 8, public]
     env:
       SEED: ${{ needs.plan.outputs.seed }}
       PART: ${{ matrix.part }}/8
@@ -116,7 +117,13 @@ jobs:
         run: |
           cp -R base/scripts scripts
           uv sync --project base --locked
-          uv run --project base --no-sync python scripts/evaluation_measure.py build --shard "$PART" --first-seed "$SEED" --out inputs
+          if [ "$PART" = public/8 ]; then
+            uv run --project base --no-sync python -m hacore.public.fetch ideal "$RUNNER_TEMP/ideal"
+            args=(--public "$RUNNER_TEMP/ideal")
+          else
+            args=(--shard "$PART" --first-seed "$SEED")
+          fi
+          uv run --project base --no-sync python scripts/evaluation_measure.py build "${args[@]}" --out inputs
           cp -R base measured-base
           rm -rf measured-base/.venv
           mv head measured-head
@@ -127,7 +134,10 @@ jobs:
           # nothing a container prints is a command to the runner
           token=$(openssl rand -hex 16)
           echo "::stop-commands::$token"
-          for version in base head reference; do
+          versions=(base head reference)
+          # only the correlations with known truth are compared with the reference commit
+          if [ "$PART" = public/8 ]; then versions=(base head); fi
+          for version in "${versions[@]}"; do
             mkdir "out-$version"
             box=(docker run --rm --cap-drop ALL --security-opt no-new-privileges
               --user "$(id -u):$(id -g)" --workdir /work
@@ -149,8 +159,10 @@ jobs:
           echo "::$token::"
       - name: Score
         run: |
+          outputs=(out-base/out.json out-head/out.json)
+          if [ "$PART" != public/8 ]; then outputs+=(out-reference/out.json); fi
           uv run --project base --no-sync python scripts/evaluation_measure.py score --first-seed "$SEED" \
-            --out "scores-${PART%/*}.json" out-base/out.json out-head/out.json out-reference/out.json
+            --out "scores-${PART%/*}.json" "${outputs[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: evaluation-scores-${{ matrix.part }}

@@ -125,7 +125,7 @@ def differences(base: Household, head: Household, criteria: Mapping[str, Any]) -
 
 def public_data(base: Household, head: Household) -> list[str]:
     """Another default of the correlations or another method: ADR 145 point 16 asks for
-    public data too, which no measurement has yet. Until then such a change stays red."""
+    public data too. Refused while their limits do not count for every window."""
     before, after = _report(base), _report(head)
     values = {
         p: (before.get(p, "(none)"), after.get(p, "(none)"))  # None is a value
@@ -256,7 +256,8 @@ def check(
 ) -> list[str]:
     if base.keys() != head.keys():
         raise ev.OutputError("the outputs hold different households")
-    out = []
+    measure, out = criteria["measure"], []
+    unmeasured = set(measure["windows"]) - set(measure["public"]["windows"])
     for name, own_rows in base.items():
         known = facts(inputs / f"{name}.duckdb")
         # an error of this script, not of the pull request, when the base fails its own test
@@ -264,7 +265,7 @@ def check(
             raise ev.OutputError(f"{name}: the base branch does not follow itself: {own[0]}")
         lines = [
             *(f"covered by nothing: {t}" for t in differences(own_rows, head[name], criteria)),
-            *(f"needs public data: {t}" for t in public_data(own_rows, head[name])),
+            *(f"needs public data: {t}" for t in public_data(own_rows, head[name]) if unmeasured),
             *(f"another formula: {t}" for t in derived(head[name], *known, criteria)),
             *(f"does not add up: {t}" for t in books(head[name])),
         ]
