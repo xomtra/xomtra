@@ -4,7 +4,7 @@ from typing import Any
 import duckdb
 import pytest
 
-from hacore import HAClient, ingest
+from hacore import HAClient, bronze, ingest
 from hacore.errors import HACommandError
 from hacore.history import Period
 from xomtra_testing.fake_ha import VALID_TOKEN, FakeHA
@@ -258,3 +258,51 @@ async def test_statistics_from_a_start_fill_an_older_hole(
     missing.clear()
     assert await sync() == 0
     assert await sync(NOW - timedelta(days=2)) == 10
+
+
+@pytest.mark.parametrize("period", ["5minute", "hour"])
+async def test_late_statistics_are_noted_for_silver(
+    fake_ha: tuple[FakeHA, str],
+    lake: duckdb.DuckDBPyConnection,
+    monkeypatch: pytest.MonkeyPatch,
+    period: Period,
+) -> None:
+    """RM-073: rows older than what silver computes again leave a gap for the restate."""
+    fake, url = fake_ha
+    setup_registries(fake)
+    step = timedelta(minutes=5) if period == "5minute" else timedelta(hours=1)
+    since = NOW - timedelta(hours=30)
+
+    def stats(msg: dict[str, Any]) -> dict[str, Any]:
+        lower, upper = (datetime.fromisoformat(msg[k]) for k in ("start_time", "end_time"))
+        times = [t for i in range(1000) if lower <= (t := since + i * step) < min(upper, NOW)]
+        return {"sensor.t": [{"start": t.timestamp() * 1000} for t in times]}
+
+    fake.handlers["recorder/statistics_during_period"] = stats
+
+    async def sync(end: datetime) -> list[tuple[datetime, datetime]]:
+        async with HAClient(url, VALID_TOKEN) as ha:
+            await ingest.sync_statistics(ha, lake, periods=(period,), end=end)
+        return [(a, b) for a, b, _ in bronze.gaps_since(lake, None)]
+
+    def stored() -> int:
+        row = lake.execute("SELECT count(*) FROM lake.bronze.ha_statistics").fetchone()
+        return row[0] if row else 0
+
+    outage = NOW - timedelta(hours=21)
+    assert await sync(outage - timedelta(hours=1)) == []  # the first sync
+    assert await sync(outage) == []  # an ordinary hour, also with its overlap
+    before = stored()
+
+    # The rows and the gap are one commit: without the gap the next sync would pass over it.
+    with monkeypatch.context() as broken:
+        broken.setattr(bronze, "_GAP_SQL", "INSERT INTO {} VALUES (?, ?, ?, ?, 'no such column')")
+        with pytest.raises(duckdb.Error):
+            await sync(NOW)
+    assert stored() == before
+
+    gaps = await sync(NOW)
+    assert min(a for a, _ in gaps) == outage
+    assert max(b for _, b in gaps) == NOW - ingest.STATISTICS_RESTATE_THRESHOLD
+    # Nothing new, although the hours read again are older than the threshold.
+    assert await sync(NOW + timedelta(hours=9)) == gaps

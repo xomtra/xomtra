@@ -267,8 +267,13 @@ def sync_statistics(
         period: min(ingest.DEFAULT_LOOKBACK[period], s.retention.statistics[period])
         for period in ingest.DEFAULT_LOOKBACK
     }
+    # Before the first transform silver has nothing to restate: it is built from all of bronze.
     fetch = functools.partial(
-        ingest.sync_statistics, start=start, lookback=lookback, labels=s.labels
+        ingest.sync_statistics,
+        start=start,
+        lookback=lookback,
+        labels=s.labels,
+        note_late=start is None and _has_silver_entities(),
     )
     return _with_ha(fetch, s).written
 
@@ -284,7 +289,7 @@ def backfill_history(
 
 
 def pending_gaps(after_us: int | None) -> list[tuple[datetime, datetime, int]]:
-    """Caught-up ranges recorded by the stream after ``after_us`` (see the sensor)."""
+    """Late ranges noted by the stream or the statistics sync after ``after_us``."""
     with open_lake() as con:
         return bronze.gaps_since(con, after_us)
 

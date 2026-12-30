@@ -24,9 +24,10 @@ def test_sync(monkeypatch: pytest.MonkeyPatch, again: bool) -> None:
     assert calls == expected + ([("restate", since)] if again else [])
 
 
+@pytest.mark.parametrize("silver", [True, False], ids=["silver", "new-lake"])
 @pytest.mark.parametrize("start", [None, datetime(2026, 11, 1, tzinfo=UTC)])
 def test_the_start_reaches_the_reading(
-    monkeypatch: pytest.MonkeyPatch, start: datetime | None
+    monkeypatch: pytest.MonkeyPatch, start: datetime | None, silver: bool
 ) -> None:
     seen: list[Any] = []
 
@@ -35,7 +36,10 @@ def test_the_start_reaches_the_reading(
         return SyncResult(written={"hour": 3})
 
     monkeypatch.setattr(tasks, "_with_ha", with_ha)
+    monkeypatch.setattr(tasks, "_has_silver_entities", lambda: silver)
     assert tasks.sync_statistics(start=start) == {"hour": 3}
     [fetch] = seen
     assert fetch.func is ingest.sync_statistics
     assert fetch.keywords["start"] == start
+    # With a start the command restates itself; a new lake has nothing to restate.
+    assert fetch.keywords["note_late"] == (silver and start is None)
