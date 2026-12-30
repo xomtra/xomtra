@@ -86,7 +86,7 @@ class Given:
 
 
 PRESENT: Rows = {
-    "clients": [client(1, NEW)],
+    "clients": [client(n, NEW) for n in (1, *range(10, 30))],
     "jobs": [job(2, NOW - 2 * DAY, NEW)],
     "ci": [item(NEW)],
 }
@@ -146,19 +146,24 @@ def found(folder: Path, text: str) -> set[str]:
 
 
 def filled(folder: Path) -> None:
-    """Rows of each kind that are too old at ``NOW``, stored when they were new."""
+    """Rows of each kind that were in time a day before ``NOW`` and are too old at it.
+
+    They share their files with rows that stay, and the datasets were pulled all the time."""
+    ended = NOW - timedelta(days=365, minutes=1)
+    first = {
+        "clients": [client(1, OLD), client(2, OLD), *PRESENT["clients"][1:]],
+        "jobs": PRESENT["jobs"],
+        "ci": [item(OLD), item(NEW)],
+    }
+    # Client 1 has another name, client 2 and a CI are gone: history that ended then.
+    second = PRESENT | {"jobs": [job(1, ended, OLD), *PRESENT["jobs"]]}
     with opened(folder) as con:
-        began = NOW - timedelta(days=400)
-        first = {
-            "clients": [client(1, OLD), client(2, OLD)],
-            "jobs": [job(1, began - DAY, OLD)],
-            "ci": [item(OLD), item(NEW)],
-        }
-        assert night(con, began, first).ok
-        # Client 1 has another name, client 2 and a CI are gone: history that ended.
-        second = PRESENT | {"jobs": [job(3, began, OLD)]}
-        assert night(con, began + DAY, second).ok
+        assert night(con, ended - DAY, first).ok
+        assert night(con, ended, second).ok
+        assert night(con, NOW - 200 * DAY, PRESENT).ok
         assert night(con, NOW - DAY, PRESENT).ok
+        for stored in ALL:  # still there, so it is the night at ``NOW`` that has to delete
+            assert OLD in str(con.execute(f"FROM {stored.table('silver')}").fetchall())
     older(folder)
 
 
@@ -182,10 +187,6 @@ def nights(folder: Path, count: int, rows: Rows | None = PRESENT, first: int = 0
 
 def test_the_search_sees_what_is_there(tmp_path: Path) -> None:
     filled(tmp_path)
-    # At the last night before, everything of the first one was too old for bronze already.
-    assert {"version of silver.commvault__clients", "file of silver/commvault__clients"} <= found(
-        tmp_path, OLD
-    )
     assert {p for p in found(tmp_path, OLD) if "silver" in p} >= {
         f"{kind} of silver{sign}{table}"
         for kind, sign in (("file", "/"), ("version", "."))
@@ -283,7 +284,7 @@ class Killed:
 CHANGES = 2 * len(ALL) + 7  # a DELETE for each table, the rewrite, and what the core does
 
 
-def test_every_change_of_a_deletion_has_its_kill(tmp_path: Path) -> None:
+def test_the_kills_cover_every_change_of_a_deletion(tmp_path: Path) -> None:
     filled(tmp_path)
     with opened(tmp_path) as con:
         watched = Killed(con, -1)
