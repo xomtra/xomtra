@@ -1,0 +1,128 @@
+name: Rotation smoke
+
+# Validates the catalog-password rotation procedure from the 0.19.1 upgrade note (N467)
+# on a synthetic, zero-config install. Dispatch-only: it is not a required check and runs
+# on demand (and must live on the default branch to be dispatchable). Lands as a separate
+# CI-only PR to main AFTER 0.19.1 is released, so PR #469 does not wait on it.
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  rotation-smoke:
+    name: rotation-smoke
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      XOMTRA_MCP_IMAGE: xomtra-mcp:ci
+      XOMTRA_INGEST_IMAGE: xomtra-ingest:ci
+      COMPOSE_PROJECT_NAME: xomtra-fresh
+      VOL: xomtra-fresh_secrets
+      LOGS: /tmp/rotation-logs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build MCP image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: services/mcp-server/Dockerfile
+          load: true
+          push: false
+          tags: xomtra-mcp:ci
+          cache-from: type=gha,scope=xomtra-mcp
+      - name: Build ingest image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: services/ingest/Dockerfile
+          load: true
+          push: false
+          tags: xomtra-ingest:ci
+          cache-from: type=gha,scope=xomtra-ingest
+      - name: Helpers (secrets volume as root, leak scan)
+        run: |
+          mkdir -p "$LOGS"
+          # Only root reads master.env; the image itself runs as another user.
+          cat >/tmp/secrets.sh <<'SH'
+          #!/bin/sh
+          exec docker run --rm --user 0:0 -v "$VOL":/secrets --entrypoint sh xomtra-mcp:ci -euc "$1"
+          SH
+          # rotation_check.py looks for the value of every secret of the installation, in
+          # the logs of all containers and in what the steps wrote to $LOGS.
+          cat >/tmp/scan-logs.sh <<'SH'
+          #!/bin/sh
+          set -eu
+          docker compose logs --no-color >"$LOGS/compose.log" 2>&1
+          docker run --rm --user 0:0 -v "$VOL":/secrets:ro -v "$LOGS":/logs:ro \
+            -v "$GITHUB_WORKSPACE/scripts/ci":/ci:ro --entrypoint python xomtra-mcp:ci \
+            /ci/rotation_check.py scan /logs
+          SH
+          # Both roles take the password of master.env and refuse the one of the file $1.
+          cat >/tmp/check-roles.sh <<'SH'
+          #!/bin/sh
+          exec docker run --rm --user 0:0 --network "${COMPOSE_PROJECT_NAME}_backend" \
+            -v "$VOL":/secrets:ro -v "$GITHUB_WORKSPACE/scripts/ci":/ci:ro \
+            --entrypoint python xomtra-mcp:ci /ci/rotation_check.py roles "/secrets/$1"
+          SH
+      # No step prints a log or the output of a command that connects to the catalog: both
+      # go to $LOGS, and the last step shows them only after a clean scan.
+      - name: Zero-config install comes up (secrets generated), catalog reachable
+        working-directory: deploy/compose
+        run: |
+          docker compose up -d --wait --wait-timeout 180 admin mcp
+          docker compose logs secrets-init >"$LOGS/secrets-init.log" 2>&1
+          grep -q "DUCKLAKE_PG_PASSWORD: generated" "$LOGS/secrets-init.log"
+          grep -q "DUCKLAKE_READER_PG_PASSWORD: generated" "$LOGS/secrets-init.log"
+          sh /tmp/scan-logs.sh
+      - name: Rotate both catalog roles, recreate the stack, verify reconnect
+        working-directory: deploy/compose
+        run: |
+          # Back up master.env (the operator does this with the data), then drop both roles.
+          sh /tmp/secrets.sh 'cp /secrets/master.env /secrets/master.env.bak'
+          sh /tmp/secrets.sh \
+            "sed -i '/^DUCKLAKE_PG_PASSWORD=/d; /^DUCKLAKE_READER_PG_PASSWORD=/d' /secrets/master.env"
+          docker compose down
+          docker compose up -d --wait --wait-timeout 240 admin mcp ingest-stream dagster-daemon
+          # Kept for the scans: the rollback overwrites these values in master.env.
+          sh /tmp/secrets.sh 'cp /secrets/master.env /secrets/master.env.rotated'
+          docker compose logs secrets-init >"$LOGS/secrets-init-rotated.log" 2>&1
+          # Regenerated, not taken from elsewhere.
+          grep -q "DUCKLAKE_PG_PASSWORD: generated" "$LOGS/secrets-init-rotated.log"
+          grep -q "DUCKLAKE_READER_PG_PASSWORD: generated" "$LOGS/secrets-init-rotated.log"
+          if grep -q "taken over" "$LOGS/secrets-init-rotated.log"; then exit 1; fi
+          sh /tmp/check-roles.sh master.env.bak
+          # The MCP server attaches the catalog at its start, so `up --wait` proves its new
+          # password. Ingest: SQLMesh connects to the catalog (`sync` needs Home Assistant).
+          docker compose exec -T dagster-daemon xomtra-ingest transform \
+            >"$LOGS/transform-rotated.log" 2>&1
+          sh /tmp/scan-logs.sh
+      - name: Rollback from the master.env backup, verify reconnect and no leak
+        working-directory: deploy/compose
+        run: |
+          sh /tmp/secrets.sh 'cp /secrets/master.env.bak /secrets/master.env'
+          docker compose down
+          docker compose up -d --wait --wait-timeout 240 admin mcp ingest-stream dagster-daemon
+          docker compose logs secrets-init >"$LOGS/secrets-init-rollback.log" 2>&1
+          # Compared after the start, so a regenerated password shows as a difference too.
+          sh /tmp/secrets.sh 'cmp -s /secrets/master.env /secrets/master.env.bak'
+          sh /tmp/check-roles.sh master.env.rotated
+          docker compose exec -T dagster-daemon xomtra-ingest transform \
+            >"$LOGS/transform-rollback.log" 2>&1
+          sh /tmp/scan-logs.sh
+      - name: Logs on failure (withheld unless a scan finds them clean)
+        if: failure()
+        working-directory: deploy/compose
+        run: |
+          # Fail closed: also withheld when the scan itself cannot run.
+          if sh /tmp/scan-logs.sh; then
+            tail -n +1 "$LOGS"/*.log
+          else
+            echo "Logs withheld: a secret is in them, or they could not be scanned." >&2
+          fi
