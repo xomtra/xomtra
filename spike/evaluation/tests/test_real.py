@@ -5,6 +5,8 @@ import os
 import re
 import shutil
 import stat
+import subprocess
+import sys
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import timedelta
@@ -510,3 +512,26 @@ def test_nothing_else_reads_the_real_data() -> None:
         "spike/evaluation/real_run.py",
         "spike/evaluation/runner.py",
     }
+
+
+def test_a_copy_where_the_server_runs(tmp_path: Path) -> None:
+    """Its image has no client of the API, and its passwords are in a file."""
+    secret = tmp_path / "mcp.env"
+    secret.write_text("XOMTRA_LAKE_PG_PASSWORD=made-up\n")
+    code = (
+        "import sys; sys.modules['anthropic'] = None; from spike.evaluation import real_run; "
+        f"sys.exit(real_run.main(['snapshot', '--out', {str(tmp_path / 'copy')!r}]))"
+    )
+    env = {"PATH": os.environ["PATH"], "XOMTRA_SECRETS_FILE": str(secret)}
+    done = subprocess.run(  # noqa: S603 (fixed words)
+        [sys.executable, "-c", code],
+        cwd=Path(__file__).parents[3],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 2
+    assert "Missing environment variables: XOMTRA_LAKE_PG_HOST" in done.stderr
+    assert "PASSWORD" not in done.stderr
+    assert not (tmp_path / "copy").exists()

@@ -83,6 +83,15 @@ at least 5 of each type 1 to 7, with answers read in Home Assistant and with abs
    lake, without the columns and the entities every branch hides. It opens the lake only to read, with the settings
    of the instance in the environment. The run and its plan refuse every `XOMTRA_*` variable: use
    another shell for them.
+   With compose the lake is not reachable from outside, so it runs in a container of the service
+   `mcp`, which only reads: put the source without `.git` into `src` and make a folder `out` that
+   belongs to the user 10003, both next to each other, and run in `deploy/compose`
+
+   ```bash
+   docker compose run --rm --no-deps -e PYTHONPATH=/src -e PYTHONDONTWRITEBYTECODE=1 \
+     -v "$DIR/src:/src:ro" -v "$DIR/out:/out" --entrypoint python mcp \
+     -m spike.evaluation.real_run snapshot --out /out/copy.duckdb
+   ```
 2. `... seal --questions FILE --snapshot FILE --salt FILE` checks the set, makes the salt and shows
    the fingerprints of the set and of the copy. They go to
    `docs/evaluation/llm-answers-fingerprints.json` before the run. With another copy than this one

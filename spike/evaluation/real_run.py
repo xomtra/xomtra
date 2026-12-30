@@ -23,11 +23,12 @@ import sys
 from collections.abc import Sequence
 from dataclasses import asdict, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import duckdb
 
 from hacore.lake import LakeSettings, connect, sql_literal
+from hacore.secretstore import load_env
 from spike.evaluation.anthropic_api import Haiku, read_key
 from spike.evaluation.budget import BudgetExceeded, Ledger
 from spike.evaluation.criteria import Criteria, load
@@ -64,10 +65,13 @@ def snapshot(out: Path) -> None:
     target = outside(out)
     if target.exists():
         raise RunInvalid("the file for the copy is there already")
+    load_env()  # of the service in whose container it runs
     try:
         settings = LakeSettings.from_env()
-    except ValueError as error:  # it names a variable, no secret
-        raise RunInvalid(str(error)) from None
+    except ValueError as error:
+        known = str(error).startswith("Missing environment variables: ")  # their names alone
+        text = str(error) if known else "a setting of the lake has a wrong value"
+        raise RunInvalid(text) from None
     before = os.umask(0o077)  # DuckDB makes the file, for its owner alone
     try:
         with scratch() as folder:
@@ -163,9 +167,9 @@ async def measure(given: argparse.Namespace, criteria: Criteria) -> dict[str, An
         planned = len(known.questions) * len(setup.branches) * times
     if not given.pay:
         return f"{planned} answers, expected {planned * price:.3f} USD; nothing was sent"
-    folder.mkdir(mode=0o700)  # a new one: no run writes over another
-    ledger = Ledger.create(folder / "ledger", criteria.budget_usd)
     async with Haiku(read_key(key)) as model:
+        folder.mkdir(mode=0o700)  # a new one: no run writes over another
+        ledger = Ledger.create(folder / "ledger", criteria.budget_usd)
         with (
             silenced(folder),
             new(folder / "answers.jsonl") as line,
@@ -181,8 +185,16 @@ async def measure(given: argparse.Namespace, criteria: Criteria) -> dict[str, An
     return public(record)
 
 
+class Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        """Without the words it refuses: they may be a path, or a part of one."""
+        if not message.startswith("the following arguments are required: "):
+            message = "wrong options, or a path with a space and no quotes"
+        self.exit(2, f"refused: {message}; see --help\n")
+
+
 def parser() -> argparse.ArgumentParser:
-    top = argparse.ArgumentParser(description="The test run of E-HA", allow_abbrev=False)
+    top = Parser(description="The test run of E-HA", allow_abbrev=False)
     commands = top.add_subparsers(dest="command", required=True)
     one = commands.add_parser("snapshot", help="the copy of the lake", allow_abbrev=False)
     one.add_argument("--out", type=Path, required=True, help="a new file")

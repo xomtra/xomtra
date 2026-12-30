@@ -181,7 +181,7 @@ def opened(snapshot: Path) -> Iterator[duckdb.DuckDBPyConnection]:
 def place(real: Real, names: Sequence[str]) -> Iterator[Place]:
     not_installed()
     with opened(real.snapshot) as con:
-        same_copy(real)  # the opened one, whatever lay there when the set was read
+        same_copy(real)  # again: it may have changed since the set was read
         lockdown(con, [])
         made = served(con, names, data=lambda: digest(real.snapshot))
         yield made
