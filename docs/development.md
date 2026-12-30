@@ -226,6 +226,19 @@ check `test` passes only when every part passed. `uv run pytest --shard 0/4` run
 part here, without `--shard` the whole suite runs. The image builds and upgrade tests start at
 once, not after the tests; only the publishing of images on `main` waits for all of them.
 
+## Fuzz tests of the SQL guard
+
+`services/mcp-server/tests/test_fuzz_sqlguard.py` (ADR 103) generates queries, also broken
+ones, and checks what the SQL guard lets through against DuckDB itself. CI tries the same
+examples in every run. After an update of DuckDB or sqlglot, and after a change of the guard,
+run it longer with new examples on your own machine (about 10 minutes):
+
+    XOMTRA_FUZZ_EXAMPLES=30000 uv run pytest services/mcp-server/tests/test_fuzz_sqlguard.py
+
+A failure prints the shortest query it found; in CI the query is left out, because the log
+is public. Report it privately ([SECURITY.md](../SECURITY.md)), not in an issue or a pull
+request.
+
 ## Authorization matrix
 
 `authz-matrix` (CI) checks every route of the admin GUI and every MCP tool against every
