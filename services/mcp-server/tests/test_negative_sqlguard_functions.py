@@ -13,7 +13,7 @@ import itertools
 import json
 import random
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -23,12 +23,21 @@ from sqlglot.dialects.duckdb import DuckDB
 
 from xomtra_mcp.data import KNOWN_VIEWS, DataAccess, lockdown
 from xomtra_mcp.policy import Access
-from xomtra_mcp.sqlguard import _DENIED_FUNCTION, check
+from xomtra_mcp.sqlguard import (
+    _DENIED_FUNCTION,
+    ALLOWED_FUNCTIONS,
+    SQLRejected,
+    _check_tree,
+    check,
+    check_tree,
+)
 
 VIEWS = frozenset({"states"})
 
 
-def _house(folder: Path, secret: str, number: int, column: str) -> tuple[DataAccess, Access]:
+def _house(
+    folder: Path, secret: str, number: int, column: str, *, hidden_rows: bool = True
+) -> tuple[DataAccess, Access]:
     folder.mkdir()
     db = folder / "lake.db"
     con = duckdb.connect(str(db))
@@ -39,7 +48,7 @@ def _house(folder: Path, secret: str, number: int, column: str) -> tuple[DataAcc
         "('sensor.b', '7', 2.5, 2, ['r'], TIMESTAMP '2026-01-02', 'x')) "
         f"t(entity_id, state, state_value, n, tags, last_updated, {column})"
     )
-    for sign, year in ((-1, 2000 - number), (1, 2030 + number)):
+    for sign, year in ((-1, 2000 - number), (1, 2030 + number)) if hidden_rows else ():
         con.execute(
             "INSERT INTO silver.states VALUES "
             "(?, ?, ?, ?, ?, make_timestamp(?, 1, 1, 0, 0, 0.0), ?)",
@@ -109,7 +118,7 @@ ARGUMENTS = (
     "'allowed_directories'", "'max'", "'day'", "'$'", "lambda x: x",
 )  # fmt: skip
 # Endless, or as long as a number they are given; they take only numbers and text.
-SLOW = {"repeat", "range", "generate_series", "sleep_ms", "pg_sleep", "lpad", "rpad", "bar"}
+SLOW = {"repeat", "range", "generate_series", "lpad", "rpad", "bar"}
 
 
 def _names(con: Any) -> list[str]:
@@ -117,8 +126,9 @@ def _names(con: Any) -> list[str]:
         "SELECT DISTINCT function_name FROM duckdb_functions() WHERE function_type "
         "NOT IN ('table', 'table_macro', 'pragma') ORDER BY 1"
     ).fetchall()
-    # Every collation is the same function with another table of letters.
-    return [r[0] for r in rows if "collate_" not in r[0] and r[0] not in SLOW]
+    allowed = [r[0] for r in rows if r[0].lower() in ALLOWED_FUNCTIONS and r[0] not in SLOW]
+    assert len(allowed) > 400
+    return allowed
 
 
 def _calls(name: str) -> Iterator[str]:
@@ -147,6 +157,16 @@ def _accepted(sql: str) -> str | None:
         return None
 
 
+def _accepted_alone(sql: str) -> str | None:
+    """The check of DuckDB's own tree without the check before it: the list of allowed
+    functions has to hold by itself (ADR 162)."""
+    try:
+        check_tree(sql, VIEWS)
+    except SQLRejected:
+        return None
+    return sql
+
+
 PARTS = 4
 
 
@@ -156,7 +176,7 @@ def test_no_accepted_function_depends_on_what_is_hidden(cursors: Cursors, part: 
     ran = 0
     for name in _names(cursors[0])[part::PARTS]:
         for sql in _calls(name):
-            guarded = _accepted(sql)
+            guarded = _accepted_alone(sql)
             if guarded is None:
                 continue
             ran += 1
@@ -175,7 +195,7 @@ def test_object_numbers_show_nothing_hidden(cursors: Cursors) -> None:
     for name in _names(cursors[0]):
         for args in ("i", "i, 1", "1, i", "i, TRUE", "i, 'states'"):
             sql = f'SELECT max(CAST("{name}"({args}) AS VARCHAR)) FROM {numbers}'
-            guarded = _accepted(sql)
+            guarded = _accepted_alone(sql)
             if guarded is None:
                 continue
             ran += 1
@@ -193,7 +213,7 @@ def _run_all(cursors: Cursors, queries: list[str]) -> tuple[list[str], int]:
     found = []
     answered = 0
     for sql in queries:
-        guarded = _accepted(sql)
+        guarded = _accepted_alone(sql)
         if guarded is None:
             continue
         answered += _answer(cursors[0], guarded).startswith("[(")
@@ -209,8 +229,6 @@ def _calls_of_the_slow() -> dict[str, list[str]]:
     calls = {
         "repeat": [f"{v}, {k}" for v in (*texts, "tags") for k in small],
         "bar": [f"{v}, 0, {m}, {w}" for v in ("n", "state_value") for m in "3n" for w in "13n"],
-        "sleep_ms": ["0", "1", "n"],
-        "pg_sleep": ["0", "0.01", "n / 100"],
     }
     for name in ("lpad", "rpad"):
         calls[name] = [f"{v}, {k}, {p}" for v in texts for k in small for p in ("'-'", "state")]
@@ -235,13 +253,10 @@ def test_slow_functions_with_small_numbers_show_nothing_hidden(cursors: Cursors)
 
 
 def test_collations_show_nothing_hidden(cursors: Cursors) -> None:
-    rows = cursors[0].execute(
-        "SELECT DISTINCT function_name FROM duckdb_functions() "
-        "WHERE contains(function_name, 'collate_') ORDER BY 1"
-    )
-    names = [r[0] for r in rows.fetchall()]
-    assert len(names) > 100
-    queries = [f'SELECT "{f}"({a}) FROM states' for f in names for a in ("state", "entity_id")]
+    """``COLLATE`` is no function in DuckDB's tree, so the list of functions does not see it."""
+    rows = cursors[0].execute("SELECT collname FROM pragma_collations()").fetchall()
+    assert len(rows) > 100
+    queries = [f'SELECT max(state COLLATE "{name}") FROM states' for (name,) in rows]
     found, answered = _run_all(cursors, queries)
     assert found == []
     assert answered == len(queries)
@@ -349,16 +364,20 @@ def test_the_functions_of_a_query_are_seen() -> None:
         guarded = _accepted(spelling.format(f="md5", F="MD5"))
         if guarded is None or "md5" not in _functions_duckdb_runs(guarded):
             unseen.append(spelling)
-    # Refused, replaced by the guard's own LIMIT, or a name in a text (tested above).
-    assert len(unseen) <= 4, unseen
+    # Refused (also ``x.f()``, whose x reads as a schema), replaced by the guard's own
+    # LIMIT, or a name in a text (tested above).
+    assert len(unseen) <= 8, unseen
 
 
-def test_every_spelling_of_a_refused_function_is_refused() -> None:
+@pytest.mark.parametrize("accepted", [_accepted, _accepted_alone])
+def test_every_spelling_of_a_refused_function_is_refused(
+    accepted: Callable[[str], str | None],
+) -> None:
     passed = []
     assert len(_denied_names()) > 50
     for name in _denied_names():
         for spelling in SPELLINGS:
-            guarded = _accepted(spelling.format(f=name, F=name.upper()))
+            guarded = accepted(spelling.format(f=name, F=name.upper()))
             if guarded is not None and name in _functions_duckdb_runs(guarded):
                 passed.append(guarded)
     assert passed == []
@@ -377,7 +396,7 @@ def test_no_function_of_the_parser_turns_into_a_refused_one() -> None:
             seen += bool(functions)
             if any(_DENIED_FUNCTION.match(n) for n in functions):
                 passed.append((name, guarded))
-    assert seen > 1_000
+    assert seen > 800
     assert passed == []
 
 
@@ -414,3 +433,319 @@ ORDINARY = (
 @pytest.mark.parametrize("sql", ORDINARY)
 def test_ordinary_queries_run(cursors: Cursors, sql: str) -> None:
     cursors[0].execute(check(sql, VIEWS, max_rows=10).sql).fetchall()
+
+
+# ---- the list of allowed functions (ADR 162) --------------------------------------------
+
+# Written without the list and without the guard's pattern of refused names.
+NEVER = (
+    "bitstring_agg", "stats", "error", "query", "query_table", "getenv", "getvariable",
+    "current_setting", "which_secret", "version", "pg_typeof", "format_type", "get_block_size",
+    "json_serialize_sql", "json_serialize_plan", "json_deserialize_sql",
+    "json_execute_serialized_sql", "pg_get_viewdef", "pg_get_constraintdef", "pg_get_expr",
+    "obj_description", "col_description", "current_query", "current_schemas", "in_search_path",
+    "nextval", "currval", "setval", "setseed", "write_log", "sleep_ms", "pg_sleep",
+    "txid_current", "current_connection_id", "current_transaction_id", "create_sort_key",
+    "vector_type", "cast_to_type", "make_type", "invoke", "combine", "finalize",
+    "read_csv", "read_text", "glob", "duckdb_views", "duckdb_tables", "pragma_table_info",
+)  # fmt: skip
+
+
+def test_the_list_names_only_functions_that_may_be_called() -> None:
+    assert not ALLOWED_FUNCTIONS & set(NEVER)
+    assert [n for n in ALLOWED_FUNCTIONS if _DENIED_FUNCTION.match(n)] == []
+    assert [n for n in ALLOWED_FUNCTIONS if "collate" in n or n.startswith("__")] == []
+    types: dict[str, set[str]] = {}
+    for name, kind in duckdb.execute(
+        "SELECT function_name, function_type FROM duckdb_functions()"
+    ).fetchall():
+        types.setdefault(name.lower(), set()).add(kind)
+    assert ALLOWED_FUNCTIONS - types.keys() == set()  # lower case, and known to the engine
+    not_in_an_expression = {"table", "table_macro", "pragma"}
+    assert {n for n in ALLOWED_FUNCTIONS if types[n] <= not_in_an_expression} == {"unnest"}
+
+
+def test_an_allowed_macro_calls_only_allowed_functions() -> None:
+    """DuckDB opens a macro after the check, so its body has to pass the same list."""
+    rows = duckdb.execute(
+        "SELECT function_name, macro_definition FROM duckdb_functions() "
+        "WHERE function_type = 'macro'"
+    ).fetchall()
+    bodies = [(name, body) for name, body in rows if name in ALLOWED_FUNCTIONS]
+    assert len(bodies) > 30
+    calls = {}
+    for name, body in bodies:
+        called = _functions_duckdb_runs(f"SELECT {body}")
+        if outside := called - ALLOWED_FUNCTIONS:
+            calls[name] = outside
+    # It throws a fixed text when a key is NULL.
+    assert calls in ({"json_group_object": {"error"}}, {})
+
+
+def test_every_function_outside_the_list_is_refused() -> None:
+    rows = duckdb.execute("SELECT DISTINCT function_name FROM duckdb_functions()").fetchall()
+    outside = [r[0] for r in rows if r[0].lower() not in ALLOWED_FUNCTIONS]
+    assert len(outside) > 400
+    calls = [
+        call.format(name)
+        for name in [*outside, *NEVER, "no_such_function"]
+        for call in (
+            'SELECT "{}"(n) FROM states',
+            'SELECT "{}"() OVER () FROM states',
+            'SELECT * FROM "{}"(1)',
+        )
+    ]
+    assert [sql for sql in calls if _accepted_alone(sql)] == []
+
+
+# {f} stands for a call of a function, in every place of a query that takes an expression.
+PLACES = (
+    "SELECT {f} FROM states",
+    "SELECT {f} OVER () FROM states",
+    "SELECT {f} OVER w FROM states WINDOW w AS (ORDER BY n)",
+    "SELECT sum(n) OVER (PARTITION BY {f}) FROM states",
+    "SELECT sum(n) OVER (ORDER BY {f}) FROM states",
+    "SELECT sum(n) OVER (ORDER BY n ROWS {f} PRECEDING) FROM states",
+    "SELECT sum(n) OVER (ORDER BY n ROWS BETWEEN 1 PRECEDING AND {f} FOLLOWING) FROM states",
+    "SELECT sum(n) FILTER ({f} > 1) OVER () FROM states",
+    "SELECT lag(n, {f}) OVER () FROM states",
+    "SELECT lag(n, 1, {f}) OVER () FROM states",
+    "SELECT sum(n) OVER w FROM states WINDOW w AS (ORDER BY {f})",
+    "SELECT list(n ORDER BY {f}) FROM states",
+    "SELECT count(DISTINCT {f}) FROM states",
+    "SELECT sum(n) FILTER ({f} > 1) FROM states",
+    "SELECT DISTINCT ON ({f}) n FROM states",
+    "SELECT CASE {f} WHEN 1 THEN 1 END FROM states",
+    "SELECT CASE WHEN n > 1 THEN 1 ELSE {f} END FROM states",
+    "SELECT CAST({f} AS VARCHAR) FROM states",
+    "SELECT TRY_CAST({f} AS VARCHAR) FROM states",
+    "SELECT TRY({f}) FROM states",
+    "SELECT COALESCE(n, {f}) FROM states",
+    "SELECT n IN (1, {f}) FROM states",
+    "SELECT n BETWEEN 1 AND {f} FROM states",
+    "SELECT n IS DISTINCT FROM {f} FROM states",
+    "SELECT ({f}) COLLATE nocase FROM states",
+    "SELECT tags[{f}] FROM states",
+    "SELECT tags[1:{f}] FROM states",
+    "SELECT [{f}] FROM states",
+    "SELECT ARRAY[{f}] FROM states",
+    "SELECT [{f} FOR x IN tags] FROM states",
+    "SELECT [x FOR x IN tags IF {f}] FROM states",
+    "SELECT list_transform(tags, lambda x: {f}) FROM states",
+    "SELECT list_transform(tags, x -> {f}) FROM states",
+    "SELECT '{{}}' -> {f} FROM states",
+    "SELECT * REPLACE ({f} AS n) FROM states",
+    "SELECT COLUMNS(lambda c: {f}) FROM states",
+    "SELECT NOT {f} FROM states",
+    "SELECT n > 1 AND {f} FROM states",
+    "SELECT (SELECT {f}) FROM states",
+    "SELECT EXISTS (SELECT {f}) FROM states",
+    "SELECT n = ANY (SELECT {f}) FROM states",
+    "SELECT n FROM states WHERE {f} = 1",
+    "SELECT n FROM states GROUP BY {f}, n",
+    "SELECT n FROM states GROUP BY GROUPING SETS ((n), ({f}))",
+    "SELECT n FROM states GROUP BY n HAVING {f} = 1",
+    "SELECT n FROM states QUALIFY {f} = 1",
+    "SELECT n FROM states ORDER BY {f}",
+    "SELECT n FROM states LIMIT {f}",
+    "SELECT n FROM states LIMIT 1 OFFSET {f}",
+    "SELECT * FROM (SELECT {f} FROM states)",
+    "SELECT * FROM states, LATERAL (SELECT {f})",
+    "SELECT * FROM states a JOIN states b ON a.n = {f}",
+    "SELECT * FROM states, unnest([{f}])",
+    "SELECT * FROM (VALUES (1, 2), (3, {f})) v",
+    "SELECT * FROM (SUMMARIZE SELECT {f} FROM states)",
+    "SELECT * FROM (DESCRIBE SELECT {f} FROM states)",
+    "SELECT * FROM states PIVOT ({f} FOR n IN (1, 2))",
+    "SELECT * FROM (SELECT {f} f, n FROM states) UNPIVOT (v FOR k IN (n))",
+    "SELECT n FROM states UNION ALL SELECT {f} FROM states",
+    "SELECT n FROM states EXCEPT SELECT {f} FROM states",
+    "WITH a AS (SELECT {f} FROM states) SELECT 1",
+    "WITH a AS (WITH b AS (SELECT {f}) FROM b) FROM a",
+    "WITH RECURSIVE a AS (SELECT 1 i UNION ALL SELECT i + {f} FROM a WHERE i < 3) FROM a",
+    "WITH RECURSIVE a AS (SELECT {f} i UNION ALL SELECT i + 1 FROM a WHERE i < 3) FROM a",
+)
+
+
+@pytest.mark.parametrize("place", PLACES)
+def test_a_function_is_seen_in_every_place(place: str) -> None:
+    """The same query passes with an allowed function, and only with it."""
+    assert _accepted_alone(place.format(f="max(n)")) is not None
+    for call in ("no_such_function(n)", "stats(n)", "bitstring_agg(n)", '"\u212aurtosis"(n)'):
+        with pytest.raises(SQLRejected):
+            check_tree(place.format(f=call), VIEWS)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        '"\u212aurtosis"',
+        '"li\u017ft"',
+        "lake.silver.upper",
+        "lake.upper",
+        "silver.upper",
+        "temp.main.upper",
+        "lake.main.upper",
+        '"main.upper"',
+        '" upper"',
+    ],
+)
+def test_a_name_is_compared_whole(name: str) -> None:
+    assert _accepted_alone(f"SELECT {name}(state) FROM states") is None
+
+
+@pytest.mark.parametrize("name", ["UPPER", '"Upper"', "main.upper", "system.main.upper"])
+def test_an_allowed_name_has_more_spellings(name: str) -> None:
+    assert _accepted_alone(f"SELECT {name}(state) FROM states") is not None
+
+
+@pytest.mark.parametrize(
+    "function", ["list_aggregate", "list_aggr", "array_aggregate", "array_aggr", "aggregate"]
+)
+def test_an_aggregate_named_in_a_text_has_to_be_allowed(function: str) -> None:
+    for name in ("'max'", "'MAX'"):
+        assert _accepted_alone(f"SELECT {function}([n], {name}) FROM states") is not None
+    for name in (
+        "'bitstring_agg', 1, 5", "'BITSTRING_AGG', 1, 5", "'stats'", "'upper'", "'no_such'",
+        "'li\u017ft'", "''", "state", "NULL", "1", "'ma' || 'x'", "lower('MAX')", "'max'::VARCHAR",
+        "(SELECT 'max')", "$1",
+    ):  # fmt: skip
+        assert _accepted_alone(f"SELECT {function}([n], {name}) FROM states") is None, name
+    assert _accepted_alone(f"SELECT {function}([n]) FROM states") is None
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "FROM duckdb_views",
+        "FROM lake.silver.states",
+        "FROM silver.states",
+        "FROM temp.states",
+        "FROM main.states",
+        "FROM 'x.parquet'",
+        "FROM link",
+        "FROM states AT (VERSION => 1)",
+        "FROM duckdb_views()",
+        "FROM range(3)",
+        "FROM repeat(1, 3)",
+        "FROM histogram(states, n)",
+        "FROM json_each('{}')",
+        "FROM query('FROM duckdb_views')",
+        "FROM query_table('lake.silver.states')",
+        "SELECT * FROM (SHOW TABLES)",
+        "SELECT * FROM (SHOW ALL TABLES)",
+        "SELECT * FROM (SHOW DATABASES)",
+        "SELECT * FROM (DESCRIBE lake.silver.states)",
+        "SELECT * FROM (SUMMARIZE lake.silver.states)",
+        "SELECT (SELECT count(*) FROM duckdb_views) FROM states",
+        "SELECT n IN (SELECT n FROM lake.silver.states) FROM states",
+        "SELECT * FROM states JOIN duckdb_views ON true",
+        "SELECT * FROM duckdb_views PIVOT (count(*) FOR sql IN ('x'))",
+        "SELECT n FROM states UNION ALL SELECT n FROM lake.silver.states",
+        # A name of a WITH counts only where DuckDB resolves it.
+        "WITH duckdb_views AS (FROM duckdb_views) FROM duckdb_views",
+        "WITH a AS (FROM duckdb_views), duckdb_views AS (SELECT 1) FROM a",
+        "SELECT * FROM (WITH duckdb_views AS (SELECT 1) FROM duckdb_views), duckdb_views b",
+        "SELECT (WITH duckdb_views AS (SELECT 1 x) SELECT x FROM duckdb_views) FROM duckdb_views",
+        "WITH RECURSIVE duckdb_views AS (FROM duckdb_views UNION ALL SELECT 1) FROM duckdb_views",
+        'WITH "duc\u212adb_views" AS (SELECT 1) FROM duckdb_views',
+        # More than one query, or none that can be read.
+        "SELECT 1; SELECT 2",
+        "SET threads = 1",
+        "PIVOT states ON state",
+        "SELECT",
+        "SELECT 1 -- \ud800",
+        "",
+    ],
+)
+def test_the_tree_alone_refuses_other_tables(sql: str) -> None:
+    with pytest.raises(SQLRejected):
+        check_tree(sql, VIEWS)
+
+
+def _nodes(value: Any) -> Iterator[dict[str, Any]]:
+    if isinstance(value, dict):
+        yield value
+        for item in value.values():
+            yield from _nodes(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _nodes(item)
+
+
+@pytest.mark.parametrize("place", PLACES)
+def test_an_unknown_tree_is_refused(place: str) -> None:
+    """A later DuckDB may name its nodes and fields otherwise; nothing may then pass."""
+    row = duckdb.execute(
+        "SELECT json_serialize_sql(?::VARCHAR)", [place.format(f="max(n)")]
+    ).fetchone()
+    assert row is not None
+    tree = json.loads(row[0])
+    _check_tree(tree, VIEWS)
+    changed = 0
+    for node in _nodes(tree):
+        for key in ("class", "type", "function_name", "table_name"):
+            kept = node.get(key)
+            if not kept:
+                continue
+            for other in ("SOMETHING_NEW", 7, None):
+                # Without a class a subquery of an expression is one of a FROM: also known.
+                if other is None and key == "class" and kept == "SUBQUERY":
+                    continue
+                node[key] = other
+                with pytest.raises(SQLRejected):
+                    _check_tree(tree, VIEWS)
+                if other is None:
+                    del node[key]
+                    with pytest.raises(SQLRejected):
+                        _check_tree(tree, VIEWS)
+                changed += 1
+            node[key] = kept
+    assert changed > 6
+    _check_tree(tree, VIEWS)
+    for broken in ({}, {"error": True}, {**tree, "error": True}, {"error": False}):
+        with pytest.raises(SQLRejected):
+            _check_tree(broken, VIEWS)
+    with pytest.raises(SQLRejected):
+        _check_tree({**tree, "statements": tree["statements"] * 2}, VIEWS)
+    with pytest.raises(SQLRejected):
+        _check_tree({**tree, "statements": []}, VIEWS)
+
+
+# ---- rows that are there and rows that are not --------------------------------------------
+
+
+def test_an_error_does_not_tell_that_there_are_hidden_rows(tmp_path: Path) -> None:
+    """Both houses above have hidden rows. Here one has none and otherwise shows the same."""
+    # Each fails on a hidden row, and on no row the role may see.
+    conditions = (
+        "CAST(state AS INTEGER) > 0",
+        "chr(n) > ''",
+        "make_date(2026, n, 1) > '2000-01-01'",
+    )
+    texts = (
+        "SELECT n FROM states WHERE {c}",
+        "SELECT n FROM states WHERE n > 5 OR {c}",
+        "SELECT count(*) FROM states WHERE {c}",
+        "SELECT bool_or({c}) FROM states",
+        "SELECT count(*) FROM states HAVING bool_and({c})",
+        "SELECT n FROM states ORDER BY {c}, n",
+        "SELECT n FROM states QUALIFY sum(({c})::INT) OVER () > 0",
+        "SELECT a.n FROM states a JOIN (SELECT n, {c} AS c FROM states) b ON a.n = b.n AND b.c",
+        "SELECT * FROM (SUMMARIZE SELECT n FROM states WHERE {c})",
+    )
+    full, access_full = _house(tmp_path / "full", "alfa", 3, "attributes")
+    empty, access_empty = _house(tmp_path / "empty", "alfa", 3, "attributes", hidden_rows=False)
+    failing = [text.format(c=c) for c in conditions for text in texts]
+    with full.role_cursor(access_full) as one, empty.role_cursor(access_empty) as two:
+        for sql in (*failing, *ORDINARY[:-1]):
+            assert _accepted_alone(sql) is not None, sql
+            answer = _answer(two, sql)
+            assert answer.startswith("[("), sql
+            assert _answer(one, sql) == answer, sql
+    full.close()
+    empty.close()
+    # The same queries do fail where the hidden rows are read.
+    with duckdb.connect(str(tmp_path / "full" / "lake.db"), read_only=True) as lake:
+        lake.execute("SET search_path = 'silver'")
+        assert [sql for sql in failing if _answer(lake, sql).startswith("[")] == []

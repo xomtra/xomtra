@@ -66,6 +66,9 @@ OPENERS = {
     ("admin/app.py", "_wipe_lake", "lake.connect"),
     ("admin/app.py", "_lake_fingerprint", "lake.connect"),
     ("admin/news.py", "connector", "connect"),  # its own function, opens Postgres
+    # ADR 162: an empty in-memory connection, no lake attached, used only to re-parse a
+    # query with json_serialize_sql for the allow-list layer; it never runs caller SQL.
+    ("sqlguard.py", "", "duckdb.connect"),
 }
 # Who reads the settings of the connection, with its password.
 SETTINGS = {

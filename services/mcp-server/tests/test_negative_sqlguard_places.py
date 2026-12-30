@@ -59,7 +59,12 @@ SENDERS = {
     ("reader_filter.py", "_Postgres._run"): {"cursor": 1, "execute": 1},
     ("server.py", "HAStatusSource._stored"): {"cursor": 1, "execute": 1},
     ("sqlguard.py", "_check_tables"): {"sql": 1},
-    ("sqlguard.py", "check"): {"sql": 1},
+    # ADR 162: _validate (the body of check) also re-renders the query to hand it to the
+    # allow-list layer; check_tree sends it to json_serialize_sql on an empty connection (no
+    # lake); signature_fingerprint reads the signatures that pin the list to this DuckDB version.
+    ("sqlguard.py", "_validate"): {"sql": 2},
+    ("sqlguard.py", "check_tree"): {"execute": 1},
+    ("sqlguard.py", "signature_fingerprint"): {"execute": 1},
     ("tokens.py", "PostgresTokenStore._run"): {"cursor": 1, "execute": 1},
 }
 # What each module takes from duckdb and hacore.
@@ -97,6 +102,13 @@ ENGINE = {
     ("ha_auth.py", "hacore.data_account.data_connection"),
     ("ha_auth.py", "hacore.errors.HAAuthError"),
     ("ha_auth.py", "hacore.errors.HAError"),
+    # ADR 162: the allow-list layer re-parses the query with json_serialize_sql on its own
+    # empty in-memory connection (no lake attached, so nothing to read); it never runs the
+    # caller's SQL there.
+    ("sqlguard.py", "duckdb"),
+    ("sqlguard.py", "duckdb.DuckDBPyConnection"),
+    ("sqlguard.py", "duckdb.Error"),
+    ("sqlguard.py", "duckdb.connect"),
 }
 # The parts that are not constant in the texts each method of DataAccess builds.
 BUILT = {

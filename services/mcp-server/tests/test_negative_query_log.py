@@ -63,7 +63,6 @@ FAILING = [
     "state::ENUM('a')",
     "state::BIT",
     "state::JSON",
-    "error(state)",
     "strptime(state, '%Y')",
     "strptime('2020', state)",
     "date_trunc(state, now())",
@@ -75,11 +74,12 @@ FAILING = [
     "json_extract('{}', '$[' || state)",
     "json_merge_patch('{}', state)",
     "map([state, state], [1, 2])",
-    "list_aggregate([1], state)",
     "from_base64(state || '!')",
     "unhex(state)",
     "(SELECT state FROM states)::INTEGER",
 ]
+# These would repeat a value too; since ADR 162 the guard refuses them before they run.
+REFUSED = ["error(state)", "list_aggregate([1], state)"]
 
 ERRORS = [
     duckdb.ConversionException,
@@ -257,8 +257,21 @@ async def test_a_failed_query_logs_its_kind_and_no_value(
     assert MARK not in told
     assert MARK not in text
     assert "Error calling tool 'query_sql'" in text
+    assert re.search(r"Query ?[Ff]ailed", text)  # it ran: a refusal has no value to show
     assert MARK not in str(audit.records)
     assert [r.outcome for r in audit.records] == ["error"]
+
+
+@pytest.mark.parametrize("made", REFUSED)
+async def test_a_refused_query_does_not_run_and_logs_no_value(
+    house: DataAccess, log: Log, made: str
+) -> None:
+    audit = MemoryAuditSink()
+    failed, told = await ask(server(house, audit), "query_sql", {"sql": f"SELECT {made} {HERE}"})
+    text = log.text()
+    assert failed, told
+    assert not re.search(r"Query ?[Ff]ailed", text)
+    assert MARK not in told + text + str(audit.records)
 
 
 @pytest.mark.parametrize(
@@ -337,7 +350,7 @@ async def test_a_call_that_the_client_gives_up_logs_no_value(house: DataAccess, 
     house._timed = later  # type: ignore[method-assign]
     async with Client(server(house, audit)) as client:
         call = asyncio.create_task(
-            client.call_tool("query_sql", {"sql": f"SELECT error(state) {HERE}"})
+            client.call_tool("query_sql", {"sql": f"SELECT state::INTEGER {HERE}"})
         )
         assert await asyncio.to_thread(going.wait, 30)
         call.cancel()

@@ -55,7 +55,6 @@ FAILING = [
     "display_name::UUID",
     "display_name::ENUM('a')",
     "display_name::JSON",
-    "error(display_name)",
     "strptime(display_name, '%Y')",
     "date_trunc(display_name, now())",
     "now() AT TIME ZONE display_name",
@@ -171,6 +170,16 @@ async def test_a_failed_query_logs_its_kind_and_no_value(
     assert MARK not in told + text + str(audit.records)
     assert re.search(r"The query failed \(\w+Exception\)", text)
     assert "Error calling tool 'query_sql'" in text
+
+
+async def test_an_error_with_a_text_of_the_data_is_refused(
+    lake: duckdb.DuckDBPyConnection, log: Log
+) -> None:
+    """Since ADR 162 the guard refuses ``error``, so the engine never writes such a text."""
+    failed, told = await ask(lake, "query_sql", {"sql": f"SELECT error(display_name) {HERE}"})
+    assert failed
+    assert "error() is not allowed" in told
+    assert MARK not in told + log.text()
 
 
 @pytest.mark.parametrize("error", ERRORS)
