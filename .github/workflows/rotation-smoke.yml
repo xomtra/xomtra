@@ -14,6 +14,7 @@ jobs:
   rotation-smoke:
     name: rotation-smoke
     runs-on: ubuntu-26.04
+    timeout-minutes: 30
     permissions:
       contents: read
     env:
@@ -76,9 +77,9 @@ jobs:
           docker compose exec -T mcp python -c \
             "import urllib.request as u; print(u.urlopen('http://127.0.0.1:8000/healthz').read())"
           docker compose exec -T dagster-daemon xomtra-ingest sync
-          # No password anywhere in the logs after rotation (the N467-7 pattern).
-          test "$(docker compose logs 2>&1 | grep -cE 'password=|postgres(ql)?://[^ ]+:[^ ]+@')" = 0
-      - name: Rollback from the master.env backup, verify reconnect
+          # No password anywhere in the logs after rotation (the N467-7 pattern, case-insensitive).
+          test "$(docker compose logs 2>&1 | grep -ciE 'password=|postgres(ql)?://[^ ]+:[^ ]+@')" = 0
+      - name: Rollback from the master.env backup, verify reconnect and no leak
         working-directory: deploy/compose
         env:
           COMPOSE_PROJECT_NAME: xomtra-fresh
@@ -87,10 +88,28 @@ jobs:
           docker run --rm -v "$VOL":/secrets --entrypoint sh xomtra-mcp:ci -c \
             'cp /secrets/master.env.bak /secrets/master.env'
           docker compose down
-          docker compose up -d --wait --wait-timeout 240 admin mcp ingest-stream
+          docker compose up -d --wait --wait-timeout 240 admin mcp ingest-stream dagster-daemon
+          docker compose logs secrets-init | tee /tmp/secrets-init-rollback.log
+          # The backup values are kept, not regenerated; a "generated" here would mean the
+          # rollback did not restore master.env.
+          if grep -q "DUCKLAKE_PG_PASSWORD: generated" /tmp/secrets-init-rollback.log; then exit 1; fi
+          if grep -q "DUCKLAKE_READER_PG_PASSWORD: generated" /tmp/secrets-init-rollback.log; then exit 1; fi
+          # MCP (ducklake_reader) and ingest (ducklake) reconnect with the restored passwords
+          # (ensure-databases re-applies the secrets to the roles on every up).
           docker compose exec -T mcp python -c \
             "import urllib.request as u; print(u.urlopen('http://127.0.0.1:8000/healthz').read())"
-      - name: Compose logs on failure
+          docker compose exec -T dagster-daemon xomtra-ingest sync
+          # Still no password in any log after the rollback (the N467-7 pattern).
+          test "$(docker compose logs 2>&1 | grep -ciE 'password=|postgres(ql)?://[^ ]+:[^ ]+@')" = 0
+      - name: Compose logs on failure (withheld if a password pattern is present)
         if: failure()
         working-directory: deploy/compose
-        run: docker compose -p xomtra-fresh logs --no-color || true
+        run: |
+          docker compose -p xomtra-fresh logs --no-color >/tmp/failure-logs.txt 2>&1 || true
+          hits="$(grep -ciE 'password=|postgres(ql)?://[^ ]+:[^ ]+@' /tmp/failure-logs.txt || true)"
+          if [ "${hits:-0}" != 0 ]; then
+            echo "Compose logs withheld: ${hits} line(s) match a password pattern (N467-7)." \
+              "The leak check is itself what the dump would expose; fix the leak, then re-run." >&2
+            exit 0
+          fi
+          cat /tmp/failure-logs.txt
