@@ -28,6 +28,11 @@ branch and, so that small losses do not add up, against the reference commit:
 Anomalies and change points, 400 households in four seasons, without and with planted
 events: the conditions of ADR 145 point 14, counted as ``hacore.synthetic.anomaly_eval``
 does, from the stored findings.
+
+Correlations on public data (ADR 145 point 16): households mixed from the rooms of several
+real homes of the IDEAL dataset, whose dates and weather differ, so every finding between two
+homes is false (``hacore.public.crosshouse``). ``build --public <directory>`` adds them; the
+limits count for the windows the criteria name, the others are reported.
 """
 
 from __future__ import annotations
@@ -41,6 +46,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import evaluation as ev
@@ -49,6 +55,7 @@ import numpy as np
 
 from hacore import anomalies as an
 from hacore import correlations as corr
+from hacore.public import crosshouse, ideal
 from hacore.synthetic import anomaly_eval as ae
 from hacore.synthetic import evaluate as ce
 from hacore.synthetic.generator import ARCHETYPES, Household, HouseholdSpec, generate
@@ -95,6 +102,36 @@ def _twin(name: str) -> str:
 def build(specs: Mapping[str, HouseholdSpec], out: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
     index = {n: runner.write_lake(out / f"{n}.duckdb", generate(s)) for n, s in specs.items()}
+    (out / "index.json").write_text(json.dumps(index, indent=2), encoding="utf-8")
+
+
+def build_public(data: Path, out: Path, count: int, days: int, channels: int) -> None:
+    """The mixed households of ``crosshouse`` as inputs of the nightly job. The rooms are
+    the areas; the entities get plain names, since the names of rooms repeat between homes
+    and the catalog would read areas from them."""
+    out.mkdir(parents=True, exist_ok=True)
+    houses, index = ideal.load_dir(data), {}
+    for run in range(count):
+        mixed = crosshouse.mixed_grid(houses, days, channels, np.random.default_rng([0, run]))
+        if mixed is None:
+            raise ValueError("fewer than two homes fit into one household")
+        grid, _, context = mixed
+        rooms = {room: f"room_{i}" for i, room in enumerate(sorted(set(context.groups.values())))}
+        series, area_of = [], {}
+        for i, s in enumerate(grid.series):
+            entity = f"sensor.{crosshouse._house(s.entity_id)}_channel_{i}"
+            series.append(corr.Series(entity, s.metric))
+            if s.entity_id in context.groups:
+                area_of[entity] = rooms[context.groups[s.entity_id]]
+        household = SimpleNamespace(
+            grid=corr.Grid(grid.hours, grid.local_hour, grid.local_dow, series, grid.values),
+            areas=[SimpleNamespace(area_id=a, names=[a.replace("_", " ")]) for a in rooms.values()],
+            ha_area=area_of,
+            outside_temp=None,
+            spec=SimpleNamespace(timezone="UTC"),
+        )
+        name = f"public-{run}"
+        index[name] = runner.write_lake(out / f"{name}.duckdb", household, drivers=False)
     (out / "index.json").write_text(json.dumps(index, indent=2), encoding="utf-8")
 
 
@@ -181,6 +218,17 @@ def planted(h: Household, rows: list[Row], without: list[Row]) -> dict[str, Pair
     return {k: [found[k], n] for k, n in all_.items()}
 
 
+def public(rows: list[Row]) -> dict[str, Pair]:
+    """Findings between two homes, in all findings and in those no context flag explains."""
+    m = crosshouse.RunMetrics(seed=0, houses=0, series=0, cross_pairs=0)
+    crosshouse.score_correlations(m, rows)
+    return {
+        "fdr_strict": [m.cross, m.findings],
+        "fdr_gate": [m.gate_cross, m.gate_findings],
+        "cross_context": [m.cross_context, 1],
+    }
+
+
 def score(
     specs: Mapping[str, HouseholdSpec], outputs: Mapping[str, dict[str, Any]], windows: list[int]
 ) -> dict[str, Any]:
@@ -192,11 +240,13 @@ def score(
         "head": names,
         "reference": {n for n in names if n.startswith("correlations-")},
     }
-    if {v: set(o) for v, o in outputs.items()} != expected or not names <= specs.keys():
+    if {v: set(o) for v, o in outputs.items()} != expected or not (
+        {n for n in names if not n.startswith("public-")} <= specs.keys()
+    ):
         raise ev.OutputError("the outputs hold other households")
     out: dict[str, Any] = {}
     for name in sorted(names):
-        h = generate(specs[name])
+        h = generate(specs[name]) if name in specs else None
         out[name] = {
             version: _score_one(name, h, output, windows)
             for version, output in outputs.items()
@@ -205,8 +255,11 @@ def score(
     return out
 
 
-def _score_one(name: str, h: Household, output: dict[str, Any], windows: list[int]) -> Any:
+def _score_one(name: str, h: Household | None, output: dict[str, Any], windows: list[int]) -> Any:
     rows = output[name]["finding"]
+    if h is None:
+        found = [r for r in rows if r["finding_type"] == "correlation"]
+        return {str(w): public([r for r in found if r["window_days"] == w]) for w in windows}
     if name.startswith("null-"):
         return {"false": null(h, rows)}
     if name.startswith("planted-"):
@@ -272,6 +325,18 @@ def judge(
                     before=float(old[0]), head=float(new[0]), interval=[low, high],
                 )  # fmt: skip
     _anomalies(scores, limits["anomalies"], resamples, line)
+    names = [n for n in scores if n.startswith("public-")]
+    for window in windows:
+        decides = window in limits["public"]["windows"]
+        for metric, limit in limits["public"]["limits"].items():
+            # the mean of cross_context is 0 only when every household has none
+            base, head = (
+                float(_rates(np.ones((1, len(names))), pairs)[0])
+                for pairs in ([scores[n][v][str(window)][metric] for n in names] for v in SIDES)
+            )
+            line(f"public data, {window} days", metric, head, limit, base=base, decides=decides)
+            if not decides:
+                out[-1]["ok"] = True
     return out
 
 
@@ -334,38 +399,63 @@ def _anomalies(
         line(where, f"recall of {size} worse by", rate[0] - rate[1], limit, base=rate[0])
 
 
+def _finite(x: Any) -> Any:
+    """Null for a value that could not be computed: NaN is not JSON."""
+    if isinstance(x, dict):
+        return {k: _finite(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_finite(v) for v in x]
+    return None if isinstance(x, float) and not np.isfinite(x) else x
+
+
+def _merged(files: list[Path], everything: set[str]) -> dict[str, Any]:
+    """The scores of all parts: every household of the plan once and no other."""
+    merged: dict[str, Any] = {}
+    for f in files:
+        part = ev.load(f)
+        if twice := merged.keys() & part.keys():
+            raise ev.OutputError(f"{len(twice)} households are in two parts")
+        merged |= part
+    if other := merged.keys() - everything:
+        raise ev.OutputError(f"{len(other)} households are not in the plan")
+    if missing := everything - merged.keys():
+        raise ev.OutputError(f"{len(missing)} households were not measured")
+    return merged
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("command", choices=["build", "score", "judge"])
     parser.add_argument("files", type=Path, nargs="*")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--shard", default="1/1")
+    parser.add_argument("--public", type=Path, help="build from the IDEAL data of this directory")
     parser.add_argument("--first-seed", type=int, help="a trial: other households")
     parser.add_argument("--note", action="append", default=[], help="name=value for the result")
     args = parser.parse_args(argv)
     measure = tomllib.loads(ev.CRITERIA.read_text(encoding="utf-8"))["measure"]
     first = measure["first_seed"] if args.first_seed is None else args.first_seed
     specs = dict(plan(first, measure["correlation_seeds"], measure["anomaly_seeds"]))
+    mixed = measure["public"]
+    if args.command == "build" and args.public:
+        build_public(args.public, args.out, mixed["households"], DAYS, mixed["channels"])
+        return 0
     if args.command == "build":
         build({n: specs[n] for n in shard(list(specs), args.shard)}, args.out)
         return 0
     if args.command == "score":
-        outputs = dict(zip(("base", "head", "reference"), map(ev.load, args.files), strict=True))
+        if len(args.files) not in (2, 3):
+            raise ev.OutputError("score needs the outputs of base, head and, if any, reference")
+        base, head, *reference = map(ev.load, args.files)
+        outputs = {"base": base, "head": head, "reference": reference[0] if reference else {}}
         scores = score(specs, outputs, measure["windows"])
         args.out.write_text(json.dumps(scores), encoding="utf-8")
         return 0
-    merged: dict[str, Any] = {}
-    for f in args.files:
-        part = ev.load(f)
-        if twice := merged.keys() & part.keys():
-            print(f"::error::evaluation: {len(twice)} households are in two parts")
-            return 2
-        merged |= part
-    if other := merged.keys() - specs.keys():
-        print(f"::error::evaluation: {len(other)} households are not in the plan")
-        return 2
-    if missing := specs.keys() - merged.keys():
-        print(f"::error::evaluation: {len(missing)} households were not measured")
+    everything = {*specs, *(f"public-{i}" for i in range(mixed["households"]))}
+    try:
+        merged = _merged(args.files, everything)
+    except ev.OutputError as e:
+        print(f"::error::evaluation: {e}")
         return 2
     lines = judge(merged, measure, measure["windows"], measure["resamples"])
     result = {
@@ -378,9 +468,12 @@ def main(argv: list[str]) -> int:
         "passed": all(x["ok"] for x in lines),
         "conditions": lines,
     }
-    args.out.write_text(json.dumps(result, indent=1), encoding="utf-8")
+    text = json.dumps(_finite(result), indent=1, allow_nan=False)
+    args.out.write_text(text, encoding="utf-8")
     for x in lines:
         state = "ok  " if x["ok"] else "FAIL"
+        if x.get("decides") is False:
+            state = "info"
         print(f"{state} {x['where']}: {x['metric']} {x['value']:.4f} (limit {x['limit']})")
         if x.get("warning"):
             print(

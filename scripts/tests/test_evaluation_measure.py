@@ -4,18 +4,21 @@ from __future__ import annotations
 
 import copy
 import json
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
 from typing import Any
 
 import duckdb
+import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
 import evaluation_measure as measure
 
+from hacore.public.houses import House
 from hacore.synthetic import anomaly_eval as ae
 from hacore.synthetic import evaluate as ce
 from hacore.synthetic.generator import generate
@@ -191,6 +194,9 @@ def scores() -> dict[str, Any]:
             one = {"false": [1, 100.0]} if kind == "null" else {"spike >=6": [9, 10]}
         versions = ("base", "head", "reference") if kind == "correlations" else ("base", "head")
         out[name[0]] = {v: copy.deepcopy(one) for v in versions}
+    for i in range(CRITERIA["public"]["households"]):
+        mixed = {"fdr_strict": [0, 40], "fdr_gate": [0, 30], "cross_context": [0, 1]}
+        out[f"public-{i}"] = {v: {str(w): dict(mixed) for w in WINDOWS} for v in ("base", "head")}
     return out
 
 
@@ -202,8 +208,9 @@ def failed(result: dict[str, Any]) -> list[str]:
 def test_equal_versions_pass() -> None:
     lines = measure.judge(scores(), CRITERIA, WINDOWS, 200)
     assert all(x["ok"] for x in lines)
-    # 1 + 6 + 6 conditions for each window; rate, upper bound, 20 cells and one event size
-    assert len(lines) == 2 * 13 + 2 + 20 + 1
+    # 1 + 6 + 6 conditions for each window; rate, upper bound, 20 cells and one event size;
+    # 3 on public data for each window
+    assert len(lines) == 2 * 13 + 2 + 20 + 1 + 2 * 3
 
 
 @pytest.mark.parametrize("window", WINDOWS)
@@ -362,6 +369,74 @@ def test_anomalies_over_their_limits_fail() -> None:
     assert all(x["ok"] for x in lines)
 
 
+@pytest.mark.parametrize(
+    ("metric", "value"),
+    [("fdr_strict", [13, 40]), ("fdr_gate", [10, 30]), ("cross_context", [1, 1])],
+)
+def test_public_data_decide_only_for_the_windows_named(metric: str, value: list[float]) -> None:
+    result = scores()
+    for window in WINDOWS:
+        result["public-3"]["head"][str(window)][metric] = value  # 13 of 800 findings: 1.6 %
+    assert CRITERIA["public"]["windows"] == []
+    assert failed(result) == []
+    limits = copy.deepcopy(CRITERIA)
+    limits["public"]["windows"] = [30]
+    lines = measure.judge(result, limits, WINDOWS, 200)
+    assert [(x["where"], x["metric"]) for x in lines if not x["ok"]] == [
+        ("public data, 30 days", metric)
+    ]
+
+
+def homes(count: int) -> list[House]:
+    """Unrelated homes; two sensors of one room follow each other."""
+    out = []
+    for i in range(count):
+        rng = np.random.default_rng(i)
+        noise = rng.normal(size=(24 * 100, 3)).cumsum(axis=0) * 0.05 + rng.normal(size=(2400, 3))
+        noise[:, 1] = noise[:, 0] + 0.2 * noise[:, 1]
+        hours = np.datetime64("2017-01-02T00", "h") + (np.arange(2400) + 2400 * i).astype(
+            "timedelta64[h]"
+        )
+        channels = ["kitchen1_temperature", "kitchen1_humidity", "hall1_light"]
+        rooms = {"kitchen1_temperature": "kitchen1", "kitchen1_humidity": "kitchen1"}
+        out.append(House(f"home{i:03d}", hours, channels, noise, rooms))
+    return out
+
+
+def test_public_homes_through_the_nightly_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(measure.ideal, "load_dir", lambda _path: homes(4))
+    assert measure.main(["build", "--public", "x", "--out", str(tmp_path / "all")]) == 0
+    index = json.loads((tmp_path / "all" / "index.json").read_text(encoding="utf-8"))
+    assert list(index) == [f"public-{i}" for i in range(20)]
+    one = {"public-0": index["public-0"]}
+    (tmp_path / "all" / "index.json").write_text(json.dumps(one), encoding="utf-8")
+    runner = Path(measure.runner.__file__)
+    subprocess.run(  # noqa: S603
+        [sys.executable, str(runner), "run", "--inputs", str(tmp_path / "all"), "--table",
+         "finding", "--out", str(tmp_path / "out.json")],
+        check=True,
+        timeout=300,
+    )  # fmt: skip
+    output = ev.load(tmp_path / "out.json")
+    out = str(tmp_path / "out.json")
+    assert measure.main(["score", out, out, "--out", str(tmp_path / "scores.json")]) == 0
+    result = ev.load(tmp_path / "scores.json")
+    for window in ("365", "30"):
+        got = result["public-0"]["head"][window]
+        assert got["fdr_strict"][1] >= 4  # the pair of every home
+        assert got["fdr_strict"][0] <= 1
+        assert got["fdr_gate"][1] < got["fdr_strict"][1]  # one room
+        assert got["cross_context"] == [0, 1]
+    rows = output["public-0"]["finding"]
+    found = [r for r in rows if r["finding_type"] == "correlation" and r["window_days"] == 365]
+    found[0]["entity_id"], found[0]["related_entity_id"] = "sensor.home001_a", "sensor.home002_b"
+    found[0]["flags"] = ["same_area"]
+    assert measure.public(found)["cross_context"] == [1, 1]
+    assert measure.public(found)["fdr_strict"][0] >= 1
+
+
 def test_a_metric_that_is_not_a_number_fails() -> None:
     result = scores()
     for one in result.values():
@@ -383,11 +458,12 @@ def full() -> dict[str, Any]:
     return {
         name: next(v for n, v in small.items() if n.startswith(name.split("-")[0]))
         for name in specs()
-    }
+    } | {n: v for n, v in small.items() if n.startswith("public-")}
 
 
 def test_the_result_of_other_seeds_says_it_is_a_trial(tmp_path: Path) -> None:
     names = [n for n, _ in measure.plan(20, 40, 20)]
+    names += [n for n in full() if n.startswith("public-")]
     part, out = tmp_path / "part.json", tmp_path / "r.json"
     part.write_text(json.dumps(dict(zip(names, full().values(), strict=True))), encoding="utf-8")
     assert measure.main(["judge", str(part), "--out", str(out), "--first-seed", "20"]) == 0
@@ -406,7 +482,7 @@ def judged(tmp_path: Path, *parts: dict[str, Any]) -> int:
 def test_the_result_names_what_was_measured(tmp_path: Path) -> None:
     assert judged(tmp_path, full()) == 0
     result = json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))
-    assert (result["head"], result["households"], result["passed"]) == ("abc", 1000, True)
+    assert (result["head"], result["households"], result["passed"]) == ("abc", 1020, True)
     assert len(result["criteria"]) == 64
     assert (result["reference"], result["trial"]) == (CRITERIA["reference"], False)
 
@@ -482,3 +558,31 @@ def test_from_the_household_to_the_score_through_the_nightly_job(tmp_path: Path)
     direct = ae.score_null(generate(some[names[1]]))
     assert result[names[1]]["head"]["false"] == [direct.anomalies, direct.weeks_scanned]
     assert any(size.endswith(">=6") for size in result[names[2]]["head"])
+
+
+def test_a_window_that_does_not_decide_is_only_informed_about(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    small = scores()
+    result = {n: v for n, v in small.items() if n.startswith("public-")}
+    for name, _ in measure.plan(1000, 40, 20):
+        result[name] = next(v for n, v in small.items() if n.split("-")[0] == name.split("-")[0])
+    for name, one in result.items():
+        if name.startswith("public-"):
+            one["head"]["365"]["fdr_strict"] = [1, 2]  # far over the limit
+            one["head"]["30"]["fdr_gate"] = [0, 0]  # nothing to compute
+    (tmp_path / "scores.json").write_text(json.dumps(result), encoding="utf-8")
+    out = tmp_path / "result.json"
+    assert measure.main(["judge", str(tmp_path / "scores.json"), "--out", str(out)]) == 0
+    printed = capsys.readouterr().out
+    assert "info public data, 365 days: fdr_strict 0.5000" in printed
+    assert "ok   public data" not in printed
+    conditions = ev.load(out)["conditions"]  # refuses NaN
+    assert [x["value"] for x in conditions if x["value"] is None] == [None]
+
+
+@pytest.mark.parametrize("count", [1, 4])
+def test_score_takes_two_or_three_outputs(tmp_path: Path, count: int) -> None:
+    files = [str(tmp_path / "missing.json")] * count
+    with pytest.raises(ev.OutputError, match="score needs"):
+        measure.main(["score", *files, "--out", str(tmp_path / "scores.json")])

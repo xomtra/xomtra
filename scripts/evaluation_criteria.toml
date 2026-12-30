@@ -151,3 +151,14 @@ cell = 2.0
 cell_worse = ["rate", "count"]
 cell_cap = 3.0
 recall_loss = 0.05
+[measure.public]  # IDEAL, the member list of hacore/public/datasets.json
+households = 20
+channels = 3  # of each home
+# The windows whose limits count. None before a trial shows that they tell max_q 0.05 from
+# the default (ADR 145 point 16, ADR 157 point 5); until all of `windows` above are here,
+# another default or method of the correlations stays red (evaluation_cover.py).
+windows = []
+[measure.public.limits]
+fdr_strict = 0.015
+fdr_gate = 0.015
+cross_context = 0

@@ -819,8 +819,9 @@ an ownerless token, once per token); `allowed` means the event was recorded. Its
   in a container without capabilities, as an ordinary user, without the token, the
   environment and the files of the runner; its dependencies are installed there with a
   network, the calculation runs without one. No cache is used, no secret is given, and the
-  token of the workflow only reads. The result counts only as the unchanged artifact of a
-  successful run on a commit of `main` for exactly the measured commit
+  token of the workflow only reads. One part first downloads a public dataset with code of
+  `main`, which checks its pinned list of files. The result counts only as the unchanged
+  artifact of a successful run on a commit of `main` for exactly the measured commit
   (`scripts/evaluation_record.py`). Two limits: code of a pull request can still falsify
   its own results, so the review of its diff stays necessary; and while its dependencies
   are installed it reaches the network, as in every other check of a pull request. The

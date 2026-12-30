@@ -90,6 +90,7 @@ reference commit (the first one with this check) on synthetic households with kn
 |---|---|---|
 | correlations, each default window (365 and 30 days) on its own | 200 (5 archetypes × 40, 100 series, 90 days) | `fdr_strict` at most 1.5 %; against the base branch, upper bound of the 95 % interval of the worsening: `fdr_gate` 0.5 points, `recall_strong` 1, `recall` 2, `direct_overflagged` 1, `lag_error` 1, `score_error` 0.005; against the reference commit the same, but `fdr_gate` 1 and `recall` 4 |
 | anomalies and change points | 400 (5 archetypes × 4 seasons × 20), without and with planted events | false anomalies per 100 series-weeks: at most 1.5, upper bound 2.0; each archetype and season on its own: above 2 it must not be worse than the base branch, and never above 3; recall of events of at least 6 deviations at most 5 points lower |
+| correlations on public data (IDEAL, layer 2 below), each window | 20 mixed households, 3 channels per home, 90 days | findings between two homes: `fdr_strict` and `fdr_gate` at most 1.5 %, none with a context flag; reported only, until a trial shows that they tell a target q of 0.05 from the default |
 
 `score_error` is the mean distance of the score from the planted strength, `lag_error` the
 share of planted relations reported more than an hour off. The interval resamples whole
@@ -124,8 +125,11 @@ to measure: it keeps the old record and adds its own.
 The run on `main` after the merge accepts the same record. The artifact is kept for 90
 days, so the pull request is merged within that time.
 
-Not covered yet, so always red: another default setting of the correlations and another
-correlation method, which also need public data (ADR 145 point 16).
+Another default setting of the correlations or another correlation method stays red until
+the limits on public data count for both windows (`measure.public` in the criteria, ADR 145
+point 16). The check knows a method by its name in the findings: other code under the same
+name is judged by the synthetic households alone, so the review of the diff asks for a new
+name.
 
 ### Results of changes
 
