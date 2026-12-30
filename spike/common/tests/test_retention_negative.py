@@ -332,9 +332,6 @@ def test_the_files_of_a_killed_pull_go(tmp_path: Path) -> None:
     assert found(tmp_path, OLD) == set()
 
 
-@pytest.mark.xfail(
-    raises=AssertionError, reason="NG-2: rows of a killed pull stay in the temporary folder"
-)
 def test_a_pull_killed_while_it_is_staged_leaves_no_rows(tmp_path: Path) -> None:
     """The rows lie there as plain text, with the owners; no retention looks there."""
     lake, temporary = tmp_path / "lake", tmp_path / "temporary"
@@ -349,10 +346,6 @@ def test_a_pull_killed_while_it_is_staged_leaves_no_rows(tmp_path: Path) -> None
     assert not [f for f in temporary.rglob("*") if f.is_file() and OLD in f.read_text("utf-8")]
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    reason="NG-1: an old event that a source still gives comes back every night",
-)
 def test_an_old_event_that_the_source_still_gives_does_not_stay(tmp_path: Path) -> None:
     """The age of an event is that of the event (ADR 140 part B), not of the last pull."""
     rows = PRESENT | {"jobs": [job(1, NOW - timedelta(days=500), OLD), *PRESENT["jobs"]]}
@@ -367,7 +360,7 @@ def _stage(con: Any) -> None:
 
     class Before:
         def execute(self, sql: str, *more: Any) -> Any:
-            return kill() if "read_json" in sql else con.execute(sql, *more)
+            return kill() if "INSERT INTO _pull" in sql else con.execute(sql, *more)
 
     store.write(Before(), CLIENTS, [client(1, OLD)], NOW)  # type: ignore[arg-type]
 

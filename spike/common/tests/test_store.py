@@ -7,6 +7,7 @@ import tempfile
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import duckdb
 import pytest
@@ -174,17 +175,15 @@ def test_an_empty_snapshot_does_not_end_every_row(lake: duckdb.DuckDBPyConnectio
 
 
 def test_a_failed_write_leaves_nothing(
-    lake: duckdb.DuckDBPyConnection, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    lake: duckdb.DuckDBPyConnection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store.write(lake, HOSTS, [host(1)], T0)
     with pytest.raises(StoreError, match="there twice"):
         store.write(lake, HOSTS, [host(2), host(2)], T0 + DAY)
-    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     with pytest.raises(StoreError) as caught:
         store.write(lake, HOSTS, [{"id": "secret-value", "name": "a"}], T0 + DAY)
     assert "secret-value" not in str(caught.value)
     assert caught.value.__suppress_context__
-    assert not list(tmp_path.glob("xomtra-pull-*"))
 
     real = store.merge
 
@@ -308,27 +307,82 @@ def test_a_changed_contract(lake: duckdb.DuckDBPyConnection) -> None:
         store.write(lake, HOSTS, [host(1)], T0 + 2 * DAY)
 
 
-def test_a_secret_column_has_no_place(
-    lake: duckdb.DuckDBPyConnection, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+class Watched:
+    """The connection, with the values that were given to the engine."""
+
+    def __init__(self, con: duckdb.DuckDBPyConnection) -> None:
+        self._con = con
+        self.given: list[str] = []
+
+    def execute(self, sql: str, *more: Any) -> Any:
+        self.given.append(f"{sql} {more}")
+        return self._con.execute(sql, *more)
+
+
+def test_the_rows_of_a_pull_are_in_no_file_of_their_own(
+    lake: duckdb.DuckDBPyConnection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A killed process could not delete it, and it would hold the rows as plain text."""
+
+    def refused(*_: object, **__: object) -> None:
+        raise AssertionError("a file was made")
+
+    for name in ("mkstemp", "NamedTemporaryFile", "TemporaryFile", "TemporaryDirectory"):
+        monkeypatch.setattr(tempfile, name, refused)
+    monkeypatch.setattr("builtins.open", refused)
+    assert store.write(lake, HOSTS, [host(1)], T0).new == 1
+
+
+def test_every_value_arrives_as_it_was(lake: duckdb.DuckDBPyConnection) -> None:
+    """Also in a pull that goes to the engine in more than one part."""
+    texts = ["null", "5", '{"a": 1}', "", " x ", '\\ "\n\x00\U0001f600', "2026-01-01"]
+    rows = [host(n, texts[n % len(texts)], None) for n in range(store.STAGED + 3)]
+    rows += [host(2**63 - 1, "x", -(2**63)), host(-(2**63), "x", 0)]
+    assert store.write(lake, HOSTS, rows, T0).new == len(rows)
+    stored = lake.execute(f"SELECT id, name, size FROM {HOSTS.table('silver')}").fetchall()
+    assert set(stored) == {(r["id"], r["name"], r.get("size")) for r in rows}
+
+
+def test_an_event_that_is_too_old_is_not_kept(lake: duckdb.DuckDBPyConnection) -> None:
+    """The first second that stays, the last that does not, and one that is corrected."""
+    limit = T0 - Keep().silver
+    second = timedelta(seconds=1)
+    rows = [run(1, limit), run(2, limit - second), run(3, T0)]
+    assert store.write(lake, RUNS, rows, T0) == Written(3, 2, 0, 0)
+    ids = f"SELECT id FROM {RUNS.table('silver')} ORDER BY id"
+    assert lake.execute(ids).fetchall() == [(1,), (3,)]
+    assert store.expire(lake, [RUNS], T0)["silver.synth__runs"] == 0  # both draw the same line
+    late = T0 + timedelta(minutes=1)
+    assert store.write(lake, RUNS, [run(3, limit - DAY)], late) == Written(1, 0, 1, 0)
+    assert lake.execute(ids).fetchall() == [(1,)]
+    short = Keep(silver=DAY)
+    assert store.write(lake, RUNS, [run(4, T0 - 2 * DAY)], late + DAY, keep=short).new == 0
+    raw = f"SELECT count(*) FROM {RUNS.table('bronze')}"
+    assert lake.execute(raw).fetchone() == (5,)  # raw rows go by the time they were loaded
+
+
+def test_a_foreign_table_does_not_stop_the_deletion(lake: duckdb.DuckDBPyConnection) -> None:
+    store.write(lake, HOSTS, [host(1)], T0)
+    lake.execute("CREATE TABLE lake.bronze.aaa AS SELECT 'some-value' AS a")
+    with pytest.raises(StoreError, match=r"without _loaded_at: bronze\.aaa$"):
+        store.expire(lake, [HOSTS], T0 + timedelta(days=400))
+    for layer in store.LAYERS:
+        assert lake.execute(f"SELECT count(*) FROM {HOSTS.table(layer)}").fetchone() == (0,)
+    assert lake.execute("SELECT count(*) FROM lake.bronze.aaa").fetchone() == (1,)
+
+
+def test_a_secret_column_has_no_place(lake: duckdb.DuckDBPyConnection, tmp_path: Path) -> None:
     hidden = dataclasses.replace(column("token", TEXT), sensitivity=Sensitivity.SECRET_ADJACENT)
     stored = Stored(
         "synth",
         dataclasses.replace(HOSTS.dataset, columns=(*HOSTS.dataset.columns, hidden)),
     )
     assert "token" not in stored.columns
-    written = []
-    unlink = os.unlink
-
-    def seen(path: str) -> None:
-        written.append(Path(path).read_text())
-        unlink(path)
-
-    monkeypatch.setattr(os, "unlink", seen)
+    watched = Watched(lake)
     # Also when a caller forgets the check of the contract, which would drop the value.
-    store.write(lake, stored, [host(1, "seen-value") | {"token": "secret-value"}], T0)
-    assert len(written) == 1
-    for text in (written[0], on_disk(tmp_path)):
+    row = host(1, "seen-value") | {"token": "secret-value"}
+    store.write(watched, stored, [row], T0)  # type: ignore[arg-type]
+    for text in ("".join(watched.given), on_disk(tmp_path)):
         assert "seen-value" in text
         assert "secret-value" not in text
     for layer in store.LAYERS:
@@ -378,7 +432,6 @@ def test_the_tables_of_the_synthetic_source(lake: duckdb.DuckDBPyConnection) -> 
     job = {c.name: 1 if c.type is INTEGER else "x" for c in JOBS.columns}
     assert store.write(lake, Stored("synth", CLIENTS), [client], T0).new == 1
     assert current(lake, Stored("synth", CLIENTS)).fetchall() == [tuple(client.values())]
-    assert (
-        store.write(lake, Stored("synth", JOBS, "end_utc"), [json.loads(json.dumps(job))], T0).new
-        == 1
-    )
+    job["end_utc"] = int(T0.timestamp())
+    jobs = Stored("synth", JOBS, "end_utc")
+    assert store.write(lake, jobs, [json.loads(json.dumps(job))], T0).new == 1

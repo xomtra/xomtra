@@ -13,8 +13,6 @@ them is not decided here: nothing may give these tables to a reader directly.
 
 import functools
 import json
-import os
-import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -34,6 +32,7 @@ SQL_TYPES = {
 }
 LAYERS = ("bronze", "silver")
 PULLS = "_pulls"  # which pull was stored when; holds no value of a row and is not expired
+STAGED = 10_000  # rows given to the engine at once
 LOADED, FROM, TO = "_loaded_at", "_valid_from", "_valid_to"
 
 
@@ -133,24 +132,25 @@ def ensure(con: duckdb.DuckDBPyConnection, stored: Stored, alias: str = LAKE_ALI
 
 
 def stage(con: duckdb.DuckDBPyConnection, stored: Stored, rows: Sequence[Row]) -> None:
-    """The rows as the temporary table ``_pull``; the file is ours only and goes at once."""
-    fd, path = tempfile.mkstemp(prefix="xomtra-pull-", suffix=".ndjson")
+    """The rows as the temporary table ``_pull``. They go there in memory: a file would stay,
+    as plain text, when the process is killed before it can delete it."""
+    columns = stored.columns
+    shape = sql_literal(json.dumps([columns]))
+    table = ", ".join(f'"{name}" {kind}' for name, kind in columns.items())
+    con.execute(f"CREATE OR REPLACE TEMP TABLE _pull ({table})")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as file:
-            for row in rows:
-                # A value of a column that is not loaded does not even reach the file.
-                kept = {name: row[name] for name in stored.columns if name in row}
-                file.write(json.dumps(kept, allow_nan=False) + "\n")
-        kinds = ", ".join(f"{sql_literal(n)}: {sql_literal(k)}" for n, k in stored.columns.items())
-        con.execute(
-            f"CREATE OR REPLACE TEMP TABLE _pull AS SELECT * FROM read_json({sql_literal(path)}, "
-            f"format = 'newline_delimited', columns = {{{kinds}}})"
-        )
+        for first in range(0, len(rows), STAGED):
+            # Only the columns that are loaded; strict wants each of them, also without a value.
+            part = [{name: row.get(name) for name in columns} for row in rows[first:][:STAGED]]
+            con.execute(
+                "INSERT INTO _pull BY NAME SELECT unnest(r) FROM "
+                f"(SELECT unnest(from_json_strict(?::JSON, {shape})) AS r)",
+                [json.dumps(part, allow_nan=False)],
+            )
     except (duckdb.Error, ValueError, TypeError):
         # The text of these errors quotes the row.
+        con.execute("DROP TABLE IF EXISTS _pull")
         raise StoreError(f"{stored.dataset.name}: the rows cannot be stored") from None
-    finally:
-        os.unlink(path)
 
 
 def write(
@@ -159,8 +159,13 @@ def write(
     rows: Sequence[Row],
     loaded_at: datetime,
     alias: str = LAKE_ALIAS,
+    *,
+    keep: Keep | None = None,
 ) -> Written:
     """Store one complete pull, checked by the contract before. All of it or nothing.
+
+    An event older than ``keep.silver`` at ``loaded_at`` stays out of silver, or the daily
+    deletion and a source that still gives it would take turns for ever.
 
     ``loaded_at`` names the pull: the same one again changes nothing, an older one is
     refused, it would overwrite what is newer."""
@@ -174,17 +179,18 @@ def write(
         different = f"count(DISTINCT {key_sql(stored)}) FILTER (WHERE {some})"
         if number(con, f"SELECT count(*) - {different} FROM _pull"):
             raise StoreError(f"{name}: a key is missing or there twice")
-        return with_conflict_retry(functools.partial(commit, con, stored, loaded_at, alias))
+        once = functools.partial(commit, con, stored, loaded_at, alias, keep or Keep())
+        return with_conflict_retry(once)
     finally:
         con.execute("DROP TABLE IF EXISTS _pull")
 
 
 def commit(
-    con: duckdb.DuckDBPyConnection, stored: Stored, loaded_at: datetime, alias: str
+    con: duckdb.DuckDBPyConnection, stored: Stored, loaded_at: datetime, alias: str, keep: Keep
 ) -> Written:
     con.execute("BEGIN")
     try:
-        written = merge(con, stored, loaded_at, alias)
+        written = merge(con, stored, loaded_at, alias, keep)
         con.execute("COMMIT")
     except BaseException:
         con.execute("ROLLBACK")
@@ -193,7 +199,7 @@ def commit(
 
 
 def merge(
-    con: duckdb.DuckDBPyConnection, stored: Stored, loaded_at: datetime, alias: str
+    con: duckdb.DuckDBPyConnection, stored: Stored, loaded_at: datetime, alias: str, keep: Keep
 ) -> Written:
     bronze, silver = stored.table("bronze", alias), stored.table("silver", alias)
     pulls = f"{alias}.bronze.{PULLS}"
@@ -226,17 +232,20 @@ def merge(
         f"INSERT INTO {bronze} ({quoted(names)}, {LOADED}) "
         f"SELECT {quoted(names)}, {at} FROM _pull ORDER BY {key}"
     )
-    # Keys that need a new line, and whether the store knows them already.
+    # Keys that need a new line, whether the store knows them already, and whether the row is
+    # young enough to stay. An event that turns out to be too old takes its known line with it.
+    old = int((loaded_at - keep.silver).timestamp())
+    young = f'p."{stored.time}" >= {old}' if stored.time else "TRUE"
     con.execute(
         "CREATE OR REPLACE TEMP TABLE _diff AS "
-        f"SELECT {key_sql(stored, 'p.')} AS key, c.{one} IS NOT NULL AS known "
+        f"SELECT {key_sql(stored, 'p.')} AS key, c.{one} IS NOT NULL AS known, {young} AS young "
         f"FROM _pull p LEFT JOIN (SELECT * FROM {current}) c "
         f"ON {key_sql(stored, 'p.')} = {key_sql(stored, 'c.')} "
         f"WHERE c.{one} IS NULL "
         f"OR row({quoted(names, 'p.')}) IS DISTINCT FROM row({quoted(names, 'c.')})"
     )
     changed = number(con, "SELECT count(*) FROM _diff WHERE known")
-    new = number(con, "SELECT count(*) FROM _diff WHERE NOT known")
+    new = number(con, "SELECT count(*) FROM _diff WHERE NOT known AND young")
     gone = 0
     known = f"{key} IN (SELECT key FROM _diff WHERE known)"
     if snapshot:
@@ -250,7 +259,7 @@ def merge(
     own, values = (f"{LOADED}, {FROM}", f"{at}, {at}") if snapshot else (LOADED, at)
     con.execute(
         f"INSERT INTO {silver} ({quoted(names)}, {own}) SELECT {quoted(names)}, {values} "
-        f"FROM _pull WHERE {key} IN (SELECT key FROM _diff) "
+        f"FROM _pull WHERE {key} IN (SELECT key FROM _diff WHERE young) "
         f"ORDER BY {f'"{stored.time}", ' if stored.time else ''}{key}"
     )
     con.execute("DROP TABLE _diff")
@@ -271,11 +280,13 @@ def expire(
     ``snapshots`` and ``grace``, so a daily run is late by two days at most.
 
     It goes by the tables that are there: one whose contract has changed or is gone must
-    not stay, nor keep the others from being cleaned. ``datasets`` say the time of events."""
+    not stay, nor keep the others from being cleaned. ``datasets`` say the time of events. A
+    table that is not of this store has no age: an error names it after the rest is deleted."""
     keep = keep or Keep()
     times = {s.table("silver", alias): s.time for s in datasets}
     old = now - keep.silver
-    deleted = {}
+    deleted: dict[str, int] = {}
+    ageless: list[str] = []
     for layer, name in con.execute(
         "SELECT schema_name, table_name FROM duckdb_tables() WHERE database_name = ? "
         "AND schema_name IN ('bronze', 'silver') AND table_name <> ? ORDER BY ALL",
@@ -283,6 +294,9 @@ def expire(
     ).fetchall():
         table = f'{alias}.{layer}."{name}"'
         there = {row[0] for row in con.execute(f"DESCRIBE {table}").fetchall()}
+        if LOADED not in there:
+            ageless.append(f"{layer}.{name}")
+            continue
         if layer == "bronze":
             where = f"{LOADED} < {stamp(now - keep.bronze)}"
         elif TO in there:
@@ -303,4 +317,6 @@ def expire(
     # The core rewrites a file only when most of it is deleted; here every deleted row goes.
     con.execute(f"CALL ducklake_rewrite_data_files({sql_literal(alias)}, delete_threshold => 0)")
     compact_and_expire(con, snapshots, cleanup_grace=grace, alias=alias)
+    if ageless:
+        raise StoreError(f"not deleted, without {LOADED}: {', '.join(ageless)}")
     return deleted

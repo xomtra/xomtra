@@ -76,7 +76,7 @@ def daily(
             pull = job.connector.pull(job.stored.dataset)
             if pull.unknown_columns:
                 report.unknown_columns[name] = pull.unknown_columns
-            report.written[name] = store.write(con, job.stored, pull.rows, at)
+            report.written[name] = store.write(con, job.stored, pull.rows, at, keep=keep)
             log.info("%s: %s", name, report.written[name])
         except Exception as error:
             report.failed[name] = reason(error)
