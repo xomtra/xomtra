@@ -706,7 +706,9 @@ homes. On the 40 homes the corrected calculation of ADR 165 gave 1.23, so it did
 that limit, and the maintainer raised it to 2 (2026-12-25), the limit the correction had
 been designed with. The table shows that measurement, on seeds 3000-3039. It is not a
 confirmation, so the decisive measurement used the new seeds 4000-4039: the corrected
-calculation was not run on them before the criteria were merged.
+calculation was not run on them before the criteria were merged. The rule set in advance:
+above the limit on these seeds the pull request is not merged, and neither the limit nor the
+seeds change without a new decision of the maintainer recorded here.
 
 Days without a reading are left out and the known days joined, so a week of the
 measurement can span a gap. A home uses 21 whole weeks (147 days) of the 150.
@@ -715,7 +717,7 @@ Seeds 3000-3039, before the criteria were merged:
 
 | Days of history | False per home, at commit `943435a` | Corrected calculation |
 |---|---|---|
-| 90 | 6.35 | 1.23 |
+| 90 | 6.35 (**not met**) | 1.23 |
 | 60 | 11.5 | 1.20 |
 | 45 | 22.6 | 2.10 |
 

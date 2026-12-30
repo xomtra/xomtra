@@ -41,8 +41,8 @@ Assistant, see [xomtra with ha-mcp](setup/with-ha-mcp.md).
 
 - **Anomalies cover the last 7 days only**, measured against the usual week of the 8
   weeks before. A series needs at least 14 days of history before it can get anomalies.
-  Change points look back 30 days; a series needs 42 days of history before it can get
-  one, because with less history too many of them would be false.
+  Change points are reported when they are at most 30 days old. A series needs 42 days of
+  history before it can get one, because with less history too many of them would be false.
 - **Not every unusual event is reported.** On synthetic households about half of the
   short spikes and dropouts are found; a missing anomaly does not mean that nothing
   happened. The admin GUI says this under the findings.
