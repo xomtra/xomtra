@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from fnmatch import fnmatchcase
 from hashlib import file_digest
+from hmac import compare_digest
+from hmac import digest as keyed
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -114,6 +116,19 @@ def numbered(questions: Sequence[Question]) -> list[Question]:
     ]
 
 
+def sealed(questions: Sequence[Question], salt: bytes, copied: str) -> dict[str, Any]:
+    """What ``seal`` shows and a run has to find again: of the set, and of the copy it was
+    checked against. The salt keeps others from telling whether a copy they have is this one."""
+    return {**fingerprints(questions, salt), "copy": keyed(salt, copied.encode(), "sha256").hex()}
+
+
+def same_copy(real: Real) -> None:
+    published = (real.published.get(SOURCE) or {}).get("copy")
+    found = sealed([], real.salt, digest(real.snapshot))["copy"]
+    if not isinstance(published, str) or not compare_digest(found, published):
+        raise RunInvalid("the copy is not the one that was sealed with the set")
+
+
 def generated(real: Real, criteria: Criteria) -> Generated:
     """The set, after everything a run over real data needs. The runner comes through here."""
     if criteria.state != "frozen":
@@ -121,9 +136,12 @@ def generated(real: Real, criteria: Criteria) -> Generated:
     if real.consent.model != criteria.model.id or real.consent.given > date.today():
         raise RunInvalid("the consent is for another model or for a day to come")
     not_in_a_ci()
+    not_installed()
     found = read_questions(real.questions)
-    if fingerprints(found, real.salt) != real.published.get(SOURCE):
+    published = real.published.get(SOURCE) or {}
+    if fingerprints(found, real.salt) != {k: v for k, v in published.items() if k != "copy"}:
         raise RunInvalid("the set is not the one whose fingerprint was published")
+    same_copy(real)
     if wrong := check_set(numbered(found), criteria, test=True):
         raise RunInvalid("; ".join(wrong))
     return Generated(found, None)
@@ -138,6 +156,8 @@ def digest(path: Path) -> str:
 def opened(snapshot: Path) -> Iterator[duckdb.DuckDBPyConnection]:
     """The copy, only to read. The files of large queries go to a folder that is deleted."""
     only_owner(snapshot.stat())
+    if snapshot.with_name(f"{snapshot.name}.wal").exists():  # DuckDB would read it as well
+        raise RunInvalid("the copy has changes in a second file beside it: make a new one")
     with (
         scratch() as folder,
         duckdb.connect(config={"temp_directory": folder}) as con,
@@ -161,6 +181,7 @@ def opened(snapshot: Path) -> Iterator[duckdb.DuckDBPyConnection]:
 def place(real: Real, names: Sequence[str]) -> Iterator[Place]:
     not_installed()
     with opened(real.snapshot) as con:
+        same_copy(real)  # the opened one, whatever lay there when the set was read
         lockdown(con, [])
         made = served(con, names, data=lambda: digest(real.snapshot))
         yield made

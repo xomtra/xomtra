@@ -35,16 +35,18 @@ from spike.evaluation.harness import RunInvalid, branches
 from spike.evaluation.home import scratch
 from spike.evaluation.measure import PUBLISHED, Nobody, silenced
 from spike.evaluation.pilot import as_ctrl_c, commit, new, outside
-from spike.evaluation.questions import check_set, fingerprints
+from spike.evaluation.questions import check_set
 from spike.evaluation.real import (
     SOURCE,
     Real,
+    digest,
     not_in_a_ci,
     numbered,
     opened,
     private,
     read_consent,
     read_questions,
+    sealed,
     unseen,
 )
 from spike.evaluation.runner import Answer, Setup, check, dumps, run
@@ -61,7 +63,7 @@ def snapshot(out: Path) -> None:
     instance in the environment."""
     target = outside(out)
     if target.exists():
-        raise FileExistsError(f"{target} is there already")
+        raise RunInvalid("the file for the copy is there already")
     try:
         settings = LakeSettings.from_env()
     except ValueError as error:  # it names a variable, no secret
@@ -86,6 +88,8 @@ def copy(con: duckdb.DuckDBPyConnection, target: Path) -> None:
     grants = branches().values()
     hidden = frozenset.intersection(*(grant.hide_columns for grant in grants))
     denied = sorted(frozenset.intersection(*(grant.deny_entities for grant in grants)))
+    if not denied:
+        raise RunInvalid("the branches hide no entity in common: check their roles")
     others = " AND ".join(f"coalesce(NOT {{0}} GLOB {sql_literal(p)}, TRUE)" for p in denied)
     kept: dict[str, list[str]] = {table: ["TRUE"] for table in TABLES}
     changed: dict[str, list[str]] = {table: [] for table in TABLES}
@@ -118,17 +122,20 @@ def seal(given: argparse.Namespace, criteria: Criteria) -> None:
     wrong = check_set(numbered(found), criteria, test=True)
     if {q.source for q in found} != {SOURCE}:
         wrong.append("the set is of another source")
-    with opened(outside(given.snapshot)) as con:
+    snapshot = outside(given.snapshot)
+    with opened(snapshot) as con:
         wrong += [
             f"{name}: its answer names what the branches do not see"
             for name in unseen(numbered(found), con)
         ]
+        copied = digest(snapshot)
     if wrong:
         raise RunInvalid("; ".join(wrong))
     salt = secrets.token_bytes(SALT_BYTES)
+    shown = sealed(found, salt, copied)
     with new(outside(given.salt)) as write:
         write(salt.hex())
-    print(json.dumps({SOURCE: fingerprints(found, salt)}, indent=2))
+    print(json.dumps({SOURCE: shown}, indent=2))
 
 
 async def measure(given: argparse.Namespace, criteria: Criteria) -> dict[str, Any] | str:
@@ -151,10 +158,10 @@ async def measure(given: argparse.Namespace, criteria: Criteria) -> dict[str, An
         SOURCE, sorted(criteria.sets[SOURCE].branches), commit(), given.seed, times, real=real
     )
     folder, key = outside(given.folder), outside(given.key)
+    known = check(setup, Nobody(), criteria)  # also with --pay: a refusal leaves no folder
+    with opened(real.snapshot):
+        planned = len(known.questions) * len(setup.branches) * times
     if not given.pay:
-        known = check(setup, Nobody(), criteria)
-        with opened(real.snapshot):
-            planned = len(known.questions) * len(setup.branches) * times
         return f"{planned} answers, expected {planned * price:.3f} USD; nothing was sent"
     folder.mkdir(mode=0o700)  # a new one: no run writes over another
     ledger = Ledger.create(folder / "ledger", criteria.budget_usd)
@@ -194,6 +201,15 @@ def parser() -> argparse.ArgumentParser:
     return top
 
 
+def option(given: argparse.Namespace, error: OSError) -> str:
+    """The option whose file it is about, instead of the path."""
+    paths = {name: value for name, value in vars(given).items() if isinstance(value, Path)}
+    about = [
+        name for name, path in paths.items() if str(path.expanduser().resolve()) == error.filename
+    ]
+    return f" (--{about[0]})" if about else ""
+
+
 def main(words: Sequence[str] | None = None) -> int:
     words = sys.argv[1:] if words is None else words
     if any("sk-ant-" in word for word in words):  # before anything repeats it
@@ -214,8 +230,11 @@ def main(words: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("stopped; the paid answers are in answers.jsonl", file=sys.stderr)
         return 130
-    except (RunInvalid, BudgetExceeded, OSError) as error:
+    except (RunInvalid, BudgetExceeded) as error:
         print(f"refused: {error}", file=sys.stderr)
+        return 2
+    except OSError as error:  # its text names a file, and with it a person or a computer
+        print(f"refused: {type(error).__name__}{option(given, error)}", file=sys.stderr)
         return 2
     except Exception as error:  # one of DuckDB repeats a value or a password
         print(f"failed: {type(error).__name__}", file=sys.stderr)

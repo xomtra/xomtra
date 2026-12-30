@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shutil
 import stat
 from collections.abc import Callable, Iterator
 from dataclasses import replace
@@ -15,9 +16,10 @@ import pytest
 
 from hacore.lake import LakeSettings
 from spike.evaluation import home, home_questions, real, real_run
+from spike.evaluation.anthropic_api import read_key
 from spike.evaluation.budget import NANO, Ledger
 from spike.evaluation.harness import Request, Response, RunInvalid, branches
-from spike.evaluation.questions import COUNTED, Question, fingerprints
+from spike.evaluation.questions import COUNTED, Question
 from spike.evaluation.runner import Setup, run
 from spike.evaluation.tests.test_runner import PRICE, Oracle
 from spike.evaluation.tests.test_trial import FROZEN
@@ -87,7 +89,7 @@ def start(tmp_path: Path, made: Path, monkeypatch: pytest.MonkeyPatch) -> Comman
     files["salt"].write_text(salt.hex())
     files["consent"].write_text(json.dumps(CONSENT))
     published = tmp_path / "published.json"
-    published.write_text(json.dumps({"E-HA": fingerprints(questions, salt)}))
+    published.write_text(json.dumps({"E-HA": real.sealed(questions, salt, real.digest(made))}))
     monkeypatch.setattr(real_run, "PUBLISHED", published)
     monkeypatch.setattr(real_run, "load", lambda: FROZEN)
     monkeypatch.setattr(real_run, "commit", lambda: "0" * 40)
@@ -146,11 +148,90 @@ def test_no_signal_when_the_findings_help(
 def test_a_change_of_the_copy_makes_it_invalid(
     start: Command, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    found = iter("abcdefgh")
-    monkeypatch.setattr(real, "digest", lambda _: next(found))
+    right, calls = real.digest, iter(range(9))
+    # Before the run (twice), when it opens the copy and at its start; at the end another one.
+    monkeypatch.setattr(real, "digest", lambda path: right(path) if next(calls) < 4 else "other")
     assert start("--pay") == 1
     shown = json.loads(capsys.readouterr().out)
     assert (shown["valid"], shown["results"]) == (False, {})
+
+
+@pytest.fixture
+def another(made: Path, tmp_path: Path) -> Path:
+    """As good as the sealed copy, but not the same: one value differs."""
+    path = tmp_path / "another"
+    shutil.copy(made, path)
+    path.chmod(0o600)
+    with duckdb.connect(str(path)) as con:
+        con.execute("UPDATE silver.entities SET name = 'x' WHERE entity_id = 'light.living'")
+    return path
+
+
+@pytest.mark.parametrize("words", [(), ("--pay",)])
+def test_another_copy_than_the_sealed_one(
+    start: Command,
+    another: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    words: tuple[str, ...],
+) -> None:
+    assert start(*words, "--snapshot", str(another)) == 2
+    assert "not the one that was sealed" in capsys.readouterr().err
+    assert not (tmp_path / "folder").exists()
+
+
+def test_fingerprints_without_the_copy(
+    start: Command, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    published = json.loads((tmp_path / "published.json").read_text())
+    for wrong in (None, "", 1, "0" * 64):
+        found = {**published["E-HA"], "copy": wrong}
+        (tmp_path / "published.json").write_text(json.dumps({"E-HA": found}))
+        assert start() == 2
+        assert "not the one that was sealed" in capsys.readouterr().err
+    del published["E-HA"]["copy"]
+    (tmp_path / "published.json").write_text(json.dumps(published))
+    assert start() == 2
+
+
+def test_a_copy_put_in_place_after_the_set_was_read(made: Path, another: Path) -> None:
+    salt = bytes(range(32))
+    consent = real.Consent.model_validate_json(json.dumps(CONSENT))
+    published = {"E-HA": real.sealed(whole(), salt, real.digest(made))}
+    given = real.Real(another, another, salt, published, consent)
+    with pytest.raises(RunInvalid, match="was sealed"), real.place(given, ["A0", "A2"]):
+        pass
+
+
+def test_changes_beside_the_copy(
+    start: Command, another: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    another.with_name("another.wal").write_bytes(b"")
+    for name in ("seal", "run"):
+        assert start("--snapshot", str(another), name=name) == 2
+    with pytest.raises(RunInvalid, match="second file"), real.opened(another):
+        pass
+
+
+@pytest.mark.parametrize("name", ["questions", "snapshot", "salt", "consent", "key"])
+def test_a_missing_file_shows_its_option_and_no_path(
+    start: Command,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+) -> None:
+    monkeypatch.setattr(real_run, "read_key", read_key)
+    assert start("--pay", f"--{name}", str(tmp_path / "secret-words")) == 2
+    assert capsys.readouterr().err == f"refused: FileNotFoundError (--{name})\n"
+
+
+def test_a_folder_that_is_there_shows_no_path(
+    start: Command, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "folder").mkdir()
+    assert start("--pay") == 2
+    assert capsys.readouterr().err == "refused: FileExistsError (--folder)\n"
 
 
 def test_a_plan_sends_nothing(
@@ -214,6 +295,7 @@ def test_no_settings_of_an_instance(
 ) -> None:
     monkeypatch.setenv("XOMTRA_SOMETHING", "secret words")
     assert "secret words" not in refused(start, capsys, "XOMTRA_")
+    assert start() == 2  # the plan too
 
 
 def test_another_set_than_published(
@@ -290,14 +372,16 @@ def test_an_error_during_the_run_shows_its_kind_alone(
     assert "secret words" not in told.out + told.err
 
 
-def test_seal(start: Command, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_seal(
+    start: Command, made: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     assert start(name="seal") == 2  # the salt is there: a second one would not fit the first
     (tmp_path / "salt").unlink()
     capsys.readouterr()
     assert start(name="seal") == 0
     shown = json.loads(capsys.readouterr().out)
     salt = bytes.fromhex((tmp_path / "salt").read_text())
-    assert shown == {"E-HA": fingerprints(whole(), salt)}
+    assert shown == {"E-HA": real.sealed(whole(), salt, real.digest(made))}
     assert stat.S_IMODE((tmp_path / "salt").stat().st_mode) == 0o600
 
 
@@ -333,6 +417,20 @@ def test_the_copy_is_the_lake(made: Path) -> None:
             con.execute("DELETE FROM lake.silver.states")
 
 
+def test_no_copy_when_the_branches_hide_nothing_in_common(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grants = branches()
+    grants["A0"] = replace(grants["A0"], deny_entities=frozenset())
+    monkeypatch.setattr(real_run, "branches", lambda: grants)
+    with (
+        home.lake(home.household()) as con,
+        pytest.raises(RunInvalid, match="no entity in common"),
+    ):
+        real_run.copy(con, tmp_path / "copy")
+    assert not (tmp_path / "copy").exists()
+
+
 def test_no_entity_that_every_branch_hides(tmp_path: Path) -> None:
     assert not any(grant.allow_entities for grant in branches().values())  # else copy needs it
     path = tmp_path / "copy"
@@ -360,7 +458,9 @@ async def test_only_e_ha_and_both_branches(made: Path, tmp_path: Path) -> None:
     path = tmp_path / "q.json"
     path.write_text(json.dumps([q.model_dump(mode="json") for q in whole()]))
     consent = real.Consent.model_validate_json(json.dumps(CONSENT))
-    given = real.Real(path, made, salt, {"E-HA": fingerprints(whole(), salt)}, consent)
+    given = real.Real(
+        path, made, salt, {"E-HA": real.sealed(whole(), salt, real.digest(made))}, consent
+    )
     ledger = Ledger.create(tmp_path / "ledger", FROZEN.budget_usd)
     for source, names, why in (("E-CV", ["A3"], "only for E-HA"), ("E-HA", ["A2"], "both")):
         with pytest.raises(RunInvalid, match=why):

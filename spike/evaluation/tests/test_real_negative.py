@@ -19,7 +19,7 @@ from hacore.lake import LakeSettings
 from spike.evaluation import home, real, real_run
 from spike.evaluation.budget import Ledger
 from spike.evaluation.harness import Request, Response, RunInvalid, branches
-from spike.evaluation.questions import Question, fingerprints
+from spike.evaluation.questions import Question
 from spike.evaluation.runner import Setup, run
 from spike.evaluation.tests.test_real import CONSENT, Fake, whole
 from spike.evaluation.tests.test_runner import PRICE, Oracle
@@ -91,7 +91,7 @@ def desk(
     for name in ("CI", "GITHUB_ACTIONS"):
         monkeypatch.delenv(name, raising=False)
     published = tmp_path / "published.json"
-    published.write_text(json.dumps({"E-HA": fingerprints(whole(), SALT)}))
+    published.write_text(json.dumps({"E-HA": real.sealed(whole(), SALT, real.digest(made))}))
     monkeypatch.setattr(real_run, "PUBLISHED", published)
     monkeypatch.setattr(real_run, "load", lambda: FROZEN)
     monkeypatch.setattr(real_run, "commit", lambda: "0" * 40)
@@ -343,7 +343,9 @@ async def test_the_runner_itself_asks_for_the_consent(made: Path, tmp_path: Path
     path.write_text(json.dumps([q.model_dump(mode="json") for q in whole()]))
     path.chmod(0o600)
     other = real.Consent.model_validate_json(json.dumps(CONSENT | {"model": "another"}))
-    given = real.Real(path, made, SALT, {"E-HA": fingerprints(whole(), SALT)}, other)
+    given = real.Real(
+        path, made, SALT, {"E-HA": real.sealed(whole(), SALT, real.digest(made))}, other
+    )
     ledger = Ledger.create(tmp_path / "ledger", FROZEN.budget_usd)
     setup = Setup("E-HA", ["A0", "A2"], "c", 7, real=given)
     with pytest.raises(RunInvalid, match="consent"):
@@ -387,7 +389,7 @@ def test_a_published_set_of_another_source(desk: Desk, unpaid: list[str], source
         question["source"] = source
     desk.write("questions", json.dumps(desk.questions))
     found = [Question.model_validate(q) for q in desk.questions]
-    text = json.dumps({"E-HA": fingerprints(found, SALT)})
+    text = json.dumps({"E-HA": real.sealed(found, SALT, real.digest(desk.files["snapshot"]))})
     (desk.folder / "published.json").write_text(text)
     assert desk("run", "--pay")[0] == 2
     assert unpaid == []
@@ -426,7 +428,8 @@ def test_nothing_can_be_written_or_read_beside_the_copy(
 
     monkeypatch.setattr(real, "served", keep)
     consent = real.Consent.model_validate_json(json.dumps(CONSENT))
-    with real.place(real.Real(made, made, SALT, {}, consent), ["A0"]):
+    published = {"E-HA": real.sealed([], SALT, real.digest(made))}
+    with real.place(real.Real(made, made, SALT, published, consent), ["A0"]):
         before = real.digest(made)
         with pytest.raises(duckdb.Error):
             held[0].execute(statement.format(path=made))
