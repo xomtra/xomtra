@@ -20,6 +20,8 @@ jobs:
     env:
       XOMTRA_MCP_IMAGE: xomtra-mcp:ci
       XOMTRA_INGEST_IMAGE: xomtra-ingest:ci
+      COMPOSE_PROJECT_NAME: xomtra-fresh
+      VOL: xomtra-fresh_secrets
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,23 +45,53 @@ jobs:
           push: false
           tags: xomtra-ingest:ci
           cache-from: type=gha,scope=xomtra-ingest
+      - name: Leak-scan helper
+        run: |
+          # Written once, re-used by the steps below. It reads the two catalog passwords
+          # from the live master.env and fails if either *value* appears in any compose log
+          # (value-based, so a bare password in any shape is caught), and also if a
+          # password-shaped token appears (the N467-7 pattern, as a second net). It prints
+          # no raw log and no password value; the values are masked in the run log.
+          cat >/tmp/scan-logs.sh <<'SH'
+          #!/bin/sh
+          set -eu
+          val() {
+            docker run --rm -v "$VOL":/secrets --entrypoint sh xomtra-mcp:ci -c \
+              "sed -n 's/^$1=//p' /secrets/master.env"
+          }
+          pwa=$(val DUCKLAKE_PG_PASSWORD)
+          pwb=$(val DUCKLAKE_READER_PG_PASSWORD)
+          test -n "$pwa"
+          test -n "$pwb"
+          printf '::add-mask::%s\n' "$pwa"
+          printf '::add-mask::%s\n' "$pwb"
+          docker compose logs --no-color >/tmp/all-logs.txt 2>&1
+          if grep -qF "$pwa" /tmp/all-logs.txt; then
+            echo "LEAK: the catalog owner password appears in a log" >&2
+            exit 1
+          fi
+          if grep -qF "$pwb" /tmp/all-logs.txt; then
+            echo "LEAK: the catalog reader password appears in a log" >&2
+            exit 1
+          fi
+          test "$(grep -ciE 'password=|postgres(ql)?://[^ ]+:[^ ]+@' /tmp/all-logs.txt)" = 0
+          SH
+          chmod +x /tmp/scan-logs.sh
       - name: Zero-config install comes up (secrets generated), catalog reachable
         working-directory: deploy/compose
-        env:
-          COMPOSE_PROJECT_NAME: xomtra-fresh
         run: |
           docker compose up -d --wait --wait-timeout 180 admin mcp
-          docker compose logs secrets-init | tee /tmp/secrets-init.log
+          # Capture logs to a file and assert with grep -q; never echo a raw log (it could
+          # hold a leaked value before the leak scan runs).
+          docker compose logs secrets-init >/tmp/secrets-init.log 2>&1
           grep -q "DUCKLAKE_PG_PASSWORD: generated" /tmp/secrets-init.log
           grep -q "DUCKLAKE_READER_PG_PASSWORD: generated" /tmp/secrets-init.log
           docker compose exec -T mcp python -c \
             "import urllib.request as u; print(u.urlopen('http://127.0.0.1:8000/healthz').read())"
+          sh /tmp/scan-logs.sh
       - name: Rotate both catalog roles, recreate the stack, verify reconnect
         working-directory: deploy/compose
-        env:
-          COMPOSE_PROJECT_NAME: xomtra-fresh
         run: |
-          VOL=xomtra-fresh_secrets
           # Back up master.env (the operator does this with the data), then drop both roles.
           docker run --rm -v "$VOL":/secrets --entrypoint sh xomtra-mcp:ci -c \
             'cp /secrets/master.env /secrets/master.env.bak'
@@ -67,46 +99,51 @@ jobs:
             "sed -i '/^DUCKLAKE_PG_PASSWORD=/d; /^DUCKLAKE_READER_PG_PASSWORD=/d' /secrets/master.env"
           docker compose down
           docker compose up -d --wait --wait-timeout 240 admin mcp ingest-stream dagster-daemon
-          docker compose logs secrets-init | tee /tmp/secrets-init-rot.log
+          docker compose logs secrets-init >/tmp/secrets-init-rot.log 2>&1
           # Regenerated, not taken from elsewhere.
           grep -q "DUCKLAKE_PG_PASSWORD: generated" /tmp/secrets-init-rot.log
           grep -q "DUCKLAKE_READER_PG_PASSWORD: generated" /tmp/secrets-init-rot.log
           if grep -q "taken over" /tmp/secrets-init-rot.log; then exit 1; fi
-          docker compose logs migrate ducklake-init
           # MCP (ducklake_reader) and ingest (ducklake) reconnect with the new passwords.
           docker compose exec -T mcp python -c \
             "import urllib.request as u; print(u.urlopen('http://127.0.0.1:8000/healthz').read())"
-          docker compose exec -T dagster-daemon xomtra-ingest sync
-          # No password anywhere in the logs after rotation (the N467-7 pattern, case-insensitive).
-          test "$(docker compose logs 2>&1 | grep -ciE 'password=|postgres(ql)?://[^ ]+:[^ ]+@')" = 0
+          docker compose exec -T dagster-daemon xomtra-ingest sync >/tmp/sync-rot.log 2>&1
+          # No catalog password (new values) anywhere in the logs after rotation.
+          sh /tmp/scan-logs.sh
       - name: Rollback from the master.env backup, verify reconnect and no leak
         working-directory: deploy/compose
-        env:
-          COMPOSE_PROJECT_NAME: xomtra-fresh
         run: |
-          VOL=xomtra-fresh_secrets
           docker run --rm -v "$VOL":/secrets --entrypoint sh xomtra-mcp:ci -c \
             'cp /secrets/master.env.bak /secrets/master.env'
+          # Positive proof the restore happened: master.env must now equal the backup.
+          docker run --rm -v "$VOL":/secrets --entrypoint sh xomtra-mcp:ci -c \
+            'cmp -s /secrets/master.env /secrets/master.env.bak'
           docker compose down
           docker compose up -d --wait --wait-timeout 240 admin mcp ingest-stream dagster-daemon
-          docker compose logs secrets-init | tee /tmp/secrets-init-rollback.log
-          # The backup values are kept, not regenerated; a "generated" here would mean the
+          docker compose logs secrets-init >/tmp/secrets-init-rollback.log 2>&1
+          # The restored values are kept, not regenerated; a "generated" here would mean the
           # rollback did not restore master.env.
           if grep -q "DUCKLAKE_PG_PASSWORD: generated" /tmp/secrets-init-rollback.log; then exit 1; fi
           if grep -q "DUCKLAKE_READER_PG_PASSWORD: generated" /tmp/secrets-init-rollback.log; then exit 1; fi
-          # MCP (ducklake_reader) and ingest (ducklake) reconnect with the restored passwords
-          # (ensure-databases re-applies the secrets to the roles on every up).
+          # MCP and ingest reconnect with the restored passwords (ensure-databases re-applies
+          # the secrets to the roles on every up).
           docker compose exec -T mcp python -c \
             "import urllib.request as u; print(u.urlopen('http://127.0.0.1:8000/healthz').read())"
-          docker compose exec -T dagster-daemon xomtra-ingest sync
-          # Still no password in any log after the rollback (the N467-7 pattern).
-          test "$(docker compose logs 2>&1 | grep -ciE 'password=|postgres(ql)?://[^ ]+:[^ ]+@')" = 0
-      - name: Compose logs on failure (withheld if a password pattern is present)
+          docker compose exec -T dagster-daemon xomtra-ingest sync >/tmp/sync-rollback.log 2>&1
+          # Still no catalog password (restored values) in any log after the rollback.
+          sh /tmp/scan-logs.sh
+      - name: Compose logs on failure (withheld if a password is present)
         if: failure()
         working-directory: deploy/compose
         run: |
-          docker compose -p xomtra-fresh logs --no-color >/tmp/failure-logs.txt 2>&1 || true
-          hits="$(grep -ciE 'password=|postgres(ql)?://[^ ]+:[^ ]+@' /tmp/failure-logs.txt || true)"
+          # Mask the live catalog passwords so they cannot surface even if something slips.
+          for k in DUCKLAKE_PG_PASSWORD DUCKLAKE_READER_PG_PASSWORD; do
+            v=$(docker run --rm -v "$VOL":/secrets --entrypoint sh xomtra-mcp:ci -c \
+              "sed -n 's/^$k=//p' /secrets/master.env" 2>/dev/null || true)
+            [ -n "$v" ] && printf '::add-mask::%s\n' "$v"
+          done
+          docker compose logs --no-color >/tmp/failure-logs.txt 2>&1 || true
+          hits=$(grep -ciE 'password=|postgres(ql)?://[^ ]+:[^ ]+@' /tmp/failure-logs.txt || true)
           if [ "${hits:-0}" != 0 ]; then
             echo "Compose logs withheld: ${hits} line(s) match a password pattern (N467-7)." \
               "The leak check is itself what the dump would expose; fix the leak, then re-run." >&2
