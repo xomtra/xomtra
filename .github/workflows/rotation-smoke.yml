@@ -1,0 +1,96 @@
+name: Rotation smoke
+
+# Validates the catalog-password rotation procedure from the 0.19.1 upgrade note (N467)
+# on a synthetic, zero-config install. Dispatch-only: it is not a required check and runs
+# on demand (and must live on the default branch to be dispatchable). Lands as a separate
+# CI-only PR to main AFTER 0.19.1 is released, so PR #469 does not wait on it.
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  rotation-smoke:
+    name: rotation-smoke
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    env:
+      XOMTRA_MCP_IMAGE: xomtra-mcp:ci
+      XOMTRA_INGEST_IMAGE: xomtra-ingest:ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build MCP image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: services/mcp-server/Dockerfile
+          load: true
+          push: false
+          tags: xomtra-mcp:ci
+          cache-from: type=gha,scope=xomtra-mcp
+      - name: Build ingest image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: services/ingest/Dockerfile
+          load: true
+          push: false
+          tags: xomtra-ingest:ci
+          cache-from: type=gha,scope=xomtra-ingest
+      - name: Zero-config install comes up (secrets generated), catalog reachable
+        working-directory: deploy/compose
+        env:
+          COMPOSE_PROJECT_NAME: xomtra-fresh
+        run: |
+          docker compose up -d --wait --wait-timeout 180 admin mcp
+          docker compose logs secrets-init | tee /tmp/secrets-init.log
+          grep -q "DUCKLAKE_PG_PASSWORD: generated" /tmp/secrets-init.log
+          grep -q "DUCKLAKE_READER_PG_PASSWORD: generated" /tmp/secrets-init.log
+          docker compose exec -T mcp python -c \
+            "import urllib.request as u; print(u.urlopen('http://127.0.0.1:8000/healthz').read())"
+      - name: Rotate both catalog roles, recreate the stack, verify reconnect
+        working-directory: deploy/compose
+        env:
+          COMPOSE_PROJECT_NAME: xomtra-fresh
+        run: |
+          VOL=xomtra-fresh_secrets
+          # Back up master.env (the operator does this with the data), then drop both roles.
+          docker run --rm -v "$VOL":/secrets --entrypoint sh xomtra-mcp:ci -c \
+            'cp /secrets/master.env /secrets/master.env.bak'
+          docker run --rm -v "$VOL":/secrets --entrypoint sh xomtra-mcp:ci -c \
+            "sed -i '/^DUCKLAKE_PG_PASSWORD=/d; /^DUCKLAKE_READER_PG_PASSWORD=/d' /secrets/master.env"
+          docker compose down
+          docker compose up -d --wait --wait-timeout 240 admin mcp ingest-stream dagster-daemon
+          docker compose logs secrets-init | tee /tmp/secrets-init-rot.log
+          # Regenerated, not taken from elsewhere.
+          grep -q "DUCKLAKE_PG_PASSWORD: generated" /tmp/secrets-init-rot.log
+          grep -q "DUCKLAKE_READER_PG_PASSWORD: generated" /tmp/secrets-init-rot.log
+          if grep -q "taken over" /tmp/secrets-init-rot.log; then exit 1; fi
+          docker compose logs migrate ducklake-init
+          # MCP (ducklake_reader) and ingest (ducklake) reconnect with the new passwords.
+          docker compose exec -T mcp python -c \
+            "import urllib.request as u; print(u.urlopen('http://127.0.0.1:8000/healthz').read())"
+          docker compose exec -T dagster-daemon xomtra-ingest sync
+          # No password anywhere in the logs after rotation (the N467-7 pattern).
+          test "$(docker compose logs 2>&1 | grep -cE 'password=|postgres(ql)?://[^ ]+:[^ ]+@')" = 0
+      - name: Rollback from the master.env backup, verify reconnect
+        working-directory: deploy/compose
+        env:
+          COMPOSE_PROJECT_NAME: xomtra-fresh
+        run: |
+          VOL=xomtra-fresh_secrets
+          docker run --rm -v "$VOL":/secrets --entrypoint sh xomtra-mcp:ci -c \
+            'cp /secrets/master.env.bak /secrets/master.env'
+          docker compose down
+          docker compose up -d --wait --wait-timeout 240 admin mcp ingest-stream
+          docker compose exec -T mcp python -c \
+            "import urllib.request as u; print(u.urlopen('http://127.0.0.1:8000/healthz').read())"
+      - name: Compose logs on failure
+        if: failure()
+        working-directory: deploy/compose
+        run: docker compose -p xomtra-fresh logs --no-color || true
