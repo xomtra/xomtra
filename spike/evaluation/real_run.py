@@ -28,7 +28,6 @@ from typing import Any, NoReturn
 import duckdb
 
 from hacore.lake import LakeSettings, connect, sql_literal
-from hacore.secretstore import load_env
 from spike.evaluation.anthropic_api import Haiku, read_key
 from spike.evaluation.budget import BudgetExceeded, Ledger
 from spike.evaluation.criteria import Criteria, load
@@ -65,7 +64,6 @@ def snapshot(out: Path) -> None:
     target = outside(out)
     if target.exists():
         raise RunInvalid("the file for the copy is there already")
-    load_env()  # of the service in whose container it runs
     try:
         settings = LakeSettings.from_env()
     except ValueError as error:

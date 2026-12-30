@@ -10,6 +10,8 @@ import json
 import os
 import shutil
 import stat
+import subprocess
+import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -19,7 +21,7 @@ import duckdb
 import pytest
 
 from hacore.lake import LakeSettings
-from spike.evaluation import home, real, real_run
+from spike.evaluation import anthropic_api, home, real, real_run
 from spike.evaluation.budget import Ledger
 from spike.evaluation.harness import Request, Response, RunInvalid, branches
 from spike.evaluation.questions import Question
@@ -837,3 +839,54 @@ def test_a_refusal_leaves_no_folder_and_sends_nothing(
     assert (code, unpaid) == (2, [])
     assert MARK not in shown
     assert not desk.files["folder"].exists()
+
+
+# --- The copy is made in the container of the server
+
+
+@pytest.mark.parametrize("words", [(), ("--pay",)])
+def test_without_the_client_of_the_api_nothing_is_paid(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, words: tuple[str, ...]
+) -> None:
+    """The image of the server has none. The plan needs none either."""
+    monkeypatch.setattr(anthropic_api, "anthropic", None)
+    monkeypatch.setattr(real_run, "Haiku", anthropic_api.Haiku)
+    code, shown = desk("run", *words)
+    assert code == (2 if words else 0), shown
+    assert "nothing was sent" in shown or shown.startswith(("failed: ", "refused: "))
+    assert KEY not in shown
+    assert not desk.files["folder"].exists()
+
+
+@pytest.mark.parametrize("port", ["1", MARK])
+def test_a_password_of_the_service_is_not_shown(tmp_path: Path, port: str) -> None:
+    """From its file to the catalog: nobody answers there, or a setting is wrong."""
+    secret = tmp_path / "mcp.env"
+    settings = NEEDED | {
+        "XOMTRA_LAKE_PG_HOST": "127.0.0.1",
+        "XOMTRA_LAKE_PG_PORT": port,
+        "XOMTRA_LAKE_PG_PASSWORD": "made-up-password",
+        "XOMTRA_S3_SECRET_KEY": "made-up-secret",
+    }
+    secret.write_text("".join(f"{name}={value}\n" for name, value in settings.items()))
+    (tmp_path / "out").mkdir()
+    done = subprocess.run(  # noqa: S603 (fixed words)
+        [
+            *(sys.executable, "-m", "spike.evaluation.real_run"),
+            *("snapshot", "--out", str(tmp_path / "out/copy")),
+        ],
+        cwd=Path(__file__).parents[3],
+        env={
+            **{n: v for n, v in os.environ.items() if n in ("PATH", "PYTHONPATH", "HOME")},
+            "XOMTRA_SECRETS_FILE": str(secret),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 2
+    assert done.stdout == ""
+    assert done.stderr.startswith("refused: " if port == MARK else "failed: ")
+    for hidden in ("made-up", MARK, str(tmp_path)):
+        assert hidden not in done.stderr
+    assert list((tmp_path / "out").iterdir()) == []
