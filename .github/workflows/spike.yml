@@ -49,9 +49,13 @@ jobs:
       - run: uv run pytest -o pythonpath=. spike --ignore=spike/evaluation
 
   evaluation-tests:
-    # Apart from the others only for the time: together they take about 15 minutes.
-    name: spike-evaluation
+    # Apart from the others, and in two parts, only for the time: one part took up to 15 minutes.
+    name: spike-evaluation (${{ matrix.part }})
     runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     timeout-minutes: 15
     permissions:
       contents: read
@@ -65,7 +69,9 @@ jobs:
           python-version: "3.13"
           enable-cache: true
       - run: uv sync --locked
-      - run: uv run pytest -o pythonpath=. spike/evaluation
+      - run: uv run pytest -o pythonpath=. spike/evaluation --shard "$SHARD"
+        env:
+          SHARD: ${{ strategy.job-index }}/${{ strategy.job-total }}
 
   rehearsal:
     # All of step S1 on 14 synthetic nights. No secret and no model; not the gate (ADR 138).
