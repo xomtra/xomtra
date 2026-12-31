@@ -80,7 +80,8 @@ first, with its own ADR.
    starts with the plan, which refuses a commit that has shown a result. One whose result failed cannot become a
    record, and a successful run is not started again: its record would lose its validity.
 3. Save `result.json` of the artifact `evaluation-result`, unchanged, as
-   `docs/evaluation/results/<run>.json`, and name the run, all attempts by the number of
+   `docs/evaluation/results/<run>.json` (the job `measurement-result` also prints it, with
+   its SHA-256; the file has no newline at the end), and name the run, all attempts by the number of
    their run and the outcome in *Results of changes* below.
 
 The measurement runs the nightly job of the base branch, of the pull request and of the

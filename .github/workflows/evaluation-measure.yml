@@ -200,6 +200,12 @@ jobs:
           uv sync --locked
           uv run --no-sync python scripts/evaluation_measure.py judge --first-seed "$SEED" --out result.json \
             --note "pr=$PR" --note "head=$COMMIT" --note "base=$GITHUB_SHA" scores/*.json | tee -a "$GITHUB_STEP_SUMMARY"
+      # for a place that reads the log but not the storage of the artifacts
+      - name: The result, for the record
+        run: |
+          sha256sum result.json
+          cat result.json
+          echo
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

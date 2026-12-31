@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from typing import Any
 import duckdb
 import numpy as np
 import pytest
+import yaml
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
@@ -579,6 +581,24 @@ def test_a_window_that_does_not_decide_is_only_informed_about(
     assert "ok   public data" not in printed
     conditions = ev.load(out)["conditions"]  # refuses NaN
     assert [x["value"] for x in conditions if x["value"] is None] == [None]
+
+
+def test_the_printed_result_is_the_file(tmp_path: Path) -> None:
+    """The record can be taken from the log: its hash, then its bytes."""
+    flow = Path(__file__).parents[2] / ".github/workflows/evaluation-measure.yml"
+    steps = yaml.safe_load(flow.read_text(encoding="utf-8"))["jobs"]["judge"]["steps"]
+    script = next(s["run"] for s in steps if s.get("name") == "The result, for the record")
+    text = json.dumps({"passed": True, "conditions": [{"value": 0.1}]}, indent=1).encode()
+    (tmp_path / "result.json").write_bytes(text)
+    done = subprocess.run(  # noqa: S603 - the step of this repository's workflow
+        ["bash", "-e", "-c", script],  # noqa: S607
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+    digest, body = done.stdout.split(b"\n", 1)
+    assert digest.split()[0].decode() == hashlib.sha256(text).hexdigest()
+    assert body == text + b"\n"
 
 
 @pytest.mark.parametrize("count", [1, 4])
