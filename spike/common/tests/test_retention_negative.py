@@ -282,6 +282,7 @@ class Killed:
 
 
 CHANGES = 2 * len(ALL) + 7  # a DELETE for each table, the rewrite, and what the core does
+PULL_CHANGES = 6  # of a snapshot: the staged rows, the pull, both layers, the ended rows, COMMIT
 
 
 def test_the_kills_cover_every_change_of_a_deletion(tmp_path: Path) -> None:
@@ -322,7 +323,12 @@ def test_the_files_of_a_killed_pull_go(tmp_path: Path) -> None:
     filled(tmp_path)
     nights(tmp_path, LATE + 1)
     before = set((tmp_path / "data").rglob("*.parquet"))
-    for change in range(1, 6):
+    (tmp_path / "other").mkdir()
+    with opened(tmp_path / "other") as con:
+        watched = Killed(con, -1)
+        store.write(watched, CLIENTS, [client(9, OLD)], NOW)  # type: ignore[arg-type]
+    assert len(watched.changes) == PULL_CHANGES, "a kill is missing below"
+    for change in range(1, PULL_CHANGES + 1):
         assert program("write", tmp_path, change) == -signal.SIGKILL
     left = set((tmp_path / "data").rglob("*.parquet")) - before
     assert left, "nothing was left, so this test shows nothing"
@@ -344,6 +350,39 @@ def test_a_pull_killed_while_it_is_staged_leaves_no_rows(tmp_path: Path) -> None
     (lake / "data").mkdir(exist_ok=True)
     program("daily", lake, -1, temporary)
     assert not [f for f in temporary.rglob("*") if f.is_file() and OLD in f.read_text("utf-8")]
+
+
+def test_no_step_of_a_pull_has_its_rows_in_a_file_outside_the_lake(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What lies there at any step is what a kill at that step leaves. The engine has memory
+    enough here; what it puts aside when it has not is not seen by this test."""
+    lake, outside = tmp_path / "lake", tmp_path / "outside"
+    lake.mkdir()
+    outside.mkdir()
+    monkeypatch.chdir(outside)
+    monkeypatch.setattr(tempfile, "tempdir", str(outside))
+    steps = 0
+
+    class Watched:
+        def __init__(self, con: Any) -> None:
+            self._con = con
+
+        def look(self) -> None:
+            left = [f for f in outside.rglob("*") if f.is_file()]
+            assert not [f for f in left if OLD.encode() in f.read_bytes()]
+
+        def execute(self, sql: str, *more: Any) -> Any:
+            nonlocal steps
+            steps += 1
+            self.look()
+            done = self._con.execute(sql, *more)
+            self.look()
+            return done
+
+    with opened(lake) as con:
+        store.write(Watched(con), CLIENTS, [client(1, OLD)], NOW)  # type: ignore[arg-type]
+    assert steps > PULL_CHANGES
 
 
 def test_an_old_event_that_the_source_still_gives_does_not_stay(tmp_path: Path) -> None:
