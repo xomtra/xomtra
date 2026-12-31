@@ -124,13 +124,17 @@ def test_the_same_pull_again_is_known_by_the_whole_row(lake: duckdb.DuckDBPyConn
 
 def test_an_event_is_replaced_by_its_whole_key(lake: duckdb.DuckDBPyConnection) -> None:
     def event(app: str, end: int, role: str) -> Row:
-        return pair(app, "x", role=role, end_utc=end)
+        return pair(app, "x", role=role, end_utc=begin + end)
+
+    begin = int(T0.timestamp())
 
     first = [event("a", 1, "old"), event("a", 2, "old"), event("b", 1, "old")]
     store.write(lake, SEEN, first, T0)
     again = [event("a", 1, "new"), event("b", 2, "new")]
     assert store.write(lake, SEEN, again, T0 + DAY) == Written(2, 1, 1, 0)
-    kept = lake.execute(f"SELECT app, end_utc, role FROM {SEEN.table('silver')}").fetchall()
+    kept = lake.execute(
+        f"SELECT app, end_utc - {begin}, role FROM {SEEN.table('silver')}"
+    ).fetchall()
     assert sorted(kept) == [("a", 1, "new"), ("a", 2, "old"), ("b", 1, "old"), ("b", 2, "new")]
 
 

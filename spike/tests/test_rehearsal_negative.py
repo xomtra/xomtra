@@ -232,11 +232,15 @@ def test_the_workflow_has_no_way_to_more_rights() -> None:
     assert events["push"]["branches"] == ["main"]
     assert flow["permissions"] == {}
     used = set(re.findall(r"\$\{\{\s*(.*?)\s*\}\}", text))
-    assert used == {"github.ref", "github.event_name == 'pull_request'"}
+    parts = {"matrix.part", "strategy.job-index", "strategy.job-total"}  # numbers, see below
+    assert used == {"github.ref", "github.event_name == 'pull_request'"} | parts
     for name, job in flow["jobs"].items():
         assert job["permissions"] == {"contents": "read"}, name
         assert job["timeout-minutes"] <= 15
         assert not {"env", "environment", "secrets", "continue-on-error", "if"} & set(job)
+        matrix = job.get("strategy", {}).get("matrix", {"part": [1]})
+        assert set(matrix) == {"part"}
+        assert all(type(part) is int for part in matrix["part"])
         for step in job["steps"]:
             assert "continue-on-error" not in step
             assert "||" not in step.get("run", "")

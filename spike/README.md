@@ -29,7 +29,8 @@ image, add-on or archive contains it and nothing of the product imports it
   for each source and one for both, every call audited. The roles are in `policy.yaml`,
   the guidelines for answers that every result with data carries in `guidelines.md`. An
   operator who has no active profile gives none (ADR 131); when it cannot be read, no data. The
-  accuracy of answers for the gate of the spike was measured without them, on `faf516c`.
+  accuracy of answers for the gate of the spike was measured without them, on `faf516c`, and
+  once more with them, on `58c892d` ([record](../docs/evaluation/llm-answers.md)).
 
 Nothing here comes from a real installation: names are under `example.org`, addresses are
 documentation ranges. Report definitions and the mapping to the tables of a vendor are not
