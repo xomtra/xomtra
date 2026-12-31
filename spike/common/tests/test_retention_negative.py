@@ -394,6 +394,24 @@ def test_an_old_event_that_the_source_still_gives_does_not_stay(tmp_path: Path) 
         assert old.fetchone() == (0,)
 
 
+def test_a_shorter_period_holds_for_the_pull_of_the_daily_run_too(tmp_path: Path) -> None:
+    keep = store.Keep(silver=timedelta(days=30))
+    rows = {"jobs": [job(1, NOW - timedelta(days=40), OLD), job(2, NOW - 2 * DAY, NEW)]}
+    with opened(tmp_path) as con:
+        report = daily(con, [Job(Given(rows), JOBS)], lambda: NOW, keep=keep)
+        assert report.ok
+        assert con.execute(f"SELECT status FROM {JOBS.table('silver')}").fetchall() == [(NEW,)]
+
+
+def test_a_refused_pull_leaves_no_rows_in_the_connection(tmp_path: Path) -> None:
+    rows = [client(n, OLD) for n in range(store.STAGED)] + [client(-1, OLD) | {"plan_id": "x"}]
+    with opened(tmp_path) as con:
+        with pytest.raises(store.StoreError):
+            store.write(con, CLIENTS, rows, NOW)
+        names = con.execute("SELECT table_name FROM duckdb_tables() WHERE temporary").fetchall()
+        assert names == []
+
+
 def _stage(con: Any) -> None:
     kill: Callable[..., Any] = lambda *_, **__: os.kill(os.getpid(), signal.SIGKILL)  # noqa: E731
 
