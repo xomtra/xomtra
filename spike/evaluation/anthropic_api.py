@@ -13,7 +13,10 @@ from collections.abc import Awaitable
 from pathlib import Path
 from typing import Any, Self
 
-import anthropic
+try:
+    import anthropic
+except ModuleNotFoundError:  # in the image of the server: a copy of the lake needs no client
+    anthropic = None  # type: ignore[assignment]
 
 from spike.evaluation.budget import Usage
 from spike.evaluation.harness import ANSWER_SECONDS, ModelError, Request, Response, RunInvalid

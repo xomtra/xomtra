@@ -4,9 +4,14 @@ The home is synthetic. ``MARK`` stands for whatever a real copy, a real question
 holds: it may be in the files of a run, never in what the command shows.
 """
 
+import hashlib
+import hmac
 import json
 import os
+import shutil
 import stat
+import subprocess
+import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -16,10 +21,10 @@ import duckdb
 import pytest
 
 from hacore.lake import LakeSettings
-from spike.evaluation import home, real, real_run
+from spike.evaluation import anthropic_api, home, real, real_run
 from spike.evaluation.budget import Ledger
 from spike.evaluation.harness import Request, Response, RunInvalid, branches
-from spike.evaluation.questions import Question, fingerprints
+from spike.evaluation.questions import Question
 from spike.evaluation.runner import Setup, run
 from spike.evaluation.tests.test_real import CONSENT, Fake, whole
 from spike.evaluation.tests.test_runner import PRICE, Oracle
@@ -91,7 +96,7 @@ def desk(
     for name in ("CI", "GITHUB_ACTIONS"):
         monkeypatch.delenv(name, raising=False)
     published = tmp_path / "published.json"
-    published.write_text(json.dumps({"E-HA": fingerprints(whole(), SALT)}))
+    published.write_text(json.dumps({"E-HA": real.sealed(whole(), SALT, real.digest(made))}))
     monkeypatch.setattr(real_run, "PUBLISHED", published)
     monkeypatch.setattr(real_run, "load", lambda: FROZEN)
     monkeypatch.setattr(real_run, "commit", lambda: "0" * 40)
@@ -185,15 +190,14 @@ def test_a_failed_copy_shows_no_value_of_the_lake(
 ) -> None:
     """DuckDB repeats the value it could not read. A table is copied before it fails."""
     broken = (
-        "CREATE VIEW lake.silver.broken AS SELECT * REPLACE "
-        f"(CAST('{MARK}' || domain AS INTEGER) AS domain) FROM lake.silver.entities"
+        "ALTER TABLE lake.silver.states RENAME TO before; "
+        "CREATE VIEW lake.silver.states AS SELECT * REPLACE "
+        f"(CAST(CAST('{MARK}' || state AS INTEGER) AS VARCHAR) AS state) FROM lake.silver.before"
     )
-    monkeypatch.setattr(real_run, "TABLES", ["silver.states", "silver.broken"])
     monkeypatch.setattr(real_run, "connect", lambda *_, **__: lake_with(broken))
     monkeypatch.setattr(LakeSettings, "from_env", classmethod(lambda *_: SETTINGS))
     code, shown = desk("snapshot")
-    assert code == 2
-    assert MARK not in shown
+    assert (code, shown) == (2, "failed: ConversionException\n")
     assert [p.name for p in desk.folder.iterdir() if p.name.startswith("out")] == []
 
 
@@ -221,8 +225,11 @@ def test_a_strange_copy_shows_no_name_of_it(desk: Desk, made: Path, changes: lis
             con.execute(change)
     other.chmod(0o600)
     desk.files["snapshot"] = other
+    published = {"E-HA": real.sealed(whole(), SALT, real.digest(other))}  # else it stops there
+    (desk.folder / "published.json").write_text(json.dumps(published))
     code, shown = desk("run")
     assert code == 2
+    assert "the copy cannot be read" in shown or shown == "failed: BinderException\n"
     assert MARK not in shown
 
 
@@ -343,7 +350,9 @@ async def test_the_runner_itself_asks_for_the_consent(made: Path, tmp_path: Path
     path.write_text(json.dumps([q.model_dump(mode="json") for q in whole()]))
     path.chmod(0o600)
     other = real.Consent.model_validate_json(json.dumps(CONSENT | {"model": "another"}))
-    given = real.Real(path, made, SALT, {"E-HA": fingerprints(whole(), SALT)}, other)
+    given = real.Real(
+        path, made, SALT, {"E-HA": real.sealed(whole(), SALT, real.digest(made))}, other
+    )
     ledger = Ledger.create(tmp_path / "ledger", FROZEN.budget_usd)
     setup = Setup("E-HA", ["A0", "A2"], "c", 7, real=given)
     with pytest.raises(RunInvalid, match="consent"):
@@ -387,7 +396,7 @@ def test_a_published_set_of_another_source(desk: Desk, unpaid: list[str], source
         question["source"] = source
     desk.write("questions", json.dumps(desk.questions))
     found = [Question.model_validate(q) for q in desk.questions]
-    text = json.dumps({"E-HA": fingerprints(found, SALT)})
+    text = json.dumps({"E-HA": real.sealed(found, SALT, real.digest(desk.files["snapshot"]))})
     (desk.folder / "published.json").write_text(text)
     assert desk("run", "--pay")[0] == 2
     assert unpaid == []
@@ -426,7 +435,8 @@ def test_nothing_can_be_written_or_read_beside_the_copy(
 
     monkeypatch.setattr(real, "served", keep)
     consent = real.Consent.model_validate_json(json.dumps(CONSENT))
-    with real.place(real.Real(made, made, SALT, {}, consent), ["A0"]):
+    published = {"E-HA": real.sealed([], SALT, real.digest(made))}
+    with real.place(real.Real(made, made, SALT, published, consent), ["A0"]):
         before = real.digest(made)
         with pytest.raises(duckdb.Error):
             held[0].execute(statement.format(path=made))
@@ -589,3 +599,294 @@ def test_a_category_that_is_a_hidden_entity_is_seen_by_the_seal(made: Path) -> N
     expected = asked.expected.model_copy(update={"reply": reply})
     with real.opened(made) as con:
         assert real.unseen([asked.model_copy(update={"expected": expected})], con) == [asked.id]
+
+
+# --- The copy that was sealed (second round)
+
+
+def test_the_fingerprint_of_the_copy_is_keyed_with_the_salt(desk: Desk) -> None:
+    desk.files["salt"].unlink()
+    code, shown = desk("seal")
+    assert code == 0
+    found = hashlib.sha256(desk.files["snapshot"].read_bytes()).hexdigest()
+    salt = bytes.fromhex(desk.files["salt"].read_text())
+    assert json.loads(shown)["E-HA"]["copy"] == hmac.new(salt, found.encode(), "sha256").hexdigest()
+    assert found not in shown
+
+
+@pytest.mark.parametrize("words", [(), ("--pay",)])
+@pytest.mark.parametrize("kind", ["upper", "short", "long", "plain", "letters", "list", "gone"])
+def test_a_wrong_fingerprint_of_the_copy_starts_nothing(
+    desk: Desk, unpaid: list[str], kind: str, words: tuple[str, ...]
+) -> None:
+    file = desk.folder / "published.json"
+    published = json.loads(file.read_text())
+    right = published["E-HA"]["copy"]
+    wrong: dict[str, Any] = {
+        "upper": right.upper(),
+        "short": right[:-1],
+        "long": right + "0",
+        "plain": real.digest(desk.files["snapshot"]),
+        "letters": "č" * 64,
+        "list": [right],
+    }
+    if kind == "gone":
+        del published["E-HA"]["copy"]
+    else:
+        published["E-HA"]["copy"] = wrong[kind]
+    file.write_text(json.dumps(published))
+    assert desk("run", *words)[0] == 2
+    assert unpaid == []
+    assert not desk.files["folder"].exists()
+
+
+def test_a_sealed_copy_still_needs_its_own_set(desk: Desk, unpaid: list[str]) -> None:
+    desk.questions[0]["text"] += " "
+    desk.write("questions", json.dumps(desk.questions))
+    code, shown = desk("run")
+    assert (code, unpaid) == (2, [])
+    assert "the set is not the one" in shown
+
+
+@pytest.mark.parametrize("words", [(), ("--pay",)])
+@pytest.mark.parametrize("through", ["file", "link"])
+def test_a_change_waiting_beside_the_copy_starts_nothing(
+    desk: Desk, made: Path, unpaid: list[str], words: tuple[str, ...], through: str
+) -> None:
+    """DuckDB reads the second file, and the fingerprint of the first one stays right."""
+    copied = desk.folder / "own.duckdb"
+    shutil.copy(made, copied)
+    copied.chmod(0o600)
+    with duckdb.connect(str(copied)) as con:
+        con.execute("SET checkpoint_threshold = '1TB'")
+        con.execute("UPDATE silver.entities SET name = 'another'")
+        wal = copied.with_name("own.duckdb.wal")
+        kept = wal.read_bytes()
+    shutil.copy(made, copied)
+    wal.write_bytes(kept)
+    assert real.digest(copied) == real.digest(made)
+    desk.files["snapshot"] = copied
+    if through == "link":
+        desk.files["snapshot"] = desk.folder / "link"
+        desk.files["snapshot"].symlink_to(copied)
+    code, shown = desk("run", *words)
+    assert (code, unpaid) == (2, [])
+    assert "second file" in shown
+    assert not desk.files["folder"].exists()
+
+
+def test_the_copy_is_compared_again_after_it_was_opened(
+    desk: Desk, made: Path, monkeypatch: pytest.MonkeyPatch, unpaid: list[str]
+) -> None:
+    """Another one takes its place once everything was checked and the folder is there."""
+    copied = desk.folder / "own.duckdb"
+    shutil.copy(made, copied)
+    copied.chmod(0o600)
+    desk.files["snapshot"] = copied
+
+    def late(_: Path) -> str:
+        with duckdb.connect(str(copied)) as con:
+            con.execute("UPDATE silver.entities SET name = 'another'")
+        return KEY
+
+    monkeypatch.setattr(real_run, "read_key", late)
+    code, shown = desk("run", "--pay")
+    assert (code, unpaid) == (2, [])
+    assert "sealed" in shown
+
+
+def test_a_copy_put_there_at_the_last_moment_is_not_read(
+    desk: Desk, made: Path, monkeypatch: pytest.MonkeyPatch, unpaid: list[str]
+) -> None:
+    """After the runner has checked everything too: only the look after the opening is left."""
+    copied = desk.folder / "own.duckdb"
+    shutil.copy(made, copied)
+    copied.chmod(0o600)
+    desk.files["snapshot"] = copied
+    place = real.place
+
+    def late(*words: Any) -> Any:
+        with duckdb.connect(str(copied)) as con:
+            con.execute("UPDATE silver.entities SET name = 'another'")
+        return place(*words)
+
+    monkeypatch.setattr(real, "place", late)
+    code, shown = desk("run", "--pay")
+    assert (code, unpaid) == (2, [])
+    assert "sealed" in shown
+
+
+@pytest.mark.parametrize("name", ["CI", "GITHUB_ACTIONS"])
+def test_the_runner_itself_refuses_a_ci(
+    made: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    for other in ("CI", "GITHUB_ACTIONS"):
+        monkeypatch.delenv(other, raising=False)
+    path = tmp_path / "q.json"
+    path.write_text(json.dumps([q.model_dump(mode="json") for q in whole()]))
+    path.chmod(0o600)
+    published = {"E-HA": real.sealed(whole(), SALT, real.digest(made))}
+    consent = real.Consent.model_validate_json(json.dumps(CONSENT))
+    given = real.Real(path, made, SALT, published, consent)
+    assert real.generated(given, FROZEN).questions
+    monkeypatch.setenv(name, "true")
+    with pytest.raises(RunInvalid, match="CI"):
+        real.generated(given, FROZEN)
+
+
+# --- No path in an error
+
+
+@pytest.mark.parametrize("name", ["questions", "snapshot", "salt", "consent", "key"])
+@pytest.mark.parametrize("kind", ["missing", "folder", "below a file", "link", "open", "loop"])
+def test_no_error_shows_the_path_of_a_file(desk: Desk, name: str, kind: str) -> None:
+    wrong = desk.folder / MARK
+    if kind == "folder":
+        wrong.mkdir(mode=0o700)
+    elif kind == "below a file":
+        wrong.write_text("")
+        wrong /= "below"
+    elif kind == "link":
+        wrong.symlink_to(desk.folder / f"{MARK}2")
+    elif kind == "open":
+        wrong.write_text("")
+        wrong.chmod(0o644)
+    elif kind == "loop":
+        wrong.symlink_to(wrong)
+    desk.files[name] = wrong
+    code, shown = desk("run", "--pay")
+    assert code == 2
+    assert MARK not in shown
+    assert str(desk.folder) not in shown
+
+
+@pytest.mark.parametrize("extra", [[f"/home/{MARK}/questions.json"], [f"--folder2=/x/{MARK}"]])
+def test_a_path_in_the_wrong_place_is_not_repeated(desk: Desk, extra: list[str]) -> None:
+    """Such as one with a space and without quotes: argparse repeats what it does not know."""
+    with pytest.raises(SystemExit) as stopped:
+        desk("run", *extra)
+    assert stopped.value.code == 2
+    shown = desk.capfd.readouterr()
+    assert MARK not in shown.out + shown.err
+
+
+def test_a_path_as_the_seed_is_not_repeated(desk: Desk) -> None:
+    with pytest.raises(SystemExit):
+        desk("run", "--seed", f"/home/{MARK}")
+    shown = desk.capfd.readouterr()
+    assert MARK not in shown.out + shown.err
+
+
+@pytest.mark.parametrize("there", [True, False])
+def test_no_path_of_the_new_copy(desk: Desk, monkeypatch: pytest.MonkeyPatch, there: bool) -> None:
+    out = desk.folder / MARK / "copy"
+    if there:
+        out.parent.mkdir()
+        out.write_text("")
+    monkeypatch.setenv("XOMTRA_LAKE_DATA_PATH", str(desk.folder / MARK / "lake"))
+    assert real_run.main(["snapshot", "--out", str(out)]) == 2
+    shown = desk.capfd.readouterr()
+    assert MARK not in shown.out + shown.err
+
+
+def test_a_wrong_setting_of_the_instance_is_not_repeated(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Such as the password in the line of the port."""
+    for name, value in (NEEDED | {"XOMTRA_LAKE_PG_PORT": MARK}).items():
+        monkeypatch.setenv(name, value)
+    code, shown = desk("snapshot")
+    assert code == 2
+    assert MARK not in shown
+
+
+# --- What a refused run leaves behind
+
+
+@pytest.mark.parametrize("kind", ["missing", "open", "no key", "folder"])
+def test_a_wrong_key_leaves_no_folder(desk: Desk, kind: str) -> None:
+    """Else the second try is refused as well, for the folder of the first."""
+    if kind == "missing":
+        desk.files["key"].unlink()
+    elif kind == "open":
+        desk.files["key"].chmod(0o644)
+    elif kind == "no key":
+        desk.write("key", "not a key")
+    else:
+        desk.files["key"] = desk.folder
+    assert desk("run", "--pay")[0] == 2
+    assert not desk.files["folder"].exists()
+
+
+@pytest.mark.parametrize("words", [(), ("--pay",)])
+@pytest.mark.parametrize("kind", ["setting", "consent", "set", "ci"])
+def test_a_refusal_leaves_no_folder_and_sends_nothing(
+    desk: Desk,
+    monkeypatch: pytest.MonkeyPatch,
+    unpaid: list[str],
+    kind: str,
+    words: tuple[str, ...],
+) -> None:
+    if kind == "setting":
+        monkeypatch.setenv("xomtra_Lake_Pg_Password", MARK)
+    elif kind == "consent":
+        desk.write("consent", json.dumps(CONSENT | {"model": "another"}))
+    elif kind == "set":
+        desk.write("questions", json.dumps(desk.questions[1:]))
+    else:
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    code, shown = desk("run", *words)
+    assert (code, unpaid) == (2, [])
+    assert MARK not in shown
+    assert not desk.files["folder"].exists()
+
+
+# --- The copy is made in the container of the server
+
+
+@pytest.mark.parametrize("words", [(), ("--pay",)])
+def test_without_the_client_of_the_api_nothing_is_paid(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, words: tuple[str, ...]
+) -> None:
+    """The image of the server has none. The plan needs none either."""
+    monkeypatch.setattr(anthropic_api, "anthropic", None)
+    monkeypatch.setattr(real_run, "Haiku", anthropic_api.Haiku)
+    code, shown = desk("run", *words)
+    assert code == (2 if words else 0), shown
+    assert "nothing was sent" in shown or shown.startswith(("failed: ", "refused: "))
+    assert KEY not in shown
+    assert not desk.files["folder"].exists()
+
+
+@pytest.mark.parametrize("port", ["1", MARK])
+def test_a_password_of_the_service_is_not_shown(tmp_path: Path, port: str) -> None:
+    """From its file to the catalog: nobody answers there, or a setting is wrong."""
+    secret = tmp_path / "mcp.env"
+    settings = NEEDED | {
+        "XOMTRA_LAKE_PG_HOST": "127.0.0.1",
+        "XOMTRA_LAKE_PG_PORT": port,
+        "XOMTRA_LAKE_PG_PASSWORD": "made-up-password",
+        "XOMTRA_S3_SECRET_KEY": "made-up-secret",
+    }
+    secret.write_text("".join(f"{name}={value}\n" for name, value in settings.items()))
+    (tmp_path / "out").mkdir()
+    done = subprocess.run(  # noqa: S603 (fixed words)
+        [
+            *(sys.executable, "-m", "spike.evaluation.real_run"),
+            *("snapshot", "--out", str(tmp_path / "out/copy")),
+        ],
+        cwd=Path(__file__).parents[3],
+        env={
+            **{n: v for n, v in os.environ.items() if n in ("PATH", "PYTHONPATH", "HOME")},
+            "XOMTRA_SECRETS_FILE": str(secret),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 2
+    assert done.stdout == ""
+    assert done.stderr.startswith("refused: " if port == MARK else "failed: ")
+    for hidden in ("made-up", MARK, str(tmp_path)):
+        assert hidden not in done.stderr
+    assert list((tmp_path / "out").iterdir()) == []
