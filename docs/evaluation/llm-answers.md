@@ -191,6 +191,28 @@ No part of the other session is 20 points or more below the rest. Near 100 % the
 optimistic (see "Interval"); both lower bounds are far from the threshold. The pilot and the test
 runs cost 0.43 of the 5 USD.
 
+Control runs on 2026-12-30 and 2026-12-31, commit `58c892d`, same model, seed and questions as the test
+runs, 36 questions three times each. The server of the spike had got its guidelines for answers (#467)
+and other changes (#469, #474) after the test runs, so the accuracy was measured once more with them.
+These are no attempt of the gate and replace nothing above. What follows from the result was written
+down before (ADR 168, part A): a lower bound below 60 % would have stopped the gate. Synthetic data only.
+
+| Run | Set | Branch | Answers | Accuracy | 95 % interval | Bootstrap | Calls (median) | Seconds (median) | USD |
+|---|---|---|---|---|---|---|---|---|---|
+| 52847006059 | E-CV | A3 | 0 of 108 | invalid | | | | | 0 |
+| 52857424490 | E-CV | A3 | 108 | 93.3 % | 88.0 to 98.7 % | 87.9 to 98.0 % | 7 | 7.0 | 0.170 |
+| 52867881730 | E-CMDB | A3 | 108 | 98.1 % | 95.5 to 100 % | 95.4 to 100 % | 8.5 | 7.5 | 0.186 |
+
+| Set | Part of the author | Part of the other session | Right refusals | Invented answers | Limit reached |
+|---|---|---|---|---|---|
+| E-CV | 91.3 % | 97.2 % | 94.4 % | 0 % | 0.9 % |
+| E-CMDB | 100 % | 94.4 % | 94.4 % | 0 % | 1.9 % |
+
+The invalid run asked nothing: the API refused its key (401). A new key in the same workspace and one
+repetition were decided before it started. The questions were published on 2026-12-28, so the runs say
+nothing about new ones, and one run of each set cannot tell the effect of the guidelines from chance.
+All runs so far cost 0.78 of the 5 USD.
+
 ### Attempts on synthetic data
 
 Each attempt is the whole chain on its own seed, once without and once with the errors of another
