@@ -211,7 +211,7 @@ down before (ADR 168, part A): a lower bound below 60 % would have stopped the g
 The invalid run asked nothing: the API refused its key (401). A new key in the same workspace and one
 repetition were decided before it started. The questions were published on 2026-12-28, so the runs say
 nothing about new ones, and one run of each set cannot tell the effect of the guidelines from chance.
-All runs so far cost 0.78 of the 5 USD.
+All runs so far cost 0.79 of the 5 USD.
 
 ### Attempts on synthetic data
 

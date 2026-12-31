@@ -135,7 +135,10 @@ def test_no_secret_of_a_source_is_in_the_lake_or_in_the_log(
         "SELECT database_name, schema_name, table_name FROM duckdb_tables() WHERE NOT internal"
     ).fetchall()
     assert len(tables) > 2 * len(rehearsal.DATASETS)  # with those of the catalog itself
-    text = caplog.text
+    # The night ran in the fixture, and pytest keeps the log of each phase apart.
+    text = "\n".join(caplog.handler.format(r) for r in caplog.get_records("setup"))
+    assert "cmdb.ci: Written(" in text  # what the daily run wrote is in it
+    text += caplog.text
     for table in tables:
         name = ".".join(f'"{part}"' for part in table)
         text += repr(con.execute(f"SELECT * FROM {name}").fetchall())

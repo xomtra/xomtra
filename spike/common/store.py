@@ -141,7 +141,9 @@ def stage(con: duckdb.DuckDBPyConnection, stored: Stored, rows: Sequence[Row]) -
     try:
         for first in range(0, len(rows), STAGED):
             # Only the columns that are loaded; strict wants each of them, also without a value.
-            part = [{name: row.get(name) for name in columns} for row in rows[first:][:STAGED]]
+            part = [
+                {name: row.get(name) for name in columns} for row in rows[first : first + STAGED]
+            ]
             con.execute(
                 "INSERT INTO _pull BY NAME SELECT unnest(r) FROM "
                 f"(SELECT unnest(from_json_strict(?::JSON, {shape})) AS r)",
@@ -293,8 +295,8 @@ def expire(
         [alias, PULLS],
     ).fetchall():
         table = f'{alias}.{layer}."{name}"'
-        there = {row[0] for row in con.execute(f"DESCRIBE {table}").fetchall()}
-        if LOADED not in there:
+        there = {row[0]: row[1] for row in con.execute(f"DESCRIBE {table}").fetchall()}
+        if there.get(LOADED) != "TIMESTAMP WITH TIME ZONE":
             ageless.append(f"{layer}.{name}")
             continue
         if layer == "bronze":
@@ -318,5 +320,5 @@ def expire(
     con.execute(f"CALL ducklake_rewrite_data_files({sql_literal(alias)}, delete_threshold => 0)")
     compact_and_expire(con, snapshots, cleanup_grace=grace, alias=alias)
     if ageless:
-        raise StoreError(f"not deleted, without {LOADED}: {', '.join(ageless)}")
+        raise StoreError(f"not deleted, without a time in {LOADED}: {', '.join(ageless)}")
     return deleted

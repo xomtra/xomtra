@@ -361,10 +361,13 @@ def test_an_event_that_is_too_old_is_not_kept(lake: duckdb.DuckDBPyConnection) -
     assert lake.execute(raw).fetchone() == (5,)  # raw rows go by the time they were loaded
 
 
-def test_a_foreign_table_does_not_stop_the_deletion(lake: duckdb.DuckDBPyConnection) -> None:
+@pytest.mark.parametrize("foreign", ["'some-value' AS a", "'2020-01-01' AS _loaded_at"])
+def test_a_foreign_table_does_not_stop_the_deletion(
+    lake: duckdb.DuckDBPyConnection, foreign: str
+) -> None:
     store.write(lake, HOSTS, [host(1)], T0)
-    lake.execute("CREATE TABLE lake.bronze.aaa AS SELECT 'some-value' AS a")
-    with pytest.raises(StoreError, match=r"without _loaded_at: bronze\.aaa$"):
+    lake.execute(f"CREATE TABLE lake.bronze.aaa AS SELECT {foreign}")
+    with pytest.raises(StoreError, match=r"without a time in _loaded_at: bronze\.aaa$"):
         store.expire(lake, [HOSTS], T0 + timedelta(days=400))
     for layer in store.LAYERS:
         assert lake.execute(f"SELECT count(*) FROM {HOSTS.table(layer)}").fetchone() == (0,)
