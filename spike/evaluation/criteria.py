@@ -18,8 +18,9 @@ Count = Annotated[int, Field(ge=1)]
 Adr = Annotated[str, Field(pattern=r"^ADR-\d{3}$")]
 Statistic = Literal["low95", "point"]
 Branch = Literal["A0", "A1", "A2", "A3"]
-# What needs it: the gate of the spike, the start of the core, the first release for companies.
-Gate = Literal["spike", "core", "enterprise"]
+# What needs it: the gate of the spike, the start of the core, the rule that links the sources,
+# the first real source, the first release for companies.
+Gate = Literal["spike", "core", "links", "real_data", "enterprise"]
 Kind = Literal[
     "slow_answer", "short_page", "expired_token", "cmdb_down",
     "late_job", "changed_job", "renamed_client",

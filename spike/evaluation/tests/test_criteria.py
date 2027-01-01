@@ -1,11 +1,11 @@
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 import yaml
 from pydantic import ValidationError
 
-from spike.evaluation.criteria import PATH, Criteria, load
+from spike.evaluation.criteria import PATH, Criteria, Gate, load
 
 
 def raw() -> dict[str, Any]:
@@ -32,7 +32,9 @@ def test_the_thresholds_are_those_of_the_decision() -> None:
         "e_rec_real_precision": ("point", 0.90, 1),
     }
     assert [k for k, v in criteria.thresholds.items() if not v.blocks] == ["e_map_columns"]
-    assert {t.adr for t in criteria.thresholds.values()} == set(criteria.decisions)
+    # ADR 168 changed conditions only.
+    assert {t.adr for t in criteria.thresholds.values()} == {"ADR-138", "ADR-166"}
+    assert {c.adr for c in criteria.conditions} == set(criteria.decisions)
     assert criteria.budget_usd.total == 5.0
     assert criteria.model.id == "claude-haiku-5-5"
     assert criteria.answers_per_repetition == 140
@@ -172,7 +174,9 @@ def test_real_data_are_for_the_first_release_and_not_for_the_gate_of_the_spike()
         "e_rec_real_precision",
     }
     assert criteria.signals["e_ha_a2_minus_a0"].gates == ["core"]
-    assert {g for c in criteria.conditions for g in c.gates} == {"spike", "core", "enterprise"}
+    assert {g for c in criteria.conditions for g in c.gates} == set(get_args(Gate))
+    # What is postponed or measured later is a condition, never a threshold that was moved.
+    assert {g for gate in gates.values() for g in gate} == {"spike", "enterprise"}
 
 
 def test_each_source_and_each_part_stands_alone() -> None:

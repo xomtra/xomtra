@@ -37,6 +37,8 @@ names in `gates` what it stands before:
 |---|---|---|
 | `spike` | the decision about the common core | synthetic, for the backup server and the CMDB |
 | `core` | the first change of the core | adds the results for Home Assistant and a check of the contract of a real backup server |
+| `links` | the release of the rule that links the two sources | synthetic, with the kinds of cases the third attempt left out |
+| `real_data` | the first connection of a real source | the tests that were postponed because they need it |
 | `enterprise` | the first release with these two sources | real: agreement of the ingest, links, reconciliation, questions |
 
 ## The whole chain and its nights
