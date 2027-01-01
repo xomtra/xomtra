@@ -706,24 +706,33 @@ of a new installation or a new entity.
 homes. On the 40 homes the corrected calculation of ADR 165 gave 1.23, so it did not meet
 that limit, and the maintainer raised it to 2 (2026-12-25), the limit the correction had
 been designed with. The table shows that measurement, on seeds 3000-3039. It is not a
-confirmation, so the decisive measurement uses the new seeds 4000-4039: the corrected
-calculation is not run on them before the criteria are merged.
-
-**When the corrected calculation exceeds the limit on seeds 4000-4039,** its pull request is
-not merged. The result is written here, and neither the limit nor the seeds change without
-a new decision of the maintainer recorded with it.
+confirmation, so the decisive measurement used the new seeds 4000-4039: the corrected
+calculation was not run on them before the criteria were merged. The rule set in advance:
+above the limit on these seeds the pull request is not merged, and neither the limit nor the
+seeds change without a new decision of the maintainer recorded here.
 
 Days without a reading are left out and the known days joined, so a week of the
 measurement can span a gap. A home uses 21 whole weeks (147 days) of the 150.
 
-| Days of history | False per home, at commit `943435a` | Corrected calculation (ADR 165, not merged) |
+Seeds 3000-3039, before the criteria were merged:
+
+| Days of history | False per home, at commit `943435a` | Corrected calculation |
 |---|---|---|
-| 90 | 6.35 (limit 2: **not met**) | 1.23 |
+| 90 | 6.35 (**not met**) | 1.23 |
 | 60 | 11.5 | 1.20 |
 | 45 | 22.6 | 2.10 |
 
-The nightly workflow only reports the numbers, the limit is not enforced yet. The change of the calculation adds `--check`,
-which fails above the limit or when no series was tested.
+**The decisive measurement,** seeds 4000-4039, run once with the corrected calculation
+(2026-12-28):
+
+| Days of history | False per home, before | Corrected calculation |
+|---|---|---|
+| 90 | 5.95 | **1.03** (41 in 40 homes, limit 2: met) |
+| 60 | 10.2 | 1.18 |
+| 45 | 22.5 | 2.05 |
+
+The nightly workflow runs it with `--check`, which fails above the limit or when no series
+was tested.
 
 ```sh
 uv run python -m hacore.public.change_null --data /tmp/ideal \

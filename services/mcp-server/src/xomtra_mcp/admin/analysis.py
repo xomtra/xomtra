@@ -20,7 +20,7 @@ import duckdb
 from hacore import analysis_window, correlations
 from hacore.analysis_settings import STORED_BY_KEY, Value
 from hacore.analysis_window import SAFE_RAM_SHARE
-from hacore.anomalies import AnomalyParams
+from hacore.anomalies import MIN_CHANGE_DAYS, AnomalyParams
 from hacore.kept import in_time
 from xomtra_mcp.admin.drops import Acknowledged, Drop, DropStore
 from xomtra_mcp.data import DataAccess
@@ -321,6 +321,11 @@ class Limits:
     @property
     def limited(self) -> bool:
         return self.window_days < FULL_WINDOW_DAYS or self.series_dropped > 0
+
+    @property
+    def short_for_change_points(self) -> bool:
+        """No series can have a change point yet: an empty list is not a quiet home."""
+        return self.history_days is not None and self.history_days < MIN_CHANGE_DAYS
 
     @property
     def ram_mib(self) -> int | None:

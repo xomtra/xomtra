@@ -46,7 +46,7 @@ PREVIOUS = "previous"  # of another version, window or thresholds
 
 # Version of the calculation of every type of finding. Raise it with a change of the
 # calculation that moves the counts: the reference then starts again.
-CALCULATION = {"correlation": 1, "anomaly": 1, "change_point": 1}
+CALCULATION = {"correlation": 1, "anomaly": 1, "change_point": 2}
 
 # Separate series of runs (:func:`slot_of`): the longest window, also when the memory
 # budget changes it, and each shorter one configured next to it.

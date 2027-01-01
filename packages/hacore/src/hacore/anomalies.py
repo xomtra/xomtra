@@ -89,6 +89,9 @@ MIN_AFTER_DAYS = 7
 MIN_CONSISTENT = 0.8
 # Days of a series' daily means needed for change points.
 MIN_DAILY_DAYS = MIN_BEFORE_DAYS + MIN_AFTER_DAYS
+# ... and for the v2 change points (ADR 165): with less history the surrogates do not
+# describe the series well enough and false changes pass.
+MIN_CHANGE_DAYS = 42
 # A local day needs this many known hours to have a daily mean.
 MIN_DAY_HOURS = 18
 # v2: series with at most this many distinct baseline values are discrete (counts,
@@ -811,19 +814,52 @@ def _max_mean_shift(v: FloatArray, splits: npt.NDArray[np.int64]) -> FloatArray:
     return stat.max(axis=-1)
 
 
+def _ar1_innovations(x: FloatArray, phi: FloatArray) -> FloatArray:
+    """AR(1) innovations of each row of ``x`` (rows x days, mean 0) with its ``phi``; the
+    first day is scaled so that it varies like the others."""
+    first = x[:, :1] * np.sqrt(1 - phi * phi)[:, None]
+    out: FloatArray = np.concatenate([first, x[:, 1:] - phi[:, None] * x[:, :-1]], axis=1)
+    return out
+
+
+def _refitted_shifts(v: FloatArray, splits: npt.NDArray[np.int64]) -> FloatArray:
+    """The change point statistic of each surrogate (rows x days), found the way it is for
+    the series itself (ADR 165): the strongest split of its own, then the autocorrelation
+    and the long-run deviation of the days around the two levels. Scaling the surrogates
+    with the deviation of the series instead makes their null too small, because the fit
+    of the split has already lowered that deviation."""
+    n = v.shape[1]
+    cs = np.cumsum(v, axis=1)
+    nb = splits.astype(np.float64)
+    na = n - nb
+    before = cs[:, splits - 1] / nb
+    after = (cs[:, -1:] - cs[:, splits - 1]) / na
+    stat = np.abs(after - before) * np.sqrt(nb * na / n)
+    best = stat.argmax(axis=1)
+    rows = np.arange(len(v))
+    is_before = np.arange(n)[None, :] < splits[best][:, None]
+    x = v - np.where(is_before, before[rows, best][:, None], after[rows, best][:, None])
+    x = x - x.mean(axis=1, keepdims=True)
+    power = (x * x).sum(axis=1)
+    phi = np.clip(
+        (x[:, 1:] * x[:, :-1]).sum(axis=1) / np.where(power > 0, power, np.inf), 0.0, MAX_DAY_AR
+    )
+    sd = _ar1_innovations(x, phi).std(axis=1) / (1 - phi)
+    out: FloatArray = stat[rows, best] / np.where(sd > 0, sd, np.inf)
+    return out
+
+
 def _ar1_surrogates(v: FloatArray, phi: float, count: int, rng: np.random.Generator) -> FloatArray:
     """``count`` surrogates of a daily series without a change (count x n): its AR(1)
     innovations, permuted, filtered back with the same ``phi`` (Kirch 2007). The
     surrogates keep the series' scale and autocorrelation; a level shift, which is not
     exchangeable, is spread over all days."""
     x = v - v.mean()
-    e = np.empty_like(x)
-    e[0] = x[0] * np.sqrt(1 - phi * phi)
-    e[1:] = x[1:] - phi * x[:-1]
+    e = _ar1_innovations(x[None, :], np.array([phi]))[0]
     e -= e.mean()
     perm = np.argsort(rng.random((count, len(e))), axis=1)
     shuffled = e[perm]
-    out = np.empty_like(shuffled)
+    out: FloatArray = np.empty_like(shuffled)
     out[:, 0] = shuffled[:, 0] / np.sqrt(1 - phi * phi)
     for d in range(1, out.shape[1]):
         out[:, d] = phi * out[:, d - 1] + shuffled[:, d]
@@ -878,9 +914,13 @@ def _change_candidate(
 
 
 def _long_run_sd(resid: FloatArray, phi: float) -> float:
-    """Long-run deviation of an AR(1) series: innovation deviation / (1 - phi)."""
-    e = resid[1:] - phi * resid[:-1]
-    return float(np.std(e)) / (1 - phi) if len(e) > 1 else 0.0
+    """Long-run deviation of an AR(1) series: innovation deviation / (1 - phi). All days
+    count, the first one too: the surrogates are made of the same innovations, and an
+    outlying first day in them only would own the pooled null (ADR 165)."""
+    if len(resid) < 2:
+        return 0.0
+    x = resid - resid.mean()
+    return float(np.std(_ar1_innovations(x[None, :], np.array([phi]))[0])) / (1 - phi)
 
 
 def detect_change_points_v2(
@@ -894,17 +934,18 @@ def detect_change_points_v2(
     ``permutations`` surrogates of the series without a change: the AR(1) innovations
     of the days around their fitted levels, permuted and filtered back (Kirch 2007;
     permutations of whole weeks, as first planned, have too few distinct orders in 90
-    days). The standardised null is pooled over series, with a generalised Pareto tail,
+    days). Each surrogate goes through the same fit as the series: its own strongest
+    split, autocorrelation and long-run deviation (ADR 165). A series needs
+    ``MIN_CHANGE_DAYS`` known days; ``short_history`` counts those with fewer.
+    The standardised null is pooled over series, with a generalised Pareto tail,
     so that a single series can reach the small p-values Benjamini-Hochberg over many
     series needs. A change is reported with ``q <= max_q``, a shift of at least
     ``min_shift_lr`` long-run deviations (``weather_min_shift_lr`` when it is flagged
     ``weather``, ADR 079) and at least ``MIN_CONSISTENT`` of the days after beyond the
     median before.
     """
-    stats: dict[str, Any] = {"tested": 0}
+    stats: dict[str, Any] = {"tested": 0, "short_history": 0}
     starts, daily = daily_means(grid, params.timezone)
-    if len(starts) < MIN_DAILY_DAYS:
-        return [], stats
     keep_from = max(0, len(starts) - params.changepoint_days)
     starts, daily = starts[keep_from:], daily[keep_from:]
     temp_j = next(
@@ -924,7 +965,8 @@ def detect_change_points_v2(
             continue
         x = daily[:, j]
         known = np.flatnonzero(~np.isnan(x))
-        if len(known) < MIN_DAILY_DAYS:
+        if len(known) < MIN_CHANGE_DAYS:
+            stats["short_history"] += 1
             continue
         v = x[known]
         n = len(v)
@@ -951,7 +993,7 @@ def detect_change_points_v2(
             continue
         surrogates = _ar1_surrogates(resid, phi, params.permutations, rng)
         observed.append(float(_max_mean_shift(v[None, :], splits)[0]) / sd)
-        null_parts.append(_max_mean_shift(surrogates, splits) / sd)
+        null_parts.append(_refitted_shifts(surrogates, splits))
         cands.append(cand)
     stats["tested"] = len(cands)
     if not cands:
