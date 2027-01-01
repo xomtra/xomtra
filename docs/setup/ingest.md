@@ -8,7 +8,7 @@ The ingest copies the history of Home Assistant into the lake and keeps it curre
 | Hourly ingest | registries and statistics metadata (change log), 5-minute and hourly statistics, then SQLMesh `bronze → silver` | Dagster job `ingest_hourly`, every hour at :07 |
 | Retention | deletes old rows (states 365 days, 5-minute statistics 365 days, hourly statistics 5 years by default), compacts files, expires snapshots | Dagster job `retention_daily`, 03:30 |
 | Catalog | profile of every entity over 30 days and drift against the previous day into `catalog.entity` / `catalog.drift` (see [mcp-tools.md](mcp-tools.md)) | Dagster job `catalog_daily`, 04:15 |
-| Restate after outage | recomputes silver for a range the stream caught up after a longer outage | Dagster sensor `restate_after_catchup` → job `silver_restate` |
+| Restate after outage | recomputes silver for a range of states or statistics that arrived late, after a longer outage | Dagster sensor `restate_after_catchup` → job `silver_restate` |
 | Backfill | the state history Home Assistant still has (recorder, 10 days by default) | Dagster job `history_backfill` or CLI, once |
 
 Everything is idempotent: rows are keyed by `(entity_id, last_updated)` for states and
@@ -214,6 +214,8 @@ Notes:
   retention of HA). Data of longer outages is not recovered. When a catch-up reaches
   further back than the silver lookback (2 hours), the stream records the range and the
   sensor `restate_after_catchup` starts `silver_restate` for it within 5 minutes.
+  The statistics of the outage arrive with the next hourly ingest; when they are more
+  than 5 hours old, it records their range the same way.
   A catch-up that breaks off (Home Assistant restarts, the container stops) goes on after
   the next connection: the gap counts as filled only when all of it was read.
 * **Attributes.** Live events carry all attributes; the HA recorder drops some

@@ -31,7 +31,8 @@ import os
 import tempfile
 import time
 from collections.abc import Callable, Iterable, Mapping
-from datetime import datetime
+from contextlib import suppress
+from datetime import UTC, datetime
 from typing import Any
 
 import duckdb
@@ -47,7 +48,8 @@ SCHEMA = "bronze"
 STATES = "ha_states"
 STATISTICS = "ha_statistics"
 REGISTRY = "ha_registry"
-# Ranges the stream caught up after an outage; silver is restated for them (ADR 031).
+# Ranges filled after an outage, states by the stream and statistics by the hourly sync;
+# silver is restated for them (ADR 031).
 GAPS = "ingest_gaps"
 
 # Primary key field of each registry item. Entities are keyed by their registry id, not
@@ -346,15 +348,22 @@ def stage_statistics(
     return count
 
 
+_STATISTICS_ORDER = "ORDER BY period, period_start, statistic_id"
+
+
 def insert_statistics_from_stage(
     con: duckdb.DuckDBPyConnection,
     stage: str,
     *,
     source: str,
+    late_before: datetime | None = None,
     alias: str = LAKE_ALIAS,
 ) -> int:
     """Insert from a staged relation with the columns statistic_id, period, period_start,
-    mean, min, max, state, sum, last_reset."""
+    mean, min, max, state, sum, last_reset.
+
+    New rows of a period before ``late_before`` are noted as a gap in the same transaction:
+    the next sync starts after them, so a gap lost between the two would never be noted."""
     con.execute(
         "CREATE OR REPLACE TEMP TABLE _dedup_stats AS SELECT * FROM "
         f"{stage} WHERE statistic_id IS NOT NULL AND period_start IS NOT NULL "
@@ -367,17 +376,49 @@ def insert_statistics_from_stage(
         return 0
     lower, upper = (sql_literal(b) for b in bounds)
     target = table(STATISTICS, alias)
-    sql = (
-        f"INSERT INTO {target} "
+    new_rows = (
         "SELECT s.statistic_id, s.period, s.period_start, s.mean, s.min, s.max, s.state, "
-        f"s.sum, s.last_reset, {sql_literal(source)}, now() FROM _dedup_stats s "
+        f"s.sum, s.last_reset, {sql_literal(source)} AS source, now() AS ingested_at "
+        "FROM _dedup_stats s "
         f"ANTI JOIN (SELECT statistic_id, period, period_start FROM {target} "
         f"WHERE period_start BETWEEN {lower}::TIMESTAMPTZ AND {upper}::TIMESTAMPTZ) t "
         "ON s.statistic_id = t.statistic_id AND s.period = t.period "
-        "AND s.period_start = t.period_start "
-        "ORDER BY s.period, s.period_start, s.statistic_id"
+        "AND s.period_start = t.period_start"
     )
+    if late_before is not None:
+        return with_conflict_retry(
+            functools.partial(_insert_noting_gap, con, target, new_rows, late_before, alias)
+        )
+    sql = f"INSERT INTO {target} {new_rows} {_STATISTICS_ORDER}"
     return with_conflict_retry(lambda: _inserted(con.execute(sql)))
+
+
+def _insert_noting_gap(
+    con: duckdb.DuckDBPyConnection, target: str, new_rows: str, late_before: datetime, alias: str
+) -> int:
+    con.execute("BEGIN TRANSACTION")
+    try:
+        con.execute(f"CREATE OR REPLACE TEMP TABLE _new_stats AS {new_rows}")
+        written = _inserted(
+            con.execute(f"INSERT INTO {target} FROM _new_stats {_STATISTICS_ORDER}")
+        )
+        # Whole hours, the intervals of the silver models.
+        late = con.execute(
+            "SELECT date_trunc('hour', min(period_start)), "
+            "date_trunc('hour', max(period_start)) + INTERVAL 1 HOUR, count(*) "
+            "FROM _new_stats WHERE period_start < ?::TIMESTAMPTZ",
+            [late_before.isoformat()],
+        ).fetchone()
+        if late is not None and late[2]:
+            con.execute(_GAP_SQL.format(table(GAPS, alias)), _gap_params(*late))
+        con.execute("COMMIT")
+    except Exception:
+        with suppress(duckdb.Error):  # a refused COMMIT ended the transaction already
+            con.execute("ROLLBACK")
+        raise
+    if late is not None and late[2]:
+        logger.info("Late statistics from %s; silver will be restated", late[0].isoformat())
+    return written
 
 
 def statistics_watermark_us(
@@ -442,6 +483,15 @@ def write_registry(
     return with_conflict_retry(lambda: _inserted(con.execute(sql)))
 
 
+_GAP_SQL = "INSERT INTO {} VALUES (?::TIMESTAMPTZ, ?::TIMESTAMPTZ, ?, ?::TIMESTAMPTZ)"
+
+
+def _gap_params(start: datetime, end: datetime, rows_written: int) -> list[Any]:
+    # The clock, not now(): that is the start of the transaction, and a gap noted by the
+    # other writer meanwhile would move the reader of :func:`gaps_since` past this one.
+    return [start.isoformat(), end.isoformat(), rows_written, datetime.now(UTC).isoformat()]
+
+
 def record_gap(
     con: duckdb.DuckDBPyConnection,
     start: datetime,
@@ -451,9 +501,8 @@ def record_gap(
     alias: str = LAKE_ALIAS,
 ) -> None:
     """Note a caught-up range so that the silver layer gets restated for it."""
-    sql = f"INSERT INTO {table(GAPS, alias)} VALUES (?::TIMESTAMPTZ, ?::TIMESTAMPTZ, ?, now())"
-    params = [start.isoformat(), end.isoformat(), states_written]
-    with_conflict_retry(functools.partial(con.execute, sql, params))
+    sql = _GAP_SQL.format(table(GAPS, alias))
+    with_conflict_retry(lambda: con.execute(sql, _gap_params(start, end, states_written)))
 
 
 def gaps_since(

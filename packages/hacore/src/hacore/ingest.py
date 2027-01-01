@@ -57,6 +57,9 @@ STATISTICS_OVERLAP: dict[Period, timedelta] = {
     "hour": timedelta(hours=3),
 }
 
+# Every run computes the last 6 hours of silver.statistics again; older ones need a restate.
+STATISTICS_RESTATE_THRESHOLD = timedelta(hours=5)
+
 # What one commit covers; all of it is staged in DuckDB first.
 STATISTICS_WINDOW: dict[Period, timedelta] = {
     "5minute": timedelta(days=1),
@@ -116,9 +119,15 @@ async def sync_statistics(
     lookback: dict[Period, timedelta] | None = None,
     exclude: Collection[str] | None = None,
     labels: ExclusionLabels = DEFAULT_LABELS,
+    note_late: bool = True,
     alias: str = LAKE_ALIAS,
 ) -> SyncResult:
     """Fetch statistics newer than what is stored (or ``start``..``end`` if given).
+
+    After an outage the new rows can be older than what the silver layer computes again.
+    With ``note_late`` their range is recorded in ``bronze.ingest_gaps`` like a catch-up of
+    the stream, so that silver is restated for it; not on the first sync, nor with
+    ``start``, whose caller restates.
 
     Statistics of entities in ``exclude`` (by default those labelled
     ``labels.no_ingest``) are skipped."""
@@ -130,12 +139,14 @@ async def sync_statistics(
     ]
     for period in periods:
         lower = start
+        late_before: datetime | None = None
         if lower is None:
             watermark = await asyncio.to_thread(bronze.statistics_watermark_us, lake, period, alias)
             if watermark is None:
                 lower = now - (lookback or DEFAULT_LOOKBACK)[period]
             else:
                 lower = us_to_datetime(watermark) - STATISTICS_OVERLAP[period]
+                late_before = now - STATISTICS_RESTATE_THRESHOLD if note_late else None
         step = STATISTICS_WINDOW[period]
         for begin, until in windows(lower, now, step):
             # All statistics of a window are stored at once: the next sync starts from the
@@ -151,6 +162,7 @@ async def sync_statistics(
                     lake,
                     "_stage_stats",
                     source=SOURCE_API,
+                    late_before=late_before,
                     alias=alias,
                 )
                 result.add(period, staged, written)

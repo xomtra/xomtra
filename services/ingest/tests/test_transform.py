@@ -1,12 +1,14 @@
 import logging
 import os
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlmesh.utils import CompletionStatus
 
-from hacore import bronze
+from hacore import bronze, ingest
 from hacore import catalog as entity_catalog
 from hacore.history import StateRow, StatisticRow, iso_to_us
 from hacore.lake import LAKE_ALIAS, LakeSettings, connect_local, install_extensions, wipe
@@ -195,3 +197,60 @@ def test_run_failure_names_the_model_and_the_cause() -> None:
     assert not log.handlers
     ok = FakeContext(fail=False)
     assert transform._run(ok, when) is CompletionStatus.SUCCESS  # type: ignore[arg-type]
+
+
+async def test_statistics_after_a_long_outage_reach_silver(
+    lake_paths: tuple[str, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """RM-073: Home Assistant was off for 21 hours while the hourly runs went on. The stream
+    has caught up and silver was restated before the next hourly sync reads the statistics."""
+    catalog, data, state = lake_paths
+    now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    outage = now - timedelta(hours=21)
+    hours = [outage + timedelta(hours=i) for i in range(-3, 21)]
+
+    async def ids(_client: object) -> list[dict[str, str]]:
+        return [{"statistic_id": "sensor.t"}]
+
+    async def rows(
+        _client: object, begin: datetime, end: datetime, *_a: object, **_k: object
+    ) -> AsyncIterator[list[StatisticRow]]:
+        yield [StatisticRow("sensor.t", "hour", us(h), sum=1.0) for h in hours if begin <= h < end]
+
+    monkeypatch.setattr(ingest, "list_statistic_ids", ids)
+    monkeypatch.setattr(ingest, "iter_statistics", rows)
+    config = transform.local_config(catalog, data, state, EXT)
+    ha: Any = object()
+
+    async def sync(end: datetime) -> list[tuple[datetime, datetime, int]]:
+        con = connect_local(catalog, data, extension_dir=EXT)
+        try:
+            bronze.ensure_schema(con)
+            await ingest.sync_statistics(ha, con, periods=("hour",), end=end, exclude=())
+            return bronze.gaps_since(con, None)
+        finally:
+            con.close()
+
+    def missing() -> list[datetime]:
+        con = connect_local(catalog, data, extension_dir=EXT)
+        try:
+            found = con.execute("SELECT period_start FROM lake.silver.statistics").fetchall()
+        finally:
+            con.close()
+        return sorted(set(hours) - {r[0].astimezone(UTC) for r in found})
+
+    assert await sync(outage) == []
+    transform.apply_and_run(config)  # the hours of the outage are processed, empty
+    assert missing() == hours[3:]
+    transform.restate(outage, now, config)  # after the catch-up of the states
+
+    gaps = await sync(now)
+    with monkeypatch.context() as later:
+        clock = type("Clock", (datetime,), {"now": lambda _tz: now + timedelta(hours=1)})
+        later.setattr(transform, "datetime", clock)
+        transform.apply_and_run(config)
+    assert missing() == hours[3:-6]  # out of reach of the lookback of silver.statistics
+
+    [(start, end, _)] = gaps
+    transform.restate(start, end, config)
+    assert missing() == []
