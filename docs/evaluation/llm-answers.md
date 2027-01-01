@@ -232,8 +232,9 @@ each in both branches, valid, started once. Real data: a copy of the installatio
 
 **A benefit for the accuracy was not shown.** The estimate is at or below zero, which is the signal of
 ADR 138: there is no threshold, but the maintainer has to decide in writing before the work on the
-common core. They decided on 2027-01-01 to continue with it as planned. That changes nothing in this
-result, and nothing here supports a claim that catalog and findings make answers more accurate.
+common core. They did so on 2027-01-01, some hours after the run and before any of that work: it
+continues as planned. That changes nothing in this result, and nothing here supports a claim that
+catalog and findings make answers more accurate.
 
 - The whole difference is two answers of type 7. They gave no usable reply, and nothing was invented.
 - A2 needed fewer calls and cost 30 % less for each answer. No criterion asked for that beforehand.
@@ -241,8 +242,10 @@ result, and nothing here supports a claim that catalog and findings make answers
   the cases, with one of 10 points in about 8 %.
 - In both branches 34 of the 90 answers of types 1 to 6 were wrong. Why is not known yet.
 - The known answers rest on the word of the maintainer. A wrong one lowers both branches.
-- The correlations come from a calculation with a known error, some pairs too many. Its correction is not
-  in 0.19.1.
+- The correlations, which only A2 reads, come from a calculation with an error known before the run: some
+  pairs are false ([how many](../analysis-evaluation.md)). It is an error of 0.19.1, so of what was measured, and not of the harness. How many of
+  the answers it touched was not examined. The result holds for 0.19.1 as it is, and a corrected version
+  would need a new measurement with new questions.
 - It holds for one model, one home and questions about values in the data. Whether findings point to
   something nobody asked about was not measured, and neither were A1 and A3.
 
