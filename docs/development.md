@@ -149,6 +149,10 @@ listed in the [ADR index](adr/README.md).
   6. Is the action written to the audit, with nothing secret logged?
   7. Is the change in CHANGELOG (Security) and in docs/security.md?
 
+  The maintainer confirms it in the approving review, with the line `Checklist confirmed`.
+  An approval of a `security` pull request without it turns `pr-rules` red until a second
+  review with the line; a new commit needs a new confirmation.
+
   For every change under `.github/workflows/` (also without the label `security`), the
   maintainer also checks the job ids and names: no job outside its own workflow may
   carry the name of a required check (`lint`, `test`, `trivy`, `build`, `contract (...)`,

@@ -19,10 +19,13 @@ a changed workflow outside a required check's own workflow has a job that could 
 that check (S229-3). Fails when a release pull request gives no evidence for the accepted
 risk of prompt injection (ADR 144 point 8). Fails when it changes a file of the calculation
 of the analyses (``evaluation_criteria.toml``) without the label ``analyzy`` (ADR 134, MOST 7).
+Fails when the maintainer approved a pull request with the label ``security`` and no review
+of theirs on that commit says "Checklist confirmed" (MOST 6.4).
 
 Reads only the event payload, the PR's file list, the base branch's list of migrations,
 the PR's changed test files, and for a change under .github/workflows/ the base branch's
-required checks and the workflow files; needs no secret.
+required checks and the workflow files, and for the label ``security`` the reviews; needs
+no secret.
 """
 
 from __future__ import annotations
@@ -50,6 +53,10 @@ EXEMPT_LABELS = ("dependencies",)
 RENOVATE = ("renovate[bot]", "mend-renovate[bot]")
 DOD_HEADING = re.compile(r"^#{2,3}\s*Definition of done\b", re.IGNORECASE | re.MULTILINE)
 SECURITY_HEADING = re.compile(r"^#{2,3}\s*Security impact\b", re.IGNORECASE | re.MULTILINE)
+# The maintainer's account (.github/CODEOWNERS), as in ai_review.py.
+OWNERS = ("xomtra-admin",)
+# A line of its own in the text of the maintainer's review, and nothing else in it.
+CONFIRMED = re.compile(r"^[ \t]*checklist confirmed[ \t]*\.?[ \t]*\r?$", re.I | re.M)
 LINE_GOAL = 400
 # ADR 121 (PRCAT 1.4): the author reports the rounds of the AI review in the description;
 # 3 rounds with a blocking effect, 2 for a PR below 100 lines without tests.
@@ -275,6 +282,32 @@ def analysis_rules(labels: set[str], files: list[dict[str, Any]]) -> list[str]:
     return [
         f"{', '.join(hit[:5])}: part of the calculation of the analyses, add the label "
         f"`{ANALYSIS_LABEL}` (ADR 134, scripts/evaluation_criteria.toml)."
+    ]
+
+
+def checklist_rules(pr: dict[str, Any], reviews: list[dict[str, Any]]) -> list[str]:
+    """The approval of a ``security`` pull request needs the checklist, before the merge.
+
+    Without an approval there is nothing to merge, so nothing is missing yet. The approval
+    starts pr-rules again; the confirmation counts only for the commit it was given on."""
+    if "security" not in {label["name"] for label in pr.get("labels", [])}:
+        return []
+    mine = [
+        r
+        for r in reviews
+        if (r.get("user") or {}).get("login") in OWNERS and r.get("commit_id") == pr["head"]["sha"]
+    ]
+    approved = any(r.get("state") == "APPROVED" for r in mine)
+    confirmed = any(
+        r.get("state") in ("APPROVED", "COMMENTED")
+        and CONFIRMED.search(COMMENT.sub("", r.get("body") or ""))
+        for r in mine
+    )
+    if not approved or confirmed:
+        return []
+    return [
+        "Approved without the security checklist. Go through it, then submit one more review "
+        "with the line `Checklist confirmed`; do not merge before that (MOST 6.4)."
     ]
 
 
@@ -549,6 +582,18 @@ def _get(url: str) -> Any:
         return json.load(resp)
 
 
+def pr_reviews(repo: str, number: int) -> list[dict[str, Any]]:
+    """All reviews of the pull request, the oldest first."""
+    url = f"https://api.github.com/repos/{repo}/pulls/{number}/reviews?per_page=100&page="
+    reviews: list[dict[str, Any]] = []
+    for page in range(1, 31):
+        batch = _get(f"{url}{page}")
+        reviews += batch
+        if len(batch) < 100:
+            return reviews
+    raise RuntimeError("more than 3000 reviews; pr-rules reads no further")
+
+
 def _get_text(url: str) -> str:
     req = urllib.request.Request(  # noqa: S310 - https URLs built from fixed parts
         url,
@@ -639,6 +684,9 @@ def main(event_path: str) -> int:
     repo = event["repository"]["full_name"]
     files = pr_files(repo, pr["number"])
     errors, warnings = check(pr, files)
+    if "security" in {label["name"] for label in pr.get("labels", [])}:
+        # An error reading the reviews fails the job: an unread approval is not a checked one.
+        errors += checklist_rules(pr, pr_reviews(repo, pr["number"]))
     touched = [f["filename"] for f in files] + [f.get("previous_filename") or "" for f in files]
     if any(MIGRATION.match(name) for name in touched):
         # An error reading the base branch fails the job: unread numbers are not free.
