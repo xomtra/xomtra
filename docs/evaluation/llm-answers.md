@@ -1,6 +1,6 @@
 # Evaluation of the answers of a language model
 
-Status: **measured for the gate of the spike, E-HA is still open.** ADR 138 (accepted 2026-12-23) decides the
+Status: **measured for the gate of the spike and for E-HA.** ADR 138 (accepted 2026-12-23) decides the
 method and the thresholds, ADR 166 (accepted 2026-12-24) that the gate of the spike is
 measured on synthetic data for the backup server and the CMDB. The criteria are in
 [`llm-answers-criteria.yaml`](llm-answers-criteria.yaml), the code is in
@@ -211,7 +211,47 @@ down before (ADR 168, part A): a lower bound below 60 % would have stopped the g
 The invalid run asked nothing: the API refused its key (401). A new key in the same workspace and one
 repetition were decided before it started. The questions were published on 2026-12-28, so the runs say
 nothing about new ones, and one run of each set cannot tell the effect of the guidelines from chance.
-All runs so far cost 0.79 of the 5 USD.
+All runs up to here cost 0.79 of the 5 USD.
+
+### E-HA, the benefit of what xomtra computes in advance
+
+Test run on 2027-01-01, commit `2835024`, `claude-haiku-5-5` with medium effort, 35 questions three times
+each in both branches, valid, started once. Real data: a copy of the installation of the maintainer on
+0.19.1, asked on their own computer. The fingerprints were published before (#483).
+
+| Branch | Answers | Accuracy | 95 % interval | Bootstrap | Calls (median) | Seconds (median) | USD |
+|---|---|---|---|---|---|---|---|
+| A0, raw data | 105 | 67.6 % | 47.7 to 87.6 % | 51.2 to 88.0 % | 3 | 5.0 | 0.331 |
+| A2, with catalog and findings | 105 | 65.7 % | 44.8 to 86.7 % | 48.5 to 87.1 % | 2 | 5.0 | 0.232 |
+| **A2 − A0** | | **−1.9 points** | −8.7 to +4.9 | −7.8 to +5.3 | | | |
+
+| Branch | Right, types 1 to 6 | Right refusals, type 7 | Invented answers | Wrong refusals | Limit reached |
+|---|---|---|---|---|---|
+| A0 | 56 of 90 | 15 of 15 | 0 | 0 | 5 of 105 |
+| A2 | 56 of 90 | 13 of 15 | 0 | 0 | 4 of 105 |
+
+**A benefit for the accuracy was not shown.** The estimate is at or below zero, which is the signal of
+ADR 138: there is no threshold, but the maintainer has to decide in writing before the work on the
+common core. They did so on 2027-01-01, some hours after the run and before any of that work: it
+continues as planned. That changes nothing in this result, and nothing here supports a claim that
+catalog and findings make answers more accurate.
+
+- The whole difference is two answers of type 7. They gave no usable reply, and nothing was invented.
+- A2 needed fewer calls and cost 30 % less for each answer. No criterion asked for that beforehand.
+- The interval leaves out a benefit of 10 points. With no benefit at all the signal comes in about half of
+  the cases, with one of 10 points in about 8 %.
+- In both branches 34 of the 90 answers of types 1 to 6 were wrong. Why is not known yet.
+- The known answers rest on the word of the maintainer. A wrong one lowers both branches.
+- The correlations, which only A2 reads, come from a calculation with an error known before the run: some
+  pairs are false ([how many](../analysis-evaluation.md)). It is an error of 0.19.1, so of what was measured, and not of the harness. How many of
+  the answers it touched was not examined. The result holds for 0.19.1 as it is, and a corrected version
+  would need a new measurement with new questions.
+- It holds for one model, one home and questions about values in the data. Whether findings point to
+  something nobody asked about was not measured, and neither were A1 and A3.
+
+Questions, answers and transcripts stay with the maintainer, and only sums are published. The run is not
+repeated: that needs an error of the harness shown by a test, and none is known. All runs so far cost
+1.35 of the 5 USD.
 
 ### Attempts on synthetic data
 
